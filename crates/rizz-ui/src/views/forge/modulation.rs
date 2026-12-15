@@ -3,7 +3,7 @@ use crate::vm::forge::modulation::{SOURCES, divisions};
 use rizz_dsp::forge::params::{DESCRIPTORS, DESTINATIONS};
 use serde_json::Value;
 
-fn choice(ui: &mut Ui, label: &str, value: &mut Value, options: &[&str], help: &str) {
+fn choice(ui: &mut Ui, owner: &str, label: &str, value: &mut Value, options: &[&str], help: &str) {
     let r = egui::ComboBox::from_label(label)
         .width(112.)
         .selected_text(value.as_str().unwrap_or("None"))
@@ -15,9 +15,7 @@ fn choice(ui: &mut Ui, label: &str, value: &mut Value, options: &[&str], help: &
             }
         })
         .response;
-    r.ctx
-        .accesskit_node_builder(r.id, |n| n.set_description(help));
-    r.on_hover_text(help);
+    describe(r, &format!("{owner} · {label}"), help);
 }
 
 impl Editor {
@@ -91,9 +89,14 @@ impl Editor {
             let k = key("pattern");
             let len = d.patch()["set"][&k]["steps"].as_array().map_or(0, Vec::len);
             ui.push_id(&k, |ui| {
-                ui.collapsing(format!("Rate pattern  ·  {len} steps"), |ui| {
-                    self.pattern_editor(ui, d, &k)
-                });
+                let header = egui::CollapsingHeader::new(format!("Rate pattern  ·  {len} steps"))
+                    .id_salt("pattern")
+                    .show(ui, |ui| self.pattern_editor(ui, d, &k));
+                describe(
+                    header.header_response,
+                    &format!("{k} · Rate pattern · {len} steps"),
+                    &registry_help(&key("sync"), "Edit the repeating sequence of divisions."),
+                );
             });
         });
     }
@@ -101,11 +104,15 @@ impl Editor {
     fn pattern_editor(&mut self, ui: &mut Ui, d: &mut Draft, key: &str) {
         let old = &d.patch()["set"][key];
         let mut pattern = old.clone();
+        let sync = format!("{}.sync", key.trim_end_matches(".pattern"));
+        let help = |detail: &str| registry_help(&sync, detail);
         if old.is_null() {
-            if ui
-                .button("Start pattern")
-                .on_hover_text("Add four divisions, each lasting half a bar")
-                .clicked()
+            if describe(
+                ui.button("Start pattern"),
+                &format!("{key} · Start pattern"),
+                &help("Add four divisions, each lasting half a bar."),
+            )
+            .clicked()
             {
                 let steps: Vec<_> = ["1/4", "1/8", "1/8T", "1/16"]
                     .iter()
@@ -118,10 +125,15 @@ impl Editor {
             return;
         }
         let mut continuous = pattern["mode"] == "continuous";
-        if ui
-            .checkbox(&mut continuous, "Continuous phase")
-            .on_hover_text("Keep phase across rate steps")
-            .changed()
+        if describe(
+            ui.checkbox(&mut continuous, "Continuous phase"),
+            &format!("{key} · Continuous phase"),
+            &registry_help(
+                &key.replace(".pattern", ".phase"),
+                "Keep phase across rate steps instead of resetting.",
+            ),
+        )
+        .changed()
         {
             pattern["mode"] = json!(if continuous { "continuous" } else { "reset" });
         }
@@ -132,21 +144,30 @@ impl Editor {
             for (i, step) in steps.iter_mut().enumerate() {
                 ui.push_id(i, |ui| {
                     ui.horizontal_wrapped(|ui| {
+                        let owner = format!("{key} · Step {}", i + 1);
                         choice(
                             ui,
+                            &owner,
                             "Length",
                             &mut step["length"],
                             divisions(),
-                            "Duration of this rate step",
+                            &help("Length sets the duration of this step."),
                         );
                         choice(
                             ui,
+                            &owner,
                             "Rate",
                             &mut step["rate"],
                             &rates,
-                            "Beat division or hold",
+                            &help("Rate sets the beat division; hold freezes phase."),
                         );
-                        if ui.button("Remove").clicked() {
+                        if describe(
+                            ui.button("Remove"),
+                            &format!("{owner} · Remove"),
+                            &help("Remove this step. Removing the last step clears the pattern."),
+                        )
+                        .clicked()
+                        {
                             remove = Some(i);
                         }
                     });
@@ -155,17 +176,22 @@ impl Editor {
             if let Some(i) = remove {
                 steps.remove(i);
             }
-            if ui
-                .add_enabled(steps.len() < 32, egui::Button::new("Add step"))
-                .clicked()
+            if describe(
+                ui.add_enabled(steps.len() < 32, egui::Button::new("Add step")),
+                &format!("{key} · Add step"),
+                &help("Append a quarter-note step at eighth-note rate."),
+            )
+            .clicked()
             {
                 steps.push(json!({"length":"1/4","rate":"1/8"}));
             }
             if steps.is_empty()
-                || ui
-                    .button("Clear pattern")
-                    .on_hover_text("Return to the oscillator's selected division")
-                    .clicked()
+                || describe(
+                    ui.button("Clear pattern"),
+                    &format!("{key} · Clear pattern"),
+                    &help("Return to the oscillator's selected division."),
+                )
+                .clicked()
             {
                 self.error = d.pattern(key, None).err();
                 return;
@@ -217,38 +243,47 @@ impl Editor {
             };
             let mut route = original.clone();
             let mut delete = false;
+            let owner = format!("Matrix slot {slot}");
+            let depth = format!("matrix.{slot}.depth");
             ui.push_id(slot, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.colored_label(LILAC, format!("{slot:02}"));
                     choice(
                         ui,
+                        &owner,
                         "Source",
                         &mut route["source"],
                         &SOURCES,
-                        "Choose the modulation signal",
+                        &registry_help(&depth, "Source selects the modulation signal."),
                     );
                     choice(
                         ui,
+                        &owner,
                         "Via",
                         &mut route["via"],
                         &via,
-                        "Optionally scale modulation by a second signal",
+                        &registry_help(
+                            &depth,
+                            "Via optionally scales modulation by a second signal.",
+                        ),
                     );
                     if (route["via"].is_null() || route["via"] == "None")
                         && let Some(m) = route.as_object_mut()
                     {
                         m.remove("via");
                     }
-                    let help = route["dest"]
-                        .as_str()
-                        .and_then(V1::get)
-                        .map_or("Continuous destination", |d| d.help);
-                    choice(ui, "Destination", &mut route["dest"], &dest, help);
-                    self.control(ui, d, &format!("matrix.{slot}.depth"), "Depth");
-                    delete = ui
-                        .button("Remove route")
-                        .on_hover_text("Clear the route and its depth override")
-                        .clicked();
+                    let help = registry_help(
+                        route["dest"].as_str().unwrap_or_default(),
+                        "Destination selects the control to modulate.",
+                    );
+                    choice(ui, &owner, "Destination", &mut route["dest"], &dest, &help);
+                    self.control(ui, d, &depth, "Depth");
+                    delete = describe(
+                        ui.button("Remove route"),
+                        &format!("{owner} · Remove route"),
+                        &registry_help(&depth, "Clear this route and its depth override."),
+                    )
+                    .clicked();
                 });
             });
             if delete || route != original {
@@ -256,10 +291,15 @@ impl Editor {
             }
         }
         if let Some(slot) = (1..=16).find(|&i| !d.routes().iter().any(|r| r["slot"] == i))
-            && ui
-                .button("Add route")
-                .on_hover_text("Start a modulation route at zero depth")
-                .clicked()
+            && describe(
+                ui.button("Add route"),
+                &format!("Matrix slot {slot} · Add route"),
+                &registry_help(
+                    &format!("matrix.{slot}.depth"),
+                    "Start a modulation route at zero depth.",
+                ),
+            )
+            .clicked()
         {
             self.error = d
                 .route(

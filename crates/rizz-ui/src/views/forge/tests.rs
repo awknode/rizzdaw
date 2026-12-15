@@ -1,6 +1,9 @@
 use super::*;
 use crate::vm::forge::{Preset, Target};
-use egui_kittest::{Harness, kittest::Queryable};
+use egui_kittest::{
+    Harness,
+    kittest::{NodeT, Queryable},
+};
 use rizz_core::{DeviceId, TrackId};
 
 #[test]
@@ -87,6 +90,131 @@ fn mappings() -> Vec<Mapping> {
         key: key.into(),
     })
     .collect()
+}
+
+#[test]
+fn patterned_rate_retains_registry_help_and_warns_before_replacement() {
+    let mut d = fixture();
+    d.pattern(
+        "lfo1.pattern",
+        Some(json!({"steps":[{"length":"1/4","rate":"1/8"}]})),
+    )
+    .unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(1040., 644.))
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        mappings: &mappings(),
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), d),
+        );
+    h.run_steps(3);
+    let help = h
+        .get_by_label("Wobble Rate · lfo1.sync")
+        .accesskit_node()
+        .description()
+        .unwrap();
+    assert!(help.contains(V1::get("lfo1.sync").unwrap().help));
+    assert!(help.contains("clears the current rate pattern"));
+    assert!(h.state().1.patch()["set"]["lfo1.pattern"].is_object());
+}
+
+#[test]
+fn keyboard_distinguishes_pattern_steps_and_matrix_slots() {
+    let mut d = fixture();
+    d.pattern(
+        "lfo1.pattern",
+        Some(json!({"steps":[
+            {"length":"1/2","rate":"1/4"},{"length":"1/4","rate":"1/8T"}
+        ]})),
+    )
+    .unwrap();
+    d.route(
+        8,
+        Some(json!({"slot":8,"source":"macro8","dest":"osc2.pos","depth":0.2})),
+    )
+    .unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 1100.))
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Mod,
+                    ..Editor::default()
+                },
+                d,
+            ),
+        );
+    h.run_steps(3);
+    h.get_by_label("lfo1.pattern · Rate pattern · 2 steps")
+        .focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(16);
+    for owner in ["lfo1.pattern · Step 1", "lfo1.pattern · Step 2"] {
+        for field in ["Length", "Rate", "Remove"] {
+            let label = format!("{owner} · {field}");
+            let node = h.get_by_label(&label);
+            assert!(
+                node.accesskit_node()
+                    .description()
+                    .unwrap()
+                    .contains(V1::get("lfo1.sync").unwrap().help)
+            );
+        }
+    }
+    for (slot, key) in [(1, "filter1.cutoff"), (8, "osc2.pos")] {
+        for field in ["Source", "Via", "Destination", "Remove route"] {
+            let label = format!("Matrix slot {slot} · {field}");
+            let help = h
+                .get_by_label(&label)
+                .accesskit_node()
+                .description()
+                .unwrap();
+            let depth = format!("matrix.{slot}.depth");
+            let descriptor = V1::get(if field == "Destination" { key } else { &depth }).unwrap();
+            assert!(help.contains(descriptor.help), "{label}");
+        }
+    }
+    // Enter the traversal at the first row, then use only Tab and Enter.
+    for (start, target) in [
+        (
+            "lfo1.pattern · Step 1 · Length",
+            "lfo1.pattern · Step 2 · Remove",
+        ),
+        ("Matrix slot 1 · Source", "Matrix slot 8 · Remove route"),
+    ] {
+        h.get_by_label(start).focus();
+        h.run_steps(2);
+        assert!(h.get_by_label(start).is_focused(), "{start}");
+        for _ in 0..20 {
+            h.key_press(egui::Key::Tab);
+            h.run_steps(2);
+            if h.get_by_label(target).is_focused() {
+                break;
+            }
+        }
+        assert!(h.get_by_label(target).is_focused(), "{target}");
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+    }
+    let draft = &h.state().1;
+    assert_eq!(
+        draft.patch()["set"]["lfo1.pattern"]["steps"],
+        json!([{"length":"1/2","rate":"1/4"}])
+    );
+    assert_eq!(draft.routes().len(), 1);
+    assert_eq!(draft.routes()[0]["slot"], 1);
 }
 
 #[test]

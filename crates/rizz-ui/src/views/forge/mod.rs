@@ -88,9 +88,8 @@ impl Editor {
                 }
                 if draft.shaper_requested() {
                     let help = "Keep filter 1 drive and leave all Shaper inserts unchanged. Use this if multiple Shapers are enabled.";
-                    let unlink = ui.button("Unlink Grit from Shaper");
-                    unlink.ctx.accesskit_node_builder(unlink.id, |n| n.set_description(help));
-                    if unlink.on_hover_text(help).clicked() {
+                    let label = "Unlink Grit from Shaper";
+                    if describe(ui.button(label), label, help).clicked() {
                         draft.unlink_shaper();
                     }
                 }
@@ -120,9 +119,7 @@ impl Editor {
                         .desired_width(if narrow { 112. } else { 192. })
                         .hint_text("Find preset"),
                 );
-                search
-                    .ctx
-                    .accesskit_node_builder(search.id, |node| node.set_label("Find preset"));
+                describe(search, "Find preset", "Filter the preset list by name.");
                 let query = self.query.trim().to_lowercase();
                 let matches: Vec<_> = inputs
                     .presets
@@ -159,10 +156,11 @@ impl Editor {
                             }
                         })
                         .response;
-                    picker
-                        .ctx
-                        .accesskit_node_builder(picker.id, |node| node.set_label("Choose preset"));
-                    picker.on_hover_text("Replace the local draft with a preset");
+                    describe(
+                        picker,
+                        "Choose preset",
+                        "Replace the local draft with a preset.",
+                    );
                     ui.colored_label(
                         theme::TEXT_DIM,
                         format!("{} / {}", matches.len(), inputs.presets.len()),
@@ -267,10 +265,12 @@ impl Editor {
                                 u => format!("{v:.2} {u}"),
                             }),
                     );
-                    response
-                        .ctx
-                        .accesskit_node_builder(response.id, |node| node.set_description(d.help));
-                    if response.on_hover_text(d.help).changed() {
+                    let detail = match (key, mapping.map(|m| m.label.as_str())) {
+                        ("filter1.drive", Some("Grit")) => "Grit also sets the enabled Shaper if present. Unlink to keep only filter drive.",
+                        ("filter1.drive", None) => "Editing Drive directly unlinks Grit from the Shaper.",
+                        _ => "",
+                    };
+                    if describe(response, &label, &registry_help(key, detail)).changed() {
                         self.error = match performance {
                             Some(m) => draft.performance(m, x.into()),
                             None => draft.set_plain(key, x.into()),
@@ -282,22 +282,14 @@ impl Editor {
                     let mut n = current.as_u64().unwrap_or_default();
                     let r = ui
                         .add(egui::Slider::new(&mut n, d.min as u64..=d.max as u64).text(caption));
-                    r.ctx.accesskit_node_builder(r.id, |node| {
-                        node.set_label(label);
-                        node.set_description(d.help);
-                    });
-                    if r.on_hover_text(d.help).changed() {
+                    if describe(r, &label, d.help).changed() {
                         self.error = draft.set(key, json!(n)).err();
                     }
                 }
                 Taper::Choice(_) if d.is_boolean() => {
                     let mut on = current == true;
                     let r = ui.checkbox(&mut on, caption);
-                    r.ctx.accesskit_node_builder(r.id, |node| {
-                        node.set_label(label);
-                        node.set_description(d.help);
-                    });
-                    if r.on_hover_text(d.help).changed() {
+                    if describe(r, &label, d.help).changed() {
                         self.error = draft.set(key, json!(on)).err();
                     }
                 }
@@ -327,20 +319,38 @@ impl Editor {
                                 }
                             })
                             .response;
-                        r.ctx.accesskit_node_builder(r.id, |node| {
-                            node.set_label(label);
-                            node.set_description(d.help);
-                        });
-                        r.on_hover_text(if patterned {
-                            "Choose a fixed division to clear the inherited rate pattern"
+                        let detail = if patterned {
+                            "Choosing a fixed division clears the current rate pattern."
                         } else {
-                            d.help
-                        });
+                            ""
+                        };
+                        describe(r, &label, &registry_help(key, detail));
                     });
                 }
             }
         });
     }
+}
+
+// Structural editors have no scalar descriptor of their own. Keep the
+// associated registry help and add the local action's consequence.
+fn registry_help(key: &str, detail: &str) -> String {
+    match V1::get(key) {
+        Some(d) if detail.is_empty() => d.help.to_owned(),
+        Some(d) => format!("{} {detail}", d.help),
+        None => detail.to_owned(),
+    }
+}
+
+fn describe(r: egui::Response, label: &str, help: &str) -> egui::Response {
+    r.ctx.accesskit_node_builder(r.id, |node| {
+        node.set_label(label);
+        node.set_description(help);
+    });
+    if r.gained_focus() {
+        r.scroll_to_me(None);
+    }
+    r.on_hover_text(help)
 }
 
 fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
