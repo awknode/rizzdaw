@@ -114,6 +114,7 @@ fn detached_1920_bank_keeps_master_and_return_visible_at_large_size() {
     ));
     let mut h = Harness::builder()
         .with_size(vec2(1920., 1080.))
+        .with_step_dt(1.0 / 60.)
         .with_context_setup(theme::install)
         .renderer(renderer)
         .build_ui_state(
@@ -146,6 +147,27 @@ fn detached_1920_bank_keeps_master_and_return_visible_at_large_size() {
     h.get_by_label("+6").click();
     h.run_steps(3);
     assert!(h.get_by_label("Send 8 level").rect().bottom() < master.bottom());
+    let track_map = h.get_by_label("Track overview").rect();
+    let return_map = h.get_by_label("Return overview").rect();
+    assert!(track_map.right() < return_map.left());
+    let mut click = |pos| {
+        h.event(Event::PointerMoved(pos));
+        for pressed in [true, false] {
+            h.event(Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: Default::default(),
+            });
+            h.run_steps(2);
+        }
+    };
+    click(track_map.right_center() - vec2(2., 0.));
+    h.run_steps(4);
+    assert!(h.get_by_label("Channel Part 16").rect().right() <= pinned.left());
+    assert_eq!(h.get_by_label("Channel Return 1").rect(), pinned);
+    assert_eq!(h.get_by_label("Master volume").rect(), master);
+    assert!(h.state().0.routing_edit.is_none());
 }
 
 struct Console {

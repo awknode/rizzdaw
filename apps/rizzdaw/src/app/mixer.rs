@@ -98,6 +98,44 @@ fn route(patch: &Patch) -> Route {
 }
 
 #[test]
+fn mixer_inline_name_is_one_native_undo_and_invalid_names_leave_no_edit() {
+    use super::{CommandId, EditCommand, ModelAction, Rgb, TrackId, UiModel};
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut session = Session::new(&crate::AppOptions {
+        null_audio: true,
+        paths: Some(crate::AppPaths::under(dir.path())),
+        ..Default::default()
+    })
+    .unwrap();
+    let track = TrackId::new();
+    session
+        .apply(ModelAction::Edit(EditCommand::AddTrack {
+            id: track,
+            name: "Bass".into(),
+            color: Rgb::new(120, 160, 150),
+            index: None,
+        }))
+        .unwrap();
+    let before = session.document().clone();
+    let depth = session.undo_len();
+    assert!(apply(&mut session, RoutingEdit::Rename(track, "   ".into())).is_err());
+    assert!(
+        apply(
+            &mut session,
+            RoutingEdit::Rename(track, "Bass\nLead".into())
+        )
+        .is_err()
+    );
+    apply(&mut session, RoutingEdit::Rename(track, "  Sub  ".into())).unwrap();
+    assert_eq!(session.document().track(track).unwrap().name(), "Sub");
+    assert_eq!(session.undo_len(), depth + 1);
+    session
+        .apply(ModelAction::Command(CommandId::Undo))
+        .unwrap();
+    assert_eq!(session.document(), &before);
+}
+
+#[test]
 fn mixer_parallel_recipe_is_one_undoable_transaction() {
     use super::{EditCommand, ModelAction, Rgb, RizzApp, Selection, TrackId, UiModel, Workspace};
     use egui_kittest::{Harness, kittest::Queryable};
