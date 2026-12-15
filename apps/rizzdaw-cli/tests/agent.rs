@@ -13,6 +13,9 @@ use rizz_core::{
 use rizz_persist::{Extensions, NoCodec};
 use serde_json::{Value, json};
 
+#[path = "agent/sound_design.rs"]
+mod sound_design;
+
 struct Session(PathBuf);
 
 impl Drop for Session {

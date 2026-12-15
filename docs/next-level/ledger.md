@@ -326,9 +326,12 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | K6 | T-280 | F → A | Studio | review | NL2 `167700d` step editing, project-scoped drafts and round trip. Slide waits on K4 |
 | K9 | T-281 | F → A | Studio | review | NL2 `9af59bf` variation compare, distinct alternates, F1–F3 and undo |
 | V12 | T-282 | F → A | lead | accepted | [Factory bank review](../evidence/T-282-review-linux.md) `0d377bf` → `e64baae2`: 384 renders, 128 named presets, 48 with performance mappings, 84 discovery checks and both MCP probes |
-| M4 | T-283 | lead | Studio | active | `d68ffea1` resolved the print receipt compilation failure. `54e29ea` names the automation picker for accessibility and distinguishes same-name tracks; recheck pending |
+| M4 | T-283 | lead | Studio | accepted | [Desktop automation](../evidence/T-283-review-linux.md) `54e29ea` → `500b861`: 108 tests passed. Selector, interpolation, verified print and undo, reopen, replacement and cache reclamation covered |
 | V10 | T-284 | F → A | lead | active | Effects: Simple, Oscillators, Filter and Mod pages with visual captures. Registration `ab0faac` on `cd34ad1` |
-| A7 | T-285 | lead | A | active | Wobble and riser recipes on `cd34ad1`, following acceptance of V9, M5 and M7 |
+| A7 | T-285 | lead | Audio | accepted | [Sound design review](../evidence/T-285-review-linux.md) `a9c84a4`: 154 passed, one ignored. All eight interior rates passed. Activation beat diagnostic remains biased. |
+| G1 | T-286 | Studio + lead | A | active | `db74442c` validates Forge and M5 inputs. `31650a9d` adds native song creation. `b167413` registers Pressure Lock with 47 placements. J2 verification pending |
+| A6 | T-287 | Studio | lead | active | Model-agnostic agent trials and offline replay at `c1ad7c3` after A7. Live trials outstanding |
+| A9 | T-288 | F → A | lead | active | Agent guide and MCP extension based on `c1ad7c3` after A7 |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -1000,3 +1003,16 @@ ignored hardware test at the four MIDI tips above. The Generate journey at
 --lib -- music:: compose::`, `cargo test --locked -p rizzdaw --lib -- midi::
 studio:: --test-threads=1` and `cargo clippy --locked -p rizzdaw --all-targets
 -- -D warnings` succeeded. The branches stay staged pending J5 and native checks.
+
+### A7 · 54/64 NL1 accepted locally · 2026-12-15
+
+`d7c3424` integrates bounded wobble and riser generation. Audio reviewed
+the original implementation and corrected the reused-effect guards, final
+tempo and endpoint calculations. A6 and A9 can now use the recipe surface.
+The published preview remains `cd34ad1` (52/64).
+
+### M4 · 55/64 NL1 accepted locally · 2026-12-15
+
+`500b861` integrates the verified automation worker, seven direct controls,
+the Flow graph and the last-touch selector. The local count includes V12,
+A7 and M4 since `cd34ad1`. The next full preview gate is still required.

@@ -1,5 +1,10 @@
 # Track modulation and device automation
 
+See [wobble and riser recipes](agent-sound-design.md) for bounded filter
+motion, a Forge build and an optional snare roll. A transport LFO can also
+take `depth_window` with integer `start_tick` (inclusive) and `end_tick`
+(exclusive); step one starts at the window origin.
+
 Use `plan` before `apply`. These actions accept a track UUID or unique name
 and enabled local built-in inserts by UUID, palette name or stable type.
 Use UUIDs for repeated inserts. Only continuous registry keys are eligible;
@@ -162,6 +167,8 @@ The example writes 200, 800, 200 Hz at ticks 0, 480, 960. The endpoint is
 inclusive. Periods use `1/1` through `1/64` powers of two with optional D/T.
 Sine starts midrange rising, sampled at 16 subdivisions; triangle starts low;
 square starts high. Ramps reach the opposite extreme one tick before reset.
+For one rise or fall, `ramp_up` and `ramp_down` also accept `period: "span"`
+to put the exact extrema at the two requested ticks without a reset.
 `steps` takes 2–64 normalized 0…1 fractions of min…max. Square and steps
 hold their values. Subdivision ticks round down from each cycle origin.
 Reject colliding steps or more than 1,024 points before expansion.

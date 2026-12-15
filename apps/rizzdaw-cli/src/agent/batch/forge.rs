@@ -52,6 +52,7 @@ pub(super) struct Drafts<'a> {
     original: &'a Document,
     saved: BTreeMap<TrackId, NativeInstrumentSlot>,
     active: Vec<Draft>,
+    sources: Vec<(usize, edit::riser::Asset)>,
 }
 
 impl<'a> Drafts<'a> {
@@ -60,6 +61,7 @@ impl<'a> Drafts<'a> {
             original,
             saved: saved.0.into_inner(),
             active: Vec::new(),
+            sources: Vec::new(),
         }
     }
 
@@ -90,6 +92,27 @@ impl<'a> Drafts<'a> {
             });
         }
         Ok(self.active.iter_mut().find(|d| d.owner == owner))
+    }
+
+    /// Resolve against saved and pending slots before choosing the instrument
+    /// or insert path. Never treat an unknown future slot as plain audio.
+    pub(super) fn instrument(
+        &mut self,
+        doc: &Document,
+        index: usize,
+        action: &Value,
+    ) -> std::result::Result<bool, String> {
+        let t = &doc.tracks()[edit::track_index(doc, text(action, "track")?)?];
+        if let Some(draft) = self.select(t.id(), index)? {
+            draft.index = index;
+            return Ok(true);
+        }
+        let fields: Value = serde_json::from_str(t.passthrough().as_json().unwrap_or("{}"))
+            .map_err(|e| e.to_string())?;
+        if fields.get("org.rizzdaw.forge").is_some() {
+            return Err("track: cannot edit an opaque Forge instrument".into());
+        }
+        Ok(false)
     }
 
     pub(super) fn require_owner(
@@ -135,9 +158,31 @@ impl<'a> Drafts<'a> {
         Ok(())
     }
 
+    pub(super) fn rise(
+        &mut self,
+        index: usize,
+        rise: edit::riser::Rise,
+    ) -> std::result::Result<Document, String> {
+        self.edit(&rise.doc, index, &rise.patch)?;
+        self.sources
+            .extend(rise.assets.into_iter().map(|s| (index, s)));
+        Ok(rise.doc)
+    }
+
     pub(super) fn preflight(&self, doc: &Document, mut remaining: u64) -> Result<()> {
         let factory = DspProcessorFactory::new();
         let host = ProjectForge::new(Path::new(""), &BuiltinParamCodec, &factory);
+        for (index, source) in &self.sources {
+            let cost = source
+                .cost(doc)
+                .map_err(|e| super::invalid_action(*index, e))?;
+            remaining = remaining.checked_sub(cost).ok_or_else(|| {
+                super::invalid_action(
+                    *index,
+                    "riser: generated audio and inputs exceed 64 MiB per recipe".into(),
+                )
+            })?;
+        }
         for d in &self.active {
             let plan = match &d.score {
                 Some(score) => score.plan(&host, doc, &d.slot),
@@ -256,6 +301,11 @@ impl<'a> Drafts<'a> {
             published: false,
         };
         let project = prints.folder.join("snapshot");
+        for (index, source) in &self.sources {
+            result = source
+                .publish(&result, &prints.folder, &name)
+                .map_err(|e| super::invalid_action(*index, e))?;
+        }
         let factory = DspProcessorFactory::new();
         let host = ProjectForge::new(&project, &BuiltinParamCodec, &factory);
         for d in &self.active {
