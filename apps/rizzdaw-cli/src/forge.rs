@@ -33,6 +33,18 @@ fn invalid(why: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, why)
 }
 
+// Only armed after the no-replace publisher has linked our own file.
+// Validation of the candidate document may still reject that print.
+struct PendingPrint(Option<std::path::PathBuf>);
+
+impl Drop for PendingPrint {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 impl<'a> ProjectForge<'a> {
     pub fn new(
         project: &'a Path,
@@ -154,6 +166,32 @@ impl<'a> ProjectForge<'a> {
         owner: TrackId,
         edit: impl FnOnce(&mut NativeInstrumentSlot, &mut Vec<Clip>) -> io::Result<()>,
     ) -> io::Result<Document> {
+        self.reprint(doc, owner, None, edit)
+    }
+
+    /// Desktop automation is an edit of a trusted live source. Verify the
+    /// original binding before replacing any of its render-key inputs.
+    pub fn automate(
+        &self,
+        doc: &Document,
+        owner: TrackId,
+        lanes: &lanes::Lanes,
+    ) -> io::Result<Document> {
+        self.reprint(doc, owner, Some(lanes), |slot, _| {
+            if !slot.enabled {
+                return Err(invalid("Enable Forge before editing automation"));
+            }
+            Ok(())
+        })
+    }
+
+    fn reprint(
+        &self,
+        doc: &Document,
+        owner: TrackId,
+        lanes: Option<&lanes::Lanes>,
+        edit: impl FnOnce(&mut NativeInstrumentSlot, &mut Vec<Clip>) -> io::Result<()>,
+    ) -> io::Result<Document> {
         let track = doc
             .track(owner)
             .ok_or_else(|| invalid("Missing Forge owner"))?;
@@ -184,7 +222,15 @@ impl<'a> ProjectForge<'a> {
         {
             return Err(invalid("Cannot replace the slot or nest its print"));
         }
-        self.publish(doc, track, slot, rate, &score.clips, Some(wrapper))
+        let edited;
+        let inputs = if let Some(lanes) = lanes {
+            let data = lanes.apply(track).map_err(io::Error::other)?;
+            edited = (**track).clone().with_passthrough(data);
+            &edited
+        } else {
+            track.as_ref()
+        };
+        self.publish(doc, inputs, slot, rate, &score.clips, Some(wrapper))
     }
 
     fn print_shadow(
@@ -253,6 +299,7 @@ impl<'a> ProjectForge<'a> {
             .ok_or_else(|| invalid("Expected a UTF-8 project path"))?;
         let (plan, hash) =
             source.publish(&shadow, clips, rate, &Default::default(), &path, &mut ())?;
+        let mut pending = PendingPrint(Some(path.clone()));
         let reference = MediaRef::new(media, absolute, hash, 2, rate, plan.span().frames as u64)
             .map_err(|_| invalid("Invalid Forge backing"))?
             .with_path_relative(Some(name));
@@ -289,6 +336,7 @@ impl<'a> ProjectForge<'a> {
             .track(owner)
             .ok_or_else(|| invalid("Missing converted track"))?;
         self.verify(&candidate, result, &slot)?;
+        pending.0 = None;
         Ok(candidate)
     }
 
