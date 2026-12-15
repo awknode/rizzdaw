@@ -46,7 +46,7 @@ a private parent. The directory is created exclusively (0700 on Unix). On the
 split A6 branch, supply the frozen style bytes from Git:
 
 ```sh
-git show 289192b4:examples/styles/dubstep/style.json | python3 -B tools/agent-eval/check_j3.py ABS_CLI ABS_NEW_DIRECTORY --style-stdin
+git show a2388d9f:examples/styles/dubstep/style.json | python3 -B tools/agent-eval/check_j3.py ABS_CLI ABS_NEW_DIRECTORY --style-stdin
 ```
 
 On a combined checkout with that exact pack, omit the pipe and `--style-stdin`.

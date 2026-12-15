@@ -11,13 +11,13 @@ from workspace import (CLI_TIMEOUT, ROOT, Workspace, allowed, blank, decode, dem
                        local, sibling, validate)
 
 
-STYLE_SHA256 = '1be3af4f410992fc3d5471e945bcd53cd67073d042bea29b8bab255375567452'
+STYLE_SHA256 = 'e2eb1c033f44a5fdc9e399de8faabcf4db9260e7ca041f9859531a30481cca4c'
 BEAT = ('kick', 'snare', 'hats', 'bass')
 DROP = (*BEAT, 'sub')
 
 
 def recipes():
-    # 289192b4:apps/rizzdaw-cli/tests/style.rs standalone_drop_from_blank…
+    # a2388d9f:apps/rizzdaw-cli/tests/style.rs standalone_drop_from_blank…
     def section(roles):
         return dict(op='style', style='dubstep', section='Drop', seed=7, at_bar=1, bars=32,
                     roles=list(roles))
