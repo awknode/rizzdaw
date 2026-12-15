@@ -8,7 +8,7 @@ mod overview;
 mod rack;
 
 pub(crate) use batch::route_is_valid;
-pub(crate) use edit::{clip_index, track_index};
+pub(crate) use edit::{clip_index, style_cutoff, track_index};
 
 /// Pack validation and arrangement share the recipe decoder, slot limits
 /// and registry checks. No insert or external track inputs are accepted.

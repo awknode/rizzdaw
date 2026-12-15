@@ -347,6 +347,17 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
             .map_err(message)?
             .with_volume_db(Db::new(number(&m["gain_db"]) as f32).ok_or("invalid gain")?)
             .map_err(message)?;
+        // Section requests may move, repeat or shorten the original builds.
+        let track = if t["build"] == "cutoff_rise" {
+            let spans = track
+                .clips()
+                .iter()
+                .map(|c| (c.start().get(), c.end().get()));
+            let action = super::instrument::rise(role, spans)?;
+            crate::agent::style_cutoff(&track, &action)?
+        } else {
+            track
+        };
         doc = doc.with_track(Arc::new(patch.apply(&track)?));
         chains.push((DeviceTarget::Track(id), &t["chain"]));
     }
@@ -400,4 +411,42 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
         }
     }
     Ok(Arrangement { doc, instruments })
+}
+
+#[test]
+fn moved_build_subset_keeps_distinct_roll_prints_and_resets_each_rise() {
+    use rizz_core::{ProjectId, ProjectMeta};
+    use rizz_engine::forge_node::lanes::Lanes;
+    let doc = Document::new(ProjectMeta::new(
+        ProjectId::new(),
+        "Build",
+        "2026-01-01T00:00:00Z",
+        env!("CARGO_PKG_VERSION"),
+    ));
+    let result = section(
+        &doc,
+        &json!({"style":"dubstep","section":"Build 2","roles":["perc","fx"],"at_bar":5,"bars":12}),
+    )
+    .unwrap();
+    let tracks = result.doc.tracks();
+    assert_eq!(tracks.len(), 2);
+    let clips = tracks[0].clips();
+    assert_eq!(clips.len(), 3);
+    assert_ne!(clips[0].media(), clips[1].media());
+    assert_eq!(clips[0].media(), clips[2].media());
+    let lanes = Lanes::read(&tracks[1]).unwrap();
+    assert_eq!(lanes.lanes[0].target, "forge.filter1.cutoff");
+    assert_eq!(
+        lanes.lanes[0]
+            .points
+            .iter()
+            .map(|p| (p.tick, p.value))
+            .collect::<Vec<_>>(),
+        [
+            (15360, 160.),
+            (46079, 14000.),
+            (46080, 160.),
+            (61439, 14000.)
+        ]
+    );
 }

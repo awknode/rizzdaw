@@ -94,6 +94,19 @@ fn dubstep_plan_is_seeded_and_keeps_real_sources_and_the_drop_grid() {
     );
     let actions = plan["recipe"]["actions"].as_array().unwrap();
     assert!(actions.len() <= 128);
+    let rises: Vec<_> = actions
+        .iter()
+        .filter(|a| a["op"] == "automate" && a["track"] == "fx")
+        .collect();
+    assert_eq!(rises.len(), 1);
+    assert_eq!(rises[0]["target"], "forge:filter1.cutoff");
+    assert_eq!(
+        rises[0]["points"],
+        json!([
+            {"tick":61440,"value":160.0},{"tick":92159,"value":14000.0},
+            {"tick":184320,"value":160.0},{"tick":215039,"value":14000.0}
+        ])
+    );
     for id in ["sub", "bass", "fx"] {
         assert_eq!(
             actions

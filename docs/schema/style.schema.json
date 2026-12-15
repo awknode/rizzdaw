@@ -20,7 +20,7 @@
       "type":"object","additionalProperties":false,"required":["role","source","chain","mix"],
       "properties":{
         "role":{"$ref":"#/$defs/role"},"chain":{"$ref":"#/$defs/chain"},
-        "build":{"enum":["snare_roll"],"description":"Generate each eight-bar appearance from the four-bar rack template; use the rack on each scaffold clip."},
+        "build":{"enum":["snare_roll","cutoff_rise"],"description":"Eight-bar appearances: K8 roll from a four-bar template (use each scaffold clip's rack) or Forge cutoff span from 160 to 14000 Hz."},
         "modulators":{"type":"array","minItems":1,"maxItems":8,"items":{"$ref":"#/$defs/motion"}},
         "source":{"oneOf":[
           {"type":"object","additionalProperties":false,"required":["compose"],"properties":{

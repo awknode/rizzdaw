@@ -359,6 +359,9 @@ pub(crate) fn generate(pack: &Value, seed: u64) -> Result<Value> {
             return Err(format!("tracks: duplicate role {role}"));
         }
         let source = &t["source"];
+        if t["build"] == "cutoff_rise" && source.get("forge").is_none() {
+            return Err(format!("{role}: cutoff_rise requires Forge"));
+        }
         if let Some(file) = source["sample"].as_str()
             && !file.strip_suffix(".wav").is_some_and(|s| {
                 (1..=64).contains(&s.len())
@@ -395,6 +398,7 @@ pub(crate) fn generate(pack: &Value, seed: u64) -> Result<Value> {
         }
     }
     let mut bars = 0u64;
+    let mut rises: BTreeMap<_, Vec<_>> = BTreeMap::new();
     let mut clips = Vec::new();
     let mut used = BTreeSet::new();
     for (index, section) in array(&pack["sections"]).iter().enumerate() {
@@ -409,8 +413,14 @@ pub(crate) fn generate(pack: &Value, seed: u64) -> Result<Value> {
                 .find(|t| t["role"] == role)
                 .ok_or_else(|| format!("sections[{index}].active: unknown role {role}"))?;
             used.insert(role);
-            if rolls.contains_key(role) && count != 8 {
-                return Err(format!("{role}: snare_roll requires eight bars"));
+            if t.get("build").is_some() && count != 8 {
+                return Err(format!("{role}: build requires eight bars"));
+            }
+            if t["build"] == "cutoff_rise" {
+                rises
+                    .entry(role)
+                    .or_default()
+                    .push(((bars * 3840) as i64, ((bars + count) * 3840) as i64));
             }
             let name = format!("Part {}", index + 1);
             let mut clip =
@@ -465,6 +475,10 @@ pub(crate) fn generate(pack: &Value, seed: u64) -> Result<Value> {
     // Complete all source clip edits before the instrument takes ownership.
     for track in tracks {
         instrument::actions(track, &mut actions)?;
+        let role = text(&track["role"]);
+        if let Some(spans) = rises.remove(role) {
+            actions.push(instrument::rise(role, spans.into_iter())?);
+        }
     }
     let recipe = json!({"version":1,"actions":actions});
     if actions.len() > 128 || recipe.to_string().len() > 1 << 20 {
@@ -483,6 +497,25 @@ mod tests {
             "../../../examples/styles/minimal/style.json"
         ))
         .unwrap()
+    }
+
+    #[test]
+    fn build_generators_require_matching_sources_and_eight_bar_sections() {
+        let mut pack = example();
+        for build in ["snare_roll", "cutoff_rise", "unknown"] {
+            pack["tracks"][0]["build"] = json!(build);
+            assert!(generate(&pack, 0).is_err());
+        }
+        let mut pack = parse(include_bytes!(
+            "../../../examples/styles/dubstep/style.json"
+        ))
+        .unwrap();
+        pack["sections"][1]["bars"] = json!(4);
+        assert!(
+            generate(&pack, 0)
+                .unwrap_err()
+                .contains("build requires eight bars")
+        );
     }
 
     #[test]

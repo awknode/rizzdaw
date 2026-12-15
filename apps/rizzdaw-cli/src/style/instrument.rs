@@ -3,6 +3,26 @@
 use super::{Result, Value, array, json, text};
 use rizz_core::{Document, ProjectId, ProjectMeta, Rgb, Track, TrackId};
 
+/// An automate edit replaces the entire lane. Expand each A7 span separately
+/// then publish all linear endpoints together so earlier builds survive.
+pub(super) fn rise(role: &str, spans: impl Iterator<Item = (i64, i64)>) -> Result<Value> {
+    let scratch = Track::new(TrackId::new(), role, Rgb::new(95, 175, 201));
+    let mut points = Vec::new();
+    for (start, end) in spans {
+        let action = json!({"op":"automate","track":role,"target":"forge:filter1.cutoff",
+            "generator":{"shape":"ramp_up","period":"span","from_tick":start,"to_tick":end-1,"min":160,"max":14000}});
+        let track = crate::agent::style_cutoff(&scratch, &action)?;
+        let bank = rizz_engine::forge_node::lanes::Lanes::read(&track)?;
+        for p in &bank.lanes.first().ok_or("missing rise lane")?.points {
+            points.push(json!({"tick":p.tick,"value":p.value}));
+        }
+    }
+    let action =
+        json!({"op":"automate","track":role,"target":"forge:filter1.cutoff","points":points});
+    crate::agent::style_cutoff(&scratch, &action)?;
+    Ok(action)
+}
+
 pub(super) fn actions(row: &Value, actions: &mut Vec<Value>) -> Result<()> {
     let role = text(&row["role"]);
     let Some(spec) = row["source"].get("forge") else {

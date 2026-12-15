@@ -78,15 +78,14 @@
                 {"type": "builtin.shaper", "enabled": true, "params": {"drive_db": 9, "output_db": -5}},
                 {"type": "builtin.filter", "enabled": true, "params": {"mode": 1, "freq_hz": 170, "slope": 1}}],
       "mix": {"gain_db": 1, "pan": 0}},
-    {"role": "fx", "source": {
+    {"role": "fx", "build": "cutoff_rise", "source": {
       "compose": {"style": "chords", "tone": "Silk", "root": 41, "scale": "minor", "progression": [1,1,2,3,4,5,6,7]},
       "forge": {"version": 1, "preset": "Pressure Valve", "set": {
         "osc1.table": "Steam Tunnel", "osc1.level": 0.6, "osc2.level": 0.015,
         "filter1.cutoff": 0.43, "env1.attack": 0.035, "env2.attack": 0.13
       }, "route": [{"slot": 1, "source": "env2", "dest": "osc1.pos", "depth": 0.6},
                     {"slot": 2, "source": "env2", "dest": "filter1.cutoff", "depth": 0.15}]}
-    }, "modulators": [{"source": {"type": "steps", "sync": "1/1", "steps": [-0.55,-0.4,-0.2,0,0.21,0.44,0.69,1]},
-      "targets": [{"param": "forge:filter1.cutoff", "depth": 0.37}]}], "chain": [], "mix": {"gain_db": -5, "pan": 0}},
+    }, "chain": [], "mix": {"gain_db": -5, "pan": 0}},
     {"role": "lead", "source": {"compose": {"style": "arp", "tone": "Silk", "root": 65, "scale": "minor", "progression": [1,1,6,4,1,7,3,2]}},
       "chain": [], "mix": {"gain_db": -14, "pan": 0.09}}
   ],

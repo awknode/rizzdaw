@@ -25,6 +25,12 @@ pub(super) use audio::AudioInputs;
 pub(super) use modulate::append as style_motion;
 pub(super) use wobble::wobble;
 
+/// Style builds use the same span expansion and lane validation as A7.
+pub(crate) fn style_cutoff(track: &Track, action: &Value) -> Result<Track, String> {
+    catalog::check("automate", action)?;
+    automate::forge(track, action, "filter1.cutoff")
+}
+
 fn message(error: impl ToString) -> String {
     error.to_string()
 }
