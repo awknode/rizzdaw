@@ -10,12 +10,14 @@ const SPACE: [char; 4] = [' ', '\t', '\n', '\r'];
 // Bound nesting before even IgnoredAny walks a container. Count compact bytes
 // by removing only JSON whitespace outside strings. Syntax is checked below.
 pub(super) fn token(bytes: &[u8], inner: bool) -> Check<&str> {
-    if bytes.len() > MAX_BYTES {
-        return Err(Invalid);
-    }
     let text = std::str::from_utf8(bytes)
         .map_err(|_| Invalid)?
         .trim_matches(SPACE);
+    // Count the received token, including interior whitespace and escapes.
+    // Separators around the token belong to its enclosing document.
+    if text.len() > MAX_BYTES {
+        return Err(Invalid);
+    }
     let mut compact = if inner {
         r#"{"version":2,"instrument":"synth","midi":}"#.len()
     } else {

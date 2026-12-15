@@ -253,10 +253,35 @@ fn raw_bytes_and_container_depth_are_inclusive_even_for_opaque_tokens() {
             ..
         })
     ));
+    let padded = format!("\t{exact}\r\n");
+    assert!(matches!(
+        outer(padded.as_bytes(), |_| Ok(Tone::Validated)),
+        Ok(Status::Checked { token, .. }) if token == exact
+    ));
     exact.insert(1, ' ');
     assert_eq!(outer(exact.as_bytes(), |_| unreachable!()), Err(Invalid));
     let future = exact.replacen(r#""version":2"#, r#""version":3"#, 1);
     assert_eq!(outer(future.as_bytes(), |_| unreachable!()), Err(Invalid));
+}
+
+#[test]
+fn legacy_inputs_and_invalid_unknowns_never_reach_the_tone_hook() {
+    let old = midi(NOTE, r#""Hollow""#).replace(r#""version":2"#, r#""version":1"#);
+    let wrapper = wrap(&old).replace(r#""version":2"#, r#""version":1"#);
+    // Dispatch of 1/1 belongs to the legacy reader, outside this prototype.
+    assert_eq!(inner(old.as_bytes(), |_| unreachable!()), Err(Invalid));
+    assert_eq!(outer(wrapper.as_bytes(), |_| unreachable!()), Err(Invalid));
+    for extra in [
+        r#""slide":{"time_ms":200}"#,
+        r#""pressure":[{"tick":17,"value":1}]"#,
+    ] {
+        let input = wrap(&midi(&with(extra), r#""FutureTone""#));
+        assert_eq!(outer(input.as_bytes(), |_| unreachable!()), Err(Invalid));
+    }
+    for invalid in ["01", "1e+"] {
+        let input = format!(r#"{{"version":3,"extension":{invalid}}}"#);
+        assert_eq!(outer(input.as_bytes(), |_| unreachable!()), Err(Invalid));
+    }
 }
 
 fn pitch(n: usize) -> String {
