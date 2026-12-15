@@ -97,7 +97,7 @@ scheduled separately, at most four jobs across the host.
 | G0 | T-220 | A | A | accepted | Validation and budget fixes `25491f5`, [re-review](../evidence/T-220-review-linux.md) `e6f1b8d`, staged `a24c68f` + [CR-017](../changes/CR-017.md) |
 | U0 | T-221 | A | A | accepted | Hidden Filter gesture `4adba94`, 24 unit and 11 view tests; [25 ranked findings](../evidence/T-221-ux-audit.md) and [re-review](../evidence/T-221-review-linux.md) `fcad558`; `291875b` → `06f889c` |
 | K8 | T-222 | F | F | accepted | Corrected split builds, cycles and CLI tests `470cbed`, [approval](../evidence/T-222-review-linux.md) `01a65eb`, merged `5d3248c`; 7 Studio generator tests passed at `fa8e817` |
-| T5 | T-223 | F | F | blocked | `352bcc9` needs atomic multi-cue undo and modulation coverage |
+| T5 | T-223 | F → A | lead | active | NL2 `352bcc9` refreshed on `4364ccc`; `9081c5e` stages one undo across clips, loops, lanes and cue sheets. Studio reviewing and extending M2/M3 coverage |
 | D2 | T-224 | I | A | active | [Windows worksheet](../handoff/next-level-nl1-windows.md) and [sidechain and mixer captures](../evidence/nl1-visuals). Eight J1 projects verified at `9d52486`. All 12 PowerShell blocks parsed at `3ce308a`. Native execution still required |
 
 ### Routing and windows · 2026-12-14
@@ -312,9 +312,9 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | U3 | T-266 | A | A | accepted | `71a4fa9` registry help and offline guide packaging. Hover, F1 and registry coverage passed. 16 offline anchors checked; [review](../evidence/nl1-playback-host-review.md) `ea09167` |
 | U5 | T-267 | A → lead | A | accepted | [Relative drag review](../evidence/nl1-snapshot-review.md) and [rack controls review](../evidence/nl1-rack-controls-review.md). All 11 targeted results confirmed on `5b3f25d`, including `7b0040c` exact percentage entry and reset. V10 consumes shared controls for the Forge editor |
 | U1 | T-268 | F → A | A | accepted | [Factory chooser review](../evidence/nl1-shelf-review.md). Eight startup tests passed at `6409db5`, including Signal Hill full mix, real companion preview, creation and target protection. [First-run guide](../first-run.md) |
-| U2 | T-269 | F → A | A | active | [Unsaved-project guard](../evidence/nl1-snapshot-host-review.md) passed twice. `e315ed4` passed both narrow browser selections plus keyboard, rack drop and project transition checks. Forge presets await V12 |
-| M5 | T-270 | A | lead | active | `95cfc01` + `a29693a` passed [built-in actions](../agent-modulation.md) and all six generators. `1cdc388` discovery and rendered audio checks pending. Macro and Forge targets await bindings |
-| M3 | T-271 | A | lead | review | [Recording and playback](../evidence/nl1-rack-lanes-host-review.md) `91f8f92`: 139 passed, one ignored. Final lane clear, 512-frame partition and monitor expiry at `aa27794` under verification. Plan/render lease released |
+| U2 | T-269 | F → A | A | active | [Keyboard preview and cancellation](../evidence/nl1-boundaries-listening.md) `edaabb0` passed Space, clean Enter, project changes and late preview checks. Forge presets await V12 |
+| M5 | T-270 | A | lead | active | [Flow project limit, discovery](../evidence/nl1-boundaries-review.md) and rendered LFO, follower and generator tests passed. `5749c37` rack automation under review. Forge targets await V9 |
+| M3 | T-271 | A | lead | review | [Recording and playback](../evidence/nl1-rack-lanes-host-review.md) `91f8f92`: 139 passed, one ignored. Monitor expiry, 512-frame playback and dormant mappings passed. `0439715` corrects headless frame cleanup; recheck pending |
 | X6 | T-272 | A | lead | active | NL2 `655e8a8` passed 48 kHz image and latency tests. [Review](../evidence/nl2-effects-review-linux.md): improve high-rate rejection |
 | X7 | T-273 | F → A | lead | active | NL2 `c130812` passed 200 Hz and synthetic hit tests. Check steady 40–60 Hz bass |
 | X8 | T-274 | F → A | lead | active | NL2 `d33cd66` passed vowel and comb tests. Verify shifted peaks and feedback limits |
@@ -731,3 +731,16 @@ The third Astra queue delivered [four NL2 task tips](../evidence/nl2-effects-rev
 from `5b3f25d`. All four are backed up on origin. `nl1-effects-7d71d4b1cb`
 passed 332 tests with one ignored. Returned the same four tickets for
 additional signal checks following the first independent review.
+
+### Studio boundaries and timeline staging
+
+`4364ccc` includes origin-verified `edaabb0` and `0439715`. The combined
+[boundary checks](../evidence/next-level-nl1-linux.md) passed 142 tests,
+failed two headless UI cases and ignored one release-only profile. The
+two harness fixes and the delayed trusted-open save conflict case require
+the focused rerun before closing review.
+
+The T5 task tip `352bcc9` is backed up in `9081c5e`, based on `4364ccc`.
+The integrator replaced the earlier arbitrary document proposal with a
+typed UI transaction restricted to timeline edits. Studio owns the time
+edit session files in T-223 for the next combined check.

@@ -952,3 +952,34 @@ cargo clippy --locked -p rizzdaw-cli -p rizzdaw -p rizz-ui --all-targets -- -D w
 host test base `8bc943d` (only the ledger and rack review differ). New runs
 are required for the blocked checks. At `3ce308a` the PowerShell parser
 accepted all 12 worksheet blocks. No Windows run is claimed.
+
+### `nl1-boundaries-981efc4a07` · `8bc943d` + `c6edca0` + `edaabb0`
+
+The runner built the companion and set `RIZZ_TEST_CLI` to its absolute debug
+path. Formatting and strict Clippy passed. CLI 25, engine 60, desktop 38,
+welcome 8 and UI 11 passed. One release-only profile was ignored. The
+desktop library command exited 101 with two failures; the others exited zero.
+
+```sh
+cargo fmt --check
+cargo build --locked -p rizzdaw-cli
+cargo test --locked -p rizzdaw-cli --test modulation --test agent --test route_v2 --no-fail-fast
+cargo test --locked -p rizz-engine --test macro_lanes --test forge_score --test modulation_inserts --test rt_safety --test routing_time --test transport --no-fail-fast
+cargo test --locked -p rizzdaw --lib -- session::rack automation app::library app::trusted app::mix_tests::project_menu project::forge prepared_playback --test-threads=1
+cargo test --locked -p rizzdaw --bin rizzdaw -- welcome::tests --test-threads=1
+cargo test --locked -p rizz-ui --lib -- app_shell::docks::library --test-threads=1
+cargo clippy --locked -p rizz-engine -p rizz-audio-io -p rizzdaw-cli -p rizzdaw -p rizz-ui --all-targets -- -D warnings
+```
+
+The CLI exercised the limit with 63 existing lanes on later tracks, rejecting
+lane 65 and allowing replacement or clear then add. Reopened LFO, follower
+and generated curves changed the rendered audio. Monitor expiry at frame
+12,064 and dormant/restore behavior passed. Browser checks covered Space,
+repeat cancellation, a late successful result after changing projects and
+one new-song request on clean Enter. See the [independent source review](nl1-boundaries-review.md).
+
+The two failing cases, `macro_write_modes_discard_revision_undo_and_reopen`
+and `modal_cancels_pending_and_late_result_cannot_replace_session`, both
+reported `Dropped TexturesDelta with 2 unapplied deltas`. The follow-up
+explicitly discards the headless frames' texture updates and retains the
+behavior assertions.
