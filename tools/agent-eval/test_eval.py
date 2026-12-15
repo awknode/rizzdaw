@@ -206,11 +206,11 @@ class Replay(unittest.TestCase):
         with patch.object(Path, 'open'), patch.object(Path, 'mkdir'), \
              patch.object(Path, 'is_dir', return_value=True), patch.object(Path, 'is_symlink', return_value=False), \
              patch('workspace.sibling', return_value=b'{}'), patch.object(Workspace, 'project_motion'), \
-             patch.object(Workspace, 'invoke', side_effect=lambda cmd: {'revision':'b'*64, 'tracks':[]}) as invoke:
+             patch.object(Workspace, 'invoke', side_effect=lambda cmd: {'revision':'b'*64, 'tracks':[], 'ppq':960}) as invoke:
             ws = Workspace('j3', None, Path('private'), None)
             ws.current = 'edit-4.rizz'
             invoke.reset_mock()
-            ws.observe()
+            self.assertEqual(ws.observe()['inspect']['ppq'], 960)
             calls = [call.args[0] for call in invoke.call_args_list]
         self.assertEqual(calls[0], ['inspect', ws.current])
         self.assertEqual(calls[-1], calls[0])

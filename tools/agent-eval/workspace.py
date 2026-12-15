@@ -23,6 +23,7 @@ STEMS = ('Kick', 'Ghost', 'Bass', 'Pad', 'Drums')
 LABEL = r'[A-Za-z0-9][A-Za-z0-9 _-]{0,62}'
 WAV = r'[a-zA-Z0-9_-]{1,64}\.wav'
 MAX_ARGS = 65536
+CLI_TIMEOUT = 180
 
 
 def demand(ok, reason='invalid_arguments'):
@@ -203,6 +204,9 @@ def routing_stems(root):
 
 
 class Workspace:
+    style_bank = None
+    diagnostics = None  # Private operator checks only; never attach stderr to provider context.
+
     def __init__(self, task, cli, root, fixtures):
         self.task, self.cli, self.root = task, cli, root
         self.spec = TASKS[task]
@@ -242,9 +246,16 @@ class Workspace:
         env = {k: os.environ[k] for k in ('SystemRoot', 'WINDIR') if k in os.environ}
         env.update({k: str(self.root) for k in ('HOME', 'TMPDIR', 'TEMP', 'TMP', 'LOCALAPPDATA')})
         with tempfile.TemporaryFile(dir=self.root) as output, tempfile.TemporaryFile(dir=self.root) as errors:
-            proc = subprocess.run([str(self.cli), *argv], cwd=self.root, shell=False, env=env,
-                                  input=encode(body).encode() if body else b'', stdout=output,
-                                  stderr=errors, timeout=180, check=False)
+            try:
+                proc = subprocess.run([str(self.cli), *argv], cwd=self.root, shell=False, env=env,
+                                      input=encode(body).encode() if body else b'', stdout=output,
+                                      stderr=errors, timeout=CLI_TIMEOUT, check=False)
+            finally:
+                if self.diagnostics is not None:
+                    size = errors.tell()
+                    errors.seek(0)
+                    self.diagnostics(output.tell(), size, errors.read(16384))
+                    errors.seek(size)
             demand(output.tell() <= 32 << 20, 'output_limit')
             output.seek(0)
             if argv[0] == 'render':
@@ -304,7 +315,7 @@ class Workspace:
         if name == 'render':
             return self.invoke(['render', song, f'mix-{self.serial}.wav', '--range', str(self.spec.bars)])
         if name == 'critique':
-            bank = ROOT / 'examples' / 'styles' / self.spec.style
+            bank = self.style_bank or ROOT / 'examples' / 'styles' / self.spec.style
             demand(not bank.is_symlink() and bank.is_dir(), 'style_unavailable')
             local = self.root / 'bank'
             local.mkdir(exist_ok=True)
@@ -336,7 +347,7 @@ class Workspace:
                 return {}
 
         state = capture('inspect', 'inspect')
-        data['inspect'] = {k: state.get(k) for k in ('revision', 'tempo_bpm', 'tracks')}
+        data['inspect'] = {k: state.get(k) for k in ('revision', 'tempo_bpm', 'ppq', 'tracks')}
         revision = state.get('revision')
         data['render'] = capture('render', 'render')
         data['master'] = capture('master', 'listen')
