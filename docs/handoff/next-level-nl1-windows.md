@@ -4,11 +4,12 @@ The integrated SHA, final task list, [Linux evidence](../evidence/next-level-nl1
 and completed acceptance runs must accompany the eventual handoff. This
 worksheet collects native checks while the preview is still being built.
 
-## Published Linux checkpoint · `068d7811` · 55/64
+## Published Linux checkpoint · `800e9fbf` · 58/64
 
-Use [this exact preview](https://github.com/mojomast/rizzdaw/commit/068d781190f8289186d45c14f54674f9955ba09b)
-when comparing with the [23-stage run](../next-level/ledger.md#published-068d7811--5564-nl1--2026-12-15).
-This checkpoint adds V12, A7 and M4. Record Windows outcomes separately.
+Use [this exact preview](https://github.com/mojomast/rizzdaw/commit/800e9fbf20a73d8aadee2c6e47810e0ecf88c982)
+when comparing with the [33-stage run](../next-level/ledger.md#published-800e9fbf--5864-nl1--2026-12-15).
+This checkpoint adds A9, V10 and U2 and includes the Pressure Lock starter.
+Record Windows outcomes separately, including native device and DPI evidence.
 
 - Run `cargo test --locked --release -p rizzdaw-cli --test forge_presets -- --include-ignored --nocapture --test-threads=1`.
   Check all 128 presets at C1, C3 and C5. Compare 384 audible, unclipped bars
@@ -24,12 +25,12 @@ This checkpoint adds V12, A7 and M4. Record Windows outcomes separately.
   Record the first activation beat separately from complete interior bars.
   Check the riser ending and the first clean sample after a bounded effect.
 
-The later V10 editor, U2 Forge audition and G1 Pressure Lock checks need
-their own integrated SHA. For device sign-off retain both Q2 slopes, the
+Use this same SHA for the V10 editor, U2 Forge audition and G1 Pressure
+Lock checks below. For device sign-off retain both Q2 slopes, the
 Q5 hardware soak, and J8 captures at each display scale. The real plugin
 sidechain matrix is tracked under NL2 in Routing below.
 
-## Editor, browser and review checks after `068d7811`
+## Editor, browser and review checks at `800e9fbf`
 
 Use the published preview containing each indicated change. Record `git rev-parse HEAD`
 and verify ancestry before each group. Stop on a failed check. Keep the
@@ -139,7 +140,7 @@ already includes v0.9.0 (`745e4ab7`). The Rune campaign's 184 tests and
 8/8 scenarios cover an earlier build. Record the actual local Rune commit,
 including any work since the tag merge. Preserve the checkpoint, local edits,
 unpublished commits and running jobs. Verify Studio there before joining it
-with `068d7811` in a separate test worktree. Keep Windows results for the
+with `800e9fbf` in a separate test worktree. Keep Windows results for the
 unmodified NL1 checkout, Rune baseline and combined build under their own
 SHAs. Use separate Cargo targets. [U9](../next-level/u-ux.md#u9--rune-adapters-astra-conditional)
 requires the owner's R5 decision.

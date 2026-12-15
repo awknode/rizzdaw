@@ -335,9 +335,9 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | A8 | T-289 | Effects + lead | Audio + Studio | active | NL2 only, `95f6477a` from `068d7811`. Eight revision-bound dry-run templates. Compressed-copy rebind and seven saved-state corrections pending runtime verification |
 | G2 | T-290 | Audio + lead | Effects | active | NL2 only, `54944bd5` from `ba57369b`. Glass Viaduct: repeated seed 7 masters identical, −10.41 LUFS overall, −8.86 in the drop. Reese contrast 8.92–9.87 dB against ≤0.035 dB absolute at zero depth. Compiled registration under test |
 | D1 | T-291 | Studio | Audio | review | `0f2b4f39` → `b2767967`. Five guides and the Make it wobble tour. Site build and keyboard checks passed. G7 showcase and Windows captures outstanding |
-| G3 | T-292 | Studio | A | active | NL2 `task/T-292-nl-g3` from `800e9fbf`. House, techno and UK garage packs |
-| G4 | T-293 | Effects | A | active | NL2 `task/T-293-nl-g4` from `800e9fbf`. Trap and future bass packs, pitch steps before K4 |
-| K5 | T-294 | Audio | A | active | NL2 `task/T-294-nl-k5` from `800e9fbf`. Bounded compile-time MIDI transforms. Integrator owns placement after independent review |
+| G3 | T-292 | Studio + lead | Audio | active | NL2 `1c6c589c` from `800e9fbf`. House, techno and UK garage packs. Includes K7 variations in both generation paths |
+| G4 | T-293 | Effects + lead | Audio | active | NL2 `a65a2d7c` from `800e9fbf`. Trap and future bass packs, pitch steps before K4 |
+| K5 | T-294 | Audio + lead | Studio + Effects | active | NL2 `b19b1684` from `800e9fbf`. Compile-time MIDI transforms, wire guards, linked freeze and saved Forge rebind; runtime verification pending |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -1148,3 +1148,32 @@ tests and 27 agent tests. Strict Clippy failed on constant-size option
 chunks. `e1c0ff57` uses `as_chunks` and checks for leftover arguments.
 The follow-up checks target Git tree `1825da793e3d9004f9ded4c69526e69c9ba4da1d`
 from the A8 and G2 task tips above, with no changes to the preview.
+
+### Published `800e9fbf` · 58/64 NL1 · 2026-12-15
+
+`nl1-gate-800e9fbf20` passed all 33 Linux stages on
+`800e9fbf20a73d8aadee2c6e47810e0ecf88c982`. The final audit checked each
+stage's SHA, the three protected routing blobs, the required regressions,
+the two J2 WAVs, and live ancestry. A fast-forward push and `git ls-remote`
+confirmed `preview/next-level-nl1` at this SHA and `main` at `745e4ab7`.
+This adds A9, V10 and U2 to the published count.
+
+Workspace: **2,039 passed, 0 failed, 36 ignored**. Separate invocations
+passed 85 fault tests, 6 perf tests, 18 GUI journeys, 5 release Forge
+checks, 1 motion profile, 12 saved-copy checks, 11 Welcome checks and
+6 style guards. These counts overlap workspace coverage. Both MCP probes,
+24 workshop tests, the site tour, packed sessions, 384 preset bars and
+render parity (80 renders, 120 comparisons) passed.
+
+Pressure Lock passed all nine J2 checks in both drops (36/36 and 18/18
+kicks; 14/16 and 7/8 rate bars). Two full PCM24 masters matched SHA-256
+`2912c7679eb3d5efaad7c4b30a65bd4d2930f0299a90b432d4a37568b2749f4e`.
+The same CLI (`504829c8537c1909a3077557f1b9dea014fc102f7d444cf57e4ba6064bd1997a`)
+passed the scripted J3 and J7 probes, including J7 isolation. Both report
+`model_gate: null`. A6 awaits authorized model runs, G1 human listening,
+D1 the G7 showcase and Windows captures, Q2 WASAPI slopes, Q4 an owner
+decision and V13 the performance target. See the [Windows worksheet](../handoff/next-level-nl1-windows.md).
+
+After live backup and integration checks, `retire_tree.py` dry runs and
+SHA-pinned removals released T-269 `159aa785`, T-284 `3af998cc` and
+T-288 `a39a63ca`. All three branches and their commit histories remain.
