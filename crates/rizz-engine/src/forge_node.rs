@@ -1151,9 +1151,14 @@ impl ForgeNode {
     /// Overwrite planar outputs. A negative position means stopped. Exact
     /// offline ranges must feed the full prefix from zero through this API.
     pub fn render(&mut self, positions: &[i64], left: &mut [f32], right: &mut [f32]) {
-        // Plain patch bases are immutable for this call. Unrouted destinations
-        // still advance pending ramps in each slot, including at new gates.
-        self.render_block(positions, left, right, &mut (), self.dependencies.routed);
+        // Both plain and rack automation can change otherwise unrouted bases
+        // between frames. Only static patches can skip those target reads.
+        let refresh = if self.automation.is_empty() {
+            self.dependencies.routed
+        } else {
+            ALL_TARGETS
+        };
+        self.render_block(positions, left, right, &mut (), refresh);
     }
 
     pub fn render_with(

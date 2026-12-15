@@ -87,7 +87,12 @@ fn direct_targets_follow_host_handover_and_live_base_edits() {
 }
 
 fn held(level: f32, routed: bool) -> ForgeNode {
+    held_with_lanes(level, routed, lanes::Lanes::default())
+}
+
+fn held_with_lanes(level: f32, routed: bool, automation: lanes::Lanes) -> ForgeNode {
     let mut patch = Patch::wobble();
+    patch.automation = automation;
     patch.levels[0] = level;
     patch.routes[0] = routed.then_some(Route {
         source: Source::Lfo(1),
@@ -105,6 +110,47 @@ fn held(level: f32, routed: bool) -> ForgeNode {
     };
     let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
     ForgeNode::prepare(map, patch, &[note]).unwrap()
+}
+
+#[test]
+fn direct_refreshes_unrouted_automation_inside_a_block() {
+    use crate::automation::{Point, Shape};
+    let mut automation = lanes::Lanes::default();
+    automation.lanes.push(lanes::Lane {
+        target: "forge.osc1.level".into(),
+        points: vec![
+            Point {
+                tick: 0,
+                value: 0.75,
+                shape: Shape::Step,
+            },
+            Point {
+                tick: 1,
+                value: 0.25,
+                shape: Shape::Step,
+            },
+        ],
+    });
+    let mut block = held_with_lanes(0.75, false, automation.clone());
+    let mut scalar = held_with_lanes(0.75, false, automation);
+    // At 120 BPM and 48 kHz, tick 1 starts on frame 25. The last
+    // sample of this block is step 120 of the 240-frame level ramp.
+    let positions = array::from_fn::<_, 145, _>(|i| i as i64);
+    crate::alloc_guard::assert_no_alloc(|| {
+        let (mut l, mut r) = ([0.; 145], [0.; 145]);
+        block.render(&positions, &mut l, &mut r);
+        for (i, at) in positions.into_iter().enumerate() {
+            let (mut a, mut b) = ([0.], [0.]);
+            scalar.render(&[at], &mut a, &mut b);
+            assert_eq!(
+                [l[i], r[i]].map(f32::to_bits),
+                [a[0], b[0]].map(f32::to_bits)
+            );
+        }
+        assert_eq!(block.state.slots[0].values[4], 0.5);
+        assert!(l.iter().any(|x| x.abs() > 0.0001));
+        assert_eq!((block.invalid_samples(), scalar.invalid_samples()), (0, 0));
+    });
 }
 
 #[test]
