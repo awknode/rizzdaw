@@ -313,7 +313,7 @@ fn forge_limiter_lookahead_aligns_with_a_parallel_audio_marker() {
     let id = DeviceId::new();
     let limiter = DeviceSlot::new(id, DeviceKind::Builtin(BuiltinKind::Limiter));
     f.p.replace_track(live.with_devices(vec![limiter.into()]));
-    for block in [64, 256, 480, 4096] {
+    for block in [64, 256, 480, 512, 4096] {
         let plan = build(&f.p, block);
         assert!(plan.report().warnings.is_empty());
         assert_eq!(plan.device_latency(f.id), Some(0));

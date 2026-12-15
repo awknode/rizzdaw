@@ -56,6 +56,7 @@ at 4×; a 128-frame FIFO delays the audio. At 48 kHz and 120 BPM the parallel
 marker at tick 120 must move from sample 3000 to 3128. The note begins at
 tick 240. Both channels must match the unprocessed reference shifted by
 128 frames below threshold, under the callback guard at 64/256/480/4096.
+The integration follow-up adds a 512-frame case for the workspace gate.
 
 This checks downstream compensation. A future internal oversampler or
 V7 insert host must report its own delay through the node and keep print,
