@@ -2,7 +2,9 @@
 use crate::{RizzApp, Session, midi::Tone};
 use rizz_core::{Document, edit::DeviceTarget};
 use rizz_ui::{
-    app_shell::docks::{LibraryAction, LibraryTarget, SoundKind},
+    app_shell::docks::{
+        LibraryAction, LibraryTarget, MidiDestination, MidiPlacement, MidiSource, SoundKind,
+    },
     model::UiModel,
     toasts::Kind,
 };
@@ -93,14 +95,21 @@ impl RizzApp {
     /// and postpones opening generated projects until the next safe frame.
     pub fn library_actions(&mut self, ctx: &egui::Context, blocked: bool) {
         let action = LibraryAction::take(ctx);
-        if action.is_some()
-            || self.files.style.is_some()
-            || ctx.input(|i| i.key_pressed(egui::Key::Escape))
-        {
+        let midi = MidiPlacement::take(ctx);
+        let escape = self.files.escape_pressed(ctx);
+        let cancel_drag = || {
+            if egui::DragAndDrop::payload::<MidiSource>(ctx).is_some() {
+                egui::DragAndDrop::clear_payload(ctx);
+            }
+        };
+        if escape {
+            cancel_drag();
+        }
+        let superseded = action.is_some() || midi.is_some() || escape;
+        if superseded || self.files.style.is_some() {
             self.windows.forge.cancel_requested();
         }
-        if action.is_some()
-            || ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        if superseded
             || self
                 .files
                 .forge
@@ -119,6 +128,7 @@ impl RizzApp {
             self.files.forge = None;
             self.files.stop();
             self.files.view.wave = None;
+            cancel_drag();
             if egui::DragAndDrop::payload::<SoundKind>(ctx).is_some() {
                 egui::DragAndDrop::clear_payload(ctx);
             }
@@ -134,8 +144,18 @@ impl RizzApp {
             || self.shell.unsaved_dialog_open()
             || self.shell.palette_open()
         {
+            cancel_drag();
             self.files.forge = None;
             self.windows.forge.cancel_requested();
+            return;
+        }
+        if let Some(placement) = midi {
+            if !escape
+                && action.is_none()
+                && let Err(error) = self.browser_midi(ctx, placement)
+            {
+                self.shell.toasts_mut().push(Kind::Error, error);
+            }
             return;
         }
         if let Some(LibraryAction {
@@ -161,6 +181,52 @@ impl RizzApp {
         if self.files.style.is_some() {
             ctx.request_repaint_after(Duration::from_millis(60));
         }
+    }
+
+    fn browser_midi(
+        &mut self,
+        ctx: &egui::Context,
+        placement: MidiPlacement,
+    ) -> Result<(), String> {
+        let MidiPlacement {
+            source,
+            destination,
+        } = placement;
+        let (target, tick) = match destination {
+            MidiDestination::NewTrack => (None, None),
+            MidiDestination::Selected(None) => {
+                return Err("Select a destination track or use + to create one".into());
+            }
+            MidiDestination::Selected(Some(id)) => {
+                if self.session.selection().track != Some(id) {
+                    return Err("MIDI selection changed. Try again.".into());
+                }
+                (Some(id), None)
+            }
+            MidiDestination::Lane(id, at) => (Some(id), Some(at)),
+            MidiDestination::Conflict => return Err("Choose one MIDI destination at a time".into()),
+        };
+        if source.epoch != self.session.studio_epoch()
+            || Some(source.generation) != self.session.edit_generation()
+            || !source
+                .catalog
+                .ptr_eq(&Arc::downgrade(&self.files.view.samples))
+            || !self
+                .files
+                .view
+                .samples
+                .iter()
+                .any(|item| item.kind == SoundKind::Midi && item.path == source.path)
+        {
+            return Err("MIDI source or destination changed. Try again.".into());
+        }
+        if target.is_some_and(|id| self.session.rack_draft_pending(ctx, id)) {
+            return Err("Apply or revert the pending rack draft first".into());
+        }
+        let at = tick.unwrap_or_else(|| crate::studio::cursor(&self.session));
+        self.files.stop();
+        self.files
+            .place_midi(&mut self.session, &source.path, at, target)
     }
 
     fn dispatch_library(&mut self, action: Option<LibraryAction>) -> Result<(), String> {

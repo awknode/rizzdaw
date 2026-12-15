@@ -301,6 +301,8 @@ pub enum ModelAction {
     SetTempo(f64),
     /// Open a recent project file (after the unsaved-changes guard).
     OpenRecent(String),
+    /// Open a song selected in Files; remember it there only on success.
+    OpenBrowserSong(String),
     /// Insert a device or plugin on the selected track (from the palette).
     InsertDevice(String),
     /// A document-level command from the keymap or palette (save, undo, ...).
@@ -341,6 +343,15 @@ pub enum ModelAction {
     /// track, preserving relative positions (R-DOC-03).
     Paste {
         /// Playhead position in ticks.
+        at_ticks: i64,
+    },
+    /// One browser result, retaining its index key through admission and decode.
+    ImportBrowserAudio {
+        /// Original indexed path.
+        path: String,
+        /// Destination lane or a new track.
+        track: Option<TrackId>,
+        /// Drop or playhead position.
         at_ticks: i64,
     },
     /// Audio files dropped on the timeline (R-UI-02).

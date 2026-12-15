@@ -60,7 +60,16 @@ impl RizzApp {
         shell.set_detached_preferences(load_detached_preferences(&session.paths));
         let mut files = library::Library::new(session.settings.browser_dir.as_deref());
         files.view.favorites = session.settings.sound_favorites.clone().into();
-        files.view.recent = session.settings.sound_recent.clone().into();
+        let mut recent = Vec::new();
+        for path in &session.settings.sound_recent {
+            if !path.is_empty() && !recent.contains(path) {
+                recent.push(path.clone());
+                if recent.len() == 64 {
+                    break;
+                }
+            }
+        }
+        files.view.recent = recent.into();
         let mut studio = Studio::default();
         studio.poll(&mut session);
         Ok(Self {
@@ -124,7 +133,9 @@ impl RizzApp {
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        if !self.in_arrangement() || ctx.input(|i| i.key_pressed(egui::Key::Escape) || !i.focused) {
+        // Capture before banners, shortcuts or a drag target can consume Escape.
+        self.files.capture_escape(&ctx);
+        if !self.in_arrangement() || self.files.escape_pressed(&ctx) || !ctx.input(|i| i.focused) {
             self.windows.forge.cancel_requested();
         }
         if ctx.input(|i| i.viewport().close_requested()) {
@@ -136,11 +147,24 @@ impl RizzApp {
             self.stop_for_comparison();
         }
         let was_available = self.link_available();
+        // begin_frame can commit an already completed pattern render.
+        self.files.guard_midi_publication(&ctx, &self.session);
         if let Err(e) = self.session.begin_frame() {
             self.windows.error = Some(e);
             self.after_save = None;
         }
+        if let Err(error) = self.files.poll_midi(&ctx, self.session.studio_epoch()) {
+            self.shell.toasts_mut().push(Kind::Info, error);
+        }
         self.studio.poll(&mut self.session);
+        for path in self.session.media.accepted_browser_audio.drain(..) {
+            self.files.remember(&path);
+        }
+        for path in self.studio.take_browser_loads().into_iter().flatten() {
+            if let Some(key) = path.to_str() {
+                self.files.remember(key);
+            }
+        }
         self.shell.arrange.auditioning = self.takes.poll(
             &ctx,
             &self.session,
@@ -229,6 +253,12 @@ impl RizzApp {
             && self.shell.layout.browser_tab == BrowserTab::Files;
         if let Err(error) = self.files.poll(&ctx, self.session.audio.null, browsing) {
             self.shell.toasts_mut().push(Kind::Info, error);
+        }
+        if self.session.settings.sound_recent != *self.files.view.recent {
+            self.session
+                .settings
+                .sound_recent
+                .clone_from(&self.files.view.recent);
         }
         self.poll_trusted_picker(&ctx);
         let available = was_available && self.link_available();
@@ -366,6 +396,13 @@ impl RizzApp {
             Tab::Record => CommandId::Record,
         });
         self.files.view.null_audio = self.session.audio.null;
+        self.files.view.midi_context = self.session.edit_generation().map(|generation| {
+            (
+                self.session.studio_epoch(),
+                generation,
+                self.session.selection().track,
+            )
+        });
         let tempo = self.session.document().tempo().get();
         if self.files.view.tempo != tempo {
             self.files.stop();
@@ -390,6 +427,8 @@ impl RizzApp {
         }
         let detached = self.shell.mixer_window_detached();
         self.inspect_workspace(ui, workspace);
+        // The selector can change after this frame's worker poll.
+        self.files.sync_tonic(&ctx);
         self.library_actions(&ctx, workspace.locked || workspace.host_blocked);
         if let Some((owner, preset)) = self.take_forge_preset() {
             self.windows
@@ -470,6 +509,12 @@ impl RizzApp {
 
     fn actions(&mut self, guard: Option<GuardedAction>) -> Result<(), String> {
         for action in std::mem::take(&mut self.session.requests) {
+            // Normalize before replacement checks. Only the origin of the
+            // successful-use receipt differs from a palette project open.
+            let (action, browser_song) = match action {
+                ModelAction::OpenBrowserSong(path) => (ModelAction::OpenRecent(path), true),
+                other => (other, false),
+            };
             if matches!(
                 &action,
                 ModelAction::Command(CommandId::NewProject | CommandId::OpenProject)
@@ -490,11 +535,13 @@ impl RizzApp {
                 ModelAction::OpenRecent(path) => {
                     self.files.stop();
                     self.session.open_confirmed(Path::new(&path))?;
-                    self.files.remember(&path);
-                    self.session
-                        .settings
-                        .sound_recent
-                        .clone_from(&self.files.view.recent);
+                    if browser_song {
+                        self.files.remember(&path);
+                        self.session
+                            .settings
+                            .sound_recent
+                            .clone_from(&self.files.view.recent);
+                    }
                 }
                 ModelAction::Command(CommandId::Save | CommandId::SaveAs) => {
                     let path = if matches!(action, ModelAction::Command(CommandId::Save)) {
@@ -563,17 +610,12 @@ impl RizzApp {
                 }
                 DockAction::Preview(path) | DockAction::InspectSound(path) => {
                     self.link.cancel_preview();
-                    if !path.starts_with("rizz://Forge/") {
-                        self.files.remember(&path);
-                    }
                     self.files.preview(path, self.session.audio.null);
                 }
                 DockAction::StopPreview => self.files.stop(),
-                DockAction::LoadSampler(path) => {
-                    self.files.remember(&path);
-                    self.load_sampler(path.into());
-                }
-                DockAction::AddSample(ref path) | DockAction::AddMidi(ref path) => {
+                DockAction::LoadSampler(path) => self.load_sampler(path.into(), true),
+                DockAction::ExternalSampler(path) => self.load_sampler(path.into(), false),
+                DockAction::AddSample(path) => {
                     self.files.stop();
                     let engine = self.session.engine();
                     let map =
@@ -583,16 +625,11 @@ impl RizzApp {
                         .samples_to_ticks(Samples(engine.position_samples))
                         .get()
                         .max(0);
-                    if matches!(action, DockAction::AddMidi(_)) {
-                        self.files.add_midi(&mut self.session, path, at_ticks)?;
-                    } else {
-                        self.session.apply(ModelAction::ImportFiles {
-                            paths: vec![path.into()],
-                            track: self.session.selection().track,
-                            at_ticks,
-                        })?;
-                        self.files.remember(path);
-                    }
+                    self.session.apply(ModelAction::ImportBrowserAudio {
+                        path,
+                        track: self.session.selection().track,
+                        at_ticks,
+                    })?;
                 }
                 DockAction::Chain(cmd) => self.session.fx_chain(cmd, &mut self.fx_copy)?,
                 DockAction::PluginControls => self.windows.plugins = true,

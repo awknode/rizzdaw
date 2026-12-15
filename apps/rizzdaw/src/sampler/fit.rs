@@ -3,6 +3,7 @@
 
 use std::sync::{
     Arc,
+    atomic::{AtomicBool, Ordering::Relaxed},
     mpsc::{self, Receiver, TryRecvError},
 };
 
@@ -42,19 +43,68 @@ fn target_limits(rate: u32, pitched: usize) -> Option<std::ops::RangeInclusive<u
         .then(|| min.max(pitched.div_ceil(4))..=max.min(pitched * 4))
 }
 
-/// Browser worker: use the same pitch-preserving fit and limits as Sampler.
-pub(crate) fn fit_loop(frames: Vec<Frame>, rate: u32, ratio: f64) -> Result<Vec<Frame>, String> {
+/// Do not tune silence or noise just because the surrounding pack has a
+/// key. Sample a bounded number of windows, allowing for rests in a loop.
+/// The estimator only vetoes tuning; the tonic still comes from metadata.
+pub(crate) fn tonal(frames: &[Frame], rate: u32) -> bool {
+    let step = frames.len().div_ceil(8).max(rate as usize / 8);
+    (0..frames.len())
+        .step_by(step)
+        .any(|start| Audio::pitch_frames(&frames[start..], rate).is_some())
+}
+
+/// Browser worker only. Set the clock from the original, never the retuned
+/// length. Return the actual shift: a short attack or a fit at the edge of
+/// the budget can still be previewed at its original pitch.
+pub(crate) fn fit_loop(
+    mut frames: Vec<Frame>,
+    rate: u32,
+    ratio: f64,
+    shift: i8,
+    cancel: &AtomicBool,
+) -> Result<(Vec<Frame>, i8), String> {
+    if cancel.load(Relaxed) {
+        return Err("Preview cancelled".into());
+    }
     let target = (frames.len() as f64 * ratio).round() as usize;
     if !(8000..=192000).contains(&rate)
-        || !target_limits(rate, frames.len()).is_some_and(|limits| limits.contains(&target))
+        || shift.unsigned_abs() > 6
+        || frames.len() > rate as usize * 24
+        || (ratio != 1.
+            && !target_limits(rate, frames.len()).is_some_and(|limits| limits.contains(&target)))
     {
         return Err("Sync requires 80 ms–24 s and ¼–4× duration. Disable Sync to preview.".into());
     }
-    Ok(if target == frames.len() {
-        frames
-    } else {
-        stretch(&frames, target, rate as usize / 50)
-    })
+    let mut applied = 0;
+    if shift != 0 {
+        // Same sinc speed conversion as media/stretch. Preflight its exact
+        // ceiling length before allocating even the planar scratch buffers.
+        let speed = (2f64.powf(f64::from(shift) / 12.) * 1_000_000.).round() as u32;
+        let tuned = (frames.len() as u64 * 1_000_000).div_ceil(u64::from(speed)) as usize;
+        if target_limits(rate, tuned).is_some_and(|limits| limits.contains(&target)) {
+            let (left, right): (Vec<_>, Vec<_>) = frames.into_iter().map(|[l, r]| (l, r)).unzip();
+            let planes = rizz_media::resample_planar_with_progress(
+                &[left, right],
+                speed,
+                1_000_000,
+                &mut |_| !cancel.load(Relaxed),
+            )
+            .map_err(|e| e.to_string())?;
+            frames = planes[0]
+                .iter()
+                .zip(&planes[1])
+                .map(|(&l, &r)| [l, r])
+                .collect();
+            applied = shift;
+        }
+    }
+    if target != frames.len() {
+        frames = stretch(&frames, target, rate as usize / 50, Some(cancel));
+    }
+    if cancel.load(Relaxed) {
+        return Err("Preview cancelled".into());
+    }
+    Ok((frames, applied))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -113,7 +163,7 @@ impl Recipe {
         if len == self.target {
             return tuned;
         }
-        stretch(&tuned, self.target, self.rate as usize / 50)
+        stretch(&tuned, self.target, self.rate as usize / 50, None)
     }
 }
 
@@ -178,11 +228,14 @@ fn blend(a: Frame, b: Frame, x: f32) -> Frame {
 
 /// 40 ms windows, 50% overlap. Map each synthesis hop independently to
 /// avoid accumulating drift. Preserve the first attack without a fade-in.
-fn stretch(input: &[Frame], target: usize, hop: usize) -> Vec<Frame> {
+fn stretch(input: &[Frame], target: usize, hop: usize, cancel: Option<&AtomicBool>) -> Vec<Frame> {
     let mut out = vec![[0.; 2]; target];
     let window = hop * 2;
     out[..window].copy_from_slice(&input[..window]);
     for pos in (hop..target - hop).step_by(hop) {
+        if cancel.is_some_and(|flag| flag.load(Relaxed)) {
+            return Vec::new();
+        }
         let n = (target - pos).min(window);
         let max = input.len() - n;
         let nominal = ((pos as f64 * input.len() as f64 / target as f64).round() as usize).min(max);

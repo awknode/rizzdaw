@@ -50,6 +50,79 @@ impl SoundKind {
 }
 
 impl Sample {
+    /// Category also describes where a file was found. In particular a Kits
+    /// folder may contain audio, MIDI, projects and actual drum recipes.
+    pub(super) fn sound_type(&self) -> &'static str {
+        match self.kind {
+            SoundKind::Audio if self.category == "Loops" => "loop",
+            SoundKind::Audio => "sample",
+            SoundKind::Midi => "midi",
+            SoundKind::Project if self.category == "Templates" => "template",
+            SoundKind::Project => "song",
+            SoundKind::Rack | SoundKind::DrumKit(_) => "kit",
+            SoundKind::Device(_) => "device",
+            SoundKind::Chain(_) => "chain",
+            SoundKind::Inspire(_) => "inspire",
+            SoundKind::Forge(_) => "forge",
+            SoundKind::MusicRack(_) => "rack",
+            SoundKind::Style(_) => "style",
+        }
+    }
+
+    /// Prefer explicit fields or scoped tokens. Only recognized words in
+    /// legacy flat tags become facets; keep all other words in free search.
+    pub(super) fn index_facets(&mut self) {
+        let tags = normalize(&self.tags);
+        let scoped = |prefix: &str| {
+            tags.split([' ', ',', ';'])
+                .filter_map(|s| s.strip_prefix(prefix))
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        if self.genre.is_empty() {
+            self.genre = scoped("genre:");
+        }
+        if self.character.is_empty() {
+            self.character = scoped("character:");
+        }
+        let infer_genre = self.genre.is_empty();
+        let infer_character = self.character.is_empty();
+        let mut words = tags;
+        if !self.factory || matches!(self.kind, SoundKind::DrumKit(_)) {
+            words.push_str(&normalize(&format!(" {} {}", self.directory, self.name)));
+        }
+        let words = words
+            .replace("hip hop", "hip-hop")
+            .replace("half time", "half-time");
+        for word in words.split(|c: char| !c.is_alphanumeric() && !matches!(c, '-' | ':')) {
+            let values = match word {
+                "house" | "techno" | "garage" | "dubstep" | "trap" | "ambient" | "downtempo"
+                | "disco" | "funk" | "soul" | "hip-hop" | "hiphop" | "pop" | "breaks" | "dnb"
+                | "rock" | "jazz" | "drum-and-bass" | "trance" | "electronic"
+                    if infer_genre =>
+                {
+                    &mut self.genre
+                }
+                "bright" | "dark" | "warm" | "dusty" | "deep" | "light" | "liquid" | "swing"
+                | "half-time" | "straight" | "wobble" | "growl" | "layered" | "parallel"
+                | "soft" | "hard" | "wide" | "clean" | "punchy" | "gritty" | "smooth"
+                | "island"
+                    if infer_character =>
+                {
+                    &mut self.character
+                }
+                _ => continue,
+            };
+            if !values.split_whitespace().any(|v| v == word) {
+                if !values.is_empty() {
+                    values.push(' ');
+                }
+                values.push_str(word);
+            }
+        }
+    }
+
     /// Factory identity is the full catalog name, including any slash in a
     /// division. The path is a shelf key, never a filesystem lookup.
     pub fn forge(p: &'static rizz_dsp::forge::presets::Preset) -> Self {
@@ -124,16 +197,26 @@ impl Sample {
                 .split_whitespace()
                 .any(|k| k.eq_ignore_ascii_case(query)),
             "type" => {
-                self.category.eq_ignore_ascii_case(query)
-                    || self
-                        .category
-                        .trim_end_matches('s')
-                        .eq_ignore_ascii_case(query)
+                let kind = query.strip_suffix('s').unwrap_or(query);
+                self.sound_type() == kind
+                    || matches!(
+                        (kind, self.kind),
+                        ("audio", SoundKind::Audio)
+                            | ("project", SoundKind::Project)
+                            | ("effect", SoundKind::Device(_))
+                    )
             }
-            "character" | "genre" => self
-                .tags
-                .split([' ', ',', ';'])
-                .any(|v| v.eq_ignore_ascii_case(query)),
+            "character" | "genre" => {
+                let values = if field == "genre" {
+                    &self.genre
+                } else {
+                    &self.character
+                };
+                !query.is_empty()
+                    && values
+                        .split([' ', ',', ';'])
+                        .any(|v| v.eq_ignore_ascii_case(query))
+            }
             _ => self.search.contains(term),
         }
     }
@@ -388,6 +471,89 @@ mod tests {
         assert!(SoundKind::Audio.insert_at(target, 3).is_none());
         assert!(SoundKind::Chain("unknown").insert_at(target, 3).is_none());
     }
+    #[test]
+    fn browser_mixed_kit_folder_filters_and_sorts_by_actual_kind() {
+        let items = Arc::new(
+            [
+                SoundKind::Audio,
+                SoundKind::Midi,
+                SoundKind::Rack,
+                SoundKind::Project,
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, kind)| {
+                let mut s = Sample::new(i.to_string(), "Kits/Bright_Lead");
+                s.kind = kind;
+                s.category = "Kits".into();
+                s.index_metadata();
+                s
+            })
+            .collect::<Vec<_>>(),
+        );
+        let mut results = Results {
+            sort: 2,
+            ..Default::default()
+        };
+        results.update(&items, "kits character:bright");
+        assert_eq!(results.rows, [2, 1, 0, 3]);
+        for (term, row) in [
+            ("type:midi", 1),
+            ("type:kits", 2),
+            ("type:audio", 0),
+            ("type:project", 3),
+        ] {
+            results.update(&items, term);
+            assert_eq!(results.rows, [row], "{term}");
+        }
+        let mut midi = Results {
+            category: CATEGORIES.iter().position(|&c| c == "MIDI").unwrap(),
+            ..Default::default()
+        };
+        midi.update(&items, "");
+        assert_eq!(midi.rows, [1]);
+    }
+
+    #[test]
+    fn browser_non_forge_facets_are_independent_and_keep_free_words() {
+        let items = Arc::new(Vec::from(
+            [
+                "dusty house",
+                "bright techno",
+                "genre:dubstep character:wobble 140 BPM new song",
+            ]
+            .map(|tags| {
+                let mut s = Sample::new(tags.into(), "Sound");
+                s.key = "Bbm".into();
+                s.tags = tags.into();
+                s.index_metadata();
+                s
+            }),
+        ));
+        let mut r = Results {
+            sort: 4,
+            ..Default::default()
+        };
+        r.update(&items, "key:B♭m");
+        assert_eq!(r.rows, [2, 0, 1]);
+        r.sort = 5;
+        r.update(&items, "key:Bbm");
+        assert_eq!(r.rows, [1, 0, 2]);
+        r.update(&items, "genre:dubstep character:wobble 140 song");
+        assert_eq!(r.rows, [2]);
+        for q in [
+            "genre:bright",
+            "character:house",
+            "genre:wobble",
+            "character:dubstep",
+            "genre:140",
+            "character:song",
+        ] {
+            r.update(&items, q);
+            assert!(r.rows.is_empty(), "{q}");
+        }
+    }
+
     #[test]
     fn browser_filters_combine_and_sort_stably() {
         let items = Arc::new(Vec::from(["Zulu", "Alto", "Other"].map(|name| {

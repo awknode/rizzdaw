@@ -303,13 +303,15 @@ impl RizzUi {
             // A View popup can outlive the frame that opened it.
             if !workspace.locked && !modal_open {
                 self.layout.waveform_only = waveform_only;
-                if let Some(path) = sample
+                if let Some((path, browser)) = sample
                     && !ctx.any_popup_open()
                 {
                     if let Ok(name) = path.into_os_string().into_string() {
-                        self.docks
-                            .actions
-                            .push(docks::DockAction::LoadSampler(name));
+                        self.docks.actions.push(if browser {
+                            docks::DockAction::LoadSampler(name)
+                        } else {
+                            docks::DockAction::ExternalSampler(name)
+                        });
                     } else {
                         self.toasts.push(
                             Kind::Info,
@@ -563,6 +565,7 @@ impl RizzUi {
             GuardedAction::New => model.apply(ModelAction::Command(CommandId::NewProject)),
             GuardedAction::Open => model.apply(ModelAction::Command(CommandId::OpenProject)),
             GuardedAction::OpenRecent(f) => model.apply(ModelAction::OpenRecent(f)),
+            GuardedAction::OpenBrowserSong(f) => model.apply(ModelAction::OpenBrowserSong(f)),
             GuardedAction::Close => {
                 self.allow_close = true;
                 self.close_confirmed = true;

@@ -80,7 +80,7 @@ impl Studio {
             self.tone_browser(&ctx, session);
             return;
         }
-        if let Some((path, _)) = &self.replace_sample {
+        if let Some((path, ..)) = &self.replace_sample {
             let prompt = egui::Modal::new(egui::Id::unique("replace_sample")).show(&ctx, |ui| {
                 ui.set_width((ctx.content_rect().width() - 50.).clamp(240., 420.));
                 ui.heading("Replace sampler draft?");

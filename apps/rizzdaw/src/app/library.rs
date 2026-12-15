@@ -133,6 +133,14 @@ impl Audio {
     }
 }
 
+#[derive(Default, Clone, Copy)]
+enum Tuning {
+    #[default]
+    Unknown,
+    Unpitched,
+    Shift(i8),
+}
+
 #[derive(Default)]
 struct Recipe {
     style: Option<(&'static str, Option<StylePreview>)>,
@@ -143,6 +151,7 @@ struct Recipe {
     rack: bool,
     looped: bool,
     sync_from: Option<f64>,
+    tuning: Tuning,
     tempo: f64,
 }
 
@@ -212,32 +221,63 @@ fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, Str
     if recipe.looped && left.len() > rate as usize * 24 {
         return Err("Use loops up to 24 seconds for preview".into());
     }
-    let mut frames = left
+    let frames: Vec<_> = left
         .iter()
         .zip(right)
         .take(rate as usize * if recipe.looped { 24 } else { MAX_SECONDS })
         .map(|(&l, &r)| [l * 0.5, r * 0.5])
         .collect();
-    let mut title = recipe.title;
-    if let Some(source) = recipe.sync_from {
-        frames = crate::sampler::fit_loop(frames, rate, source / recipe.tempo)?;
-        title = format!("{} BPM · {title}", recipe.tempo);
+    drop(audio);
+    if cancel.load(Relaxed) {
+        return Err("Preview cancelled".into());
     }
+    let tuning = match recipe.tuning {
+        Tuning::Shift(_) if !crate::sampler::tonal(&frames, rate) => Tuning::Unpitched,
+        other => other,
+    };
+    let shift = match tuning {
+        Tuning::Shift(n) => n,
+        _ => 0,
+    };
+    let ratio = recipe.sync_from.map_or(1., |source| source / recipe.tempo);
+    let (frames, applied) = crate::sampler::fit_loop(frames, rate, ratio, shift, cancel)?;
+    let pitch = match tuning {
+        Tuning::Unknown => "Original pitch · key unclear".into(),
+        Tuning::Unpitched => "Original pitch · unpitched".into(),
+        Tuning::Shift(0) => "Original pitch · in key".into(),
+        Tuning::Shift(_) if applied == 0 => "Original pitch · fit limit".into(),
+        Tuning::Shift(_) => format!("{applied:+} st"),
+    };
+    let title = if recipe.sync_from.is_some() {
+        format!("{pitch} · {} BPM · {}", recipe.tempo, recipe.title)
+    } else {
+        format!("{pitch} · {}", recipe.title)
+    };
     Ok(Audio::new(frames, rate, recipe.looped, title))
 }
 
+struct PendingMidi {
+    target: Option<rizz_core::TrackId>,
+    reply: pattern::Pending,
+    _permit: Arc<()>,
+    path: String,
+    epoch: u64,
+}
+
 pub(super) struct Library {
+    escape_frame: Option<u64>,
     forge: Option<actions::PendingForge>,
     epoch: Option<u64>,
     style_preview: Option<StylePreview>,
     style: Option<actions::PendingStyle>,
     key: u8,
+    keyed_preview: bool,
     pub view: LibraryView,
     scan: Latest<index::Index>,
     decode: Latest<Audio>,
     player: Audition,
     silent: bool,
-    midi: Option<pattern::Pending>,
+    midi: Option<PendingMidi>,
 }
 
 impl Library {
@@ -247,11 +287,13 @@ impl Library {
 
     pub fn new(root: Option<&Path>) -> Self {
         let mut library = Self {
+            escape_frame: None,
             forge: None,
             epoch: None,
             style_preview: None,
             style: None,
             key: 60,
+            keyed_preview: false,
             view: LibraryView {
                 sync: true,
                 tempo: 120.,
@@ -309,10 +351,18 @@ impl Library {
             recipe.midi = item.kind == SoundKind::Midi;
             recipe.rack = item.kind == SoundKind::Rack;
             recipe.looped = item.category == "Loops";
+            if item.kind == SoundKind::Audio {
+                recipe.tuning = index::tuning(item, self.key);
+            }
             if self.view.sync && recipe.looped {
                 recipe.sync_from = item.bpm;
             }
         }
+        self.keyed_preview = recipe.preset.is_some()
+            || recipe
+                .effect
+                .is_some_and(|(kind, _)| !matches!(kind, SoundKind::DrumKit(_)))
+            || matches!(recipe.tuning, Tuning::Shift(_));
         let file = PathBuf::from(&path);
         self.decode
             .request(Box::new(move |cancel| decode(&file, cancel, recipe)));
@@ -321,6 +371,7 @@ impl Library {
     }
 
     pub fn stop(&mut self) {
+        self.keyed_preview = false;
         self.decode.cancel();
         self.player.stop();
         self.view.preview = None;
@@ -329,6 +380,9 @@ impl Library {
     }
 
     pub fn remember(&mut self, path: &str) {
+        if path.is_empty() || self.view.recent.first().is_some_and(|p| p == path) {
+            return;
+        }
         let recent = Arc::make_mut(&mut self.view.recent);
         recent.retain(|p| p != path);
         recent.insert(0, path.to_owned());
@@ -344,25 +398,104 @@ impl Library {
         }
     }
 
-    pub fn add_midi(
+    pub(super) fn capture_escape(&mut self, ctx: &egui::Context) {
+        // Raw events survive egui's drag cancellation. Keep the veto across
+        // layout retries of this frame, even when the retry has no events.
+        if ctx.input(|i| {
+            i.raw.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key {
+                        key: egui::Key::Escape,
+                        pressed: true,
+                        ..
+                    }
+                )
+            })
+        }) {
+            self.escape_frame = Some(ctx.cumulative_frame_nr());
+        }
+    }
+
+    pub(super) fn escape_pressed(&self, ctx: &egui::Context) -> bool {
+        self.escape_frame == Some(ctx.cumulative_frame_nr())
+    }
+
+    pub(super) fn cancel_midi(&mut self) {
+        self.midi = None;
+    }
+
+    pub(super) fn guard_midi_publication(&mut self, ctx: &egui::Context, session: &crate::Session) {
+        self.check_midi_epoch(session.studio_epoch());
+        // A local rack draft doesn't advance the document generation.
+        if self.escape_pressed(ctx)
+            || self
+                .midi
+                .as_ref()
+                .and_then(|m| m.target)
+                .is_some_and(|id| session.rack_draft_pending(ctx, id))
+        {
+            self.cancel_midi();
+        }
+    }
+
+    pub(super) fn check_midi_epoch(&mut self, epoch: u64) {
+        if self.midi.as_ref().is_some_and(|m| m.epoch != epoch) {
+            self.cancel_midi();
+        }
+    }
+
+    fn place_midi(
         &mut self,
         session: &mut crate::Session,
         path: &str,
         at: i64,
+        target: Option<rizz_core::TrackId>,
     ) -> Result<(), String> {
-        if self.midi.is_some() || session.media.importing() || session.is_saving() {
+        if self.midi.is_some()
+            || self.style.is_some()
+            || session.media.importing()
+            || session.is_saving()
+            || session.recovery_path().is_some()
+        {
             return Err("Finish saving or importing first".into());
         }
         let mut roll = MidiStudio::default();
         roll.import_path(Path::new(path))?;
-        let edit = pattern::Edit::recorded(
-            session,
-            rizz_core::Ticks(at),
-            roll.save(),
-            roll.length_ticks(),
-        );
-        self.midi = Some(session.import_pattern(edit)?);
-        self.remember(path);
+        let permit = Arc::new(());
+        let edit = pattern::Edit::browser(session, rizz_core::Ticks(at), &roll, target, &permit)?;
+        self.midi = Some(PendingMidi {
+            target,
+            reply: session.import_pattern(edit)?,
+            _permit: permit,
+            epoch: session.studio_epoch(),
+            path: path.to_owned(),
+        });
+        Ok(())
+    }
+
+    pub(super) fn sync_tonic(&mut self, ctx: &egui::Context) {
+        let key = SoundKind::audition_key(ctx);
+        if key != self.key && self.keyed_preview {
+            self.stop();
+            self.view.wave = None;
+        }
+        self.key = key;
+    }
+
+    pub(super) fn poll_midi(&mut self, ctx: &egui::Context, epoch: u64) -> Result<(), String> {
+        self.check_midi_epoch(epoch);
+        if let Some(pending) = self.midi.take() {
+            match pending.reply.try_recv() {
+                Ok(Ok(_)) => {
+                    self.remember(&pending.path);
+                    ctx.request_repaint();
+                }
+                Ok(Err(e)) => return Err(e),
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.midi = Some(pending),
+                Err(_) => return Err("MIDI import interrupted".into()),
+            }
+        }
         Ok(())
     }
 
@@ -373,28 +506,9 @@ impl Library {
         visible: bool,
     ) -> Result<(), String> {
         self.view.null_audio = null_audio;
-        let key = SoundKind::audition_key(ctx);
-        if key != self.key
-            && self
-                .view
-                .preview
-                .as_deref()
-                .is_some_and(|path| path.starts_with("rizz://Forge/"))
-        {
-            self.stop();
-            self.view.wave = None;
-        }
-        self.key = key;
+        self.sync_tonic(ctx);
         if (null_audio && !self.silent) || !visible {
             self.stop();
-        }
-        if let Some(reply) = self.midi.take() {
-            match reply.try_recv() {
-                Ok(Ok(_)) => ctx.request_repaint(),
-                Ok(Err(e)) => return Err(e),
-                Err(std::sync::mpsc::TryRecvError::Empty) => self.midi = Some(reply),
-                Err(_) => return Err("MIDI import interrupted".into()),
-            }
         }
         if let Some(result) = self.scan.poll() {
             ctx.request_repaint();
@@ -415,14 +529,20 @@ impl Library {
             self.view.loading = false;
             ctx.request_repaint();
             if let Err(error) = result.and_then(|audio| {
-                self.view.wave = Some(Arc::new(audio.wave));
-                if self.silent {
-                    return Ok(());
+                if audio.frames.is_empty() {
+                    return Err("Empty preview".into());
                 }
-                self.player.play(audio.frames, audio.rate, audio.repeat)
+                if !self.silent {
+                    self.player.play(audio.frames, audio.rate, audio.repeat)?;
+                }
+                self.view.wave = Some(Arc::new(audio.wave));
+                Ok::<(), String>(())
             }) {
                 self.stop();
                 return Err(format!("Preview: {error}"));
+            }
+            if let Some(path) = self.view.preview.clone() {
+                self.remember(&path);
             }
         }
         if let Some(wave) = &self.view.wave

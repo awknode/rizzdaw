@@ -12,7 +12,7 @@ fn wav(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
 }
 
-pub(super) fn target(ui: &Ui, button: &Response) -> Option<PathBuf> {
+pub(super) fn target(ui: &Ui, button: &Response) -> Option<(PathBuf, bool)> {
     // Raw OS drops bypass egui hit-testing. Check the clipped layer on the
     // release frame too, even if no hover event preceded it.
     if !button.enabled()
@@ -66,7 +66,7 @@ pub(super) fn target(ui: &Ui, button: &Response) -> Option<PathBuf> {
     if valid && browser.is_some() && ui.input(|i| i.pointer.primary_released()) {
         return button
             .dnd_release_payload::<FileDragPayload>()
-            .map(|file| PathBuf::from(&file.path));
+            .map(|file| (PathBuf::from(&file.path), true));
     }
-    released
+    released.map(|path| (path, false))
 }

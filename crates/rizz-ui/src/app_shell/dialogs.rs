@@ -25,6 +25,8 @@ pub enum GuardedAction {
     Open,
     /// Open a specific recent file.
     OpenRecent(String),
+    /// Keep Files origin through Save, Don't Save and asynchronous resume.
+    OpenBrowserSong(String),
     /// Close the window.
     Close,
 }
@@ -81,7 +83,9 @@ impl UnsavedDialog {
         let verb = match action {
             GuardedAction::Close => "closing",
             GuardedAction::New => "creating a new project",
-            GuardedAction::Open | GuardedAction::OpenRecent(_) => "opening another project",
+            GuardedAction::Open
+            | GuardedAction::OpenRecent(_)
+            | GuardedAction::OpenBrowserSong(_) => "opening another project",
         };
         let modal = egui::Modal::new(Id::unique("rizz-unsaved"))
             .backdrop_color(Color32::from_black_alpha(150))

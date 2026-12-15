@@ -988,6 +988,21 @@ impl UiModel for Session {
         names
     }
     fn apply(&mut self, action: ModelAction) -> ActionResult {
+        if let ModelAction::ImportBrowserAudio {
+            path,
+            track,
+            at_ticks,
+        } = action
+        {
+            return self.apply_with_source(
+                ModelAction::ImportFiles {
+                    paths: vec![(&path).into()],
+                    track,
+                    at_ticks,
+                },
+                crate::media::ImportSource::Browser(path),
+            );
+        }
         self.apply_with_source(action, crate::media::ImportSource::File)
     }
 }
@@ -1065,6 +1080,7 @@ impl Session {
             }
             A::InsertDevice(name) => A::Edit(self.insert(&name)?),
             A::OpenRecent(_)
+            | A::OpenBrowserSong(_)
             | A::Command(
                 CommandId::NewProject
                 | CommandId::OpenProject

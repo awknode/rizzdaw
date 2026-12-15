@@ -36,6 +36,61 @@ use crate::widgets::tabs::segmented;
 mod library;
 pub use library::{LibraryView, Sample, SoundKind, Wave};
 
+/// MIDI stays separate from audio file imports. Capture the document at
+/// drag start, but resolve the lane and its grid only at release.
+#[derive(Clone)]
+pub struct MidiSource {
+    pub path: String,
+    pub catalog: std::sync::Weak<Vec<Sample>>,
+    pub epoch: u64,
+    pub generation: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MidiDestination {
+    NewTrack,
+    Selected(Option<rizz_core::TrackId>),
+    Lane(rizz_core::TrackId, i64),
+    Conflict,
+}
+
+#[derive(Clone)]
+pub struct MidiPlacement {
+    pub source: MidiSource,
+    pub destination: MidiDestination,
+}
+
+impl MidiPlacement {
+    fn id(ctx: &egui::Context) -> egui::Id {
+        egui::Id::unique((ctx.viewport_id(), "browser MIDI placement"))
+    }
+
+    pub fn send(mut self, ctx: &egui::Context) {
+        let id = Self::id(ctx);
+        let pass = ctx.cumulative_pass_nr();
+        ctx.data_mut(|m| {
+            if m.get_temp::<(u64, Self)>(id)
+                .is_some_and(|(p, _)| p == pass)
+            {
+                self.destination = MidiDestination::Conflict;
+            }
+            m.insert_temp(id, (pass, self));
+        });
+    }
+
+    pub fn take(ctx: &egui::Context) -> Option<Self> {
+        let id = Self::id(ctx);
+        let pass = ctx.cumulative_pass_nr();
+        ctx.data_mut(|m| {
+            let pending = m.get_temp::<(u64, Self)>(id);
+            m.remove::<(u64, Self)>(id);
+            pending
+                .filter(|(p, _)| *p == pass)
+                .map(|(_, action)| action)
+        })
+    }
+}
+
 /// A single browser activation for the current UI pass. Device slots carry
 /// both adjacent identity and index so a reordered target can be rejected.
 #[derive(Debug, Clone, Copy)]
@@ -90,12 +145,13 @@ pub enum DockAction {
     InspectSound(String),
     Favorite(String),
     SyncLoops(bool),
-    AddMidi(String),
     LoadKit(String),
     OpenSong(String),
     StopPreview,
     AddSample(String),
     LoadSampler(String),
+    /// WAV from the OS dropped onto the Sampler launcher.
+    ExternalSampler(String),
     Insert(String),
     Presets(DeviceId),
     PluginControls,
@@ -147,7 +203,7 @@ impl super::RizzUi {
 
     /// Same guard and continuation as a project from the palette.
     pub fn open_song(&mut self, path: String, model: &mut dyn UiModel) {
-        self.guard(super::GuardedAction::OpenRecent(path), model);
+        self.guard(super::GuardedAction::OpenBrowserSong(path), model);
     }
     pub fn project_docks(&mut self, input: DockInput) {
         self.docks.live = Some(input);

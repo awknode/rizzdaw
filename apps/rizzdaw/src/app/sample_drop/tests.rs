@@ -97,6 +97,14 @@ fn exercise(floating: bool) {
         std::thread::sleep(Duration::from_millis(2));
     }
     let patch = &app.session.studio_data().expect("decoded sampler draft")["sampler"];
+    if floating {
+        assert!(app.session.settings.sound_recent.is_empty());
+    } else {
+        assert_eq!(
+            app.session.settings.sound_recent.as_slice(),
+            [path.to_str().unwrap()]
+        );
+    }
     assert_eq!(patch["source"]["File"]["path"], serde_json::json!(path));
     assert_eq!(app.session.document().tracks().len(), tracks);
     assert!(app.session.document().media().is_empty());
