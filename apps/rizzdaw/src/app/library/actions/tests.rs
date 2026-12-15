@@ -218,10 +218,16 @@ fn browser_forge_enter_and_track_drop_wait_for_draft_then_cancel_or_apply() {
     let before = app.session.document().clone();
     let depth = app.session.undo_len();
     let expected = Some((*id, "Crosswalk"));
-    let load = |h: &mut Harness<'_, Option<(RizzApp, TrackId)>>, release: mpsc::Sender<()>| {
+    let load = |h: &mut Harness<'_, Option<(RizzApp, TrackId)>>,
+                release: mpsc::Sender<()>,
+                input: &str| {
         let app = &mut h.state_mut().as_mut().unwrap().0;
         assert_eq!(app.take_forge_preset(), None);
-        assert!(app.windows.forge.open && app.windows.forge.browser_draft().is_none());
+        assert!(app.windows.forge.open, "{input}: Forge did not open");
+        assert!(
+            app.windows.forge.browser_draft().is_none(),
+            "{input}: early draft"
+        );
         release.send(()).unwrap();
         let until = std::time::Instant::now() + Duration::from_secs(30);
         loop {
@@ -252,7 +258,7 @@ fn browser_forge_enter_and_track_drop_wait_for_draft_then_cancel_or_apply() {
             clips: vec![],
         }))
         .unwrap();
-    load(&mut h, release);
+    load(&mut h, release, "Enter");
     h.get_by_label("Cancel").click();
     h.run_steps(4);
     let app = &mut h.state_mut().as_mut().unwrap().0;
@@ -278,7 +284,7 @@ fn browser_forge_enter_and_track_drop_wait_for_draft_then_cancel_or_apply() {
     h.run_steps(2);
     h.drop_at(end);
     h.run_steps(3);
-    load(&mut h, release);
+    load(&mut h, release, "drop");
     let app = &h.state().as_ref().unwrap().0;
     assert_eq!(
         app.files.view.favorites.as_slice(),
@@ -727,6 +733,39 @@ fn browser_slot_order_is_checked_and_chain_undo_restores_document() {
     assert_eq!(app.session.undo_len(), depth + 1);
     app.session.apply(ModelAction::Undo).unwrap();
     assert_eq!(app.session.document(), &before);
+}
+
+#[test]
+fn vetoed_forge_close_cannot_discard_a_later_edit() {
+    use rizz_ui::app_shell::dialogs::GuardedAction;
+
+    let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut app =
+        RizzApp::null_audio(&egui::Context::default(), root.path().join("profile")).unwrap();
+    let (session, id) = crate::windows::forge_synth(root.path());
+    app.session = session;
+    app.shell
+        .resume_after_save(GuardedAction::Close, &mut app.session);
+    app.windows.forge.begin_test_conversion(&app.session, id);
+    assert!(app.shell.take_close_confirmed());
+    assert!(app.guard_close().unwrap_err().contains("Forge"));
+    assert!(
+        app.open_welcome_project(root.path().join("unopened.rizz"))
+            .unwrap_err()
+            .contains("Forge")
+    );
+    app.windows.forge = Default::default();
+    app.session
+        .apply(ModelAction::Edit(EditCommand::AddTrack {
+            id: TrackId::new(),
+            name: "After veto".into(),
+            color: Rgb::new(50, 90, 80),
+            index: None,
+        }))
+        .unwrap();
+    assert!(app.session.is_dirty());
+    assert!(!app.shell.request_close(&app.session));
+    assert!(app.shell.unsaved_dialog_open());
 }
 
 #[test]

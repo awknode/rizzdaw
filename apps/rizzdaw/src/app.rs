@@ -153,14 +153,23 @@ impl RizzApp {
             self.shell.resume_after_save(action, &mut self.session);
         }
         if ctx.input(|i| i.viewport().close_requested()) {
-            if let Err(message) = self.guard_replacement() {
+            if let Err(message) = self.guard_close() {
                 self.shell.toasts_mut().push(Kind::Error, message);
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            } else if !self.in_arrangement()
-                || self.session.is_saving()
-                || !self.shell.request_close(&self.session)
-            {
+            } else if !self.in_arrangement() || self.session.is_saving() {
+                self.shell.revoke_close();
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            } else if !self.shell.request_close(&self.session) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            } else {
+                // Nothing may create a new draft or change the document
+                // after the last close check in this frame.
+                if let Err(e) = self.session.end_frame() {
+                    self.shell.revoke_close();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                    self.windows.error = Some(e);
+                }
+                return;
             }
         }
         for message in self.session.notices.drain(..) {
@@ -313,6 +322,18 @@ impl RizzApp {
         self.windows.forge.guard_replacement(&self.session)
     }
 
+    fn guard_close(&mut self) -> Result<(), String> {
+        self.guard_replacement()
+            .inspect_err(|_| self.shell.revoke_close())
+    }
+
+    /// Welcome receives demo and generated paths asynchronously. Check the
+    /// current local draft as well as the session before installing a song.
+    pub fn open_welcome_project(&mut self, path: PathBuf) -> Result<(), String> {
+        self.guard_replacement()?;
+        self.session.open(path)
+    }
+
     fn project_ready(&self) -> bool {
         self.in_arrangement()
             && !self.canvas.visible()
@@ -432,7 +453,7 @@ impl RizzApp {
             self.windows.error = Some(e);
         }
         if self.shell.take_close_confirmed() {
-            if let Err(message) = self.guard_replacement() {
+            if let Err(message) = self.guard_close() {
                 self.shell.toasts_mut().push(Kind::Error, message);
             } else {
                 self.link.disconnect();

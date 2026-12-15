@@ -182,7 +182,7 @@ impl RizzUi {
     /// [`Self::take_close_confirmed`] turns `true` once the user decides to
     /// close (R-UI-09).
     pub fn request_close(&mut self, model: &dyn UiModel) -> bool {
-        if self.allow_close || !model.is_dirty() {
+        if std::mem::take(&mut self.allow_close) || !model.is_dirty() {
             return true;
         }
         if !self.unsaved.is_open() {
@@ -194,6 +194,13 @@ impl RizzUi {
     /// Returns `true` once after the user confirmed closing in the dialog.
     pub fn take_close_confirmed(&mut self) -> bool {
         std::mem::take(&mut self.close_confirmed)
+    }
+
+    /// A host-only draft or operation vetoed this close. A subsequent
+    /// request must ask about any unsaved work again.
+    pub fn revoke_close(&mut self) {
+        self.allow_close = false;
+        self.close_confirmed = false;
     }
 
     /// Draws one frame of the whole UI into `ui` (the root `Ui` from
