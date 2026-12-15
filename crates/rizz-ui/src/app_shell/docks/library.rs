@@ -218,6 +218,44 @@ impl Results {
                 .read_response(id)
                 .is_some_and(|r| ui.max_rect().contains(r.rect.center()))
         });
+        // show_rows builds an overscan row even when its centre is outside
+        // the pointer clip. Bound the tools (including the optional wave)
+        // before allocating results above the mixer, not just their labels.
+        let reserve = 2. * (ROW_HEIGHT + ui.spacing().item_spacing.y);
+        let changed = egui::ScrollArea::vertical()
+            .id_salt("library tools")
+            .min_scrolled_height(32.)
+            .max_height((ui.available_height() - reserve).max(32.))
+            .auto_shrink([false, true])
+            .show(ui, |ui| self.tools(ui, view, query, popup, actions))
+            .inner;
+        if self.rows.is_empty() {
+            return;
+        }
+        let mut scroll = egui::ScrollArea::vertical()
+            .id_salt("samples")
+            .min_scrolled_height(ROW_HEIGHT)
+            .auto_shrink([false, false]);
+        if changed {
+            scroll = scroll.vertical_scroll_offset(0.);
+        }
+        scroll.show_rows(ui, ROW_HEIGHT, self.rows.len(), |ui, rows| {
+            for row in rows {
+                let sample = &view.samples[self.rows[row]];
+                ui.push_id(&sample.path, |ui| sample.row(ui, view, popup, actions));
+            }
+        });
+    }
+
+    fn tools(
+        &mut self,
+        ui: &mut Ui,
+        view: &LibraryView,
+        query: &str,
+        popup: bool,
+        actions: &mut Vec<DockAction>,
+    ) -> bool {
+        ui.spacing_mut().item_spacing.y = 3.;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.;
             ui.add_space(8.);
@@ -388,12 +426,12 @@ impl Results {
             } else if view.status.is_empty() {
                 "Choose a folder with audio, MIDI or RizzDAW projects."
             } else {
-                return;
+                return changed;
             };
             egui::Frame::NONE.inner_margin(8).show(ui, |ui| {
                 ui.label(signal::hint(guidance));
             });
-            return;
+            return changed;
         }
         ui.horizontal(|ui| {
             ui.add_space(8.);
@@ -416,18 +454,7 @@ impl Results {
                 .truncate(),
             );
         });
-        let mut scroll = egui::ScrollArea::vertical()
-            .id_salt("samples")
-            .auto_shrink([false, false]);
-        if changed {
-            scroll = scroll.vertical_scroll_offset(0.);
-        }
-        scroll.show_rows(ui, ROW_HEIGHT, self.rows.len(), |ui, rows| {
-            for row in rows {
-                let sample = &view.samples[self.rows[row]];
-                ui.push_id(&sample.path, |ui| sample.row(ui, view, popup, actions));
-            }
-        });
+        changed
     }
 }
 

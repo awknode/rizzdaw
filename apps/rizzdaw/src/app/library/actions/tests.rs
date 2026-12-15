@@ -140,6 +140,79 @@ fn browser_actual_chain_drag_to_slot_and_favorite_survive_native_undo() {
 }
 
 #[test]
+fn browser_enter_guards_pending_import_and_clean_open_changes_epoch_once() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let song = dir.path().join("Target.rizz");
+    let midi = dir.path().join("Pending.mid");
+    std::fs::write(
+        &midi,
+        b"MThd\0\0\0\x06\0\0\0\x01\0\x60MTrk\0\0\0\x0c\0\x90\x3c\x64\x60\x80\x3c\0\0\xff\x2f\0",
+    )
+    .unwrap();
+    let (mut source, id) = setup(&egui::Context::default(), dir.path());
+    source.session.save_as(&song).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while source.session.is_saving() {
+        assert!(std::time::Instant::now() < deadline);
+        source.session.tick().unwrap();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    drop(source);
+    for pending in [false, true] {
+        // Drive the installed arrangement route without polling the render
+        // queue: the pending case must be dirty *before* the first undo edit.
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(1280., 850.))
+            .build_ui_state(
+                |ui, app: &mut Option<RizzApp>| {
+                    let app = app.get_or_insert_with(|| {
+                        let mut app = RizzApp::null_audio(ui.ctx(), dir.path()).unwrap();
+                        let mut item = Sample::new(song.to_str().unwrap().into(), "Target.rizz");
+                        item.kind = SoundKind::Project;
+                        app.files.view.samples = Arc::new(vec![item]);
+                        app.shell.layout.browser_open = true;
+                        app.shell.layout.browser_tab =
+                            rizz_ui::app_shell::layout::BrowserTab::Files;
+                        app
+                    });
+                    app.arrangement(ui, Workspace::default());
+                },
+                None,
+            );
+        h.run_steps(4);
+        h.get_by_label("Target.rizz").focus();
+        h.run_steps(2);
+        let app = h.state_mut().as_mut().unwrap();
+        if pending {
+            app.files
+                .add_midi(&mut app.session, midi.to_str().unwrap(), 0)
+                .unwrap();
+        }
+        let before = app.session.document().clone();
+        let epoch = app.session.studio_epoch();
+        assert_eq!(app.session.undo_len(), 0);
+        assert_eq!(app.session.is_dirty(), pending);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+        let app = h.state().as_ref().unwrap();
+        assert_eq!(app.shell.unsaved_dialog_open(), pending);
+        if pending {
+            h.get_by_label("Cancel").click();
+            h.run_steps(4);
+            let app = h.state().as_ref().unwrap();
+            assert!(!app.shell.unsaved_dialog_open());
+            assert!(Arc::ptr_eq(&before, app.session.document()));
+            assert_eq!(app.session.studio_epoch(), epoch);
+            assert!(app.session.is_dirty());
+        } else {
+            assert_eq!(app.session.studio_epoch(), epoch + 1);
+            assert_eq!(app.session.project_path(), Some(song.as_path()));
+            assert!(app.session.document().track(id).is_some());
+        }
+    }
+}
+
+#[test]
 fn browser_slot_order_is_checked_and_chain_undo_restores_document() {
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let (mut app, id) = setup(&egui::Context::default(), dir.path());
