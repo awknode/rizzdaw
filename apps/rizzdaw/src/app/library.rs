@@ -1,4 +1,5 @@
 //! Folder indexing and preview decoding run independently of UI and engine.
+mod actions;
 mod index;
 #[cfg(test)]
 mod tests;
@@ -187,6 +188,7 @@ fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, Str
 }
 
 pub(super) struct Library {
+    style: Option<actions::PendingStyle>,
     key: u8,
     pub view: LibraryView,
     scan: Latest<index::Index>,
@@ -199,6 +201,7 @@ pub(super) struct Library {
 impl Library {
     pub fn new(root: Option<&Path>) -> Self {
         let mut library = Self {
+            style: None,
             key: 60,
             view: LibraryView {
                 sync: true,

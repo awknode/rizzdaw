@@ -99,7 +99,7 @@ fn add_native(items: &mut Vec<Sample>) {
         SoundKind::Style("minimal"),
         "Styles",
         "Glass Orchard",
-        "study light · Dm Am · 114 BPM · copy CLI command",
+        "study light · Dm Am · 114 BPM · new song",
     );
 }
 
