@@ -52,6 +52,7 @@ fn pcm(
 #[test]
 #[ignore = "eight-bar release journey, including 16-copy unison"]
 fn verified_c1_wobble() {
+    let mut mismatches = Vec::new();
     for (bpm, expected) in [(140, 7.), (150, 7.5)] {
         let temp = Staging::new(&std::env::temp_dir()).unwrap();
         let starter = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
@@ -83,13 +84,25 @@ fn verified_c1_wobble() {
         let doc = (*original).clone().with_tracks(vec![Arc::new(bass)]);
         let factory = DspProcessorFactory::new();
         let worker = ProjectForge::new(&path, &NoCodec, &factory);
-        for unison in [1, 16] {
+        // In addition to the wide saw sweep and 16-copy stress case, use
+        // a dark square for the one-beat rate measurements. Its odd partials
+        // are separated by 65 Hz. The low-pass sweep (49–129 Hz) keeps its
+        // fifth and higher harmonics on the sloping side of the filter,
+        // where log cutoff closely tracks the dB envelope. A wide sweep
+        // flattens the top of the envelope for much of a single quarter.
+        for (unison, pattern) in [(1, false), (16, false), (1, true)] {
             let id = DeviceId::new();
-            let patch = json!({"version":1,"set":{
+            let mut patch = json!({"version":1,"set":{
                 "osc1.table":"Basic","osc1.pos":0.5,"osc1.unison":unison,"osc1.level":0.45,
                 "filter1.mode":"low","filter1.cutoff":0.534,"filter1.resonance":0.35,
                 "lfo1.global":true,"lfo1.origin":"transport","lfo1.shape":"sine","lfo1.sync":"1/8T","lfo1.bipolar":true},
                 "route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.32}]});
+            if pattern {
+                patch["set"]["osc1.pos"] = json!(1.0);
+                patch["set"]["filter1.cutoff"] = json!(0.2);
+                patch["set"]["lfo1.phase"] = json!(0.25);
+                patch["route"][0]["depth"] = json!(0.07);
+            }
             let slot = NativeInstrumentSlot {
                 id,
                 enabled: true,
@@ -98,7 +111,11 @@ fn verified_c1_wobble() {
             let converted = worker
                 .convert(&doc, track.id(), slot.clone(), RATE)
                 .unwrap();
-            let saved = path.with_file_name(format!("C1-{unison}.rizz"));
+            let saved = path.with_file_name(if pattern {
+                "C1-square.rizz".into()
+            } else {
+                format!("C1-{unison}.rizz")
+            });
             save_atomic(
                 &saved,
                 &converted,
@@ -128,11 +145,21 @@ fn verified_c1_wobble() {
             let result = wobble::detect(&envelope, tempo);
             let peak_db = 20. * peak.log10();
             println!(
-                "J1 {bpm} BPM: {:?} Hz, {:.2} dB swing, {peak_db:.2} dBFS",
+                "J1 {bpm} BPM (pattern source: {pattern}): {:?} Hz, {:.2} dB swing, {peak_db:.2} dBFS",
                 result.rate_hz, result.peak_to_trough_db
             );
             assert!((result.rate_hz.unwrap() / expected - 1.).abs() <= 0.02);
             assert!(result.peak_to_trough_db >= 12. && peak_db <= -0.3);
+            if pattern {
+                mismatches.extend(check_retimed_patch(
+                    &host,
+                    &live,
+                    &saved,
+                    track.id(),
+                    id,
+                    &full[0],
+                ));
+            }
             for block in [64, 256, 480, 512, 4096] {
                 for (start, end) in [(0, frame(8)), (frame(2), frame(6))] {
                     if block == 512 && start == 0 {
@@ -140,6 +167,7 @@ fn verified_c1_wobble() {
                     }
                     let actual = pcm(&live, &host, id, block, start, end);
                     for (a, b) in actual.iter().zip(&full) {
+                        assert_eq!(a.len(), end - start);
                         assert_eq!(
                             a.iter()
                                 .zip(&b[start..end])
@@ -152,4 +180,98 @@ fn verified_c1_wobble() {
             }
         }
     }
+    assert!(mismatches.is_empty(), "M7: {mismatches:#?}");
+}
+
+/// Change the clock on the saved, sustained C1 patch, then listen to the
+/// reopened instrument. A stale backing or fixed-rate fallback cannot pass
+/// the four independent beat measurements.
+fn check_retimed_patch(
+    host: &ProjectForge<'_>,
+    doc: &Document,
+    saved: &std::path::Path,
+    owner: rizz_core::TrackId,
+    id: DeviceId,
+    original: &[f32],
+) -> Vec<String> {
+    let rates = ["1/4", "1/8", "1/8T", "1/16"];
+    let steps = rates.map(|rate| json!({"length":"1/4", "rate":rate}));
+    let revised = host
+        .regenerate(doc, owner, |slot, _| {
+            let mut patch: Value = serde_json::from_str(&slot.patch_json)?;
+            // Retiming is a single edit. Preserve the sustained instrument's
+            // initial phase, depth, cutoff and timbre across the round trip.
+            patch["set"]["lfo1.pattern"] = json!({"steps":steps, "mode":"reset"});
+            slot.patch_json = patch.to_string();
+            Ok(())
+        })
+        .unwrap();
+    let path = saved.with_file_name("Rate-pattern.rizz");
+    save_atomic(
+        &path,
+        &revised,
+        &Default::default(),
+        host,
+        &SaveOptions::default(),
+    )
+    .unwrap();
+    let factory = DspProcessorFactory::new();
+    let reader = ProjectForge::new(&path, &NoCodec, &factory);
+    let reopened = open_project(&path, &reader).unwrap().document;
+    let wrapper = |d: &Document| d.track(owner).unwrap().clips()[0].media();
+    assert_ne!(wrapper(doc), wrapper(&reopened));
+    assert_eq!(
+        wrapper(&open_project(saved, host).unwrap().document),
+        wrapper(doc)
+    );
+    let bpm = doc.tempo().get();
+    let edge = |beat: usize| (beat as f64 * 60. * f64::from(RATE) / bpm).round() as usize;
+    let end = edge(9);
+    let full = pcm(&reopened, &reader, id, 480, 0, end);
+    assert!(
+        full[0]
+            .iter()
+            .zip(original)
+            .any(|(&a, &b)| (a - b).abs() > 0.001)
+    );
+    let seek = edge(6) + 137;
+    let range = pcm(&reopened, &reader, id, 4096, seek, end);
+    for (a, b) in range.iter().zip(&full) {
+        assert_eq!(a.len(), end - seek);
+        assert_eq!(b.len(), end);
+        assert!(
+            a.iter()
+                .zip(&b[seek..])
+                .all(|(x, y)| x.to_bits() == y.to_bits())
+        );
+    }
+    let mono: Vec<_> = full[0]
+        .iter()
+        .zip(&full[1])
+        .map(|(&l, &r)| (f64::from(l) + f64::from(r)) * 0.5)
+        .collect();
+    let report = spectral::analyze(&mono, RATE, 0..end, Some(bpm)).unwrap();
+    let mut mismatches = Vec::new();
+    for (i, label) in rates.into_iter().enumerate() {
+        let beat = edge(4 + i)..edge(5 + i);
+        let envelope: Vec<_> = report
+            .frames
+            .iter()
+            .filter(|frame| beat.contains(&(frame.at_sample as usize)))
+            .map(|frame| frame.wobble_dbfs)
+            .collect();
+        let detected = wobble::detect(&envelope, bpm);
+        let target = bpm * (i + 1) as f64 / 60.;
+        println!("M7 {bpm} BPM: expected {label}, got {detected:?}");
+        if detected.division != label
+            || !detected
+                .rate_hz
+                .is_some_and(|hz| (hz / target - 1.).abs() <= 0.03)
+        {
+            mismatches.push(format!(
+                "{bpm} BPM, expected {label} ({target} Hz): {detected:?}"
+            ));
+        }
+    }
+    mismatches
 }
