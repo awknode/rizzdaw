@@ -313,10 +313,18 @@ pub(crate) fn process_graph(
     // The schedule guarantees all incoming edges point into `done`.
     for (i, info) in plan.tracks.iter().enumerate() {
         let (done, rest) = rt.tracks.split_at_mut(i);
-        let t = &mut rest[0];
+        let (current, later) = rest.split_at_mut(1);
+        let t = &mut current[0];
+        let mut rack = crate::modulators::inserts::rack_owner(info)
+            .and_then(|owner| owner.checked_sub(i + 1))
+            .and_then(|j| later.get_mut(j))
+            .and_then(|parent| parent.modulation.as_deref_mut());
         let (l, r) = (&mut t.l[..n], &mut t.r[..n]);
+        if let Some(plan) = rack.as_deref_mut() {
+            crate::modulators::inserts::advance(plan, positions, &rt.history, done, true);
+        }
         if let Some(modulation) = &mut t.modulation {
-            crate::modulators::inserts::advance(modulation, positions, &rt.history, done);
+            crate::modulators::inserts::advance(modulation, positions, &rt.history, done, false);
         }
         if let (Some(state), Some(source)) = (&mut t.forge, &info.forge) {
             let node = &mut state.node;
@@ -379,7 +387,7 @@ pub(crate) fn process_graph(
             [l, r],
             positions,
             (time, plan.time_map()),
-            (&rt.history, t.modulation.as_deref_mut()),
+            (&rt.history, rack.or(t.modulation.as_deref_mut())),
             Some((done, master)),
         );
         if let Some(channel) = &mut t.channel {

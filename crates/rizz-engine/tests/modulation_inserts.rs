@@ -291,6 +291,126 @@ fn prepared_prefix_bound_and_hosted_slots_fail_closed() {
 }
 
 struct ReadPan;
+struct RackProbe;
+impl rizz_engine::ProcessorFactory for RackProbe {
+    fn create(
+        &self,
+        kind: BuiltinKind,
+        _: &rizz_core::DeviceSlot,
+    ) -> Result<Box<dyn Processor>, String> {
+        match kind {
+            BuiltinKind::GainPan => Ok(Box::new(ReadPan)),
+            BuiltinKind::Compressor => Ok(Box::new(LatencyProc::new(64))),
+            _ => Err("Unexpected rack stage".into()),
+        }
+    }
+}
+
+fn rack_owner(p: &mut Proj) -> Track {
+    use rizz_engine::mix::{MusicRack, RackChain, RackControl, RackStage};
+    let chain = |delay: bool| {
+        let mut stages = Vec::new();
+        if delay {
+            stages.push(RackStage {
+                kind: BuiltinKind::Compressor,
+                enabled: true,
+                params: Default::default(),
+            });
+        }
+        stages.push(RackStage {
+            kind: BuiltinKind::GainPan,
+            enabled: true,
+            params: [(
+                "pan".into(),
+                RackControl {
+                    value: 0.,
+                    mapping: Some((7, 0.5, -0.5)),
+                },
+            )]
+            .into(),
+        });
+        RackChain {
+            name: "Layer".into(),
+            mute: false,
+            gain_db: 0.,
+            pan: -1.,
+            tone: serde_json::from_value(json!("Silk")).unwrap(),
+            keys: [0, 127],
+            velocities: [1, 127],
+            transpose: 0,
+            swing: 0.,
+            beats: 1,
+            stages,
+        }
+    };
+    let rack = MusicRack {
+        version: 1,
+        name: "Probe".into(),
+        bypass: false,
+        instrument: false,
+        labels: Default::default(),
+        macros: [0.25; 8],
+        chains: vec![chain(false), chain(true)],
+    };
+    let media = p.mono(dc(0., 24000));
+    track(vec![clip(media, 0, BEAT)])
+        .with_solo(true)
+        .with_passthrough(Passthrough::from_json(
+            json!({(MusicRack::KEY):rack}).to_string(),
+        ))
+}
+
+fn rack_pcm(p: &Proj, block: usize) -> Vec<f32> {
+    let plan = compile(&p.doc, &p.media, &RackProbe, &NoPlugins, cfg(block)).unwrap();
+    assert_eq!(plan.output_latency(), 64);
+    let mut driver = OfflineRenderer::new(Arc::new(plan), block).unwrap();
+    guarded(&mut driver, 2048)
+}
+
+#[test]
+fn rack_maps_one_clamped_macro_to_reversed_ranges_at_each_stage_clock() {
+    let mut p = Proj::new();
+    let owner = rack_owner(&mut p);
+    let slots=[(7,-0.5),(1,1.)].map(|(slot,depth)|json!({"slot":slot,"source":{"type":"lfo","shape":"square","sync":"1/64","retrigger":"transport"},"targets":[{"param":"rack.macro.8","depth":depth,"polarity":"bipolar"}]}));
+    p.add_track(modulated(owner.clone(), slots.into()));
+    // At 120 BPM a half-period is 750 samples. Two equal lanes sum to
+    // 2*(.5-.75) before the edge and 2*(.5-0) after the edge.
+    for block in [64, 256, 480, 512, 4096] {
+        let pcm = rack_pcm(&p, block);
+        assert!(pcm[64..814].iter().all(|&v| v == -0.5));
+        assert!(pcm[814..1564].iter().all(|&v| v == 1.));
+    }
+    p.replace_track(owner);
+    assert_eq!(rack_pcm(&p, 256)[100], 0.5);
+}
+
+#[test]
+fn rack_shared_follower_advances_once_and_feedback_or_unmapped_slots_are_dormant() {
+    let mut p = Proj::new();
+    let owner = rack_owner(&mut p);
+    let media = p.mono(dc(1., 24000));
+    let key = hard_left(track(vec![clip(media, 0, BEAT)]));
+    let mut route = follower(key.id(), DeviceId::new());
+    route["targets"][0] = json!({"param":"rack.macro.8","depth":0.5,"polarity":"unipolar"});
+    p.add_track(modulated(owner.clone(), vec![route.clone()]));
+    p.add_track(key);
+    for block in [64, 480, 4096] {
+        let pcm = rack_pcm(&p, block);
+        assert!(
+            (pcm[111] - (0.5 - 10_f32.powf(-3. / 20.))).abs() < 1e-5,
+            "{}",
+            pcm[111]
+        );
+    }
+    let mut unused = route.clone();
+    unused["targets"][0]["param"] = json!("rack.macro.1");
+    route["source"]["from"] = json!(owner.id());
+    // The group feeds its own input lanes only through the invalid follower.
+    for dormant in [route, unused] {
+        p.replace_track(modulated(owner.clone(), vec![dormant]));
+        assert_eq!(rack_pcm(&p, 256)[111], 0.5);
+    }
+}
 impl Processor for ReadPan {
     fn params(&self) -> &'static [rizz_core::params::ParamDesc] {
         rizz_dsp::builtin_params(BuiltinKind::GainPan)

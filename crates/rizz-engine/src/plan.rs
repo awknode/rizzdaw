@@ -777,7 +777,7 @@ impl RenderPlan {
 /// A [`CompileReport`] with `errors` if the configuration is invalid or the
 /// document has validation errors, or a required checkout is still busy.
 pub fn compile(
-    doc: &Document,
+    doc: (&Document, &Document, &crate::music_rack::Layers),
     media: &dyn MediaProvider,
     processors: &dyn ProcessorFactory,
     plugins: &dyn PluginProvider,
@@ -811,7 +811,7 @@ pub fn compile(
 /// # Errors
 /// As [`compile`].
 pub fn recompile(
-    doc: &Document,
+    doc: (&Document, &Document, &crate::music_rack::Layers),
     media: &dyn MediaProvider,
     processors: &dyn ProcessorFactory,
     plugins: &dyn PluginProvider,
@@ -864,7 +864,10 @@ fn draft_params(previous: Option<&Arc<ParamBlock>>, draft: ParamBlock) -> Arc<Pa
 }
 
 impl Compiler<'_> {
-    fn run(mut self, doc: &Document) -> Result<RenderPlan, CompileReport> {
+    fn run(
+        mut self,
+        (doc, original, layers): (&Document, &Document, &crate::music_rack::Layers),
+    ) -> Result<RenderPlan, CompileReport> {
         let cfg = self.config;
         if !cfg.is_valid() {
             self.report.error(
@@ -1134,7 +1137,8 @@ impl Compiler<'_> {
         }
 
         let mut sources = match crate::modulators::inserts::schedule(
-            doc,
+            original,
+            layers,
             &mut graph.routes,
             &mut tracks,
             &mut track_rts,
@@ -1158,6 +1162,7 @@ impl Compiler<'_> {
                 }
             }
         }
+        crate::modulators::inserts::link_layers(&tracks, &mut sources, layers);
         let nodes = self.connect(&graph.routes, &mut tracks, &mut track_rts, &mut sources)?;
         // One i64 costs a stereo frame. Keep history even before a lane is
         // added so an edit can automate audio still in the device chains.
@@ -1191,6 +1196,7 @@ impl Compiler<'_> {
                 }
             }
         }
+        crate::modulators::inserts::gather(&tracks, &mut sources, layers);
         let mut control_bytes = 64 * 1024 * 1024;
         let mut modulated = false;
         let paths: Vec<_> = tracks
@@ -1225,6 +1231,7 @@ impl Compiler<'_> {
             };
             modulated |= rt.modulation.is_some();
         }
+        crate::modulators::inserts::bind_layers(&mut tracks, &mut track_rts, layers);
         // Timed inserts need positions without automation too. Check the
         // signature: a recompile can acquire its running instance at swap.
         let mut timed = false;
