@@ -223,6 +223,8 @@ fn g5_sections_plan_on_blank_projects_without_replacing_the_master() {
             assert_eq!(clips.last().unwrap()["end_ticks"], bars * 3840);
         }
         if id == "lofi" {
+            assert_eq!(part("Keys")["mix"]["role"], "Group");
+            assert_eq!(part("Keys")["clips"], json!([]));
             assert_eq!(part("chords")["mix"]["output"], part("Keys")["id"]);
             let chain = &part("chords")["devices"];
             assert_eq!(chain[0]["type"], "builtin.crush");
@@ -234,6 +236,18 @@ fn g5_sections_plan_on_blank_projects_without_replacing_the_master() {
             assert_eq!(chain[0]["type"], "builtin.reverb");
             assert_eq!(chain[1]["type"], "builtin.gate");
         }
+        // Whole-song presets include mastering. Inserting a section into a
+        // session must neither replace the user's chain nor append to it.
+        let with_master = json!({"version":1,"actions":[
+            recipe["actions"][0],
+            {"op":"insert","track":null,"type":"builtin.filter","params":{"freq_hz":440}},
+            recipe["actions"][1]
+        ]});
+        let populated = cli(root, &["plan", "Blank.rizz", "-"], Some(&with_master), true);
+        let devices = populated["state"]["master"]["devices"].as_array().unwrap();
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0]["type"], "builtin.filter");
+        assert_eq!(devices[0]["params"]["freq_hz"].as_f64(), Some(440.));
         recipe["actions"][1]["roles"] = json!([roles[0]]);
         let rejected = cli(root, &["plan", "Blank.rizz", "-"], Some(&recipe), false);
         assert!(

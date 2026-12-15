@@ -16,3 +16,9 @@ to leave the final chord hanging on C.
 There is no drum grid to follow. Each triad holds for 90% of a bar; the
 long release joins it to the next. Shorten the pad release before raising
 the hall mix if the chord changes blur.
+
+On a full song, the master narrows the low end with Imager and lifts the
+upper reflection with a 2.4 kHz high shelf before the limiter. Compare the
+shelf at matched volume. The `chords` fader starts 5 dB below `pad`; the
+distance hint pulls it down a further 6 dB. Adding just the Reflection
+section to an existing project keeps that project's master chain.

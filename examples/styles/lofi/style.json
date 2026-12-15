@@ -34,7 +34,7 @@
   ],
   "mix":{
     "buses":[{"name":"Keys","role":"group"}],"sends":[],"ducks":[],
-    "master":[{"type":"builtin.limiter","enabled":true,"params":{"ceiling_db":-1.5}}],
+    "master":[{"type":"builtin.limiter","enabled":true,"params":{"drive_db":4,"ceiling_db":-1.5}}],
     "targets":{"integrated_lufs":[-23,-14],"true_peak_estimate_dbtp":-1,"sub_mono_below_hz":100,
                "tilt_db_per_octave":[-8,-2],"sidechain_dip_db":[0,1]}
   },

@@ -41,7 +41,7 @@
   ],
   "mix":{
     "buses":[],"sends":[],"ducks":[{"track":"bass","duck_from":"kick","duck_db":3}],
-    "master":[{"type":"builtin.limiter","enabled":true,"params":{"ceiling_db":-1.5}}],
+    "master":[{"type":"builtin.limiter","enabled":true,"params":{"drive_db":8,"ceiling_db":-1.5}}],
     "targets":{"integrated_lufs":[-20,-12],"true_peak_estimate_dbtp":-1,"sub_mono_below_hz":100,
                "tilt_db_per_octave":[-7,-1],"sidechain_dip_db":[1,4]}
   },

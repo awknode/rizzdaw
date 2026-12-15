@@ -12,6 +12,22 @@ python3 -B examples/styles/check.py "$CLI"
 
 The last command needs Python `jsonschema`. Omit the CLI argument for offline schema and ID checks only. The generator uses the standard library. Give it a **new** directory; on failure discard that directory before retrying. Keep the song beside its WAVs.
 
+For [Tidal Glass](ambient/README.md), [Receipt Drawer](lofi/README.md) and
+[Flyover Lights](synthwave/README.md), run the full-song checks with a release
+CLI built from the same checkout. Seed 8 exercises the alternate phrases.
+
+```sh
+python3 -B examples/styles/check_g5.py "$CLI" --seed 7
+python3 -B examples/styles/check_g5.py "$CLI" --directory --seed 8
+```
+
+The default uses the embedded packs; `--directory` rebuilds from `style.json`.
+Both check the master span, integrated loudness, peak ceiling, clipping,
+spectral tilt and sub correlation. The last uses the same 20–120 Hz band as
+`critique`, an approximation for the 90/100 Hz targets. The printed dip
+estimate needs separate review: Tidal Glass has no drums, Receipt Drawer has
+no duck route and Flyover Lights keys the bass from the entire kick kit.
+
 `--generate` returns JSON containing the validated pack, ordered clip placements in ticks and a v1 recipe. `compose` edits existing clips, so `generate.py` scaffolds live MIDI clips and renders their backing files before applying that recipe. It uses `audio` for media probing, stabilizes transient IDs and relative paths like the factory studies, then uses `apply` again to verify and publish. The 128-action recipe limit includes repeats, inserts and routing. Split MIDI sections longer than 2 million frames at 48 kHz to keep individual imports small.
 
 ## Authoring
