@@ -1,6 +1,8 @@
 # U0 · One edit path for every surface
 
-Build new UI logic under `crates/rizz-ui/src/vm/`. A view-model is plain
+Build new shared logic in `crates/rizz-vm/src/`. The desktop re-exports
+models under `rizz_ui::vm`; see [frontend consumption](frontend-consumption.md).
+A view-model is plain
 Rust: project the current values into display data, translate semantic
 intents into ordered edits. Keep widget types, pixels, focus handles, paint
 calls and event polling in the view. Don't import a view into a VM. Pass IDs,
@@ -46,7 +48,7 @@ selection, gesture tracker, undo stack and telemetry feed. Deliver shortcuts
 once from the focused surface, respecting text entry. Geometry belongs to
 the shell. Moving, closing or re-docking must never replay a command.
 
-* B6 owns the first `vm/mixer.rs` projection. Key by track/device and send
+* B6 owns the first `rizz-vm/src/mixer.rs` projection. Key by track/device and send
   identity, never visible column. Show two of up to eight sends and `+N`;
   expose target, level and **Pre** with a before/after-fader explanation.
   One level drag = one undo. Project duck source, amount, attack, release,

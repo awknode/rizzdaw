@@ -38,7 +38,7 @@ Nothing in the app uses child viewports yet.
 - **Tests run headless.** kittest harnesses force embedded viewports, so
   every W test runs in CI without a display.
 - **View-models:** layout logic for the big mixer goes into
-  `crates/rizz-ui/src/vm/mixer.rs` (shared with B6), so Rune can reuse it.
+  `crates/rizz-vm/src/mixer.rs` (shared with B6), so Rune can reuse it.
 
 ## W0 — Detachable panels design and spike (Astra)
 
@@ -126,7 +126,7 @@ Depends on W0. Implement W0's design:
 ## W2 — The big-screen mixer layout (Flash, Windows verification)
 
 Depends on W1 and B6. When the mixer has a window of its own, use the
-room. All logic goes in `vm/mixer.rs`, with views in
+room. All logic goes in `crates/rizz-vm/src/mixer.rs`, with views in
 `views/mixer/layout.rs`.
 - **Strip widths:** S, M or L (a toggle that's remembered). L shows all 8
   sends, the duck panel and the insert list for each strip.
