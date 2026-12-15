@@ -244,6 +244,61 @@ def verify_wavs(session, folder, song, recipe):
     assert (folder / root).read_bytes() == original
 
 
+def verify_review(session, cli, folder, readonly):
+    flags = ['--allow-review']
+    home = folder / 'Study'
+    created = subprocess.run([cli, 'new-song', '--style', 'minimal', '--bars', '2', '--seed', '7',
+                              '--out', home], capture_output=True, timeout=30, check=True)
+    revision = json.loads(created.stdout)['revision']
+    path = 'Study/Song.rizz'
+    inspect = data(session(tool('inspect', song=path))[0])
+    track = inspect['tracks'][0]['name']
+    master = tool('listen', song=path, range='1:1')
+    tap = tool('listen', song=path, track=track, range='2:2')
+    critique = tool('critique', song=path, style='minimal', range='1:2')
+    original = {p: p.read_bytes() for p in home.iterdir()}
+    for write in (False, True):
+        for reply in session(master, critique, write=write):
+            assert reply['error']['code'] == -32602
+    listing, mix, stem = session(request('tools/list'), master, tap, flags=flags)
+    catalog = {entry['name']: entry for entry in listing['result']['tools']}
+    assert set(catalog) == readonly | {'rizz_listen', 'rizz_critique'}
+    assert all(t['annotations']['readOnlyHint'] for t in catalog.values())
+    advice = session(critique, flags=flags, write=True)[0]
+    for reply in (mix, stem, advice):
+        assert data(reply)['revision'] == revision
+        assert str(folder) not in str(data(reply)) and len(json.dumps(reply)) < 1 << 20
+    report = data(mix)['report']
+    assert report['tap'] == 'master' and 'frames' not in report and len(report['per_beat']) == 4
+    second = data(stem)['report']
+    assert second['tap'] == 'track_post_fader' and second['track'] == track
+    assert second['start_sample'] == report['end_sample'] and second['per_bar'][0]['bar'] == 2
+    assert data(advice)['report']['style'] == 'Glass Orchard' and data(advice)['report']['findings']
+    for args, code in [({'song': '../Song.rizz'}, 'invalid_song'),
+                       ({'song': path, 'range': '3:1'}, 'invalid_range'),
+                       ({'song': path, 'range': True}, 'invalid_range'),
+                       ({'song': path, 'track': '--style'}, 'invalid_track'),
+                       ({'song': path, 'track': 'unknown'}, 'review_refused')]:
+        data(session(tool('listen', **args), flags=flags)[0], code)
+    data(session(tool('critique', song=path, style='../minimal'), flags=flags)[0], 'invalid_style')
+    assert {p: p.read_bytes() for p in home.iterdir()} == original
+    # Even inactive or synth-source WAVs must be confined and current.
+    source = home / inspect['media'][0]['path_relative']
+    source.write_bytes(original[source][:-1] + bytes([original[source][-1] ^ 1]))
+    data(session(master, flags=flags)[0], 'review_refused')
+    source.write_bytes(original[source])
+    if os.name != 'nt':
+        external = home.parent.parent / 'private.wav'
+        source.rename(external)
+        for link in (source.symlink_to, source.hardlink_to):
+            link(external)
+            data(session(master, flags=flags)[0], 'review_refused')
+            source.unlink()
+        external.rename(source)
+    assert {p: p.read_bytes() for p in home.iterdir()} == original
+    print('MCP review: permission, confined WAVs, revision, master, track and critique passed')
+
+
 def verify(cli, folder):
     command = [sys.executable, ROOT / 'scripts/rizz-mcp.py', '--cli', cli, '--folder', folder]
     relative = subprocess.run([*command[:-1], '.'], input=b'', capture_output=True, timeout=5)
@@ -393,6 +448,7 @@ def verify(cli, folder):
     full = data(session(tool('inspect', song='New idea/Full.rizz'))[0])
     hits = next(t for t in full['tracks'] if t['name'] == 'Drums')['clips']
     assert [c['start_ticks'] for c in hits] == [0, 3840, 7680, 11520]
+    verify_review(session, cli, folder, readonly)
     print('MCP: discovery, guards, beats, analysis, alignment, new song and plan/apply/reopen passed')
 
 
