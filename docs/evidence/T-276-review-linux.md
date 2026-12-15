@@ -62,4 +62,29 @@ draft. This could invalidate local graph binding on trusted reopen. The
 Post-instrument curves remain available with `automate`. It also protects
 disabled and opaque clips from trims. Static re-review cleared the blocker;
 `6bfc35a` tests reverse order, in which an ordinary insert modulator becomes
-ineligible at conversion. A separate run is required for these changes.
+ineligible at conversion.
+
+## Full CLI follow-up · `nl1-forgegraph-81f8abddd4`
+
+Tested `6bfc35add41eeb4e9f7473901eda164f7a140905` on published `b75e376`.
+**170 passed, 0 failed, 2 ignored.** The release J1 journey and optional
+native CLAP key fixture are separate checks. All commands exited zero:
+
+```sh
+cargo fmt --check
+cargo build --locked -p rizzdaw-cli -p rizz-test-plugin
+cargo test --locked -p rizzdaw-cli --no-fail-fast
+cargo clippy --locked -p rizzdaw-cli --all-targets -- -D warnings
+python3 -B scripts/check-mcp.py --cli "$RIZZ_TEST_CLI"
+python3 -B /tmp/opencode/nl1-8894eaf/two-astra/forge_mcp.py "$RIZZ_TEST_CLI"
+```
+
+`saved_forge_rejects_insert_motion_even_without_a_patch_edit` passed. The
+control recipe proves the insert works on an ordinary track. Both draft
+orders, saved standalone edits, tempo permutations and a rename reject the
+incompatible graph. A separate device curve retained the original wrapper
+and reopened through the trusted reader. Disabled and future slots rejected
+trim and insert modulation. No replacement project or partial WAV remained.
+The CLI suite also covered legacy mix-lane bytes, six generators, normalized
+rack mappings and the seven live Forge targets. This closes the recipe review
+for V9 and the remaining M5 integration dependency.

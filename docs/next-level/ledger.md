@@ -319,7 +319,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X7 | T-273 | F → A | lead | review | NL2 `f228bc4` passed 40–1,000 Hz steady tones and drum transients. Factory integration pending |
 | X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
 | X10 | T-275 | F → A | lead | review | NL2 `5021ff4` verified [live mixer readings](../evidence/nl2-effects-review-linux.md) for six dynamics types, including keyed and prepared playback. 336 passed, one ignored |
-| V9 | T-276 | F → A | Studio | review | Registry `3b5ad1d` passed 66 tests. [Review](../evidence/T-276-review-linux.md): desktop, engine, CLI, persistence and MCP passed at `2d5d355`. Full CLI verification of graph protections through `6bfc35a` pending |
+| V9 | T-276 | F → A | Effects + Audio | accepted | [Review](../evidence/T-276-review-linux.md): 66 registry tests, 209 combined passes at `2d5d355`, 170 CLI passes and both MCP probes at `6bfc35a`. Saved edits and reprints, all controls, rack mappings and graph guards |
 | V13 | T-277 | A | Audio | active | Studio: [second optimization](../evidence/T-277-review-linux.md) reaches 4.211% J1 callback load. 23.142× offline remains short of 40×. Heavy averages 14.061 ms |
 | K2 | T-278 | F → A | Audio | active | NL2 scale lock, highlight, fold and degree transpose |
 | K3 | T-279 | F → A | Audio | active | NL2 chord stamps, progressions and strum. Tempo passed through the roll menu at `1eadd40` |
@@ -926,3 +926,11 @@ T-224 `8db3b86` updates the Windows instructions for the fixture's three
 internal repeats and checks the reopened mapping. All 14 PowerShell blocks
 parsed. The log verifier recognized all five groups of three measurements
 in the first optimized Linux log. Native Windows execution remains open.
+
+### V9 · 51/64 NL1 accepted locally · 2026-12-15
+
+The CLI follow-up `nl1-forgegraph-81f8abddd4` passed at the exact T-276
+tip integrated in `c4ef7fc`, including the additional graph regression.
+The earlier desktop and engine corrections were unchanged. V10, V12 and
+M4 may use this reviewed interface. The integration-only ramp check and
+publication gate are separate from the task runs.
