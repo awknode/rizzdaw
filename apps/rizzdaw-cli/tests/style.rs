@@ -168,6 +168,45 @@ fn save_blank(root: &Path) -> Vec<u8> {
 }
 
 #[test]
+fn dance_starters_insert_full_generated_sections_into_blank_projects() {
+    let temp = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let root = temp.path();
+    let original = save_blank(root);
+    for (id, bpm, section, focus) in [
+        ("house", 124, "Courtyard", "chords"),
+        ("techno", 131, "Motor", "fx"),
+        ("ukg", 132, "Skip", "sub"),
+    ] {
+        let mut recipe = json!({"version":1,"actions":[
+            {"op":"tempo","bpm":bpm},
+            {"op":"style","style":id,"section":section,"bars":4,"at_bar":5,"seed":7}
+        ]});
+        let preview = cli(root, &["plan", "Blank.rizz", "-"], Some(&recipe), true);
+        let tracks = preview["state"]["tracks"].as_array().unwrap();
+        let part = |role: &str| tracks.iter().find(|t| t["name"] == role).unwrap();
+        assert_eq!(tracks.len(), 4);
+        assert!(
+            tracks
+                .iter()
+                .all(|t| !t["clips"].as_array().unwrap().is_empty())
+        );
+        if id != "house" {
+            assert_eq!(part(focus)["mix"]["duck_from"], part("kick")["id"]);
+            assert_eq!(
+                part(focus)["mix"]["duck_db"].as_f64(),
+                Some(if id == "techno" { 10. } else { 5. })
+            );
+        } else {
+            assert!(part(focus)["mix"]["duck_from"].is_null());
+        }
+        recipe["actions"][1]["roles"] = json!(["kick"]);
+        cli(root, &["plan", "Blank.rizz", "-"], Some(&recipe), false);
+    }
+    assert_eq!(fs::read(root.join("Blank.rizz")).unwrap(), original);
+    assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+}
+
+#[test]
 fn dubstep_section_charges_one_cutoff_lane_across_repeated_builds() {
     let temp = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let root = temp.path();
