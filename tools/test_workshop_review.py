@@ -9,6 +9,7 @@ from pathlib import Path
 import stat
 import struct
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -459,6 +460,77 @@ class SavedReview(unittest.TestCase):
             self.assertEqual(reply['structuredContent']['error']['code'], code)
             for secret in ('private-command', 'private-error', 'reading', str(self.root)):
                 self.assertNotIn(secret, bridge.encode(reply))
+
+    def test_shared_deadline_stops_a_real_report_child_and_discards_snapshot(self):
+        # Only replace the CLI executable. Exercise subprocess.run's own
+        # timeout/kill/reap path, including a partially written report.
+        launch = subprocess.run
+        calls = []
+        marker = self.root / 'started'
+
+        def child(argv, **kwargs):
+            calls.append((argv[1], Path(argv[2]), kwargs['timeout']))
+            if argv[1] == 'inspect':
+                return self.child(self.fail)(argv, **kwargs)
+            program = ('import pathlib, sys, time\n'
+                       'sys.stdout.write("private unfinished bytes")\n'
+                       'sys.stdout.flush()\n'
+                       'pathlib.Path(sys.argv[1]).touch()\n'
+                       'time.sleep(10)\n')
+            return launch([sys.executable, '-I', '-c', program, str(marker)], **kwargs)
+
+        with patch.object(bridge, 'TIMEOUT', 1):
+            reply = self.run_bridge(child)['result']
+        self.assertEqual([verb for verb, _, _ in calls], ['inspect', 'workshop-report'])
+        self.assertTrue(marker.exists())
+        self.assertTrue(0 < calls[1][2] < calls[0][2] <= 1)
+        self.assertFalse(calls[1][1].parent.exists())
+        self.assertEqual(reply['structuredContent']['error']['code'], 'timeout')
+        self.assertNotIn('unfinished', bridge.encode(reply))
+        self.assertNotIn(str(self.root), bridge.encode(reply))
+
+    @unittest.skipUnless(os.environ.get('RIZZ_TEST_CLI'), 'set RIZZ_TEST_CLI for real saved-copy checks')
+    def test_real_suggestion_rejected_after_same_path_replacement(self):
+        self.config.cli = str(Path(os.environ['RIZZ_TEST_CLI']).resolve(strict=True))
+        self.config.allow_write = True
+        home = self.root / 'Study'
+        subprocess.run([self.config.cli, 'new-song', '--style', 'minimal', '--bars', '2',
+                        '--seed', '7', '--out', home], check=True, capture_output=True, timeout=30)
+        server = bridge.Server(self.config)
+        server.phase = 'ready'
+
+        def call(tool, song, *, error=None, **options):
+            reply = server.handle(dict(jsonrpc='2.0', id=42, method='tools/call', params=dict(
+                name='rizz_' + tool, arguments=dict(song=song, **options))))
+            result = reply['result']
+            value = result['structuredContent']
+            self.assertEqual(json.loads(result['content'][0]['text']), value)
+            self.assertEqual(result['isError'], error is not None, value)
+            if error:
+                self.assertEqual(value['error']['code'], error)
+            return value
+
+        path = 'Study/Song.rizz'
+        original = call('inspect', path)['revision']
+        fast = call('apply', path, output='Faster.rizz', recipe=dict(
+            version=1, revision=original, actions=[dict(op='tempo', bpm=132)]))
+        saved = self.root / fast['output']
+        before = saved.read_bytes()
+        call('critique', fast['output'], style='unknown-test-id', range='1:1', error='review_refused')
+        advice = call('critique', fast['output'], style='minimal', range='1:1')
+        self.assertEqual(advice['revision'], fast['revision'])
+        tempo, = [f for f in advice['report']['findings'] if f['id'] == 'tempo_bpm']
+        repair = dict(tempo['fix'], revision=advice['revision'])
+        self.assertTrue(call('plan', fast['output'], recipe=repair)['dry_run'])
+        self.assertEqual(saved.read_bytes(), before)
+        replacement = home / 'Replacement.rizz'
+        replacement.write_bytes((self.root / path).read_bytes())
+        replacement.replace(saved)
+        self.assertEqual(call('inspect', fast['output'])['revision'], original)
+        call('plan', fast['output'], recipe=repair, error='stale_revision')
+        call('apply', fast['output'], recipe=repair, output='Stale.rizz', error='stale_revision')
+        self.assertFalse((home / 'Stale.rizz').exists())
+        self.assertEqual(saved.read_bytes(), (self.root / path).read_bytes())
 
     def test_dual_representation_overflow_keeps_correlation(self):
         def quoted(info):
