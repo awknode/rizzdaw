@@ -92,6 +92,24 @@ fn duplicate_native_score_rebinds_nested_identities_in_one_atomic_step() {
             .with_tracks(vec![Arc::new(t)]),
     );
     let mut editor = DocumentController::new(before.clone());
+    for op in [
+        time::TimeOp::Insert {
+            at: 3840,
+            len: 3840,
+        },
+        time::TimeOp::Delete {
+            at: 3840,
+            len: 3840,
+        },
+        time::TimeOp::Duplicate {
+            start: 3840,
+            end: 7680,
+        },
+    ] {
+        assert!(time::apply(&mut editor, op).unwrap_err().contains("Forge"));
+        assert!(Arc::ptr_eq(&before, editor.document()));
+        assert_eq!(editor.undo_len(), 0);
+    }
     select(&mut editor, &[0]);
     duplicate::track(&mut editor).unwrap();
     assert_eq!(editor.undo_len(), 1);

@@ -65,25 +65,27 @@ fn make_editor(clips: &[(i64, i64)], cues: bool) -> DocumentController {
     });
     let lane_data = lanes.apply(&track).unwrap();
     track = track.with_passthrough(lane_data);
-    let mut patch = Patch::default();
-    patch.volume = vec![
-        MixPoint {
-            tick: 0,
-            value: -3.,
-        },
-        MixPoint {
-            tick: 3840,
-            value: 0.,
-        },
-    ];
-    patch.pan = vec![MixPoint {
-        tick: 7000,
-        value: 0.5,
-    }];
-    patch.cutoff = vec![MixPoint {
-        tick: 960,
-        value: 1000.,
-    }];
+    let patch = Patch {
+        volume: vec![
+            MixPoint {
+                tick: 0,
+                value: -3.,
+            },
+            MixPoint {
+                tick: 3840,
+                value: 0.,
+            },
+        ],
+        pan: vec![MixPoint {
+            tick: 7000,
+            value: 0.5,
+        }],
+        cutoff: vec![MixPoint {
+            tick: 960,
+            value: 1000.,
+        }],
+        ..Default::default()
+    };
     let track = patch.apply(&track).unwrap();
     let mut doc = (**DocumentController::empty().document()).clone();
     doc = doc
@@ -564,6 +566,104 @@ fn transport_graph_stays_relative_while_macro_points_follow_song_time() {
             assert!(Arc::ptr_eq(editor.document(), &before));
             assert_eq!(editor.undo_len(), 0);
         }
+    }
+}
+
+#[test]
+fn protected_second_track_aborts_before_publishing_any_anchor() {
+    let base = make_editor(&[(0, 10000)], true);
+    let doc = base.document();
+    let original = &doc.tracks()[0].clips()[0];
+    for (fields, reason) in [
+        (
+            json!({(rizz_engine::forge_score::KEY):{"version":99}}),
+            "Forge",
+        ),
+        (json!({"org.rizzdaw.freeze":{"version":1}}), "Frozen"),
+        (json!({"org.rizzdaw.flow-freeze":{}}), "Frozen"),
+        (json!({(rizz_ui::model::linked::KEY):{"version":2}}), "link"),
+    ] {
+        let clip = (**original)
+            .clone()
+            .with_id(ClipId::new())
+            .with_passthrough(Passthrough::from_json(fields.to_string()));
+        let track =
+            Track::new(TrackId::new(), "Protected", Rgb::new(7, 8, 9)).with_clip(Arc::new(clip));
+        let before = Arc::new((**doc).clone().with_track(Arc::new(track)));
+        let mut editor = DocumentController::new(before.clone());
+        for op in [
+            TimeOp::Insert {
+                at: 3840,
+                len: 3840,
+            },
+            TimeOp::Delete {
+                at: 3840,
+                len: 3840,
+            },
+            TimeOp::Duplicate {
+                start: 3840,
+                end: 7680,
+            },
+        ] {
+            assert!(time::apply(&mut editor, op).unwrap_err().contains(reason));
+            assert!(Arc::ptr_eq(editor.document(), &before));
+            assert_eq!(editor.undo_len(), 0);
+        }
+    }
+}
+
+#[test]
+fn split_keeps_source_links_section_copy_is_independent_and_prior_freeze_is_untouched() {
+    let base = make_editor(&[(0, 10000)], true);
+    let doc = base.document();
+    let t = &doc.tracks()[0];
+    let key = rizz_ui::model::linked::KEY;
+    let link = json!({"version":1,"group":ClipId::new()});
+    let clip = (*t.clips()[0])
+        .clone()
+        .with_passthrough(Passthrough::from_json(
+            json!({(key):link,"vendor":42}).to_string(),
+        ));
+    let frozen = Clip::new(ClipId::new(), clip.media(), Ticks(0), Ticks(3840))
+        .unwrap()
+        .with_passthrough(Passthrough::from_json(r#"{"org.rizzdaw.freeze":{}}"#));
+    let prior = Arc::new(
+        Track::new(TrackId::new(), "Prior", Rgb::new(1, 2, 3)).with_clip(Arc::new(frozen)),
+    );
+    let source = Arc::new((**t).clone().with_clips(vec![Arc::new(clip)]));
+    let before = Arc::new((**doc).clone().with_tracks(vec![source, prior.clone()]));
+    let mut editor = DocumentController::new(before.clone());
+    for op in [
+        TimeOp::Insert {
+            at: 3840,
+            len: 3840,
+        },
+        TimeOp::Delete {
+            at: 3840,
+            len: 3840,
+        },
+        TimeOp::Duplicate {
+            start: 3840,
+            end: 7680,
+        },
+    ] {
+        time::apply(&mut editor, op).unwrap();
+        let tracks = editor.document().tracks();
+        assert_eq!(tracks[1], prior);
+        let clips = tracks[0].clips();
+        let duplicate = matches!(op, TimeOp::Duplicate { .. });
+        assert_eq!(clips.len(), if duplicate { 3 } else { 2 });
+        for (i, c) in clips.iter().enumerate() {
+            let fields = json_of(c.passthrough().as_json());
+            assert_eq!(fields["vendor"], 42);
+            if duplicate && i == 1 {
+                assert!(fields.get(key).is_none());
+            } else {
+                assert_eq!(fields[key], link);
+            }
+        }
+        editor.apply(ModelAction::Undo).unwrap();
+        assert!(Arc::ptr_eq(editor.document(), &before));
     }
 }
 

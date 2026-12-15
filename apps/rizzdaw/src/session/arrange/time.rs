@@ -239,18 +239,18 @@ fn transform_track(track: &Track, op: TimeOp) -> Result<Option<Passthrough>, Str
             changed = true;
         }
     }
-    if map.contains_key(LIVE_PARAMS) {
-        if let Some(data) = crate::session::live_params::edit_timeline(&patched, |points| {
+    if map.contains_key(LIVE_PARAMS)
+        && let Some(data) = crate::session::live_params::edit_timeline(&patched, |points| {
             let Some(next) = shifted_points(op, points.as_slice(), |p| p.0, |p, tick| p.0 = tick)?
             else {
                 return Ok(false);
             };
             *points = next;
             Ok(true)
-        })? {
-            patched = patched.with_passthrough(data);
-            changed = true;
-        }
+        })?
+    {
+        patched = patched.with_passthrough(data);
+        changed = true;
     }
     Ok(changed.then(|| patched.passthrough().clone()))
 }
@@ -312,14 +312,48 @@ fn transform_clips(
 ) -> Result<Option<Vec<Arc<Clip>>>, String> {
     let mut out = Vec::new();
     let mut changed = false;
+    let boundary = match op {
+        TimeOp::Insert { at, .. } | TimeOp::Delete { at, .. } => at,
+        TimeOp::Duplicate { start, .. } => start,
+    };
+    if track.clips().iter().all(|c| c.end().get() <= boundary) {
+        return Ok(None);
+    }
+    rizz_engine::freeze::ensure_editable(track)?;
+    if track.native_instrument().is_some()
+        || track_map(track)?.is_some_and(|m| m.contains_key("org.rizzdaw.forge"))
+    {
+        return Err("Cannot retime a Forge instrument print with its embedded score.".into());
+    }
     for clip in track.clips() {
         let start = clip.start().get();
         let end = clip.end().get();
+        if end <= boundary {
+            out.push(clip.clone());
+            continue;
+        }
+        if let Some(text) = clip.passthrough().as_json() {
+            let fields: Map<String, Value> = serde_json::from_str(text)
+                .map_err(|_| "Invalid clip metadata · original preserved")?;
+            if fields.contains_key(rizz_engine::forge_score::KEY)
+                || fields.contains_key("org.rizzdaw.forge")
+            {
+                return Err("Cannot retime an embedded Forge score as audio.".into());
+            }
+            if let Some(link) = fields.get(rizz_ui::model::linked::KEY)
+                && (link["version"] != 1
+                    || link.as_object().is_none_or(|m| m.len() != 2)
+                    || link["group"]
+                        .as_str()
+                        .and_then(|v| v.parse::<ClipId>().ok())
+                        .is_none())
+            {
+                return Err("Unsupported clip link metadata · original preserved".into());
+            }
+        }
         match op {
             TimeOp::Insert { at, len } => {
-                if end <= at {
-                    out.push(clip.clone());
-                } else if start >= at {
+                if start >= at {
                     let moved = slice(doc, clip, clip.id(), start, end, plus(start, len)?)?;
                     out.push(Arc::new(moved));
                     changed = true;
@@ -369,10 +403,6 @@ fn transform_clips(
                 let copy_from = start.max(from);
                 let copy_to = end.min(to);
                 let has_copy = copy_from < copy_to;
-                if has_left && left_end == end && !has_right && !has_copy {
-                    out.push(clip.clone());
-                    continue;
-                }
                 if has_left {
                     if left_end == end {
                         out.push(clip.clone());

@@ -253,7 +253,7 @@ impl Session {
         Ok(())
     }
 
-    pub(super) fn time_edit(&mut self, op: time::TimeOp) -> Result<(), String> {
+    fn time_edit(&mut self, op: time::TimeOp) -> Result<(), String> {
         self.arrange_ready()?;
         time::apply(&mut self.editor, op)?;
         self.audio.rebuild = true;
