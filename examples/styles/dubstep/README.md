@@ -1,0 +1,58 @@
+# Pressure Lock · 140 BPM · F minor
+
+The upper arpeggio is the warning signal. It drops out during both builds;
+listen for its return above the bass in the final eight bars. The `perc`
+rack plays two four-bar snare accelerations per build. The last three
+sixteenths of each roll are rests. The `fx` part combines the Steam Tunnel
+noise table, per-note envelope movement and an eight-bar stepped cutoff rise.
+
+| Bars (one-based) | Section | Cue |
+| --- | --- | --- |
+| 1–16 | Intro | Count beat three against the shuffled hats. |
+| 17–24 | Build | Listen for the roll and opening noise filter. |
+| 25–40 | Drop | Compare the dry kick with the ducked sub and mid bass. |
+| 41–48 | Break | Follow the exposed signal. |
+| 49–56 | Build 2 | The hats rest; check the space before the downbeat. |
+| 57–64 | Drop 2 | Check the returning signal against the mid bass. |
+
+## Make another take
+
+Compare seeds 7 and 8. Each section selects a rotation by `(seed + section
+index) mod variation count` using zero-based indices. Both bass layers rotate
+together. Keep the build rotation at zero for the ascending noise part.
+To transpose to E or G minor, move every compose root by −1 or +2 semitones
+respectively; the key list alone does not transpose the notes. Recheck sub
+register after transposing.
+
+The bass starts from **Crosswalk**. Read each line below as four beats;
+each token is the denominator of a sync division. `8T` means `1/8T`.
+The six-bar transport loop starts on song bar 1, so Drop enters on line 1
+and Drop 2 on line 3. Each beat resets LFO phase.
+
+```text
+ 8   8  8T  16
+ 4   4  16  16
+8T  8T  8T  8T
+16  8T   8   4
+ 8  16   8  16
+ 4  8T   4   8
+```
+
+For a rate variation swap two lines in `lfo1.pattern.steps`. Factory macro
+M1 selects a single rate and replaces the pattern. Save a copy first.
+For the equivalent of M2, adjust slot 1 depth (start at 0.34); for M3,
+try a small change to `filter1.drive` and match the Shaper drive by ear.
+For M4, move `osc1.pos` around 0.54. The local triangle and slot 2 also move
+that position. Preset recall can replace the authored routes and overrides.
+
+## Listening targets · provisional
+
+Measure both drops. Aim for 140 ±0.5 BPM, beat-three snares in ≥90% of bars,
+programmed wobble within ±3% in ≥75% of bass bars, and correlation ≥0.95
+below 120 Hz. Check for ≥3 dB bass reduction within 60 ms of each kick.
+Target −9 ±2 LUFS integrated, estimated true peak ≤−1 dBTP and no clipped
+samples. These are design goals; the pack has not been rendered or auditioned.
+
+The style plan uses 78 actions. A single agent apply at 48 kHz cannot hold
+all three origin-aligned Forge compatibility WAVs under its 64 MiB budget.
+Publish the instruments separately when using that path.
