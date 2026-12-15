@@ -705,3 +705,11 @@ reserved until integration for that milestone.
 and the live publication audit. It carries 47 accepted entries. `147fac3`
 records the 48th acceptance, U5. The trusted desktop command, device
 automation, retained J1 captures and style Space audition are later changes.
+
+After publication, nine completed checkouts passed individual `retire_tree.py`
+dry runs and full-SHA retirement checks. T-231 `57c5658`, T-232 `c299aea`,
+T-236 `a3f241a`, T-251 `aecb222`, T-252 `69c0714`, T-264 `372729a`,
+T-265 `177583e`, T-266 `71a4fa9` and T-268 `6409db5` accounted for
+1,215,640 KiB. Reconfirmed all nine local and remote tips and their ancestry
+in `5b3f25d` after retirement. T-219 and T-258 retain ignored artifacts;
+T-267 awaits publication of its acceptance row.
