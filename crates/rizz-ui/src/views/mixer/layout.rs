@@ -46,7 +46,7 @@ impl MixerView {
         let editing = self.large_screen.rename.as_ref().is_some_and(|r| r.0 == id);
         let begin = !editing
             && ui
-                .interact(title, ui.id().with("edit-name"), Sense::click())
+                .interact(title, ui.scope_id().with("edit-name"), Sense::click())
                 .on_hover_text("Double-click to rename")
                 .double_clicked();
         if begin {
@@ -217,7 +217,7 @@ impl MixerView {
                         });
                         if bank.overflow() > 0. {
                             self.large_screen.jump[side] =
-                                minimap(ui, bank, area.state.offset.x, &channels, data);
+                                minimap(ui, bank, area.state.offset().x, &channels, data);
                         }
                     },
                 );
