@@ -245,6 +245,13 @@ fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, Str
     Ok(Audio::new(frames, rate, recipe.looped, title))
 }
 
+struct PendingMidi {
+    reply: pattern::Pending,
+    _permit: Arc<()>,
+    path: String,
+    epoch: u64,
+}
+
 pub(super) struct Library {
     forge: Option<actions::PendingForge>,
     epoch: Option<u64>,
@@ -257,7 +264,7 @@ pub(super) struct Library {
     decode: Latest<Audio>,
     player: Audition,
     silent: bool,
-    midi: Option<(pattern::Pending, Arc<()>)>,
+    midi: Option<PendingMidi>,
 }
 
 impl Library {
@@ -361,6 +368,9 @@ impl Library {
     }
 
     pub fn remember(&mut self, path: &str) {
+        if self.view.recent.first().is_some_and(|p| p == path) {
+            return;
+        }
         let recent = Arc::make_mut(&mut self.view.recent);
         recent.retain(|p| p != path);
         recent.insert(0, path.to_owned());
@@ -389,6 +399,12 @@ impl Library {
         self.midi = None;
     }
 
+    pub(super) fn check_midi_epoch(&mut self, epoch: u64) {
+        if self.midi.as_ref().is_some_and(|m| m.epoch != epoch) {
+            self.cancel_midi();
+        }
+    }
+
     fn place_midi(
         &mut self,
         session: &mut crate::Session,
@@ -408,8 +424,12 @@ impl Library {
         roll.import_path(Path::new(path))?;
         let permit = Arc::new(());
         let edit = pattern::Edit::browser(session, rizz_core::Ticks(at), &roll, target, &permit)?;
-        self.midi = Some((session.import_pattern(edit)?, permit));
-        self.remember(path);
+        self.midi = Some(PendingMidi {
+            reply: session.import_pattern(edit)?,
+            _permit: permit,
+            epoch: session.studio_epoch(),
+            path: path.to_owned(),
+        });
         Ok(())
     }
 
@@ -433,11 +453,14 @@ impl Library {
         if (null_audio && !self.silent) || !visible {
             self.stop();
         }
-        if let Some((reply, permit)) = self.midi.take() {
-            match reply.try_recv() {
-                Ok(Ok(_)) => ctx.request_repaint(),
+        if let Some(pending) = self.midi.take() {
+            match pending.reply.try_recv() {
+                Ok(Ok(_)) => {
+                    self.remember(&pending.path);
+                    ctx.request_repaint();
+                }
                 Ok(Err(e)) => return Err(e),
-                Err(std::sync::mpsc::TryRecvError::Empty) => self.midi = Some((reply, permit)),
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.midi = Some(pending),
                 Err(_) => return Err("MIDI import interrupted".into()),
             }
         }
@@ -460,14 +483,20 @@ impl Library {
             self.view.loading = false;
             ctx.request_repaint();
             if let Err(error) = result.and_then(|audio| {
-                self.view.wave = Some(Arc::new(audio.wave));
-                if self.silent {
-                    return Ok(());
+                if audio.frames.is_empty() {
+                    return Err("Empty preview".into());
                 }
-                self.player.play(audio.frames, audio.rate, audio.repeat)
+                if !self.silent {
+                    self.player.play(audio.frames, audio.rate, audio.repeat)?;
+                }
+                self.view.wave = Some(Arc::new(audio.wave));
+                Ok::<(), String>(())
             }) {
                 self.stop();
                 return Err(format!("Preview: {error}"));
+            }
+            if let Some(path) = self.view.preview.clone() {
+                self.remember(&path);
             }
         }
         if let Some(wave) = &self.view.wave

@@ -606,9 +606,9 @@ fn settle_browser_midi(app: &mut RizzApp) {
         app.session.tick().unwrap();
         std::thread::sleep(Duration::from_millis(2));
     }
-    if let Some((rx, _permit)) = app.files.midi.take() {
-        rx.try_recv().unwrap().unwrap();
-    }
+    app.files
+        .poll(&egui::Context::default(), true, true)
+        .unwrap();
 }
 
 #[test]
@@ -654,18 +654,25 @@ fn browser_midi_drop_binds_lane_and_rejects_cancel_or_edit_undo_aba() {
     app.browser_midi(&ctx, p.clone()).unwrap();
     app.files.cancel_midi();
     settle_browser_midi(&mut app);
+    assert!(app.files.view.recent.is_empty());
+    app.browser_midi(&ctx, p.clone()).unwrap();
+    app.files.check_midi_epoch(p.source.epoch + 1);
+    settle_browser_midi(&mut app);
+    assert!(app.files.view.recent.is_empty());
     assert_eq!(app.session.document(), &before);
     app.browser_midi(&ctx, p.clone()).unwrap();
     app.session.apply(add(TrackId::new())).unwrap();
     app.session.apply(ModelAction::Undo).unwrap();
-    let (rx, _permit) = app.files.midi.take().unwrap();
+    let pending = app.files.midi.take().unwrap();
     settle_browser_midi(&mut app);
-    assert!(rx.try_recv().unwrap().is_err());
+    assert!(pending.reply.try_recv().unwrap().is_err());
     assert_eq!(app.session.document(), &before);
     assert!(app.browser_midi(&ctx, p.clone()).is_err());
     p.source.generation = app.session.edit_generation().unwrap();
     app.browser_midi(&ctx, p).unwrap();
+    assert!(app.files.view.recent.is_empty());
     settle_browser_midi(&mut app);
+    assert_eq!(app.files.view.recent.as_slice(), [path.to_str().unwrap()]);
     assert_eq!(
         app.session.document().track(lane).unwrap().clips()[0]
             .start()

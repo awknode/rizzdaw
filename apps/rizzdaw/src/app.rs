@@ -60,7 +60,16 @@ impl RizzApp {
         shell.set_detached_preferences(load_detached_preferences(&session.paths));
         let mut files = library::Library::new(session.settings.browser_dir.as_deref());
         files.view.favorites = session.settings.sound_favorites.clone().into();
-        files.view.recent = session.settings.sound_recent.clone().into();
+        let mut recent = Vec::new();
+        for path in &session.settings.sound_recent {
+            if !path.is_empty() && !recent.contains(path) {
+                recent.push(path.clone());
+                if recent.len() == 64 {
+                    break;
+                }
+            }
+        }
+        files.view.recent = recent.into();
         let mut studio = Studio::default();
         studio.poll(&mut session);
         Ok(Self {
@@ -134,6 +143,7 @@ impl RizzApp {
         }
         let was_available = self.link_available();
         // begin_frame can commit an already completed pattern render.
+        self.files.check_midi_epoch(self.session.studio_epoch());
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.files.cancel_midi();
         }
@@ -215,8 +225,15 @@ impl RizzApp {
             && !self.shell.unsaved_dialog_open()
             && self.shell.layout.browser_open
             && self.shell.layout.browser_tab == BrowserTab::Files;
+        self.files.check_midi_epoch(self.session.studio_epoch());
         if let Err(error) = self.files.poll(&ctx, self.session.audio.null, browsing) {
             self.shell.toasts_mut().push(Kind::Info, error);
+        }
+        if self.session.settings.sound_recent != *self.files.view.recent {
+            self.session
+                .settings
+                .sound_recent
+                .clone_from(&self.files.view.recent);
         }
         self.poll_trusted_picker(&ctx);
         let available = was_available && self.link_available();
@@ -523,7 +540,6 @@ impl RizzApp {
                 }
                 DockAction::Preview(path) | DockAction::InspectSound(path) => {
                     self.link.cancel_preview();
-                    self.files.remember(&path);
                     self.files.preview(path, self.session.audio.null);
                 }
                 DockAction::StopPreview => self.files.stop(),

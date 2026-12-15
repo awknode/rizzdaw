@@ -49,7 +49,33 @@ fn browser_forge_worker_plays_selected_root_at_tempo_and_discards_late_audio() {
     files.stop();
     assert!(files.decode.poll().is_none());
     assert!(files.view.preview.is_none() && !files.view.loading);
+    assert!(files.view.recent.is_empty());
+    let ctx = egui::Context::default();
+    files.sync_tonic(&ctx);
+    files.preview(path.into(), true);
+    assert!(files.decode.poll().is_none());
+    wait(&files.decode);
+    files.poll(&ctx, true, true).unwrap();
+    assert_eq!(files.view.recent.as_slice(), [path]);
+    files.preview("missing.wav".into(), true);
+    assert!(files.decode.poll().is_none());
+    wait(&files.decode);
+    assert!(files.poll(&ctx, true, true).is_err());
+    assert_eq!(files.view.recent.as_slice(), [path]);
     assert!(audition::forge("Floor Pillow", 60, 120., &AtomicBool::new(true)).is_err());
+}
+
+#[test]
+fn recent_promotes_distinct_paths_and_evicts_the_oldest() {
+    let mut files = Library::new(None);
+    for i in 0..65 {
+        files.remember(&format!("{i}.wav"));
+    }
+    files.remember("1.wav");
+    files.remember("1.wav");
+    assert_eq!(files.view.recent.len(), 64);
+    assert_eq!(&files.view.recent[..2], ["1.wav", "64.wav"]);
+    assert_eq!(files.view.recent[63], "2.wav");
 }
 
 #[test]
