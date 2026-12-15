@@ -168,6 +168,15 @@ impl super::RizzUi {
         self.docks.compressor_readings.clear();
         self.docks.compressor_readings.extend(readings);
     }
+    /// Replace the current signed gain changes for every mixer strip, even
+    /// when its device card is hidden. Each device supplies its lowest band.
+    pub fn project_dynamics_readings(
+        &mut self,
+        readings: impl IntoIterator<Item = (DeviceId, f32)>,
+    ) {
+        self.docks.dynamics_readings.clear();
+        self.docks.dynamics_readings.extend(readings);
+    }
     pub fn take_dock_actions(&mut self) -> Vec<DockAction> {
         std::mem::take(&mut self.docks.actions)
     }
@@ -339,6 +348,7 @@ pub struct DockState {
     pub(super) device_view: DeviceChainView,
     live: Option<DockInput>,
     compressor_readings: std::collections::HashMap<DeviceId, CompressorLiveData>,
+    dynamics_readings: std::collections::HashMap<DeviceId, f32>,
     pub(super) actions: Vec<DockAction>,
     pub(super) mixer_window: MixerWindowState,
 }
@@ -1006,8 +1016,7 @@ fn mixer_panel(ui: &mut Ui, state: &mut DockState, model: &dyn UiModel, intents:
         },
     };
 
-    let reduction = &mut state.mixer_view.reduction;
-    reduction.clear();
+    state.mixer_view.reduction.clear();
     for (channel, devices) in doc
         .tracks
         .iter()
@@ -1022,7 +1031,14 @@ fn mixer_panel(ui: &mut Ui, state: &mut DockState, model: &dyn UiModel, intents:
             .filter(|v| v.is_finite() && *v >= 0.)
             .reduce(f32::max);
         if let Some(db) = max {
-            reduction.insert(channel, db);
+            state.mixer_view.reduction.insert(channel, db);
+        }
+        for d in devices {
+            if let Some(&change) = state.dynamics_readings.get(&d.id) {
+                state
+                    .mixer_view
+                    .include_gain_change(channel, d.enabled, change);
+            }
         }
     }
     let actions = if crate::vm::mixer::layout::Layout::enabled(
