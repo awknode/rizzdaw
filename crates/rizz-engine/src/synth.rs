@@ -39,6 +39,17 @@ pub(crate) struct Pattern {
     pub cost: usize,
 }
 
+impl Pattern {
+    /// Native voices use relative sample edges, not the absolute musical
+    /// onset used by other instruments. Preserve order for lane allocation.
+    pub(crate) fn same_native_schedule(&self, other: &Self) -> bool {
+        let edge = |n: &Note| (n.start, n.off, n.key, n.velocity);
+        self.frames == other.frames
+            && self.tone == other.tone
+            && self.notes.iter().map(edge).eq(other.notes.iter().map(edge))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct SynthBudget {
     notes: usize,
