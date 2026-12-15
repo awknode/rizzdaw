@@ -147,6 +147,11 @@ fn transform_track(track: &Track, op: TimeOp) -> Result<Option<Passthrough>, Str
     let Some(mut map) = track_map(track)? else {
         return Ok(None);
     };
+    // A lane can outlast its backing clip. Even when the clip pass finds
+    // nothing to move, changing a keyed curve needs a new verified print.
+    if map.contains_key("org.rizzdaw.forge-lanes") {
+        return Err("Cannot retime Forge automation without regenerating its print.".into());
+    }
     // M2 rates and phases follow transport; followers follow their input.
     if map.contains_key(modulators::KEY) {
         modulators::read(track).map_err(|e| format!("Unsupported modulation: {e}"))?;

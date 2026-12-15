@@ -75,8 +75,10 @@ it adds no boundary points, so ramps can stretch. Transport-synced LFOs
 and steps keep their rates and phases. Followers still use their input.
 
 Unfreeze affected tracks first. Edits that would retime Forge prints or
-their embedded scores are blocked. Unsupported cue, modulation, automation
-or affected link data also stops the whole edit, preserving the project.
+their embedded scores are blocked. Tracks with a Forge automation bank
+also block time edits: points can extend beyond the last clip, and moving
+them requires regenerating the print. Unsupported cue, modulation,
+automation or affected link data also stops the whole edit.
 
 ## Navigate and organize
 

@@ -668,6 +668,33 @@ fn split_keeps_source_links_section_copy_is_independent_and_prior_freeze_is_unto
 }
 
 #[test]
+fn later_forge_automation_blocks_time_edits_after_the_last_clip() {
+    let base = make_editor(&[(0, 960)], true);
+    let doc = base.document();
+    let track = &doc.tracks()[0];
+    let mut fields = json_of(track.passthrough().as_json());
+    fields["org.rizzdaw.forge-lanes"] = json!({"version":1,"lanes":[{
+        "target":"forge.filter1.cutoff","points":[{"tick":7680,"value":500,"shape":"step"}]
+    }]});
+    let track = (**track)
+        .clone()
+        .with_passthrough(Passthrough::from_json(fields.to_string()));
+    let before = Arc::new((**doc).clone().with_tracks(vec![Arc::new(track)]));
+    let mut editor = DocumentController::new(Arc::clone(&before));
+    let error = time::apply(
+        &mut editor,
+        TimeOp::Insert {
+            at: 3840,
+            len: 3840,
+        },
+    )
+    .unwrap_err();
+    assert!(error.contains("Forge automation"));
+    assert!(Arc::ptr_eq(&before, editor.document()));
+    assert_eq!(editor.undo_len(), 0);
+}
+
+#[test]
 fn unsupported_or_unavailable_formats_block_without_changing_the_document() {
     let base = make_editor(&[(0, 3840)], false);
     let doc = base.document().clone();
