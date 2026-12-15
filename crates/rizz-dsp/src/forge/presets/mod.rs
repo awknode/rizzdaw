@@ -83,6 +83,14 @@ impl Preset {
         }
         let mut copies = 1;
         let mut extra = String::new();
+        // Wide noise bands can sit above the last useful mip at C5. Give
+        // those sounds a quiet pitched core under the moving upper band.
+        if super::recipes::ALL
+            .iter()
+            .any(|r| r.name == self.table && r.family == super::recipes::Family::Noise)
+        {
+            s.push_str(r#", "osc2.table":"Basic","osc2.pos":0.0,"osc2.level":0.045"#);
+        }
         match self.color {
             Plain=>(),
             Rise(seconds)=>{

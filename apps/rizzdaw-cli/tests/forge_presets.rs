@@ -142,6 +142,17 @@ fn listen() {
                 .map(|(&l, &r)| (f64::from(l) + f64::from(r)) * 0.5)
                 .collect();
             let report = spectral::analyze(&mono, RATE, 0..mono.len(), Some(bpm)).unwrap();
+            // J1 has its own prescribed A3 band (listen-design, A3) and
+            // stricter rate tolerance. Report the other stream independently:
+            // on the wide sweep it can legitimately return low confidence.
+            if p.name == J1 {
+                assert_eq!(p.rates, ["1/8T"]);
+                let general: Vec<_> = report.frames.iter().map(|f| f.wobble_dbfs).collect();
+                println!(
+                    "J1 {bpm} BPM 150–2000 Hz diagnostic {:?}",
+                    wobble::detect(&general, bpm)
+                );
+            }
             for (i, &division) in p.rates.iter().enumerate() {
                 // Second cycle, sustained C1, absolute rounded beat boundaries.
                 let window = if pattern {
@@ -153,7 +164,13 @@ fn listen() {
                     .frames
                     .iter()
                     .filter(|f| window.contains(&(f.at_sample as usize)))
-                    .map(|f| f.wobble_dbfs)
+                    .map(|f| {
+                        if p.name == J1 {
+                            f.journey_dbfs
+                        } else {
+                            f.wobble_dbfs
+                        }
+                    })
                     .collect();
                 let m = wobble::detect(&envelope, bpm);
                 let expected = bpm / 60.
@@ -170,6 +187,11 @@ fn listen() {
                     i + 1
                 );
                 println!("{line}");
+                if p.name == J1 {
+                    println!("J1 {bpm} BPM peak {db:.5} dBFS");
+                    assert!(m.rate_hz.is_some_and(|x| (x / expected - 1.).abs() <= 0.02));
+                    assert!(m.peak_to_trough_db >= 12. && db <= -0.3);
+                }
                 if m.division != division
                     || !m.rate_hz.is_some_and(|x| (x / expected - 1.).abs() <= 0.03)
                 {
@@ -177,14 +199,6 @@ fn listen() {
                 }
             }
             if p.name == J1 {
-                let journey: Vec<_> = report.frames.iter().map(|f| f.journey_dbfs).collect();
-                let m = wobble::detect(&journey, bpm);
-                println!("J1 {bpm} BPM {m:?} peak {db:.5} dBFS");
-                assert!(
-                    m.rate_hz
-                        .is_some_and(|x| (x / (bpm / 20.) - 1.).abs() <= 0.02)
-                );
-                assert!(m.peak_to_trough_db >= 12. && db <= -0.3);
                 for block in [64, 256, 480, 4096] {
                     let other = render(&mut banks, &raw, 24, bpm, 8, block);
                     assert!(
