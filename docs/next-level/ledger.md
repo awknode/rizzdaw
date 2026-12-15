@@ -97,7 +97,7 @@ scheduled separately, at most four jobs across the host.
 | G0 | T-220 | A | A | accepted | Validation and budget fixes `25491f5`, [re-review](../evidence/T-220-review-linux.md) `e6f1b8d`, staged `a24c68f` + [CR-017](../changes/CR-017.md) |
 | U0 | T-221 | A | A | accepted | Hidden Filter gesture `4adba94`, 24 unit and 11 view tests; [25 ranked findings](../evidence/T-221-ux-audit.md) and [re-review](../evidence/T-221-review-linux.md) `fcad558`; `291875b` → `06f889c` |
 | K8 | T-222 | F | F | accepted | Corrected split builds, cycles and CLI tests `470cbed`, [approval](../evidence/T-222-review-linux.md) `01a65eb`, merged `5d3248c`; 7 Studio generator tests passed at `fa8e817` |
-| T5 | T-223 | F → A | lead | active | NL2 `352bcc9` refreshed on `4364ccc`; `9081c5e` stages one undo across clips, loops, lanes and cue sheets. Studio reviewing and extending M2/M3 coverage |
+| T5 | T-223 | F → A | lead | review | NL2 `9081c5e` stages one undo across clips, loops, lanes and cue sheets. `e673e64` includes M2/M3 timing and source protection; desktop rerun pending |
 | D2 | T-224 | I | A | active | [Windows worksheet](../handoff/next-level-nl1-windows.md) and [sidechain and mixer captures](../evidence/nl1-visuals). Eight J1 projects verified at `9d52486`. All 12 PowerShell blocks parsed at `3ce308a`. Native execution still required |
 
 ### Routing and windows · 2026-12-14
@@ -295,7 +295,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X5 | T-247 | F → A | A | accepted | Pump `560ca80` (10 tests), transport and exact v1 budget `d785cbf` (42 tests). [Timing approval](../evidence/T-247-timing-review-linux.md) `3cb5c04` → `8da74d6`; nine clocked and 19 RT tests passed again in the Audio batch |
 | V6 | T-248 | F → A | A | review | NL2; sine FM correction `ef4d9d6` [approved](../evidence/T-248-review-linux.md) `1333163` → `b68c4a7`. Inactive |
 | V7 | T-249 | F | A | review | NL2; post-voice slots approved `6641594` → `380d76b`; CR-016 migration `c115927`. 11 tests passed at `060d30a` |
-| V8 | T-250 | A | A | active | [Node](../evidence/T-250-review-linux.md), [local modulation and export](../evidence/nl1-export-review.md) and [snapshot/freeze](../evidence/nl1-snapshot-host-review.md) reviews. `258531f` verified reader passed. `ea93fb2` explicit Project menu and guarded install under verification. Unresolved external sources stay on the backing |
+| V8 | T-250 | A | A | accepted | [Node](../evidence/T-250-review-linux.md), [local modulation and export](../evidence/nl1-export-review.md), [snapshot/freeze](../evidence/nl1-snapshot-host-review.md) and [explicit admission](../evidence/nl1-admission-review.md). `ba9c276` includes trusted-open cancellation and save conflict checks. Unresolved external sources stay on the backing |
 | M2 | T-251 | A | A | accepted | [Prepared engine](../evidence/T-251-prepared-review.md), [bridge](../evidence/nl1-snapshot-review.md) and [native seek review](../evidence/nl1-nativeplay-host-review.md). `aecb222` resident seek parity, stale media, rack/follower controls and 512-route profile passed |
 | M7 | T-252 | F → A | A | accepted | Structural binding `7a579a7` and [C1 probe review](../evidence/nl1-shelf-review.md). `69c0714` passed all eight beats at 140/150 BPM on the square patch; the wide saw passed sustained J1 only. [Results](../evidence/next-level-nl1-linux.md). A7 owns the agent operation |
 | A4 | T-253 | F | F + A | accepted | [Re-review](../evidence/T-253-review-linux.md) `206c659`; blended-peak rule and flat chroma fix `36ecfe4` → `597dd65`. All nine cases passed in `060d30a`, including exact flat chroma. Listening CLI `9bc24e3` |
@@ -314,7 +314,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | U1 | T-268 | F → A | A | accepted | [Factory chooser review](../evidence/nl1-shelf-review.md). Eight startup tests passed at `6409db5`, including Signal Hill full mix, real companion preview, creation and target protection. [First-run guide](../first-run.md) |
 | U2 | T-269 | F → A | A | active | [Keyboard preview and cancellation](../evidence/nl1-boundaries-listening.md) `edaabb0` passed Space, clean Enter, project changes and late preview checks. Forge presets await V12 |
 | M5 | T-270 | A | lead | active | [Flow project limit, discovery](../evidence/nl1-boundaries-review.md) and [rack automation](../evidence/nl1-rackcurve-review.md) `7304e93` passed with rendered LFO, follower, generator and inverted mappings. Forge targets await V9 |
-| M3 | T-271 | A | lead | review | [Recording and playback](../evidence/nl1-rack-lanes-host-review.md) `91f8f92`: 139 passed, one ignored. Monitor expiry, 512-frame playback and dormant mappings passed. `0439715` corrects headless frame cleanup; recheck pending |
+| M3 | T-271 | A | lead | review | [Recording and playback](../evidence/nl1-rack-lanes-host-review.md) `91f8f92`: 139 passed, one ignored. Monitor expiry, 512-frame playback and dormant mappings passed. `546f3aa` checks stale pass rejection and a fresh session epoch; recheck pending |
 | X6 | T-272 | A | lead | review | NL2 `93f9dd7` [image rejection and latency](../evidence/nl2-effects-review-linux.md) passed through 192 kHz. Factory integration pending |
 | X7 | T-273 | F → A | lead | review | NL2 `f228bc4` passed 40–1,000 Hz steady tones and drum transients. Factory integration pending |
 | X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
@@ -757,3 +757,20 @@ All four [revised task tips](../evidence/nl2-effects-review-linux.md) were
 verified on origin. The second combined run passed 336 tests, zero failed,
 one ignored. X10 continues in T-275 from `14c9aa3` with the shell projection
 at `740658b`. The effects remain staged on NL2 task branches.
+
+### V8 · 49/64 NL1 accepted locally
+
+The two trusted-open regressions passed in the [focused run](../evidence/next-level-nl1-linux.md).
+Together with verified live MIDI, seek, eight-bar wrap, guarded mid-note
+swaps, freeze/thaw, print/export and the 20 historical comparisons, this
+closes V8 for the self-contained V1–V5 path. Its intrinsic latency is zero;
+the production limiter compensation check passed at four block sizes.
+Block 512 is additional gate coverage. External sources require the
+compatibility backing, and internal V7 slots remain inactive. V9 and V13
+can proceed. This does not close the human J1 preset journey.
+
+`bfef25e` incorporates the M3 test correction from origin-verified `546f3aa`.
+On the separate NL2 branch the first timeline run at `3cf9c04` passed 38
+tests with one ignored. Desktop tests and Clippy were blocked by four
+E0614 errors in test fixtures. `e673e64` fixes the extra dereferences,
+verified on origin together with `546f3aa`.

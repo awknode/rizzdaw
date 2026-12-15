@@ -1024,3 +1024,25 @@ All 20 projects produced byte-identical full WAV files for `--range 4
 
 - v0.9.0: `844eb7f5257d4c65fc4b67e4e1269afadbfa62d87dd356139813a912caaf3e94`
 - candidate: `7cc66fe5bf1ccce52c2734958f2fb46e27b915c57816eaf320b0376a58dcf71f`
+
+### `nl1-harness-aea9a144aa` · `329ce73` + `0439715` + `edaabb0`
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/batch.py harness` ran:
+
+```sh
+cargo fmt --check
+cargo test --locked -p rizzdaw --lib -- macro_write_modes_discard_revision_undo_and_reopen modal_cancels_pending_and_late_result_cannot_replace_session snapshot_native_round_trips_and_rejects_stale_print_before_replace --test-threads=1
+cargo clippy --locked -p rizzdaw --all-targets -- -D warnings
+```
+
+Formatting and Clippy passed. The test command exited 101: both trusted
+Forge cases passed; the rack test failed after both texture cleanup fixes.
+The tests for modal cancellation and refusal to overwrite a replacement
+after delayed verification are byte-identical to the files in `ba9c276`.
+
+The failed assertion assumed reopening the same bytes reused the old edit
+generation. `DocumentController::new` instead takes a new process-wide stamp
+(observed 17 → 18). `546f3aa` expects distinct stamps, tries to submit the
+stale pass and inspects the reopened editor for clean Read state. It also
+retains the final clear, undo, redo, save and reopen assertions. The pinned
+candidate `14c9aa3` predates this correction.
