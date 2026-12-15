@@ -155,6 +155,38 @@ fn wobble_reuses_a_local_filter_without_rewriting_existing_parameters() {
 }
 
 #[test]
+fn wobble_reuse_respects_mode_and_existing_wet_automation() {
+    let s = Session::new();
+    let mut a = action();
+    a["vowel"] = json!(true);
+    let mut insert = json!({"op":"insert","type":"builtin.auto_filter","track":"Lead"});
+    s.apply(json!([insert, a]), false);
+    insert["params"] = json!({"mode":"formant","mix":0});
+    s.apply(json!([insert, a]), false);
+    let mut later = action();
+    later["bars"] = json!([3, 4]);
+    s.apply(json!([action(), later]), false);
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1);
+    let mix = json!({"op":"automate","track":"Lead","target":"device:builtin.auto_filter/mix","points":[{"tick":3840,"value":35},{"tick":7679,"value":65}]});
+    s.apply(json!([insert, mix, a]), true);
+    let doc = rizz_persist::open_project(&s.0.join("out.rizz"), &NoCodec)
+        .unwrap()
+        .document;
+    let t = &doc.tracks()[0];
+    assert_eq!(t.devices().len(), 2);
+    let lanes = rizz_engine::automation::Lanes::read(t).unwrap();
+    assert_eq!(lanes.lanes.len(), 1);
+    assert_eq!(lanes.lanes[0].at(3840), Some(35.));
+    assert_eq!(lanes.lanes[0].at(7679), Some(65.));
+    let fields: Value = serde_json::from_str(t.passthrough().as_json().unwrap()).unwrap();
+    let routes = &fields[rizz_engine::modulators::KEY]["modulators"][0]["targets"];
+    for (i, key) in ["cutoff_hz", "vowel"].into_iter().enumerate() {
+        assert_eq!(routes[i]["device"], json!(t.devices()[1].id()));
+        assert_eq!(routes[i]["param"], key);
+    }
+}
+
+#[test]
 fn wobble_rejects_malformed_clocks_ranges_and_ambiguous_owners_before_writing() {
     let s = Session::new();
     for (key, bad) in [
@@ -162,10 +194,15 @@ fn wobble_rejects_malformed_clocks_ranges_and_ambiguous_owners_before_writing() 
         ("track", json!("missing")),
         ("vowel", json!(1)),
         ("step", json!("1/3")),
+        ("step", json!("hold")),
+        ("step", Value::Null),
+        ("depth", json!(1e-80)),
         ("depth", json!(1.1)),
         ("depth", json!(0)),
         ("pattern", json!([])),
         ("pattern", json!(["hold"])),
+        ("pattern", json!(["1/8", null])),
+        ("pattern", json!(["1/4",{"rate":"1/8"}])),
         ("pattern", json!(["1/08"])),
         ("pattern", json!(vec!["1/4"; 33])),
         ("bars", json!([2, 1])),
@@ -173,6 +210,7 @@ fn wobble_rejects_malformed_clocks_ranges_and_ambiguous_owners_before_writing() 
         ("bars", json!([1, 2, 3])),
         ("bars", json!([1, 260417])),
         ("bars", json!([1.5, 2])),
+        ("bars", json!([1, 18446744073709551615u64])),
         ("typo", json!(true)),
     ] {
         let mut a = action();

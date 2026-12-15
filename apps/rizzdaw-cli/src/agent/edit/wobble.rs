@@ -48,6 +48,49 @@ fn wet_lane(track: &Track, device: DeviceId, start: i64, end: i64) -> Result<Tra
     Ok(track.clone().with_passthrough(bank.apply(track)?))
 }
 
+// A reused filter keeps its mode and wet automation. Don't report a vowel
+// assignment on a mode that ignores it, or target a wholly dry span (e.g.
+// a second disjoint request on a previously range-gated insert).
+fn reusable(
+    track: &Track,
+    slot: &rizz_core::DeviceSlot,
+    range: Option<(i64, i64)>,
+    vowel: bool,
+) -> Result<(), String> {
+    if vowel {
+        let mode = rizz_dsp::builtin_params(BuiltinKind::AutoFilter)
+            .iter()
+            .find(|p| p.key == "mode")
+            .ok_or("Auto Filter mode missing")?;
+        let current = slot.params().get("mode").unwrap_or(mode.default);
+        if mode
+            .choice_index("formant")
+            .is_none_or(|i| current != i as f32)
+        {
+            return Err("vowel: existing Auto Filter must be in formant mode".into());
+        }
+    }
+    let (start, end) = range.unwrap_or((0, catalog::LAST_TICK + 1));
+    let bank = Lanes::read(track)?;
+    let mix=bank.lanes.iter().find(|lane|lane.device==slot.id() && matches!(&lane.parameter, Parameter::Builtin{kind:BuiltinKind::AutoFilter,key} if key=="mix") && !lane.points.is_empty());
+    let wet = match mix {
+        Some(lane) => {
+            [start, end - 1]
+                .into_iter()
+                .any(|t| lane.at(t).is_some_and(|x| x > 0.))
+                || lane
+                    .points
+                    .iter()
+                    .any(|p| (start..end).contains(&p.tick) && p.value > 0.)
+        }
+        None => slot.params().get("mix").unwrap_or(100.) > 0.,
+    };
+    if !wet {
+        return Err("track: existing Auto Filter mix is dry throughout the requested range".into());
+    }
+    Ok(())
+}
+
 pub(in crate::agent) fn wobble(
     doc: &Document,
     a: &Value,
@@ -65,7 +108,9 @@ pub(in crate::agent) fn wobble(
     if rates.iter().all(|v| v == "hold") {
         return Err("pattern: include a synced division".into());
     }
-    let length = a["step"].as_str().unwrap_or("1/4");
+    let length = a
+        .get("step")
+        .map_or(Ok("1/4"), |v| v.as_str().ok_or("step: expected a division"))?;
     let steps: Vec<_> = rates
         .iter()
         .map(|rate| json!({"length":length,"rate":rate}))
@@ -77,8 +122,8 @@ pub(in crate::agent) fn wobble(
         source["depth_window"] = json!({"start_tick":start,"end_tick":end});
     }
     let depth = a["depth"].as_f64().unwrap_or(0.7);
-    if depth <= 0. {
-        return Err("depth: expected a positive amount".into());
+    if depth as f32 <= 0. || depth > 1. {
+        return Err("depth: expected a positive representable amount up to 1".into());
     }
     let vowel = a["vowel"].as_bool().unwrap_or(false);
     let mut updated = doc.clone();
@@ -97,6 +142,7 @@ pub(in crate::agent) fn wobble(
             if filters.next().is_some() || !existing.enabled() {
                 return Err("track: expected one enabled Auto Filter or none".into());
             }
+            reusable(track, existing, range, vowel)?;
             existing.id()
         } else {
             *remaining = remaining

@@ -2,7 +2,7 @@
 //! resolved into the stricter, fully specified persistence format.
 use super::{Value, json, number};
 
-fn division() -> Value {
+pub(super) fn division() -> Value {
     json!({"type":"string","pattern":"^1/(1|2|4|8|16|32|64)[DT]?$"})
 }
 
@@ -22,6 +22,9 @@ pub(super) fn source(track: &Value) -> Value {
     json!({"type":"object","oneOf":[
         {"type":"object","additionalProperties":false,"required":["type"],"properties":{
             "type":{"const":"lfo"},"sync":sync,"pattern":pattern,
+            "depth_window":{"type":"object","additionalProperties":false,"required":["start_tick","end_tick"],
+                "description":"Anchor step one at start_tick; stop before end_tick, which must be later.",
+                "properties":{"start_tick":{"type":"integer","minimum":0,"maximum":999999999},"end_tick":{"type":"integer","minimum":1,"maximum":1000000000}}},
             "shape":{"enum":["sine","triangle","saw_up","saw_down","square","sample_hold","smooth_random"],"default":"sine"},
             "retrigger":{"const":"transport","default":"transport"},"phase_deg":number(0.,360.)}},
         {"type":"object","additionalProperties":false,"required":["type","steps"],"properties":{

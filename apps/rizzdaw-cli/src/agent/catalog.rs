@@ -119,8 +119,8 @@ fn definitions() -> Vec<Value> {
         action(
             "Add a transport-synced wobble to a Forge instrument or a local Auto Filter. Bar range is one-based and inclusive. Omit bars for the whole timeline.",
             &["track", "pattern"],
-            json!({"track":track,"pattern":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"string"},"description":"Synced divisions such as 1/8T, or hold"},
-                "step":{"type":"string","description":"Duration per step, default 1/4"},"depth":number(0.,1.),"vowel":boolean,
+            json!({"track":track,"pattern":{"type":"array","minItems":1,"maxItems":32,"items":{"oneOf":[motion::division(),{"const":"hold"}]},"contains":motion::division(),"description":"At least one synced division such as 1/8T; hold freezes phase"},
+                "step":{"allOf":[motion::division()],"type":"string","default":"1/4"},"depth":{"type":"number","exclusiveMinimum":0,"maximum":1,"default":0.7},"vowel":boolean,
                 "bars":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer","minimum":1,"maximum":LAST_TICK/3840}}}),
             json!({"op":"wobble","track":"Bass","pattern":["1/4","1/8","1/8T","1/16"],"step":"1/4","depth":0.7,"vowel":false,"bars":[33,48]}),
         ),
