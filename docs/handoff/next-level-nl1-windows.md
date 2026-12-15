@@ -10,7 +10,7 @@ Use [this exact preview](https://github.com/mojomast/rizzdaw/commit/068d781190f8
 when comparing with the [23-stage run](../next-level/ledger.md#published-068d7811--5564-nl1--2026-12-15).
 This checkpoint adds V12, A7 and M4. Record Windows outcomes separately.
 
-- Run `cargo test --locked --release -p rizzdaw-cli --test forge_presets -- --nocapture --test-threads=1`.
+- Run `cargo test --locked --release -p rizzdaw-cli --test forge_presets -- --include-ignored --nocapture --test-threads=1`.
   Check all 128 presets at C1, C3 and C5. Compare 384 audible, unclipped bars
   with the [bank measurements](../evidence/T-282-review-linux.md). Check the
   48 mapped presets in `actions`. On Crosswalk verify that setting M1 to
