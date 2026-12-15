@@ -3,6 +3,7 @@
 use super::{Destination, Owner, Plan, Resolved, Sample, Source, Write};
 use crate::forge_node::{CONTROLS, Hooks, control_id};
 use crate::mix::Route;
+use crate::music_rack::{Layers, RackChain, RackControl};
 use crate::plan::{DeviceInfo, DeviceRt, TrackInfo, TrackRt};
 use crate::rt::{PositionHistory, StereoDelay};
 use rizz_core::{DeviceId, Document, TrackId, processor::ParamBlock};
@@ -83,6 +84,9 @@ impl Hooks for GlobalInputs<'_> {
 }
 
 pub(crate) struct Sources {
+    rack_keys: Vec<(DeviceId, usize)>,
+    rack_arrival: usize,
+    rack_owner: Option<TrackId>,
     resolved: Resolved,
     pub taps: Vec<(TrackId, usize)>,
     pub delays: Vec<(DeviceId, StereoDelay)>,
@@ -114,37 +118,95 @@ impl Sources {
             })
             .max()
             .unwrap_or(0)
+            .max(
+                self.rack_keys
+                    .iter()
+                    .filter(|(device, _)| Some(*device) == id)
+                    .map(|(_, i)| departures[*i])
+                    .max()
+                    .unwrap_or(0),
+            )
     }
+}
+
+// The stage and device arrays were produced together by rack expansion.
+// Check the actual processor descriptor before admitting an edge.
+fn mappings(chain: &RackChain, info: &TrackInfo) -> Vec<(usize, usize, usize, RackControl)> {
+    let mut out = Vec::new();
+    for (i, (stage, d)) in chain.stages.iter().zip(&info.devices).enumerate() {
+        if !d.enabled || !d.has_instance {
+            continue;
+        }
+        for (index, desc) in rizz_dsp::builtin_params(stage.kind).iter().enumerate() {
+            if let Some(&control) = stage.params.get(desc.key)
+                && let Some((m, a, b)) = control.mapping
+                && a != b
+                && desc.key != "bpm"
+                && !desc.is_discrete()
+                && desc.check().is_ok()
+                && d.descs.get(index) == Some(desc)
+            {
+                out.push((usize::from(m), i, index, control));
+            }
+        }
+    }
+    out
 }
 
 /// Resolve against the actual factory before adding any graph edge. Preserve
 /// the legacy order exactly when no follower survives compatibility and SCCs.
 pub(crate) fn schedule(
     doc: &Document,
+    layers: &Layers,
     routes: &mut [Route],
     tracks: &mut [TrackInfo],
     states: &mut [TrackRt],
 ) -> Result<Vec<Sources>, String> {
-    let keys = tracks.iter().map(|t| t.id).collect::<BTreeSet<_>>();
+    let keys = doc.tracks().iter().map(|t| t.id()).collect::<BTreeSet<_>>();
+    let mut consumers = BTreeMap::<_, BTreeSet<_>>::new();
+    for info in tracks.iter() {
+        if let Some((owner, chain)) = layers.get(&info.id) {
+            for (index, ..) in mappings(chain, info) {
+                consumers
+                    .entry((*owner, index))
+                    .or_default()
+                    .insert(info.id);
+            }
+        }
+    }
     let mut followers = Vec::new();
     let mut sources = Vec::with_capacity(routes.len());
     for (route, info) in routes.iter().zip(tracks.iter()) {
-        let track = &doc.tracks()[route.document_index];
-        let mut resolved = Owner {
-            track,
-            keys: &keys,
-            forge: info
-                .forge
-                .as_ref()
-                .and_then(|node| {
-                    track
-                        .native_instrument()
-                        .filter(|s| s.enabled && s.id == node.id)
-                })
-                .map(|_| &Global as &dyn Registry),
-        }
-        .resolve();
+        let mut resolved = if let Some(track) = doc.tracks().get(route.document_index) {
+            Owner {
+                track,
+                keys: &keys,
+                forge: info
+                    .forge
+                    .as_ref()
+                    .and_then(|node| {
+                        track
+                            .native_instrument()
+                            .filter(|s| s.enabled && s.id == node.id)
+                    })
+                    .map(|_| &Global as &dyn Registry),
+            }
+            .resolve()
+        } else {
+            Resolved {
+                owner: info.id,
+                live: vec![],
+            }
+        };
         followers.extend(resolved.expand(|dest| {
+            if let Destination::Macro { index, .. } = dest {
+                return consumers
+                    .get(&(info.id, index))
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .collect();
+            }
             if matches!(dest, Destination::Forge { .. }) {
                 return vec![info.id];
             }
@@ -166,6 +228,9 @@ pub(crate) fn schedule(
             }
         }));
         sources.push(Sources {
+            rack_owner: layers.get(&info.id).map(|l| l.0),
+            rack_keys: vec![],
+            rack_arrival: 0,
             forge_delay: 0,
             resolved,
             taps: vec![],
@@ -318,7 +383,125 @@ fn fingerprint(routes: &[Route], tracks: &[TrackInfo], sources: &mut [Sources]) 
     }
 }
 
+/// After SCC pruning, a lane has dependencies only for its own live stages.
+pub(crate) fn link_layers(tracks: &[TrackInfo], sources: &mut [Sources], layers: &Layers) {
+    for (i, info) in tracks.iter().enumerate() {
+        let Some((owner, chain)) = layers.get(&info.id) else {
+            continue;
+        };
+        let Some(j) = tracks.iter().position(|t| t.id == *owner) else {
+            continue;
+        };
+        let (before, after) = sources.split_at_mut(j);
+        let Some(lane) = before.get_mut(i) else {
+            continue;
+        };
+        for (index, stage, ..) in mappings(chain, info) {
+            for s in &after[0].resolved.live {
+                if let Source::Follower(key, ..) = s.source
+                    && s.links
+                        .iter()
+                        .any(|l| matches!(l.dest,Destination::Macro{index:m,..} if m==index))
+                    && let Some(&(_, from)) = lane.taps.iter().find(|t| t.0 == key)
+                {
+                    lane.rack_keys.push((info.devices[stage].id, from));
+                }
+            }
+        }
+    }
+}
+
+/// All lanes precede their group. Pool delay lines and history at the owner
+/// so a shared follower advances once even with several compensated reads.
+pub(crate) fn gather(tracks: &[TrackInfo], sources: &mut [Sources], layers: &Layers) {
+    for (i, info) in tracks.iter().enumerate() {
+        let Some(owner) = sources[i].rack_owner else {
+            continue;
+        };
+        let Some(j) = tracks.iter().position(|t| t.id == owner) else {
+            continue;
+        };
+        let (before, after) = sources.split_at_mut(j);
+        let Some(lane) = before.get_mut(i) else {
+            continue;
+        };
+        let parent = &mut after[0];
+        parent.delays.append(&mut lane.delays);
+        for &tap in &lane.taps {
+            if !parent.taps.contains(&tap) {
+                parent.taps.push(tap);
+            }
+        }
+        let Some((_, chain)) = layers.get(&info.id) else {
+            continue;
+        };
+        for (index, stage, ..) in mappings(chain, info) {
+            if parent.resolved.live.iter().any(|s| {
+                s.links
+                    .iter()
+                    .any(|l| matches!(l.dest,Destination::Macro{index:m,..} if m==index))
+            }) {
+                parent.rack_arrival = parent.rack_arrival.max(info.devices[stage].arrival);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Mapping {
+    owner: usize,
+    manual: f32,
+    control: RackControl,
+}
+
+pub(crate) fn bind_layers(tracks: &mut [TrackInfo], states: &mut [TrackRt], layers: &Layers) {
+    for i in 0..tracks.len() {
+        let Some((id, chain)) = layers.get(&tracks[i].id) else {
+            continue;
+        };
+        let Some(owner) = tracks.iter().position(|t| t.id == *id) else {
+            continue;
+        };
+        let (before, after) = states.split_at_mut(owner);
+        let (Some(lane), Some(plan)) = (before.get_mut(i), after[0].modulation.as_deref()) else {
+            continue;
+        };
+        for (m, stage, param, control) in mappings(chain, &tracks[i]) {
+            let Some((output, manual)) =
+                plan.destinations().enumerate().find_map(|(o, d)| match d {
+                    Destination::Macro { index, manual } if index == m => Some((o, manual)),
+                    _ => None,
+                })
+            else {
+                continue;
+            };
+            let d = &mut tracks[i].devices[stage];
+            d.modulation.push(Binding {
+                output,
+                param,
+                automated: false,
+                mapping: Some(Mapping {
+                    owner,
+                    manual,
+                    control,
+                }),
+            });
+            let scratch = &mut lane.devices[stage].automation;
+            if scratch.len() != d.descs.len() {
+                *scratch = ParamBlock::new(d.descs.len());
+            }
+        }
+    }
+}
+
+pub(crate) fn rack_owner(info: &TrackInfo) -> Option<usize> {
+    info.devices
+        .iter()
+        .find_map(|d| d.modulation.first()?.mapping.map(|m| m.owner))
+}
+
 pub(crate) struct Binding {
+    mapping: Option<Mapping>,
     output: usize,
     param: usize,
     automated: bool,
@@ -337,6 +520,7 @@ pub(crate) fn prepare(
 ) -> Result<Option<Box<Plan>>, String> {
     let Sources {
         resolved,
+        rack_arrival,
         forge_delay,
         taps,
         delays,
@@ -357,6 +541,7 @@ pub(crate) fn prepare(
         })
         .max()
         .unwrap_or(0)
+        .max(rack_arrival)
         .max(forge_delay);
     let history = arrival
         .checked_add(block)
@@ -391,6 +576,7 @@ pub(crate) fn prepare(
                 .find(|(d, _)| d.id == device)
         {
             d.modulation.push(Binding {
+                mapping: None,
                 output,
                 param: index,
                 automated: d.curves.iter().any(|c| c.id as usize == index),
@@ -408,10 +594,12 @@ pub(crate) fn advance(
     positions: &[i64],
     history: &PositionHistory,
     done: &[TrackRt],
+    layer: bool,
 ) {
     // Clocks run at the common timeline. A follower advances once per actual
     // post-fader frame and stamps that envelope with its source's delayed time.
-    let mut remaining = positions;
+    let mut remaining = if plan.advanced == 0 { positions } else { &[] };
+    plan.advanced |= 1;
     while let Some(&start) = remaining.first() {
         let count = super::span(start, remaining.len());
         for &at in &remaining[..count] {
@@ -419,13 +607,18 @@ pub(crate) fn advance(
         }
         remaining = &remaining[count..];
     }
-    for s in &mut plan.states {
+    for (i, s) in plan.states.iter_mut().enumerate() {
+        let mask = 2u16 << i;
+        if plan.advanced & mask != 0 {
+            continue;
+        }
         let Some((index, delay, _)) = s.input else {
             continue;
         };
         let (Some(track), Some(follower)) = (done.get(index), s.follower.as_mut()) else {
             continue;
         };
+        plan.advanced |= mask;
         for ((&at, &left), &right) in history
             .delayed(delay, positions)
             .zip(&track.l)
@@ -443,6 +636,10 @@ pub(crate) fn advance(
             s.history[s.cursor] = sample;
         }
     }
+    // The group always follows all its lanes, closing this render span.
+    if !layer {
+        plan.advanced = 0;
+    }
 }
 
 /// Insert-major rendering reads earlier positions from the source cache. Both
@@ -457,6 +654,14 @@ impl Controls<'_> {
     pub fn apply(&self, info: &DeviceInfo, at: i64, suffix: usize) {
         let Some(plan) = self.plan else { return };
         for binding in &info.modulation {
+            if let Some(m) = binding.mapping {
+                let value = match plan.write(binding.output, info.arrival + suffix, at, m.manual) {
+                    Some(Write::Plain(x)) => m.control.resolve(&info.descs[binding.param], &[x; 8]),
+                    _ => info.params.get(binding.param),
+                };
+                self.scratch.set(binding.param, value);
+                continue;
+            }
             // Flow overwrote a lane in this frame. A manual value must always
             // be read from the actual controls, never the previous result.
             let base = if binding.automated && at >= 0 {

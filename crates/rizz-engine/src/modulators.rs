@@ -693,6 +693,8 @@ struct Output {
     routes: Vec<Route>,
 }
 pub struct Plan {
+    // Bit zero: clocks; bits 1..8: followers already cached by a rack lane.
+    advanced: u16,
     globals: Vec<(usize, usize)>,
     pub(crate) delays: Vec<(DeviceId, crate::rt::StereoDelay)>,
     owner: TrackId,
@@ -805,6 +807,7 @@ impl Resolved {
             });
         }
         Ok(Plan {
+            advanced: 0,
             globals: Vec::new(),
             delays: Vec::new(),
             owner: self.owner,
