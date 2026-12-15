@@ -358,7 +358,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | D1 | T-291 | Studio | Audio | review | `0f2b4f39` → `b2767967`. Five guides and the Make it wobble tour. Site build and keyboard checks passed. G7 showcase and Windows captures outstanding |
 | G3 | T-292 | Studio + lead | Audio | review | NL2 `3cfc64a9` from `800e9fbf`. House, techno and UK garage. K7 schedules, generation, blank inserts and repeated renders passed at `ac5f9ca7` |
 | G4 | T-293 | Effects + lead | Audio | review | NL2 `a65a2d7c` from `800e9fbf`. Trap and future bass, pitch steps before K4. Generation, blank inserts and repeated renders passed at `ac5f9ca7` |
-| K5 | T-294 | Audio + lead | Studio + Effects | active | NL2 `b19b1684` passed 86 persistence and 29 CLI agent tests. Desktop and engine test compilation failed. Linked media reference fix `3751c994` and test lifetime fix `70027cf4` in verification |
+| K5 | T-294 | Audio + lead | Studio + Effects | review | NL2 `70027cf4` passed the [targeted rerun](#k5--private-nl2-verification). Linked worker cache and failure-path coverage still needed |
 | K4 | T-295 | Studio + lead | Audio | review | NL2 `4dbb8d4d` from `800e9fbf`. Independently reviewed draft and test-only pattern v2 wire validator. 16 offline and 12 prototype cases. Production admission, ownership, playback and editing pending |
 | G5 | T-296 | Effects | Audio | active | NL2 `192c3a7e` from `800e9fbf`. Lo-fi, synthwave and ambient registered for native trials. Independent review complete. Shared Keys processing, stochastic noise, K5 Arp and listening pending |
 
@@ -1306,3 +1306,31 @@ These are disk sizes. A single agent recipe still needs its own preflight.
   -- -D warnings` passed. See [migration notes](frontend-consumption.md#midi-draft-integration).
 - Both follow the `d6006efb` verification pin. Integrated app, GUI and
   Windows checks are still required for this work.
+
+### K5 · private NL2 verification
+
+`nl2-midifx-b19b168417` at `b19b168417d16940c082f2e9128674262e33013a`
+failed compilation on mixed linked-cache value types and overlapping test
+fixture borrows. `3751c994` and `70027cf4` changed only the desktop freeze
+worker and `tests/forge_print.rs`. Retain the earlier successful `cargo test
+--locked -p rizz-persist --no-fail-fast` (86), `cargo build --locked -p
+rizzdaw-cli` and `cargo test --locked -p rizzdaw-cli --test agent
+--no-fail-fast` (29), including six raw-wire cases and saved Forge rebind.
+
+`nl2-midifx-70027cf462` at `70027cf4623fadfcee1a851a463f94c9d2c69ea7`
+passed all five rerun stages. The test filters overlap.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked -p rizz-engine -p rizz-persist -p rizzdaw -p rizzdaw-cli --all-targets -- -D warnings
+cargo test --locked -p rizz-engine --lib --test synth --test forge_print --test forge_score --test transport --test rt_safety --test routing --test routing_time --test forge_wobble --no-fail-fast
+cargo test --locked -p rizzdaw --no-fail-fast -- freeze
+cargo test --locked -p rizz-engine --tests --no-fail-fast -- review rack
+```
+
+Engine: 235 passed, two diagnostics ignored. This covers the 5,143 vs
+5,142 frame linked-ratchet refusal, pre-trim expansion budgets, original
+Inspire and Forge scores, deterministic order and baked-audio comparison.
+Desktop: eight passed, two plugin journeys ignored. Review/rack: 37 passed.
+The engine link test does not exercise both cache branches on the app
+worker or prove that an incompatible pair leaves no file or undo step.
