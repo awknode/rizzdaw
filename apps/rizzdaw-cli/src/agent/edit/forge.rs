@@ -169,3 +169,67 @@ pub fn patch(previous: Option<&str>, action: &Value) -> Result<String, String> {
     draft.sort_all_objects();
     Ok(draft.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raw_previous_cannot_hide_duplicates_or_be_overwritten_by_a_reset() {
+        let reset = json!({"preset":WOBBLE});
+        for bad in [
+            r#"{"version":1,"versi\u006fn":1,"set":{}}"#,
+            r#"{"version":1,"set":{"macro1":0,"macro\u0031":1}}"#,
+            r#"{"version":1,"set":{"lfo1.pattern":{"steps":[{"rate":"hold","r\u0061te":"1/8","length":"1/4"}]}}}"#,
+            r#"{"version":1,"set":{},"route":[{"slot":1,"source":"key","dest":"osc1.pos","depth":0,"de\u0070th":1}]}"#,
+            r#"{"version":1,"set":{},"route":[[1,"key","velocity","osc1.pos",1]]}"#,
+            r#"{"version":2,"set":{}}"#,
+            r#"{"version":1,"set":{"fx.1.mix":0.5}}"#,
+        ] {
+            assert!(
+                patch(Some(bad), &reset)
+                    .unwrap_err()
+                    .starts_with("previous"),
+                "{bad}"
+            );
+        }
+        let mut raw = r#"{"version":1,"set":{}}"#.to_owned();
+        raw.push_str(&" ".repeat(NativeInstrumentSlot::MAX_PATCH_BYTES - raw.len()));
+        patch(Some(&raw), &reset).unwrap();
+        raw.push(' ');
+        assert!(patch(Some(&raw), &reset).unwrap_err().contains("128 KiB"));
+    }
+
+    #[test]
+    fn rejects_malformed_fields_with_paths() {
+        for (a, path) in [
+            (json!({}), "forge"),
+            (json!({"set":{}}), "forge"),
+            (json!({"preset":"wobble 1/8T"}), "preset"),
+            (json!({"version":2,"route":[]}), "version"),
+            (json!({"set":null}), "set"),
+            (json!({"track":false,"preset":WOBBLE}), "track"),
+            (json!({"op":"other","preset":WOBBLE}), "op"),
+            (json!({"preset":WOBBLE,"path":"test"}), "forge.path"),
+            (json!({"set":{"osc1.table":"Basic "}}), "set.osc1.table"),
+            (json!({"set":{"matrix.1.depth":1}}), "set.matrix.1.depth"),
+            (json!({"set":{"lfo1.origin":"free"}}), "set.lfo1.origin"),
+            (
+                json!({"set":{"lfo1.global":true,"lfo1.origin":"note"}}),
+                "set.lfo1.global",
+            ),
+            (
+                json!({"set":{"lfo1.pattern":{"steps":[{"length":"1/8","rate":"1/3"}]}}}),
+                "set.lfo1.pattern.steps[0].rate",
+            ),
+            (json!({"route":[{}]}), "route[0].slot"),
+            (
+                json!({"route":[{"slot":1,"source":"velocity","dest":"lfo1.rate","depth":1}]}),
+                "route[0].dest",
+            ),
+        ] {
+            let err = patch(None, &a).unwrap_err();
+            assert!(err.contains(path), "{path}: {err}");
+        }
+    }
+}

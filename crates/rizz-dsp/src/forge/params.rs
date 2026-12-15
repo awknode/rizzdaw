@@ -37,6 +37,8 @@ pub trait Registry {
 /// destinations; the other IDs are for editing and discovery only.
 pub struct V1;
 pub const DESTINATIONS: usize = 7;
+#[cfg(test)]
+mod tests;
 pub static DESCRIPTORS: [Descriptor; 394] = catalog::build();
 mod catalog;
 
