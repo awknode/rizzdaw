@@ -145,8 +145,30 @@ Development builds also look in the source checkout's `examples/factory/`.
 Missing or invalid entries are skipped. A partial index can also indicate an
 unreadable directory or scan limit (12 levels, 50,000 entries, 10,000 files).
 
-Audio previews accept regular files up to 8 MiB and 1024 decode progress callbacks
-at 8–192 kHz. One-shots preview up to six seconds. Loops must fit 24 seconds;
-Sync accepts 80 ms–24 s input and output and ¼–4× duration. These are preview
-limits; decoding can read the whole source before duration checks. If preview fails,
-try disabling Sync, or import the original to Arrange.
+### Audio preview limits
+
+Files checks for a regular file up to 8 MiB before opening it. WAV, FLAC,
+MP3 and OGG previews use the same native-frame limits at 8–192 kHz:
+
+* One-shots stop at six seconds, even partway through a decoded packet.
+  Only that prefix is auditioned and checked. Loops are rejected if a packet
+  would take the decoded audio past 24 seconds, before Sync or pitch fitting.
+  Files also checks the decoded loop length against a finalized PCM or float
+  RIFF WAV data chunk or a nonzero native FLAC sample count. When the length
+  is unknown or estimated (including MP3 and Vorbis), an early end may go
+  undetected. A normal end of stream alone doesn't indicate damage.
+  For a duration change, Sync accepts 80 ms–24 s input and output and ¼–4×
+  duration. Try disabling Sync if a tempo fit fails.
+* The decoder admits up to 1,024 container packets. Each decoded packet must
+  have at most 32 channels and 262,144 samples across all channels before
+  conversion to planar floats. It retains mono or the first two channels.
+  At 192 kHz this caps retained native PCM at 1,152,000 frames for a one-shot
+  or 4,608,000 for a loop (9,216,000 or 36,864,000 bytes of stereo f32).
+* Both retained channels must be finite and within ±2 before half-gain,
+  pitch analysis or fitting. The browser rejects nonfinite worker output or
+  values outside ±4 before publishing the waveform or starting playback.
+
+These are preview payload limits. Codec and container scratch, allocation
+overhead, overlapping conversion and fitting buffers, and device resampling
+also use memory. There is no hard process memory or cancellation-time bound.
+Imports use the original file and their own validation.
