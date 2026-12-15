@@ -145,7 +145,7 @@ impl Lane {
 }
 
 // Same evaluator in the graph (ticks) and renderer (converted sample times).
-fn evaluate(points: &[Point], at: i64) -> Option<f64> {
+pub(crate) fn evaluate(points: &[Point], at: i64) -> Option<f64> {
     evaluate_at(points, at, |tick| tick)
 }
 
