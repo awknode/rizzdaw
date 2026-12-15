@@ -159,6 +159,11 @@ pub struct Session {
 
 impl Session {
     pub fn new(options: &AppOptions) -> Result<Self, String> {
+        if options.isolated_clap_files.is_some()
+            && (options.paths.is_none() || options.scanner.is_none())
+        {
+            return Err("Isolated scanning requires a private profile and scanner".into());
+        }
         let paths = match &options.paths {
             Some(paths) => paths.clone(),
             None => AppPaths::system()?,
@@ -170,10 +175,11 @@ impl Session {
                 .with_file_name(format!("rizzdaw-cli{}", std::env::consts::EXE_SUFFIX))
         });
         let plugins = Plugins::new(
-            paths.local.join("plugins/clap-cache.json"),
+            paths.local.join("plugins"),
             scanner,
             &settings.plugin_folders,
-        );
+            options.isolated_clap_files.clone(),
+        )?;
         let audio = Audio::new(options.null_audio, &settings.audio)?;
         let media = Media::new(paths.local.join("cache/peaks"));
         let doc = project::untitled();

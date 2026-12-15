@@ -613,15 +613,15 @@ fn scan_plugins_child_protocol_and_cached_parent_scan() {
     assert_eq!(report_json["format_version"], 1);
     assert_eq!(report_json["result"]["kind"], "error");
 
-    let common = temp.path.join("common");
-    let local = temp.path.join("local");
-    std::fs::create_dir_all(&common).unwrap();
-    std::fs::create_dir_all(&local).unwrap();
+    let cache_path = temp.path.join("scan.json");
+    std::fs::write(scan_root.join("other.clap"), b"unrelated").unwrap();
     let run_scan = || {
         Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
-            .arg("scan-plugins")
-            .env("COMMONPROGRAMFILES", &common)
-            .env("LOCALAPPDATA", &local)
+            .args(["scan-plugins", "--isolated-file"])
+            .arg(&fake)
+            .arg("--cache")
+            .arg(&cache_path)
+            .env("LOCALAPPDATA", &temp.path)
             .env("CLAP_PATH", &scan_root)
             .output()
             .unwrap()
@@ -629,39 +629,28 @@ fn scan_plugins_child_protocol_and_cached_parent_scan() {
     let first = run_scan();
     assert_success(&first);
     let first_stdout = stdout(&first);
-    // Windows does not allow child-process overrides of COMMONPROGRAMFILES,
-    // so real system VST3 plugins may appear in scan counts. Verify the cache
-    // lifecycle rather than exact totals: first scan probes everything, second
-    // scan reuses the cache without re-probing.
-    let parse = |text: &str, key: &str| -> usize {
-        text.split_whitespace()
-            .find_map(|tok| tok.strip_prefix(key)?.parse().ok())
-            .unwrap_or(0)
-    };
-    let first_files = parse(&first_stdout, "files=");
-    let first_probed = parse(&first_stdout, "probed=");
-    let first_failed = parse(&first_stdout, "failed=");
-    assert!(first_files >= 1, "{first_stdout}");
-    assert!(first_probed >= 1, "{first_stdout}");
-    assert!(first_failed >= 1, "{first_stdout}");
-    let cache_path = local
-        .join("RizzDAW")
-        .join("plugins")
-        .join("clap-cache.json");
+    assert_eq!(
+        first_stdout.lines().next().unwrap(),
+        "scan complete: files=1 probed=1 cached=0 failed=1 plugins=0"
+    );
     assert!(cache_path.is_file(), "scan cache was not written");
 
     let second = run_scan();
     assert_success(&second);
     let second_stdout = stdout(&second);
-    let second_probed = parse(&second_stdout, "probed=");
-    let second_cached = parse(&second_stdout, "cached=");
-    assert_eq!(second_probed, 0, "{second_stdout}");
-    assert!(second_cached >= 1, "{second_stdout}");
+    assert_eq!(
+        second_stdout.lines().next().unwrap(),
+        "scan complete: files=1 probed=0 cached=1 failed=1 plugins=0"
+    );
+    std::fs::write(&cache_path, b"corrupt").unwrap();
+    assert!(!run_scan().status.success());
+    assert_eq!(std::fs::read(&cache_path).unwrap(), b"corrupt");
+    assert!(!temp.path.join("RizzDAW/plugins/clap-cache.json").exists());
 }
 
 #[test]
-fn scan_plugins_preserves_gui_quarantine_without_reporting_or_retrying_it() {
-    use rizz_plugin::{CacheEntry, EntryStatus, FileKey, ProbeOutcome, ScanCache, scan_with_cache};
+fn scan_plugins_isolated_cache_drops_foreign_entries_without_reporting_or_retrying_them() {
+    use rizz_plugin::{CacheEntry, EntryStatus, FileKey, ScanCache};
 
     let temp = TempDir::new("shared-cache");
     let gui = temp.path.join("gui-only");
@@ -698,39 +687,26 @@ fn scan_plugins_preserves_gui_quarantine_without_reporting_or_retrying_it() {
     std::fs::write(&stale, b"replacement").unwrap();
 
     let scan = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
-        .arg("scan-plugins")
-        .env("HOME", &temp.path)
-        .env("COMMONPROGRAMFILES", &temp.path)
+        .args(["scan-plugins", "--isolated-file"])
+        .arg(&visible)
+        .arg("--cache")
+        .arg(&cache_path)
         .env("LOCALAPPDATA", &temp.path)
-        .env("CLAP_PATH", &cli)
+        .env("CLAP_PATH", &gui)
         .output()
         .unwrap();
     assert_success(&scan);
-    let mut after = ScanCache::load(&cache_path).unwrap();
-    for path in [&locked, &pending] {
-        assert_eq!(after.entry_for_path(path), before.entry_for_path(path));
-    }
-    for path in [&removed, &changed, &stale] {
-        assert!(after.entry_for_path(path).is_none());
-    }
+    let after = ScanCache::load(&cache_path).unwrap();
+    assert_eq!(after.entries.len(), 1);
+    assert_eq!(after.entries[0].key.path, visible);
     assert!(!after.needs_probe(&FileKey::from_file(&visible).unwrap()));
     assert!(stderr(&scan).contains("visible.clap"));
     assert!(!stderr(&scan).contains("gui-only"));
     assert!(!stderr(&scan).contains("previous timeout"));
-    // System roots may contribute other failures on developer machines.
-    let failed = format!("failed={}", after.failed().count() - 2);
-    assert!(stdout(&scan).split_whitespace().any(|s| s == failed));
-
-    let summary = scan_with_cache(
-        &[locked, pending.clone()],
-        &mut after,
-        |path| {
-            assert_eq!(path, pending, "only explicit Retry can lift quarantine");
-            ProbeOutcome::Failed("retried".into())
-        },
-        |_, _, _| {},
+    assert_eq!(
+        stdout(&scan).lines().next().unwrap(),
+        "scan complete: files=1 probed=1 cached=0 failed=1 plugins=0"
     );
-    assert_eq!((summary.probed, summary.cached), (1, 1));
 }
 
 #[test]
@@ -827,16 +803,23 @@ fn scanned_clap_gain_after_compressor_matches_half_the_dry_mix() {
         .join("debug")
         .join(format!("{DLL_PREFIX}rizz_test_plugin{DLL_SUFFIX}"));
     std::fs::copy(fixture, &plugin).unwrap();
+    let cache = dir.join("RizzDAW/plugins/clap-cache.json");
     let scan = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
-        .arg("scan-plugins")
-        .env("CLAP_PATH", dir)
-        .env("LOCALAPPDATA", dir)
-        .env_remove("COMMONPROGRAMFILES")
+        .args(["scan-plugins", "--isolated-file"])
+        .arg(&plugin)
+        .arg("--cache")
+        .arg(&cache)
         .output()
         .unwrap();
     assert_success(&scan);
-    let cache = dir.join("RizzDAW/plugins/clap-cache.json");
     let mut host = PluginHostService::new_with_clap(rizz_plugin::ScanCache::load(&cache).unwrap());
+    assert_eq!(host.cache().entries.len(), 1);
+    let [descriptor] = host.registry().plugins() else {
+        panic!("expected one test gain")
+    };
+    assert_eq!(descriptor.name, PLUGIN_NAME);
+    assert_eq!(descriptor.id, PLUGIN_ID);
+    assert_eq!(descriptor.path, plugin);
     let instance = host.instantiate(PLUGIN_ID).unwrap();
     host.set_param(instance, PARAM_GAIN, 0.5).unwrap();
     let state = host.capture_state(instance).unwrap().unwrap();
@@ -1040,17 +1023,17 @@ fn vst3_scan_container_recall_and_worker_render() {
     let temp = TempDir::new("vst3");
     let dir = &temp.path;
     let binary = fixture();
+    let cache = dir.join("vst3.json");
     let scan = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
-        .arg("scan-plugins")
-        .env("CLAP_PATH", binary.ancestors().nth(3).unwrap())
-        .env("LOCALAPPDATA", dir)
-        .env("HOME", dir)
-        .env_remove("COMMONPROGRAMFILES")
+        .args(["scan-plugins", "--isolated-file"])
+        .arg(binary)
+        .arg("--cache")
+        .arg(&cache)
         .output()
         .unwrap();
     assert_success(&scan);
-    let cache = dir.join("RizzDAW/plugins/clap-cache.json");
     let mut host = PluginHostService::new_with_clap(rizz_plugin::ScanCache::load(&cache).unwrap());
+    assert_eq!(host.cache().entries.len(), 1);
     assert_eq!(host.cache().trusted_instrument(SYNTH).unwrap().path, binary);
     let instance = host.instantiate(FX).unwrap();
     let mut device = host.processor_for_instance(instance, 48_000, 64).unwrap();

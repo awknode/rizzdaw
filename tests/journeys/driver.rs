@@ -53,8 +53,7 @@ impl Case {
         cmd.current_dir(&self.dir)
             .env("APPDATA", self.dir.join("roaming"))
             .env("LOCALAPPDATA", self.dir.join("local"))
-            .env("COMMONPROGRAMFILES", self.dir.join("common"))
-            .env("CLAP_PATH", self.dir.join("plugins"));
+            .env("CLAP_PATH", self.dir.join("unrelated"));
         cmd
     }
 
@@ -70,12 +69,14 @@ impl Case {
     pub fn render(&self, project: &Path, name: &str, block: usize, frames: usize) -> Vec<f32> {
         let out = self.dir.join(name);
         assert!(!out.exists());
-        run(self.cli().arg("render").arg(project).arg(&out).args([
-            "--rate",
-            "48000",
-            "--block",
-            &block.to_string(),
-        ]));
+        run(self
+            .cli()
+            .arg("render")
+            .arg(project)
+            .arg(&out)
+            .arg("--plugin-cache")
+            .arg(self.dir.join("private.json"))
+            .args(["--rate", "48000", "--block", &block.to_string()]));
         let mut wav = hound::WavReader::open(out).unwrap();
         assert_eq!(
             wav.spec(),
