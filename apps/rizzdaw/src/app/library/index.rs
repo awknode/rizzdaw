@@ -61,7 +61,46 @@ pub(super) fn combined(user: Option<&Path>, cancel: &AtomicBool) -> Result<Index
             Err(e) => index.notice = e,
         }
     }
+    add_native(&mut index.samples);
     Ok(index)
+}
+
+fn add_native(items: &mut Vec<Sample>) {
+    let mut add = |kind: SoundKind, category: &str, name: &str, tags: &str| {
+        let mut s = Sample::new(format!("rizz://{category}/{name}"), name);
+        s.kind = kind;
+        s.name = name.into();
+        s.category = category.into();
+        s.tags = tags.into();
+        s.factory = true;
+        s.index_metadata();
+        items.push(s);
+    };
+    for kind in rizz_dsp::available_builtins() {
+        add(
+            SoundKind::Device(kind),
+            "Devices",
+            kind.label(),
+            "native effect",
+        );
+    }
+    for &(group, name, _) in rizz_dsp::chains::FACTORY {
+        add(SoundKind::Chain(name), "Chains", name, group);
+    }
+    for tone in crate::midi::Tone::presets() {
+        add(
+            SoundKind::Inspire(tone.name()),
+            "Inspire",
+            tone.name(),
+            tone.bank(),
+        );
+    }
+    add(
+        SoundKind::Style("minimal"),
+        "Styles",
+        "Glass Orchard",
+        "study light · Dm Am · 114 BPM · copy CLI command",
+    );
 }
 
 fn kind(relative: &str) -> Option<SoundKind> {
@@ -100,6 +139,7 @@ fn user_item(path: &str, relative: &str) -> Option<Sample> {
             return None;
         }
         SoundKind::Project => "Songs",
+        _ => return None,
     }
     .into();
     for token in parts {

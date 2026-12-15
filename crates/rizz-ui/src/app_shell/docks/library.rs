@@ -1,5 +1,6 @@
 //! Files tab. Keep the host's immutable snapshot and filter only on change.
 use crate::theme::signal;
+mod unified;
 use crate::widgets::{Button, ButtonKind};
 use egui::{Color32, Label, RichText, vec2};
 use std::sync::{Arc, Weak};
@@ -17,6 +18,10 @@ const ADD_HINT: &str = "Add at playhead on selected track";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SoundKind {
+    Device(rizz_core::BuiltinKind),
+    Chain(&'static str),
+    Inspire(&'static str),
+    Style(&'static str),
     Audio,
     Midi,
     Rack,
@@ -117,9 +122,10 @@ pub(in crate::app_shell) struct Results {
     favorites: Weak<Vec<String>>,
     recent: Weak<Vec<String>>,
     focus: Option<egui::Id>,
+    sort: usize,
 }
 
-const CATEGORIES: [&str; 7] = [
+const CATEGORIES: [&str; 11] = [
     "All types",
     "Samples",
     "Loops",
@@ -127,6 +133,10 @@ const CATEGORIES: [&str; 7] = [
     "MIDI",
     "Templates",
     "Songs",
+    "Devices",
+    "Chains",
+    "Inspire",
+    "Styles",
 ];
 const SHELVES: [&str; 5] = ["All files", "Factory", "User", "Favorites", "Recent"];
 
@@ -173,10 +183,7 @@ impl Results {
                 };
                 (shelf
                     && (self.category == 0 || sample.category == CATEGORIES[self.category])
-                    && terms.iter().all(|&t| match t.strip_prefix("key:") {
-                        Some(key) => key == normalize(&sample.key),
-                        None => sample.search.contains(t),
-                    }))
+                    && terms.iter().all(|&t| sample.matches_term(t)))
                 .then_some(i)
             }));
         if self.shelf == 4
@@ -184,6 +191,16 @@ impl Results {
         {
             self.rows
                 .sort_by_key(|&i| recent.iter().position(|p| p == &samples[i].path));
+        } else if self.sort != 0 {
+            self.rows.sort_by_cached_key(|&i| {
+                let item = &samples[i];
+                let group = match self.sort {
+                    2 => normalize(&item.category),
+                    3 => normalize(&item.key),
+                    _ => String::new(),
+                };
+                (group, normalize(&item.name), i)
+            });
         }
         true
     }
@@ -234,7 +251,7 @@ impl Results {
             }
         });
         let folder = view.folder.as_deref().unwrap_or("Factory");
-        let before = (self.shelf, self.category);
+        let before = (self.shelf, self.category, self.sort);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.;
             ui.add_space(6.);
@@ -257,9 +274,23 @@ impl Results {
                 });
             }
         });
+        ui.horizontal(|ui|{
+            ui.add_space(6.);
+            let order=["Source order","Name","Type","Key"];
+            egui::ComboBox::from_id_salt("browser sort").width(102.).selected_text(order[self.sort]).show_ui(ui,|ui|{
+                for (i,label) in order.into_iter().enumerate(){ui.selectable_value(&mut self.sort,i,label);}
+            });
+            let notes=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+            let mut key=SoundKind::audition_key(ui.ctx());
+            egui::ComboBox::from_id_salt("preview note").width(48.).selected_text(notes[(key%12) as usize]).show_ui(ui,|ui|{
+                for (i,label) in notes.into_iter().enumerate(){ui.selectable_value(&mut key,60+i as u8,label);}
+            }).response.on_hover_text("Inspire audition note");
+            ui.ctx().data_mut(|m|m.insert_temp(egui::Id::unique("audition root"),key));
+            ui.small("?").on_hover_text("Combine type:inspire, genre:house, character:dusty or key:Am with words. Recent always shows the latest items first.");
+        });
         let favorites = Arc::downgrade(&view.favorites);
         let recent = Arc::downgrade(&view.recent);
-        if before != (self.shelf, self.category)
+        if before != (self.shelf, self.category, self.sort)
             || (self.shelf == 3 && !self.favorites.ptr_eq(&favorites))
             || (self.shelf == 4 && !self.recent.ptr_eq(&recent))
         {
@@ -269,7 +300,7 @@ impl Results {
         self.recent = recent;
         let changed = self.update(&view.samples, query);
         let status = if view.status.is_empty() {
-            format!("{} / {} files", self.rows.len(), view.samples.len())
+            format!("{} / {} items", self.rows.len(), view.samples.len())
         } else {
             view.status.clone()
         };
@@ -449,6 +480,16 @@ impl Sample {
     }
 
     fn row(&self, ui: &mut Ui, view: &LibraryView, popup: bool, actions: &mut Vec<DockAction>) {
+        if matches!(
+            self.kind,
+            SoundKind::Device(_)
+                | SoundKind::Chain(_)
+                | SoundKind::Inspire(_)
+                | SoundKind::Style(_)
+        ) {
+            self.native_row(ui, view, popup, actions);
+            return;
+        }
         let active = view.preview.as_deref() == Some(&self.path);
         let (row, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
@@ -478,7 +519,19 @@ impl Sample {
                 path: self.path.clone(),
             });
         }
-        if !popup && response.clicked() {
+        if !popup
+            && response.has_focus()
+            && response.enabled()
+            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+            && !ui.ctx().text_edit_focused()
+        {
+            actions.push(match self.kind {
+                SoundKind::Audio => DockAction::AddSample(self.path.clone()),
+                SoundKind::Midi => DockAction::AddMidi(self.path.clone()),
+                SoundKind::Rack => DockAction::LoadKit(self.path.clone()),
+                _ => DockAction::OpenSong(self.path.clone()),
+            });
+        } else if !popup && response.clicked() {
             actions.push(if self.kind == SoundKind::Project {
                 DockAction::OpenSong(self.path.clone())
             } else if view.null_audio {
@@ -569,7 +622,7 @@ impl Sample {
         } else if view.null_audio {
             "Show waveform · null audio"
         } else {
-            "Click, Enter or Space to preview or stop"
+            "Click or Space to preview · Enter to apply"
         };
         let source = if self.factory { "Factory" } else { "User" };
         let detail = format!("{source} · {} · {summary}", self.category);
@@ -761,10 +814,15 @@ mod tests {
         assert!(h.state().actions.is_empty());
         h.get_by_label("Clap.wav").focus();
         h.run_steps(2);
-        h.key_press(egui::Key::Enter);
+        h.key_press(egui::Key::Space);
         h.run_steps(2);
         assert!(
             matches!(h.state().actions.as_slice(), [DockAction::Preview(p)] if p == "root/Clap.wav")
+        );
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        assert!(
+            matches!(h.state().actions.last(),Some(DockAction::AddSample(p)) if p=="root/Clap.wav")
         );
     }
 
