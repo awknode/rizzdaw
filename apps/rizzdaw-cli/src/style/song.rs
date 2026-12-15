@@ -2,8 +2,8 @@
 //! Reuse the G0 validation and placement plan; `agent` hints are never run.
 use super::{Chain, Result, Value, array, generate, json, number, parse, text};
 use rizz_core::{
-    Clip, ClipId, Db, Document, MediaId, Passthrough, Rgb, TempoBpm, Ticks, Track, TrackId,
-    edit::DeviceTarget, time::TICKS_PER_BAR,
+    Clip, ClipId, Db, DeviceId, Document, MediaId, NativeInstrumentSlot, Passthrough, Rgb,
+    TempoBpm, Ticks, Track, TrackId, edit::DeviceTarget, time::TICKS_PER_BAR,
 };
 use rizz_engine::mix::{Patch, Role, validate_graph};
 use std::{collections::BTreeMap, sync::Arc};
@@ -90,14 +90,25 @@ fn backing(doc: &Document, role: &str) -> Result<MediaId> {
         .ok_or_else(|| "style sections need a project with editable synth media".into())
 }
 
+/// Bind native slots only when their compatibility media is ready. The
+/// worker keeps the original clips until each conversion has succeeded.
+pub(crate) struct Arrangement {
+    pub doc: Document,
+    pub instruments: Vec<(TrackId, NativeInstrumentSlot)>,
+}
+
 pub(crate) fn section(doc: &Document, a: &Value) -> Result<Document> {
     if a["section"].as_str().is_none_or(str::is_empty) {
         return Err("expected section name".into());
     }
-    arrange(doc.clone(), a)
+    let result = arrange(doc.clone(), a)?;
+    if !result.instruments.is_empty() {
+        return Err("Use new-song for a style with instrument prints".into());
+    }
+    Ok(result.doc)
 }
 
-pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Document> {
+pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
     let seed = a["seed"].as_u64().unwrap_or(0);
     let plan = load(text(&a["style"]), seed)?;
     let pack = &plan["pack"];
@@ -134,6 +145,7 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Document> {
     }
     let mut rows: BTreeMap<&str, Vec<Arc<Clip>>> = BTreeMap::new();
     let mut at = 0;
+    let mut cues = Vec::new();
     let mut count = 0;
     // Repeat the validated order and truncate the last section at the exact
     // requested bar, preserving G0's variation selection and energy gain.
@@ -143,17 +155,65 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Document> {
         }
         let part = &sections[i];
         let len = (bars - at).min(part["bars"].as_i64().ok_or("section length")?);
+        if requested.is_none() {
+            cues.push(
+                json!({"label":text(&part["name"]).chars().take(64).collect::<String>(),
+                "color":i%12,"start_ticks":at*TICKS_PER_BAR,"end_ticks":(at+len)*TICKS_PER_BAR}),
+            );
+        }
         let name = format!("Part {}", i + 1);
         for item in array(&part["active"]) {
+            let role = text(item);
+            let gain =
+                Db::new(((number(&part["energy"]) - 1.) * 6.) as f32).ok_or("invalid clip gain")?;
+            let source = array(&pack["tracks"])
+                .iter()
+                .find(|t| t["role"] == role)
+                .ok_or("Missing style source")?;
+            if let Some(rack) = source["source"].get("rack") {
+                if requested.is_some() {
+                    return Err("Use new-song to print this section's drum racks".into());
+                }
+                let stride = rack["length"]
+                    .as_i64()
+                    .filter(|n| matches!(*n, 16 | 32 | 64))
+                    .ok_or("Invalid rack length")?
+                    / 16;
+                let mut data = json!({"org.rizzdaw.rack":rack});
+                data.sort_all_objects();
+                let ext = Passthrough::from_json(data.to_string());
+                for start in (0..len).step_by(stride as usize) {
+                    count += 1;
+                    if count > 128 {
+                        return Err("style exceeds 128 clips".into());
+                    }
+                    let clip = Clip::new(
+                        ClipId::new(),
+                        MediaId::new(),
+                        Ticks((offset + at + start) * TICKS_PER_BAR),
+                        Ticks(stride.min(len - start) * TICKS_PER_BAR),
+                    )
+                    .map_err(message)?
+                    .with_name(format!(
+                        "{} {}",
+                        text(&part["name"]),
+                        offset + at + start + 1
+                    ))
+                    .with_gain_db(gain)
+                    .map_err(message)?
+                    .with_passthrough(ext.clone());
+                    rows.entry(role).or_default().push(Arc::new(clip));
+                }
+                continue;
+            }
             count += 1;
             if count > 128 {
                 return Err("style exceeds 128 clips".into());
             }
-            let role = text(item);
             let mut spec = array(&plan["recipe"]["actions"])
                 .iter()
                 .find(|op| op["op"] == "compose" && op["track"] == role && op["clip"] == name)
-                .ok_or("style entry points require compose sources")?["spec"]
+                .ok_or("style entry points require compose or synthesized rack sources")?["spec"]
                 .clone();
             spec["bars"] = json!(len);
             let mut root = spec["root"].as_i64().unwrap_or(60) + shift;
@@ -164,15 +224,14 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Document> {
             }
             spec["root"] = json!(root);
             let midi = rizz_engine::compose::generate(&spec)?;
-            let data =
+            let mut data =
                 json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":midi}});
+            data.sort_all_objects();
             let media = if requested.is_some() {
                 backing(&doc, role)?
             } else {
                 MediaId::new()
             };
-            let gain =
-                Db::new(((number(&part["energy"]) - 1.) * 6.) as f32).ok_or("invalid clip gain")?;
             let clip = Clip::new(
                 ClipId::new(),
                 media,
@@ -187,6 +246,13 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Document> {
             rows.entry(role).or_default().push(Arc::new(clip));
         }
         at += len;
+    }
+    if !cues.is_empty() {
+        let mut data: Value =
+            serde_json::from_str(doc.passthrough().as_json().unwrap_or("{}")).map_err(message)?;
+        data["extensions"]["org.rizzdaw.sections"] = json!({"version":1,"cues":cues});
+        data.sort_all_objects();
+        doc = doc.with_passthrough(Passthrough::from_json(data.to_string()));
     }
     let mix = &pack["mix"];
     let label = |role: &str| {
@@ -263,5 +329,31 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Document> {
         doc = chain(doc, stages, target)?;
     }
     validate_graph(&doc)?;
-    Ok(doc)
+    let mut instruments = Vec::new();
+    for action in array(&plan["recipe"]["actions"]) {
+        let Some(&id) = ids.get(text(&action["track"])) else {
+            continue;
+        };
+        match text(&action["op"]) {
+            "forge" => instruments.push((
+                id,
+                NativeInstrumentSlot {
+                    id: DeviceId::new(),
+                    enabled: true,
+                    patch_json: rizzdaw_cli::forge_edit::patch(None, action)?,
+                },
+            )),
+            "modulate" => {
+                let mut tracks = doc.tracks().to_vec();
+                let owner = tracks
+                    .iter_mut()
+                    .find(|t| t.id() == id)
+                    .ok_or("Missing style instrument")?;
+                *owner = Arc::new(crate::agent::style_motion(&doc, owner, action)?);
+                doc = doc.with_tracks(tracks);
+            }
+            _ => (),
+        }
+    }
+    Ok(Arrangement { doc, instruments })
 }

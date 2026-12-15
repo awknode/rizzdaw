@@ -11,13 +11,21 @@ use serde_json::{Value, json};
 
 mod instrument;
 mod song;
-pub(crate) use song::{arrange, section};
+pub(crate) use song::{Arrangement, arrange, section};
 
 const SCHEMA: &str = include_str!("../../../docs/schema/style.schema.json");
 const LIMIT: u64 = 256 * 1024;
 type Result<T> = std::result::Result<T, String>;
 
 pub(crate) fn run(args: &[OsString]) -> u8 {
+    if let [id, flag, ..] = args
+        && flag == "--out"
+        && id.to_str().is_some_and(|s| !s.starts_with('-'))
+    {
+        let mut song = vec![OsString::from("--style")];
+        song.extend_from_slice(args);
+        return crate::new_song::run(&song);
+    }
     let (code, response) = match command(args) {
         Ok(output) => (crate::EXIT_OK, output),
         Err(error) => (
