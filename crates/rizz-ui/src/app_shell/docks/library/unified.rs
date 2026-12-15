@@ -139,17 +139,9 @@ impl Sample {
         if r.drag_started() && !matches!(self.kind, SoundKind::Style(_)) {
             r.dnd_set_drag_payload(self.kind);
         }
-        let pressed = |key| {
-            r.has_focus() && ui.input(|i|i.modifiers.is_none()&&i.events.iter().any(|e|matches!(e,egui::Event::Key{key:k,pressed:true,repeat:false,..} if *k==key)))
-        };
-        let enter = pressed(egui::Key::Enter);
-        let space = pressed(egui::Key::Space);
-        if enter
-            || space
-            || r.clicked_by(egui::PointerButton::Primary)
-            || (r.clicked()
-                && !ui.input(|i| i.key_down(egui::Key::Enter) || i.key_down(egui::Key::Space)))
-        {
+        if let Some(activation) = super::activation(ui, &r, popup) {
+            let enter = activation == super::Activation::Apply;
+            let space = activation == super::Activation::Audition;
             match self.kind {
                 SoundKind::Style(_) => {
                     LibraryAction::send(ui.ctx(), self.kind, LibraryTarget::NewSong)
