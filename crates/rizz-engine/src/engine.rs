@@ -661,6 +661,11 @@ impl Engine {
         // nor seek_samples is appropriate: both would destroy replayed history.
         let mut transport = Transport::new(self.cfg.sample_rate);
         transport.install_plan(None, &plan);
+        // This is a seek within the same revision, not an ordinary document
+        // install. Keep a runtime loop (including an explicit disable) while
+        // using the linear prefix that was replayed without any wraps.
+        transport.loop_override = self.transport.loop_override;
+        transport.resolve_loop(Some(&plan));
         transport.position = sample;
         transport.play_start = sample;
         transport.playing = true;

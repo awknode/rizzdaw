@@ -9,6 +9,7 @@ pub(super) struct Replay {
     revision: u64,
     generation: Option<u64>,
     blocked: bool,
+    interrupted: bool,
     worker: Option<mpsc::Receiver<Result<Observed, SeekError>>>,
     ready: Option<Observed>,
     receipt: Option<(PlaybackReceipt, bass::Readings)>,
@@ -61,7 +62,9 @@ impl Audio {
     /// still reports the old cursor. Stop and revision changes cancel both.
     pub(super) fn interrupt_playback(&mut self, cmd: TransportCmd) -> bool {
         self.settle_playback();
-        let queued_pair = self.exact.worker.is_some()
+        // A submitted receipt can be interrupted after its worker has
+        // exited. Keep coalescing until the replacement is actually flushed.
+        let queued_pair = self.exact.interrupted
             && matches!(
                 self.pending_transport.as_slice(),
                 [TransportCmd::Seek(_), TransportCmd::Play]
@@ -84,10 +87,12 @@ impl Audio {
             self.pending_transport.push(TransportCmd::Play);
         }
         self.cancel_playback();
+        self.exact.interrupted = resume;
         resume
     }
 
     pub(crate) fn cancel_playback(&mut self) {
+        self.exact.interrupted = false;
         self.settle_playback();
         self.handle.cancel_prepared();
         self.exact.revision = self.exact.revision.wrapping_add(1);
@@ -202,6 +207,7 @@ impl Audio {
             return Ok(false);
         }
         self.exact.worker = Some(rx);
+        self.exact.interrupted = false;
         self.exact.fallback = std::mem::take(&mut self.pending_transport);
         Ok(true)
     }

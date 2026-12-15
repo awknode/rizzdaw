@@ -53,6 +53,7 @@ impl Bridge {
 
     /// Control thread only, before the first callback of each new driver.
     pub(crate) fn next_generation(&mut self) {
+        self.renderer.driver_changed();
         if let Some(timing) = self.timing.take() {
             timing.interrupt();
         }
