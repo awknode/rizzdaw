@@ -1066,3 +1066,19 @@ and 120 comparisons. Afterglow produced 384,000 stereo PCM24 frames at
 48 kHz, identical at 64/512/4096, SHA-256
 `90629d6cf3f8682c27274705f4c2d896eb5d26df45f05e369c6f42494844d6af`.
 The live preview remains `5b3f25d`.
+
+### M3 · `nl1-reentry-3278f0e8e8` · `14c9aa3` + `546f3aa`
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/batch.py reentry` exited
+zero with `FAILED_COMMANDS []`. All three commands passed:
+
+```sh
+cargo fmt --check
+cargo test --locked -p rizzdaw --lib -- session::rack::lanes::tests::macro_write_modes_discard_revision_undo_and_reopen --exact --test-threads=1
+cargo clippy --locked -p rizzdaw --all-targets -- -D warnings
+```
+
+One test passed, none failed or ignored, 397 filtered. Reopening the same
+bytes issued a distinct edit generation and session epoch. The pending
+write was rejected, the new editor was in Read mode with no pending pass,
+and clearing the last lane survived undo, redo, save and another reopen.

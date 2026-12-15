@@ -314,7 +314,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | U1 | T-268 | F → A | A | accepted | [Factory chooser review](../evidence/nl1-shelf-review.md). Eight startup tests passed at `6409db5`, including Signal Hill full mix, real companion preview, creation and target protection. [First-run guide](../first-run.md) |
 | U2 | T-269 | F → A | A | active | [Keyboard preview and cancellation](../evidence/nl1-boundaries-listening.md) `edaabb0` passed Space, clean Enter, project changes and late preview checks. Forge presets await V12 |
 | M5 | T-270 | A | lead | active | [Flow project limit, discovery](../evidence/nl1-boundaries-review.md) and [rack automation](../evidence/nl1-rackcurve-review.md) `7304e93` passed with rendered LFO, follower, generator and inverted mappings. Forge targets await V9 |
-| M3 | T-271 | A | lead | review | [Recording and playback](../evidence/nl1-rack-lanes-host-review.md) `91f8f92`: 139 passed, one ignored. Monitor expiry, 512-frame playback and dormant mappings passed. `546f3aa` checks stale pass rejection and a fresh session epoch; recheck pending |
+| M3 | T-271 | A | lead | accepted | [Recording and playback](../evidence/nl1-rack-lanes-host-review.md) `91f8f92`: 139 passed, one ignored. Monitor expiry, 512-frame playback and dormant mappings passed. `546f3aa` passed stale pass rejection, fresh session epoch and final lane deletion after reopen |
 | X6 | T-272 | A | lead | review | NL2 `93f9dd7` [image rejection and latency](../evidence/nl2-effects-review-linux.md) passed through 192 kHz. Factory integration pending |
 | X7 | T-273 | F → A | lead | review | NL2 `f228bc4` passed 40–1,000 Hz steady tones and drum transients. Factory integration pending |
 | X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
@@ -792,3 +792,10 @@ The existing Effects queue continues X10 on its NL2 task branch.
 M3 generation assertion failed. V8's additional 512-frame limiter case
 passed. T5 `56936ae` protects automation points beyond the last Forge clip;
 the staged NL2 branch is verified on origin, with that test still to run.
+
+### M3 · 50/64 NL1 accepted locally
+
+`nl1-reentry-3278f0e8e8` passed the [exact rack regression](../evidence/next-level-nl1-linux.md),
+formatting and strict desktop Clippy. The change relative to `14c9aa3` is
+confined to the test and documentation. The corrected candidate requires
+the full preview gate before publication.
