@@ -101,6 +101,38 @@ fn snapshot_native_round_trips_and_rejects_stale_print_before_replace() {
     snapshot(live.clone()).write_export(&export).unwrap();
     check(&export);
     let previous = fs::read(&saved).unwrap();
+    let mut session = crate::Session::new(&crate::AppOptions {
+        null_audio: true,
+        paths: Some(AppPaths::under(dest.path())),
+        ..Default::default()
+    })
+    .unwrap();
+    let receive = |request: &trusted::Pending, session: &crate::Session| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        loop {
+            match request.poll(session) {
+                Ok(None) => {
+                    assert!(std::time::Instant::now() < deadline);
+                    std::thread::yield_now();
+                }
+                other => break other,
+            }
+        }
+    };
+    let request = trusted::Pending::start(&session, saved.clone()).unwrap();
+    let ready = receive(&request, &session).unwrap().unwrap();
+    assert_eq!(ready.path, canonical_path(&saved).unwrap());
+    assert_eq!(
+        ready.origin_hash,
+        rizz_persist::paths::hash_file(&saved).unwrap()
+    );
+    assert_eq!(
+        ready.loaded.document.track(id).unwrap().native_instrument(),
+        Some(&slot)
+    );
+    let old = trusted::Pending::start(&session, saved.clone()).unwrap();
+    session.new_confirmed().unwrap();
+    assert!(old.poll(&session).is_err());
     let stale = Arc::new(
         (*live)
             .clone()
@@ -108,6 +140,27 @@ fn snapshot_native_round_trips_and_rejects_stale_print_before_replace() {
     );
     assert!(save(stale, SaveKind::Project, &saved).is_err());
     fs::write(live.media()[&backing].path_absolute(), b"damaged").unwrap();
+    let damaged = trusted::Pending::start(&session, saved.clone()).unwrap();
+    assert!(receive(&damaged, &session).is_err());
+    use rizz_ui::model::{ModelAction, UiModel};
+    session
+        .apply(ModelAction::Edit(rizz_core::edit::EditCommand::AddTrack {
+            id: TrackId::new(),
+            name: "Unsaved".into(),
+            color: Rgb::new(10, 20, 30),
+            index: None,
+        }))
+        .unwrap();
+    assert!(trusted::Pending::start(&session, saved.clone()).is_err());
+    assert!(
+        load(&saved)
+            .unwrap()
+            .document
+            .track(id)
+            .unwrap()
+            .native_instrument()
+            .is_none()
+    );
     assert!(save(live.clone(), SaveKind::Project, &saved).is_err());
     assert!(save(live.clone(), SaveKind::Autosave, &saved).is_err());
     assert_eq!(fs::read(&saved).unwrap(), previous);
