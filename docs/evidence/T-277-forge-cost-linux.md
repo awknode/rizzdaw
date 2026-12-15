@@ -158,6 +158,43 @@ profile ignored. Guarded tests include edited sustain and release, slot-31
 residual decay through lower-slot reuse and 192 kHz inactive cascade state.
 Merged V9 and external stereo comparisons remain separate.
 
+## Fourth production pass · `d2bf4fcacfd9859f7e9b49550013fc3a32bc6eec`
+
+Same release fixture, production path and repetition protocol. Columns list
+the three runs in execution order; elapsed callback demand uses a 10 ms budget.
+
+| Case | Offline × | Mean ms | Max ms | Mean % |
+| --- | --- | --- | --- | --- |
+| J1 | 27.687 / 24.591 / 28.445 | 0.345077 / 0.345426 / 0.347896 | 0.696217 / 1.080313 / 0.444198 | 3.451 / 3.454 / 3.479 |
+| Heavy | 0.842 / 0.871 / 0.860 | 11.819052 / 11.604653 / 12.044976 | 25.924704 / 19.233618 / 47.578144 | 118.191 / 116.047 / 120.450 |
+| Dry | 1.598 / 1.613 / 1.635 | 6.263220 / 6.131256 / 6.255530 | 13.788300 / 10.130938 / 18.692540 | 62.632 / 61.313 / 62.555 |
+| Single unison | 1.126 / 1.155 / 1.185 | 8.634949 / 8.863458 / 8.454996 | 17.802681 / 33.504218 / 12.684847 | 86.349 / 88.635 / 84.550 |
+| Four per track | 1.087 / 1.070 / 1.059 | 9.376597 / 9.399164 / 9.303564 | 19.847160 / 30.433949 / 19.064052 | 93.766 / 93.992 / 93.036 |
+
+Against `b5a56c9`, J1 median throughput increased 9.0% from 25.403× to
+**27.687×**. Median mean callback fell 11.8% from 0.391506 to **0.345426 ms**
+(3.454%). All runs met 5%; none met 40×. Heavy improved from 0.733× to
+0.860× and from 13.653280 to 11.819052 ms, still over deadline. All three
+diagnostics improved in both medians. Four per track now averages below
+deadline in all three runs, but every multi-track case still shows overruns.
+
+Worst observed callbacks improved for J1 and dry. Peaks regressed for heavy
+(41.072593 → 47.578144 ms), single unison (19.903544 → 33.504218 ms) and
+four per track (28.086139 → 30.433949 ms). Elapsed maxima include scheduling.
+
+This pass reuses log normalization at identical validated cutoff bases and
+slot storage between edge handling and feedback. Wavetable lanes share morph
+coordinates and mip taps share phase coordinates. Each stereo SVF pair retains
+warp and drive coefficients until their respective clamped inputs change.
+Guarded tests compare changing bases against uncached matrix resolution,
+wave boundaries against fractional interpolation, and held/reset filters
+against scalar channels including adjacent representable controls.
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/batch.py forgepulse` ran once
+and passed, including formatting and strict Clippy. 246 test executions passed,
+one ignored. Log `nl1-forgepulse-904fda8fa5.log`, lines 1019–1036. External
+stereo and merged V9 verification of this pin remain separate.
+
 ## Baseline follow-up
 
 Reducing saw notes saved 12.398 ms per callback on average, reducing unison
