@@ -20,7 +20,7 @@
         "^lfo[1-4]\\.pattern$":{"$ref":"#/$defs/ratePattern"},
         "^(osc[12]\\.(pos|warp\\.amount|detune|curve|spread|blend|random|level)|filter[12]\\.(cutoff|resonance|drive|vowel)|env[123]\\.(attack|decay|sustain|release|(attack|decay|release)_curve)|lfo[1-4]\\.(rate|fine|phase|delay|fade|width|step\\.([1-9]|[12][0-9]|3[0-2])\\.(value|glide))|macro[1-8]|glide\\.time|matrix\\.([1-9]|1[0-6])\\.depth|fm\\.index|ring|sub\\.level|noise\\.level)$": {"type":"number", "minimum":0, "maximum":1},
         "^osc[12]\\.table$": {"$ref":"#/$defs/token", "minLength":1, "maxLength":64},
-        "^osc[12]\\.warp\\.mode$": {"enum":["none","bend","sync","mirror","pulse-width"]},
+        "^osc[12]\\.warp\\.mode$": {"enum":["none","bend","sync","mirror","pulse-width","sync-aa","mirror-aa"]},
         "^osc[12]\\.unison$": {"type":"integer", "minimum":1, "maximum":16},
         "^filter[12]\\.mode$": {"enum":["off","low","band","high","notch","peak","ladder","comb","formant"]},
         "^(filter[12]\\.(cascade|negative)|lfo[1-4]\\.(bipolar|global)|fm\\.through_zero|noise\\.filtered)$": {"type":"boolean"},
