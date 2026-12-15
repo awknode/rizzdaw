@@ -105,7 +105,9 @@ pub(super) fn append(doc: &Document, t: &Track, a: &Value) -> Result<Track, Stri
         "bipolar"
     };
     let mut resolved = Vec::with_capacity(targets.len());
-    let mut forge = false;
+    let forge = targets
+        .iter()
+        .any(|t| t["param"].as_str().is_some_and(|p| p.starts_with("forge:")));
     for (i, target) in targets.iter().enumerate() {
         let key = text(target, "param")?;
         let mut target = target.as_object().ok_or("target: expected object")?.clone();
@@ -119,8 +121,12 @@ pub(super) fn append(doc: &Document, t: &Track, a: &Value) -> Result<Track, Stri
                 return Err(format!("targets[{i}].param: unavailable Forge control"));
             }
             target.insert("param".into(), json!(format!("forge.{suffix}")));
-            forge = true;
         } else {
+            if forge {
+                return Err(format!(
+                    "targets[{i}].param: cannot combine insert and Forge targets in a compatibility print"
+                ));
+            }
             let selector = target
                 .get("device")
                 .and_then(Value::as_str)

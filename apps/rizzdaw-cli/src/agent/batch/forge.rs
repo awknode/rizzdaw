@@ -135,10 +135,9 @@ impl<'a> Drafts<'a> {
         Ok(())
     }
 
-    pub(super) fn preflight(&self, doc: &Document) -> Result<()> {
+    pub(super) fn preflight(&self, doc: &Document, mut remaining: u64) -> Result<()> {
         let factory = DspProcessorFactory::new();
         let host = ProjectForge::new(Path::new(""), &BuiltinParamCodec, &factory);
-        let mut remaining = super::super::catalog::AUDIO_LIMIT;
         for d in &self.active {
             let plan = match &d.score {
                 Some(score) => score.plan(&host, doc, &d.slot),
@@ -149,7 +148,7 @@ impl<'a> Drafts<'a> {
             remaining = remaining.checked_sub(bytes).ok_or_else(|| {
                 super::invalid_action(
                     d.index,
-                    "forge: compatibility prints exceed 64 MiB per recipe".into(),
+                    "forge: audio inputs and compatibility prints exceed 64 MiB per recipe".into(),
                 )
             })?;
         }

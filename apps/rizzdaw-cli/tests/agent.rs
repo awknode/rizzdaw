@@ -170,11 +170,14 @@ fn forge_plan_is_read_only_and_apply_publishes_one_relocatable_print() {
     assert_eq!(plan["changed"], true);
     let planned = &plan["state"]["tracks"][0]["forge"]["patch"];
     assert_eq!(planned["set"]["filter1.cutoff"], 0.375);
+    let curves = &plan["state"]["tracks"][0]["forge_lanes"];
+    assert_eq!(curves["lanes"][0]["points"][1]["value"], 1600.0);
     assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1);
 
     let result = s.call(&["apply", "in.rizz.json", "-", "out.rizz"], &recipe, true);
     let track = &result["state"]["tracks"][0];
     assert_eq!(&track["forge"]["patch"], planned);
+    assert_eq!(&track["forge_lanes"], curves);
     assert_eq!(track["clips"].as_array().unwrap().len(), 1);
     let inspected = s.call(&["inspect", "out.rizz"], "", true);
     assert_eq!(inspected["tracks"][0]["forge"], track["forge"]);

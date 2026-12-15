@@ -110,12 +110,17 @@ fn state(doc: &Document, extensions: &Extensions) -> Result<Value> {
         // native slot nor opens the project's media to verify live playback.
         if let Some(raw) = track.passthrough().as_json()
             && let Ok(mut fields) = serde_json::from_str::<Value>(raw)
-            && let Some(saved) = fields.get_mut("org.rizzdaw.forge")
-            && saved["version"] == 1
-            && saved["patch"]["version"] == 1
-            && saved["patch"]["set"].is_object()
         {
-            row["forge"] = saved.take();
+            if let Some(saved) = fields.get_mut("org.rizzdaw.forge")
+                && saved["version"] == 1
+                && saved["patch"]["version"] == 1
+                && saved["patch"]["set"].is_object()
+            {
+                row["forge"] = saved.take();
+            }
+            if let Some(lanes) = fields.get_mut(rizz_engine::forge_node::lanes::KEY) {
+                row["forge_lanes"] = lanes.take();
+            }
         }
         // Keep the legacy state shape for v1 consumers. A v2 track exposes
         // every send, detector and insert key without projecting to slot zero.

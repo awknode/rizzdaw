@@ -204,7 +204,7 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
     }
     let mut prints = None;
     if forge.changed() {
-        forge.preflight(&doc)?;
+        forge.preflight(&doc, audio.remaining())?;
         if let Some(path) = output {
             let target = destination(source, path)?;
             if target.try_exists().map_err(Failure::io)? {
