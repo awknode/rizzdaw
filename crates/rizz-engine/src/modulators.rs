@@ -627,6 +627,7 @@ use rizz_dsp::{
         random::random,
         steps::{Position, steps as step_value},
     },
+    zdf::{Filter, FilterParams, Mode, Zdf},
 };
 
 /// Split host/tempo/transport fragments again on the absolute 32-frame grid.
@@ -670,12 +671,14 @@ struct Sample {
 }
 const EMPTY: Sample = Sample { at: -1, value: 0. };
 struct State {
+    // Compiled post-fader source index, departure and upstream path identity.
+    input: Option<(usize, usize, blake3::Hash)>,
     slot: u8,
     config: Source,
     seed: u64,
     swing_delay: i64,
     lfo: Option<LfoParams>,
-    follower: Option<Follower>,
+    follower: Option<Detector>,
     tap: Option<(usize, usize)>,
     history: Vec<Sample>,
     cursor: usize,
@@ -690,6 +693,7 @@ struct Output {
     routes: Vec<Route>,
 }
 pub struct Plan {
+    pub(crate) delays: Vec<(DeviceId, crate::rt::StereoDelay)>,
     owner: TrackId,
     rate: u32,
     timeline: Timeline,
@@ -787,6 +791,7 @@ impl Resolved {
                 _ => 0,
             };
             states.push(State {
+                input: None,
                 slot,
                 seed,
                 swing_delay,
@@ -799,6 +804,7 @@ impl Resolved {
             });
         }
         Ok(Plan {
+            delays: Vec::new(),
             owner: self.owner,
             rate,
             timeline,
@@ -807,10 +813,48 @@ impl Resolved {
         })
     }
 }
+// Keep the allocating V2 focus stage separate: M1 has no in-place reset,
+// and replacing a focused M1 on a transport discontinuity would free buffers.
+struct Detector {
+    envelope: Follower,
+    focus: Option<([Zdf; 2], FilterParams)>,
+}
+impl Detector {
+    fn push(&mut self, mut input: [f32; 2]) -> f32 {
+        if let Some((filters, params)) = &mut self.focus {
+            for (x, filter) in input.iter_mut().zip(filters) {
+                let clean = if x.is_finite() && x.abs() >= 1e-20 {
+                    x.clamp(-16., 16.)
+                } else {
+                    0.
+                };
+                *x = filter.process(clean, *params);
+            }
+        }
+        self.envelope.push(input)
+    }
+}
 impl Source {
-    fn prepare(&self, rate: u32) -> Option<Follower> {
+    fn prepare(&self, rate: u32) -> Option<Detector> {
         if let Self::Follower(_, a, r, g, f) = *self {
-            Some(Follower::new(rate, a, r, g, f))
+            let focus = f.map(|hz| {
+                (
+                    [Zdf::prepare(rate), Zdf::prepare(rate)],
+                    FilterParams {
+                        mode: Mode::Band,
+                        cascade: false,
+                        cutoff_hz: hz.min(0.45 * rate as f32),
+                        resonance: (1. - std::f32::consts::FRAC_1_SQRT_2) / 0.95,
+                        drive_db: 0.,
+                        vowel: 0.,
+                        negative_feedback: false,
+                    },
+                )
+            });
+            Some(Detector {
+                envelope: Follower::new(rate, a, r, g, None),
+                focus,
+            })
         } else {
             None
         }
@@ -939,6 +983,9 @@ impl Plan {
         let tick =
             now as f64 * self.timeline.map.tempo().get() * 960. / (60. * f64::from(self.rate));
         for state in &mut self.states {
+            if state.input.is_some() {
+                continue;
+            }
             let sample = state
                 .sample(now, tick, &self.timeline, keys)
                 .map_or(EMPTY, |value| Sample { at: now, value });
@@ -957,6 +1004,9 @@ impl Plan {
         let mut live = false;
         for r in &out.routes {
             let s = &self.states[r.state];
+            let Some(lag) = lag.checked_sub(s.input.map_or(0, |(_, delay, _)| delay)) else {
+                continue;
+            };
             let Some(x) = s.get(lag).filter(|x| x.at == at) else {
                 continue;
             };
@@ -986,12 +1036,20 @@ impl Plan {
         if (self.owner, self.rate) != (old.owner, old.rate) {
             return;
         }
+        for (id, delay) in &mut self.delays {
+            if let Some((_, prev)) = old.delays.iter_mut().find(|(other, _)| other == id) {
+                delay.swap_if_same_len(prev);
+            }
+        }
         for s in &mut self.states {
             if matches!(s.config, Source::Follower(key,..) if !same_path(key)) {
                 continue;
             }
             let Some(prev) = old.states.iter_mut().find(|p| {
-                s.slot == p.slot && s.config == p.config && s.tap.map(|t| t.1) == p.tap.map(|t| t.1)
+                s.slot == p.slot
+                    && s.config == p.config
+                    && s.tap.map(|t| t.1) == p.tap.map(|t| t.1)
+                    && s.input.map(|t| t.2) == p.input.map(|t| t.2)
             }) else {
                 continue;
             };
@@ -1013,12 +1071,23 @@ impl Plan {
             }
         }
     }
-    /// Off callback only: rebuild M1 focus buffers before silent seek replay.
+    /// Invalidate delay and source histories on transport discontinuities.
     pub fn reset(&mut self) {
+        for (_, delay) in &mut self.delays {
+            delay.reset();
+        }
         for s in &mut self.states {
             s.history.fill(EMPTY);
             s.cursor = 0;
-            s.follower = s.config.prepare(self.rate)
+            if let (Some(detector), Source::Follower(_, a, r, g, _)) = (&mut s.follower, &s.config)
+            {
+                detector.envelope = Follower::new(self.rate, *a, *r, *g, None);
+                if let Some((filters, _)) = &mut detector.focus {
+                    for filter in filters {
+                        filter.reset();
+                    }
+                }
+            }
         }
     }
 }

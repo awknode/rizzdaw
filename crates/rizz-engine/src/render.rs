@@ -162,9 +162,9 @@ fn run_chain(
     [l, r]: [&mut [f32]; 2],
     positions: &[i64],
     (time, map): (PluginTransport, &rizz_core::ConstantTempoMap),
-    (history, modulation): (
+    (history, mut modulation): (
         &crate::rt::PositionHistory,
-        Option<&crate::modulators::Plan>,
+        Option<&mut crate::modulators::Plan>,
     ),
     mut sources: Option<(&[TrackRt], &mut MasterRt)>,
 ) -> bool {
@@ -188,6 +188,11 @@ fn run_chain(
             }
             continue;
         }
+        if let Some(plan) = modulation.as_deref_mut()
+            && let Some((_, delay)) = plan.delays.iter_mut().find(|(id, _)| *id == info.id)
+        {
+            delay.process(l, r);
+        }
         // Advance both histories even while bypassed. The master's scratch
         // is free again as soon as this insert finishes its synchronous call.
         let key = match (&mut d.key, &mut sources) {
@@ -200,7 +205,7 @@ fn run_chain(
         d.bypass.process(info.enabled, l, r, |l, r| {
             let controls = crate::modulators::inserts::Controls {
                 scratch: &d.automation,
-                plan: modulation,
+                plan: modulation.as_deref(),
             };
             match &mut d.proc {
                 None | Some(DeviceProc::Instrument(_)) => {}
@@ -307,7 +312,7 @@ pub(crate) fn process_graph(
         let t = &mut rest[0];
         let (l, r) = (&mut t.l[..n], &mut t.r[..n]);
         if let Some(modulation) = &mut t.modulation {
-            crate::modulators::inserts::advance(modulation, positions);
+            crate::modulators::inserts::advance(modulation, positions, &rt.history, done);
         }
         if let (Some(node), Some(source)) = (&mut t.forge, &info.forge) {
             let before = node.invalid_samples();
@@ -337,7 +342,7 @@ pub(crate) fn process_graph(
             [l, r],
             positions,
             (time, plan.time_map()),
-            (&rt.history, t.modulation.as_deref()),
+            (&rt.history, t.modulation.as_deref_mut()),
             Some((done, master)),
         );
         if let Some(channel) = &mut t.channel {
