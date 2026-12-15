@@ -2,6 +2,7 @@
 //! upstream dependencies and the subsequent atomic document replacement.
 use crate::forge_node::{Bank, ForgeNode, Hooks, Patch};
 use crate::forge_score::{self, CompiledNote};
+mod local;
 use rizz_core::{
     Clip, ClipId, ConstantTempoMap, DeviceId, Document, MediaId, MediaRef, Passthrough, Rgb,
     Samples, Ticks, TimeMap, Track, TrackId, document::Blake3Hex,
@@ -56,6 +57,7 @@ pub struct BoundSource<'a> {
     slot: &'a rizz_core::NativeInstrumentSlot,
     inputs: Inputs,
     patch: Patch,
+    local: Option<crate::modulators::Resolved>,
 }
 
 impl<'a> BoundSource<'a> {
@@ -91,7 +93,17 @@ impl<'a> BoundSource<'a> {
             slot,
             inputs,
             patch,
+            local: None,
         })
+    }
+
+    /// Bind the original owner (including its random seed) and complete graph.
+    /// Local M2 replaces caller hooks: no unkeyed external input can participate.
+    pub fn with_local_modulation(mut self, track: &Track) -> Result<Self> {
+        let (key, resolved) = local::resolve(track)?;
+        self.inputs.modulators = key;
+        self.local = Some(resolved);
+        Ok(self)
     }
 
     /// Prepare and publish through the same resolved patch. Never accept a
@@ -106,7 +118,12 @@ impl<'a> BoundSource<'a> {
         hooks: &mut impl PrintHooks,
     ) -> Result<(PrintPlan, Blake3Hex)> {
         let plan = PrintPlan::prepare(doc, self.slot.id, clips, rate, &self.inputs, occupied)?;
-        let hash = plan.publish(path, self.patch, hooks)?;
+        let hash = if let Some(local) = self.local {
+            let mut motion = local::Motion::compile(local, rate, doc.tempo().get())?;
+            plan.publish(path, self.patch, &mut motion)?
+        } else {
+            plan.publish(path, self.patch, hooks)?
+        };
         Ok((plan, hash))
     }
 
@@ -120,6 +137,16 @@ impl<'a> BoundSource<'a> {
         media: MediaId,
         path: &Path,
     ) -> Result<Option<Patch>> {
+        if self.local.is_some() {
+            let track = doc
+                .track(owner)
+                .ok_or_else(|| invalid("Missing modulation owner"))?;
+            let (key, resolved) = local::resolve(track)?;
+            if key != self.inputs.modulators {
+                return Err(invalid("Stale Forge modulation"));
+            }
+            local::Motion::compile(resolved, rate, doc.tempo().get())?;
+        }
         PrintPlan::verify_track(doc, owner, self.slot, rate, &self.inputs, media, path)?;
         Ok(self.slot.enabled.then_some(self.patch))
     }

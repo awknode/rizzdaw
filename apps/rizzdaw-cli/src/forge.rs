@@ -59,8 +59,7 @@ impl<'a> ProjectForge<'a> {
         let fields = fields
             .as_object()
             .ok_or_else(|| invalid("Invalid track extensions"))?;
-        if fields.contains_key(rizz_engine::modulators::KEY)
-            || fields.contains_key("org.rizzdaw.music-rack")
+        if fields.contains_key("org.rizzdaw.music-rack")
             || fields.keys().any(|k| k.starts_with("org.rizzdaw.forge-"))
             || track
                 .devices()
@@ -91,7 +90,12 @@ impl<'a> ProjectForge<'a> {
             .banks
             .try_borrow_mut()
             .map_err(|_| invalid("Recursive Forge binding"))?;
-        BoundSource::from_catalog(slot, inputs, &mut banks)
+        let source = BoundSource::from_catalog(slot, inputs, &mut banks)?;
+        if fields.contains_key(rizz_engine::modulators::KEY) {
+            source.with_local_modulation(track)
+        } else {
+            Ok(source)
+        }
     }
 
     /// Make a dedicated instrument track from existing editable synth clips.
