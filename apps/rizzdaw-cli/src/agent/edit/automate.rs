@@ -1,8 +1,8 @@
 //! Expand on the musical grid, independently of engine rate and tempo.
 use super::{Track, Value, catalog::LAST_TICK, modulate, text};
-use rizz_core::params::ParamDesc;
 use rizz_dsp::motion::division::{Division, Feel};
 use rizz_engine::automation::{Lane, Lanes, Parameter, Point, Shape};
+use rizz_engine::{mix::MusicRack, rack::macro_lanes};
 
 const LIMIT: usize = 1024;
 fn tick(v: &Value) -> Result<i64, String> {
@@ -10,7 +10,13 @@ fn tick(v: &Value) -> Result<i64, String> {
         .filter(|t| (0..=LAST_TICK).contains(t))
         .ok_or_else(|| format!("tick: expected integer 0..={LAST_TICK}"))
 }
-fn plain(v: &Value, p: &ParamDesc) -> Result<f64, String> {
+struct Bounds<'a> {
+    key: &'a str,
+    min: f32,
+    max: f32,
+}
+
+fn plain(v: &Value, p: &Bounds<'_>) -> Result<f64, String> {
     v.as_f64()
         .filter(|x| {
             (f64::from(p.min)..=f64::from(p.max)).contains(x) && (*x == 0. || *x as f32 != 0.)
@@ -46,7 +52,7 @@ struct Generator {
     steps: Value,
 }
 
-fn generate(raw: &Value, p: &ParamDesc) -> Result<Vec<Point>, String> {
+fn generate(raw: &Value, p: &Bounds<'_>) -> Result<Vec<Point>, String> {
     let g: Generator = serde_json::from_value(raw.clone()).map_err(super::message)?;
     let start = tick(&g.from_tick)?;
     let end = tick(&g.to_tick)?;
@@ -142,7 +148,7 @@ fn generate(raw: &Value, p: &ParamDesc) -> Result<Vec<Point>, String> {
     Ok(points)
 }
 
-fn explicit(value: &Value, p: &ParamDesc) -> Result<Vec<Point>, String> {
+fn explicit(value: &Value, p: &Bounds<'_>) -> Result<Vec<Point>, String> {
     let input = value
         .as_array()
         .filter(|a| a.len() <= LIMIT)
@@ -167,6 +173,62 @@ fn explicit(value: &Value, p: &ParamDesc) -> Result<Vec<Point>, String> {
     Ok(points)
 }
 
+fn curve(a: &Value, bounds: Bounds<'_>) -> Result<Vec<Point>, String> {
+    if let Some(g) = a.get("generator") {
+        generate(g, &bounds)
+    } else {
+        explicit(&a["points"], &bounds)
+    }
+}
+
+pub(super) fn rack(t: &Track, a: &Value, suffix: &str) -> Result<Track, String> {
+    let target = format!("rack.{suffix}");
+    let index = macro_lanes::index(&target)?;
+    let rack = MusicRack::read(t)?.ok_or("target: apply a music rack first")?;
+    rack.check_track(t)?;
+    let mut bank = macro_lanes::Lanes::read(t)?;
+    let points = curve(
+        a,
+        Bounds {
+            key: &target,
+            min: 0.,
+            max: 1.,
+        },
+    )?;
+    let existing = bank.lanes.iter().position(|lane| lane.target == target);
+    if points.is_empty() {
+        // A removed mapping should not strand an existing lane on the rack.
+        let Some(i) = existing else {
+            return Ok(t.clone());
+        };
+        bank.lanes.remove(i);
+    } else {
+        // Match the enabled, nonconstant continuous consumers admitted by M2.
+        let mapped =
+            rack.chains.iter().flat_map(|c| &c.stages).any(|stage| {
+                stage.enabled
+                    && stage.descriptors().any(|d| {
+                        !d.is_discrete()
+                            && d.check().is_ok()
+                            && stage.params.get(d.key).and_then(|p| p.mapping).is_some_and(
+                                |(m, start, end)| usize::from(m) == index && start != end,
+                            )
+                    })
+            });
+        if rack.bypass || !mapped {
+            return Err(format!(
+                "target: {target} needs an enabled continuous mapping"
+            ));
+        }
+        if let Some(i) = existing {
+            bank.lanes[i].points = points;
+        } else {
+            bank.lanes.push(macro_lanes::Lane { target, points });
+        }
+    }
+    Ok(t.clone().with_passthrough(bank.apply(t)?))
+}
+
 pub(super) fn device(t: &Track, a: &Value) -> Result<Track, String> {
     let (selector, key) = text(a, "target")?
         .strip_prefix("device:")
@@ -182,11 +244,14 @@ pub(super) fn device(t: &Track, a: &Value) -> Result<Track, String> {
         .lanes
         .iter()
         .position(|l| l.device == device && l.parameter == parameter);
-    let points = if let Some(g) = a.get("generator") {
-        generate(g, desc)?
-    } else {
-        explicit(&a["points"], desc)?
-    };
+    let points = curve(
+        a,
+        Bounds {
+            key: desc.key,
+            min: desc.min,
+            max: desc.max,
+        },
+    )?;
     if let Some(i) = index {
         if points.is_empty() {
             lanes.lanes.remove(i);

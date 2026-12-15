@@ -163,10 +163,10 @@ fn definitions() -> Vec<Value> {
             json!({"op":"modulate","track":"Bass","source":{"type":"lfo","shape":"sine","sync":"1/8T","retrigger":"transport"},"targets":[{"device":"Filter","param":"freq_hz","depth":0.7}]}),
         ),
         motion::alternatives(action(
-            "Replace a curve. Use lane + points for volume/pan offsets or cutoff in Hz. For device:<insert>/<parameter> use target and either points or a generator. [] clears.",
+            "Replace a curve. Use lane + points for volume/pan offsets or cutoff in Hz. For a device or mapped rack macro use target and either points or a generator. [] clears.",
             &["track"],
             json!({"track":track,"lane":{"enum":["volume","pan","cutoff"]},
-                "target":{"type":"string","description":"device:Filter/freq_hz, local insert UUID or unique name"},
+                "target":{"type":"string","description":"device:Filter/freq_hz (local insert UUID or unique name) or rack:macro.1 through rack:macro.8 (normalized 0 to 1)"},
                 "generator":motion::generator(&tick),
                 "points":{"type":"array","maxItems":1024,"items":{"type":"object","additionalProperties":false,"required":["tick","value"],
                     "properties":{"tick":tick,"value":{"type":"number","ranges":{"volume":[-60,12],"pan":[-1,1],"cutoff":[20,20000]}}}}}}),
