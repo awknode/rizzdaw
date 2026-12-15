@@ -23,7 +23,7 @@ repaint frequency on Windows before expanding this policy to several panels.
 
 W0 exercises the egui 0.38 viewport APIs under a test-only driver. W1 owns
 production controls, persistence and the native journey. W2 owns new strip
-layout in `vm/mixer.rs`. There is no engine, audio callback or project format
+layout in `crates/rizz-vm/src/mixer.rs`. There is no engine, audio callback or project format
 change.
 
 ## Reproduce on Linux

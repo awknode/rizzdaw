@@ -276,7 +276,7 @@ Depends on B2 and B3.
 ## B6 — Mixer and canvas UI for sends and keys (Flash)
 
 Depends on B2, B3 and U0. Follow the view-model pattern:
-`crates/rizz-ui/src/vm/mixer.rs` has the logic, and views only draw.
+`crates/rizz-vm/src/mixer.rs` has the logic, and views only draw.
 
 - **Strips:**
   - a send section with up to 8 slots per strip; show 2, then "+N"
