@@ -1,6 +1,27 @@
 use super::*;
 
 #[test]
+fn pentatonic_uses_parent_triads_without_wrapping_missing_degrees() {
+    let mut studio = MidiStudio::default();
+    studio.pattern.scale = Scale::Pentatonic;
+    let stamp = Stamp::default();
+    assert_eq!(stamp.keys(&studio.pattern).unwrap(), [60, 64, 67]);
+    for degree in [2, 6, 7] {
+        assert!(studio.stamp(stamp, 120., &[1, degree]).is_err());
+        assert!(studio.pattern.notes.is_empty());
+        assert!(studio.undo.is_empty());
+    }
+    let fifth = Stamp {
+        degree: 5,
+        inversion: 1,
+        ..stamp
+    };
+    assert_eq!(fifth.keys(&studio.pattern).unwrap(), [72, 76, 81]);
+    studio.stamp(fifth, 120., &[5]).unwrap();
+    assert_eq!(lane(&studio.pattern), [(0, "Am".to_owned())]);
+}
+
+#[test]
 fn c_major_voicings_and_inversions() {
     let p = Pattern {
         scale: Scale::Major,

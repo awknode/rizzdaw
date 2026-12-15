@@ -68,10 +68,25 @@ impl Stamp {
             Quality::Sus4 => &[0, 3, 4],
             Quality::Add9 => &[0, 2, 4, 8],
         };
+        // Pentatonic roots are degrees 1, 2, 3, 5 and 6 of the parent major
+        // scale. Stack thirds there, then require every tone in the chosen key.
+        let (scale, degree) = if p.scale == Scale::Pentatonic {
+            let degree = match self.degree {
+                1..=3 => self.degree,
+                4 | 5 => self.degree + 1,
+                _ => return Err("Pentatonic has five degrees"),
+            };
+            (Mode::Major, degree)
+        } else {
+            (mode(p), self.degree)
+        };
         let mut notes = Vec::new();
         for offset in stack {
-            let k = degree_to_key(p.root, mode(p), self.degree + offset, self.octave)
+            let k = degree_to_key(p.root, scale, degree + offset, self.octave)
                 .ok_or("Choose a lower octave")?;
+            if !p.in_scale(k) {
+                return Err("Chord needs a missing scale tone · try another quality or degree");
+            }
             notes.push(i32::from(k));
         }
         for _ in 0..self.inversion {
@@ -238,8 +253,13 @@ impl MidiStudio {
             ui.checkbox(&mut s.down, "Down · high to low");
             ui.add(egui::Slider::new(&mut s.beat, 1..=self.pattern.bars * 4).text("Start beat"));
             ui.add(egui::Slider::new(&mut s.beats, 1..=4).text("Beats per chord"));
-            if let Ok(keys) = s.keys(&self.pattern) {
-                ui.label(format!("{} · {keys:?}", name(&keys)));
+            let preview = s.keys(&self.pattern);
+            match &preview {
+                Ok(keys) => ui.label(format!("{} · {keys:?}", name(keys))),
+                Err(reason) => ui.label(*reason),
+            };
+            if self.pattern.scale == Scale::Pentatonic {
+                ui.label("Parent major chords · seven-degree presets unavailable");
             }
             // Glass Orchard: examples/styles/minimal/style.json, lead and bass.
             for (label, degrees) in [
@@ -248,7 +268,15 @@ impl MidiStudio {
                 ("Bass · 1–6–3–7", &[1, 6, 3, 7]),
                 ("Pop · 1–5–6–4", &[1, 5, 6, 4]),
             ] {
-                if ui.button(label).clicked() {
+                let available = if degrees.len() == 1 {
+                    preview.is_ok()
+                } else {
+                    self.pattern.scale != Scale::Pentatonic
+                };
+                if ui
+                    .add_enabled(available, egui::Button::new(label))
+                    .clicked()
+                {
                     match self.stamp(s, bpm, degrees) {
                         Ok(()) => ui.close(),
                         Err(e) => self.message = e.into(),
