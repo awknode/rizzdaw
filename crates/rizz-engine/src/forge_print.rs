@@ -1,6 +1,6 @@
 //! CR-014 worker-only compatibility prints. Caller owns patch resolution,
 //! upstream dependencies and the subsequent atomic document replacement.
-use crate::forge_node::{ForgeNode, Hooks, Patch};
+use crate::forge_node::{Bank, ForgeNode, Hooks, Patch};
 use crate::forge_score::{self, CompiledNote};
 use rizz_core::{
     Clip, ClipId, ConstantTempoMap, DeviceId, Document, MediaId, MediaRef, Passthrough, Rgb,
@@ -47,6 +47,73 @@ pub struct Inputs {
     pub macros: Value,
     pub modulators: Value,
     pub upstream: Value,
+}
+
+/// Validated source and the exact inputs used to key its print. Resolving
+/// again on reopen detects a revised table even if its saved name is unchanged.
+/// The host supplies current external controls and upstream dependencies.
+pub struct BoundSource<'a> {
+    slot: &'a rizz_core::NativeInstrumentSlot,
+    inputs: Inputs,
+    patch: Patch,
+}
+
+impl<'a> BoundSource<'a> {
+    /// Resolve on the worker. The slot is authoritative: a different cached
+    /// patch or a rejected registry key cannot be paired with its audio.
+    pub fn bind(
+        slot: &'a rizz_core::NativeInstrumentSlot,
+        mut inputs: Inputs,
+        lookup: impl FnMut(&str) -> Option<Bank>,
+    ) -> Result<Self> {
+        let patch = crate::forge_patch::bind(&slot.patch_json, lookup)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        if serde_json::from_str::<Value>(&slot.patch_json)? != inputs.patch {
+            return Err(invalid("Forge patch differs from resolved inputs"));
+        }
+        let tables = patch
+            .tables
+            .each_ref()
+            .map(|bank| bank.fingerprint().to_hex().to_string());
+        // The version covers effective defaults that are absent from `set`.
+        // Keep oscillator order; a pair of swapped banks is a different source.
+        inputs.upstream = json!({"defaults":1,"tables":tables,"external":inputs.upstream});
+        Ok(Self {
+            slot,
+            inputs,
+            patch,
+        })
+    }
+
+    /// Prepare and publish through the same resolved patch. Never accept a
+    /// second, independently supplied `Patch` between keying and rendering.
+    pub fn publish(
+        self,
+        doc: &Document,
+        clips: &[Clip],
+        rate: u32,
+        occupied: &BTreeSet<ClipId>,
+        path: &Path,
+        hooks: &mut impl PrintHooks,
+    ) -> Result<(PrintPlan, Blake3Hex)> {
+        let plan = PrintPlan::prepare(doc, self.slot.id, clips, rate, &self.inputs, occupied)?;
+        let hash = plan.publish(path, self.patch, hooks)?;
+        Ok((plan, hash))
+    }
+
+    /// Recompute the key and verify the resolved backing on the worker.
+    /// A disabled instrument may be saved but cannot replace its backing.
+    pub fn verify(
+        self,
+        doc: &Document,
+        owner: TrackId,
+        rate: u32,
+        media: MediaId,
+        path: &Path,
+    ) -> Result<Option<Patch>> {
+        PrintPlan::verify_track(doc, owner, self.slot, rate, &self.inputs, media, path)?;
+        Ok(self.slot.enabled.then_some(self.patch))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

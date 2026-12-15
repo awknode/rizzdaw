@@ -93,7 +93,7 @@ fn id<T: std::str::FromStr + ToString>(v: &Value, p: &str, k: &str) -> Result<T,
         .and_then(|s| s.parse::<T>().ok().filter(|x| x.to_string() == s))
         .ok_or_else(|| format!("{p}.{k}: expected lowercase UUID"))
 }
-fn division(s: &str) -> Option<Division> {
+pub(crate) fn division(s: &str) -> Option<Division> {
     let n = s.strip_prefix("1/")?;
     let (digits, feel) = if let Some(n) = n.strip_suffix('D') {
         (n, Feel::Dotted)

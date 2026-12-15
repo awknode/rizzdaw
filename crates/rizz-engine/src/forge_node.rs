@@ -43,20 +43,26 @@ pub enum Error {
 #[derive(Clone)]
 pub struct Bank {
     tables: Arc<Tables>,
-    content: u64,
+    content: blake3::Hash,
 }
 
 impl Bank {
     pub fn build(frames: &[[f32; CYCLE]]) -> Option<Self> {
         let tables = Tables::build(frames)?;
-        let mut key = DefaultHasher::new();
+        let mut key = blake3::Hasher::new();
         for x in frames.iter().flatten() {
-            key.write_u32(x.to_bits());
+            key.update(&x.to_le_bytes());
         }
         Some(Self {
             tables,
-            content: key.finish(),
+            content: key.finalize(),
         })
+    }
+
+    /// Content identity of the source frames, independent of the bank's name
+    /// or the address of its cached mip levels. Computed once on the worker.
+    pub fn fingerprint(&self) -> blake3::Hash {
+        self.content
     }
 }
 
@@ -94,6 +100,7 @@ pub struct Patch {
     pub oscillators: [OscParams; 2],
     pub levels: Stereo,
     pub filters: [FilterParams; 2],
+    pub filter_enabled: [bool; 2],
     pub parallel: bool,
     pub envelopes: [Adsr; 3],
     pub retrigger: [Retrigger; 3],
@@ -113,63 +120,76 @@ impl Patch {
             array::from_fn(|i| (std::f32::consts::TAU * i as f32 / CYCLE as f32).sin()),
         ];
         let table = Bank::build(&frames).expect("finite two-frame bank");
-        let osc = OscParams {
-            pos: 0.,
-            warp: Warp::None,
-            amount: 0.,
-            unison: 3,
-            detune_cents: 15.,
-            curve: 1.,
-            spread: 0.85,
-            blend: 0.6,
-            random: 0.4,
-        };
-        let filter = FilterParams {
-            mode: Mode::Low,
-            cascade: false,
-            cutoff_hz: 800.,
-            resonance: 0.5,
-            drive_db: 0.,
-            vowel: 0.,
-            negative_feedback: false,
-        };
-        let mut routes = [None; 16];
-        routes[0] = Some(Route {
+        let mut p = Self::defaults([table.clone(), table]);
+        p.voices.legato_only = true;
+        for osc in &mut p.oscillators {
+            osc.detune_cents = 15.;
+            osc.spread = 0.85;
+            osc.blend = 0.6;
+            osc.random = 0.4;
+        }
+        p.oscillators[0].unison = 3;
+        p.oscillators[1].pos = 1.;
+        p.levels = [0.75, 0.25];
+        p.filters[0].cutoff_hz = 800.;
+        p.filters[0].resonance = 0.5;
+        p.filters[1].cutoff_hz = 16000.;
+        p.filter_enabled[1] = true;
+        for env in &mut p.envelopes {
+            env.decay_s = 0.12;
+        }
+        for lfo in &mut p.lfos {
+            lfo.rate = Rate::Sync(Division::new(8, Feel::Triplet).expect("1/8T"));
+        }
+        p.global.fill(true);
+        p.routes[0] = Some(Route {
             source: Source::Lfo(1),
             via: None,
             dest: ParamId(0),
             depth: 0.32,
         });
+        p
+    }
+
+    /// V0 wire defaults, independent of the audition preset and bank recipes.
+    pub(crate) fn defaults(tables: [Bank; 2]) -> Self {
+        let osc = OscParams {
+            pos: 0.,
+            warp: Warp::None,
+            amount: 0.,
+            unison: 1,
+            detune_cents: 10.,
+            curve: 1.,
+            spread: 0.5,
+            blend: 0.5,
+            random: 0.,
+        };
+        let filter = FilterParams {
+            mode: Mode::Low,
+            cascade: false,
+            cutoff_hz: 1000.,
+            resonance: 0.,
+            drive_db: 0.,
+            vowel: 0.,
+            negative_feedback: false,
+        };
         Self {
             voices: VoiceParams {
                 mode: voice::Mode::Poly,
                 polyphony: 32,
                 glide_s: 0.,
-                legato_only: true,
+                legato_only: false,
                 constant_rate: false,
             },
-            tables: [table.clone(), table],
-            oscillators: [
-                osc,
-                OscParams {
-                    pos: 1.,
-                    unison: 1,
-                    ..osc
-                },
-            ],
-            levels: [0.75, 0.25],
-            filters: [
-                filter,
-                FilterParams {
-                    cutoff_hz: 16000.,
-                    resonance: 0.,
-                    ..filter
-                },
-            ],
+            tables,
+            oscillators: [osc; 2],
+            levels: [0.5, 0.],
+            filters: [filter; 2],
+            filter_enabled: [true, false],
             parallel: false,
             envelopes: [Adsr {
                 attack_s: 0.005,
-                decay_s: 0.12,
+                decay_s: 0.2,
                 sustain: 0.8,
                 release_s: 0.2,
                 curves: [0.; 3],
@@ -177,7 +197,7 @@ impl Patch {
             retrigger: [Retrigger::Restart; 3],
             lfos: array::from_fn(|_| LfoParams {
                 shape: Shape::Sine,
-                rate: Rate::Sync(Division::new(8, Feel::Triplet).expect("1/8T")),
+                rate: Rate::Sync(Division::new(4, Feel::Straight).expect("quarter note")),
                 fine: 1.,
                 phase_deg: 0.,
                 origin: Origin::Transport,
@@ -186,12 +206,12 @@ impl Patch {
                 bipolar: true,
                 width: 0.5,
                 steps: [(0., 0.); 32],
-                count: 1,
+                count: 2,
             }),
             patterns: array::from_fn(|_| None),
-            global: [true; 4],
+            global: [false; 4],
             macros: [0.; 8],
-            routes,
+            routes: [None; 16],
         }
     }
 
@@ -263,6 +283,7 @@ impl Patch {
             v.legato_only,
             v.constant_rate,
             self.parallel,
+            self.filter_enabled,
             self.global,
         )
             .hash(key);
@@ -640,8 +661,14 @@ impl Slot {
         params[0].cutoff_hz = self.values[0];
         params[1].cutoff_hz = self.values[1];
         array::from_fn(|ch| {
-            let a = self.filters[0][ch].process(raw[ch], params[0]);
-            if patch.parallel {
+            let a = if patch.filter_enabled[0] {
+                self.filters[0][ch].process(raw[ch], params[0])
+            } else {
+                raw[ch]
+            };
+            if !patch.filter_enabled[1] {
+                a
+            } else if patch.parallel && patch.filter_enabled[0] {
                 0.5 * (a + self.filters[1][ch].process(raw[ch], params[1]))
             } else {
                 self.filters[1][ch].process(a, params[1])
