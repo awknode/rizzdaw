@@ -56,6 +56,37 @@ cargo test --locked -p rizz-engine --test synth --test bass_effects --test wobbl
   The Auto Filter pink-noise fixture uses 1/8 at 140 BPM (4.667 Hz, ±3%);
   keep its result separate from J1's Forge 1/8T measurement.
 
+## G8, G6, verified sources and routing · candidate `1d97a8c`
+
+Run on a preview that contains this candidate. Capture the exact checkout
+SHA and retained command output. Use a disposable, writable project folder.
+
+```powershell
+python -B examples/styles/test_sound.py -v
+python -B scripts/check-mcp.py --cli target/release/rizzdaw-cli.exe
+cargo test --locked -p rizzdaw-cli --test style --test forge_host --test j7_routing
+cargo test --locked -p rizz-persist --test native_slot
+cargo test --locked -p rizz-engine --test key_meter --test j7_routing --test modulation_inserts --test rate_pattern_listen --test forge_print
+cargo test --locked -p rizzdaw --lib -- session::mix mixer --test-threads=1
+```
+
+- Generate one-shots into a new directory; rerunning with that same path
+  must refuse the existing pack and leave every WAV intact. Report a skipped
+  directory-link check if Windows policy disallows creating symlinks.
+- Verify the bundled `minimal` song, named-section insertion, reopen and
+  MCP discovery. Keep the Dubstep J2 result separate.
+- The trusted worker test relocates a project with a verified print. The
+  old-reader path sees one audio wrapper; corruption must prevent a live
+  save and preserve the existing project bytes. Production readers remain
+  on compatibility playback until their full input checks are integrated.
+- In each mixer viewport, add a pre-fader send, enable **Use muted trigger**
+  on a duck and set the Compressor **Key**. Undo each change once. Repeat
+  with a long drag and check the release makes one history entry. Compare
+  three and eight connected sends collapsed to two controls. Switch key
+  sources during playback and confirm no stale peak, and no key in the mix.
+  The scripted J7 fixture exercises four commands; record model trials and
+  native listening results separately.
+
 ## Q2 / Q3 · WASAPI stream ownership
 
 Use a non-sensitive test input. These ignored tests open real hardware and
