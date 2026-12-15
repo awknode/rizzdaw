@@ -5,6 +5,7 @@
     "transcript": [
       {"calls": [{"name": "plan", "args": {"version": 1, "actions": [{"op": "master", "volume_db": -3}]}, "result": {"ok": true, "dry_run": true}}], "usage": {"total_tokens": 115}},
       {"calls": [{"name": "apply", "args": {"version": 1, "actions": [{"op": "master", "volume_db": -3}]}, "result": {"ok": true, "dry_run": false, "actions":1, "changed":true,
+        "recipe_sha256":"f2421fd8d207d70ac92414beecdf7247b60cf03efa13020f7eb9a9dfa489cd07",
         "source_revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "revision":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}], "usage": {"total_tokens": 128}},
       {"text": "Committed the level change.", "calls": []}
@@ -13,9 +14,9 @@
       "initial":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "final":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       "baseline":{"ok":true,"sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},
-      "render":{"ok":true,"frames":768000,"rate":48000,"sha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},
+      "render":{"revision":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","ok":true,"frames":768000,"rate":48000,"sha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},
       "inspect": {"tempo_bpm":120,"revision":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","tracks": [{"name": "Hook","id":"hook"}]},
-      "master": {"tap":"master","track":null,"sample_rate_hz":48000,"grid_bpm":120,"start_sample":0,"end_sample":768000,"summary": {"integrated_lufs": -13.8, "true_peak_estimate_dbtp": -1.3, "clipped_samples": 0, "crest_db": 8.2}}
+      "master": {"revision":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","tap":"master","track":null,"sample_rate_hz":48000,"grid_bpm":120,"start_sample":0,"end_sample":768000,"summary": {"integrated_lufs": -13.8, "true_peak_estimate_dbtp": -1.3, "clipped_samples": 0, "crest_db": 8.2}}
     }
   }]
 }

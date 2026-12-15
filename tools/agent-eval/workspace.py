@@ -310,6 +310,7 @@ class Workspace:
 
         state = capture('inspect', 'inspect')
         data['inspect'] = {k: state.get(k) for k in ('revision', 'tempo_bpm', 'tracks')}
+        revision = state.get('revision')
         data['render'] = capture('render', 'render')
         data['master'] = capture('master', 'listen')
         data['master'].pop('per_beat', None)
@@ -340,5 +341,8 @@ class Workspace:
         if self.task == 'rise':
             for key, bar in [('first', 1), ('last', 8)]:
                 data[key] = capture(key, 'listen', {'bars': [bar, bar]}).get('summary', {})
+        for key in ('master', 'render', 'critique', 'first', 'last', *(s.lower() for s in stems)):
+            if key in data:
+                data[key]['revision'] = revision
         data['final'] = capture('verify', 'inspect').get('revision')
         return data

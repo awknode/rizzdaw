@@ -135,7 +135,8 @@ def grade(task, data):
         master = data['master']
         render = data['render']
         seconds = spec.bars * 240 / tempo
-        require('rendered', render['ok'] is True and 8000 <= render['rate'] <= 192000
+        require('rendered', render['ok'] is True and render['revision'] == data['final']
+                and 8000 <= render['rate'] <= 192000
                 and abs(render['frames'] - seconds * render['rate']) <= 1
                 and bool(re.fullmatch('[0-9a-f]{64}', render['sha256'])))
         if task not in ('j3', 'j7'):
@@ -146,7 +147,8 @@ def grade(task, data):
         def measured(name):
             report = data[name]
             is_master = name == 'master'
-            require(name + '_capture', report['tap'] == ('master' if is_master else 'track_post_fader')
+            require(name + '_capture', report['revision'] == data['final']
+                    and report['tap'] == ('master' if is_master else 'track_post_fader')
                     and report['track'] == (None if is_master else tracks[name]['name'])
                     and report['grid_bpm'] == tempo and report['start_sample'] == 0
                     and 8000 <= report['sample_rate_hz'] == master['sample_rate_hz'] <= 192000
@@ -195,7 +197,8 @@ def grade(task, data):
             findings = data['critique']['findings']
             required = {'tempo_bpm', 'integrated_lufs', 'true_peak_estimate_dbtp', 'clipped_samples',
                         'sidechain_dip_db', 'sub_mono', 'half_time_snare', 'wobble', 'tilt_db_per_octave'}
-            require('critique_complete', data['critique']['range'] == {'first_bar': 1, 'last_bar': 32}
+            require('critique_complete', data['critique']['revision'] == data['final']
+                    and data['critique']['range'] == {'first_bar': 1, 'last_bar': 32}
                     and required <= {f['id'] for f in findings} and all(
                         f['id'] and f['severity'] in ('low', 'high', 'ok') and f['measured'] is not None
                         for f in findings))
@@ -231,6 +234,7 @@ def grade(task, data):
             levels = []
             for name in ('bass', 'pad'):
                 mix = route(name)
+                check(name + '_measured_dip_db', data[name]['summary']['sidechain_dip_db'], 3, 120)
                 require(name + '_ghost', mix['duck_from'] == tracks['ghost']['id'] and mix['duck']['key_tap'] == 'PreFader')
                 check(name + '_depth_db', mix['duck']['amount_db'], 11.9, 12.1)
                 levels.append(send(name, 'space', 'PostFader'))
@@ -278,6 +282,7 @@ def grade(task, data):
             check('tilt', summary['tilt_db_per_octave'], -6, -2)
             check('gain_lu', delta('integrated_lufs'), -2, 2)
         elif task == 'rise':
+            require('rise_captures', all(data[k]['revision'] == data['final'] for k in ('first', 'last')))
             start, end = data['first']['centroid_hz'], data['last']['centroid_hz']
             check('rise_ratio', end / start if number(start) and number(end) and start > 0 else None, 1.3, 100)
         elif task == 'master':

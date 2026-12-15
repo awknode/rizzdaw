@@ -1,5 +1,7 @@
 """A6. Replay is offline. Live calls require both an operator flag and env consent."""
 import argparse
+import hashlib
+import json
 from datetime import datetime, timezone
 import http.client
 import os
@@ -16,6 +18,10 @@ from workspace import ROOT, TOOLS, Workspace, allowed, decode, demand, encode, s
 
 USAGE = ('prompt_tokens', 'completion_tokens', 'total_tokens')
 PROFILES = ('deepseek-flash', 'astra', 'custom')
+
+
+def recipe_hash(args):
+    return hashlib.sha256(json.dumps(args, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
 def clean(obj, secrets=()):
@@ -134,6 +140,8 @@ def run_session(task, ws, ask, secrets, log):
                 args = decode(raw)
                 validate(task, name, args, ws.assets)
                 result = clean(compact(ws.run(name, args)), secrets)
+                if name == 'apply' and result.get('ok') is True:
+                    result['recipe_sha256'] = recipe_hash(clean(args, secrets))
             except (ValueError, TypeError, KeyError, ArithmeticError, OSError, subprocess.TimeoutExpired) as exc:
                 result = {'ok': False, 'code': error_code(exc)}
             turn['calls'].append({'name': name if name in TOOLS else 'invalid',
@@ -192,6 +200,8 @@ def score(record):
                     failures.append('invalid_apply')
                     continue
                 new = result.get('revision')
+                if result.get('recipe_sha256') != recipe_hash(args):
+                    failures.append('recipe_mismatch')
                 if not (result.get('ok') is True and result.get('dry_run') is False
                         and result.get('source_revision') == revision == args.get('revision', revision)
                         and digest(new) and result.get('actions') == len(args['actions'])):
@@ -210,7 +220,7 @@ def score(record):
         failures.append('no_musical_edit')
     if task == 'j3' and not (operations & {'wobble', 'forge', 'modulate', 'style'}
                              and operations & {'route', 'routing_recipe', 'style'}
-                             and operations & {'audio', 'riser', 'style'}):
+                    and operations & {'audio', 'riser', 'style'}):
         failures.append('missing_drop_ops')
     if task == 'j7':
         imported = {(a.get('name'), a.get('file')) for a in edits if a['op'] == 'audio'

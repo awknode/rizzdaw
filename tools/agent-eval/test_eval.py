@@ -1,12 +1,14 @@
 """Synthetic replay only. No subprocess, temp output, endpoint or credentials."""
 from copy import deepcopy
+from io import BytesIO
 from pathlib import Path
+import struct
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from evaluate import clean, configuration, report, run_session, score
+from evaluate import clean, configuration, recipe_hash, report, run_session, score
 from grading import TASKS, grade
-from workspace import STEMS, Workspace, decode, encode, schemas, validate
+from workspace import STEMS, Workspace, decode, encode, rendered_wav, schemas, validate
 
 
 def trace():
@@ -18,16 +20,17 @@ def evidence(record, actions, stems):
     call = record['transcript'][1]['calls'][0]
     call['args']['actions'] = actions
     call['result']['actions'] = len(actions)
+    call['result']['recipe_sha256'] = recipe_hash(call['args'])
     d = record['observations']
     d['inspect']['tempo_bpm'] = 140
     n = 75600 * TASKS[record['task']].bars
     d['render'].update(rate=44100, frames=n)
     for name in ['master', *stems]:
         report = d.setdefault(name.lower(), {})
-        report.update(tap='master' if name == 'master' else 'track_post_fader',
+        report.update(revision=d['final'], tap='master' if name == 'master' else 'track_post_fader',
                       track=None if name == 'master' else name, start_sample=0, end_sample=n,
                       grid_bpm=140, sample_rate_hz=44100)
-        report.setdefault('summary', {'sample_peak_dbfs': -12})
+        report.setdefault('summary', {'sample_peak_dbfs': -12, 'sidechain_dip_db': 6})
 
 
 def drop():
@@ -43,7 +46,7 @@ def drop():
                        kicks=[dict(at_sample=4000 + i * 37800, dip_db=3) for i in range(64)])
     ids = ('tempo_bpm integrated_lufs true_peak_estimate_dbtp clipped_samples sidechain_dip_db '
            'sub_mono half_time_snare wobble tilt_db_per_octave').split()
-    d['critique'] = {'range': dict(first_bar=1, last_bar=32),
+    d['critique'] = {'revision': d['final'], 'range': dict(first_bar=1, last_bar=32),
                      'findings': [dict(id=k, severity='ok', measured=1) for k in ids]}
     steps = [dict(length='1/4', rate=r) for r in ('1/8', '1/8T')]
     bass = d['inspect']['tracks'][2]
@@ -90,6 +93,99 @@ def routing():
 
 
 class Replay(unittest.TestCase):
+    def test_render_geometry(self):
+        fmt = struct.pack('<HHIIHH', 3, 2, 48000, 384000, 8, 32)
+        samples = struct.pack('<ff', .5, -.5)
+        wav = b'RIFF' + struct.pack('<I', 44) + b'WAVEfmt \x10\0\0\0' + fmt + b'data\x08\0\0\0' + samples
+        path = Mock()
+        with patch('workspace.local'):
+            for payload in (wav, wav[:-1], b'x' * len(wav)):
+                path.stat.return_value.st_size = len(payload)
+                path.open.return_value = BytesIO(payload)
+                if payload == wav:
+                    self.assertEqual(rendered_wav(path)['frames'], 1)
+                else:
+                    with self.assertRaises(ValueError):
+                        rendered_wav(path)
+
+    def test_disconnected_and_noop(self):
+        r = drop()
+        r['transcript'][1]['calls'][0]['args']['actions'][-1]['bars'] = [32,32]
+        self.assertIn('recipe_mismatch', score(r)['failures'])
+        for key, value in [('dry_run', True), ('changed', False), ('source_revision', 'f'*64),
+                           ('actions', 0), ('revision', 'e'*64)]:
+            r = trace()
+            r['transcript'][1]['calls'][0]['result'][key] = value
+            self.assertFalse(score(r)['passed'], key)
+        for key in ('master', 'render', 'inspect'):
+            r = trace()
+            r['observations'][key]['revision'] = 'f'*64
+            self.assertFalse(score(r)['passed'], key)
+        r = trace()
+        r['observations']['baseline']['sha256'] = r['observations']['render']['sha256']
+        self.assertIn('audio_changed', score(r)['failures'])
+        r = trace()
+        r['transcript'][1]['calls'][0]['args']['actions'] = [dict(op='loop', enabled=False)]
+        self.assertIn('no_musical_edit', score(r)['failures'])
+        r = drop()
+        r['transcript'] = trace()['transcript']
+        self.assertIn('missing_drop_ops', score(r)['failures'])
+
+    def test_drop_evidence_and_window(self):
+        for failure, change in [
+                ('kick_bars', lambda d: d['master'].update(kicks=d['master']['kicks'][:1])),
+                ('kick_unmuted', lambda d: d['inspect']['tracks'][0].update(mute=True)),
+                ('critique_complete', lambda d: d['critique']['findings'].pop()),
+                ('bass_capture', lambda d: d['bass'].update(tap='master')),
+                ('master_capture', lambda d: d['master'].update(end_sample=100)),
+                ('rendered', lambda d: d['render'].update(frames=1)),
+                ('arrangement_end_ticks', lambda d: d['inspect']['tracks'][2].update(score_ends=[130000]))]:
+            r = drop()
+            change(r['observations'])
+            self.assertIn(failure, score(r)['failures'])
+        r = drop()
+        d = r['observations']
+        slots = d['inspect']['tracks'][2]['motion']
+        slots[0]['source']['depth_window'] = dict(start_tick=31*3840, end_tick=32*3840)
+        self.assertIn('wobble_bar_ratio', score(r)['failures'])
+        del slots[0]['source']['depth_window']
+        slots.append(deepcopy(slots[0]))
+        self.assertIn('wobble_bar_ratio', score(r)['failures'])
+        slots.pop()
+        for beat in d['bass']['per_beat']:
+            beat['wobble'] = dict(rate_hz=100, division='1/4')
+        self.assertTrue(score(r)['passed'])
+        slots[0]['targets'][0]['depth'] = 0
+        self.assertIn('detected_rates', score(r)['failures'])
+
+    def test_bad_j7_evidence(self):
+        for failure, change in [
+                ('bass_unmuted', lambda d, t: t['Bass'].update(mute=True)),
+                ('kick_source', lambda d, t: d['sources'].update(Kick='Pad.wav')),
+                ('compressor_key', lambda d, t: t['Drum bus']['devices'][0]['params'].update(key=0)),
+                ('pad_measured_dip_db', lambda d, t: d['pad']['summary'].update(sidechain_dip_db=0)),
+                ('kick_grid_error_seconds', lambda d, t: [k.update(at_sample=k['at_sample']+4000)
+                                                         for k in d['master']['kicks']])]:
+            r, tracks = routing()
+            change(r['observations'], tracks)
+            self.assertIn(failure, score(r)['failures'])
+        r, _ = routing()
+        call = r['transcript'][1]['calls'][0]
+        call['args']['actions'].pop(0)
+        call['result']['actions'] -= 1
+        self.assertIn('missing_routing_ops', score(r)['failures'])
+
+    def test_working_extension_and_range_argv(self):
+        # Exercise staging without touching files or starting a CLI.
+        with patch('workspace.sibling', return_value=b'{"project":{"tracks":[],"master":{"devices":[]},"media":[]}}'), \
+             patch.object(Path, 'is_symlink', return_value=False), patch.object(Path, 'write_text'), \
+             patch.object(Workspace, 'invoke', return_value={'revision': 'a'*64, 'summary': {}}) as run:
+            ws = Workspace('mud', None, Path('temp'), Path('fixtures'))
+            self.assertEqual(run.call_args_list[1].args[0], ['render','Song.rizz','mix-2.wav','--range','8'])
+            self.assertEqual(run.call_args_list[2].args[0], ['listen','Song.rizz','--range','1:8'])
+            ws.run('listen', {'bars':[2, 4], 'track':'Bass'})
+            self.assertEqual(run.call_args.args[0], ['listen','Song.rizz','--range','2:4','--track','Bass'])
+
     def test_usage_and_ignored_cached_verdict(self):
         r = trace()
         self.assertEqual(score(r)['usage'], {'total_tokens': 243})
@@ -189,6 +285,10 @@ class Replay(unittest.TestCase):
         self.assertNotIn('private', encode(safe))
         self.assertNotIn('abc', encode(safe))
         self.assertEqual(safe['sync'], '1/8T')
+        nested = clean({'token':'marker', 'text':'{"api_key":"marker"}', 'auth':'marker',
+                        'args':[{'accessToken':'marker'}], 'preset':'Wobble 1/8T'})
+        self.assertNotIn('marker', encode(nested))
+        self.assertEqual(nested['preset'], 'Wobble 1/8T')
 
     def test_replay_tool_turns_and_budget(self):
         class Stub:
