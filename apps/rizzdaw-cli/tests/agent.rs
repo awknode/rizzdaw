@@ -122,6 +122,102 @@ impl Session {
 }
 
 #[test]
+fn forge_plan_is_read_only_and_apply_publishes_one_relocatable_print() {
+    let s = Session::new();
+    let mut source = s.data("in.rizz.json");
+    source["project"]["tracks"][0]["devices"] = json!([]);
+    let input = s.0.join("in.rizz.json");
+    fs::write(&input, source.to_string()).unwrap();
+    let original = fs::read(&input).unwrap();
+    let actions = s.call(&["actions"], "", true);
+    let spec = actions["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["op"] == "forge")
+        .unwrap();
+    let mut example = spec["example"].clone();
+    example["track"] = json!("Lead");
+    let recipe = json!({"version":1,"actions":[
+        example,
+        {"op":"mix","track":"Lead","name":"Low"},
+        {"op":"forge","track":"Low","set":{"filter1.cutoff":0.375}}
+    ]})
+    .to_string();
+    let plan = s.call(&["plan", "in.rizz.json", "-"], &recipe, true);
+    assert_eq!(plan["changed"], true);
+    let planned = &plan["state"]["tracks"][0]["forge"]["patch"];
+    assert_eq!(planned["set"]["filter1.cutoff"], 0.375);
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1);
+
+    let result = s.call(&["apply", "in.rizz.json", "-", "out.rizz"], &recipe, true);
+    let track = &result["state"]["tracks"][0];
+    assert_eq!(&track["forge"]["patch"], planned);
+    assert_eq!(track["clips"].as_array().unwrap().len(), 1);
+    let inspected = s.call(&["inspect", "out.rizz"], "", true);
+    assert_eq!(inspected["tracks"][0]["forge"], track["forge"]);
+    assert_eq!(fs::read(&input).unwrap(), original);
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 3);
+
+    // Move the project and all generated files, invalidating the absolute
+    // path. The missing original synth WAV must never be read by the recipe.
+    let moved = s.0.join("Moved");
+    fs::create_dir(&moved).unwrap();
+    for entry in fs::read_dir(&s.0).unwrap() {
+        let entry = entry.unwrap();
+        if entry.path() != input && entry.path() != moved {
+            fs::rename(entry.path(), moved.join(entry.file_name())).unwrap();
+        }
+    }
+    let output = moved.join("out.rizz");
+    let factory = rizz_engine::DspProcessorFactory::new();
+    let host = rizzdaw_cli::forge::ProjectForge::new(&output, &NoCodec, &factory);
+    let loaded = rizz_persist::open_project(&output, &host).unwrap();
+    let low = &loaded.document.tracks()[0];
+    let slot = low.native_instrument().unwrap();
+    assert_eq!(slot.id.to_string(), track["forge"]["id"].as_str().unwrap());
+    let media = &loaded.document.media()[&low.clips()[0].media()];
+    let path = moved.join(media.path_relative().unwrap());
+    assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    let mut wave = hound::WavReader::open(path).unwrap();
+    assert_eq!(wave.spec().channels, 2);
+    assert!(
+        wave.samples::<f32>()
+            .take(48_000)
+            .any(|s| s.unwrap().abs() > 0.001)
+    );
+}
+
+#[test]
+fn forge_errors_do_not_publish_partial_projects_or_media() {
+    let s = Session::new();
+    let draft = json!({"op":"forge","track":"Lead","set":{"filter1.cutoff":0.3}});
+    let rejected = s.apply(json!([draft]), false);
+    assert_eq!(rejected["error"]["index"], 0); // unresolved plugin
+    let mut source = s.data("in.rizz.json");
+    source["project"]["tracks"][0]["devices"] = json!([]);
+    fs::write(s.0.join("in.rizz.json"), source.to_string()).unwrap();
+    let rejected = s.apply(
+        json!([draft,{"op":"forge","track":"Lead","set":{"unknown":1}}]),
+        false,
+    );
+    assert_eq!(rejected["error"]["index"], 1);
+    let duplicate = r#"{"version":1,"actions":[{"op":"forge","track":"Lead","set":{"osc1.pos":0,"osc1.\u0070os":1}}]}"#;
+    let rejected = s.call(
+        &["apply", "in.rizz.json", "-", "out.rizz"],
+        duplicate,
+        false,
+    );
+    assert_eq!(rejected["error"]["index"], 0);
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1);
+    fs::write(s.0.join("out.rizz"), b"preserve").unwrap();
+    let rejected = s.apply(json!([draft]), false);
+    assert_eq!(rejected["error"]["code"], "output_exists");
+    assert_eq!(fs::read(s.0.join("out.rizz")).unwrap(), b"preserve");
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 2);
+}
+
+#[test]
 fn discovery_and_examples_form_a_real_plan() {
     let s = Session::new();
     let catalog = s.call(&["actions"], "", true);

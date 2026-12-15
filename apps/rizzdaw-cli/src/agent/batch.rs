@@ -2,6 +2,7 @@
 //! operation, after the regular project writer has verified the result.
 
 mod action;
+mod forge;
 
 use std::fs;
 use std::io;
@@ -36,6 +37,15 @@ fn revision<'de, D: serde::Deserializer<'de>>(
 
 fn invalid(message: impl ToString) -> Failure {
     Failure::new("invalid_recipe", message, EXIT_USAGE)
+}
+
+fn invalid_action(index: usize, message: String) -> Failure {
+    Failure {
+        code: "invalid_action",
+        index: Some(index),
+        message,
+        exit: EXIT_USAGE,
+    }
 }
 
 fn recipe(path: &Path) -> Result<Recipe> {
@@ -118,12 +128,6 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
             EXIT_INVALID_PROJECT,
         ));
     }
-    let invalid_action = |index, message| Failure {
-        code: "invalid_action",
-        index: Some(index),
-        message,
-        exit: EXIT_USAGE,
-    };
     // As in the desktop session, detach only Studio: embedded values take
     // precedence over side-map edits on save. Other passthrough stays in place.
     let mut extensions = Extensions::default();
@@ -132,6 +136,7 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
         .map_err(Failure::project)?;
     let mut doc = original.clone();
     let mut audio = edit::AudioInputs::new(source);
+    let mut forge = forge::Drafts::default();
     let mut timing_change = None;
     let mut remaining = ACTION_LIMIT;
     for (index, action) in recipe.actions.iter().enumerate() {
@@ -147,6 +152,15 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
                 format!("Expanded recipe exceeds {ACTION_LIMIT} actions"),
             )
         })?;
+        if action.value["op"] == "forge" {
+            if let Some(key) = &action.duplicate {
+                return Err(invalid_action(index, format!("duplicate field {key:?}")));
+            }
+            super::catalog::check("forge", &action.value)
+                .and_then(|()| forge.edit(&doc, index, &action.value))
+                .map_err(|message| invalid_action(index, message))?;
+            continue;
+        }
         doc = step(&doc, action, &mut audio, &mut extensions)
             .map_err(|message| invalid_action(index, message))?;
         // MIDI edits already validate the whole arrangement. Later moves,
@@ -170,6 +184,23 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
     if let Some(index) = timing_change {
         crate::studio::validate_budget(&doc).map_err(|message| invalid_action(index, message))?;
     }
+    let mut prints = None;
+    if forge.changed() {
+        forge.preflight(&doc)?;
+        if let Some(path) = output {
+            let target = destination(source, path)?;
+            if target.try_exists().map_err(Failure::io)? {
+                return Err(Failure::new(
+                    "output_exists",
+                    "choose an unused output path",
+                    EXIT_IO_ERROR,
+                ));
+            }
+            let (rendered, bundle) = forge.render(&doc, &parent(source)?)?;
+            doc = Arc::new(rendered);
+            prints = Some(bundle);
+        }
+    }
     let warnings: Vec<_> = loaded
         .warnings
         .iter()
@@ -177,7 +208,8 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
         .map(crate::project::describe_load_warning)
         .chain(validate(&doc).iter().map(ToString::to_string))
         .collect();
-    let changed = doc != original
+    let changed = forge.changed()
+        || doc != original
         || extensions.extensions.get(rack::STUDIO)
             != loaded.extensions.extensions.get(rack::STUDIO);
     let mut result = json!({
@@ -186,8 +218,17 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
         "warnings":warnings
     });
     result["state"] = state(&doc, &extensions)?;
+    forge.project(&doc, &mut result["state"])?;
     if let Some(path) = output {
-        result["revision"] = json!(publish(source, path, &doc, &extensions, &revision)?);
+        let codec: &dyn rizz_persist::ParamCodec = match &prints {
+            Some(bundle) => bundle,
+            None => &BuiltinParamCodec,
+        };
+        let new_revision = publish(source, path, &doc, &extensions, &revision, codec)?;
+        if let Some(bundle) = prints.as_mut() {
+            bundle.published = true;
+        }
+        result["revision"] = json!(new_revision);
         result["output"] = json!(path.to_string_lossy());
     }
     Ok(result)
@@ -201,13 +242,7 @@ fn parent(path: &Path) -> Result<PathBuf> {
     dir.canonicalize().map_err(Failure::io)
 }
 
-fn publish(
-    source: &Path,
-    output: &Path,
-    doc: &Document,
-    extensions: &Extensions,
-    revision: &str,
-) -> Result<String> {
+fn destination(source: &Path, output: &Path) -> Result<PathBuf> {
     let dir = parent(source)?;
     if parent(output)? != dir {
         return Err(Failure::new(
@@ -227,7 +262,21 @@ fn publish(
             EXIT_USAGE,
         ));
     }
-    let target = dir.join(name);
+    Ok(dir.join(name))
+}
+
+fn publish(
+    source: &Path,
+    output: &Path,
+    doc: &Document,
+    extensions: &Extensions,
+    revision: &str,
+    codec: &dyn rizz_persist::ParamCodec,
+) -> Result<String> {
+    let target = destination(source, output)?;
+    let dir = target
+        .parent()
+        .ok_or_else(|| invalid("missing output directory"))?;
     let stage = dir.join(format!(".rizz-recipe-{}", ProjectId::new()));
     fs::create_dir(&stage).map_err(Failure::io)?;
     let file = stage.join("snapshot");
@@ -236,7 +285,7 @@ fn publish(
             &file,
             doc,
             extensions,
-            &BuiltinParamCodec,
+            codec,
             &SaveOptions::with_format(FileFormat::from_path(&target)),
         )
         .map_err(Failure::io)?;
