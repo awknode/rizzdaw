@@ -165,7 +165,7 @@ impl Media {
                             && rizz_media::hash_file(previous).is_ok_and(|h| h == hash)
                         {
                             if let Some(key) = key {
-                                linked.insert(key, old.clone());
+                                linked.insert(key, old.as_ref().clone());
                             }
                             return Ok(reused(old));
                         }
