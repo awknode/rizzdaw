@@ -3,6 +3,56 @@ use rizzdaw_cli::Staging;
 use std::fs;
 
 #[test]
+fn browser_forge_worker_plays_selected_root_at_tempo_and_discards_late_audio() {
+    let mut files = Library::new(None);
+    files.view.samples = Arc::new(
+        index::combined(None, &AtomicBool::default())
+            .unwrap()
+            .samples,
+    );
+    assert_eq!(
+        files
+            .view
+            .samples
+            .iter()
+            .filter(|s| matches!(s.kind, SoundKind::Forge(_)))
+            .count(),
+        128
+    );
+    let path = "rizz://Forge/Floor Pillow";
+    // The sine sub should play A1 (55 Hz), not A4 or C1. Measure the
+    // sustained second independently from the browser's octave selection.
+    files.key = 69;
+    files.view.tempo = 150.;
+    files.preview(path.into(), true);
+    assert!(files.decode.poll().is_none());
+    wait(&files.decode);
+    let audio = files.decode.poll().unwrap().unwrap();
+    assert_eq!(audio.rate, 48000);
+    assert_eq!(audio.frames.len(), 76800 + 12000);
+    let crossings = audio.frames[12000..=60000]
+        .windows(2)
+        .filter(|pair| pair[0][0] <= 0. && pair[1][0] > 0.)
+        .count();
+    assert!((54..=56).contains(&crossings), "{crossings}");
+    assert!(
+        audio
+            .frames
+            .iter()
+            .flatten()
+            .all(|x| x.is_finite() && x.abs() < 1.)
+    );
+    files.view.tempo = 140.;
+    files.preview("rizz://Forge/Wobble 1/8T".into(), true);
+    assert!(files.decode.poll().is_none());
+    wait(&files.decode);
+    files.stop();
+    assert!(files.decode.poll().is_none());
+    assert!(files.view.preview.is_none() && !files.view.loading);
+    assert!(audition::forge("Floor Pillow", 60, 120., &AtomicBool::new(true)).is_err());
+}
+
+#[test]
 fn browser_real_presets_change_pitch_without_touching_disk() {
     let cancel = AtomicBool::new(false);
     let found = index::combined(None, &cancel).unwrap();
