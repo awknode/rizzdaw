@@ -1,0 +1,49 @@
+{
+  "version":1,
+  "meta":{
+    "name":"Flyover Lights","description":"A low eighth-note staircase under a wide brass answer and a clipped plate tail.",
+    "bpm":{"min":90,"default":100,"max":110},"feel":"straight",
+    "keys":["Em","Dm","Fm"],"tags":["synthwave","gated snare","arpeggio"]
+  },
+  "tracks":[
+    {"role":"kick","source":{"rack":{"version":2,"length":16,"swing":0,"pads":[
+      {"sound":"kick","gain_db":-2,"steps":[118,0,0,0,0,0,88,0,108,0,0,0,0,0,0,0]},
+      {"sound":"hat","gain_db":-9,"steps":[42,0,89,0,48,0,78,0,53,0,84,0,42,0,71,0]},
+      {"sound":"perc","gain_db":-10,"steps":[0,0,0,0,0,0,0,0,0,0,0,57,0,0,0,69]},
+      {"sound":"kick","gain_db":-7,"steps":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,77,0]}
+    ]}},"chain":[],"mix":{"gain_db":-4,"pan":0}},
+    {"role":"snare","source":{"rack":{"version":2,"length":16,"swing":0,"pads":[
+      {"sound":"snare","gain_db":-3,"steps":[0,0,0,0,113,0,0,0,0,0,0,0,119,0,0,0]},
+      {"sound":"clap","gain_db":-9,"steps":[0,0,0,0,74,0,0,0,0,0,0,0,98,0,0,0]},
+      {"sound":"perc","gain_db":-12,"steps":[0,0,0,0,0,0,0,0,0,0,0,0,65,0,0,0]},
+      {"sound":"hat","gain_db":-12,"steps":[0,0,0,0,66,0,0,0,0,0,0,0,45,0,0,0]}
+    ]}},"chain":[
+      {"type":"builtin.reverb","enabled":true,"params":{"mode":2,"predelay_ms":9,"decay_ms":1850,"size":63,"damping":32,"mix":42}},
+      {"type":"builtin.gate","enabled":true,"params":{"threshold_db":-29,"attack_ms":0.3,"hold_ms":146,"release_ms":47,"range_db":70,"hysteresis_db":2}}
+    ],"mix":{"gain_db":-4,"pan":0}},
+    {"role":"bass","source":{
+      "compose":{"style":"arp","tone":"Hollow","root":40,"scale":"minor","progression":[1,6,4,7,3,4,5,1]},
+      "forge":{"version":1,"preset":"Bowline","route":[],"set":{
+        "mode":"mono","osc1.table":"Basic","osc1.pos":0.46,"osc1.level":0.65,"filter1.cutoff":0.44,
+        "env1.decay":0.55,"env1.sustain":0.35,"env1.release":0.39}}
+    },"chain":[],"mix":{"gain_db":-4,"pan":0}},
+    {"role":"lead","source":{
+      "compose":{"style":"bass","tone":"Prism","root":76,"scale":"minor","progression":[1,6,4,7,3,4,5,1]},
+      "forge":{"version":1,"preset":"Copper Kite","route":[],"set":{
+        "osc1.unison":5,"osc1.detune":0.14,"osc1.spread":0.74,"osc1.blend":0.68,"osc1.level":0.48,
+        "env1.attack":0.004,"env1.sustain":0.8,"env1.release":0.53,"filter1.cutoff":0.73}}
+    },"chain":[],"mix":{"gain_db":-6,"pan":0.08}}
+  ],
+  "sections":[
+    {"name":"Ramp","bars":2,"energy":0.6,"active":["kick","bass"],"variations":[2,6]},
+    {"name":"Overpass","bars":4,"energy":1,"active":["kick","snare","bass","lead"],"variations":[0,4]},
+    {"name":"Exit","bars":2,"energy":0.78,"active":["kick","snare","bass"],"variations":[1,5]}
+  ],
+  "mix":{
+    "buses":[],"sends":[],"ducks":[{"track":"bass","duck_from":"kick","duck_db":3}],
+    "master":[{"type":"builtin.limiter","enabled":true,"params":{"ceiling_db":-1.5}}],
+    "targets":{"integrated_lufs":[-20,-12],"true_peak_estimate_dbtp":-1,"sub_mono_below_hz":100,
+               "tilt_db_per_octave":[-7,-1],"sidechain_dip_db":[1,4]}
+  },
+  "agent":[{"request":"Let the low staircase lead","actions":[{"op":"mix","track":"lead","volume_db":-11}]}]
+}
