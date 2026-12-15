@@ -120,7 +120,7 @@ after the ready wobble critical path. Bases are pinned at assignment.
 | B5 | T-230 | F | A | accepted | [Approved](../evidence/nl1-queue-review.md) `712e143` → `204e18f`; 11 agent + 5 route tests passed, including sibling preservation, exact bounds and v1 send/duck. Full NightDrive v1 recipe applied and reopened at `08087d9` |
 | B6 | T-231 | F → A | A | review | Shared controls through `4367321` → `bbc60eb`. [Review](../evidence/nl1-critique-mixer-review.md) → `e7cbb0e` collapsed rows and native drag regression. `57c5658` aligned per-device meter, awaiting batch and re-review |
 | B7 | T-232 | F | F | blocked | B5 + B6 |
-| B8 | T-233 | F → A | A | review | J7 engine and four-call CLI journeys `dc09dac` → `0bdb035`. Actual branch `task/T-262-nl-b8` for this reservation; one assignment only. GainPan and native container fixes queued |
+| B8 | T-262 | F → A | A | accepted | Original T-233 reservation fulfilled by `task/T-262-nl-b8`, one assignment only. J7 engine numbers and four-call CLI `0bdb035` passed at `57c5658`; [review](../evidence/nl1-routing-style-review.md) `5c369b1` |
 | W0 | T-234 | A | A | accepted | `1420981` → `0c13c46`; [review](../evidence/T-234-review-linux.md) `5df0396`; merged `ff15c9a` |
 | W1 | T-235 | F → A | A | accepted | Local Linux: `7b4c632` → `3150398`, [review](../evidence/nl1-queue-review.md), 3 host + 12 mixer journeys passed, 1 ignored; 31 UI cases passed at `74d6e9f`. [Detach and return capture](https://github.com/mojomast/rizzdaw/tree/ef9903522cfcff96b415cf91844af3e212cdfe2f/docs/evidence/nl1-visuals). J8 native Windows still open |
 | W2 | T-236 | F | F | blocked | W1 + B6; serialize shared mixer view-model |
@@ -306,7 +306,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | A5 | T-258 | F → A | F + A | accepted | Review `722b094` → `20bada3`: bass-only wobble and measured route safety. 42 tests, fmt and strict CLI Clippy passed. [Re-review](../evidence/nl1-critique-mixer-review.md) `4c5f3b4` |
 | K7 | T-259 | A | A | accepted | Seven seeded styles `86ac9ff`; [reader and pickup approval](../evidence/nl1-bass-host-review.md), [64-bar boundary approval](../evidence/nl1-bank-review.md) `dbf568f`. `cffe964` passed integrated Linux gate `3c0ff06` |
 | V11 | T-261 | lead | A | accepted | [Review](../evidence/nl1-bank-review.md) `dbf568f`. `10752b9` → `cc59768`. All 48 recipes under 5.6 ms each in release, with mip levels. T-260 remains unallocated. |
-| G6 | T-263 | A | A | review | `688b5fb` → `19a5554` style list, new-song and section insertion for minimal pack. Real MCP check queued |
+| G6 | T-263 | A | A | accepted | `688b5fb` → `19a5554` style list, new-song and section insertion for minimal pack. CLI + MCP passed `57c5658`. [Review](../evidence/nl1-routing-style-review.md) `5c369b1`. G1 supplies dubstep content |
 | G8 | T-264 | A | A | review | `64a3242` → `900742f` procedural drum and FX generator, phase-independent snare test; integrated verification queued |
 | X9 | T-265 | A | A | active | Studio from `efc81d5`: effect chains, docs and visualizations |
 | U3 | T-266 | A | A | active | Studio from `efc81d5`: registry help and view-model |
@@ -576,3 +576,19 @@ bank cache. B6 key meters now observe the actual compensated stereo detector
 inputs. Integrated `gesture` tests are pinned to `57c5658`. The next Studio
 queue is T-265/266/267. Audio leases T-252 pattern controls followed by
 T-251 Forge modulation, from `57c5658`. See [checks](../evidence/next-level-nl1-linux.md).
+
+### J7 automation and style entry points · 38/64 NL1 accepted locally
+
+`57c5658` passed all 155 integrated Rust checks, MCP and style sound
+regeneration. [Independent review](../evidence/nl1-routing-style-review.md)
+`5c369b1` closes B8 and G6. The scripted four-call J7 covers the supported
+ops; Flash 4/5, human checks and the NL2 plugin scenario are separate.
+G6 uses the bundled `minimal` pack; inserting a section requires existing
+editable synth media. [Follower review](../evidence/nl1-follower-review.md)
+`77b6234` covers insert taps and the G8 snare measurement correction.
+
+Audio's next queue is based on `d24a7d1`: T-250 verified-source review and
+J1 release probe, T-251 rack bindings and scheduler recheck. Keep the single
+plan/render lease with Audio. `7a579a7` M7 structural patterns and `47a8d67`
+M2 Forge clock correction are staged; the preceding build passed 121 tests
+but engine library compilation and Clippy hit E0063 in the scheduler fixture.
