@@ -1,0 +1,15 @@
+{
+  "version": 1, "mode": "synthetic", "profile": "custom",
+  "records": [{
+    "task": "master", "wall_seconds": 2.125,
+    "transcript": [
+      {"calls": [{"name": "plan", "args": {"version": 1, "actions": [{"op": "master", "volume_db": -3}]}, "result": {"ok": true, "dry_run": true}}], "usage": {"total_tokens": 115}},
+      {"calls": [{"name": "apply", "args": {"version": 1, "actions": [{"op": "master", "volume_db": -3}]}, "result": {"ok": true, "dry_run": false}}], "usage": {"total_tokens": 128}},
+      {"text": "Committed the level change.", "calls": []}
+    ],
+    "observations": {
+      "edited": true, "rendered": true, "inspect": {"tracks": [{"name": "Hook"}]},
+      "master": {"summary": {"integrated_lufs": -13.8, "true_peak_estimate_dbtp": -1.3, "clipped_samples": 0, "crest_db": 8.2}}
+    }
+  }]
+}
