@@ -401,6 +401,7 @@ struct Slot {
 }
 
 struct State {
+    cutoff_bases: [LogBase; 2],
     last_targets: [Option<f64>; CONTROLS],
     // Include every slot gated since the last chase, even after release:
     // a steal residual may still be audible.
@@ -412,6 +413,32 @@ struct State {
     last: Stereo,
     transition: Fade,
     invalid: u64,
+}
+
+// One entry per cutoff. The 20..20000 bounds are immutable across compatible
+// swaps. Cache only the first term of Matrix::resolve, never the offset or ramp.
+#[derive(Default)]
+struct LogBase {
+    bits: u64,
+    normalized: f64,
+}
+
+impl LogBase {
+    #[inline]
+    fn resolve(&mut self, dest: &Destination, base: f64, sum: f64) -> f64 {
+        // The host already validated this positive base, so zero is an empty key.
+        let ratio = dest.max / dest.min;
+        if self.bits != base.to_bits() {
+            self.normalized = (base / dest.min).ln() / ratio.ln();
+            self.bits = base.to_bits();
+        }
+        let x = self.normalized + sum;
+        if x >= 1. {
+            dest.max
+        } else {
+            dest.min * ratio.powf(x.max(0.))
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -574,6 +601,7 @@ impl ForgeNode {
             })
             .collect();
         let state = Box::new(State {
+            cutoff_bases: Default::default(),
             last_targets: [None; CONTROLS],
             used: 0,
             slots,
@@ -888,8 +916,10 @@ impl ForgeNode {
                     }
                 }
             }
-            let value = if sum == 0. {
+            let value = if sum == 0. || sum.is_nan() {
                 Some(input.base_plain)
+            } else if let Some(cache) = state.cutoff_bases.get_mut(i) {
+                Some(cache.resolve(&self.targets[i], input.base_plain, sum))
             } else {
                 Matrix::resolve(&self.targets[i], input.base_plain, sum)
             };
@@ -916,7 +946,8 @@ impl ForgeNode {
                 }
             }
         }
-        let mut dry = [[0.; 2]; SLOTS];
+        // Edges have consumed the previous mixed sample. Each occupied slot
+        // visits once, so its storage can hold dry audio until feedback.
         state.voices.advance(|id, pitch, gain| {
             let j = usize::from(id.slot);
             let slot = &mut state.slots[j];
@@ -934,7 +965,7 @@ impl ForgeNode {
             });
             let amp = 0.16 * gain * slot.sources.env[0];
             let safe = clean(raw, &mut state.invalid);
-            dry[j] = clean(
+            slot.last = clean(
                 slot.filter(&self.patch, safe).map(|x| x * amp),
                 &mut state.invalid,
             );
@@ -942,15 +973,18 @@ impl ForgeNode {
         // Feedback is a second pass. Residuals survive ENV1 finish and even
         // immediate reuse of a freed slot, until the last fade sample.
         let mut sum = [0.; 2];
-        for (slot, audio) in state.slots[..state.used].iter_mut().zip(dry) {
-            if let Some(id) = slot.id {
+        for slot in &mut state.slots[..state.used] {
+            let audio = if let Some(id) = slot.id {
                 let level = slot.sources.env[0];
                 let finished = slot.released && level == 0.;
                 state.voices.feedback(id, level, finished);
                 if finished {
                     slot.id = None;
                 }
-            }
+                slot.last
+            } else {
+                [0.; 2]
+            };
             slot.last = slot.fade.mix(audio);
             for (out, value) in sum.iter_mut().zip(slot.last) {
                 *out += value;
