@@ -121,12 +121,12 @@ fn state(doc: &Document, extensions: &Extensions) -> Result<Value> {
             if let Some(lanes) = fields.get_mut(rizz_engine::forge_node::lanes::KEY) {
                 row["forge_lanes"] = lanes.take();
             }
-            if let Some(map) = fields.get_mut(rizz_engine::forge_node::lanes::RACK_KEY) {
-                row["forge_rack"] = map.take();
-                row["forge_rack"]["values"] =
-                    fields[rizz_engine::mix::MusicRack::KEY]["macros"].clone();
-                row["forge_rack"]["automation"] =
-                    fields[rizz_engine::rack::macro_lanes::KEY].clone();
+            if fields
+                .get(rizz_engine::forge_node::lanes::RACK_KEY)
+                .is_some()
+                && let Ok(Some(rack)) = rizz_engine::forge_node::lanes::RackInputs::read(track)
+            {
+                row["forge_rack"] = json!(rack);
             }
         }
         // Keep the legacy state shape for v1 consumers. A v2 track exposes

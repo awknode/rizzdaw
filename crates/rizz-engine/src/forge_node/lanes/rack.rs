@@ -6,6 +6,7 @@ use crate::{automation::Shape, mix::MusicRack, rack::macro_lanes};
 use rizz_core::Track;
 use rizz_dsp::forge::params::{DESCRIPTORS, Descriptor};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 pub const RACK_KEY: &str = "org.rizzdaw.forge-rack";
 
@@ -31,6 +32,13 @@ impl Mappings {
         let Some(value) = fields(track)?.remove(RACK_KEY) else {
             return Ok(None);
         };
+        let entries = value
+            .get("mappings")
+            .and_then(Value::as_array)
+            .ok_or("mappings: expected a named array in a Forge rack object")?;
+        if let Some(i) = entries.iter().position(|v| !v.is_object()) {
+            return Err(format!("mappings[{i}]: expected an object"));
+        }
         let bank: Self = serde_json::from_value(value).map_err(|e| format!("mappings: {e}"))?;
         if bank.version != 1 || bank.mappings.len() > CONTROLS {
             return Err("mappings: expected version 1 with at most seven controls".into());
@@ -69,8 +77,10 @@ impl Mappings {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct RackInputs {
+    #[serde(flatten)]
     map: Mappings,
     values: [f32; 8],
+    #[serde(rename = "automation")]
     lanes: macro_lanes::Lanes,
     bypass: bool,
 }
@@ -87,6 +97,21 @@ impl RackInputs {
         let rack = rack.ok_or("Missing mapped Forge rack")?;
         if !rack.instrument || rack.chains.len() != 1 || !rack.chains[0].stages.is_empty() {
             return Err("Forge requires one synth-layer macro rack without insert stages".into());
+        }
+        if !rack.bypass {
+            let direct = Lanes::read(track)?;
+            for (i, mapping) in map.mappings.iter().enumerate() {
+                if direct
+                    .lanes
+                    .iter()
+                    .any(|lane| lane.target == mapping.target)
+                {
+                    return Err(format!(
+                        "mappings[{i}].target: {} already has direct automation",
+                        mapping.target
+                    ));
+                }
+            }
         }
         let lanes = macro_lanes::Lanes::read(track)?;
         Ok(Some(Self {

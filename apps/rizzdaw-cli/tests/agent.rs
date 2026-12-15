@@ -335,6 +335,34 @@ fn saved_forge_lane_reprint_preserves_overlapping_sources_and_rejects_stale_wrap
 }
 
 #[test]
+fn opaque_forge_rack_is_inert_and_round_trips_through_unrelated_edits() {
+    const RACK: &str = rizz_engine::forge_node::lanes::RACK_KEY;
+    for opaque in [
+        json!([]),
+        json!(false),
+        json!("later"),
+        json!(42),
+        json!({"version":2,"mappings":[]}),
+    ] {
+        let s = Session::new();
+        let mut original = s.data("in.rizz.json");
+        original["project"]["tracks"][0][RACK] = opaque.clone();
+        fs::write(s.0.join("in.rizz.json"), original.to_string()).unwrap();
+        let view = s.call(&["inspect", "in.rizz.json"], "", true);
+        assert!(view["tracks"][0].get("forge_rack").is_none());
+        let unrelated =
+            json!({"version":1,"actions":[{"op":"mix","track":"Lead","pan":0.5}]}).to_string();
+        s.call(
+            &["apply", "in.rizz.json", "-", "out.rizz.json"],
+            &unrelated,
+            true,
+        );
+        let roundtrip = s.data("out.rizz.json");
+        assert_eq!(roundtrip["project"]["tracks"][0][RACK], opaque);
+    }
+}
+
+#[test]
 fn forge_rack_macro_uses_log_range_before_motion_and_reprints_saved_automation() {
     use rizz_core::{ConstantTempoMap, TimeMap};
     use rizz_dsp::forge::matrix::TrackInput;
@@ -368,6 +396,7 @@ fn forge_rack_macro_uses_log_range_before_motion_and_reprints_saved_automation()
         "mappings":[{"macro":1,"target":"forge.filter1.cutoff","start":10000,"end":100},
                     {"macro":8,"target":"forge.osc1.level","start":0,"end":1}]});
     for bad in [
+        json!([1, "forge.osc1.pos", 0, 1]),
         json!({"macro":9,"target":"forge.osc1.pos","start":0,"end":1}),
         json!({"macro":1,"target":"forge.filter1.cutoff","start":20,"end":20001}),
         json!({"macro":1,"target":"forge.osc1.unison","start":1,"end":4}),
@@ -381,6 +410,7 @@ fn forge_rack_macro_uses_log_range_before_motion_and_reprints_saved_automation()
     let lane = json!({"op":"automate","track":"Lead","target":"rack:macro.1","points":[{"tick":0,"value":0},{"tick":96,"value":1}]});
     let recipe = json!({"version":1,"actions":[forge,map,lane]}).to_string();
     let plan = s.call(&["plan", "in.rizz.json", "-"], &recipe, true);
+    assert_eq!(plan["state"]["tracks"][0]["forge_rack"]["bypass"], false);
     assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1);
     let action = s.call(
         &["apply", "in.rizz.json", "-", "mapped.rizz.json"],
