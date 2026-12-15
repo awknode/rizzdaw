@@ -169,6 +169,8 @@ impl Media {
         let peaks = self.peaks.clone();
         let cache = audio.cache.clone();
         let rate = audio.rate();
+        #[cfg(test)]
+        let fail_after_decode = self.fail_after_forge_decode.take();
         let worker = thread::Builder::new()
             .name("forge-print".into())
             .spawn(move || {
@@ -195,6 +197,11 @@ impl Media {
                     cache,
                     unpublished: Some(media.id()),
                 };
+                #[cfg(test)]
+                if let Some(tx) = fail_after_decode {
+                    let _ = tx.send(media.id());
+                    return Err("Injected failure after Forge decode".into());
+                }
                 // Retain the print's verified relative path for Save As and Collect.
                 decoded.media = (**media).clone();
                 Ok((track.clone(), decoded, pending, cached))

@@ -139,6 +139,120 @@ fn forge_browser_request_rechecks_delayed_owner_and_preserves_unsaved_draft() {
 }
 
 #[test]
+fn forge_failed_apply_keeps_edits_until_one_explicit_retry() {
+    let root = Staging::new(&std::env::temp_dir()).unwrap();
+    let (mut s, id) = synth(root.path());
+    let original = s.document().clone();
+    let mut panel = Panel {
+        library: Some(library().unwrap()),
+        ..Default::default()
+    };
+    panel.choose_preset(&s, id, "Crosswalk");
+    panel.load_requested(&s).unwrap();
+    let draft = &mut panel.entry.as_mut().unwrap().draft;
+    draft.set_plain("osc1.pos", 0.25).unwrap();
+    draft.pattern("lfo1.pattern", None).unwrap();
+    let expected = draft.request().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    s.media.fail_after_forge_decode = Some(tx);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280., 720.))
+        .with_context_setup(rizz_ui::theme::install)
+        .build_ui_state(
+            |ui, (panel, s): &mut (Panel, Session)| panel.show(ui.ctx(), s),
+            (panel, s),
+        );
+    h.run_steps(5);
+    h.get_by_label("Apply").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Apply").is_none());
+    let (panel, s) = h.state_mut();
+    let first = panel.entry.as_ref().unwrap().pending.clone().unwrap();
+    assert!(first.get().is_none());
+    settle(s);
+    assert!(matches!(first.get(), Some(PatchOutcome::Failed(_))));
+    let media = rx.try_recv().unwrap();
+    assert!(s.audio.cache.native(media).is_none());
+    assert!(s.audio.cache.get(media, s.audio.rate()).is_none());
+    assert!(!root.path().join(format!("forge-{media}.wav")).exists());
+    h.run_steps(6);
+    let (panel, s) = h.state_mut();
+    assert!(panel.open && panel.message.contains("Injected failure"));
+    assert_eq!(s.media.pending(), 0);
+    assert_eq!(s.undo_len(), 0);
+    assert!(Arc::ptr_eq(s.document(), &original));
+    panel.choose_preset(s, id, "Floor Pillow");
+    assert!(panel.requested.is_none());
+    let entry = panel.entry.as_ref().unwrap();
+    assert!(entry.pending.is_none());
+    assert_eq!(entry.draft.request().unwrap(), expected);
+    h.get_by_label("Apply").click();
+    h.run_steps(4);
+    let (panel, s) = h.state_mut();
+    let second = panel.entry.as_ref().unwrap().pending.clone().unwrap();
+    assert!(!Arc::ptr_eq(&first, &second));
+    settle(s);
+    assert!(matches!(second.get(), Some(PatchOutcome::Published)));
+    h.run_steps(4);
+    let (panel, s) = h.state();
+    assert!(!panel.open && panel.entry.is_none());
+    assert_eq!(s.undo_len(), 1);
+    let slot = s.document().track(id).unwrap().native_instrument().unwrap();
+    assert_eq!(slot.id, expected.target.slot);
+    let saved: Value = serde_json::from_str(&slot.patch_json).unwrap();
+    assert_eq!(saved["preset"], "Crosswalk");
+    assert_eq!(saved["set"]["osc1.pos"], 0.25);
+    assert!(saved["set"].get("lfo1.pattern").is_none());
+}
+
+#[test]
+fn forge_pending_close_and_same_path_reset_discard_only_the_submitted_entry() {
+    for reset in [false, true] {
+        let root = Staging::new(&std::env::temp_dir()).unwrap();
+        let (mut s, id) = synth(root.path());
+        let original = s.document().clone();
+        let mut panel = Panel {
+            library: Some(library().unwrap()),
+            ..Default::default()
+        };
+        panel.choose_preset(&s, id, "Crosswalk");
+        panel.load_requested(&s).unwrap();
+        let entry = panel.entry.as_mut().unwrap();
+        let ticket = s
+            .commit_forge_patch(entry.draft.request().unwrap(), entry.convert)
+            .unwrap();
+        entry.pending = Some(ticket.clone());
+        if reset {
+            s.open_confirmed(&root.path().join("song.rizz")).unwrap();
+            assert!(!Arc::ptr_eq(&original, s.document()));
+            assert!(s.document().track(id).is_some());
+            panel.resolve_apply(&s);
+        } else {
+            panel.close();
+        }
+        assert!(matches!(ticket.get(), Some(PatchOutcome::Cancelled)));
+        assert!(!panel.open && panel.entry.is_none());
+        // Reopen manually before the old worker is polled. Its result must not
+        // publish or close the replacement draft, even on the very same Arc.
+        panel.open = true;
+        panel.entry = Some(Entry::new(&s, id, panel.library.as_ref().unwrap()).unwrap());
+        let replacement = panel.entry.as_ref().unwrap().draft.request().unwrap();
+        settle(&mut s);
+        panel.resolve_apply(&s);
+        assert!(panel.open);
+        assert_eq!(panel.entry.unwrap().draft.request().unwrap(), replacement);
+        assert!(
+            s.document()
+                .track(id)
+                .unwrap()
+                .native_instrument()
+                .is_none()
+        );
+        assert_eq!(s.undo_len(), 0);
+    }
+}
+
+#[test]
 fn forge_desktop_cancel_and_convert_keep_the_original_until_a_verified_apply() {
     let root = Staging::new(&std::env::temp_dir()).unwrap();
     let (s, id) = synth(root.path());
@@ -304,13 +418,14 @@ fn forge_desktop_conversion_discards_stale_grit_and_clears_an_inherited_rate_pat
         request
     };
     let stale = edit(&s);
-    s.commit_forge_patch(stale.clone(), true).unwrap();
+    let ticket = s.commit_forge_patch(stale.clone(), true).unwrap();
     let saved = root.path().join("busy.rizz");
     assert!(s.save_as(&saved).is_err());
     assert!(!saved.exists());
     s.apply(ModelAction::SetTrackVolume(0, -4.)).unwrap();
     s.apply(ModelAction::Undo).unwrap();
     settle(&mut s);
+    assert!(matches!(ticket.get(), Some(PatchOutcome::Cancelled)));
     assert!(Arc::ptr_eq(s.document(), &initial));
     assert_eq!(s.undo_len(), 0);
     assert!(s.commit_forge_patch(stale, true).is_err());

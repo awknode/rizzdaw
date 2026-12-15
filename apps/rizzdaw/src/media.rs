@@ -163,6 +163,8 @@ pub(crate) struct Media {
     fallback_bytes: Arc<std::sync::Mutex<u128>>,
     loading: VecDeque<Batch>,
     forge: Option<forge::Job>,
+    #[cfg(test)]
+    pub(crate) fail_after_forge_decode: Option<std::sync::mpsc::Sender<MediaId>>,
     // Keep after `loading`: final teardown must disconnect outstanding
     // publication senders before joining their file owners. Survives load().
     pub(crate) stretch_workers: stretch::Workers,
@@ -189,6 +191,8 @@ impl Media {
             fallback_bytes: Default::default(),
             loading: VecDeque::new(),
             forge: None,
+            #[cfg(test)]
+            fail_after_forge_decode: None,
             stretch_workers: Default::default(),
             resampling: None,
             resample_again: false,
