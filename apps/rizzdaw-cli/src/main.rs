@@ -134,6 +134,8 @@ SCAN-PLUGINS:
     Without arguments, scans the standard CLAP search paths using the scan
     cache and prints a summary. The --one/--out form is the crash-isolated
     child probe protocol and normally is launched by the parent scanner.
+    --isolated-file ABSOLUTE_MODULE --cache ABSOLUTE_PRIVATE_CACHE.json
+    scans only that binary. Use a separate cache: unrelated entries are pruned.
 
 EXIT CODES:
     0   success
