@@ -62,10 +62,9 @@ impl<'a> ProjectForge<'a> {
         let fields = fields
             .as_object()
             .ok_or_else(|| invalid("Invalid track extensions"))?;
-        if fields.contains_key("org.rizzdaw.music-rack")
-            || fields
-                .keys()
-                .any(|k| k.starts_with("org.rizzdaw.forge-") && k != lanes::KEY)
+        if fields
+            .keys()
+            .any(|k| k.starts_with("org.rizzdaw.forge-") && k != lanes::KEY && k != lanes::RACK_KEY)
             || track
                 .devices()
                 .iter()

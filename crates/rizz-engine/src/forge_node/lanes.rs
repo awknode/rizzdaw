@@ -6,6 +6,9 @@ use rizz_core::{ConstantTempoMap, Passthrough, Ticks, TimeMap, Track};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+mod rack;
+pub use rack::{Mappings, RACK_KEY, RackInputs};
+
 pub const KEY: &str = "org.rizzdaw.forge-lanes";
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -94,27 +97,36 @@ impl Lanes {
         Ok(Passthrough::from_json(Value::Object(data).to_string()))
     }
 
-    pub(super) fn compile(self, map: ConstantTempoMap) -> Option<Vec<Curve>> {
+    pub(super) fn compile(
+        self,
+        map: ConstantTempoMap,
+        rack: Option<RackInputs>,
+    ) -> Option<Vec<Curve>> {
         self.validate().ok()?;
-        self.lanes
-            .into_iter()
-            .map(|mut lane| {
-                let index = index(&lane.target)?;
-                for point in &mut lane.points {
-                    point.tick = map.ticks_to_samples(Ticks(point.tick)).get();
-                }
-                Some(Curve {
-                    index,
-                    points: lane.points,
-                })
-            })
-            .collect()
+        let mut curves = Vec::new();
+        if let Some(rack) = rack {
+            rack.compile(&self, &mut curves)?;
+        }
+        for lane in self.lanes {
+            curves.push(Curve {
+                index: index(&lane.target)?,
+                points: lane.points,
+                mapping: None,
+            });
+        }
+        for curve in &mut curves {
+            for point in &mut curve.points {
+                point.tick = map.ticks_to_samples(Ticks(point.tick)).get();
+            }
+        }
+        Some(curves)
     }
 }
 
 pub(super) struct Curve {
     index: usize,
     points: Vec<Point>,
+    mapping: Option<rack::Range>,
 }
 
 impl Curve {
@@ -122,7 +134,10 @@ impl Curve {
         if let Some(base) = bases.get_mut(self.index)
             && let Some(value) = evaluate_at(&self.points, at, |frame| frame)
         {
-            *base = value;
+            *base = self
+                .mapping
+                .as_ref()
+                .map_or(value, |range| range.plain(value));
         }
     }
 }

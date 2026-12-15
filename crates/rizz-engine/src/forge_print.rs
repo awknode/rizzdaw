@@ -1,6 +1,9 @@
 //! CR-014 worker-only compatibility prints. Caller owns patch resolution,
 //! upstream dependencies and the subsequent atomic document replacement.
-use crate::forge_node::{Bank, ForgeNode, Hooks, Patch};
+use crate::forge_node::{
+    Bank, ForgeNode, Hooks, Patch,
+    lanes::{Lanes, RackInputs},
+};
 use crate::forge_score::{self, CompiledNote};
 mod local;
 use rizz_core::{
@@ -58,6 +61,7 @@ pub struct BoundSource<'a> {
     inputs: Inputs,
     patch: Patch,
     local: Option<crate::modulators::Resolved>,
+    track_bases: bool,
 }
 
 impl<'a> BoundSource<'a> {
@@ -94,18 +98,28 @@ impl<'a> BoundSource<'a> {
             inputs,
             patch,
             local: None,
+            track_bases: false,
         })
     }
 
     /// Derive the saved key and the live base curves from the same validated
     /// bank. An absent or cleared bank keeps the v1 no-automation key.
     pub fn with_automation(mut self, track: &Track) -> Result<Self> {
-        let bank = crate::forge_node::lanes::Lanes::read(track)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        if !bank.lanes.is_empty() {
-            self.inputs.automation = serde_json::to_value(&bank)?;
-        }
+        let bank = Lanes::read(track).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let rack =
+            RackInputs::read(track).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        self.inputs.automation = if bank.lanes.is_empty() {
+            json!([])
+        } else {
+            serde_json::to_value(&bank)?
+        };
+        self.inputs.macros = match &rack {
+            Some(data) => serde_json::to_value(data)?,
+            None => json!({}),
+        };
         self.patch.automation = bank;
+        self.patch.rack = rack;
+        self.track_bases = true;
         Ok(self)
     }
 
@@ -167,6 +181,16 @@ impl<'a> BoundSource<'a> {
         media: MediaId,
         path: &Path,
     ) -> Result<Option<Patch>> {
+        if self.track_bases {
+            let track = doc
+                .track(owner)
+                .ok_or_else(|| invalid("Missing automation owner"))?;
+            if Lanes::read(track).as_ref() != Ok(&self.patch.automation)
+                || RackInputs::read(track).as_ref() != Ok(&self.patch.rack)
+            {
+                return Err(invalid("Stale Forge automation or rack mapping"));
+            }
+        }
         if self.local.is_some() {
             let track = doc
                 .track(owner)

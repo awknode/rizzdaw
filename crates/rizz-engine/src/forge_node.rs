@@ -132,6 +132,7 @@ pub struct Patch {
     pub patterns: [Option<Box<RatePattern>>; 4],
     /// Worker-owned plain base curves, in ticks until node preparation.
     pub automation: lanes::Lanes,
+    pub rack: Option<lanes::RackInputs>,
     pub global: [bool; 4],
     pub macros: [f32; 8],
     pub routes: [Option<Route>; 16],
@@ -235,6 +236,7 @@ impl Patch {
             }),
             patterns: array::from_fn(|_| None),
             automation: lanes::Lanes::default(),
+            rack: None,
             global: [false; 4],
             macros: [0.; 8],
             routes: [None; 16],
@@ -498,7 +500,7 @@ impl ForgeNode {
             return Err(Error::InvalidPatch);
         }
         let automation = std::mem::take(&mut patch.automation)
-            .compile(map)
+            .compile(map, patch.rack.take())
             .ok_or(Error::InvalidPatch)?;
         let mut lanes: [Vec<CompiledNote>; SLOTS] = array::from_fn(|_| Vec::new());
         let mut edges = Vec::with_capacity(notes.len() * 2);
