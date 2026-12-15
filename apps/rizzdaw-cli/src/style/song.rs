@@ -414,6 +414,46 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
 }
 
 #[test]
+fn mono_sub_last_note_stays_two_octaves_below_mid_bass_in_every_key() {
+    use rizz_core::{ProjectId, ProjectMeta};
+    for (key, low) in [("Em", 35), ("Fm", 36), ("Gm", 38)] {
+        let doc = Document::new(ProjectMeta::new(
+            ProjectId::new(),
+            "Drop",
+            "2026-01-01T00:00:00Z",
+            env!("CARGO_PKG_VERSION"),
+        ));
+        let song = arrange(doc, &json!({"style":"dubstep", "seed":7, "key":key})).unwrap();
+        for (role, root) in [("sub", low), ("bass", low + 24)] {
+            let track = song.doc.tracks().iter().find(|t| t.name() == role).unwrap();
+            let (_, slot) = song
+                .instruments
+                .iter()
+                .find(|(id, _)| *id == track.id())
+                .unwrap();
+            let patch: Value = serde_json::from_str(&slot.patch_json).unwrap();
+            assert_eq!(patch["set"]["mode"], "mono");
+            let mut keys = std::collections::BTreeSet::new();
+            for clip in track.clips() {
+                let data: Value =
+                    serde_json::from_str(clip.passthrough().as_json().unwrap()).unwrap();
+                let notes = array(&data["org.rizzdaw.pattern"]["midi"]["notes"]);
+                for group in notes.chunk_by(|a, b| a["start"] == b["start"]) {
+                    // Simultaneous gates are delivered in lane order; mono
+                    // retains the last one, not the chord's compose root.
+                    let note = group.last().unwrap()["key"].as_i64().unwrap();
+                    keys.insert(note);
+                    if role == "sub" {
+                        assert!(440. * 2_f64.powf((note - 69) as f64 / 12.) < 100.);
+                    }
+                }
+            }
+            assert_eq!(keys, [root, root + 1].into(), "{key} {role}");
+        }
+    }
+}
+
+#[test]
 fn moved_build_subset_keeps_distinct_roll_prints_and_resets_each_rise() {
     use rizz_core::{ProjectId, ProjectMeta};
     use rizz_engine::forge_node::lanes::Lanes;

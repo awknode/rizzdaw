@@ -44,7 +44,7 @@
       {"sound": "hat", "gain_db": -10, "steps": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}
     ]}}, "chain": [], "mix": {"gain_db": -8, "pan": 0}},
     {"role": "sub", "source": {
-      "compose": {"style": "chords", "tone": "Hollow", "root": 34, "scale": "minor", "progression": [1,1,2,1,1,2,1,1]},
+      "compose": {"style": "chords", "tone": "Hollow", "root": 29, "scale": "minor", "progression": [1,1,2,1,1,2,1,1]},
       "forge": {"version": 1, "preset": "Floor Pillow", "set": {
         "mode": "mono", "osc1.table": "Basic", "osc1.pos": 0, "osc1.unison": 1, "osc1.level": 0.98,
         "osc2.level": 0, "filter1.cutoff": 0.22, "filter1.resonance": 0,

@@ -2,9 +2,10 @@
 
 The upper arpeggio is the warning signal. It drops out during both builds;
 listen for its return above the bass in the final eight bars. The `perc`
-rack plays two four-bar snare accelerations per build. The last three
-sixteenths of each roll are rests. The `fx` part combines the Steam Tunnel
-noise table, per-note envelope movement and an eight-bar stepped cutoff rise.
+rack plays an eight-bar snare roll in two editable four-bar clips. The last
+three sixteenths are rests. The `fx` part combines the Steam Tunnel noise
+table, per-note envelope movement and a cutoff sweep from 160 Hz to 14 kHz.
+Both sweeps appear on one `forge.filter1.cutoff` automation lane.
 
 | Bars (one-based) | Section | Cue |
 | --- | --- | --- |
@@ -26,7 +27,9 @@ register after transposing.
 
 The hats mark beats one, two and four, leaving beat three open for the snare.
 The mid bass comes in on the downbeat. A fully wet eighth-note delay brings
-in the mono sub with the first kick. Both layers duck from the kick.
+in the mono sub with the first kick. Both layers duck from the kick. The
+mono voice takes the last note of each chord. In F minor the sub alternates
+between C2 and D♭2, two octaves below the mid bass.
 
 The mid bass starts from **Crosswalk**. Read each line below as four beats;
 each token is the denominator of a sync division. `8T` means `1/8T`.
