@@ -488,6 +488,27 @@ Clean detached checkout, full handoff worksheet. Headlines:
   2 hardware-dependent wasapi input failures (environmental, likely).
 - Full evidence: C:\tmp\nl1-verify-logs\ (~35 files). ~53GB reclaimed
   after worktree removal.
+
+## NL1 merge validation — COMPLETE (448e7f86 on task/windows-rune-nl1)
+
+- 9 commits on the combined branch: generic pedals for all 8 NL1 devices
+  (colors/engraving/scrollable descriptor grids, booleans as switches),
+  deliberate lockfile (exactly +1 package: rizz-score-wire, zero version
+  changes), test isolation, compat probes.
+- Gates at HEAD: fmt PASS, clippy --all-targets -D warnings ZERO,
+  250/250 tests (96 studio + 3 nl1_compat + baseline suite), release
+  build PASS, acceptance 8/8.
+- PERSISTENCE VERDICT (critical): Forge patch/rack lanes/forge-score/
+  unknown extensions survive Rune save-copy with exact semantic equality;
+  real captured NL1 project: 5/5 media, BLAKE3 hashes exact, render
+  export produced 16.8MB WAV. v1 routing bit-exact on Afterglow; v2
+  8-sends/returns/duck survive exactly; v1 reader correctly refuses v2.
+- Lockfile: 444→445 packages, only rizz-score-wire added.
+- Visual: Squash pedal (29 controls, scrollable), playback-active pump
+  capture, 0/x frames over budget, warnings: [].
+- Caveats: root check.ps1 not run on merged tree; journey-capture
+  feature is cfg-hygiene-only in rune (not usable); routing-v2 probe
+  programmatic (no genuine v2 fixture in repo).
 ## Wave 3 — control surfaces, macro lanes, Forge (complete)
 
 Merged into `task/windows-rune-nl1` at `c4913f2c` (three merge commits:
