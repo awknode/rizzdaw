@@ -363,6 +363,8 @@ mod ergonomics {
     #[test]
     fn double_click_resets_to_declared_default() {
         let mut h = Harness::builder()
+            // Three default 250 ms steps would simulate two separate clicks.
+            .with_step_dt(1.0 / 60.0)
             .with_size(egui::vec2(240., 180.))
             .with_context_setup(crate::theme::install)
             .build_ui_state(
