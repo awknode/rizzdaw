@@ -132,7 +132,35 @@ fn snapshot_native_round_trips_and_rejects_stale_print_before_replace() {
     );
     let old = trusted::Pending::start(&session, saved.clone()).unwrap();
     session.new_confirmed().unwrap();
-    assert!(old.poll(&session).is_err());
+    let epoch = session.studio_epoch();
+    assert!(session.poll_trusted_open(&old).is_err());
+    assert_eq!(session.studio_epoch(), epoch);
+    assert!(session.project_path().is_none());
+    let request = trusted::Pending::start(&session, saved.clone()).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while !session.poll_trusted_open(&request).unwrap() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert_eq!(session.studio_epoch(), epoch + 1);
+    assert_eq!(session.project_path(), Some(ready.path.as_path()));
+    assert_eq!(session.settings.recent.first(), Some(&ready.path));
+    assert_eq!(
+        session.document().track(id).unwrap().native_instrument(),
+        Some(&slot)
+    );
+    assert!(!session.is_dirty());
+    // Trust is scoped to one explicit open. Reopening the very same file
+    // normally must use the old backing audio, even from the recent list.
+    session.open(&saved).unwrap();
+    assert!(
+        session
+            .document()
+            .track(id)
+            .unwrap()
+            .native_instrument()
+            .is_none()
+    );
     let stale = Arc::new(
         (*live)
             .clone()

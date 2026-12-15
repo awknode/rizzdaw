@@ -1,15 +1,10 @@
-//! Explicit trusted-local open only. The caller must own one pending request,
-//! dropping it on cancellation or a newer selection. After the unsaved-work
-//! gate, start on the selected path. Poll on the control thread; on success,
-//! in the same turn, Session should call `reset(loaded.document,
-//! loaded.extensions, Some(path), false, loaded.read_only)`, then remember
-//! the path and set `editor_recovery.origin_hash`. Do not call open_confirmed
-//! again: it would reread the project using the compatibility-only codec.
+//! Only the explicit trusted-local picker opts into native playback.
+//! The UI retains a single receipt until Session commits it or cancels it.
 //! Never use this for an automatic restore, startup file, or recipe.
 use super::{Arc, Document, DspCodec, LoadedProject, Path, PathBuf, canonical_path, open_project};
 use crate::Session;
 use rizz_ui::model::UiModel;
-use std::sync::mpsc;
+use std::{sync::mpsc, thread::JoinHandle};
 
 pub(crate) struct Verified {
     pub path: PathBuf,
@@ -23,6 +18,7 @@ pub(crate) struct Pending {
     document: Arc<Document>,
     source: Option<PathBuf>,
     result: mpsc::Receiver<Result<Verified, String>>,
+    worker: JoinHandle<()>,
 }
 
 impl Pending {
@@ -34,7 +30,7 @@ impl Pending {
             .edit_generation()
             .ok_or("Editor revision unavailable")?;
         let (tx, result) = mpsc::sync_channel(1);
-        std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name("trusted-forge-open".into())
             .spawn(move || {
                 let _ = tx.send(read(&selected));
@@ -46,7 +42,14 @@ impl Pending {
             document: session.document().clone(),
             source: session.project_path().map(Path::to_owned),
             result,
+            worker,
         })
+    }
+
+    /// Disconnect the receiver immediately. Keep a handle so the picker
+    /// cannot spawn a second scan while a previous read is still in flight.
+    pub(crate) fn retire(self) -> JoinHandle<()> {
+        self.worker
     }
 
     pub(crate) fn poll(&self, session: &Session) -> Result<Option<Verified>, String> {
@@ -78,7 +81,10 @@ fn read(selected: &Path) -> Result<Verified, String> {
     let mut modeled = false;
     for track in doc.tracks() {
         if let Some(slot) = track.native_instrument() {
-            host.verify(doc, track, slot).map_err(|e| e.to_string())?;
+            let patch = host.verify(doc, track, slot).map_err(|e| e.to_string())?;
+            if slot.enabled != patch.is_some() {
+                return Err("Forge instrument state does not match its print".into());
+            }
             modeled = true;
         } else if track.passthrough().as_json().is_some_and(|s| {
             serde_json::from_str::<serde_json::Value>(s)
