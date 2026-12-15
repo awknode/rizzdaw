@@ -195,6 +195,16 @@ impl Session {
         edit: impl Fn(&Track) -> Result<Option<Passthrough>, String>,
     ) -> Result<(), String> {
         self.prepare_mix_edit()?;
+        self.commit_prepared_mix(label, add, rename, edit)
+    }
+
+    fn commit_prepared_mix(
+        &mut self,
+        label: &str,
+        add: Option<(TrackId, String, Rgb)>,
+        rename: Option<(TrackId, &str)>,
+        edit: impl Fn(&Track) -> Result<Option<Passthrough>, String>,
+    ) -> Result<(), String> {
         if self
             .editor
             .edit_track_data(label, add, rename, edit, validate_graph)?
@@ -202,6 +212,20 @@ impl Session {
             self.finish_mix_edit();
         }
         Ok(())
+    }
+
+    pub(super) fn commit_mix_at_generation(
+        &mut self,
+        label: &str,
+        generation: u64,
+        edit: impl Fn(&Track) -> Result<Option<Passthrough>, String>,
+    ) -> Result<(), String> {
+        // Preparation may checkpoint dirty plugin state into its own undo step.
+        self.prepare_mix_edit()?;
+        if self.edit_generation() != Some(generation) {
+            return Err("Project edited during pass · discard the pass".into());
+        }
+        self.commit_prepared_mix(label, None, None, edit)
     }
 
     pub(crate) fn apply_routing_recipe(

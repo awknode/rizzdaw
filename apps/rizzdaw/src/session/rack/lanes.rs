@@ -29,7 +29,7 @@ fn commit(s: &mut Session, id: TrackId, generation: u64, lane: Lane) -> Result<(
         return Ok(());
     }
     lanes.validate()?;
-    s.commit_mix("Rack macro automation", None, None, |track| {
+    s.commit_mix_at_generation("Rack macro automation", generation, |track| {
         if track.id() != id {
             return Ok(None);
         }
@@ -336,6 +336,21 @@ mod tests {
         let generation = s.edit_generation().unwrap();
         commit(&mut s, id, generation, lane.clone()).unwrap();
         let depth = s.undo_len();
+        // Exercise the publication guard directly, bypassing commit's early
+        // check. The preceding edit stands in for a checkpoint advancing the
+        // generation; its snapshot and history must survive the rejection.
+        let checkpoint = s.document().clone();
+        let current = s.edit_generation();
+        assert_ne!(current, Some(generation));
+        let err = s
+            .commit_mix_at_generation("Stale macro pass", generation, |_| {
+                panic!("stale edit reached track publication")
+            })
+            .unwrap_err();
+        assert!(err.contains("Project edited during pass"));
+        assert!(std::sync::Arc::ptr_eq(&checkpoint, s.document()));
+        assert_eq!(s.edit_generation(), current);
+        assert_eq!(s.undo_len(), depth);
         let mut editor = Editor::default();
         editor
             .record(&mut s, id, &lane, point(1, 0.4), true, true)
