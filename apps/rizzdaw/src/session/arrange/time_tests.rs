@@ -231,6 +231,124 @@ fn insert_bar_splits_crossing_clip_and_moves_every_anchor() {
 }
 
 #[test]
+fn v2_track_and_legacy_track_share_history_without_touching_return_or_key_routes() {
+    use rizz_core::{DeviceKind, DeviceSlot};
+    use rizz_engine::mix::v2::{self, DeviceKey, Role, Send, Tap};
+
+    let base = make_editor(&[(0, 10000)], true);
+    let track = |name| Track::new(TrackId::new(), name, Rgb::new(1, 2, 3));
+    let bus = |name| {
+        v2::Patch {
+            role: Role::Return,
+            ..Default::default()
+        }
+        .apply(&track(name))
+        .unwrap()
+    };
+    let (a, b) = (bus("Room"), bus("Plate"));
+    let gate = DeviceId::new();
+    let owner = track("Bass").with_devices(vec![Arc::new(DeviceSlot::new(
+        gate,
+        DeviceKind::Builtin(BuiltinKind::Gate),
+    ))]);
+    let lead = &base.document().tracks()[0];
+    let patch = v2::Patch {
+        sends: vec![
+            Send {
+                target: a.id(),
+                db: -5.,
+                tap: Tap::PreFader,
+            },
+            Send {
+                target: b.id(),
+                db: -10.,
+                tap: Tap::PostFader,
+            },
+        ],
+        device_keys: vec![DeviceKey {
+            device: gate,
+            source: lead.id(),
+            tap: Tap::PreFader,
+        }],
+        volume: vec![MixPoint {
+            tick: 3840,
+            value: -9.,
+        }],
+        pan: vec![MixPoint {
+            tick: 7679,
+            value: 0.25,
+        }],
+        cutoff: vec![MixPoint {
+            tick: 7680,
+            value: 900.,
+        }],
+        ..Default::default()
+    };
+    let before = Arc::new((**base.document()).clone().with_tracks(vec![
+        lead.clone(),
+        Arc::new(patch.apply(&owner).unwrap()),
+        a.into(),
+        b.into(),
+    ]));
+    rizz_engine::mix::validate_graph(&before).unwrap();
+    for (op, volume, pan, cutoff) in [
+        (
+            TimeOp::Insert {
+                at: 3840,
+                len: 3840,
+            },
+            vec![7680],
+            vec![11519],
+            11520,
+        ),
+        (
+            TimeOp::Delete {
+                at: 3840,
+                len: 3840,
+            },
+            vec![],
+            vec![],
+            3840,
+        ),
+        (
+            TimeOp::Duplicate {
+                start: 3840,
+                end: 7680,
+            },
+            vec![3840, 7680],
+            vec![7679, 11519],
+            11520,
+        ),
+    ] {
+        let mut editor = DocumentController::new(before.clone());
+        time::apply(&mut editor, op).unwrap();
+        let after = editor.document().clone();
+        rizz_engine::mix::validate_graph(&after).unwrap();
+        let mut expected = patch.clone();
+        expected.volume = volume
+            .into_iter()
+            .map(|tick| MixPoint { tick, value: -9. })
+            .collect();
+        expected.pan = pan
+            .into_iter()
+            .map(|tick| MixPoint { tick, value: 0.25 })
+            .collect();
+        expected.cutoff[0].tick = cutoff;
+        assert_eq!(v2::Patch::read(&after.tracks()[1]).unwrap(), expected);
+        assert_ne!(
+            Patch::read(&after.tracks()[0]).unwrap(),
+            Patch::read(lead).unwrap()
+        );
+        assert_eq!(&after.tracks()[2..], &before.tracks()[2..]);
+        assert_eq!(editor.undo_len(), 1);
+        editor.apply(ModelAction::Undo).unwrap();
+        assert!(Arc::ptr_eq(editor.document(), &before));
+        editor.apply(ModelAction::Redo).unwrap();
+        assert!(Arc::ptr_eq(editor.document(), &after));
+    }
+}
+
+#[test]
 fn multi_cue_edits_and_clips_share_one_undo_and_redo() {
     for op in [
         TimeOp::Insert {

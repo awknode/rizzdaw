@@ -210,7 +210,9 @@ fn transform_track(track: &Track, op: TimeOp) -> Result<Option<Passthrough>, Str
         }
     }
     if map.contains_key(MIX) {
-        let mut patch = rizz_engine::mix::Patch::read(&patched)?;
+        // The v2 reader also accepts legacy envelopes. Keep routes and keys
+        // on the same patch while moving only the three time-based lanes.
+        let mut patch = rizz_engine::mix::v2::Patch::read(&patched)?;
         let mut lane_changed = false;
         if let Some(points) = shifted_points(
             op,
