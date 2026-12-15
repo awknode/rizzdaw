@@ -458,7 +458,7 @@ fn forge_print_keys_midi_fx_and_project_scale_but_keeps_original_score() {
     p.add_track(owner.clone());
     let bind =
         || BoundSource::from_catalog(&slot, inputs.clone(), &mut RecipeBanks::default()).unwrap();
-    let prepare = |doc| {
+    let prepare = |doc: &rizz_core::Document| {
         bind()
             .preflight(doc, &clips, 48000, &Default::default())
             .unwrap()
@@ -538,7 +538,7 @@ fn forge_print_keys_midi_fx_and_project_scale_but_keeps_original_score() {
     let reopened = major
         .with_media(Arc::new(reference))
         .with_tracks(vec![Arc::new(live.clone())]);
-    let verify = |doc| bind().verify(doc, owner.id(), 48000, media, &path);
+    let verify = |doc: &rizz_core::Document| bind().verify(doc, owner.id(), 48000, media, &path);
     assert!(verify(&reopened).unwrap().is_some());
     let changed = ProjectKey::new(0, Scale::NaturalMinor)
         .unwrap()
