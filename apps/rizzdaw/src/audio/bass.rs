@@ -58,8 +58,26 @@ impl Tap {
 #[derive(Default)]
 pub(super) struct Factory {
     direct: RefCell<HashMap<DeviceId, Tap>>,
+    forge: RefCell<super::forge::Patches>,
 }
 impl ProcessorFactory for Factory {
+    fn forge_patch(
+        &self,
+        _: &Document,
+        track: &rizz_core::Track,
+        _: &rizz_engine::forge_score::Prepared,
+    ) -> Result<rizz_engine::forge_node::Patch, &'static str> {
+        let slot = track
+            .native_instrument()
+            .ok_or("Missing Forge instrument")?;
+        self.forge
+            .borrow_mut()
+            .remove(&slot.id)
+            .filter(|(owner, _)| *owner == track.id())
+            .map(|(_, patch)| patch)
+            .ok_or("Forge source could not be verified; playing compatibility audio")
+    }
+
     fn create(&self, kind: K, slot: &DeviceSlot) -> Result<Box<dyn Processor>, String> {
         if kind == K::Squash && matches!(slot.kind(), DeviceKind::Builtin(K::Squash)) {
             let flag = Arc::default();
@@ -102,6 +120,13 @@ impl ProcessorFactory for Factory {
 }
 
 impl Factory {
+    pub(super) fn verified(patches: super::forge::Patches) -> Self {
+        Self {
+            forge: RefCell::new(patches),
+            ..Default::default()
+        }
+    }
+
     // New observers arrive with their device IDs. A carried processor does
     // not call the factory, so it keeps its matching observer across edits.
     pub(super) fn bind(

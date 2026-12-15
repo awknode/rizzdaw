@@ -746,7 +746,11 @@ impl Session {
             self.media.pending() > 0 || transition.is_some(),
         );
         self.audio
-            .flush(transition.as_ref().unwrap_or(doc), &self.plugins.host)
+            .flush_project(
+                transition.as_ref().unwrap_or(doc),
+                &self.plugins.host,
+                self.source.as_deref(),
+            )
             .inspect_err(|_| self.failed_rebuild = self.editor.edit_generation())
     }
 
