@@ -481,7 +481,7 @@ pub(crate) fn bind_layers(tracks: &mut [TrackInfo], states: &mut [TrackRt], laye
                 output,
                 param,
                 automated: false,
-                display: None,
+                display: DisplayRange::new(&plan.outputs[output]),
                 mapping: Some(Mapping {
                     owner,
                     manual,
@@ -518,6 +518,13 @@ struct DisplayRange {
 }
 
 impl DisplayRange {
+    fn bounds(&self, base: f32) -> [f32; 3] {
+        let [lo, hi] = self
+            .offsets
+            .map(|delta| (f64::from(base) + delta).clamp(0., 1.) as f32);
+        [lo, base, hi]
+    }
+
     fn new(output: &super::Output) -> Option<Self> {
         let mut offsets = [0., 0.];
         for route in &output.routes {
@@ -534,6 +541,29 @@ impl DisplayRange {
 }
 
 impl crate::RenderPlan {
+    /// Possible normalized [low, applied base, high] per rack macro. Read
+    /// each destination once even if many stages map it in opposite directions.
+    pub fn rack_macro_ranges(&self, owner: TrackId) -> [Option<[f32; 3]>; 8] {
+        let mut ranges = [None; 8];
+        for binding in self
+            .tracks
+            .iter()
+            .flat_map(|t| &t.devices)
+            .filter(|d| d.enabled && d.has_instance)
+            .flat_map(|d| &d.modulation)
+        {
+            if let (Some(m), Some(display)) = (binding.mapping, &binding.display)
+                && self.tracks.get(m.owner).is_some_and(|t| t.id == owner)
+                && let Some((index, _, _)) = m.control.mapping
+                && let Some(slot) = ranges.get_mut(usize::from(index))
+                && slot.is_none()
+            {
+                *slot = Some(display.bounds(m.manual));
+            }
+        }
+        ranges
+    }
+
     /// Normalized [low, base, high] for an enabled, directly modulated
     /// built-in parameter. This is an envelope of possible travel, not a
     /// peak measurement. Read only immutable metadata and shared controls.
@@ -543,7 +573,9 @@ impl crate::RenderPlan {
             return None;
         }
         let binding = info.modulation.iter().find(|binding| {
-            binding.display.is_some() && info.descs.get(binding.param).is_some_and(|d| d.key == key)
+            binding.mapping.is_none()
+                && binding.display.is_some()
+                && info.descs.get(binding.param).is_some_and(|d| d.key == key)
         })?;
         let range = binding.display.as_ref()?;
         let desc = info.descs.get(binding.param)?;
@@ -556,10 +588,7 @@ impl crate::RenderPlan {
             return None;
         }
         let base = desc.normalize(plain);
-        let [lo, hi] = range
-            .offsets
-            .map(|delta| (f64::from(base) + delta).clamp(0., 1.) as f32);
-        Some([lo, base, hi])
+        Some(range.bounds(base))
     }
 }
 
