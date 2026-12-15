@@ -124,6 +124,45 @@ Remove-Item Env:RIZZ_W2_CAPTURE
   On a modulated resident built-in project seek while playing, then stop or
   edit before the seek completes. Check for stale playback and stale meters.
 
+## Verified prints and stream changes · after `19963bd`
+
+Use the preview containing the worker and bridge changes. Run with an
+unused temporary folder and no global export overrides. The first test
+sets `RIZZ_FORGE_EXPORT=1` only in its child process and compares that
+output with the default compatibility export.
+
+```powershell
+git merge-base --is-ancestor 19963bd HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Use a preview containing Forge export and driver changes' }
+cargo test --locked -p rizzdaw-cli --test forge_export --test forge_host -- --test-threads=1
+cargo test --locked -p rizzdaw --lib -- freeze::forge prepared_playback --test-threads=1
+cargo test --release --locked -p rizz-engine --test modulation_inserts profile_live_modulation_against_identical_unrouted_inserts -- --ignored --nocapture --test-threads=1
+cargo test --locked -p rizz-ui --lib -- views::devices::equalizer views::devices::param_knob --test-threads=1
+cargo test --locked -p rizzdaw --bin rizzdaw -- welcome::tests --test-threads=1
+cargo test --locked -p rizzdaw --lib -- app::library --test-threads=1
+```
+
+- The verified export renders native synthesis at 44.1 kHz from a project
+  printed at 48 kHz. It must match the independent live render sample for
+  sample. A copy saved by an older reader after a tempo edit must use the
+  backing alone. Check that the original file is byte-identical afterward.
+- During a pending resident seek, switch to another endpoint at the same
+  sample rate and buffer size. Try automatic recovery and explicit reopen.
+  Check the first callback for an obsolete seek, then seek again with a
+  loop override and verify that the range and meters stay on the new graph.
+- Keep both Filter and 512-route profile results at 64, 256 and 480 frames.
+  Report unrouted and active times, mean share of block period and peak
+  audio difference. Measure physical-device peaks and dropouts separately.
+- With EQ frequency, gain or Q modulated, compare each ring with the base
+  and possible range. Release Shift while holding a graph handle still;
+  it should stay put. Check Ctrl-click `1.2k`, `-6dB`, double-click reset,
+  wheel, undo and focused Enter at 100%, 125% and 150% scale.
+- In a fresh profile with the companion CLI installed, preview Glass
+  Orchard, cancel preparation, reopen and create a song. Replay the tour
+  from Help. Import a MIDI file, choose a different project in the browser,
+  then cancel the unsaved-work prompt. Verify the imported edit remains
+  available and undoable. Repeat using the keyboard.
+
 ## Q2 / Q3 · WASAPI stream ownership
 
 Use a non-sensitive test input. These ignored tests open real hardware and
