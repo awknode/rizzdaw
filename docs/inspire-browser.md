@@ -6,6 +6,12 @@ its subfolders. **Refresh** rescans both sources. Use **All files** to switch
 between Factory, User, Favorites and Recent, and **All types** to narrow the
 list to Samples, Loops, Kits, MIDI, Templates or Songs.
 
+When the mixer leaves little height, scroll the controls above the results
+separately to reach the waveform and loop settings. After changing filters,
+focus the desired result before pressing Enter. On projects, click the folder
+button or focus the name and press Enter to open. Pending MIDI imports and
+unsaved edits trigger the same confirmation. **Cancel** keeps the current song.
+
 * Search combines words, ignoring case. Try `drums 120`, a folder name, a
   factory tag, or `key:Am` for an exact key. Hover for the full path and tags.
 * The sparkle beside each entry toggles a favorite. Favorites and the 64 most

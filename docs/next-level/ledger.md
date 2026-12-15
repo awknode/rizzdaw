@@ -98,7 +98,7 @@ scheduled separately, at most four jobs across the host.
 | U0 | T-221 | A | A | accepted | Hidden Filter gesture `4adba94`, 24 unit and 11 view tests; [25 ranked findings](../evidence/T-221-ux-audit.md) and [re-review](../evidence/T-221-review-linux.md) `fcad558`; `291875b` → `06f889c` |
 | K8 | T-222 | F | F | accepted | Corrected split builds, cycles and CLI tests `470cbed`, [approval](../evidence/T-222-review-linux.md) `01a65eb`, merged `5d3248c`; 7 Studio generator tests passed at `fa8e817` |
 | T5 | T-223 | F | F | blocked | `352bcc9` needs atomic multi-cue undo and modulation coverage |
-| D2 | T-224 | I | A | active | [Windows worksheet](https://github.com/mojomast/rizzdaw/blob/4a70774/docs/handoff/next-level-nl1-windows.md) separates `1d97a8c` from later J1, B7, W2 and Q2 checks; [sidechain and mixer captures](https://github.com/mojomast/rizzdaw/tree/4a70774/docs/evidence/nl1-visuals) on task branch |
+| D2 | T-224 | I | A | active | [Windows worksheet](../handoff/next-level-nl1-windows.md) and [sidechain and mixer captures](../evidence/nl1-visuals) integrated at `ca90c0c`. Includes opt-in verified export and same-format stream replacement |
 
 ### Routing and windows · 2026-12-14
 
@@ -296,8 +296,8 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | V6 | T-248 | F → A | A | review | NL2; sine FM correction `ef4d9d6` [approved](../evidence/T-248-review-linux.md) `1333163` → `b68c4a7`. Inactive |
 | V7 | T-249 | F | A | review | NL2; post-voice slots approved `6641594` → `380d76b`; CR-016 migration `c115927`. 11 tests passed at `060d30a` |
 | V8 | T-250 | A | A | active | [Node approval](../evidence/T-250-review-linux.md) `6811286`. `0ba7c41` regeneration and `647f40c` local modulation print tests passed. External inputs, desktop save, freeze and opt-in export under review |
-| M2 | T-251 | A | A | active | [Prepared engine](../evidence/T-251-prepared-review.md) and [rack approval](../evidence/nl1-welcome-preflight-review.md). `2810c0e` guarded release profile passed. Audio leases plan/render for prepared playback guards |
-| M7 | T-252 | F → A | A | active | V4→A3 detector `6b93460` passed both tempos. Pattern binding `7a579a7` reviewed. Actual C1 rate edit `9408f64` misidentified beat 5. Retesting a rate-only edit `c689985` at both tempos; A7 integration pending |
+| M2 | T-251 | A | A | active | [Prepared engine](../evidence/T-251-prepared-review.md) and [rack approval](../evidence/nl1-welcome-preflight-review.md). `2810c0e` guarded release profile passed. `5b58e02` cancels stale playback before the first replacement callback; review and tests pending. Plan/render lease released |
+| M7 | T-252 | F → A | A | active | V4→A3 detector `6b93460` passed both tempos. Pattern binding `7a579a7` reviewed. Wide saw `c689985` missed beat-level detection. Testing `69c0714` with an additional square patch; A7 integration pending |
 | A4 | T-253 | F | F + A | accepted | [Re-review](../evidence/T-253-review-linux.md) `206c659`; blended-peak rule and flat chroma fix `36ecfe4` → `597dd65`. All nine cases passed in `060d30a`, including exact flat chroma. Listening CLI `9bc24e3` |
 | X1 | T-254 | A | A | accepted | [DSP approval](../evidence/T-254-review-linux.md) `6c27a5b`; [host approval](../evidence/nl1-insert-host-review.md) `79bdfff`. Curves, crest and telemetry passed, including production dispatch `8bcbfda` with corrected source span |
 | X2 | T-255 | F → A | A | accepted | `9fd27ee` DSP approved. Shaper through `33bfeb7`. [Host review](../evidence/nl1-bass-host-review.md) `c01a0cb`; 120-frame PDC, bypass and partitions passed `c8b90d5` |
