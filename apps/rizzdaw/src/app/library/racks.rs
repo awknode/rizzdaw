@@ -63,12 +63,7 @@ pub(super) fn preview(
     }
     let tempo = TempoBpm::new(bpm).map_err(|e| e.to_string())?;
     if let SoundKind::DrumKit(name) = kind {
-        return Ok(Audio::new(
-            kit(name)?.render(bpm, RATE, None)?,
-            RATE,
-            false,
-            title,
-        ));
+        return Audio::new(kit(name)?.render(bpm, RATE, None)?, RATE, false, title);
     }
     let SoundKind::MusicRack(name) = kind else {
         return Err("Expected a rack".into());
@@ -132,7 +127,7 @@ pub(super) fn preview(
             output.push([l[i].clamp(-1., 1.) * fade, r[i].clamp(-1., 1.) * fade]);
         }
     }
-    Ok(Audio::new(output, RATE, false, title))
+    Audio::new(output, RATE, false, title)
 }
 
 #[cfg(test)]

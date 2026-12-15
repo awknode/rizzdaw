@@ -62,7 +62,7 @@ pub(super) fn forge(name: &str, root: u8, bpm: f64, cancel: &AtomicBool) -> Resu
     for (i, sample) in frames.iter_mut().rev().take(480).enumerate() {
         *sample = sample.map(|x| x * (i as f32 / 480.));
     }
-    Ok(Audio::new(frames, RATE, false, preset.name.into()))
+    Audio::new(frames, RATE, false, preset.name.into())
 }
 
 pub(super) fn effect(
@@ -161,7 +161,7 @@ pub(super) fn effect(
             [l * gain, r * gain]
         })
         .collect();
-    Ok(Audio::new(frames, RATE, false, title))
+    Audio::new(frames, RATE, false, title)
 }
 
 #[cfg(test)]

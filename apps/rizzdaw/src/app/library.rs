@@ -94,8 +94,11 @@ impl<T> Drop for Latest<T> {
 }
 
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
-const MAX_PACKETS: usize = 1024;
 const MAX_SECONDS: usize = 6;
+// Allow modest overs on floating-point sources; existing sample preview gain
+// halves this to full scale. Rendered mixes and sinc ringing get more headroom.
+const SOURCE_LIMIT: f32 = 2.;
+const OUTPUT_LIMIT: f32 = 4.;
 struct Audio {
     frames: Vec<[f32; 2]>,
     rate: u32,
@@ -104,28 +107,31 @@ struct Audio {
 }
 
 impl Audio {
-    fn new(frames: Vec<[f32; 2]>, rate: u32, repeat: bool, title: String) -> Self {
+    fn new(frames: Vec<[f32; 2]>, rate: u32, repeat: bool, title: String) -> Result<Self, String> {
+        // Validate while reducing on the worker. f32::max alone can hide NaNs.
         let peaks = frames
             .chunks(frames.len().div_ceil(160).max(1))
             .map(|chunk| {
-                chunk
-                    .iter()
-                    .flatten()
-                    .fold(0f32, |peak, v| peak.max(v.abs()))
+                chunk.iter().flatten().try_fold(0f32, |peak, v| {
+                    if !v.is_finite() || v.abs() > OUTPUT_LIMIT {
+                        return Err("Invalid preview output");
+                    }
+                    Ok(peak.max(v.abs()))
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
         let wave = Wave {
             title,
             peaks,
             frames: frames.len(),
             seconds: frames.len() as f32 / rate as f32,
         };
-        Self {
+        Ok(Self {
             frames,
             rate,
             repeat,
             wave,
-        }
+        })
     }
 }
 
@@ -153,7 +159,7 @@ struct Recipe {
 
 fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, String> {
     if let Some(render) = recipe.style {
-        return Ok(Audio::new(render(cancel)?, 48000, false, recipe.title));
+        return Audio::new(render(cancel)?, 48000, false, recipe.title);
     }
     if let Some((kind, key)) = recipe.effect {
         if let SoundKind::Forge(name) = kind {
@@ -167,7 +173,7 @@ fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, Str
     if let Some((name, key)) = recipe.preset {
         let tone = crate::midi::Tone::named(name).ok_or("Unknown Inspire preset")?;
         let frames = crate::midi::synth::audition(tone, key, 100, 24000, recipe.tempo);
-        return Ok(Audio::new(frames, 24000, false, recipe.title));
+        return Audio::new(frames, 24000, false, recipe.title);
     }
     let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if !meta.is_file() || meta.len() > MAX_BYTES {
@@ -176,46 +182,45 @@ fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, Str
     if recipe.rack {
         let rate = 24000;
         let frames = crate::studio::read_kit(path)?.render(recipe.tempo, rate, None)?;
-        return Ok(Audio::new(frames, rate, false, recipe.title));
+        return Audio::new(frames, rate, false, recipe.title);
     }
     if recipe.midi {
         let mut roll = MidiStudio::default();
         roll.import_path(path)?;
         let rate = 24000;
         let frames = roll.render(recipe.tempo, rate)?;
-        return Ok(Audio::new(frames, rate, false, recipe.title));
+        return Audio::new(frames, rate, false, recipe.title);
     }
-    let mut packets = 0;
-    let audio = rizz_media::decode_file_with_progress(path, &mut |_| {
-        packets += 1;
-        packets <= MAX_PACKETS && !cancel.load(Relaxed)
-    })
-    .map_err(|e| {
-        if packets > MAX_PACKETS {
-            "Sample too long for preview".into()
-        } else {
-            e.to_string()
-        }
-    })?;
+    use rizz_media::decode::{Preview, decode_preview};
+    let mode = if recipe.looped {
+        Preview::Loop
+    } else {
+        Preview::OneShot
+    };
+    let audio = decode_preview(path, mode, cancel).map_err(|e| e.to_string())?;
     let rate = audio.native_rate();
-    if !(8000..=192000).contains(&rate) {
-        return Err("Unsupported preview sample rate".into());
-    }
     let left = audio.buffer.channel(0);
     let right = if audio.buffer.num_channels() > 1 {
         audio.buffer.channel(1)
     } else {
         left
     };
-    if recipe.looped && left.len() > rate as usize * 24 {
-        return Err("Use loops up to 24 seconds for preview".into());
+    if cancel.load(Relaxed) {
+        return Err("Preview cancelled".into());
     }
-    let frames: Vec<_> = left
-        .iter()
-        .zip(right)
-        .take(rate as usize * if recipe.looped { 24 } else { MAX_SECONDS })
-        .map(|(&l, &r)| [l * 0.5, r * 0.5])
-        .collect();
+    let mut frames = Vec::with_capacity(left.len());
+    for (l, r) in left.chunks(4096).zip(right.chunks(4096)) {
+        if cancel.load(Relaxed) {
+            return Err("Preview cancelled".into());
+        }
+        for (&l, &r) in l.iter().zip(r) {
+            if !l.is_finite() || !r.is_finite() || l.abs() > SOURCE_LIMIT || r.abs() > SOURCE_LIMIT
+            {
+                return Err("Invalid preview sample: expected finite PCM within ±2".into());
+            }
+            frames.push([l * 0.5, r * 0.5]);
+        }
+    }
     drop(audio);
     if cancel.load(Relaxed) {
         return Err("Preview cancelled".into());
@@ -242,7 +247,7 @@ fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, Str
     } else {
         format!("{pitch} · {}", recipe.title)
     };
-    Ok(Audio::new(frames, rate, recipe.looped, title))
+    Audio::new(frames, rate, recipe.looped, title)
 }
 
 struct PendingMidi {

@@ -661,6 +661,80 @@ fn gain_comparison_preempts_even_a_completed_uncollected_browser_preview() {
 }
 
 #[test]
+fn browser_float_preview_refuses_unsafe_pcm_before_fit_and_history() {
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let path = dir.path().join("Keys_A_90bpm.wav");
+    let cancel = AtomicBool::default();
+    let write = |last: f32| {
+        let mut wav = hound::WavWriter::create(
+            &path,
+            hound::WavSpec {
+                sample_rate: 8000,
+                channels: 2,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            },
+        )
+        .unwrap();
+        for _ in 0..7999 {
+            wav.write_sample(0.5f32).unwrap();
+            wav.write_sample(-0.25f32).unwrap();
+        }
+        wav.write_sample(-2f32).unwrap();
+        wav.write_sample(last).unwrap();
+        wav.finalize().unwrap();
+    };
+    write(2.);
+    let audio = decode(&path, &cancel, Recipe::default()).unwrap();
+    assert_eq!(audio.frames.len(), 8000);
+    assert_eq!(audio.frames[0], [0.25, -0.125]);
+    assert_eq!(audio.frames[7999], [-1., 1.]);
+    assert!(audio.wave.peaks.iter().all(|p| p.is_finite()));
+    for bad in [
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        2.01,
+        -2.01,
+        f32::MAX,
+    ] {
+        write(bad);
+        let result = decode(
+            &path,
+            &cancel,
+            Recipe {
+                looped: true,
+                tempo: 120.,
+                sync_from: Some(90.),
+                tuning: Tuning::Shift(3),
+                ..Default::default()
+            },
+        );
+        assert!(
+            matches!(result, Err(e) if e.contains("Invalid preview sample")),
+            "{bad}"
+        );
+    }
+    let ctx = egui::Context::default();
+    let mut files = Library::new(None);
+    files.preview(path.display().to_string(), true);
+    files.poll(&ctx, true, true).unwrap();
+    wait(&files.decode);
+    assert!(files.poll(&ctx, true, true).is_err());
+    assert!(files.view.wave.is_none() && files.view.recent.is_empty());
+    assert!(files.view.preview.is_none() && files.player.position().is_none());
+}
+
+#[test]
+fn browser_worker_rejects_bad_rendered_samples_even_when_peaks_could_hide_nan() {
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -4.01, 4.01] {
+        let mut frames = vec![[0.5; 2]; 320];
+        frames[319][0] = bad;
+        assert!(Audio::new(frames, 48000, false, String::new()).is_err());
+    }
+}
+
+#[test]
 fn preview_boundaries_stop_and_null_audio() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let path = dir.path().join("test.wav");
