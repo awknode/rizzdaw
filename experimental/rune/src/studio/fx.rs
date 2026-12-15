@@ -9,7 +9,9 @@ use rizz_core::edit::DeviceTarget;
 use rizz_core::params::{ParamDesc, ParamUnit};
 use rizz_core::{BuiltinKind, DeviceId, DeviceKind, DeviceSlot, Document};
 use rizzdaw_rune::design::{CAPTION, Direction, LABEL, NUMBER, SECTION, Tokens};
-use rune::{Color, El, LineCap, Phase, ScrollSpec, Shape, canvas, col, el, row, spacer, text};
+use rune::{
+    Color, El, LineCap, Phase, ScrollSpec, Shape, TextStyle, canvas, col, el, row, spacer, text,
+};
 
 use super::{Studio, art::Style, board};
 
@@ -93,6 +95,8 @@ fn button(
 }
 
 const LIBRARY: f32 = 286.;
+const COMPACT_CAPTION: TextStyle = TextStyle::new(10.5, 450.0).lh(12.0);
+const COMPACT_NUMBER: TextStyle = TextStyle::new(11.0, 550.0).mono().lh(12.0);
 
 struct Rack<'a> {
     t: Tokens,
@@ -100,6 +104,7 @@ struct Rack<'a> {
     slots: &'a [Arc<DeviceSlot>],
     index: usize,
     locked: bool,
+    compact: bool,
 }
 
 pub fn view(s: &Studio, w: f32, h: f32) -> El {
@@ -129,6 +134,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         slots,
         index,
         locked,
+        compact: h < 480.0,
     };
     let master = target == DeviceTarget::Master;
     let title = if master {
@@ -344,7 +350,11 @@ fn find_desc(params: &'static [ParamDesc], key: &str) -> ParamDesc {
 
 fn knob_sizes(compact: bool) -> (f32, f32, f32) {
     if compact {
-        (58.0, 43.0, 35.0)
+        // The bottom rack leaves roughly seventy-six logical pixels between
+        // title and footswitch chrome. A fifty-pixel hero plus compact label
+        // and readout exactly fills that lane; smaller controls retain the
+        // same hierarchy instead of clipping into the pedal chrome.
+        (50.0, 38.0, 30.0)
     } else {
         // The tall Devices page has room for true performance controls. These
         // are deliberately much larger than the compact rack knobs: the hero
@@ -936,42 +946,232 @@ fn pedal_motif(kind: BuiltinKind, colors: PedalColors, pedal_w: f32, pedal_h: f3
             ];
             shape = engraved(shape, points, 1.8, accent);
         }
-        // Compatibility pedals use one restrained circuit-rail engraving until
-        // their bespoke hardware motifs land. It is deliberately schematic —
-        // three stages on a signal rail — rather than a fake response curve.
-        BuiltinKind::Squash
-        | BuiltinKind::Shaper
-        | BuiltinKind::Crush
-        | BuiltinKind::AutoFilter
-        | BuiltinKind::Pump
-        | BuiltinKind::FreqShift
-        | BuiltinKind::Transient
-        | BuiltinKind::Formant => {
+        BuiltinKind::Pump => {
+            // Three repeating tempo ducking cycles: a sharp gain trough at the
+            // boundary and an exponential-feeling recovery through each beat.
             shape = shape.line(
-                [width * 0.10, cy],
-                [width * 0.90, cy],
-                1.1,
-                LineCap::Round,
+                [width * 0.08, height * 0.80],
+                [width * 0.92, height * 0.80],
+                0.9,
+                LineCap::Butt,
                 faint,
             );
-            for (stage, x) in [0.26_f32, 0.50, 0.74].into_iter().enumerate() {
-                let x = width * x;
-                let tall = height * if stage == 1 { 0.24 } else { 0.18 };
-                shape = shape
-                    .segment(
-                        [x, cy - tall],
-                        [x, cy + tall],
-                        if stage == 1 { 2.0 } else { 1.4 },
-                        LineCap::Round,
-                        if stage == 1 { accent } else { faint },
-                    )
-                    .segment(
-                        [x - width * 0.035, cy],
-                        [x + width * 0.035, cy],
-                        1.2,
-                        LineCap::Round,
-                        ink,
-                    );
+            let points = (0..=144)
+                .map(|i| {
+                    let u = i as f32 / 144.0;
+                    let phase = (u * 3.0).fract();
+                    let recover = (phase / 0.78).clamp(0.0, 1.0);
+                    let gain = 0.16 + 0.84 * recover.powf(0.58);
+                    [
+                        width * 0.08 + u * width * 0.84,
+                        height * 0.80 - gain * height * 0.56,
+                    ]
+                })
+                .collect();
+            shape = engraved(shape, points, 1.9, accent);
+            for beat in 0..=3 {
+                let x = width * (0.08 + beat as f32 * 0.84 / 3.0);
+                shape = shape.segment(
+                    [x, height * 0.20],
+                    [x, height * 0.84],
+                    0.9,
+                    LineCap::Butt,
+                    faint,
+                );
+            }
+        }
+        BuiltinKind::Squash => {
+            // Three band lanes with pairs of inward arrows: downward control
+            // above the rail and upward lift below it.
+            for lane in 0..3 {
+                let y = height * (0.28 + lane as f32 * 0.22);
+                shape = shape.line(
+                    [width * 0.10, y],
+                    [width * 0.90, y],
+                    1.0,
+                    LineCap::Round,
+                    if lane == 1 { accent } else { faint },
+                );
+                for x in [0.30, 0.50, 0.70] {
+                    let x = width * x;
+                    shape = shape
+                        .segment([x - 7.0, y - 12.0], [x, y], 1.2, LineCap::Round, ink)
+                        .segment([x + 7.0, y - 12.0], [x, y], 1.2, LineCap::Round, ink)
+                        .segment([x - 7.0, y + 12.0], [x, y], 1.2, LineCap::Round, ink)
+                        .segment([x + 7.0, y + 12.0], [x, y], 1.2, LineCap::Round, ink);
+                }
+            }
+            for x in [0.38, 0.64] {
+                shape = shape.line(
+                    [width * x, height * 0.16],
+                    [width * x, height * 0.84],
+                    0.9,
+                    LineCap::Butt,
+                    faint,
+                );
+            }
+        }
+        BuiltinKind::Shaper => {
+            // Input sine and its folded/clipped output transfer shape.
+            let mut clean = Vec::with_capacity(97);
+            let mut shaped = Vec::with_capacity(97);
+            for i in 0..97 {
+                let u = i as f32 / 96.0;
+                let x = width * 0.08 + u * width * 0.84;
+                let sine = (u * std::f32::consts::TAU * 2.0).sin();
+                clean.push([x, cy - sine * height * 0.17]);
+                let folded = (std::f32::consts::FRAC_PI_2 * sine * 1.7).sin() * 0.82;
+                shaped.push([x, cy - folded * height * 0.28]);
+            }
+            shape = engraved(shape, clean, 1.1, faint);
+            shape = engraved(shape, shaped, 1.9, accent);
+        }
+        BuiltinKind::Crush => {
+            // Quantised staircase over a bit-reduced sample-and-hold rail.
+            shape = shape.line(
+                [width * 0.08, cy],
+                [width * 0.92, cy],
+                0.9,
+                LineCap::Butt,
+                faint,
+            );
+            let mut points = Vec::with_capacity(40);
+            for step in 0..16 {
+                let x0 = width * (0.10 + step as f32 * 0.80 / 16.0);
+                let x1 = width * (0.10 + (step + 1) as f32 * 0.80 / 16.0);
+                let level = cy + ((step % 5) as f32 - 2.0) * height * 0.085;
+                points.push([x0, level]);
+                points.push([x1, level]);
+            }
+            shape = engraved(shape, points, 1.9, accent);
+            for bit in 0..5 {
+                let y = cy + (bit as f32 - 2.0) * height * 0.085;
+                shape = shape.line(
+                    [width * 0.10, y],
+                    [width * 0.90, y],
+                    0.65,
+                    LineCap::Butt,
+                    faint,
+                );
+            }
+        }
+        BuiltinKind::AutoFilter => {
+            // Resonant low-pass response with a pair of swept cutoff ghosts.
+            for (pass, color) in [(0.0, accent), (-0.09, faint), (0.09, faint)] {
+                let cutoff = 0.54 + pass;
+                let points = (0..=80)
+                    .map(|i| {
+                        let u = i as f32 / 80.0;
+                        let resonance = 0.30 * (-((u - cutoff) * 10.0).powi(2)).exp();
+                        let low_pass = if u <= cutoff {
+                            1.0
+                        } else {
+                            1.0 / (1.0 + ((u - cutoff) / 0.20).powi(4))
+                        };
+                        let gain = (low_pass + resonance).min(1.25) / 1.25;
+                        [
+                            width * 0.08 + u * width * 0.84,
+                            height * 0.78 - gain * height * 0.56,
+                        ]
+                    })
+                    .collect();
+                shape = engraved(shape, points, if pass == 0.0 { 1.9 } else { 1.1 }, color);
+            }
+            shape = shape.segment(
+                [width * 0.45, height * 0.18],
+                [width * 0.62, height * 0.18],
+                1.5,
+                LineCap::Round,
+                accent,
+            );
+        }
+        BuiltinKind::FreqShift => {
+            // Two detuned sideband waves: same amplitude, slightly different
+            // cycle counts, crossing at the carrier nulls.
+            for layer in 0..2 {
+                let cycles = if layer == 0 { 2.0 } else { 2.35 };
+                let points = (0..=112)
+                    .map(|i| {
+                        let u = i as f32 / 112.0;
+                        [
+                            width * 0.08 + u * width * 0.84,
+                            cy - (u * std::f32::consts::TAU * cycles).sin() * height * 0.24,
+                        ]
+                    })
+                    .collect();
+                shape = engraved(
+                    shape,
+                    points,
+                    if layer == 0 { 1.8 } else { 1.2 },
+                    if layer == 0 { accent } else { faint },
+                );
+            }
+        }
+        BuiltinKind::Transient => {
+            // Drum-hit envelope: fast attack spike, shaped sustain tail, and a
+            // faint steady-state reference line.
+            shape = shape.line(
+                [width * 0.08, height * 0.62],
+                [width * 0.92, height * 0.62],
+                0.9,
+                LineCap::Butt,
+                faint,
+            );
+            let points = vec![
+                [width * 0.10, height * 0.78],
+                [width * 0.20, height * 0.16],
+                [width * 0.29, height * 0.34],
+                [width * 0.52, height * 0.58],
+                [width * 0.90, height * 0.76],
+            ];
+            shape = engraved(shape, points, 2.0, accent);
+            shape = shape
+                .segment(
+                    [width * 0.20, height * 0.16],
+                    [width * 0.20, height * 0.80],
+                    0.9,
+                    LineCap::Butt,
+                    faint,
+                )
+                .segment(
+                    [width * 0.52, height * 0.58],
+                    [width * 0.52, height * 0.80],
+                    0.9,
+                    LineCap::Butt,
+                    faint,
+                );
+        }
+        BuiltinKind::Formant => {
+            // Two vowel formant peaks per band, morphing wider apart toward
+            // the right like a vowel/comb resonance schematic.
+            shape = shape.line(
+                [width * 0.08, height * 0.78],
+                [width * 0.92, height * 0.78],
+                0.9,
+                LineCap::Butt,
+                faint,
+            );
+            for formant in 0..2 {
+                let center = 0.32 + formant as f32 * 0.26;
+                let points = (0..=64)
+                    .map(|i| {
+                        let u = i as f32 / 64.0;
+                        let width_factor = 0.030 + formant as f32 * 0.012;
+                        let peak = (-((u - center) / width_factor).powi(2)).exp();
+                        let second =
+                            0.45 * (-((u - center - 0.12) / (width_factor * 1.5)).powi(2)).exp();
+                        [
+                            width * 0.08 + u * width * 0.84,
+                            height * 0.78 - (peak + second).min(1.0) * height * 0.54,
+                        ]
+                    })
+                    .collect();
+                shape = engraved(
+                    shape,
+                    points,
+                    if formant == 0 { 1.9 } else { 1.2 },
+                    if formant == 0 { accent } else { faint },
+                );
             }
         }
     }
@@ -1157,17 +1357,21 @@ impl Rack<'_> {
             .key(format!("fx-knob-{key}"))
             .w(control_width(label, &readout, size + 34.0))
             .center()
-            .gap(2.0)
+            .gap(if self.compact { 1.0 } else { 2.0 })
             .child(face)
             .child(
                 text(label.to_owned())
-                    .font(CAPTION)
+                    .font(if self.compact {
+                        COMPACT_CAPTION
+                    } else {
+                        CAPTION
+                    })
                     .color(if unknown { self.t.warning } else { colors.ink })
                     .max_lines(1),
             )
             .child(
                 text(readout)
-                    .font(NUMBER)
+                    .font(if self.compact { COMPACT_NUMBER } else { NUMBER })
                     .color(if enabled {
                         colors.accent
                     } else {
@@ -1191,13 +1395,23 @@ impl Rack<'_> {
         let value = desc.clamp(slot.params().get(key).unwrap_or(desc.default));
         let on = value >= 0.5;
         let readonly = self.locked || unknown;
+        let (toggle_w, toggle_h) = if self.compact {
+            (28.0, 34.0)
+        } else {
+            (32.0, 42.0)
+        };
+        let (cap_w, cap_h) = if self.compact {
+            (15.0, 12.0)
+        } else {
+            (18.0, 15.0)
+        };
         let face = el()
-            .size(32.0, 42.0)
+            .size(toggle_w, toggle_h)
             .radius(7.0)
             .fill(Color::BLACK.alpha(0.30))
             .border(1.0, colors.edge)
             .child(
-                el().size(18.0, 15.0)
+                el().size(cap_w, cap_h)
                     .radius(4.0)
                     .fill(if on {
                         light(colors.metal, 0.16)
@@ -1207,7 +1421,10 @@ impl Rack<'_> {
                     .gradient(light(colors.metal, 0.26), dark(colors.metal, 0.44))
                     .border(0.8, Color::BLACK.alpha(0.50))
                     .shadow(1.0, 3.0, Color::BLACK.alpha(0.35))
-                    .absolute(7.0, if on { 4.0 } else { 23.0 }),
+                    .absolute(
+                        (toggle_w - cap_w) / 2.0,
+                        if on { 3.0 } else { toggle_h - cap_h - 3.0 },
+                    ),
             );
         let mut face = wire_parameter_control(
             face,
@@ -1234,22 +1451,246 @@ impl Rack<'_> {
             .key(format!("fx-toggle-{key}"))
             .w(control_width(label, if on { "On" } else { "Off" }, 54.0))
             .center()
-            .gap(2.0)
+            .gap(if self.compact { 1.0 } else { 2.0 })
             .child(face)
             .child(
                 text(label.to_owned())
-                    .font(CAPTION)
+                    .font(if self.compact {
+                        COMPACT_CAPTION
+                    } else {
+                        CAPTION
+                    })
                     .color(if unknown { self.t.warning } else { colors.ink })
                     .max_lines(1),
             )
             .child(
                 text(if on { "On" } else { "Off" })
-                    .font(NUMBER)
+                    .font(if self.compact { COMPACT_NUMBER } else { NUMBER })
                     .color(if on {
                         colors.accent
                     } else {
                         colors.ink.mix(colors.enclosure, 0.35)
                     }),
+            )
+    }
+
+    /// Hardware-style stepped selector for a short enum parameter. The whole
+    /// strip is the parameter control for wheel, keyboard, fine editing and
+    /// double-click reset; the individual enamel buttons are direct-choice
+    /// shortcuts. This keeps one stable `fx-param-*` key while giving rate and
+    /// mode choices the feel of a real selector rail instead of a data-grid knob.
+    fn choice_strip(
+        &self,
+        s: &Studio,
+        slot: &DeviceSlot,
+        desc: ParamDesc,
+        label: &str,
+        colors: PedalColors,
+        compact: bool,
+    ) -> El {
+        let key = desc.key;
+        let device = slot.id();
+        let unknown = self.param_unknown(s, device, key);
+        let value = desc.clamp(slot.params().get(key).unwrap_or(desc.default));
+        let selected = value.round() as usize;
+        let readonly = self.locked || unknown;
+        let target = self.target;
+        let mut strip = row().center_y().gap(if compact { 5.0 } else { 6.0 });
+        for (i, choice) in desc.choices.iter().enumerate() {
+            let active = i == selected;
+            let caption = match (key, *choice) {
+                ("curve", "quarter") => "1/4".to_owned(),
+                ("curve", "eighth") => "1/8".to_owned(),
+                ("curve", "half") => "1/2".to_owned(),
+                ("mode", "low_pass") => "LP".to_owned(),
+                ("mode", "band_pass") => "BP".to_owned(),
+                ("mode", "high_pass") => "HP".to_owned(),
+                ("mode", "notch") => "NCH".to_owned(),
+                ("mode", "formant") => "FMT".to_owned(),
+                (_, "asymmetric") => "ASYM".to_owned(),
+                (_, "rectify_full") => "FULL".to_owned(),
+                (_, "rectify_half") => "HALF".to_owned(),
+                _ => choice.replace('_', " ").to_uppercase(),
+            };
+            let width = (caption.chars().count() as f32 * if compact { 5.3 } else { 6.0 }
+                + if compact { 11.0 } else { 14.0 })
+            .clamp(
+                if compact { 25.0 } else { 31.0 },
+                if compact { 48.0 } else { 62.0 },
+            );
+            let mut face = el()
+                .key(format!("fx-choice-{key}-{i}"))
+                .role("button")
+                .label(format!("{} {choice}", desc.name))
+                .checked(active)
+                .size(width, if compact { 20.0 } else { 25.0 })
+                .center()
+                .radius(if compact { 5.0 } else { 7.0 })
+                .fill(if active {
+                    colors.accent
+                } else {
+                    Color::BLACK.alpha(if compact { 0.40 } else { 0.30 })
+                })
+                .border(
+                    1.0,
+                    if active {
+                        colors.ink
+                    } else {
+                        colors.ink.alpha(0.22)
+                    },
+                )
+                .child(
+                    text(caption)
+                        .font(if compact { COMPACT_CAPTION } else { CAPTION })
+                        .color(if active {
+                            Color::BLACK.alpha(0.84)
+                        } else if unknown {
+                            self.t.warning
+                        } else {
+                            colors.ink
+                        }),
+                );
+            face = if readonly {
+                face.disabled(true)
+            } else {
+                face.focusable(true)
+                    .focus_ring(1.5, 0.5, colors.ink)
+                    .hover_border(colors.ink)
+                    .help(format!(
+                        "Select {} for {}. Double-click the selector rail to reset to {}.",
+                        choice.replace('_', " "),
+                        desc.name,
+                        display(desc, desc.default)
+                    ))
+                    .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+                        s.run(|c| c.set_builtin_param(target, device, key, i as f32));
+                        tx.instant();
+                    })
+            };
+            strip = strip.child(face);
+        }
+        let readout = if unknown {
+            "read only".to_owned()
+        } else {
+            display(desc, value)
+        };
+        let wired = wire_parameter_control(
+            strip,
+            self.t,
+            ParamControl {
+                target,
+                device,
+                desc,
+                value,
+                readout: readout.clone(),
+                readonly,
+                drag_travel: 34.0,
+                draggable: false,
+            },
+        );
+        col()
+            .key(format!("fx-choice-strip-{key}"))
+            .center()
+            .gap(if compact { 1.0 } else { 2.0 })
+            .child(wired)
+            .child(
+                text(label.to_owned())
+                    .font(if compact { COMPACT_CAPTION } else { CAPTION })
+                    .color(if unknown { self.t.warning } else { colors.ink })
+                    .max_lines(1),
+            )
+            .child(
+                text(readout)
+                    .font(if compact { COMPACT_NUMBER } else { NUMBER })
+                    .color(if slot.enabled() && !unknown {
+                        colors.accent
+                    } else {
+                        colors.ink.mix(colors.enclosure, 0.35)
+                    })
+                    .max_lines(1),
+            )
+    }
+
+    /// Dense vertical control used by Pump's sixteen-point curve editor. It is
+    /// deliberately small visually, but it is the same accessible parameter
+    /// control as a full knob: drag, wheel, focus keys, Shift-fine and reset
+    /// all come from `wire_parameter_control`.
+    fn micro_slider(
+        &self,
+        s: &Studio,
+        slot: &DeviceSlot,
+        desc: ParamDesc,
+        label: &str,
+        colors: PedalColors,
+        bipolar: bool,
+    ) -> El {
+        let key = desc.key;
+        let device = slot.id();
+        let unknown = self.param_unknown(s, device, key);
+        let value = desc.clamp(slot.params().get(key).unwrap_or(desc.default));
+        let normalized = desc.normalize(value);
+        let enabled = slot.enabled() && !unknown;
+        let height = 56.0;
+        let thumb_y = 3.0 + (1.0 - normalized) * (height - 10.0);
+        let mut face = el()
+            .size(17.0, height)
+            .radius(5.0)
+            .fill(Color::BLACK.alpha(0.27))
+            .border(0.8, colors.edge)
+            .child(
+                el().size(3.0, height - 8.0)
+                    .absolute(7.0, 4.0)
+                    .radius(1.5)
+                    .fill(colors.ink.alpha(if enabled { 0.18 } else { 0.09 })),
+            );
+        if bipolar {
+            face = face.child(
+                el().size(11.0, 1.0)
+                    .absolute(3.0, height * 0.5)
+                    .fill(colors.ink.alpha(0.22)),
+            );
+        }
+        face = face.child(
+            el().size(15.0, 4.0)
+                .absolute(1.0, thumb_y)
+                .radius(2.0)
+                .fill(if enabled {
+                    colors.accent
+                } else {
+                    colors.accent.mix(Color::BLACK, 0.45)
+                })
+                .shadow(0.5, 2.0, Color::BLACK.alpha(0.35)),
+        );
+        let readout = if unknown {
+            "read only".to_owned()
+        } else {
+            display(desc, value)
+        };
+        let wired = wire_parameter_control(
+            face,
+            self.t,
+            ParamControl {
+                target: self.target,
+                device,
+                desc,
+                value,
+                readout,
+                readonly: self.locked || unknown,
+                drag_travel: 92.0,
+                draggable: true,
+            },
+        );
+        col()
+            .key(format!("fx-micro-{key}"))
+            .w(29.0)
+            .center()
+            .gap(1.0)
+            .child(wired)
+            .child(
+                text(label.to_owned())
+                    .font(CAPTION)
+                    .color(if unknown { self.t.warning } else { colors.ink })
+                    .max_lines(1),
             )
     }
 
@@ -2053,6 +2494,763 @@ impl Rack<'_> {
         }
     }
 
+    /// Pump's custom curve is performance hardware, not a 32-row parameter
+    /// table: two engraved banks of sixteen micro-sliders. Points sit above
+    /// their tensions so the custom shape can be performed while the preset
+    /// rate/depth controls remain visible.
+    fn pump_curve_editor(
+        &self,
+        s: &Studio,
+        slot: &DeviceSlot,
+        params: &'static [ParamDesc],
+        colors: PedalColors,
+    ) -> El {
+        let mut points = row().justify_center().center_y().gap(2.0);
+        let mut tensions = row().justify_center().center_y().gap(2.0);
+        for i in 1..=16 {
+            let key = format!("point_{i:02}");
+            let tension_key = format!("tension_{i:02}");
+            let label = format!("{i:02}");
+            points = points.child(self.micro_slider(
+                s,
+                slot,
+                find_desc(params, &key),
+                &label,
+                colors,
+                false,
+            ));
+            tensions = tensions.child(self.micro_slider(
+                s,
+                slot,
+                find_desc(params, &tension_key),
+                &label,
+                colors,
+                true,
+            ));
+        }
+        col()
+            .key("fx-pump-curve-editor")
+            .role("group")
+            .label("Pump custom curve editor")
+            .items_center()
+            .gap(4.0)
+            .padding(6.0)
+            .radius(9.0)
+            .fill(Color::BLACK.alpha(0.12))
+            .border(1.0, Color::WHITE.alpha(0.045))
+            .child(
+                text("CUSTOM CURVE   ·   POINTS")
+                    .font(CAPTION)
+                    .color(colors.ink.mix(colors.enclosure, 0.20)),
+            )
+            .child(points)
+            .child(
+                text("TENSION")
+                    .font(CAPTION)
+                    .color(colors.ink.mix(colors.enclosure, 0.28)),
+            )
+            .child(tensions)
+    }
+
+    /// Pump is a tempo performance effect. Depth is the large center control;
+    /// the rate rail exposes the processor's musical curve divisions directly
+    /// instead of making the producer step a tiny enum knob. Offset and edge
+    /// smoothing are the small shape controls, with the custom curve editor
+    /// below on the tall page.
+    fn pump_layout(
+        &self,
+        s: &Studio,
+        slot: &DeviceSlot,
+        params: &'static [ParamDesc],
+        colors: PedalColors,
+        compact: bool,
+    ) -> El {
+        let (hero, standard, small) = knob_sizes(compact);
+        let rate = self.choice_strip(s, slot, find_desc(params, "curve"), "Rate", colors, compact);
+        let depth = self.knob(s, slot, find_desc(params, "depth"), "Depth", hero, colors);
+        let offset = self.knob(
+            s,
+            slot,
+            find_desc(params, "offset"),
+            if compact { "Phase" } else { "Offset" },
+            standard,
+            colors,
+        );
+        let smoothing = self.knob(
+            s,
+            slot,
+            find_desc(params, "smoothing_ms"),
+            "Smooth",
+            small,
+            colors,
+        );
+        let performance = self.control_row(vec![rate, depth, offset, smoothing], compact);
+        if compact {
+            // The bottom rack keeps the playable surface. Deep custom-curve
+            // editing stays on the tall Devices page rather than clipping a
+            // miniature row of thirty-two controls into the footer.
+            performance
+        } else {
+            self.centered_sections_gap(
+                vec![performance, self.pump_curve_editor(s, slot, params, colors)],
+                compact,
+                14.0,
+            )
+        }
+    }
+
+    /// Squash uses the same focused-band hardware idiom as the multiband
+    /// compressor, but the detail rank is explicitly upward/downward: the two
+    /// threshold/ratio pairs sit side by side around the band gain. Depth is
+    /// the global hero because it scales the entire upward/downward system.
+    fn squash_layout(
+        &self,
+        s: &Studio,
+        slot: &DeviceSlot,
+        params: &'static [ParamDesc],
+        colors: PedalColors,
+        compact: bool,
+    ) -> El {
+        let (hero, standard, small) = knob_sizes(compact);
+        let depth = self.knob(s, slot, find_desc(params, "depth"), "Depth", hero, colors);
+        let input = self.knob(
+            s,
+            slot,
+            find_desc(params, "input_db"),
+            "Input",
+            standard,
+            colors,
+        );
+        let output = self.knob(
+            s,
+            slot,
+            find_desc(params, "output_db"),
+            "Output",
+            standard,
+            colors,
+        );
+        let time = self.knob(s, slot, find_desc(params, "time"), "Time", small, colors);
+        let mix = self.knob(s, slot, find_desc(params, "mix"), "Mix", small, colors);
+        let low_x = self.knob(
+            s,
+            slot,
+            find_desc(params, "low_hz"),
+            if compact { "Low X" } else { "Low X-over" },
+            small,
+            colors,
+        );
+        let high_x = self.knob(
+            s,
+            slot,
+            find_desc(params, "high_hz"),
+            if compact { "High X" } else { "High X-over" },
+            small,
+            colors,
+        );
+        let selected = s.fx.band.min(2);
+        let prefix = ["low", "mid", "high"][selected];
+        let down_threshold = self.knob(
+            s,
+            slot,
+            find_desc(params, &format!("{prefix}_down_threshold_db")),
+            "Down TH",
+            standard,
+            colors,
+        );
+        let down_ratio = self.knob(
+            s,
+            slot,
+            find_desc(params, &format!("{prefix}_down_ratio")),
+            "Down ratio",
+            small,
+            colors,
+        );
+        let up_threshold = self.knob(
+            s,
+            slot,
+            find_desc(params, &format!("{prefix}_up_threshold_db")),
+            "Up TH",
+            standard,
+            colors,
+        );
+        let up_ratio = self.knob(
+            s,
+            slot,
+            find_desc(params, &format!("{prefix}_up_ratio")),
+            "Up ratio",
+            small,
+            colors,
+        );
+        let gain = self.knob(
+            s,
+            slot,
+            find_desc(params, &format!("{prefix}_gain_db")),
+            "Band gain",
+            small,
+            colors,
+        );
+        let solo = self.toggle(
+            s,
+            slot,
+            find_desc(params, &format!("{prefix}_solo")),
+            "Solo",
+            colors,
+        );
+        let bypass = self.toggle(
+            s,
+            slot,
+            find_desc(params, &format!("{prefix}_bypass")),
+            "Bypass",
+            colors,
+        );
+        let detector_key =
+            self.choice_strip(s, slot, find_desc(params, "key"), "Key", colors, compact);
+        let selector = self.band_selector(
+            "fx-squash-band",
+            &["LOW", "MID", "HIGH"],
+            selected,
+            colors,
+            compact,
+        );
+        if compact {
+            // One playable rank is better than three clipped ranks in the
+            // bottom slot. Keep the global amount, crossover placement, band
+            // focus, the upward/downward thresholds and solo; ratios, gain,
+            // trim and bypass remain on the tall page.
+            self.control_row(
+                vec![
+                    depth,
+                    low_x,
+                    high_x,
+                    selector,
+                    down_threshold,
+                    up_threshold,
+                    solo,
+                ],
+                compact,
+            )
+        } else {
+            self.centered_sections_gap(
+                vec![
+                    self.control_row(vec![input, depth, output], compact),
+                    self.control_row(vec![time, mix, low_x, high_x], compact),
+                    selector,
+                    self.control_row(
+                        vec![
+                            down_threshold,
+                            down_ratio,
+                            up_threshold,
+                            up_ratio,
+                            gain,
+                            solo,
+                            bypass,
+                            detector_key,
+                        ],
+                        compact,
+                    ),
+                ],
+                compact,
+                7.0,
+            )
+        }
+    }
+
+    /// Auto Filter is played from the cutoff. The center rank is a filter
+    /// triangle — resonance and drive flanking cutoff — while the modulation
+    /// rank keeps shape, synced division, free rate, depth and phase in signal
+    /// order. Follower controls form their own detector rank.
+    fn auto_filter_layout(
+        &self,
+        s: &Studio,
+        slot: &DeviceSlot,
+        params: &'static [ParamDesc],
+        colors: PedalColors,
+        compact: bool,
+    ) -> El {
+        let (hero, standard, small) = knob_sizes(compact);
+        let mode_desc = find_desc(params, "mode");
+        let mode = if compact {
+            self.knob(s, slot, mode_desc, "Mode", small, colors)
+        } else {
+            self.choice_strip(s, slot, mode_desc, "Mode", colors, compact)
+        };
+        let cutoff = self.knob(
+            s,
+            slot,
+            find_desc(params, "cutoff_hz"),
+            "Cutoff",
+            hero,
+            colors,
+        );
+        let resonance = self.knob(
+            s,
+            slot,
+            find_desc(params, "resonance"),
+            "Resonance",
+            standard,
+            colors,
+        );
+        let drive = self.knob(
+            s,
+            slot,
+            find_desc(params, "drive_db"),
+            "Drive",
+            if compact { small } else { standard },
+            colors,
+        );
+        let vowel = self.knob(s, slot, find_desc(params, "vowel"), "Vowel", small, colors);
+        let shape = self.knob(
+            s,
+            slot,
+            find_desc(params, "lfo_shape"),
+            "LFO shape",
+            small,
+            colors,
+        );
+        let division = self.knob(
+            s,
+            slot,
+            find_desc(params, "lfo_sync"),
+            "Division",
+            small,
+            colors,
+        );
+        let rate = self.knob(
+            s,
+            slot,
+            find_desc(params, "lfo_rate_hz"),
+            "Free rate",
+            standard,
+            colors,
+        );
+        let lfo_depth = self.knob(
+            s,
+            slot,
+            find_desc(params, "lfo_depth"),
+            "LFO depth",
+            standard,
+            colors,
+        );
+        let phase = self.knob(
+            s,
+            slot,
+            find_desc(params, "lfo_phase_deg"),
+            "Phase",
+            small,
+            colors,
+        );
+        let follower = self.knob(
+            s,
+            slot,
+            find_desc(params, "follower_amount"),
+            "Follower",
+            standard,
+            colors,
+        );
+        let attack = self.knob(
+            s,
+            slot,
+            find_desc(params, "follower_attack_ms"),
+            "Follow atk",
+            small,
+            colors,
+        );
+        let release = self.knob(
+            s,
+            slot,
+            find_desc(params, "follower_release_ms"),
+            "Follow rel",
+            small,
+            colors,
+        );
+        let mix = self.knob(s, slot, find_desc(params, "mix"), "Mix", small, colors);
+        if compact {
+            // Keep the wobble performable in one unclipped rank: filter mode,
+            // cutoff/resonance and the complete clocked-LFO performance path.
+            // Drive, vowel detail, phase and follower timing stay on the tall
+            // page where their engineering rank has room.
+            self.control_row(
+                vec![
+                    mode, cutoff, resonance, shape, division, rate, lfo_depth, mix,
+                ],
+                compact,
+            )
+        } else {
+            self.centered_sections_gap(
+                vec![
+                    self.control_row(vec![mode, vowel], compact),
+                    self.control_row(vec![resonance, cutoff, drive], compact),
+                    self.control_row(vec![shape, division, rate, lfo_depth, phase], compact),
+                    self.control_row(vec![follower, attack, release, mix], compact),
+                ],
+                compact,
+                7.0,
+            )
+        }
+    }
+
+    /// Shaper is a drive box with a curve rail. The seven algorithms are
+    /// direct selector buttons; drive owns the middle, and bias/output/mix plus
+    /// oversampling form the lower engineering rank.
+    fn shaper_layout(
+        &self,
+        s: &Studio,
+        slot: &DeviceSlot,
+        params: &'static [ParamDesc],
+        colors: PedalColors,
+        compact: bool,
+    ) -> El {
+        let (hero, standard, small) = knob_sizes(compact);
+        let curve = self.choice_strip(
+            s,
+            slot,
+            find_desc(params, "curve"),
+            "Curve",
+            colors,
+            compact,
+        );
+        let drive = self.knob(
+            s,
+            slot,
+            find_desc(params, "drive_db"),
+            "Drive",
+            hero,
+            colors,
+        );
+        let bias = self.knob(s, slot, find_desc(params, "bias"), "Bias", standard, colors);
+        let output = self.knob(
+            s,
+            slot,
+            find_desc(params, "output_db"),
+            "Output",
+            standard,
+            colors,
+        );
+        let mix = self.knob(s, slot, find_desc(params, "mix"), "Mix", standard, colors);
+        let oversample = self.knob(
+            s,
+            slot,
+            find_desc(params, "oversample"),
+            "Oversample",
+            small,
+            colors,
+        );
+        if compact {
+            // Curve choice and drive are the performance surface. Bias is the
+            // one advanced control omitted here; output, parallel mix and the
+            // anti-alias quality setting remain reachable without a second
+            // clipped row.
+            self.control_row(vec![curve, drive, output, mix, oversample], compact)
+        } else {
+            self.centered_sections_gap(
+                vec![
+                    curve,
+                    drive,
+                    self.control_row(vec![bias, output, mix, oversample], compact),
+                ],
+                compact,
+                16.0,
+            )
+        }
+    }
+
+    /// Crush's two destructive dimensions are twin performance knobs: vertical
+    /// bit resolution and horizontal sample rate. Jitter, anti-alias and mix
+    /// are deliberately smaller because they are set-up controls rather than
+    /// the gesture producers automate during a drop.
+    fn crush_layout(
+        &self,
+        s: &Studio,
+        slot: &DeviceSlot,
+        params: &'static [ParamDesc],
+        colors: PedalColors,
+        compact: bool,
+    ) -> El {
+        let (hero, standard, _) = knob_sizes(compact);
+        let bits = self.knob(s, slot, find_desc(params, "bits"), "Bits", hero, colors);
+        let rate = self.knob(s, slot, find_desc(params, "rate_hz"), "Rate", hero, colors);
+        let jitter = self.knob(
+            s,
+            slot,
+            find_desc(params, "jitter"),
+            "Jitter",
+            standard,
+            colors,
+        );
+        let anti_alias = self.toggle(
+            s,
+            slot,
+            find_desc(params, "anti_alias"),
+            "Anti-alias",
+            colors,
+        );
+        let mix = self.knob(s, slot, find_desc(params, "mix"), "Mix", standard, colors);
+        if compact {
+            self.control_row(vec![bits, rate, jitter, anti_alias, mix], compact)
+        } else {
+            self.centered_sections_gap(
+                vec![
+                    self.control_row(vec![bits, rate], compact),
+                    self.control_row(vec![jitter, anti_alias, mix], compact),
+                ],
+                compact,
+                28.0,
+            )
+        }
+    }
+
+    /// Frequency Shifter keeps the musical shift interval dominant. Fine and
+    /// ring-carrier flank it because exactly one of them is normally relevant
+    /// in the selected shift/ring mode; feedback and mix are the output rank.
+    /// The layout is descriptor-driven and becomes active when the NL2
+    /// processor registry lands in this branch.
+    fn freq_shift_layout(
+        &self,
+        s: &Studio,
+        slot: &DeviceSlot,
+        params: &'static [ParamDesc],
+        colors: PedalColors,
+        compact: bool,
+    ) -> El {
+        let (hero, standard, small) = knob_sizes(compact);
+        let mode = self.choice_strip(s, slot, find_desc(params, "mode"), "Mode", colors, compact);
+        let shift = self.knob(
+            s,
+            slot,
+            find_desc(params, "shift_hz"),
+            "Shift",
+            hero,
+            colors,
+        );
+        let fine = self.knob(
+            s,
+            slot,
+            find_desc(params, "fine_hz"),
+            "Fine",
+            standard,
+            colors,
+        );
+        let carrier = self.knob(
+            s,
+            slot,
+            find_desc(params, "carrier_hz"),
+            "Carrier",
+            standard,
+            colors,
+        );
+        let feedback = self.knob(
+            s,
+            slot,
+            find_desc(params, "feedback"),
+            "Feedback",
+            small,
+            colors,
+        );
+        let mix = self.knob(s, slot, find_desc(params, "mix"), "Mix", standard, colors);
+        if compact {
+            self.control_row(vec![mode, shift, fine, carrier, feedback, mix], compact)
+        } else {
+            self.centered_sections_gap(
+                vec![
+                    mode,
+                    self.control_row(vec![fine, shift, carrier], compact),
+                    self.control_row(vec![feedback, mix], compact),
+                ],
+                compact,
+                18.0,
+            )
+        }
+    }
+
+    /// Transient is deliberately simple hardware: attack and sustain are a
+    /// matched pair of large bipolar controls, with mix and output as the
+    /// lower safety rank. The NL2 descriptor table has no separate sensitivity
+    /// control; the detector contrast is internal rather than fake UI.
+    fn transient_layout(
+        &self,
+        s: &Studio,
+        slot: &DeviceSlot,
+        params: &'static [ParamDesc],
+        colors: PedalColors,
+        compact: bool,
+    ) -> El {
+        let (hero, standard, _) = knob_sizes(compact);
+        let attack = self.knob(
+            s,
+            slot,
+            find_desc(params, "attack_db"),
+            "Attack",
+            hero,
+            colors,
+        );
+        let sustain = self.knob(
+            s,
+            slot,
+            find_desc(params, "sustain_db"),
+            "Sustain",
+            hero,
+            colors,
+        );
+        let mix = self.knob(s, slot, find_desc(params, "mix"), "Mix", standard, colors);
+        let output = self.knob(
+            s,
+            slot,
+            find_desc(params, "output_db"),
+            "Output",
+            standard,
+            colors,
+        );
+        if compact {
+            self.control_row(vec![attack, sustain, mix, output], compact)
+        } else {
+            self.centered_sections_gap(
+                vec![
+                    self.control_row(vec![attack, sustain], compact),
+                    self.control_row(vec![mix, output], compact),
+                ],
+                compact,
+                32.0,
+            )
+        }
+    }
+
+    /// A-E-I-O-U position scale for Formant's continuous morph control. The
+    /// knob remains the editor; this scale makes the otherwise unitless 0..1
+    /// position legible as vowel hardware.
+    fn vowel_scale(&self, slot: &DeviceSlot, desc: ParamDesc, colors: PedalColors) -> El {
+        let width = 260.0;
+        let height = 34.0;
+        let value = desc.clamp(slot.params().get(desc.key).unwrap_or(desc.default));
+        let normalized = desc.normalize(value);
+        let left = 18.0;
+        let right = width - 18.0;
+        let y = 10.0;
+        let x = left + normalized * (right - left);
+        let mut shape = Shape::new().line(
+            [left, y],
+            [right, y],
+            1.2,
+            LineCap::Round,
+            colors.ink.alpha(0.24),
+        );
+        for i in 0..5 {
+            let tick_x = left + i as f32 * (right - left) / 4.0;
+            shape = shape.segment(
+                [tick_x, y - 3.5],
+                [tick_x, y + 3.5],
+                1.2,
+                LineCap::Round,
+                colors.ink.alpha(0.28),
+            );
+        }
+        shape = shape.segment(
+            [x, y - 6.0],
+            [x, y + 6.0],
+            3.0,
+            LineCap::Round,
+            colors.accent,
+        );
+        let mut out = el()
+            .size(width, height)
+            .child(canvas(shape).size(width, height).absolute(0.0, 0.0));
+        for (i, vowel) in ["A", "E", "I", "O", "U"].iter().enumerate() {
+            let tick_x = left + i as f32 * (right - left) / 4.0;
+            out = out.child(
+                text((*vowel).to_owned())
+                    .font(CAPTION)
+                    .color(colors.ink)
+                    .absolute(tick_x - 3.0, 18.0),
+            );
+        }
+        out
+    }
+
+    /// Formant is vowel hardware first and comb hardware second. Morph is the
+    /// large center macro with an A/E/I/O/U position scale; shift and resonance
+    /// flank it. The lower rank owns the comb tuning, frequency/note and signed
+    /// feedback controls.
+    fn formant_layout(
+        &self,
+        s: &Studio,
+        slot: &DeviceSlot,
+        params: &'static [ParamDesc],
+        colors: PedalColors,
+        compact: bool,
+    ) -> El {
+        let (hero, standard, small) = knob_sizes(compact);
+        let mode = self.choice_strip(s, slot, find_desc(params, "mode"), "Mode", colors, compact);
+        let tuning = self.choice_strip(
+            s,
+            slot,
+            find_desc(params, "tuning"),
+            "Comb tune",
+            colors,
+            compact,
+        );
+        let morph_desc = find_desc(params, "morph");
+        let morph = self.knob(s, slot, morph_desc, "Vowel", hero, colors);
+        let shift = self.knob(
+            s,
+            slot,
+            find_desc(params, "shift_st"),
+            "Shift",
+            standard,
+            colors,
+        );
+        let resonance = self.knob(
+            s,
+            slot,
+            find_desc(params, "resonance"),
+            "Resonance",
+            standard,
+            colors,
+        );
+        let frequency = self.knob(
+            s,
+            slot,
+            find_desc(params, "frequency_hz"),
+            "Comb freq",
+            standard,
+            colors,
+        );
+        let note = self.knob(
+            s,
+            slot,
+            find_desc(params, "note"),
+            "Comb note",
+            small,
+            colors,
+        );
+        let feedback = self.knob(
+            s,
+            slot,
+            find_desc(params, "feedback"),
+            "Feedback",
+            standard,
+            colors,
+        );
+        if compact {
+            // The note alternative is the one advanced comb control omitted
+            // in the bottom slot; frequency covering remains because it is the
+            // tuning mode's direct performance control.
+            self.control_row(
+                vec![mode, morph, shift, resonance, tuning, frequency, feedback],
+                compact,
+            )
+        } else {
+            self.centered_sections_gap(
+                vec![
+                    self.control_row(vec![mode, tuning], compact),
+                    self.control_row(vec![shift, morph, resonance], compact),
+                    self.vowel_scale(slot, morph_desc, colors),
+                    self.control_row(vec![frequency, note, feedback], compact),
+                ],
+                compact,
+                8.0,
+            )
+        }
+    }
+
     /// Data-driven compatibility pedal for devices that do not have bespoke
     /// hardware layouts yet. Every published descriptor remains editable with
     /// the same knob control machinery as the bespoke pedals; large grids use
@@ -2215,14 +3413,28 @@ impl Rack<'_> {
             BuiltinKind::Multiband => self.multiband_layout(s, slot, params, colors, compact),
             BuiltinKind::Limiter => self.limiter_layout(s, slot, params, colors, compact),
             BuiltinKind::Imager => self.imager_layout(s, slot, params, colors, compact),
-            BuiltinKind::Squash
-            | BuiltinKind::Shaper
-            | BuiltinKind::Crush
-            | BuiltinKind::AutoFilter
-            | BuiltinKind::Pump
-            | BuiltinKind::FreqShift
-            | BuiltinKind::Transient
-            | BuiltinKind::Formant => self.generic_layout(kind, s, slot, params, colors, compact),
+            BuiltinKind::Squash => self.squash_layout(s, slot, params, colors, compact),
+            BuiltinKind::Shaper => self.shaper_layout(s, slot, params, colors, compact),
+            BuiltinKind::Crush => self.crush_layout(s, slot, params, colors, compact),
+            BuiltinKind::AutoFilter => self.auto_filter_layout(s, slot, params, colors, compact),
+            BuiltinKind::Pump => self.pump_layout(s, slot, params, colors, compact),
+            // X6-X8 are NL2 processors and are still reserved in this branch:
+            // their descriptor tables are empty and they do not appear in the
+            // insertion library. Keep the reserved fallback until the registry
+            // integration lands, then these layouts activate without another
+            // frontend contract change.
+            BuiltinKind::FreqShift if !params.is_empty() => {
+                self.freq_shift_layout(s, slot, params, colors, compact)
+            }
+            BuiltinKind::Transient if !params.is_empty() => {
+                self.transient_layout(s, slot, params, colors, compact)
+            }
+            BuiltinKind::Formant if !params.is_empty() => {
+                self.formant_layout(s, slot, params, colors, compact)
+            }
+            BuiltinKind::FreqShift | BuiltinKind::Transient | BuiltinKind::Formant => {
+                self.generic_layout(kind, s, slot, params, colors, compact)
+            }
         }
     }
 
@@ -2290,6 +3502,16 @@ impl Rack<'_> {
                 // band controls still form one centered rank; a full-width
                 // enclosure only adds empty wings beyond the solo/bypass jacks.
                 BuiltinKind::Multiband => 820.0,
+                // NL1/NL2 pedals are intentionally sized to their designed
+                // control ranks. In particular the simple two/four-knob boxes
+                // should read as hardware rather than as tiny islands floating
+                // in a full-width enamel sheet.
+                BuiltinKind::Pump | BuiltinKind::Squash | BuiltinKind::AutoFilter => 840.0,
+                BuiltinKind::Shaper
+                | BuiltinKind::Crush
+                | BuiltinKind::FreqShift
+                | BuiltinKind::Formant => 680.0,
+                BuiltinKind::Transient => 560.0,
                 _ => available_w,
             };
             (available_w.min(max_w), available_h.min(640.0))
@@ -2487,6 +3709,57 @@ mod tests {
         ))
     }
 
+    fn compact_test_view(s: &Studio, _: &mut Cx<Studio>) -> El {
+        view(s, 1440., 240.)
+    }
+
+    fn compact_test_runtime() -> anyhow::Result<Runtime<Studio>> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let score = crate::score::Score::load(&path, true)?;
+        Ok(Runtime::new(
+            Studio::new(score),
+            compact_test_view,
+            (1440., 240.),
+            Env::new(true, 1.),
+        ))
+    }
+
+    fn rect(rt: &Runtime<Studio>, key: &str) -> Option<[f32; 4]> {
+        rt.elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key))
+            .map(|element| element.rect)
+    }
+
+    fn control_rect(rt: &Runtime<Studio>, key: &str) -> Option<[f32; 4]> {
+        // `fx-param-*` is the interactive face. Its wrapper owns the label and
+        // readout too, which is what compact-mode clipping checks must measure.
+        for prefix in ["fx-knob", "fx-toggle", "fx-choice-strip", "fx-micro"] {
+            if let Some(rect) = rect(rt, &format!("{prefix}-{key}")) {
+                return Some(rect);
+            }
+        }
+        rect(rt, &format!("fx-param-{key}"))
+    }
+
+    fn assert_inside_compact_content(pedal: [f32; 4], control: [f32; 4], key: &str) {
+        let tolerance = 0.75;
+        // Compact chrome is padding 8, header 30, footer 34 and column gaps 3.
+        // Advanced compact layouts may omit controls, but what they show must
+        // not slide underneath the title or footswitch chrome.
+        let top = pedal[1] + 8.0 + 30.0 + 3.0;
+        let bottom = pedal[1] + pedal[3] - 8.0 - 34.0 - 3.0;
+        assert!(
+            control[0] >= pedal[0] - tolerance
+                && control[0] + control[2] <= pedal[0] + pedal[2] + tolerance
+                && control[1] >= top - tolerance
+                && control[1] + control[3] <= bottom + tolerance,
+            "{key} rect {control:?} escapes compact content x {:?} y {top}..{bottom}",
+            (pedal[0], pedal[0] + pedal[2])
+        );
+    }
+
     fn value(rt: &Runtime<Studio>, key: &str) -> f32 {
         let slot = &rt.state.song.doc().tracks()[1].devices()[0];
         let DeviceKind::Builtin(kind) = slot.kind() else {
@@ -2594,49 +3867,295 @@ mod tests {
     }
 
     #[test]
-    fn nl1_generic_pedals_render_descriptor_controls() -> anyhow::Result<()> {
+    fn nl1_bespoke_pedals_render_and_hero_controls_edit() -> anyhow::Result<()> {
         let mut rt = test_runtime()?;
         rt.click("fx-next-track");
-        // Reserved NL1 wire identities stay out of the insertion library until
-        // their processors exist; implemented devices use the generic pedal.
+        // Reserved NL2 wire identities stay out of the insertion library until
+        // their processors and descriptor tables are integrated.
         for reserved in ["fx-add-freq_shift", "fx-add-transient", "fx-add-formant"] {
             assert!(rt.find(reserved).is_none(), "{reserved} should be hidden");
         }
-        for (key, kind) in [
-            ("squash", BuiltinKind::Squash),
-            ("shaper", BuiltinKind::Shaper),
-            ("crush", BuiltinKind::Crush),
-            ("auto_filter", BuiltinKind::AutoFilter),
-            ("pump", BuiltinKind::Pump),
-        ] {
-            rt.click(&format!("fx-add-{key}"));
+        let devices: Vec<(&str, BuiltinKind, &str, &str, Vec<&str>)> = vec![
+            (
+                "pump",
+                BuiltinKind::Pump,
+                "depth",
+                "Depth",
+                vec![
+                    "curve",
+                    "depth",
+                    "offset",
+                    "smoothing_ms",
+                    "point_01",
+                    "point_16",
+                    "tension_01",
+                    "tension_16",
+                ],
+            ),
+            (
+                "squash",
+                BuiltinKind::Squash,
+                "depth",
+                "Depth",
+                vec![
+                    "depth",
+                    "input_db",
+                    "output_db",
+                    "time",
+                    "mix",
+                    "low_hz",
+                    "high_hz",
+                    "low_down_threshold_db",
+                    "low_down_ratio",
+                    "low_up_threshold_db",
+                    "low_up_ratio",
+                    "low_gain_db",
+                    "low_solo",
+                    "low_bypass",
+                    "key",
+                ],
+            ),
+            (
+                "auto_filter",
+                BuiltinKind::AutoFilter,
+                "cutoff_hz",
+                "Cutoff",
+                vec![
+                    "mode",
+                    "cutoff_hz",
+                    "resonance",
+                    "drive_db",
+                    "vowel",
+                    "lfo_shape",
+                    "lfo_sync",
+                    "lfo_rate_hz",
+                    "lfo_depth",
+                    "lfo_phase_deg",
+                    "follower_amount",
+                    "follower_attack_ms",
+                    "follower_release_ms",
+                    "mix",
+                ],
+            ),
+            (
+                "shaper",
+                BuiltinKind::Shaper,
+                "drive_db",
+                "Drive",
+                vec![
+                    "curve",
+                    "drive_db",
+                    "bias",
+                    "output_db",
+                    "mix",
+                    "oversample",
+                ],
+            ),
+            (
+                "crush",
+                BuiltinKind::Crush,
+                "bits",
+                "Bits",
+                vec!["bits", "rate_hz", "jitter", "anti_alias", "mix"],
+            ),
+        ];
+        for (add, kind, hero_key, hero_name, expected) in devices {
+            rt.click(&format!("fx-add-{add}"));
             let slot = rt.state.song.doc().tracks()[1].devices()[0].clone();
             assert_eq!(slot.kind(), &DeviceKind::Builtin(kind));
-            let descs = rizz_dsp::builtin_params(kind);
-            assert!(!descs.is_empty());
-            for desc in descs {
-                let control = format!("fx-param-{}", desc.key);
-                assert!(rt.find(&control).is_some(), "missing {control}");
+            assert!(
+                rect(&rt, &format!("fx-pedal-{}", kind.type_str())).is_some(),
+                "missing bespoke pedal enclosure for {kind:?}"
+            );
+            assert!(
+                rt.find(&format!("fx-generic-scroll-{}", kind.type_str()))
+                    .is_none(),
+                "{kind:?} still uses the generic descriptor grid"
+            );
+            for key in expected {
+                let control = format!("fx-param-{key}");
+                assert!(rt.find(&control).is_some(), "missing {control} on {kind:?}");
             }
-            if kind == BuiltinKind::Squash {
-                rt.click("fx-param-low_solo");
-                let edited = &rt.state.song.doc().tracks()[1].devices()[0];
-                assert_eq!(edited.params().get("low_solo"), Some(1.0));
-                rt.click("fx-param-low_solo");
-                let edited = &rt.state.song.doc().tracks()[1].devices()[0];
-                assert_eq!(edited.params().get("low_solo"), Some(0.0));
-            }
-            if kind == BuiltinKind::Pump {
-                rt.focus_by_role("slider", "Depth");
-                let before = value(&rt, "depth");
-                key_press(&mut rt, Key::Right, false);
-                assert!(value(&rt, "depth") > before);
-                key_press(&mut rt, Key::Left, false);
-                assert!((value(&rt, "depth") - before).abs() < 0.001);
-            }
+            rt.focus_by_role("slider", hero_name);
+            let before = value(&rt, hero_key);
+            key_press(&mut rt, Key::Left, false);
+            assert!(
+                value(&rt, hero_key) < before,
+                "{kind:?} hero {hero_key} did not decrease"
+            );
+            key_press(&mut rt, Key::Right, false);
+            assert!(
+                (value(&rt, hero_key) - before).abs() < 0.001,
+                "{kind:?} hero {hero_key} did not return"
+            );
             rt.click("fx-remove");
         }
         assert!(rt.state.song.doc().tracks()[1].devices().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn nl1_choice_strips_and_pump_micro_sliders_edit_correct_keys() -> anyhow::Result<()> {
+        let mut rt = test_runtime()?;
+        rt.click("fx-next-track");
+        rt.click("fx-add-pump");
+
+        // The rate rail is one parameter control with direct division buttons.
+        rt.click("fx-choice-curve-1");
+        assert_eq!(value(&rt, "curve"), 1.0);
+        rt.focus_by_role("slider", "Curve");
+        key_press(&mut rt, Key::Right, false);
+        assert_eq!(value(&rt, "curve"), 2.0);
+        key_press(&mut rt, Key::Left, false);
+        assert_eq!(value(&rt, "curve"), 1.0);
+
+        // Custom-curve points and tensions are dense micro-sliders, but they
+        // retain the shared keyboard editing path and write their own keys.
+        rt.focus_by_role("slider", "Point 1");
+        let point_before = value(&rt, "point_01");
+        key_press(&mut rt, Key::Left, false);
+        assert!(value(&rt, "point_01") < point_before);
+        rt.focus_by_role("slider", "Tension 1");
+        let tension_before = value(&rt, "tension_01");
+        key_press(&mut rt, Key::Right, false);
+        assert!(value(&rt, "tension_01") > tension_before);
+
+        rt.click("fx-remove");
+        rt.click("fx-add-shaper");
+        rt.click("fx-choice-curve-6");
+        assert_eq!(value(&rt, "curve"), 6.0);
+        rt.click("fx-remove");
+        Ok(())
+    }
+
+    #[test]
+    fn squash_band_selector_swaps_up_down_controls_and_solo_edits() -> anyhow::Result<()> {
+        let mut rt = test_runtime()?;
+        rt.click("fx-next-track");
+        rt.click("fx-add-squash");
+        assert!(rt.find("fx-param-low_down_threshold_db").is_some());
+        rt.click("fx-squash-band-1");
+        assert!(rt.find("fx-param-low_down_threshold_db").is_none());
+        assert!(rt.find("fx-param-mid_down_threshold_db").is_some());
+        assert!(rt.find("fx-param-mid_up_threshold_db").is_some());
+        rt.click("fx-param-mid_solo");
+        assert_eq!(value(&rt, "mid_solo"), 1.0);
+        rt.click("fx-param-mid_solo");
+        assert_eq!(value(&rt, "mid_solo"), 0.0);
+        rt.click("fx-squash-band-2");
+        assert!(rt.find("fx-param-high_down_threshold_db").is_some());
+        assert!(rt.find("fx-param-high_bypass").is_some());
+        rt.click("fx-choice-key-1");
+        assert_eq!(value(&rt, "key"), 1.0);
+        rt.click("fx-choice-key-0");
+        assert_eq!(value(&rt, "key"), 0.0);
+        Ok(())
+    }
+
+    #[test]
+    fn nl1_reserved_effects_stay_project_placeholders_until_dsp_registration() -> anyhow::Result<()>
+    {
+        let mut rt = test_runtime()?;
+        rt.click("fx-next-track");
+        for kind in [
+            BuiltinKind::FreqShift,
+            BuiltinKind::Transient,
+            BuiltinKind::Formant,
+        ] {
+            let track = rt.state.song.doc().tracks()[1].id();
+            rt.state.run(move |c| {
+                c.insert_builtin(DeviceTarget::Track(track), 0, kind)?;
+                Ok(())
+            });
+            rt.invalidate();
+            rt.frame(0.016);
+            assert!(
+                rect(&rt, &format!("fx-pedal-{}", kind.type_str())).is_some(),
+                "reserved {kind:?} should keep its project pedal shell"
+            );
+            assert!(
+                rt.find("fx-param-mode").is_none() && rt.find("fx-param-shift_hz").is_none(),
+                "reserved {kind:?} must not fake editable processor controls"
+            );
+            rt.click("fx-remove");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn nl1_compact_pedals_keep_designed_controls_inside_enclosure() -> anyhow::Result<()> {
+        let mut rt = compact_test_runtime()?;
+        rt.click("fx-next-track");
+        let devices: Vec<(&str, BuiltinKind, Vec<&str>)> = vec![
+            (
+                "pump",
+                BuiltinKind::Pump,
+                vec!["curve", "depth", "offset", "smoothing_ms"],
+            ),
+            (
+                "squash",
+                BuiltinKind::Squash,
+                vec![
+                    "depth",
+                    "low_hz",
+                    "high_hz",
+                    "low_down_threshold_db",
+                    "low_up_threshold_db",
+                    "low_solo",
+                ],
+            ),
+            (
+                "auto_filter",
+                BuiltinKind::AutoFilter,
+                vec![
+                    "mode",
+                    "cutoff_hz",
+                    "resonance",
+                    "lfo_shape",
+                    "lfo_sync",
+                    "lfo_rate_hz",
+                    "lfo_depth",
+                    "mix",
+                ],
+            ),
+            (
+                "shaper",
+                BuiltinKind::Shaper,
+                vec!["curve", "drive_db", "output_db", "mix", "oversample"],
+            ),
+            (
+                "crush",
+                BuiltinKind::Crush,
+                vec!["bits", "rate_hz", "jitter", "anti_alias", "mix"],
+            ),
+        ];
+        for (_add, kind, expected) in devices {
+            // In the compact bottom-rack harness the insertion library is
+            // clipped long before the lower NL1 tiles, so compact layout tests
+            // insert through the same controller command the library invokes.
+            let track = rt.state.song.doc().tracks()[1].id();
+            rt.state.run(move |c| {
+                c.insert_builtin(DeviceTarget::Track(track), 0, kind)?;
+                Ok(())
+            });
+            rt.invalidate();
+            rt.frame(0.016);
+            assert_eq!(
+                rt.state.song.doc().tracks()[1].devices().len(),
+                1,
+                "insert failed: {}",
+                rt.state.notice
+            );
+            let pedal_key = format!("fx-pedal-{}", kind.type_str());
+            let pedal = rect(&rt, &pedal_key).expect("compact pedal enclosure");
+            for key in expected {
+                let control_key = format!("fx-param-{key}");
+                let control =
+                    control_rect(&rt, key).unwrap_or_else(|| panic!("missing {control_key}"));
+                assert_inside_compact_content(pedal, control, &control_key);
+            }
+            rt.click("fx-remove");
+        }
         Ok(())
     }
 
