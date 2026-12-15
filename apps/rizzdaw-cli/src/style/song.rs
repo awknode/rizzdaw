@@ -13,12 +13,17 @@ const BANK: &[(&str, &[u8])] = &[(
     include_bytes!("../../../../examples/styles/minimal/style.json"),
 )];
 
-fn load(id: &str, seed: u64) -> Result<Value> {
+/// Exact compiled-in IDs only. Workshop requests never resolve a pack path.
+pub(crate) fn bundled_pack(id: &str) -> Result<Value> {
     let (_, bytes) = BANK
         .iter()
         .find(|(name, _)| *name == id)
         .ok_or("unavailable style; see style list")?;
-    let pack = parse(bytes)?;
+    parse(bytes)
+}
+
+fn load(id: &str, seed: u64) -> Result<Value> {
+    let pack = bundled_pack(id)?;
     generate(&pack, seed)
 }
 

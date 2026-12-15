@@ -175,6 +175,7 @@ fn run() -> u8 {
         }
         Some("analyze") => return analyze::run(&argv[1..]),
         Some("listen") => return review::listen::run(&argv[1..]),
+        Some("workshop-report") => return review::workshop::run(&argv[1..]),
         Some("critique") => return critique::run(&argv[1..]),
         Some("review") => return review::run(&argv[1..]),
         Some("style") => return style::run(&argv[1..]),

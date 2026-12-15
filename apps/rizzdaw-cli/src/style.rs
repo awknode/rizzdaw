@@ -10,7 +10,7 @@ use rizzdaw_cli::chains::Chain;
 use serde_json::{Value, json};
 
 mod song;
-pub(crate) use song::{arrange, section};
+pub(crate) use song::{arrange, bundled_pack, section};
 
 const SCHEMA: &str = include_str!("../../../docs/schema/style.schema.json");
 const LIMIT: u64 = 256 * 1024;

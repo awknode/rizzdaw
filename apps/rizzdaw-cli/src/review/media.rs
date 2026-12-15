@@ -52,7 +52,7 @@ fn odd_pcm24_data_excludes_the_riff_alignment_byte() {
 
 // Restrict the first slice to canonical fmt + data. Check geometry before
 // passing even the header to hound (e.g. zero block align or overflowing rate).
-fn header(bytes: &[u8], media: &MediaRef) -> Result<hound::WavSpec> {
+pub(super) fn header(bytes: &[u8], media: &MediaRef) -> Result<hound::WavSpec> {
     let word = |i| u16::from_le_bytes([bytes[i], bytes[i + 1]]);
     let long = |i| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
     if bytes.len() < 44
