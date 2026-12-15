@@ -109,7 +109,51 @@ pub fn decode_file_with_progress(
 ) -> Result<DecodedAudio, MediaError> {
     let file = File::open(path)?;
     let mss = MediaSourceStream::new(Box::new(file), MediaSourceStreamOptions::default());
-    decode_stream(path, mss, None, None, progress)
+    Ok(decode_stream(path, mss, Mode::Import, progress)?.audio)
+}
+
+/// Caller-selected bounds for a waveform or audition prefix, in native frames
+/// per channel and decoded audio packets. Neither is a bound on codec memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DecodeLimit {
+    pub max_frames: u64,
+    pub max_packets: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct BoundedDecode {
+    pub audio: DecodedAudio,
+    /// A bound was reached, or an exact source declaration disagrees with the
+    /// prefix. False is not proof of integrity for unknown-length streams.
+    pub truncated: bool,
+    /// Container metadata only. Do not use for allocation or as proof of EOF.
+    pub expected_frames: Option<u64>,
+}
+
+/// Read a prefix for a browser worker. A cancelled operation returns no audio.
+/// Use [`decode_preview`] for duration-based one-shots or complete loops.
+///
+/// # Errors
+/// As for [`decode_file_with_progress`]. Zero limits, changing formats and
+/// packets too large for preview conversion are rejected. Unlike resident
+/// import, this fails on a damaged packet instead of splicing around it.
+pub fn decode_file_bounded(
+    path: &Path,
+    limit: DecodeLimit,
+    progress: &mut dyn FnMut(f32) -> bool,
+) -> Result<BoundedDecode, MediaError> {
+    if limit.max_frames == 0 || limit.max_packets == 0 {
+        return Err(MediaError::Unsupported(
+            "decode limits must be non-zero".into(),
+        ));
+    }
+    let mut file = File::open(path)?;
+    let declared = declared_frames(&mut file, || !progress(0.))?;
+    file.rewind()?;
+    let mss = MediaSourceStream::new(Box::new(file), MediaSourceStreamOptions::default());
+    let mut prefix = decode_stream(path, mss, Mode::Prefix(limit), progress)?;
+    prefix.truncated |= declared.is_some_and(|n| n != prefix.audio.buffer.frames() as u64);
+    Ok(prefix)
 }
 
 /// Browser-only native PCM policy. Never use a partial preview for import.
@@ -139,14 +183,14 @@ pub fn decode_preview(
     }
     let mut file = File::open(path)?;
     let declared = if mode == Preview::Loop {
-        let count = loop_frames(&mut file, cancel)?;
+        let count = declared_frames(&mut file, || cancel.load(Ordering::Relaxed))?;
         file.rewind()?;
         count
     } else {
         None
     };
     let mss = MediaSourceStream::new(Box::new(file), MediaSourceStreamOptions::default());
-    let audio = decode_stream(path, mss, None, Some((mode, cancel)), &mut |_| true)?;
+    let audio = decode_stream(path, mss, Mode::Audition(mode, cancel), &mut |_| true)?.audio;
     if declared.is_some_and(|n| n != audio.buffer.frames() as u64) {
         return Err(MediaError::Corrupt(
             "loop length disagrees with declared frames".into(),
@@ -158,7 +202,10 @@ pub fn decode_preview(
 // EOF itself is not an error. Inspect only exact declarations on the same
 // handle: a demuxer may clamp the WAV payload to the bytes actually present,
 // and track.num_frames can be an estimate or include lossy codec padding.
-fn loop_frames(file: &mut File, cancel: &AtomicBool) -> Result<Option<u64>, MediaError> {
+fn declared_frames(
+    file: &mut File,
+    mut cancelled: impl FnMut() -> bool,
+) -> Result<Option<u64>, MediaError> {
     let len = file.metadata()?.len();
     if len < 26 {
         return Ok(None);
@@ -181,7 +228,7 @@ fn loop_frames(file: &mut File, cancel: &AtomicBool) -> Result<Option<u64>, Medi
     let mut remaining = len - 12;
     let mut align: Option<u32> = None;
     while remaining >= 8 {
-        if cancel.load(Ordering::Relaxed) {
+        if cancelled() {
             return Err(MediaError::Cancelled);
         }
         let mut chunk = [0; 8];
@@ -277,16 +324,23 @@ pub(crate) fn decode_snapshot(
         Box::new(Cursor::new(bytes)),
         MediaSourceStreamOptions::default(),
     );
-    decode_stream(path, mss, Some(expected), None, &mut |_| true)
+    Ok(decode_stream(path, mss, Mode::Snapshot(expected), &mut |_| true)?.audio)
+}
+
+#[derive(Clone, Copy)]
+enum Mode<'a> {
+    Import,
+    Snapshot(&'a rizz_core::MediaRef),
+    Audition(Preview, &'a AtomicBool),
+    Prefix(DecodeLimit),
 }
 
 fn decode_stream(
     path: &Path,
     mss: MediaSourceStream,
-    expected: Option<&rizz_core::MediaRef>,
-    preview: Option<(Preview, &AtomicBool)>,
+    mode: Mode<'_>,
     progress: &mut dyn FnMut(f32) -> bool,
-) -> Result<DecodedAudio, MediaError> {
+) -> Result<BoundedDecode, MediaError> {
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
@@ -319,10 +373,10 @@ fn decode_stream(
     let track_id = track.id;
     let expected_frames = track.num_frames;
 
-    if let Some((mode, _)) = preview
+    if let Mode::Audition(preview, _) = mode
         && let Some(rate) = params.sample_rate.filter(|&r| r != 0)
     {
-        mode.limit(rate)?;
+        preview.limit(rate)?;
     }
 
     let mut decoder = symphonia::default::get_codecs()
@@ -337,20 +391,28 @@ fn decode_stream(
     let mut decoded_packets = 0u64;
     let mut frames = 0u64;
     let mut preview_packets = 0;
+    let mut truncated = false;
 
     loop {
-        if preview.is_some_and(|(_, cancel)| cancel.load(Ordering::Relaxed)) {
+        if let Mode::Audition(_, cancel) = mode
+            && cancel.load(Ordering::Relaxed)
+        {
             return Err(MediaError::Cancelled);
         }
         let packet = match format.next_packet() {
             Ok(Some(p)) => p,
             Ok(None) => break,
             // A truncated final packet ends the stream.
-            Err(SymError::IoError(e)) if e.kind() == ErrorKind::UnexpectedEof => break,
-            Err(SymError::ResetRequired) if preview.is_none() => break,
+            Err(SymError::IoError(e)) if e.kind() == ErrorKind::UnexpectedEof => {
+                truncated = true;
+                break;
+            }
+            Err(SymError::ResetRequired) if matches!(mode, Mode::Import | Mode::Snapshot(_)) => {
+                break;
+            }
             Err(e) => return Err(map_err(e)),
         };
-        if preview.is_some() {
+        if matches!(mode, Mode::Audition(..)) {
             preview_packets += 1;
             if preview_packets > 1024 {
                 return Err(MediaError::Unsupported(
@@ -373,16 +435,25 @@ fn decode_stream(
                     source_channels = planes as u16;
                 }
                 let keep = planes.min(MAX_CHANNELS);
-                if let Some((mode, cancel)) = preview {
-                    if cancel.load(Ordering::Relaxed) {
-                        return Err(MediaError::Cancelled);
+                let preview = match mode {
+                    Mode::Audition(policy, cancel) => {
+                        if cancel.load(Ordering::Relaxed) {
+                            return Err(MediaError::Cancelled);
+                        }
+                        Some((policy, policy.limit(sample_rate)?))
                     }
-                    let limit = mode.limit(sample_rate)?;
+                    Mode::Prefix(bounds) => Some((
+                        Preview::OneShot,
+                        usize::try_from(bounds.max_frames).unwrap_or(usize::MAX),
+                    )),
+                    Mode::Import | Mode::Snapshot(_) => None,
+                };
+                if let Some((policy, limit)) = preview {
                     if spec.rate() != sample_rate || planes != usize::from(source_channels) {
                         return Err(MediaError::Unsupported("changing preview format".into()));
                     }
-                    let take = mode.packet(limit, frames as usize, planes, buf.frames())?;
-                    if take == 0 {
+                    let take = policy.packet(limit, frames as usize, planes, buf.frames())?;
+                    if take == 0 && matches!(mode, Mode::Audition(..)) {
                         continue;
                     }
                     buf.copy_to_vecs_planar::<f32>(&mut scratch);
@@ -395,19 +466,31 @@ fn decode_stream(
                             .and_then(|p| p.get(..take))
                             .ok_or_else(|| MediaError::Corrupt("short preview plane".into()))?;
                         if dst.len() + take > dst.capacity() {
-                            let capacity = (dst.len() * 2).max(dst.len() + take).min(limit);
+                            let capacity =
+                                dst.len().saturating_mul(2).max(dst.len() + take).min(limit);
                             dst.try_reserve_exact(capacity - dst.len())
                                 .map_err(|_| MediaError::Corrupt("preview PCM too large".into()))?;
                         }
                         dst.extend_from_slice(src);
                     }
                     frames += take as u64;
-                    if mode == Preview::OneShot && frames as usize == limit {
+                    if let Mode::Prefix(bounds) = mode {
+                        let total = expected_frames
+                            .filter(|&n| n > 0)
+                            .unwrap_or(bounds.max_frames);
+                        if !progress((frames as f64 / total as f64).min(1.) as f32) {
+                            return Err(MediaError::Cancelled);
+                        }
+                        if decoded_packets >= bounds.max_packets || frames as usize == limit {
+                            truncated = true;
+                            break;
+                        }
+                    } else if policy == Preview::OneShot && frames as usize == limit {
                         break;
                     }
                     continue;
                 }
-                if let Some(saved) = expected
+                if let Mode::Snapshot(saved) = mode
                     && (spec.rate() != saved.native_rate()
                         || keep != usize::from(saved.channels())
                         || frames.saturating_add(buf.frames() as u64) > saved.length_frames())
@@ -419,7 +502,7 @@ fn decode_stream(
                 buf.copy_to_vecs_planar::<f32>(&mut scratch);
                 if out.is_empty() {
                     out = vec![Vec::new(); keep];
-                    if let Some(saved) = expected {
+                    if let Mode::Snapshot(saved) = mode {
                         // Avoid geometric growth beyond the admitted native PCM.
                         let limit = usize::try_from(saved.length_frames()).map_err(|_| {
                             MediaError::Corrupt("native frame count too large".into())
@@ -443,7 +526,9 @@ fn decode_stream(
                     return Err(MediaError::Cancelled);
                 }
             }
-            Err(SymError::DecodeError(_)) | Err(SymError::IoError(_)) if preview.is_none() => {
+            Err(SymError::DecodeError(_)) | Err(SymError::IoError(_))
+                if matches!(mode, Mode::Import | Mode::Snapshot(_)) =>
+            {
                 skipped += 1
             }
             Err(e) => return Err(map_err(e)),
@@ -479,13 +564,19 @@ fn decode_stream(
     if skipped > 0 {
         warnings.push(MediaWarning::PacketsSkipped { count: skipped });
     }
-    progress(1.0);
+    if !progress(1.0) && matches!(mode, Mode::Prefix(_)) {
+        return Err(MediaError::Cancelled);
+    }
     let buffer = DecodedBuffer::new(out, sample_rate)
         .ok_or_else(|| MediaError::Corrupt("inconsistent channel data".to_owned()))?;
-    Ok(DecodedAudio {
-        buffer,
-        source_channels,
-        warnings,
+    Ok(BoundedDecode {
+        audio: DecodedAudio {
+            buffer,
+            source_channels,
+            warnings,
+        },
+        truncated,
+        expected_frames,
     })
 }
 

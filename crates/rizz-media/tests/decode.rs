@@ -5,7 +5,7 @@ mod common;
 
 use common::TempDir;
 use rizz_fixtures::{WavFormat, dc, flac_bytes, noise, sine, wav_bytes, write_flac, write_wav};
-use rizz_media::{MediaError, MediaWarning, decode_file};
+use rizz_media::{DecodeLimit, MediaError, MediaWarning, decode_file, decode_file_bounded};
 
 /// Max allowed decode error for a format. Integer fixtures are quantized with
 /// full scale 2^(b-1)-1 while the decoder divides by 2^(b-1), so allow two
@@ -87,6 +87,85 @@ fn flac_round_trip_16_and_24_bit() {
 }
 
 #[test]
+fn browser_bounds_keep_exact_stereo_prefix_and_leave_full_decode_intact() {
+    let dir = TempDir::new("bounded-stereo");
+    let path = dir.file("browser.wav");
+    let channels = [sine(440., 0.75, 48_000, 4800), noise(9, 0.5, 4800)];
+    write_wav(&path, &channels, 48_000, WavFormat::Float32).unwrap();
+    for (max_frames, frames, truncated) in
+        [(1000, 1000, true), (4800, 4800, true), (4801, 4800, false)]
+    {
+        let mut updates = Vec::new();
+        let decoded = decode_file_bounded(
+            &path,
+            DecodeLimit {
+                max_frames,
+                max_packets: 64,
+            },
+            &mut |progress| {
+                updates.push(progress);
+                true
+            },
+        )
+        .unwrap();
+        assert_eq!(decoded.truncated, truncated);
+        assert_eq!(decoded.expected_frames, Some(4800));
+        assert_eq!(decoded.audio.native_rate(), 48_000);
+        assert_eq!(decoded.audio.buffer.frames(), frames);
+        for (i, expected) in channels.iter().enumerate() {
+            assert_eq!(decoded.audio.buffer.channel(i), &expected[..frames]);
+        }
+        assert_eq!(updates.last(), Some(&1.));
+        assert!(updates.is_sorted());
+        if frames == 1000 {
+            assert_eq!(updates[updates.len() - 2], 1000. / 4800.);
+        }
+    }
+    assert_eq!(decode_file(&path).unwrap().buffer.frames(), 4800);
+}
+
+#[test]
+fn browser_packet_limit_cancellation_and_invalid_budgets_are_distinct() {
+    let dir = TempDir::new("bounded-packets");
+    let path = dir.file("packets.flac");
+    write_flac(&path, &[noise(7, 0.5, 48_000)], 48_000, 16).unwrap();
+    let limit = DecodeLimit {
+        max_frames: 48_001,
+        max_packets: 1,
+    };
+    let first = decode_file_bounded(&path, limit, &mut |_| true).unwrap();
+    assert!(first.truncated);
+    let n = first.audio.buffer.frames();
+    assert!((1..48_000).contains(&n));
+    let full = decode_file(&path).unwrap();
+    assert_eq!(first.audio.buffer.channel(0), &full.buffer.channel(0)[..n]);
+    let mut calls = 0;
+    assert!(matches!(
+        decode_file_bounded(&path, limit, &mut |_| {
+            calls += 1;
+            false
+        }),
+        Err(MediaError::Cancelled)
+    ));
+    assert_eq!(calls, 1);
+    for bad in [
+        DecodeLimit {
+            max_frames: 0,
+            ..limit
+        },
+        DecodeLimit {
+            max_packets: 0,
+            ..limit
+        },
+    ] {
+        assert!(matches!(
+            decode_file_bounded(&path, bad, &mut |_| true),
+            Err(MediaError::Unsupported(_))
+        ));
+    }
+}
+
+#[test]
 fn loop_preview_rejects_truncated_wav_but_a_six_second_prefix_still_plays() {
     use rizz_media::decode::{Preview, decode_preview};
     let dir = TempDir::new("loop-completion");
@@ -106,6 +185,14 @@ fn loop_preview_rejects_truncated_wav_but_a_six_second_prefix_still_plays() {
         assert!(
             matches!(decode_preview(&path, Preview::Loop, &cancel), Err(MediaError::Corrupt(e)) if e.contains("truncated PCM loop"))
         );
+        let bounds = DecodeLimit {
+            max_frames: 100_000,
+            max_packets: 1024,
+        };
+        assert!(matches!(
+            decode_file_bounded(&path, bounds, &mut |_| true),
+            Err(MediaError::Corrupt(_))
+        ));
         let prefix = decode_preview(&path, Preview::OneShot, &cancel).unwrap();
         for ch in 0..2 {
             assert_eq!(
@@ -128,12 +215,29 @@ fn loop_preview_checks_flac_streaminfo_only_when_the_total_is_known() {
     // header but end on the exact boundary after eight valid blocks.
     std::fs::write(&path, &longer[..bytes.len()]).unwrap();
     assert!(decode_preview(&path, Preview::Loop, &cancel).is_err());
+    let bounds = DecodeLimit {
+        max_frames: 100_000,
+        max_packets: 1024,
+    };
+    let short = decode_file_bounded(&path, bounds, &mut |_| true).unwrap();
+    assert_eq!(short.audio.buffer.frames(), 32_768);
+    assert!(
+        short.truncated,
+        "a complete packet is not a complete source"
+    );
     // Zero in the 36-bit STREAMINFO total means unknown, not empty.
     bytes[21] &= 0xf0;
     bytes[22..26].fill(0);
     std::fs::write(&path, bytes).unwrap();
     let complete = decode_preview(&path, Preview::Loop, &cancel).unwrap();
     assert_eq!(complete.buffer.frames(), 32_768);
+    assert_eq!(
+        decode_file_bounded(&path, bounds, &mut |_| true)
+            .unwrap()
+            .audio
+            .buffer,
+        complete.buffer
+    );
 }
 
 #[test]
