@@ -173,7 +173,7 @@ fn definitions() -> Vec<Value> {
             "Replace a curve. Use lane + points for volume/pan offsets or cutoff in Hz. For a device or mapped rack macro use target and either points or a generator. [] clears.",
             &["track"],
             json!({"track":track,"lane":{"enum":["volume","pan","cutoff"]},
-                "target":{"type":"string","description":"device:Filter/freq_hz (local insert UUID or unique name) or rack:macro.1 through rack:macro.8 (normalized 0 to 1)"},
+                "target":{"type":"string","description":"device:Filter/freq_hz (local insert UUID or unique name), rack:macro.1 through rack:macro.8 (normalized 0 to 1), or after forge: forge:filter1.cutoff / filter2.cutoff in Hz, osc1.pos / osc2.pos / osc1.level / osc2.level in 0..1, glide.time in seconds"},
                 "generator":motion::generator(&tick),
                 "points":{"type":"array","maxItems":1024,"items":{"type":"object","additionalProperties":false,"required":["tick","value"],
                     "properties":{"tick":tick,"value":{"type":"number","ranges":{"volume":[-60,12],"pan":[-1,1],"cutoff":[20,20000]}}}}}}),

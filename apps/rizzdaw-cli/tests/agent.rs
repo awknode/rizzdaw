@@ -141,7 +141,8 @@ fn forge_plan_is_read_only_and_apply_publishes_one_relocatable_print() {
     let recipe = json!({"version":1,"actions":[
         example,
         {"op":"mix","track":"Lead","name":"Low"},
-        {"op":"forge","track":"Low","set":{"filter1.cutoff":0.375}}
+        {"op":"forge","track":"Low","set":{"filter1.cutoff":0.375}},
+        {"op":"automate","track":"Low","target":"forge:filter1.cutoff","points":[{"tick":0,"value":400},{"tick":480,"value":1600}]}
     ]})
     .to_string();
     let plan = s.call(&["plan", "in.rizz.json", "-"], &recipe, true);
@@ -175,6 +176,15 @@ fn forge_plan_is_read_only_and_apply_publishes_one_relocatable_print() {
     let loaded = rizz_persist::open_project(&output, &host).unwrap();
     let low = &loaded.document.tracks()[0];
     let slot = low.native_instrument().unwrap();
+    let mut bank = rizz_engine::forge_node::lanes::Lanes::read(low).unwrap();
+    assert_eq!(bank.lanes[0].target, "forge.filter1.cutoff");
+    assert_eq!(bank.lanes[0].points[1].value, 1600.);
+    bank.lanes[0].points[1].value = 900.;
+    let edited = (**low).clone().with_passthrough(bank.apply(low).unwrap());
+    let mut tracks = loaded.document.tracks().to_vec();
+    tracks[0] = edited.clone().into();
+    let stale = (*loaded.document).clone().with_tracks(tracks);
+    assert!(host.verify(&stale, &edited, slot).is_err());
     assert_eq!(slot.id.to_string(), track["forge"]["id"].as_str().unwrap());
     let media = &loaded.document.media()[&low.clips()[0].media()];
     let path = moved.join(media.path_relative().unwrap());
@@ -197,6 +207,14 @@ fn forge_errors_do_not_publish_partial_projects_or_media() {
     let mut source = s.data("in.rizz.json");
     source["project"]["tracks"][0]["devices"] = json!([]);
     fs::write(s.0.join("in.rizz.json"), source.to_string()).unwrap();
+    for (key, value) in [
+        ("filter1.mode", 1.),
+        ("filter1.cutoff", 19.),
+        ("osc1.pos", 1.01),
+    ] {
+        let rejected = s.apply(json!([draft,{"op":"automate","track":"Lead","target":format!("forge:{key}"),"points":[{"tick":0,"value":value}]}]), false);
+        assert_eq!(rejected["error"]["index"], 1);
+    }
     let rejected = s.apply(
         json!([draft,{"op":"forge","track":"Lead","set":{"unknown":1}}]),
         false,

@@ -24,6 +24,19 @@ struct Draft {
 pub(super) struct Drafts(Vec<Draft>);
 
 impl Drafts {
+    pub(super) fn require_owner(
+        &self,
+        doc: &Document,
+        action: &Value,
+    ) -> std::result::Result<(), String> {
+        let owner = doc.tracks()[edit::track_index(doc, text(action, "track")?)?].id();
+        if self.0.iter().any(|d| d.owner == owner) {
+            Ok(())
+        } else {
+            Err("target: apply forge to this track earlier in this recipe".into())
+        }
+    }
+
     pub(super) fn edit(
         &mut self,
         doc: &Document,

@@ -181,6 +181,30 @@ fn curve(a: &Value, bounds: Bounds<'_>) -> Result<Vec<Point>, String> {
     }
 }
 
+pub(super) fn forge(t: &Track, a: &Value, suffix: &str) -> Result<Track, String> {
+    use rizz_engine::forge_node::lanes::{Lane, Lanes, bounds};
+    let target = format!("forge.{suffix}");
+    let (min, max) = bounds(&target).ok_or("target: expected continuous Forge control")?;
+    let points = curve(
+        a,
+        Bounds {
+            key: &target,
+            min,
+            max,
+        },
+    )?;
+    let mut bank = Lanes::read(t)?;
+    match bank.lanes.iter().position(|l| l.target == target) {
+        Some(i) if points.is_empty() => {
+            bank.lanes.remove(i);
+        }
+        Some(i) => bank.lanes[i].points = points,
+        None if points.is_empty() => return Ok(t.clone()),
+        None => bank.lanes.push(Lane { target, points }),
+    }
+    Ok(t.clone().with_passthrough(bank.apply(t)?))
+}
+
 pub(super) fn rack(t: &Track, a: &Value, suffix: &str) -> Result<Track, String> {
     let target = format!("rack.{suffix}");
     let index = macro_lanes::index(&target)?;
