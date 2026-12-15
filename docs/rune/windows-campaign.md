@@ -437,3 +437,27 @@ Scripted against the release binary with a seeded corpus location
 - Portable package rerun on the final build: 36.8 MB zip, copied
   out-of-tree, launches and renders scenes independently (Night Market
   demo included).
+
+## NL1 integration campaign — Phase 0/1 baseline (313d8294)
+
+- Rune checkpoint preserved and published: `task/windows-rune` and
+  `preview/rune` both at `313d8294` (merge of `v0.9.0` into
+  `task/unified-window`). No unpushed work; working tree clean.
+- Baseline gates re-run on the checkpoint (not assumed from prior runs):
+  - `cargo fmt --check` PASS; `cargo clippy --bin studio --lib -D warnings`
+    zero warnings.
+  - `cargo test` (rune workspace): **246 passed** (138 lib + 95 studio +
+    5 device + 4 mixer + 4 review), 5 ignored — up from the 184 recorded
+    in the earlier ledger entry (feature work added coverage).
+  - `cargo build --release --bin studio` PASS; acceptance
+    `python tools/acceptance.py`: **8/8** on the release binary.
+- v0.9.0 merge verification: `git diff f2f1863..313d8294` restricted to
+  docs/README only — code byte-identical to the gated tree.
+- NL1 merge-prep facts (verified independently):
+  - Rune changed files v0.9.0..313d8294: 205; NL1 changed files
+    v0.9.0..068d7811: 490; **direct overlap: 0 files**.
+  - Dry-run merges of `task/T-275-nl-x10`, `task/T-276-nl-v9`,
+    `task/T-277-nl-v13` into the Rune branch: all clean.
+- Phase 2/3 dispatched in parallel worktrees: `rizzdaw-wt/windows-rune-nl1`
+  (merge `068d7811`, compat probes) and `rizzdaw-wt/nl1-verify` (detached
+  clean NL1, native gate per docs/handoff/next-level-nl1-windows.md).
