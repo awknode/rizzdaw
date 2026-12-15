@@ -226,7 +226,9 @@ impl Audio {
     }
 
     pub fn transport(&mut self, cmd: TransportCmd) {
-        self.cancel_playback();
+        if self.interrupt_playback(cmd) {
+            return;
+        }
         // A stalled disk may defer submission across many UI frames. Keep
         // the final scrub point and never accumulate an unbounded backlog.
         if self.pages.enabled {
@@ -945,6 +947,85 @@ mod tests {
             host.poll();
             assert!(host.checked_out_instances().is_empty());
         }
+    }
+
+    #[test]
+    fn prepared_playback_replaces_observers_only_on_commit_and_keeps_latest_seek() {
+        use rizz_core::{ParamValues, Passthrough, Track};
+        use rizz_ui::views::devices::{BassReading, DeviceCardData};
+        use serde_json::json;
+        let (fake, mut audio) = fake_audio();
+        let host = PluginHostService::new_with_clap(rizz_plugin::ScanCache::new());
+        let id = DeviceId::new();
+        let kind = BuiltinKind::AutoFilter;
+        let slot = DeviceSlot::new(id, DeviceKind::Builtin(kind)).with_params(
+            ParamValues::new()
+                .with("cutoff_hz", 3200.)
+                .with("lfo_depth", 0.),
+        );
+        let fields = json!({(rizz_engine::modulators::KEY):{"version":1,"modulators":[{"slot":1,"source":{"type":"lfo","shape":"sine","sync":"1/4","retrigger":"transport"},"targets":[{"device":id,"param":"resonance","depth":0.1,"polarity":"bipolar"}]}]}});
+        let strip = Track::new(TrackId::new(), "Observed", Rgb::new(4, 5, 6))
+            .with_devices(vec![slot.into()])
+            .with_passthrough(Passthrough::from_json(fields.to_string()));
+        let doc = (*crate::project::untitled())
+            .clone()
+            .with_tracks(vec![strip.into()]);
+        audio.poll(&doc).unwrap();
+        audio.playback_inputs(Some(1), false);
+        audio.flush(&doc, &host).unwrap();
+        let cb = fake.callbacks().unwrap();
+        let draw = || rizz_engine::alloc_guard::assert_no_alloc(|| cb.render(&mut [0f32; 512], 2));
+        let cards = [DeviceCardData::builtin(id, kind, &[])];
+        let check = |audio: &mut Audio| {
+            let readings = audio.bass.poll(&cards, true);
+            let [(device, BassReading::AutoFilter(trace))] = readings.as_slice() else {
+                panic!("no live filter trace")
+            };
+            assert_eq!(*device, id);
+            assert_eq!(trace.len(), 1);
+            assert!((trace[0].1 - 3200.).abs() < 0.1);
+            let _ = audio.bass.poll(&cards, false);
+        };
+        let wait = |audio: &mut Audio| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while audio.handle.prepared_capacity() {
+                assert!(Instant::now() < deadline, "prepared submission timed out");
+                audio.flush(&doc, &host).unwrap();
+                std::thread::yield_now();
+            }
+        };
+        draw();
+        let _ = audio.bass.poll(&cards, false);
+        let initial = audio.plan.clone().unwrap();
+        audio.transport(TransportCmd::Seek(Ticks(480)));
+        audio.transport(TransportCmd::Play);
+        audio.flush(&doc, &host).unwrap();
+        // Interrupt while the private replay is outstanding, then repeat
+        // Play while its replacement is already queued at the callback.
+        audio.transport(TransportCmd::Seek(Ticks(960)));
+        wait(&mut audio);
+        assert!(audio.bass.poll(&cards, true).is_empty());
+        audio.transport(TransportCmd::Play);
+        draw();
+        assert!(!audio.status().playing);
+        assert!(Arc::ptr_eq(&initial, audio.plan.as_ref().unwrap()));
+        let _ = audio.bass.poll(&cards, false);
+        wait(&mut audio);
+        assert!(audio.bass.poll(&cards, true).is_empty());
+        draw();
+        audio.poll(&doc).unwrap();
+        assert_eq!(audio.status().position_samples, 24256);
+        let live = audio.plan.clone().unwrap();
+        assert!(!Arc::ptr_eq(&initial, &live));
+        check(&mut audio);
+        audio.transport(TransportCmd::Seek(Ticks(120)));
+        wait(&mut audio);
+        audio.cancel_playback();
+        draw();
+        audio.poll(&doc).unwrap();
+        assert!(Arc::ptr_eq(&live, audio.plan.as_ref().unwrap()));
+        assert_eq!(audio.status().position_samples, 24512);
+        check(&mut audio);
     }
 
     #[test]

@@ -185,6 +185,19 @@ impl SeekRequest {
     /// Worker only. Use a fresh, complete production graph, never a prelink.
     /// Reject degraded media/device admission and prefixes beyond ten minutes.
     pub fn prepare(self, media: &dyn MediaProvider) -> Result<PreparedPlayback, SeekError> {
+        self.prepare_observed(media, DspProcessorFactory::new(), |_, _, _| ())
+            .map(|(ready, ())| ready)
+    }
+
+    /// Worker only. Use a fresh native factory and collect its private
+    /// observers after replay. The host must release them on rejection and
+    /// promote them only with the corresponding successful playback receipt.
+    pub fn prepare_observed<F: crate::ProcessorFactory, T>(
+        self,
+        media: &dyn MediaProvider,
+        factory: F,
+        collect: impl FnOnce(F, &Document, &RenderPlan) -> T,
+    ) -> Result<(PreparedPlayback, T), SeekError> {
         let current = || self.epoch.load(Ordering::Acquire) == self.ticket;
         if !current() {
             return Err(SeekError::Stale);
@@ -200,26 +213,27 @@ impl SeekRequest {
         {
             return Err(SeekError::Unsupported);
         }
-        let plan = compile(
-            &self.document,
-            media,
-            &DspProcessorFactory::new(),
-            &NoPlugins,
-            self.cfg,
-        )
-        .map_err(|_| SeekError::InvalidPlan)?;
+        let plan = compile(&self.document, media, &factory, &NoPlugins, self.cfg)
+            .map_err(|_| SeekError::InvalidPlan)?;
         if plan.has_paged_media() || plan.sync_plugins || !plan.report().warnings.is_empty() {
             return Err(SeekError::Unsupported);
         }
         let plan = Engine::replay(plan, self.sample, current)?;
-        Ok(PreparedPlayback {
-            entry: Entry {
-                plan,
-                ticket: self.ticket,
-                sample: self.sample,
+        if !current() {
+            return Err(SeekError::Stale);
+        }
+        let observers = collect(factory, &self.document, &plan);
+        Ok((
+            PreparedPlayback {
+                entry: Entry {
+                    plan,
+                    ticket: self.ticket,
+                    sample: self.sample,
+                },
+                epoch: self.epoch,
+                revision: self.revision,
             },
-            epoch: self.epoch,
-            revision: self.revision,
-        })
+            observers,
+        ))
     }
 }
