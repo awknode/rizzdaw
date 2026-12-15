@@ -5,7 +5,7 @@ use rizz_dsp::{
     forge::{
         Seed,
         env::{Adsr, Env, Envelope, Retrigger},
-        filter::{Filter, FilterParams, Mode, Prewarp, Zdf},
+        filter::{Filter, FilterParams, Mode, PreparedLow, Prewarp, Zdf},
         lfo::{Clock, Frame, Lfo, LfoParams, Modulator, Origin, Rate, Shape},
         matrix::{Destination, Matrix, ModMatrix, Route, Source, Sources, TrackInput},
         osc::{Osc, OscParams, Oscillator, Warp},
@@ -451,6 +451,7 @@ struct Edge {
 
 #[derive(Default)]
 struct Dependencies {
+    low: Option<PreparedLow>,
     lfo: [bool; 4],
     // Positive tick period only for a routed, shared transport sine. Compiled
     // from this node's patch, never carried across a swap with voice state.
@@ -466,6 +467,9 @@ impl Dependencies {
     // makes the entire sum local: never regroup routes across a clamp.
     fn compile(patch: &Patch) -> Self {
         let mut used = Self::default();
+        if patch.filter_enabled == [true, false] {
+            used.low = PreparedLow::prepare(patch.filters[0]);
+        }
         used.env[0] = true;
         for (index, slot) in patch.routes.iter().enumerate() {
             let Some(route) = slot else { continue };
@@ -983,6 +987,7 @@ impl ForgeNode {
         // Equal targets need not mean equal ramps. Match the actual smoothed
         // Hz inside each filter, with one scratch entry per stage this sample.
         let mut warp = [Prewarp::default(), Prewarp::default()];
+        let mut low = self.dependencies.low.as_ref().map(PreparedLow::frame);
         state.voices.advance(|id, pitch, gain| {
             let j = usize::from(id.slot);
             let slot = &mut state.slots[j];
@@ -1000,10 +1005,12 @@ impl ForgeNode {
             });
             let amp = 0.16 * gain * slot.sources.env[0];
             let safe = clean(raw, &mut state.invalid);
-            slot.last = clean(
-                slot.filter(&self.patch, safe, &mut warp).map(|x| x * amp),
-                &mut state.invalid,
-            );
+            let filtered = if let Some(stage) = &mut low {
+                stage.process(&mut slot.filters[0], safe, slot.values[0])
+            } else {
+                slot.filter(&self.patch, safe, &mut warp)
+            };
+            slot.last = clean(filtered.map(|x| x * amp), &mut state.invalid);
         });
         // Feedback is a second pass. Residuals survive ENV1 finish and even
         // immediate reuse of a freed slot, until the last fade sample.
@@ -1182,6 +1189,66 @@ mod direct_oracle;
 mod tests {
     use super::*;
     use rizz_core::{TempoBpm, Ticks};
+
+    #[test]
+    fn prepared_low_matches_generic_through_release_chase_and_plan_changes() {
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let notes = array::from_fn::<_, 4, _>(|i| {
+            let start = if i == 3 { 137 } else { 0 };
+            CompiledNote {
+                start,
+                off: start + 640,
+                lane: i as u8,
+                key: [24, 31, 36, 40][i],
+                velocity: 100,
+                note_tick: start / 25,
+            }
+        });
+        let node = |cutoff, resonance| {
+            let mut patch = Patch::wobble();
+            patch.filter_enabled = [true, false];
+            patch.filters[0].cutoff_hz = cutoff;
+            patch.filters[0].resonance = resonance;
+            patch.oscillators[0].unison = 1;
+            patch.oscillators[0].pos = 0.5;
+            patch.levels = [0.45, 0.];
+            ForgeNode::prepare(map, patch, &notes).unwrap()
+        };
+        let make = |cutoff, resonance| {
+            let fast = node(cutoff, resonance);
+            assert!(fast.dependencies.low.is_some());
+            let mut generic = node(cutoff, resonance);
+            generic.dependencies.low = None;
+            [fast, generic]
+        };
+        let mut first = make(800., 0.35);
+        let mut edit = make(2300., 0.35);
+        let mut changed = make(2300., 0.7);
+        let compare = |[fast, generic]: &mut [ForgeNode; 2], start: i64| {
+            let at = array::from_fn::<_, 257, _>(|i| start + i as i64);
+            let (mut l, mut r, mut a, mut b) = ([0.; 257], [0.; 257], [0.; 257], [0.; 257]);
+            fast.render(&at, &mut l, &mut r);
+            generic.render(&at, &mut a, &mut b);
+            assert_eq!(l.map(f32::to_bits), a.map(f32::to_bits));
+            assert_eq!(r.map(f32::to_bits), b.map(f32::to_bits));
+            assert!(l.iter().any(|x| x.abs() > 0.0001));
+            assert_eq!((fast.invalid_samples(), generic.invalid_samples()), (0, 0));
+        };
+        crate::alloc_guard::assert_no_alloc(|| {
+            compare(&mut first, 0);
+            for (dst, src) in edit.iter_mut().zip(&mut first) {
+                assert!(dst.transfer_from(src));
+            }
+            compare(&mut edit, 257);
+            compare(&mut edit, 514);
+            compare(&mut edit, 771);
+            compare(&mut edit, 51);
+            for (dst, src) in changed.iter_mut().zip(&mut edit) {
+                assert!(!dst.transfer_from(src));
+            }
+            compare(&mut changed, 308);
+        });
+    }
 
     #[test]
     fn automated_log_base_cache_matches_uncached_matrix_bits() {
