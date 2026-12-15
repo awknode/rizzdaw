@@ -607,3 +607,28 @@ This pin predates the G8 output-directory fix. The follow-up `1d97a8c`
 adds only `cdc627a` review evidence and `372729a` generator safety and tests.
 `python3 -B examples/styles/test_sound.py -v` passed 3/3 on that pin. A
 new full run was submitted before publication.
+
+### J1 verified playback probe and rack binding · `b005fe8` + `3ac092a`
+
+`nl1-journey1-b4ac23688c.log`, base `d24a7d1`: 87 tests passed. Formatting
+and `cargo clippy --locked -p rizzdaw-cli -p rizz-engine --all-targets -- -D warnings`
+passed. The release probe ran with:
+
+```sh
+cargo test --release --locked -p rizzdaw-cli --test forge_j1 -- --include-ignored --nocapture --test-threads=1
+```
+
+| BPM | Detected | 200–2000 Hz peak-to-trough | Peak |
+|---|---|---|---|
+| 140 | 7.00 Hz | 27.55 dB | −27.23 dBFS |
+| 150 | 7.50 Hz | 27.55 dB | −27.35 dBFS |
+
+An explicit patch played C1 for eight bars after conversion and reopening.
+PCM agreed exactly at 64/256/480/512/4096 and for bars 3–6 replayed from
+origin. The 16-unison allocation check passed. Factory preset selection,
+agent exposure and hands-on macro checks are still open.
+
+`nl1-panels-d5002ecdd9.log`: 45 DSP, 35 engine and seven CLI tests passed.
+The isolated archive lacked the Markdown referenced by U3; UI, desktop and
+strict Clippy were blocked. `71a4fa9` packages the guide in the UI crate;
+these stages require a rerun.

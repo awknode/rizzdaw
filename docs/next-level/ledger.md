@@ -98,7 +98,7 @@ scheduled separately, at most four jobs across the host.
 | U0 | T-221 | A | A | accepted | Hidden Filter gesture `4adba94`, 24 unit and 11 view tests; [25 ranked findings](../evidence/T-221-ux-audit.md) and [re-review](../evidence/T-221-review-linux.md) `fcad558`; `291875b` → `06f889c` |
 | K8 | T-222 | F | F | accepted | Corrected split builds, cycles and CLI tests `470cbed`, [approval](../evidence/T-222-review-linux.md) `01a65eb`, merged `5d3248c`; 7 Studio generator tests passed at `fa8e817` |
 | T5 | T-223 | F | F | blocked | `352bcc9` needs atomic multi-cue undo and modulation coverage |
-| D2 | T-224 | I | A | active | [Windows worksheet](https://github.com/mojomast/rizzdaw/blob/774cb09/docs/handoff/next-level-nl1-windows.md) updated for `3c0ff06`; [sidechain and mixer captures](https://github.com/mojomast/rizzdaw/tree/ef99035/docs/evidence/nl1-visuals) on task branch |
+| D2 | T-224 | I | A | active | [Windows worksheet](https://github.com/mojomast/rizzdaw/blob/ee68b94/docs/handoff/next-level-nl1-windows.md) updated for `1d97a8c`; [sidechain and mixer captures](https://github.com/mojomast/rizzdaw/tree/ef99035/docs/evidence/nl1-visuals) on task branch |
 
 ### Routing and windows · 2026-12-14
 
@@ -123,7 +123,7 @@ after the ready wobble critical path. Bases are pinned at assignment.
 | B8 | T-262 | F → A | A | accepted | Original T-233 reservation fulfilled by `task/T-262-nl-b8`, one assignment only. J7 engine numbers and four-call CLI `0bdb035` passed at `57c5658`; [review](../evidence/nl1-routing-style-review.md) `5c369b1` |
 | W0 | T-234 | A | A | accepted | `1420981` → `0c13c46`; [review](../evidence/T-234-review-linux.md) `5df0396`; merged `ff15c9a` |
 | W1 | T-235 | F → A | A | accepted | Local Linux: `7b4c632` → `3150398`, [review](../evidence/nl1-queue-review.md), 3 host + 12 mixer journeys passed, 1 ignored; 31 UI cases passed at `74d6e9f`. [Detach and return capture](https://github.com/mojomast/rizzdaw/tree/ef9903522cfcff96b415cf91844af3e212cdfe2f/docs/evidence/nl1-visuals). J8 native Windows still open |
-| W2 | T-236 | F | F | ready | W1 + B6 accepted; serialize shared mixer view-model and Return menu with B7 |
+| W2 | T-236 | F → lead | A | active | `c23bb11` group folding, layout and minimap model based on B7 `650cd21`; lead wiring the detached view |
 | W3 | T-237 | F | F | blocked | W1; NL2 extra panels |
 
 NL1 gates: J1–J3, J7 (except plugins) and J8. For routing v1 retain
@@ -307,10 +307,12 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | K7 | T-259 | A | A | accepted | Seven seeded styles `86ac9ff`; [reader and pickup approval](../evidence/nl1-bass-host-review.md), [64-bar boundary approval](../evidence/nl1-bank-review.md) `dbf568f`. `cffe964` passed integrated Linux gate `3c0ff06` |
 | V11 | T-261 | lead | A | accepted | [Review](../evidence/nl1-bank-review.md) `dbf568f`. `10752b9` → `cc59768`. All 48 recipes under 5.6 ms each in release, with mip levels. T-260 remains unallocated. |
 | G6 | T-263 | A | A | accepted | `688b5fb` → `19a5554` style list, new-song and section insertion for minimal pack. CLI + MCP passed `57c5658`. [Review](../evidence/nl1-routing-style-review.md) `5c369b1`. G1 supplies dubstep content |
-| G8 | T-264 | A | A | review | `900742f` seven procedural sounds. [Review](../evidence/nl1-editor-preflight-review.md) → `372729a` fresh output and exclusive WAVs, three tests and assets passed; safety re-review pending |
-| X9 | T-265 | A | A | active | `ef54827` chains, docs and visualizations; Studio connecting real readings |
-| U3 | T-266 | A | A | active | `00c5e31` registry help and view-model; Studio wiring F1 and hover |
-| U5 | T-267 | A | A | active | `8ff3a4a` shared controls incl. timing fixture fix queued for rerun; Studio wiring device knobs; live ranges depend on M2 |
+| G8 | T-264 | A | A | accepted | `900742f` seven procedural sounds. [Review](../evidence/nl1-editor-preflight-review.md) → `372729a` fresh output and exclusive WAVs, three tests and assets passed; [approval](../evidence/nl1-panels-preflight-review.md) `4f5f8a7` |
+| X9 | T-265 | A | A | active | `ebe79f9` chains, docs, visualizations and real telemetry; desktop recheck pending |
+| U3 | T-266 | A | A | active | `71a4fa9` registry hover, F1, offline guide packaging correction; recheck pending |
+| U5 | T-267 | A | A | active | `234e339` shared controls and device knobs; live ranges depend on M2 |
+| U1 | T-268 | F → A | A | active | Studio: first-run gallery and nonblocking tour, G6 available |
+| U2 | T-269 | F → A | A | active | Studio: unified browser, search and target selection |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -600,3 +602,12 @@ passed in `nl1-gesture-7f6614e6eb.log`. `cdc627a` closes the controls and
 meter display findings, `5c369b1` covers render integration. The B7 and W2
 dependencies are clear. Studio continues from `2a29db9` with T-267, T-266
 and T-265. [Verification notes](../evidence/next-level-nl1-linux.md).
+
+### G8 · 40/64 NL1 accepted locally
+
+`4f5f8a7` closes G8 and approves M7 pattern binding within scope. The J1
+release probe and M2 rack branch passed 87 combined tests. `34606ce` accepts
+the verified self-contained worker. `99282dd` covers the seven live Forge
+destinations. Audio retains the plan/render lease for prepared playback on
+T-251, and adds T-250 save regressions. Studio's corrected U3 guide packaging
+and U5 controls need a host batch. The `1d97a8c` gate supersedes `8cd0760`.
