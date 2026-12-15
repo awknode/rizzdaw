@@ -55,6 +55,29 @@ their routes. Both tracks can sound together, so check the level. Unfreeze
 first. Groups, returns, invalid routing, unsupported link or plugin automation
 data, and devices with opaque extra settings cannot be copied safely here.
 
+## Edit time across all tracks
+
+Place the playhead where the change should begin. Set **Timeline bars**
+to 1–64 (3,840 ticks per bar), then choose **Insert bars** to open a gap
+or **Delete bars** to close one. The start stays at the playhead, even
+between beats. Choose **Duplicate** beside a section to insert a copy
+immediately after it. Each operation takes one Undo or Redo.
+
+Ranges include the start and exclude the end. Crossing clips split at the
+cut, keeping their source offsets and existing source links. Section copies
+share media but have independent clip identities and no source links.
+Markers, sections and loop boundaries follow the edit. Removing an entire
+loop clears it.
+
+Mix, effect, instrument-step and rack macro points move with the music,
+including dormant macro lanes. Duplication copies points inside the range;
+it adds no boundary points, so ramps can stretch. Transport-synced LFOs
+and steps keep their rates and phases. Followers still use their input.
+
+Unfreeze affected tracks first. Edits that would retime Forge prints or
+their embedded scores are blocked. Unsupported cue, modulation, automation
+or affected link data also stops the whole edit, preserving the project.
+
 ## Navigate and organize
 
 Enter a name, then add a marker at the playhead or make a section spanning
