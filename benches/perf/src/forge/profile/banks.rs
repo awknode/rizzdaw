@@ -6,6 +6,9 @@ use rizz_core::ConstantTempoMap;
 use rizz_engine::forge_node::ForgeNode;
 use std::collections::BTreeSet;
 
+#[cfg(test)]
+mod focus;
+
 // Pass-five layout estimate: recipe frames × mip levels × cells × cubic row.
 // Excludes Arc, allocator overhead and transient FFT buffers. Only a subset of
 // cells is touched during playback at the fixture's fixed morph position.
