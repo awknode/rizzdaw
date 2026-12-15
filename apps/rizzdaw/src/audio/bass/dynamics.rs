@@ -7,6 +7,9 @@ use rizz_core::{
 };
 use std::sync::atomic::AtomicU64;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone)]
 enum Source {
     Single(Meter),
@@ -83,7 +86,7 @@ impl Readings {
             {
                 if let Some(g) = self.gains.get_mut(&slot.id()) {
                     g.enabled = slot.enabled()
-                        && matches!(slot.kind(),DeviceKind::Builtin(k) if *k==g.kind);
+                        && matches!(slot.kind(), DeviceKind::Builtin(k) if *k == g.kind);
                 }
             }
         }

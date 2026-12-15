@@ -158,7 +158,7 @@ impl Factory {
             };
             let id = slot.id();
             if plan.device_available(id) != Some(true)
-                || !previous.is_some_and(|p| p.device_available(id) == Some(true))
+                || previous.is_none_or(|p| p.device_available(id) != Some(true))
             {
                 continue;
             }
