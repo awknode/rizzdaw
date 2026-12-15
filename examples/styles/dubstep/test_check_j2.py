@@ -1,0 +1,140 @@
+"""Synthetic J2 scoring regressions. No executable, model or audio files needed."""
+from copy import deepcopy
+import io
+import struct
+import unittest
+
+import check_j2 as j2
+
+
+PACK = j2.load((j2.HERE / 'style.json').read_bytes())
+SOURCES = {t['role']: t['source'] for t in PACK['tracks']}
+RATES = [s['rate'] for s in SOURCES['bass']['forge']['set']['lfo1.pattern']['steps']]
+HZ = {'1/4': 140/60, '1/8': 280/60, '1/8T': 7, '1/16': 560/60}
+
+
+def reports(first=25):
+    last, start, end = {25: (40, 1974857, 3291429), 57: (64, 4608000, 5266286)}[first]
+    grid = [round((bar * 16 + i) * 720000 / 140) for bar in range(first-1, last, 4)
+            for i in (0, 6, 16, 27, 32, 38, 46, 48, 60)]
+    master = dict(version=1, tap='master', track=None, grid_bpm=140, sample_rate_hz=48000,
+                  start_sample=start, end_sample=end, per_bar=[], per_beat=[],
+                  summary=dict(tempo_bpm=139.5, integrated_lufs=-11, sub_correlation_ratio=.95,
+                               true_peak_estimate_dbtp=-1, clipped_samples=0),
+                  kicks=[dict(at_sample=t, dip_db=None) for t in grid])
+    for b in range(first, last + 1):
+        # Only a uniform bar gets a usable bar reading. The opposite scope
+        # deliberately disagrees, including on the first bar of Drop 2.
+        uniform = b in (27, 33, 39, 57, 63)
+        master['per_bar'].append(dict(bar=b, snare_on_three=True,
+                                      journey=dict(division='1/8T', rate_hz=7) if uniform else None))
+        for beat in range(1, 5):
+            rate = RATES[((b - 1) % 6) * 4 + beat - 1]
+            reading = dict(division=rate, rate_hz=HZ[rate]) if not uniform else None
+            master['per_beat'].append(dict(bar=b, beat=beat, journey=reading))
+    bass = deepcopy(master)
+    bass.update(tap='track_post_fader', track='bass', summary={})
+    for k in bass['kicks']:
+        k['dip_db'] = 3
+    for row in bass['per_bar']:
+        row['snare_on_three'] = False
+    return first, last, master, bass, RATES, grid
+
+
+class Score(unittest.TestCase):
+    def test_two_ranges_and_oracle(self):
+        results = [j2.score(*reports(first)) for first in (25, 57)]
+        self.assertTrue(all(r['passed'] for r in results))
+        self.assertEqual([row['bar'] for r in results for row in r['journey'] if row['scope'] == 'bar'],
+                         [27, 33, 39, 57, 63])
+        self.assertEqual([r['matched_kicks'] for r in results], [36, 18])
+        self.assertEqual(j2.pooled(results)['rate_bars'], 24)
+
+    def test_every_changing_beat_and_uniform_bar(self):
+        args = reports(57)
+        bass = args[3]
+        bass['per_bar'][0]['journey']['rate_hz'] = 7.21
+        self.assertTrue(j2.score(*args)['passed'])
+        bass['per_bar'][0]['journey']['rate_hz'] = 7.211
+        bass['per_beat'][7].update(journey={'division':'none', 'rate_hz':None},
+                                   wobble={'division':'1/4', 'rate_hz':140/60})
+        result = j2.score(*args)
+        self.assertEqual(result['rate_bars'], 6)
+        self.assertTrue(result['passed'])
+        del bass['per_beat'][8]['journey']
+        self.assertFalse(j2.score(*args)['checks']['rate'])
+
+    def test_master_thresholds(self):
+        args = reports()
+        master = args[2]
+        master['summary'].update(tempo_bpm=140.5, integrated_lufs=-7)
+        master['per_bar'][0]['snare_on_three'] = False
+        self.assertTrue(j2.score(*args)['passed'])
+        master['per_bar'][1]['snare_on_three'] = False
+        master['summary'].update(tempo_bpm=140.501, integrated_lufs=-6.99, sub_correlation_ratio=.949,
+                                 true_peak_estimate_dbtp=-.999, clipped_samples=False)
+        checks = j2.score(*args)['checks']
+        self.assertEqual({k for k, ok in checks.items() if not ok},
+                         {'tempo', 'snare', 'mono', 'loudness', 'estimated_peak', 'clean'})
+        for k in master['summary']:
+            master['summary'][k] = None
+        self.assertFalse(j2.score(*args)['passed'])
+
+    def test_bad_capture(self):
+        for field, bad in [('tap', 'master'), ('track','sub'), ('version',True), ('grid_bpm',139),
+                           ('sample_rate_hz',44100), ('start_sample',0), ('end_sample',3291430)]:
+            args = reports()
+            args[3][field] = bad
+            with self.assertRaises(ValueError, msg=field):
+                j2.score(*args)
+        args = reports()
+        args[2]['per_bar'][0]['snare_on_three'] = 1
+        with self.assertRaises(ValueError):
+            j2.score(*args)
+
+    def test_every_kick(self):
+        args = reports()
+        hits = args[3]['kicks']
+        for dip in (None, 2.999, True):
+            hits[0]['dip_db'] = dip
+            self.assertFalse(j2.score(*args)['checks']['dip'])
+        hits.pop(0)
+        result = j2.score(*args)
+        self.assertFalse(result['passed'])
+        self.assertIsNone(result['kicks'][0]['detected_sample'])
+        self.assertEqual(result['matched_kicks'], 35)
+        args = reports()
+        for tap in args[2:4]:
+            tap['kicks'].insert(1, dict(at_sample=1974858, dip_db=None))
+        result = j2.score(*args)
+        self.assertFalse(result['checks']['dip'])
+        self.assertEqual(result['unmatched_detections'][0]['at_sample'], 1974858)
+        args = reports()
+        for tap in args[2:4]:
+            tap['kicks'][0]['at_sample'] += 1440
+        self.assertTrue(j2.score(*args)['passed'])
+        for tap in args[2:4]:
+            tap['kicks'][0]['at_sample'] += 1
+        self.assertFalse(j2.score(*args)['checks']['kick_coverage'])
+
+    def test_current_rack_and_expression_guard(self):
+        rack = deepcopy(SOURCES['kick']['rack'])
+        self.assertEqual(j2.kick_steps(rack), [0, 6, 16, 27, 32, 38, 46, 48, 60])
+        rack['pads'][0]['mute'] = True
+        with self.assertRaises(ValueError):
+            j2.kick_steps(rack)
+
+    def test_pcm_geometry_without_payload(self):
+        n = 5266286 * 6
+        for channels in (2, 1):
+            fmt = struct.pack('<HHIIHH', 1, channels, 48000, 288000, 6, 24)
+            header = struct.pack('<4sI8sI', b'RIFF', n+36, b'WAVEfmt ', 16) + fmt + struct.pack('<4sI', b'data', n)
+            if channels == 2:
+                self.assertEqual(j2.pcm_offset(io.BytesIO(header), n+44), 44)
+            else:
+                with self.assertRaises(ValueError):
+                    j2.pcm_offset(io.BytesIO(header), n+44)
+
+
+if __name__ == '__main__':
+    unittest.main()
