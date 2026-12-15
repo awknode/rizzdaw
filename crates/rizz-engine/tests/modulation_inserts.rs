@@ -608,6 +608,8 @@ fn audio_dependency_wins_over_feedback_and_missing_key_is_dormant() {
 
 #[test]
 fn modulation_ring_uses_resolved_routes_and_follows_fast_writes() {
+    use rizz_engine::modulators::InsertRoute;
+
     let mut p = Proj::new();
     let pan = builtin(BuiltinKind::GainPan);
     let id = pan.id();
@@ -617,16 +619,110 @@ fn modulation_ring_uses_resolved_routes_and_follows_fast_writes() {
     let mut missing = follower(rizz_core::TrackId::new(), id);
     missing["slot"] = json!(3);
     let original = track(vec![]).with_devices(vec![pan.into()]);
-    p.add_track(modulated(original.clone(), vec![downward, upward, missing]));
+    p.add_track(modulated(original.clone(), vec![upward, missing, downward]));
     let plan = fresh(&p, 512);
     // At centre, the signed unipolar route moves down by at most 1/4;
     // the other source moves in either direction by 1/8. Missing keys do nothing.
     assert_eq!(plan.modulation_range(id, "pan"), Some([0.125, 0.5, 0.625]));
     assert_eq!(plan.modulation_range(id, "gain_db"), None);
+    let observed = || plan.modulation_reading(id, "pan").unwrap();
+    let initial = observed();
+    assert_eq!(initial.generation, plan.generation());
+    assert_eq!(initial.device, id);
+    assert_eq!(initial.desc.key, "pan");
+    assert_eq!(initial.target_plain, None);
+    assert_eq!(
+        initial.routes,
+        &[
+            InsertRoute {
+                source: (original.id(), 1),
+                depth: -0.25,
+                bipolar: false
+            },
+            InsertRoute {
+                source: (original.id(), 2),
+                depth: 0.125,
+                bipolar: true
+            },
+        ]
+    );
+    let mut driver = OfflineRenderer::new(plan.clone(), 512).unwrap();
+    guarded(&mut driver, 100);
+    // Square is high in the first half period. Both routes together
+    // subtract 1/8 of the normalized range from the center (plain -0.25).
+    assert_eq!(observed().target_plain, Some(-0.25));
     plan.device_params(id).unwrap().set(1, 0.875);
     assert_eq!(plan.modulation_range(id, "pan"), Some([0.5625, 0.9375, 1.]));
+    assert_eq!(observed().target_plain, None);
+    plan.device_params(id).unwrap().set(1, 0.);
+    assert_eq!(observed().target_plain, Some(-0.25));
+    plan.device_params(id).unwrap().set(1, 0.875);
+    guarded(&mut driver, 100);
+    assert_eq!(observed().target_plain, Some(0.625));
     p.replace_track(original);
     assert_eq!(fresh(&p, 512).modulation_range(id, "pan"), None);
+}
+
+#[test]
+fn windowed_reading_expires_even_if_the_last_target_was_clipped() {
+    let mut p = Proj::new();
+    let pan = builtin(BuiltinKind::GainPan);
+    let id = pan.id();
+    let factory = TestFactory::default().with(id, || Box::new(ReadPan));
+    let mut motion = slot(7, &[id], "pan", 1.);
+    motion["source"]["depth_window"] = json!({"start_tick":2,"end_tick":4});
+    let t = hard_left(track(vec![])).with_devices(vec![pan.into()]);
+    p.add_track(modulated(t, vec![motion]));
+    for size in [64, 256, 480, 512, 4096] {
+        let plan = Arc::new(p.compile_with(&factory, size));
+        let mut driver = OfflineRenderer::new(plan.clone(), size).unwrap();
+        let target = || plan.modulation_reading(id, "pan").unwrap().target_plain;
+        // At 120 BPM, the half-open window is exactly samples 50..100.
+        assert_eq!(guarded(&mut driver, 50), [0.; 50]);
+        assert_eq!(target(), None);
+        assert_eq!(guarded(&mut driver, 50), [1.; 50]);
+        assert_eq!(target(), Some(1.));
+        assert_eq!(guarded(&mut driver, 1), [0.]);
+        assert_eq!(target(), None);
+    }
+}
+
+#[test]
+fn last_target_during_seek_padding_is_distinct_from_a_new_write() {
+    use rizz_core::{Ticks, engine_api::TransportCmd};
+    let mut p = Proj::new();
+    let pan = builtin(BuiltinKind::GainPan);
+    let id = pan.id();
+    let factory = TestFactory::default().with(id, || Box::new(ReadPan));
+    let t = hard_left(track(vec![]))
+        .with_devices(vec![builtin(BuiltinKind::Compressor).into(), pan.into()]);
+    let mut window = slot(7, &[id], "pan", 0.25);
+    window["source"]["depth_window"] = json!({"start_tick":0,"end_tick":2});
+    let mut missing = follower(rizz_core::TrackId::new(), id);
+    missing["slot"] = json!(0);
+    let continuous = slot(4, &[id], "pan", 0.125);
+    p.add_track(modulated(t, vec![window, missing, continuous]));
+    let plan = Arc::new(p.compile_with(&factory, 64));
+    let mut driver = OfflineRenderer::new(plan.clone(), 64).unwrap();
+    let read = || plan.modulation_reading(id, "pan").unwrap();
+    let slots = || read().routes.iter().map(|r| r.source.1).collect::<Vec<_>>();
+    assert_eq!(slots(), [4, 7]);
+    assert_eq!(guarded(&mut driver, 64), [0.; 64]);
+    assert_eq!(read().target_plain, None);
+    assert_eq!(guarded(&mut driver, 16), [0.75; 16]);
+    assert_eq!(read().target_plain, Some(0.75));
+    // A seek to sample 100 skips the window. During compensation the old
+    // observation remains, while PCM is zero. The first aligned span ends
+    // with just slot 4 contributing. Both routes remain in the plan.
+    driver
+        .handle_mut()
+        .transport(TransportCmd::Seek(Ticks(4)))
+        .unwrap();
+    assert_eq!(guarded(&mut driver, 64), [0.; 64]);
+    assert_eq!(read().target_plain, Some(0.75));
+    assert_eq!(guarded(&mut driver, 16), [0.25; 16]);
+    assert_eq!(read().target_plain, Some(0.25));
+    assert_eq!(slots(), [4, 7]);
 }
 
 #[test]
@@ -672,11 +768,21 @@ fn delayed_lanes_sum_before_clamping_across_loops_and_swaps() {
         // Flow's +0.5 pan base is three quarters through the descriptor;
         // display the possible travel, not the current modulated sample.
         assert_eq!(plan.modulation_range(id, "pan"), Some([0., 0.75, 1.]));
-        renderer
-            .handle_mut()
-            .submit_plan(Arc::new(p.compile_with(&factory, size)))
-            .unwrap();
+        let reading = plan.modulation_reading(id, "pan").unwrap();
+        assert_eq!(
+            (reading.base_plain, reading.target_plain),
+            (0.5, Some(0.75))
+        );
+        let next = Arc::new(p.compile_with(&factory, size));
+        assert_ne!(reading.generation, next.generation());
+        assert_eq!(next.modulation_reading(id, "pan"), None);
+        renderer.handle_mut().submit_plan(next.clone()).unwrap();
         assert_no_alloc(|| renderer.render_into(&mut left[780..], &mut right[780..]));
+        assert_eq!(
+            next.modulation_reading(id, "pan").unwrap().target_plain,
+            Some(0.75)
+        );
+        assert_eq!(plan.modulation_reading(id, "pan"), Some(reading));
         assert_eq!(plan.device_params(id).unwrap().get(1), 0.);
         // 120 BPM at 48 kHz: 25 samples/tick. The compressor delays the
         // timeline by 64 samples. Two signed depths sum to ±1/8 of travel.
