@@ -228,6 +228,66 @@ fn insert_bar_splits_crossing_clip_and_moves_every_anchor() {
 }
 
 #[test]
+fn multi_cue_edits_and_clips_share_one_undo_and_redo() {
+    for op in [
+        TimeOp::Insert {
+            at: 3840,
+            len: 3840,
+        },
+        TimeOp::Delete {
+            at: 3840,
+            len: 3840,
+        },
+        TimeOp::Duplicate {
+            start: 3840,
+            end: 7680,
+        },
+    ] {
+        let mut editor = make_editor(&[(0, 10000), (8000, 400)], true);
+        let before = Arc::clone(editor.document());
+        let old_cues = cue_spans(&editor);
+        let old_clips = spans(&editor);
+        time::apply(&mut editor, op).unwrap();
+        let after = Arc::clone(editor.document());
+        assert_ne!(cue_spans(&editor), old_cues);
+        assert_ne!(spans(&editor), old_clips);
+        assert_eq!(editor.undo_len(), 1);
+        editor.apply(ModelAction::Undo).unwrap();
+        assert!(Arc::ptr_eq(&before, editor.document()));
+        assert_eq!(editor.undo_len(), 0);
+        editor.apply(ModelAction::Redo).unwrap();
+        assert!(Arc::ptr_eq(&after, editor.document()));
+        assert_eq!(editor.undo_len(), 1);
+    }
+}
+
+#[test]
+fn invalid_final_sheet_cannot_commit_an_earlier_loop_change() {
+    let mut editor = make_editor(&[(0, 960)], true);
+    let before = Arc::clone(editor.document());
+    let generation = editor.edit_generation();
+    let duplicate = rizz_ui::model::sections::Cue {
+        label: "Repeated marker".into(),
+        color: 0,
+        start_ticks: 123,
+        end_ticks: None,
+    };
+    let result = editor.commit_timeline(
+        "Invalid sheet",
+        &[Edit::SetLoop {
+            range: None,
+            enabled: false,
+        }],
+        vec![],
+        Some(vec![duplicate.clone(), duplicate]),
+    );
+    assert!(result.is_err());
+    assert!(Arc::ptr_eq(&before, editor.document()));
+    assert_eq!(editor.edit_generation(), generation);
+    assert_eq!(editor.undo_len(), 0);
+}
+
+#[test]
 fn clip_and_automation_edit_is_one_undo_without_project_cues() {
     let mut editor = make_editor(&[(0, 960), (2000, 4000), (3840, 960)], false);
     let before = editor.document().clone();

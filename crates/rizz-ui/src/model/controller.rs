@@ -280,6 +280,64 @@ impl DocumentController {
         Ok(true)
     }
 
+    /// Stage a synchronous time edit and publish its clips, loop, track
+    /// envelopes and complete marker/section sheet in one history entry.
+    ///
+    /// # Errors
+    /// Rejects active gestures, non-timeline commands, missing or repeated
+    /// track IDs and invalid snapshots without changing selection or history.
+    pub fn commit_timeline(
+        &mut self,
+        label: &str,
+        commands: &[EditCommand],
+        lanes: Vec<(TrackId, rizz_core::Passthrough)>,
+        cues: Option<Vec<super::sections::Cue>>,
+    ) -> Result<(), String> {
+        if self.undo.in_gesture() {
+            return Err("Finish the current edit first".into());
+        }
+        let mut next = self.document().clone();
+        for command in commands {
+            if !matches!(
+                command,
+                EditCommand::AddClip { .. }
+                    | EditCommand::DeleteClips { .. }
+                    | EditCommand::SetLoop { .. }
+            ) {
+                return Err("Expected a clip or loop change".into());
+            }
+            next = apply(&next, command).map_err(|e| e.to_string())?;
+        }
+        if !lanes.is_empty() {
+            let count = lanes.len();
+            let mut updates: std::collections::HashMap<_, _> = lanes.into_iter().collect();
+            if updates.len() != count {
+                return Err("Duplicate timeline track".into());
+            }
+            let mut tracks = next.tracks().to_vec();
+            for track in &mut tracks {
+                if let Some(data) = updates.remove(&track.id()) {
+                    *track = Arc::new((**track).clone().with_passthrough(data));
+                }
+            }
+            if !updates.is_empty() {
+                return Err("Timeline track no longer exists".into());
+            }
+            next = Arc::new((*next).clone().with_tracks(tracks));
+        }
+        if let Some(cues) = cues {
+            next = Arc::new(super::sections::replace(&next, cues)?);
+        }
+        if rizz_core::validate::has_errors(&rizz_core::validate(&next)) {
+            return Err("Invalid timeline edit. Original preserved.".into());
+        }
+        if next != *self.document() {
+            self.undo.push(label, next);
+            self.after_document_change();
+        }
+        Ok(())
+    }
+
     /// Commit a validated routing transaction, including any new bus and
     /// native inserts, as a single undo step. The host computes it synchronously.
     pub fn commit_routing(&mut self, label: &str, next: Document) -> Result<(), String> {

@@ -6,8 +6,8 @@ use rizz_core::time::TimeMap;
 use rizz_core::{
     Clip, ClipId, ConstantTempoMap, Document, Passthrough, Samples, Ticks, Track, TrackId,
 };
-use rizz_ui::model::sections::{Cue, CueEdit};
-use rizz_ui::model::{DocumentController, ModelAction, UiModel};
+use rizz_ui::model::DocumentController;
+use rizz_ui::model::sections::Cue;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -626,8 +626,7 @@ struct TrackEdit {
 
 struct Plan {
     tracks: Vec<TrackEdit>,
-    cue_deleted: Vec<Cue>,
-    cue_added: Vec<Cue>,
+    cues: Option<Vec<Cue>>,
     loop_changed: bool,
     loop_range: Option<(Ticks, Ticks)>,
     loop_enabled: bool,
@@ -635,10 +634,7 @@ struct Plan {
 
 impl Plan {
     fn changed(&self) -> bool {
-        !self.tracks.is_empty()
-            || !self.cue_deleted.is_empty()
-            || !self.cue_added.is_empty()
-            || self.loop_changed
+        !self.tracks.is_empty() || self.cues.is_some() || self.loop_changed
     }
 }
 
@@ -656,16 +652,7 @@ fn plan(doc: &Document, op: TimeOp) -> Result<Plan, String> {
     }
     let old_cues = read_cues(doc)?;
     let new_cues = transform_cues(&old_cues, op)?;
-    let mut remaining = new_cues;
-    let mut cue_deleted = Vec::new();
-    for cue in &old_cues {
-        if let Some(i) = remaining.iter().position(|c| c == cue) {
-            remaining.remove(i);
-        } else {
-            cue_deleted.push(cue.clone());
-        }
-    }
-    let cue_added = remaining;
+    let cues = (old_cues != new_cues).then_some(new_cues);
     let old_loop = doc.loop_range().map(|(a, b)| (a.get(), b.get()));
     let new_loop = transform_loop(old_loop, op)?;
     let loop_changed = new_loop != old_loop || (new_loop.is_none() && doc.loop_enabled());
@@ -685,8 +672,7 @@ fn plan(doc: &Document, op: TimeOp) -> Result<Plan, String> {
     }
     Ok(Plan {
         tracks,
-        cue_deleted,
-        cue_added,
+        cues,
         loop_changed,
         loop_range: new_loop.map(|(a, b)| (Ticks(a), Ticks(b))),
         loop_enabled,
@@ -698,17 +684,7 @@ pub(super) fn apply(editor: &mut DocumentController, op: TimeOp) -> Result<(), S
     if !plan.changed() {
         return Err("Nothing on the timeline changes at this position.".into());
     }
-    let old = editor.document().clone();
-    let mut next = editor.clone();
-    // CR-draft-T-223: the public controller cannot stage project extension
-    // data in the same gesture as core edits. Keep cue edits last-safe and
-    // staged on a clone; delete before add so intermediate sets stay valid.
-    for cue in &plan.cue_deleted {
-        let _ = next.apply(ModelAction::Cue(CueEdit::Delete(cue.clone())))?;
-    }
-    for cue in &plan.cue_added {
-        let _ = next.apply(ModelAction::Cue(CueEdit::Add(cue.clone())))?;
-    }
+    let old = editor.document();
     let mut commands = Vec::new();
     let mut delete_ids = Vec::new();
     for edit in &plan.tracks {
@@ -733,21 +709,10 @@ pub(super) fn apply(editor: &mut DocumentController, op: TimeOp) -> Result<(), S
             enabled: plan.loop_enabled,
         });
     }
-    let recipes: Vec<_> = plan
+    let recipes = plan
         .tracks
-        .iter()
-        .filter_map(|e| e.passthrough.clone().map(|p| (e.id, p)))
+        .into_iter()
+        .filter_map(|e| e.passthrough.map(|p| (e.id, p)))
         .collect();
-    if !commands.is_empty() || !recipes.is_empty() {
-        next.apply(ModelAction::BeginGesture(op.label().into()))?;
-        if !commands.is_empty() {
-            next.edit_batch(&commands).map_err(|e| e.to_string())?;
-        }
-        for (track, data) in recipes {
-            next.edit_recipes(op.label(), track, data, |_| Ok(None))?;
-        }
-        next.apply(ModelAction::EndGesture)?;
-    }
-    *editor = next;
-    Ok(())
+    editor.commit_timeline(op.label(), &commands, recipes, plan.cues)
 }

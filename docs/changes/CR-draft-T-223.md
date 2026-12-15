@@ -2,7 +2,9 @@
 
 ## Status
 
-Draft, 2026-12-14. Approver pending.
+Superseded by the scoped `DocumentController::commit_timeline` UI method,
+2026-12-15. The unrestricted `edit_document` proposal below is not needed.
+No frozen core API is changed.
 
 ## Reason
 
@@ -61,6 +63,13 @@ project/track/clip passthrough is preserved by the caller's candidate.
 `cargo fmt --check`, `git diff --check`, and (once a build slot exists)
 `cargo test -p rizz-ui`, `cargo test -p rizzdaw arrange::time_tests`.
 
-## Status
+## Integration decision
 
-draft — 2026-12-14, approver pending.
+The host stages clip additions/deletions, loop changes, track lane data and
+an optional complete cue sheet. The UI rejects a live gesture, unrelated
+commands, unknown or duplicate track IDs, malformed or future cue sheets and
+invalid final documents before publishing one undo snapshot. It reuses the
+ordinary cue writer, including its explicit empty-sheet convention. No caller
+can install an arbitrary document. The time edit tests exercise multi-cue
+undo/redo and a late sheet error after a valid loop change. Runtime checks
+are required before T5 acceptance.
