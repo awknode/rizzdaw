@@ -1,10 +1,12 @@
 """Local, fixed-argv CLI adapter. No provider credentials in the child environment."""
 import array
+import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -15,7 +17,7 @@ from grading import TASKS
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ('actions', 'inspect', 'plan', 'apply', 'render', 'listen', 'critique', 'style')
 OPS = set('tempo mix master audio clip rack compose style route add_return routing_recipe '
-          'bus insert device loop forge forge_rack modulate automate wobble riser trim '
+          'bus insert device loop forge forge_rack modulate automate wobble riser trim notes tone '
           'crossfade uncrossfade'.split())
 STEMS = ('Kick', 'Ghost', 'Bass', 'Pad', 'Drums')
 LABEL = r'[A-Za-z0-9][A-Za-z0-9 _-]{0,62}'
@@ -120,12 +122,55 @@ def validate(task, name, args, assets):
         walk(fields)
 
 
+def local(path):
+    for p in (path.absolute(), *path.absolute().parents):
+        demand(not p.is_symlink() and not (getattr(p.stat(), 'st_file_attributes', 0) & 0x400),
+               'unsafe_link')
+
+
 def sibling(root, filename, limit):
     demand(re.fullmatch(WAV, filename) or filename in ('Song.rizz.json', 'style.json'), 'unsafe_asset')
+    demand(not re.fullmatch(r'(?:con|prn|aux|nul|com[0-9]|lpt[0-9])\.wav', filename, re.I), 'unsafe_asset')
     file = root / filename
+    local(file)
     demand(not file.is_symlink() and file.is_file() and file.resolve().parent == root.resolve()
            and file.stat().st_size <= limit, 'missing_or_unsafe_fixture')
     return file.read_bytes()
+
+
+def rendered_wav(path):
+    # The default CLI export is stereo float (including extensible WAV).
+    local(path)
+    size = path.stat().st_size
+    demand(path.is_file() and 44 < size <= 128 << 20, 'render_size')
+    with path.open('rb') as f:
+        head = f.read(12)
+        demand(head[:4] == b'RIFF' and head[8:] == b'WAVE' and
+               int.from_bytes(head[4:8], 'little') + 8 == size, 'render_header')
+        rate = frames = None
+        digest = hashlib.sha256()
+        while f.tell() < size:
+            tag, n = struct.unpack('<4sI', f.read(8))
+            demand(f.tell() + n <= size, 'render_truncated')
+            if tag == b'fmt ':
+                demand(rate is None and 16 <= n <= 64, 'render_format')
+                fmt = f.read(n)
+                kind, channels, rate, _, stride, bits = struct.unpack('<HHIIHH', fmt[:16])
+                demand((kind == 3 or kind == 65534 and fmt[24:28] == b'\x03\0\0\0')
+                       and (channels, stride, bits) == (2, 8, 32) and 8000 <= rate <= 192000, 'render_format')
+            elif tag == b'data':
+                demand(frames is None and n > 0 and n % 8 == 0, 'render_data')
+                frames = n // 8
+                while n:
+                    block = f.read(min(n, 65536))
+                    demand(block, 'render_truncated')
+                    digest.update(block)
+                    n -= len(block)
+            else:
+                f.seek(n, 1)
+            f.seek(n % 2, 1)
+        demand(rate and frames, 'render_missing_audio')
+        return dict(ok=True, rate=rate, frames=frames, sha256=digest.hexdigest())
 
 
 def blank():
@@ -161,10 +206,9 @@ class Workspace:
     def __init__(self, task, cli, root, fixtures):
         self.task, self.cli, self.root = task, cli, root
         self.spec = TASKS[task]
-        self.current = 'Song.rizz.json'
+        self.current = 'Song.rizz'
         self.serial = 0
         self.assets = set()
-        self.applied = []
         song = blank()
         if task == 'j7':
             routing_stems(root)
@@ -173,7 +217,7 @@ class Workspace:
             demand(fixtures is not None, 'missing_fixture')
             source = fixtures / task
             demand(not source.is_symlink(), 'unsafe_fixture')
-            song = decode(sibling(source, self.current, 2 << 20))
+            song = decode(sibling(source, 'Song.rizz.json', 2 << 20))
             project = song['project']
             for t in [project['master'], *project['tracks']]:
                 demand(all(d['type'].startswith('builtin.') for d in t['devices']), 'plugins_forbidden')
@@ -188,6 +232,8 @@ class Workspace:
                     self.assets.add(filename)
                 ref['abs_path'] = str(root / filename)
         (root / self.current).write_text(encode(song), encoding='utf-8')
+        self.initial = self.run('inspect', {})['revision']
+        self.baseline = self.run('render', {}) if task not in ('j3', 'j7') else None
         self.before = self.run('listen', {})['summary'] if task in ('mud', 'g7') else None
 
     def invoke(self, argv, body=None):
@@ -200,8 +246,8 @@ class Workspace:
             demand(output.tell() <= 32 << 20, 'output_limit')
             output.seek(0)
             if argv[0] == 'render':
-                demand(proc.returncode == 0 and (self.root / argv[2]).stat().st_size > 44, 'render_failed')
-                return {'ok': True}
+                demand(proc.returncode == 0, 'render_failed')
+                return rendered_wav(self.root / argv[2])
             raw = output.read()
             if not raw:
                 raise ValueError(argv[0] + '_failed')
@@ -228,7 +274,6 @@ class Workspace:
             if name == 'apply' and value.get('ok') is True:
                 demand((self.root / out).is_file() and not (self.root / out).is_symlink(), 'apply_failed')
                 self.current = out
-                self.applied.extend(args['actions'])
             return value
         if name == 'render':
             return self.invoke(['render', song, f'mix-{self.serial}.wav', '--range', str(self.spec.bars)])
@@ -251,39 +296,49 @@ class Workspace:
 
     def observe(self):
         # Always remeasure after the final edit. No measurements supplied by the model.
-        data = {'edited': bool(self.applied), 'before': self.before,
-                'riser': any(a['op'] == 'riser' for a in self.applied), 'errors': []}
+        data = {'initial': self.initial, 'baseline': self.baseline, 'before': self.before, 'errors': []}
 
         def capture(key, name, args=None):
             try:
                 value = self.run(name, args or {})
-                demand(value.get('ok') is not False, 'cli_failed')
+                demand(value.get('ok') is not False, value.get('code', 'cli_failed'))
                 return value
-            except (OSError, ValueError, subprocess.TimeoutExpired, KeyError, TypeError):
-                data['errors'].append(key)
+            except (OSError, ValueError, subprocess.TimeoutExpired, KeyError, TypeError, struct.error) as e:
+                code = str(e) if type(e) is ValueError and re.fullmatch('[a-z0-9_]{1,60}', str(e)) else type(e).__name__
+                data['errors'].append(key + ':' + code)
                 return {}
 
-        data['rendered'] = capture('render', 'render').get('ok', False)
         state = capture('inspect', 'inspect')
-        data['inspect'] = {'tracks': state.get('tracks', []), 'tempo_bpm': state.get('tempo_bpm')}
+        data['inspect'] = {k: state.get(k) for k in ('revision', 'tempo_bpm', 'tracks')}
+        data['render'] = capture('render', 'render')
         data['master'] = capture('master', 'listen')
         data['master'].pop('per_beat', None)
-        names = {r['name'].lower(): r for r in data['inspect']['tracks']}
+        names = {r['name'].lower(): r for r in state.get('tracks', [])}
         if self.task == 'j3':
             data['critique'] = capture('critique', 'critique')
-            bass = names.get('bass', {})
-            data['bass'] = capture('bass', 'listen', {'track': bass.get('name', 'Bass')})
-            data['sub'] = capture('sub', 'listen', {'track': names.get('sub', {}).get('name', 'Sub')}).get('summary', {})
-            patch = bass.get('forge', {}).get('patch', {})
-            data['program'] = (patch.get('set', {}).get('lfo1.pattern') or {}).get('steps', [])
-            for action in self.applied:
-                if action['op'] == 'wobble' and action['track'] in (bass.get('name'), bass.get('id')):
-                    data['program'] = [{'length': action.get('step', '1/4'), 'rate': rate}
-                                       for rate in action['pattern']]
+            # Inspect omits the M2 graph and padded wrapper's original clip lengths.
+            raw = decode((self.root / self.current).read_bytes())['project']['tracks']
+            saved = {t['id']: t for t in raw}
+            for t in names.values():
+                owner = saved[t['id']]
+                t['motion'] = owner.get('org.rizzdaw.modulators', {}).get('modulators', [])
+                if 'forge' in t:
+                    t['score_ends'] = [c['start'] + c['length'] for wrapper in owner['clips']
+                                       for c in wrapper.get('org.rizzdaw.forge-score', {}).get('clips', [])]
+            stems = ('Bass', 'Sub', 'Kick')
         elif self.task == 'j7':
-            for stem in ('Space', 'Parallel'):
-                data[stem.lower()] = capture(stem, 'listen', {'track': stem}).get('summary', {})
-        elif self.task == 'rise':
+            data['sources'] = {m['id']: m['path_relative'] for m in state.get('media', [])}
+            stems = ('Space', 'Parallel', 'Bass', 'Pad', 'Kick')
+        else:
+            stems = ()
+        for stem in stems:
+            name = names.get(stem.lower(), {}).get('name', stem)
+            value = capture(stem, 'listen', {'track': name})
+            if self.task != 'j3' or stem != 'Bass':
+                value.pop('per_beat', None)
+            data[stem.lower()] = value
+        if self.task == 'rise':
             for key, bar in [('first', 1), ('last', 8)]:
                 data[key] = capture(key, 'listen', {'bars': [bar, bar]}).get('summary', {})
+        data['final'] = capture('verify', 'inspect').get('revision')
         return data

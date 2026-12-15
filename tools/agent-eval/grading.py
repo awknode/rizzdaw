@@ -39,17 +39,50 @@ def ticks(token):
     return {'': base, 'T': base * 2 // 3, 'D': base * 3 // 2}[match[2]]
 
 
-def wobble(beats, steps):
+def programs(bass):
+    """Recover active pattern windows from the final project, never from prose/history."""
+    patch = bass.get('forge', {}).get('patch', {})
+    params = patch.get('set', {})
+    end = 32 * 3840
+    for i in range(1, 5):
+        key = f'lfo{i}'
+        pattern = params.get(key + '.pattern')
+        if (pattern and params.get(key + '.origin') == 'transport' and params.get(key + '.global') is True
+                and any(r['source'] == key and r['depth'] != 0 and r['dest'] in
+                        ('filter1.cutoff', 'osc1.pos', 'osc1.level') for r in patch['route'])):
+            yield 0, end, pattern['steps']
+    filters = {d['id'] for d in bass.get('devices', []) if d['enabled'] and d['type'] == 'builtin.auto_filter'}
+    for slot in bass.get('motion', []):
+        src = slot['source']
+        if src['type'] != 'lfo' or not src.get('pattern'):
+            continue
+        if any(t['depth'] != 0 and ((patch and t['param'] in ('forge.filter1.cutoff', 'forge.osc1.pos',
+                                                             'forge.osc1.level')) or
+                (t.get('device') in filters and t['param'] in ('cutoff_hz', 'vowel'))) for t in slot['targets']):
+            window = src.get('depth_window', {'start_tick': 0, 'end_tick': end})
+            yield window['start_tick'], window['end_tick'], src['pattern']['steps']
+
+
+def wobble(beats, bass):
     """Require three matching beats per bar, and two distinct correct rates."""
-    if len(beats) != 128 or not 1 <= len(steps) <= 32:
+    if len(beats) != 128:
         raise ValueError('incomplete grid')
-    periods = [(ticks(s['length']), s['rate']) for s in steps]
-    loop = sum(length for length, _ in periods)
+    windows = []
+    for start, end, steps in programs(bass):
+        if not 1 <= len(steps) <= 32 or not 0 <= start < end:
+            raise ValueError('invalid pattern')
+        periods = [(ticks(s['length']), s['rate']) for s in steps]
+        windows.append((start, end, periods, sum(length for length, _ in periods)))
     hits, detected = [0] * 32, set()
     for i, row in enumerate(beats):
         if (row['bar'], row['beat']) != (i // 4 + 1, i % 4 + 1):
             raise ValueError('wrong grid')
-        offset = (960 * i + 480) % loop
+        active = [(start, periods, loop) for start, end, periods, loop in windows
+                  if start <= 960 * i and 960 * (i + 1) <= end]
+        if len(active) != 1:
+            continue
+        start, periods, loop = active[0]
+        offset = (960 * i + 480 - start) % loop
         for length, rate in periods:
             if offset < length:
                 break
@@ -63,7 +96,7 @@ def wobble(beats, steps):
                 and hz * .97 <= value <= hz * 1.03):
             hits[i // 4] += 1
             detected.add(rate)
-    return sum(n >= 3 for n in hits) / 32, len(detected)
+    return sum(n >= 3 for n in hits) / 32, len(detected), hits
 
 
 def grade(task, data):
@@ -98,8 +131,31 @@ def grade(task, data):
 
     def judge():
         spec = TASKS[task]
-        require('edited', data.get('edited'))
-        require('rendered', data.get('rendered'))
+        tempo = data['inspect']['tempo_bpm']
+        master = data['master']
+        render = data['render']
+        seconds = spec.bars * 240 / tempo
+        require('rendered', render['ok'] is True and 8000 <= render['rate'] <= 192000
+                and abs(render['frames'] - seconds * render['rate']) <= 1
+                and bool(re.fullmatch('[0-9a-f]{64}', render['sha256'])))
+        if task not in ('j3', 'j7'):
+            old = data['baseline']
+            require('audio_changed', old['ok'] is True and bool(re.fullmatch('[0-9a-f]{64}', old['sha256']))
+                    and old['sha256'] != render['sha256'])
+
+        def measured(name):
+            report = data[name]
+            is_master = name == 'master'
+            require(name + '_capture', report['tap'] == ('master' if is_master else 'track_post_fader')
+                    and report['track'] == (None if is_master else tracks[name]['name'])
+                    and report['grid_bpm'] == tempo and report['start_sample'] == 0
+                    and 8000 <= report['sample_rate_hz'] == master['sample_rate_hz'] <= 192000
+                    and abs(report['end_sample'] - seconds * report['sample_rate_hz']) <= 1)
+            if not is_master:
+                require(name + '_unmuted', tracks[name]['mute'] is False)
+                check(name + '_peak_dbfs', report['summary']['sample_peak_dbfs'], -90, 6)
+
+        measured('master')
         check('clipped_samples', summary.get('clipped_samples'), 0, 0)
         check('true_peak_estimate_dbtp', summary.get('true_peak_estimate_dbtp'), -90, -1)
         check('integrated_lufs', summary.get('integrated_lufs'), *{
@@ -116,10 +172,13 @@ def grade(task, data):
             check('sidechain_dip_db', summary.get('sidechain_dip_db'),
                   *{'house': (4, 9), 'garage': (2, 5), 'j7': (3, 120)}[task])
         if task == 'j3':
-            master = data['master']
+            for name in ('bass', 'kick', 'sub'):
+                measured(name)
             # A bounded listen alone would also accept the first half of a
             # longer song. Exclude padded Forge compatibility wrappers.
-            ends = [c['end_ticks'] for t in rows if 'forge' not in t for c in t['clips']]
+            ends = [end for t in rows for end in (t['score_ends'] if 'forge' in t else
+                    [c['end_ticks'] for c in t['clips']])]
+            require('complete_scores', all(t['score_ends'] for t in rows if 'forge' in t))
             check('arrangement_end_ticks', max(ends), 32 * 3840, 32 * 3840)
             bars = master['per_bar']
             require('32_bars', [b['bar'] for b in bars] == list(range(1, spec.bars + 1)))
@@ -127,29 +186,44 @@ def grade(task, data):
             check('beat_three_ratio', sum(b['snare_on_three'] is True for b in bars) / 32, .9, 1)
             dips = [k['dip_db'] for k in master['kicks']]
             positions = [k['at_sample'] for k in master['kicks']]
-            require('ordered_kicks', all(type(t) is int and t >= 0 for t in positions)
+            require('ordered_kicks', all(type(t) is int and 0 <= t < master['end_sample'] for t in positions)
                     and positions == sorted(set(positions)))
+            # Count occupied bars, not just the number of onsets. Allow small detector jitter.
+            span = master['end_sample'] / 32
+            check('kick_bars', len({min(31, int(t / span + .01)) for t in positions}), 29, 32)
             check('weakest_kick_dip_db_60ms', min(dips) if dips and all(map(number, dips)) else None, 3, 200)
             findings = data['critique']['findings']
-            require('critique_complete', bool(findings) and all(
-                f['id'] and f['severity'] in ('low', 'high', 'ok') for f in findings))
+            required = {'tempo_bpm', 'integrated_lufs', 'true_peak_estimate_dbtp', 'clipped_samples',
+                        'sidechain_dip_db', 'sub_mono', 'half_time_snare', 'wobble', 'tilt_db_per_octave'}
+            require('critique_complete', data['critique']['range'] == {'first_bar': 1, 'last_bar': 32}
+                    and required <= {f['id'] for f in findings} and all(
+                        f['id'] and f['severity'] in ('low', 'high', 'ok') and f['measured'] is not None
+                        for f in findings))
             require('bass_and_sub', all(tracks[k]['clips'] and not tracks[k]['mute'] for k in ('bass', 'sub')))
-            check('sub_stem_peak', data['sub']['sample_peak_dbfs'], -60, 6)
+            check('sub_stem_peak', data['sub']['summary']['sample_peak_dbfs'], -60, 6)
             for role in ('bass', 'sub'):
                 mix = route(role)
                 require(role + '_duck', mix.get('duck_from') == tracks['kick']['id'] and
                         bool(tracks['kick']['id']))
                 amount = mix['duck']['amount_db'] if 'duck' in mix else mix['duck_db']
                 check(role + '_duck_db', amount, 3, 24)
-            ratio, count = wobble(data['bass']['per_beat'], data['program'])
+            ratio, count, hits = wobble(data['bass']['per_beat'], tracks['bass'])
             check('wobble_bar_ratio', ratio, .75, 1)
+            checks['wobble_bar_ratio']['matching_beats'] = hits
             check('detected_rates', count, 2, 32)
         elif task == 'j7':
             check('tempo', data['inspect']['tempo_bpm'], 140, 140)
-            require('distinct_ids', all(r['id'] for r in rows) and len({r['id'] for r in rows}) == len(rows))
+            for name in ('space', 'parallel', 'bass', 'pad', 'kick'):
+                measured(name)
             require('routing_roles', route('space')['role'] == route('parallel')['role'] == 'Return'
                     and route('drum bus')['role'] == 'Group')
-            require('source_clips', all(tracks[n]['clips'] for n in ('kick', 'ghost', 'bass', 'pad', 'drums')))
+            for name in ('kick', 'ghost', 'bass', 'pad', 'drums'):
+                clips = tracks[name]['clips']
+                require(name + '_source', len(clips) == 1 and clips[0]['start_ticks'] == 0
+                        and clips[0]['source_offset_frames'] == 0 and clips[0]['end_ticks'] == 11520
+                        and data['sources'][clips[0]['media']] == name.title() + '.wav')
+            require('active_drums', tracks['drums']['mute'] is False and tracks['drum bus']['mute'] is False)
+            require('no_solo', not any(t['solo'] for t in rows))
             require('ghost_muted', tracks['ghost']['mute'])
             check('drum_fader', tracks['drums']['volume_db'], -60, -60)
             require('return_order', chain('space')[:2] == ['builtin.reverb', 'builtin.equalizer'])
@@ -164,17 +238,18 @@ def grade(task, data):
             send('drums', 'parallel', 'PreFader')
             require('drum_bus', route('drums')['output'] == tracks['drum bus']['id'])
             compressors = {d['id'] for d in tracks['drum bus']['devices']
-                           if d['type'] == 'builtin.compressor' and d['enabled'] is True}
+                           if d['type'] == 'builtin.compressor' and d['enabled'] is True
+                           and number(d['params'].get('key')) and d['params']['key'] == 1}
             require('compressor_key', any(k['source'] == tracks['kick']['id'] and k['device'] in compressors
                                           for k in route('drum bus')['device_keys']))
             kicks = data['master']['kicks']
             check('half_time_kicks', len(kicks), 6, 6)
             rate = data['master']['sample_rate_hz']
             gap = rate * 120 / 140
+            check('kick_grid_error_seconds', max(abs(k['at_sample'] - (i + .25) * gap)
+                                                  for i, k in enumerate(kicks)) / rate, 0, .05)
             check('max_kick_spacing_error', max(abs((b['at_sample'] - a['at_sample']) / gap - 1)
                                                  for a, b in zip(kicks, kicks[1:])), 0, .05)
-            for name in ('space', 'parallel'):
-                check(name + '_peak_dbfs', data[name]['sample_peak_dbfs'], -90, 6)
         elif task == 'house':
             require('pump_source', route('bass')['duck_from'] == tracks['kick']['id'])
             check('kick_count', len(data['master']['kicks']), 32, 32)
@@ -203,7 +278,6 @@ def grade(task, data):
             check('tilt', summary['tilt_db_per_octave'], -6, -2)
             check('gain_lu', delta('integrated_lufs'), -2, 2)
         elif task == 'rise':
-            require('riser_op', data.get('riser'))
             start, end = data['first']['centroid_hz'], data['last']['centroid_hz']
             check('rise_ratio', end / start if number(start) and number(end) and start > 0 else None, 1.3, 100)
         elif task == 'master':
@@ -216,6 +290,7 @@ def grade(task, data):
         rows = data['inspect']['tracks']
         tracks = {r['name'].lower(): r for r in rows}
         require('unique_tracks', bool(rows) and len(tracks) == len(rows))
+        require('distinct_ids', all(r['id'] for r in rows) and len({r['id'] for r in rows}) == len(rows))
         judge()
     except (KeyError, ValueError, IndexError, TypeError, AttributeError, ArithmeticError) as exc:
         key = exc.args[0] if isinstance(exc, KeyError) else ''

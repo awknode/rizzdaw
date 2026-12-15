@@ -2,46 +2,72 @@
 from copy import deepcopy
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from evaluate import clean, configuration, report, run_session, score
 from grading import TASKS, grade
-from workspace import decode, encode, schemas, validate
+from workspace import STEMS, Workspace, decode, encode, schemas, validate
 
 
 def trace():
     return decode(Path(__file__).with_name('replay.json').read_bytes())['records'][0]
 
 
+def evidence(record, actions, stems):
+    # Synthetic observations for boundary tests, not a CLI creation recipe.
+    call = record['transcript'][1]['calls'][0]
+    call['args']['actions'] = actions
+    call['result']['actions'] = len(actions)
+    d = record['observations']
+    d['inspect']['tempo_bpm'] = 140
+    n = 75600 * TASKS[record['task']].bars
+    d['render'].update(rate=44100, frames=n)
+    for name in ['master', *stems]:
+        report = d.setdefault(name.lower(), {})
+        report.update(tap='master' if name == 'master' else 'track_post_fader',
+                      track=None if name == 'master' else name, start_sample=0, end_sample=n,
+                      grid_bpm=140, sample_rate_hz=44100)
+        report.setdefault('summary', {'sample_peak_dbfs': -12})
+
+
 def drop():
     record = trace()
     record['task'] = 'j3'
     d = record['observations']
-    d['inspect']['tracks'] = [dict(name='Kick', id='k', clips=[dict(end_ticks=122880)])] + [
-        dict(name=role, clips=[dict(end_ticks=122880)], mute=False,
+    d['inspect']['tracks'] = [dict(name='Kick', id='k', mute=False, clips=[dict(end_ticks=122880)])] + [
+        dict(name=role, id=role, clips=[dict(end_ticks=122880)], mute=False,
              mix={'duck_from': 'k', 'duck_db': 6}) for role in ('Sub', 'Bass')]
     d['master'].update(summary=dict(tempo_bpm=140.5, sub_correlation_ratio=.95,
                                    integrated_lufs=-11, true_peak_estimate_dbtp=-1, clipped_samples=0),
                        per_bar=[dict(bar=i + 1, snare_on_three=i < 29) for i in range(32)],
-                       kicks=[dict(at_sample=4000 + i * 41000, dip_db=3) for i in range(64)])
-    d['critique'] = {'findings': [dict(id='tempo_bpm', severity='ok')]}
-    d['program'] = [dict(length='1/4', rate=r) for r in ('1/8', '1/8T')]
-    d['sub'] = {'sample_peak_dbfs': -12}
+                       kicks=[dict(at_sample=4000 + i * 37800, dip_db=3) for i in range(64)])
+    ids = ('tempo_bpm integrated_lufs true_peak_estimate_dbtp clipped_samples sidechain_dip_db '
+           'sub_mono half_time_snare wobble tilt_db_per_octave').split()
+    d['critique'] = {'range': dict(first_bar=1, last_bar=32),
+                     'findings': [dict(id=k, severity='ok', measured=1) for k in ids]}
+    steps = [dict(length='1/4', rate=r) for r in ('1/8', '1/8T')]
+    bass = d['inspect']['tracks'][2]
+    bass.update(forge={'patch': {'set': {}, 'route': []}}, score_ends=[122880], motion=[dict(
+        source=dict(type='lfo', pattern={'steps': steps}), targets=[dict(param='forge.filter1.cutoff', depth=.2)])])
     d['bass'] = {'per_beat': [dict(bar=i // 4 + 1, beat=i % 4 + 1, journey=dict(
         rate_hz=(140 / 30 if i % 2 == 0 else 7) if i < 96 else None,
         division='1/8' if i % 2 == 0 else '1/8T')) for i in range(128)]}
+    evidence(record, [dict(op='riser', at_bar=1, bars=4, style='noise'),
+                      dict(op='route', track='Bass', duck_from='Kick', duck_db=6),
+                      dict(op='wobble', track='Bass', pattern=['1/8','1/8T'])], ['Bass','Sub','Kick'])
     return record
 
 
 def routing():
     r = trace()
     r['task'] = 'j7'
-    r['assets'] = ['Kick.wav']
-    r['transcript'][1]['calls'][0]['args']['actions'] = [
-        dict(op='audio', file='Kick.wav'), dict(op='route', track='Drums', output='Drum bus'),
-        dict(op='add_return', name='Space', effect='reverb')]
+    r['assets'] = [s + '.wav' for s in STEMS]
     d = r['observations']
-    tracks = {n: dict(name=n, id=n, clips=[{}], devices=[], mix={'role': 'Track'})
+    tracks = {n: dict(name=n, id=n, mute=False, solo=False, clips=[], devices=[], mix={'role': 'Track'})
               for n in ('Kick', 'Ghost', 'Bass', 'Pad', 'Drums', 'Space', 'Parallel', 'Drum bus')}
+    d['sources'] = {n: n + '.wav' for n in STEMS}
+    for n in STEMS:
+        tracks[n]['clips'] = [dict(media=n, start_ticks=0, end_ticks=11520, source_offset_frames=0)]
     tracks['Ghost']['mute'] = True
     for name, db in [('Bass', -9), ('Pad', -12)]:
         tracks[name]['mix'].update(duck_from='Ghost', duck=dict(key_tap='PreFader', amount_db=12),
@@ -53,8 +79,11 @@ def routing():
         tracks[name]['mix']['role'] = 'Group' if name == 'Drum bus' else 'Return'
         tracks[name]['devices'] = [dict(id=k, type='builtin.' + k, enabled=True) for k in kinds]
     tracks['Drum bus']['mix']['device_keys'] = [dict(source='Kick', device='compressor')]
-    d.update(inspect=dict(tracks=list(tracks.values()), tempo_bpm=140),
-             space=dict(sample_peak_dbfs=-24), parallel=dict(sample_peak_dbfs=-30))
+    tracks['Drum bus']['devices'][0]['params'] = {'key': 1.0}
+    d['inspect']['tracks'] = list(tracks.values())
+    evidence(r, [dict(op='audio', name=n, file=n+'.wav') for n in STEMS] + [
+        dict(op='route', track='Drums', output='Drum bus'),
+        dict(op='add_return', name='Space', effect='reverb')], ['Bass','Pad','Kick','Space','Parallel'])
     d['master']['summary']['sidechain_dip_db'] = 3
     d['master'].update(sample_rate_hz=44100, kicks=[dict(at_sample=9450 + 37800 * i) for i in range(6)])
     return r, tracks
@@ -101,7 +130,7 @@ class Replay(unittest.TestCase):
         d['bass']['per_beat'][1]['journey']['rate_hz'] = 7.22
         d['bass']['per_beat'][3]['journey']['rate_hz'] = 6.78
         self.assertIn('wobble_bar_ratio', score(r)['failures'])
-        d['program'].reverse()
+        d['inspect']['tracks'][2]['motion'][0]['source']['pattern']['steps'].reverse()
         self.assertIn('detected_rates', score(r)['failures'])
         d['master']['per_bar'][0]['snare_on_three'] = False
         d['master']['kicks'][4]['dip_db'] = None
@@ -124,7 +153,7 @@ class Replay(unittest.TestCase):
         tracks['Drums']['mix']['sends'][0]['tap'] = 'PostFader'
         tracks['Pad']['mix']['duck']['amount_db'] = 11.8
         tracks['Space']['devices'].reverse()
-        r['observations']['parallel']['sample_peak_dbfs'] = None
+        r['observations']['parallel']['summary']['sample_peak_dbfs'] = None
         self.assertTrue({'compressor_key', 'drums_send_db', 'pad_depth_db', 'return_order',
                          'parallel_peak_dbfs'} <= set(score(r)['failures']))
 

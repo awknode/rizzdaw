@@ -12,7 +12,7 @@ import time
 from urllib.parse import urlsplit
 
 from grading import TASKS, grade, number
-from workspace import ROOT, TOOLS, Workspace, decode, demand, encode, schemas, validate
+from workspace import ROOT, TOOLS, Workspace, allowed, decode, demand, encode, schemas, validate
 
 USAGE = ('prompt_tokens', 'completion_tokens', 'total_tokens')
 PROFILES = ('deepseek-flash', 'astra', 'custom')
@@ -22,7 +22,7 @@ def clean(obj, secrets=()):
     """Redact before provider context, before logging, and on replay output."""
     if isinstance(obj, dict):
         return {clean(k, secrets): '[redacted]' if re.search(
-            r'path|secret|password|authorization|api[_-]?key|access_token|endpoint', k, re.I)
+            r'path|secret|password|authorization|api[_-]?key|token$|endpoint|^auth$', k, re.I)
                 else clean(v, secrets) for k, v in obj.items()}
     if isinstance(obj, list):
         return [clean(v, secrets) for v in obj]
@@ -31,7 +31,7 @@ def clean(obj, secrets=()):
     for secret in secrets:
         if secret:
             obj = obj.replace(secret, '[redacted]')
-    if re.search(r'(?i)bearer\s+|\bsk-[\w-]+|(?:password|secret|token|api[_-]?key)\s*[:=]', obj):
+    if re.search(r'''(?i)bearer\s+|\bsk-[\w-]+|(?:authorization|password|secret|token|api[_-]?key)["']?\s*[:=]''', obj):
         return '[redacted]'
     # Preserve sync divisions and factory names. Suppress the entire field for
     # paths (including embedded spaces) instead of trying to guess their end.
@@ -92,7 +92,9 @@ def compact(value):
         value = {k: v for k, v in value.items() if k not in ('tracks', 'media')}
         value['tracks'] = tracks
     if len(encode(value)) > 32000:
-        value = {k: v for k, v in value.items() if k in ('summary', 'ok', 'revision', 'error')}
+        value = {k: v for k, v in value.items() if k in (
+            'summary', 'ok', 'revision', 'error', 'source_revision', 'dry_run', 'changed', 'actions')
+            and (k != 'actions' or type(v) is int)}
     return {**value, 'truncated': True}
 
 
@@ -120,7 +122,8 @@ def run_session(task, ws, ask, secrets, log):
         if count + len(calls) > spec.cap:
             turn['rejected'] = len(calls)
             raise ValueError('call_limit')
-        messages.append({'role': 'assistant', 'content': msg.get('content'), 'tool_calls': calls})
+        messages.append({'role': 'assistant', 'content': clean(msg.get('content'), secrets),
+                         'tool_calls': clean(calls, secrets)})
         for call in calls:
             count += 1
             name, args = None, None
@@ -135,7 +138,7 @@ def run_session(task, ws, ask, secrets, log):
                 result = {'ok': False, 'code': error_code(exc)}
             turn['calls'].append({'name': name if name in TOOLS else 'invalid',
                                   'args': clean(args, secrets), 'result': result})
-            messages.append({'role': 'tool', 'tool_call_id': call['id'], 'content': encode(result)})
+            messages.append({'role': 'tool', 'tool_call_id': clean(call['id'], secrets), 'content': encode(result)})
         if count == spec.cap:
             return
 
@@ -145,10 +148,17 @@ def score(record):
     task = record['task']
     transcript = record['transcript']
     cap = TASKS[task].cap
-    usage, calls, edited, failures, operations = {}, 0, False, [], []
+    usage, calls, failures, edits = {}, 0, [], []
+    data = record['observations']
+    revision = data.get('initial')
+    def digest(s):
+        return isinstance(s, str) and re.fullmatch('[0-9a-f]{64}', s)
+
+    if not digest(revision):
+        failures.append('missing_initial_revision')
     tool_errors = []
     demand(type(transcript) is list and len(transcript) <= cap + 1, 'bad_trace')
-    for turn in transcript:
+    for i, turn in enumerate(transcript):
         for k in USAGE:
             n = turn.get('usage', {}).get(k)
             if type(n) is int and n >= 0:
@@ -158,6 +168,8 @@ def score(record):
         calls += refused + len(turn['calls'])
         if refused:
             failures.append('call_limit')
+        if not turn['calls'] and i + 1 < len(transcript):
+            failures.append('calls_after_stop')
         for call in turn['calls']:
             result = call['result']
             if result.get('ok') is False:
@@ -169,16 +181,46 @@ def score(record):
                         and isinstance(actions[index], dict)):
                     op = actions[index].get('op')
                 tool_errors.append(dict(tool=call['name'], index=index, op=op, code=result.get('code')))
-            if call['name'] == 'apply' and result.get('ok') is True:
-                validate(task, 'apply', call['args'], record.get('assets', []))
-                edited = True
-                operations.extend(a['op'] for a in call['args']['actions'])
-    data = record['observations']
+                continue
+            if call['name'] not in allowed(task):
+                failures.append('unavailable_tool')
+            if call['name'] == 'apply':
+                args = call.get('args')
+                try:
+                    validate(task, 'apply', args, record.get('assets', []))
+                except (TypeError, ValueError):
+                    failures.append('invalid_apply')
+                    continue
+                new = result.get('revision')
+                if not (result.get('ok') is True and result.get('dry_run') is False
+                        and result.get('source_revision') == revision == args.get('revision', revision)
+                        and digest(new) and result.get('actions') == len(args['actions'])):
+                    failures.append('invalid_apply_receipt')
+                    continue
+                if result.get('changed') is True and new != revision:
+                    edits.extend(args['actions'])
+                revision = new
+    if revision != data.get('final') or revision != data.get('inspect', {}).get('revision'):
+        failures.append('disconnected_observations')
+    operations = {a['op'] for a in edits}
     checks = grade(task, data)
-    if not edited:
+    if not edits:
         failures.append('no_successful_apply')
-    if task == 'j7' and not {'audio', 'route', 'add_return'} <= set(operations):
-        failures.append('missing_routing_ops')
+    if not operations - {'loop', 'rack'} or revision == data.get('initial'):
+        failures.append('no_musical_edit')
+    if task == 'j3' and not (operations & {'wobble', 'forge', 'modulate', 'style'}
+                             and operations & {'route', 'routing_recipe', 'style'}
+                             and operations & {'audio', 'riser', 'style'}):
+        failures.append('missing_drop_ops')
+    if task == 'j7':
+        imported = {(a.get('name'), a.get('file')) for a in edits if a['op'] == 'audio'
+                    and isinstance(a.get('name'), str)}
+        if not (all((s, s + '.wav') in imported for s in ('Kick', 'Ghost', 'Bass', 'Pad', 'Drums'))
+                and ('routing_recipe' in operations or {'route', 'add_return'} <= operations)):
+            failures.append('missing_routing_ops')
+    if task == 'rise' and not any(a['op'] == 'riser' and a.get('at_bar') == 1 and a.get('bars') == 8
+                                  and a.get('style') in ('noise', 'both') for a in edits):
+        failures.append('missing_noise_rise')
     if calls > cap:
         failures.append('call_limit')
     if record.get('blocked'):
