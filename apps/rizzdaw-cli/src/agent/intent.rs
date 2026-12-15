@@ -16,15 +16,16 @@ pub(super) fn plan(args: &[OsString]) -> Result<Value> {
     let [verb, id, path, options @ ..] = args else {
         return Err(usage());
     };
-    if verb != "apply" || !options.len().is_multiple_of(2) {
+    let (pairs, remainder) = options.as_chunks::<2>();
+    if verb != "apply" || !remainder.is_empty() {
         return Err(usage());
     }
     let id = id.to_str().ok_or_else(usage)?;
     let mut params = Vec::new();
     let mut expected = None;
-    for pair in options.chunks_exact(2) {
-        let token = pair[1].to_str().ok_or_else(usage)?;
-        match pair[0].to_str() {
+    for [option, value] in pairs {
+        let token = value.to_str().ok_or_else(usage)?;
+        match option.to_str() {
             Some("--param") if token.contains('=') => params.push(token.to_owned()),
             Some("--revision") if expected.is_none() => expected = Some(token),
             _ => return Err(usage()),
