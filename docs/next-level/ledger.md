@@ -331,7 +331,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | A7 | T-285 | lead | Audio | accepted | [Sound design review](../evidence/T-285-review-linux.md) `a9c84a4`: 154 passed, one ignored. All eight interior rates passed. Activation beat diagnostic remains biased. |
 | G1 | T-286 | Studio + lead | A | active | Two-apply 32-bar section and desktop drop audition passed. `602643d6` retunes Pressure Lock and compares regenerated masters. J2, sub register and build generation under review |
 | A6 | T-287 | Studio → Effects | lead | active | `49771c7a` passed 25 offline tests. Revision-linked J3 CLI bootstrap added. Live J3/J7 trials outstanding |
-| A9 | T-288 | F → A | lead | active | [MCP review](../changes/CR-draft-T-288.md) `8f5e889a` passed CLI and stdio probes. `2c038485` adds deadline, response ID, stale fix and section checks; 22 Python tests passed |
+| A9 | T-288 | F → A | lead | accepted | [CR-018](../changes/CR-018.md) `a39a63ca` → `9ce1b459`. [Saved-copy review](../evidence/T-288-review-linux.md): 24 Python tests, 7 release workshop tests, both real stdio probes and stale suggestion checks passed |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -1069,3 +1069,18 @@ The next guard tests include an actual WAV and late style completion.
 tests, strict Clippy, `scripts/check-mcp.py` with a release CLI, and
 the Forge stdio probe. The subsequent workshop changes require fresh
 integrated verification. No live models were used.
+
+### A9 · 56/64 NL1 accepted locally · 2026-12-15
+
+T-288 `a39a63ca` is backed up on origin and merged at `9ce1b459`.
+The [review evidence](../evidence/T-288-review-linux.md) covers the opt-in
+workshop, both release stdio probes, real same-path replacement, deadline
+and 17 passing release checks with one ignored. The 17 documented JSON
+examples parse. A8 remains a prerequisite for `rizz_intents`.
+
+This is a card decision. The published preview is still `068d7811` (55).
+The expanded private build `0609c773` exceeded the debug arrangement time
+limit and exhausted temporary space during audio-writing tests. A separate
+host run uses a disk-backed temporary directory. Publication awaits the full
+Linux gate. [Windows worksheet](../handoff/next-level-nl1-windows.md):
+18 PowerShell blocks parsed; no native result is implied.
