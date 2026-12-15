@@ -58,6 +58,50 @@ fn install(s: &mut Session, d: &PluginDescriptor) {
 }
 
 #[test]
+fn isolated_registry_excludes_cached_foreign_descriptors_before_restore_and_rescan() {
+    let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let dir = root.path();
+    let other = dir.join("outside.clap");
+    fs::write(&other, b"not a module").unwrap();
+    let mut cache = ScanCache::new();
+    cache.upsert(CacheEntry {
+        key: FileKey::from_file(&other).unwrap(),
+        status: EntryStatus::Ok {
+            plugins: vec![descriptor("outside", other)],
+        },
+    });
+    let private = dir.join("plugins/isolated-clap-cache.json");
+    cache.save(&private).unwrap();
+    let options = AppOptions {
+        paths: Some(AppPaths::under(dir)),
+        null_audio: true,
+        // Empty allowlist: no scanner process should be invoked.
+        scanner: Some(std::env::current_exe().unwrap()),
+        isolated_clap_files: Some(vec![]),
+        ..Default::default()
+    };
+    let mut s = Session::new(&options).unwrap();
+    assert!(s.host().registry().plugins().is_empty());
+    for manual in [false, true] {
+        if manual {
+            s.plugins.scan(&[dir.to_owned()]);
+        }
+        assert!(s.host().scan_running());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while s.host().scan_running() {
+            s.tick().unwrap();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        assert!(s.host().cache().entries.is_empty());
+        assert!(ScanCache::load(&private).unwrap().entries.is_empty());
+    }
+    drop(s);
+    fs::write(private, b"corrupt").unwrap();
+    assert!(Session::new(&options).is_err());
+}
+
+#[test]
 fn filters_intersect_and_favourites_survive_renames_without_granting_trust() {
     let (_root, s) = setup();
     let mut a = descriptor("fx.a", "one.clap".into());

@@ -45,4 +45,7 @@ pub struct AppOptions {
     pub project: Option<std::path::PathBuf>,
     pub paths: Option<AppPaths>,
     pub scanner: Option<std::path::PathBuf>,
+    /// Harness opt-in: only these absolute CLAP files, even on manual rescan.
+    /// Requires an explicit profile and scanner. An empty list discovers nothing.
+    pub isolated_clap_files: Option<Vec<std::path::PathBuf>>,
 }
