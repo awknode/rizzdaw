@@ -250,6 +250,17 @@ fn saved_forge_rejects_insert_motion_even_without_a_patch_edit() {
     );
     let draft = s.apply(json!([insert, convert, motion]), false);
     assert_eq!(draft["error"]["index"], 2);
+    // The inverse order is ordinary insert motion until conversion binds
+    // the entire graph. Reject that last step before publishing a print.
+    let reverse = s.apply(json!([insert, motion, convert]), false);
+    assert_eq!(reverse["error"]["index"], 2);
+    assert!(
+        reverse["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Forge targets only")
+    );
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1);
     s.call(
         &["apply", "in.rizz.json", "-", "saved.rizz.json"],
         &recipe(json!([insert, convert])),
