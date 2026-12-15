@@ -179,6 +179,135 @@ fn user_loop_metadata_and_preview_fit_complete_not_truncated_cycles() {
     assert!(crate::sampler::fit_loop(vec![[0.; 2]; 8000], 8000, 5., 0, &cancel).is_err());
 }
 
+fn write_a4(path: &Path, frames: u32) {
+    let mut wav = hound::WavWriter::create(
+        path,
+        hound::WavSpec {
+            sample_rate: 8000,
+            channels: 2,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )
+    .unwrap();
+    for i in 0..frames {
+        let phase = std::f64::consts::TAU * 440. * f64::from(i) / 8000.;
+        let x = (phase.sin() * 10000.) as i16;
+        wav.write_sample(x).unwrap();
+        wav.write_sample(-x).unwrap();
+    }
+    wav.finalize().unwrap();
+}
+
+fn audition_file(files: &mut Library, path: &Path) -> Audio {
+    files.preview(path.to_str().unwrap().into(), true);
+    assert!(files.decode.poll().is_none());
+    wait(&files.decode);
+    files.decode.poll().unwrap().unwrap()
+}
+
+fn check_tone(audio: &Audio, expected_hz: usize) {
+    assert_eq!(audio.rate, 8000);
+    // Count upward crossings during a full interior second of the actual
+    // worker result. Opposite-polarity channels must stay phase locked.
+    let window = &audio.frames[4000..=12000];
+    let hz = window
+        .windows(2)
+        .filter(|w| w[0][0] <= 0. && w[1][0] > 0.)
+        .count();
+    assert!(
+        hz.abs_diff(expected_hz) <= 2,
+        "measured {hz} Hz, expected {expected_hz}"
+    );
+    assert!(window.iter().all(|[l, r]| (l + r).abs() < 1e-5));
+}
+
+#[test]
+fn browser_keyed_loop_fits_original_clock_and_drops_stale_pitch() {
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let path = dir.path().join("Loop_90bpm_Am.wav");
+    write_a4(&path, 64000);
+    let original = fs::read(&path).unwrap();
+    let mut files = Library::new(None);
+    files.view.samples = Arc::new(
+        index::scan(dir.path(), &AtomicBool::default())
+            .unwrap()
+            .samples,
+    );
+    files.view.tempo = 120.;
+    files.key = 60;
+    let synced = audition_file(&mut files, &path);
+    assert!(synced.repeat);
+    assert_eq!(synced.frames.len(), 48000);
+    assert!(synced.wave.title.contains("+3 st · 120 BPM"));
+    check_tone(&synced, 523);
+    files.view.sync = false;
+    let free = audition_file(&mut files, &path);
+    assert_eq!(free.frames.len(), 64000);
+    check_tone(&free, 523);
+    assert_eq!(fs::read(&path).unwrap(), original);
+
+    files.key = 67;
+    files.preview(path.to_str().unwrap().into(), true);
+    assert!(files.decode.poll().is_none());
+    wait(&files.decode);
+    // A different audition root wins even over an already finished render.
+    files.poll(&egui::Context::default(), true, true).unwrap();
+    assert!(files.view.wave.is_none() && files.view.preview.is_none());
+    assert!(!files.view.loading);
+    assert!(
+        crate::sampler::fit_loop(vec![[0.; 2]; 8000], 8000, 0.75, 3, &AtomicBool::new(true))
+            .is_err()
+    );
+}
+
+#[test]
+fn browser_one_shots_keep_duration_and_require_unambiguous_tonal_metadata() {
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let path = dir.path().join("Bell_A.wav");
+    write_a4(&path, 16000);
+    let missing = dir.path().join("Bell.wav");
+    let ambiguous = dir.path().join("Bell_Dm_A.wav");
+    let drum = dir.path().join("Snare_A.wav");
+    for copy in [&missing, &ambiguous, &drum] {
+        fs::copy(&path, copy).unwrap();
+    }
+    let mut files = Library::new(None);
+    files.view.samples = Arc::new(
+        index::scan(dir.path(), &AtomicBool::default())
+            .unwrap()
+            .samples,
+    );
+    files.key = 67;
+    let shot = audition_file(&mut files, &path);
+    assert!(!shot.repeat);
+    assert_eq!(shot.frames.len(), 16000);
+    check_tone(&shot, 392);
+    let dry = audition_file(&mut files, &missing);
+    assert!(dry.wave.title.starts_with("Original pitch"));
+    check_tone(&dry, 440);
+    for other in [&ambiguous, &drum] {
+        let audio = audition_file(&mut files, other);
+        assert_eq!(audio.frames, dry.frames);
+        assert!(audio.wave.title.starts_with("Original pitch"));
+    }
+    assert!(!crate::sampler::tonal(&[[0.; 2]; 800], 8000));
+}
+
+#[test]
+fn browser_catalog_tonic_requires_a_single_key_and_short_attacks_stay_dry() {
+    let mut item = rizz_ui::app_shell::docks::Sample::new("bell.wav".into(), "bell.wav");
+    item.key = "Bb minor".into();
+    assert!(matches!(index::tuning(&item, 60), Tuning::Shift(2)));
+    item.key = "Dm Am".into();
+    assert!(matches!(index::tuning(&item, 60), Tuning::Unknown));
+    let attack = vec![[0.1, -0.1]; 400];
+    let (audio, applied) =
+        crate::sampler::fit_loop(attack.clone(), 8000, 1., 3, &AtomicBool::default()).unwrap();
+    assert_eq!(applied, 0);
+    assert_eq!(audio, attack);
+}
+
 #[test]
 fn kit_file_previews_then_loads_into_studio() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
