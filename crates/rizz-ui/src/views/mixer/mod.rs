@@ -8,6 +8,7 @@
 
 #[cfg(test)]
 mod interaction;
+mod layout;
 mod levels;
 mod routing;
 mod sends;
@@ -97,6 +98,7 @@ impl From<EditEvent> for MixerAction {
 /// Width and meter state are keyed by identity, independent of track order.
 #[derive(Debug, Default)]
 pub struct MixerView {
+    large_screen: layout::State,
     gestures: GestureTracker,
     widths: HashMap<TrackId, f32>,
     expanded: bool,
@@ -119,6 +121,7 @@ impl MixerView {
     /// A viewport transition invalidates widget IDs, not strip or meter state.
     pub(crate) fn cancel_gesture(&mut self) {
         self.gestures = GestureTracker::default();
+        self.large_screen.rename = None;
     }
 
     pub(crate) fn toolbar(&mut self, ui: &mut Ui, full: &mut bool) {
@@ -144,6 +147,11 @@ impl MixerView {
         {
             self.widths.clear();
         }
+        self.return_menu(ui);
+        self.meter_reset(ui);
+    }
+
+    fn return_menu(&mut self, ui: &mut Ui) {
         if self.routes.is_some() && ui.available_width() > 100. {
             ui.menu_button("+ Return", |ui| {
                 for (label, bus) in [
@@ -169,6 +177,9 @@ impl MixerView {
                 }
             });
         }
+    }
+
+    fn meter_reset(&mut self, ui: &mut Ui) {
         if ui.available_width() > 106.
             && ui
                 .button("Clear peaks")
@@ -224,7 +235,17 @@ impl MixerView {
                             ui.spacing_mut().item_spacing.x = 0.;
                             for strip in &data.tracks {
                                 ui.push_id(strip.track_id, |ui| {
-                                    self.strip(ui, strip, strip_h, data, reveal, &mut out);
+                                    self.strip(
+                                        ui,
+                                        strip,
+                                        strip_h,
+                                        layout::Context {
+                                            bank: data,
+                                            reveal,
+                                            detached: None,
+                                        },
+                                        &mut out,
+                                    );
                                 });
                             }
                         });
@@ -241,15 +262,34 @@ impl MixerView {
         ui: &mut Ui,
         data: &MixerStripData,
         height: f32,
-        bank: &MixerData,
-        reveal: bool,
+        context: layout::Context<'_>,
         out: &mut Vec<MixerAction>,
     ) {
-        let w = self
-            .widths
-            .get(&data.track_id)
-            .copied()
-            .unwrap_or(if self.expanded { 148. } else { 90. });
+        let layout::Context {
+            bank,
+            reveal,
+            detached,
+        } = context;
+        let (widths, normal, minimum, maximum) = if let Some((size, _)) = detached {
+            (
+                &mut self.large_screen.widths,
+                size.width(),
+                if size == crate::vm::mixer::layout::Size::Large {
+                    228.
+                } else {
+                    86.
+                },
+                340.,
+            )
+        } else {
+            (
+                &mut self.widths,
+                if self.expanded { 148. } else { 90. },
+                86.,
+                210.,
+            )
+        };
+        let w = widths.get(&data.track_id).copied().unwrap_or(normal);
         let (rect, frame_response) = ui.allocate_exact_size(Vec2::new(w, height), Sense::click());
         if reveal && data.selected {
             frame_response.scroll_to_me(None);
@@ -259,10 +299,12 @@ impl MixerView {
             .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
             .on_hover_text("Drag to resize this channel · double-click to restore");
         if drag.double_clicked() {
-            self.widths.remove(&data.track_id);
+            widths.remove(&data.track_id);
         } else if drag.dragged() {
-            self.widths
-                .insert(data.track_id, (w + drag.drag_delta().x).clamp(86., 210.));
+            widths.insert(
+                data.track_id,
+                (w + drag.drag_delta().x).clamp(minimum, maximum),
+            );
         }
         let tint = if drag.hovered() || drag.dragged() {
             theme::ACCENT_B
@@ -298,7 +340,15 @@ impl MixerView {
             theme::paint_focus_ring(ui.painter(), rect, RADIUS_PANEL);
         }
         let mut y = rect.top() + 25.;
-        if let Some(routes) = &self.routes {
+        if let Some((size, details)) = detached {
+            self.inline_title(ui, rect, data);
+            if size == crate::vm::mixer::layout::Size::Large {
+                y += self.large_controls(ui, rect, details);
+            }
+        }
+        if !matches!(detached, Some((crate::vm::mixer::layout::Size::Large, _)))
+            && let Some(routes) = &self.routes
+        {
             y += routing::send(
                 ui,
                 rect,

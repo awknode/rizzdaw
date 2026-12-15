@@ -30,9 +30,10 @@ pub struct Route {
     pub send_db: f32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum RoutingEdit {
     Add(Bus),
+    Rename(TrackId, String),
     Recipe(&'static str),
     Intent(crate::vm::mixer::Intent),
     Send {

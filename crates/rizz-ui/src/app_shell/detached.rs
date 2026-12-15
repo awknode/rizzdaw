@@ -185,6 +185,7 @@ impl WindowPlan {
 #[serde(default)]
 pub struct DetachedPreferences {
     pub open_mixer_detached_on_launch: bool,
+    pub mixer_strip_size: crate::vm::mixer::layout::Size,
     pub panels: BTreeMap<String, PanelPlacement>,
 }
 
@@ -447,6 +448,7 @@ mod tests {
         assert!(!defaults.open_mixer_detached_on_launch);
         let mut prefs = DetachedPreferences {
             open_mixer_detached_on_launch: true,
+            mixer_strip_size: crate::vm::mixer::layout::Size::Large,
             ..Default::default()
         };
         prefs.set_placement(
