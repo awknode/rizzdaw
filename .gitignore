@@ -5,3 +5,6 @@
 /.vscode/
 /.idea/
 *.rune_*.rizz
+# Scripted-session recording/bounce artifacts (test sessions must not
+# commit generated media; quarantine pattern for rune verification runs)
+examples/**/Rune Drums*.wav
