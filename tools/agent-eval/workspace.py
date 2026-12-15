@@ -185,7 +185,9 @@ def blank():
 
 
 def routing_stems(root):
-    # Match the three-bar B8 CLI probe, including its quarter-beat lead-in.
+    # Same B8 grid and trigger bursts. A hard start on the sustained tones
+    # leaks into the 35–120 Hz onset band; use the spectral fixture's 100 ms
+    # fade, complete well before the first kick at 3/14 s.
     for name in STEMS:
         pcm = array.array('h')
         for i in range(226800):
@@ -197,6 +199,8 @@ def routing_stems(root):
             else:
                 amp, hz = {'Bass': (.26, 320), 'Pad': (.15, 400), 'Drums': (.05, 3000)}[name]
                 x = amp * math.sin(math.tau * hz * i / 44100)
+                if i < 4410:
+                    x *= math.sin(math.pi * .5 * i / 4410) ** 2
             pcm.append(int(32767 * x))
         if sys.byteorder != 'little':
             pcm.byteswap()

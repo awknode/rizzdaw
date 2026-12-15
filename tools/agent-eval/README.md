@@ -150,8 +150,11 @@ limit. A model can also request `listen` with `{"bars":[1,16]}` and
 cannot replace full-range evidence. Inspection belongs to the harness; the
 agent still sees only the five J3 functions.
 
-**J7.** Starts empty with five synthesized sibling WAVs matching the B8
-three-bar routing probe. The judge checks source clips, muted Ghost, two
+**J7.** Starts empty with five synthesized sibling WAVs on the B8 three-bar
+grid. Kick and Ghost retain the original attacks. Bass, Pad and Drums fade
+in over 100 ms so their initial transient does not register as a seventh
+kick. They reach full level before the first kick at 214 ms. The judge
+counts every detection, including sample zero. It checks source clips, muted Ghost, two
 pre-fader ghost keys at 12 ±0.1 dB configured depth, distinct send levels,
 return roles and insert order, pre-fader parallel crush with Drums at −60 dB,
 compressor device identity and external key mode, source WAV bindings,

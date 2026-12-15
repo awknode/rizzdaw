@@ -3,13 +3,15 @@ from copy import deepcopy
 from io import BytesIO
 from pathlib import Path
 import struct
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
+import wave
 
 import check_j7 as j7
 from evaluate import score
 from test_eval import routing
-from workspace import STEMS, Workspace, rendered_wav, validate
+from workspace import STEMS, Workspace, rendered_wav, routing_stems, validate
 
 
 def project_fixture():
@@ -30,6 +32,23 @@ def project_fixture():
 
 
 class J7(unittest.TestCase):
+    def test_sustained_parts_settle_before_six_unaltered_triggers(self):
+        with tempfile.TemporaryDirectory() as root:
+            routing_stems(Path(root))
+            for name in STEMS:
+                with wave.open(str(Path(root) / (name + '.wav'))) as f:
+                    self.assertEqual((f.getframerate(), f.getnframes()), (44100, 226800))
+                    pcm = struct.unpack('<226800h', f.readframes(226800))
+                if name in ('Kick', 'Ghost'):
+                    self.assertFalse(any(pcm[:9450]))
+                    for start in range(9450, len(pcm), 37800):
+                        self.assertGreater(max(pcm[start:start+2205]), 14000)
+                        self.assertFalse(any(pcm[start+4851:start+37800]))
+                else:
+                    level = {'Bass': 8519, 'Pad': 4915, 'Drums': 1638}[name]
+                    self.assertLess(max(map(abs, pcm[:441])), .03 * level)
+                    self.assertAlmostEqual(max(pcm[4410:8820]), level, delta=2)
+
     def test_b8_recipe_and_unchanged_judge(self):
         record, _ = routing()
         data = record['observations']
