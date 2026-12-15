@@ -307,6 +307,33 @@ mod tests {
     }
 
     #[test]
+    fn held_sustain_tracks_live_changes_before_release() {
+        let mut p = params([0.; 3]);
+        p.attack_s = 0.;
+        p.decay_s = 0.001;
+        p.release_s = 0.001;
+        let mut env = Env::default();
+        crate::alloc_guard::assert_no_alloc(|| {
+            env.gate_on(Retrigger::Restart);
+            run(&mut env, p, 60);
+            assert!(matches!(env.stage, Stage::Sustain));
+            for (value, expected) in [
+                (2., 1_f32),
+                (-1., 0.),
+                (f32::NAN, 0.),
+                (f32::from_bits(1), 0.),
+                (0.75, 0.75),
+            ] {
+                p.sustain = value;
+                assert_eq!(env.next(p, 48000).to_bits(), expected.to_bits());
+            }
+            env.gate_off();
+            assert_eq!(run(&mut env, p, 24), 0.375);
+            assert_eq!(run(&mut env, p, 24), 0.);
+        });
+    }
+
+    #[test]
     fn v3_attack_half_time_is_within_one_sample() {
         let p = params([0.0; 3]);
         let mut env = Env::default();

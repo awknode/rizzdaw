@@ -1091,6 +1091,49 @@ mod tests {
     use rizz_core::{TempoBpm, Ticks};
 
     #[test]
+    fn released_high_slot_keeps_steal_residual_while_low_slot_restarts() {
+        let mut patch = Patch::wobble();
+        patch.envelopes[0].release_s = 0.001;
+        let mut notes: Vec<_> = (0..32)
+            .map(|lane| CompiledNote {
+                lane,
+                start: 0,
+                off: 100,
+                key: 36 + lane,
+                velocity: 90,
+                note_tick: 0,
+            })
+            .collect();
+        notes.push(CompiledNote {
+            lane: 0,
+            start: 148,
+            off: 400,
+            key: 60,
+            velocity: 80,
+            note_tick: 6,
+        });
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let mut node = ForgeNode::prepare(map, patch, &notes).unwrap();
+        crate::alloc_guard::assert_no_alloc(|| {
+            for at in 0..147 {
+                node.sample(at, &mut ());
+            }
+            // Seed an independent residual one frame before release finishes.
+            assert!(node.state.slots[31].id.is_some());
+            node.state.slots[31].fade.replace([1., -0.5], 48000);
+            node.sample(147, &mut ());
+            assert!(node.state.slots[31].id.is_none());
+            node.sample(148, &mut ());
+            assert!(node.state.slots[0].id.is_some());
+            assert_eq!(node.state.slots[31].last, [46. / 48., -23. / 48.]);
+            for at in 149..195 {
+                node.sample(at, &mut ());
+            }
+            assert_eq!(node.state.slots[31].last, [0.; 2]);
+        });
+    }
+
+    #[test]
     fn shared_targets_match_individual_ramps_across_chase_and_local_via() {
         struct Motion;
         impl Hooks for Motion {

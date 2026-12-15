@@ -2,6 +2,28 @@ use super::*;
 use crate::alloc_guard::assert_no_alloc;
 
 #[test]
+fn mono_tick_retains_inactive_second_section_at_192k() {
+    let make = || {
+        let mut pair = [Zdf::prepare(192000), Zdf::prepare(192000)];
+        pair[0].sections[1].low = 0.5;
+        pair[1].sections[1].low = -0.25;
+        pair
+    };
+    let mut pair = make();
+    let mut scalar = make();
+    assert_no_alloc(|| {
+        let mut p = params(Mode::Low);
+        for cascade in [false, true] {
+            p.cascade = cascade;
+            let expected = scalar.each_mut().map(|f| f.process(0.25, p));
+            let actual = Zdf::process_pair(&mut pair, [0.25; 2], p);
+            assert_eq!(actual.map(f32::to_bits), expected.map(f32::to_bits));
+            assert_eq!(actual[0] != actual[1], cascade);
+        }
+    });
+}
+
+#[test]
 fn stereo_pair_matches_scalar_after_divergence_and_cascade_changes() {
     for rates in [[44100, 44100], [48000, 48000], [44100, 48000]] {
         let mut pair = rates.map(Zdf::prepare);
