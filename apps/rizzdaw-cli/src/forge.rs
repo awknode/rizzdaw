@@ -111,11 +111,68 @@ impl<'a> ProjectForge<'a> {
         if track.native_instrument().is_some() || fields.get("org.rizzdaw.forge").is_some() {
             return Err(invalid("Cannot replace an existing instrument"));
         }
-        if !(1..=256).contains(&track.clips().len()) {
+        let clips: Vec<_> = track.clips().iter().map(|clip| (**clip).clone()).collect();
+        self.publish(doc, track, slot, rate, &clips, None)
+    }
+
+    /// Edit one verified snapshot off-thread. The callback receives all original
+    /// clips, never the backing as a source. Save the returned document with
+    /// `save_atomic` against the same revision. Unresolved modulation, racks,
+    /// host automation and plugins remain gated by `bind` for both snapshots.
+    pub fn regenerate(
+        &self,
+        doc: &Document,
+        owner: TrackId,
+        edit: impl FnOnce(&mut NativeInstrumentSlot, &mut Vec<Clip>) -> io::Result<()>,
+    ) -> io::Result<Document> {
+        let track = doc
+            .track(owner)
+            .ok_or_else(|| invalid("Missing Forge owner"))?;
+        let old = track
+            .native_instrument()
+            .ok_or_else(|| invalid("Expected a supported Forge slot"))?;
+        self.verify(doc, track, old)?;
+        let [wrapper] = track.clips() else {
+            return Err(invalid("Expected a single backing"));
+        };
+        let rate = doc
+            .media()
+            .get(&wrapper.media())
+            .ok_or_else(|| invalid("Missing backing"))?
+            .native_rate();
+        let map = rizz_core::ConstantTempoMap::new(doc.tempo(), rate)
+            .map_err(|_| invalid("Invalid print rate"))?;
+        let mut score =
+            rizz_engine::forge_score::read(doc, track, old.id, &map, &mut Default::default())
+                .map_err(invalid)?;
+        let mut slot = old.clone();
+        edit(&mut slot, &mut score.clips)?;
+        if slot.id != old.id
+            || score
+                .clips
+                .iter()
+                .any(|c| c.id() == wrapper.id() || c.media() == wrapper.media())
+        {
+            return Err(invalid("Cannot replace the slot or nest its print"));
+        }
+        self.publish(doc, track, slot, rate, &score.clips, Some(wrapper))
+    }
+
+    fn publish(
+        &self,
+        doc: &Document,
+        track: &Track,
+        slot: NativeInstrumentSlot,
+        rate: u32,
+        clips: &[Clip],
+        previous: Option<&Clip>,
+    ) -> io::Result<Document> {
+        let owner = track.id();
+        if !(1..=256).contains(&clips.len()) {
             return Err(invalid("Expected 1–256 instrument clips"));
         }
         rizz_engine::freeze::ensure_editable(track).map_err(io::Error::other)?;
-        for clip in track.clips() {
+        for clip in clips {
             let fields: Value = serde_json::from_str(clip.passthrough().as_json().unwrap_or("{}"))?;
             if fields["org.rizzdaw.pattern"]["instrument"] != "synth"
                 || fields.get("org.rizzdaw.freeze").is_some()
@@ -128,7 +185,6 @@ impl<'a> ProjectForge<'a> {
             }
         }
         let source = self.bind(track, &slot)?;
-        let clips: Vec<_> = track.clips().iter().map(|clip| (**clip).clone()).collect();
         let mut tracks = doc.tracks().to_vec();
         let index = tracks
             .iter()
@@ -136,7 +192,7 @@ impl<'a> ProjectForge<'a> {
             .ok_or_else(|| invalid("Missing Forge owner"))?;
         // Exclude only the original clip definitions that move into the score.
         // Leave their media references and every other identity in the project.
-        let base = (**track)
+        let base = track
             .clone()
             .with_clips(vec![])
             .with_native_instrument(Some(slot.clone()));
@@ -156,14 +212,33 @@ impl<'a> ProjectForge<'a> {
             .to_str()
             .ok_or_else(|| invalid("Expected a UTF-8 project path"))?;
         let (plan, hash) =
-            source.publish(&shadow, &clips, rate, &Default::default(), &path, &mut ())?;
+            source.publish(&shadow, clips, rate, &Default::default(), &path, &mut ())?;
         let reference = MediaRef::new(media, absolute, hash, 2, rate, plan.span().frames as u64)
             .map_err(|_| invalid("Invalid Forge backing"))?
             .with_path_relative(Some(name));
-        let fields = json!({(rizz_engine::forge_score::KEY):plan.score()});
-        let wrapper = Clip::new(ClipId::new(), media, Ticks::ZERO, plan.span().ticks)
-            .map_err(|_| invalid("Invalid Forge wrapper"))?
-            .with_passthrough(Passthrough::from_json(fields.to_string()));
+        // Only the score and media change. Keep the wrapper identity so
+        // unrelated clip extensions and selections continue to refer to it.
+        let mut fields: Value = serde_json::from_str(
+            previous
+                .and_then(|c| c.passthrough().as_json())
+                .unwrap_or("{}"),
+        )?;
+        fields[rizz_engine::forge_score::KEY] = plan.score().clone();
+        let mut wrapper = Clip::new(
+            previous.map_or_else(ClipId::new, Clip::id),
+            media,
+            Ticks::ZERO,
+            plan.span().ticks,
+        )
+        .map_err(|_| invalid("Invalid Forge wrapper"))?
+        .with_passthrough(Passthrough::from_json(fields.to_string()));
+        if let Some(old) = previous {
+            wrapper = wrapper
+                .with_name(old.name())
+                .with_color(old.color())
+                .with_fades(Ticks::ZERO, Ticks::ZERO, old.fade_shape())
+                .map_err(|_| invalid("Invalid print fades"))?;
+        }
         tracks[index] = Arc::new(base.with_clip(Arc::new(wrapper)));
         let candidate = shadow.with_media(Arc::new(reference)).with_tracks(tracks);
         if rizz_core::validate::has_errors(&rizz_core::validate(&candidate)) {
@@ -239,6 +314,13 @@ impl ProcessorFactory for ProjectForge<'_> {
     }
     fn create_clocked(&self, kind: BuiltinKind) -> Option<rizz_dsp::clocked::Effect> {
         self.processors.create_clocked(kind)
+    }
+    fn create_clocked_for(
+        &self,
+        kind: BuiltinKind,
+        slot: &DeviceSlot,
+    ) -> Option<rizz_dsp::clocked::Effect> {
+        self.processors.create_clocked_for(kind, slot)
     }
     fn forge_patch(
         &self,

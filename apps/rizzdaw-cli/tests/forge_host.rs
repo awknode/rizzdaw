@@ -145,6 +145,7 @@ fn moved_print_plays_live_and_modified_backing_cannot_replace_the_project() {
         }
     };
     check_print(&old.document);
+    regeneration(&moved, &loaded.document, id, &path, &wav);
     let replace = |s| {
         (*loaded.document).clone().with_tracks(vec![Arc::new(
             (**owner).clone().with_native_instrument(Some(s)),
@@ -207,4 +208,148 @@ fn moved_print_plays_live_and_modified_backing_cannot_replace_the_project() {
             .native_instrument()
             .is_none()
     );
+}
+
+fn regeneration(
+    host: &ProjectForge<'_>,
+    doc: &rizz_core::Document,
+    id: rizz_core::TrackId,
+    path: &std::path::Path,
+    wav: &std::path::Path,
+) {
+    use rizz_engine::forge_score;
+    let before = fs::read(path).unwrap();
+    let old_audio = fs::read(wav).unwrap();
+    let track = doc.track(id).unwrap();
+    let old = &track.clips()[0];
+    let mut fields: serde_json::Value =
+        serde_json::from_str(old.passthrough().as_json().unwrap()).unwrap();
+    fields["vendor.wrapper"] = json!({"opaque":[1,2]});
+    let clip = (**old)
+        .clone()
+        .with_name("Take")
+        .with_passthrough(Passthrough::from_json(fields.to_string()));
+    let base = doc.clone().with_tracks(vec![Arc::new(
+        (**track).clone().with_clips(vec![Arc::new(clip)]),
+    )]);
+    assert!(
+        host.regenerate(&base, id, |_, clips| {
+            clips.push(clips[0].clone());
+            Ok(())
+        })
+        .is_err()
+    );
+    assert!(
+        host.regenerate(&base, id, |slot, _| {
+            slot.patch_json = json!({"version":1,"set":{"unknown":0}}).to_string();
+            Ok(())
+        })
+        .is_err()
+    );
+    let patch = host
+        .regenerate(&base, id, |slot, _| {
+            slot.patch_json =
+                json!({"version":1,"set":{"osc1.level":0.15,"osc1.table":"Basic"}}).to_string();
+            Ok(())
+        })
+        .unwrap();
+    let edited = host
+        .regenerate(&patch, id, |_, clips| {
+            let mut data: serde_json::Value =
+                serde_json::from_str(clips[0].passthrough().as_json().unwrap())?;
+            data["org.rizzdaw.pattern"]["midi"]["notes"] =
+                json!([{"start":240,"duration":480,"key":48,"velocity":100}]);
+            data["vendor.source"] = json!("kept");
+            clips[0] = clips[0]
+                .clone()
+                .with_passthrough(Passthrough::from_json(data.to_string()));
+            Ok(())
+        })
+        .unwrap();
+    let copy = path.with_file_name("Edited.rizz");
+    save_atomic(
+        &copy,
+        &edited,
+        &Default::default(),
+        host,
+        &SaveOptions::default(),
+    )
+    .unwrap();
+    let live = open_project(&copy, host).unwrap().document;
+    let score = |d: &rizz_core::Document| {
+        let t = d.track(id).unwrap();
+        let map = rizz_core::ConstantTempoMap::new(d.tempo(), 48000).unwrap();
+        forge_score::read(
+            d,
+            t,
+            t.native_instrument().unwrap().id,
+            &map,
+            &mut Default::default(),
+        )
+        .unwrap()
+    };
+    let original = score(&base);
+    let changed = score(&patch);
+    let reopened = score(&live);
+    assert_eq!(original.clips, changed.clips);
+    assert_ne!(original.render_key, changed.render_key);
+    assert_ne!(changed.render_key, reopened.render_key);
+    assert_eq!(original.clips[0].id(), reopened.clips[0].id());
+    assert_eq!(reopened.notes[0].key, 48);
+    assert!(
+        reopened.clips[0]
+            .passthrough()
+            .as_json()
+            .unwrap()
+            .contains("vendor.source")
+    );
+    let new = &live.track(id).unwrap().clips()[0];
+    assert_eq!(old.id(), new.id());
+    assert_eq!(new.name(), "Take");
+    assert!(
+        new.passthrough()
+            .as_json()
+            .unwrap()
+            .contains("vendor.wrapper")
+    );
+    let middle = patch.track(id).unwrap().clips()[0].media();
+    assert_ne!(
+        live.media()[&old.media()].content_hash(),
+        live.media()[&middle].content_hash()
+    );
+    assert_ne!(
+        live.media()[&new.media()].content_hash(),
+        live.media()[&middle].content_hash()
+    );
+    assert_eq!(fs::read(path).unwrap(), before);
+    assert_eq!(fs::read(wav).unwrap(), old_audio);
+}
+
+#[test]
+fn worker_forwards_clocked_slot_identity() {
+    use rizz_core::{BuiltinKind, DeviceKind, DeviceSlot, processor::Processor};
+    use rizz_engine::ProcessorFactory;
+    struct Probe(std::cell::Cell<Option<DeviceId>>);
+    impl ProcessorFactory for Probe {
+        fn create(&self, _: BuiltinKind, _: &DeviceSlot) -> Result<Box<dyn Processor>, String> {
+            Err("unexpected ordinary processor".into())
+        }
+        fn create_clocked_for(
+            &self,
+            kind: BuiltinKind,
+            slot: &DeviceSlot,
+        ) -> Option<rizz_dsp::clocked::Effect> {
+            self.0.set(Some(slot.id()));
+            DspProcessorFactory.create_clocked(kind)
+        }
+    }
+    let probe = Probe(Default::default());
+    let worker = ProjectForge::new(std::path::Path::new("test.rizz"), &NoCodec, &probe);
+    let slot = DeviceSlot::new(DeviceId::new(), DeviceKind::Builtin(BuiltinKind::Pump));
+    assert!(
+        worker
+            .create_clocked_for(BuiltinKind::Pump, &slot)
+            .is_some()
+    );
+    assert_eq!(probe.0.get(), Some(slot.id()));
 }
