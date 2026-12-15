@@ -209,14 +209,14 @@ following recipes separately to keep each batch of generated audio below
 {"version":1,"actions":[
   {"op":"tempo","bpm":140},
   {"op":"style","style":"dubstep","section":"Drop","key":"Fm","at_bar":1,"bars":32,"seed":7,"roles":["kick","snare","hats","bass"]},
-  {"op":"insert","track":null,"type":"builtin.limiter","params":{"drive_db":7,"ceiling_db":-1.6}}
+  {"op":"insert","track":null,"type":"builtin.limiter","params":{"drive_db":12.5,"ceiling_db":-1.6}}
 ]}
 ```
 
 ```json
 {"version":1,"actions":[
   {"op":"style","style":"dubstep","section":"Drop","key":"Fm","at_bar":1,"bars":32,"seed":7,"roles":["sub"]},
-  {"op":"route","track":"sub","duck_from":"kick","duck_db":8}
+  {"op":"route","track":"sub","duck_from":"kick","duck_db":5}
 ]}
 ```
 

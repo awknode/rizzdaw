@@ -104,8 +104,10 @@ measure the master or specify an exact unique name for the post-fader tap:
 ```
 
 `rizz_critique` compares the saved mix against an installed ID returned by
-`rizz_style`. It returns findings and proposed edits. Review any suggestion
-with `rizz_plan` and the measured revision before acting on it.
+`rizz_style`. It returns findings and proposed edits. Use a range within the
+style's first arrangement. For example, `minimal` schedules four bars even
+if your song repeats those sections. Review any suggestion with `rizz_plan`
+and the measured revision before acting on it.
 
 ```json
 {"song":"Orchard/Song.rizz","style":"minimal","range":"1:4"}
@@ -118,8 +120,10 @@ uses a private copy of a saved `.rizz` and its project-relative WAVs, including
 inactive sources. It rejects plugins, links, missing media, conflicting paths
 and inputs that change during the measurement. Keep all assets at most one
 directory below the workshop root. Projects are limited to 2 MiB, WAVs to
-96 MiB combined, and each request to 30 seconds. Try a shorter range for
-oversized reports. Forge plays through its compatibility print.
+96 MiB combined, and each review to a shared 30-second deadline. File reads
+check the deadline between chunks. The bridge handles one request at a time;
+a queued client cancellation cannot interrupt a running review. Try a shorter
+range for oversized reports. Forge plays through its compatibility print.
 
 ## Desktop permissions
 
