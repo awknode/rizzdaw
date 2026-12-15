@@ -18,6 +18,144 @@ fn route(slot: usize) -> Value {
     json!({"slot":slot,"source":"env3","via":"macro8","dest":"osc2.pos","depth":-0.5})
 }
 
+mod dispatcher {
+    use super::*;
+    use rizz_core::{
+        Clip, ClipId, Document, MediaId, MediaRef, Passthrough, ProjectId, ProjectMeta, Rgb, Ticks,
+        Track, TrackId, document::Blake3Hex,
+    };
+    use std::{fs, io::Write, process::Stdio};
+
+    // One short note. No external audio or preset files are needed.
+    fn source() -> Staging {
+        let dir = Staging::new(&std::env::temp_dir()).unwrap();
+        let id = MediaId::new();
+        let media = MediaRef::new(
+            id,
+            "unread.wav",
+            Blake3Hex::new("00".repeat(32)).unwrap(),
+            1,
+            48000,
+            96000,
+        )
+        .unwrap();
+        let pattern = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
+            "version":1,"bars":1,"step":240,"root":0,"scale":"Major","tone":"Silk",
+            "notes":[{"key":48,"start":0,"duration":240,"velocity":90}]}}});
+        let clip = Clip::new(ClipId::new(), id, Ticks(0), Ticks(3840))
+            .unwrap()
+            .with_passthrough(Passthrough::from_json(pattern.to_string()));
+        let track = Track::new(TrackId::new(), "Bass", Rgb::new(25, 50, 75)).with_clip(clip.into());
+        let doc = Document::new(ProjectMeta::new(
+            ProjectId::new(),
+            "Registry",
+            "2026-12-15T00:00:00Z",
+            "0.9.0",
+        ))
+        .with_media(media.into())
+        .with_track(track.into());
+        save_atomic(
+            &dir.path().join("in.rizz"),
+            &doc,
+            &Default::default(),
+            &NoCodec,
+            &Default::default(),
+        )
+        .unwrap();
+        dir
+    }
+
+    fn call(dir: &Staging, args: &[&str], recipe: &str, ok: bool) -> Value {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
+            .current_dir(dir.path())
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(recipe.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.success(), ok, "{args:?}: {out:?}");
+        let reply: Value =
+            serde_json::from_slice(if ok { &out.stdout } else { &out.stderr }).unwrap();
+        assert_eq!(reply["ok"], ok);
+        reply
+    }
+
+    #[test]
+    fn actions_catalog_drives_one_complete_registry_plan_apply_and_reopen() {
+        let dir = source();
+        let catalog = call(&dir, &["actions"], "", true);
+        let spec = catalog["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["op"] == "forge")
+            .unwrap();
+        assert_eq!(spec["required"], json!(["track"]));
+        assert_eq!(spec["fields"]["route"]["maxItems"], 16);
+        let controls = catalog["forge"].as_object().unwrap();
+        assert_eq!(controls.len(), 398);
+        let mut set = json!({});
+        for d in V1.descriptors() {
+            let entry = &controls[d.key];
+            assert_eq!(entry["description"], d.help);
+            let target = forge_node::control_id(d.key).map(|_| format!("forge:{}", d.key));
+            assert_eq!(
+                entry.get("target").and_then(Value::as_str),
+                target.as_deref()
+            );
+            set[d.key] = match d.taper {
+                Taper::Integer => {
+                    assert_eq!(entry["type"], "integer");
+                    assert_eq!(entry["minimum"], d.min as u32);
+                    assert_eq!(entry["maximum"], d.max as u32);
+                    entry["minimum"].clone()
+                }
+                Taper::Choice(_) if d.is_boolean() => {
+                    assert_eq!(entry["type"], "boolean");
+                    entry["default"].clone()
+                }
+                Taper::Choice(names) => {
+                    assert_eq!(entry["enum"], json!(names));
+                    entry["default"].clone()
+                }
+                Taper::Linear | Taper::Log => {
+                    assert_eq!(entry["type"], "number");
+                    assert_eq!(entry["minimum"], 0);
+                    assert_eq!(entry["maximum"], 1);
+                    assert_eq!(entry["unit"], d.unit);
+                    json!(0.25)
+                }
+            };
+        }
+        for key in RATE_PATTERNS {
+            assert!(controls[key]["description"].is_string());
+            set[key] = json!({"mode":"reset","steps":[{"length":"1/4","rate":"1/8T"}]});
+        }
+        let routes: Vec<_> = (1..=16).map(route).collect();
+        let recipe = json!({"version":1,"actions":[
+            {"op":"forge","track":"Bass","set":set,"route":routes}
+        ]})
+        .to_string();
+        let expected = json!({"version":1,"set":set,"route":routes});
+        let plan = call(&dir, &["plan", "in.rizz", "-"], &recipe, true);
+        assert_eq!(plan["state"]["tracks"][0]["forge"]["patch"], expected);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        let result = call(&dir, &["apply", "in.rizz", "-", "all.rizz"], &recipe, true);
+        let slot = &result["state"]["tracks"][0]["forge"];
+        assert_eq!(slot["patch"], expected);
+        let reopened = call(&dir, &["inspect", "all.rizz"], "", true);
+        assert_eq!(&reopened["tracks"][0]["forge"], slot);
+    }
+}
+
 #[test]
 fn every_scalar_and_pattern_binds_with_exact_destination_ids() {
     let mut set = json!({});
