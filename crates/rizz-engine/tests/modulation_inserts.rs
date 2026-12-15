@@ -607,6 +607,29 @@ fn audio_dependency_wins_over_feedback_and_missing_key_is_dormant() {
 }
 
 #[test]
+fn modulation_ring_uses_resolved_routes_and_follows_fast_writes() {
+    let mut p = Proj::new();
+    let pan = builtin(BuiltinKind::GainPan);
+    let id = pan.id();
+    let mut downward = slot(1, &[id], "pan", -0.25);
+    downward["targets"][0]["polarity"] = json!("unipolar");
+    let upward = slot(2, &[id], "pan", 0.125);
+    let mut missing = follower(rizz_core::TrackId::new(), id);
+    missing["slot"] = json!(3);
+    let original = track(vec![]).with_devices(vec![pan.into()]);
+    p.add_track(modulated(original.clone(), vec![downward, upward, missing]));
+    let plan = fresh(&p, 512);
+    // At centre, the signed unipolar route moves down by at most 1/4;
+    // the other source moves in either direction by 1/8. Missing keys do nothing.
+    assert_eq!(plan.modulation_range(id, "pan"), Some([0.125, 0.5, 0.625]));
+    assert_eq!(plan.modulation_range(id, "gain_db"), None);
+    plan.device_params(id).unwrap().set(1, 0.875);
+    assert_eq!(plan.modulation_range(id, "pan"), Some([0.5625, 0.9375, 1.]));
+    p.replace_track(original);
+    assert_eq!(fresh(&p, 512).modulation_range(id, "pan"), None);
+}
+
+#[test]
 fn delayed_lanes_sum_before_clamping_across_loops_and_swaps() {
     let mut p = Proj::new();
     let pan = builtin(BuiltinKind::GainPan);
@@ -644,7 +667,11 @@ fn delayed_lanes_sum_before_clamping_across_loops_and_swaps() {
         let plan = Arc::new(p.compile_with(&factory, size));
         let mut renderer = OfflineRenderer::new(plan.clone(), size).unwrap();
         let (mut left, mut right) = ([0.; 3601], [0.; 3601]);
+        assert_eq!(plan.modulation_range(id, "pan"), None);
         assert_no_alloc(|| renderer.render_into(&mut left[..780], &mut right[..780]));
+        // Flow's +0.5 pan base is three quarters through the descriptor;
+        // display the possible travel, not the current modulated sample.
+        assert_eq!(plan.modulation_range(id, "pan"), Some([0., 0.75, 1.]));
         renderer
             .handle_mut()
             .submit_plan(Arc::new(p.compile_with(&factory, size)))

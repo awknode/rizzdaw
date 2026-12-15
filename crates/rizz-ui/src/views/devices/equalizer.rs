@@ -524,6 +524,7 @@ mod tests {
                 .map(|&desc| super::super::DeviceParamData {
                     desc,
                     value: desc.default,
+                    modulation: None,
                 })
                 .collect(),
         }

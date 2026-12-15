@@ -142,6 +142,22 @@ impl<'a> Knob<'a> {
 const START: f32 = std::f32::consts::PI * 0.75;
 const SWEEP: f32 = std::f32::consts::PI * 1.5;
 
+/// A narrow outer travel arc; the dot is the exact pre-modulation base,
+/// even when automation moves it away from the manual knob's position.
+pub(crate) fn paint_range(ui: &Ui, center: Pos2, diameter: f32, [lo, base, hi]: [f32; 3]) {
+    let point = |v| center + Vec2::angled(START + SWEEP * v) * (diameter * 0.5 + 1.5);
+    if hi > lo {
+        let points = (0..=32)
+            .map(|n| point(lo + (hi - lo) * n as f32 / 32.))
+            .collect();
+        ui.painter().add(egui::Shape::line(
+            points,
+            Stroke::new(1.5, theme::signal::AQUA),
+        ));
+    }
+    ui.painter().circle_filled(point(base), 1.8, TEXT);
+}
+
 impl Widget for Knob<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let d = self.diameter;

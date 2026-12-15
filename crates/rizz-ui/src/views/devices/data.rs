@@ -26,6 +26,8 @@ pub enum BassReading {
 /// copy. Descriptor order is significant because it is the chain/card order.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DeviceParamData {
+    /// Normalized lower limit, pre-modulation base and upper limit from the active plan.
+    pub modulation: Option<[f32; 3]>,
     /// Static parameter descriptor (range, unit, scale, choices).
     pub desc: ParamDesc,
     /// Current plain value.
@@ -77,7 +79,11 @@ impl DeviceCardData {
                     .iter()
                     .find(|(k, _)| k == desc.key)
                     .map_or(desc.default, |(_, v)| desc.clamp(*v));
-                DeviceParamData { desc: *desc, value }
+                DeviceParamData {
+                    desc: *desc,
+                    value,
+                    modulation: None,
+                }
             })
             .collect();
         let title = match kind {

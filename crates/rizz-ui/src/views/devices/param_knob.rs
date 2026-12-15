@@ -22,6 +22,7 @@ use crate::widgets::value_field::{begin_exact_entry, entry_with, exact_entry_act
 /// - enumerated parameters step through their stable choices.
 #[must_use = "add it with `ui.add(...)`"]
 pub struct ParamKnob<'a> {
+    modulation: Option<[f32; 3]>,
     value: &'a mut f32,
     desc: ParamDesc,
     diameter: f32,
@@ -34,9 +35,16 @@ impl<'a> ParamKnob<'a> {
         Self {
             value,
             desc,
+            modulation: None,
             diameter: 40.0,
             enabled: true,
         }
+    }
+
+    /// Display the active plan's normalized range without moving the editable base.
+    pub fn modulation(mut self, range: Option<[f32; 3]>) -> Self {
+        self.modulation = range;
+        self
     }
 
     /// Knob diameter in points.
@@ -161,9 +169,18 @@ impl Widget for ParamKnob<'_> {
         let text = format_param_value(&desc, value);
         let label = desc.name.to_owned();
         let enabled = self.enabled;
+        let span = self.modulation.filter(|&[low, base, high]| {
+            enabled && !desc.is_discrete() && 0. <= low && low <= base && base <= high && high <= 1.
+        });
         response.widget_info(|| {
             let mut i = WidgetInfo::slider(enabled, f64::from(value), &label);
-            i.current_text_value = Some(text.clone());
+            i.current_text_value = Some(if let Some(range) = span {
+                let [low, base, high] =
+                    range.map(|x| format_param_value(&desc, desc.denormalize(x)));
+                format!("{text}, modulation base {base}, range {low} to {high}")
+            } else {
+                text.clone()
+            });
             i
         });
 
@@ -174,6 +191,9 @@ impl Widget for ParamKnob<'_> {
             let center = Pos2::new(rect.center().x, rect.top() + 14.0 + d * 0.5);
             let bipolar = desc.min < 0.0 && desc.max > 0.0;
             paint_knob(ui, center, d, anim_t, bipolar, &st);
+            if let Some(range) = span {
+                crate::widgets::knob::paint_range(ui, center, d, range);
+            }
             let p = ui.painter();
             let dim = if st.enabled {
                 TEXT_DIM
@@ -275,6 +295,32 @@ mod tests {
             source: egui::MouseWheelSource::Unknown,
             modifiers: egui::Modifiers::NONE,
         }
+    }
+
+    #[test]
+    fn modulation_readout_keeps_the_manual_control_and_rejects_bad_ranges() {
+        let desc = freq();
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(240., 180.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                move |ui, state: &mut (f32, [f32; 3])| {
+                    assert!(
+                        !ui.add(ParamKnob::new(&mut state.0, desc).modulation(Some(state.1)))
+                            .changed()
+                    );
+                },
+                (200., [0., 1., 1.]),
+            );
+        h.run_steps(3);
+        assert!(
+            h.query_by_value("200 Hz, modulation base 20.00 kHz, range 20 Hz to 20.00 kHz")
+                .is_some()
+        );
+        h.state_mut().1 = [0., f32::NAN, 1.];
+        h.run_steps(3);
+        assert!(h.query_by_value("200 Hz").is_some());
+        assert_eq!(h.state().0, 200.);
     }
 
     #[test]

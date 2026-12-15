@@ -12,6 +12,7 @@ use rizz_dsp::forge::{
     params::{Descriptor, ParamId, Registry, Taper},
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 // Only continuous controls consumed by the prepared node. Resolve by name
 // through its own mapping; an incompatible ordinal fails the Owner key check.
@@ -480,6 +481,7 @@ pub(crate) fn bind_layers(tracks: &mut [TrackInfo], states: &mut [TrackRt], laye
                 output,
                 param,
                 automated: false,
+                display: None,
                 mapping: Some(Mapping {
                     owner,
                     manual,
@@ -505,6 +507,60 @@ pub(crate) struct Binding {
     output: usize,
     param: usize,
     automated: bool,
+    display: Option<DisplayRange>,
+}
+
+/// Immutable sum of the possible offsets on one live destination. Only a
+/// Flow lane has a moving base: publish its final sample once per span.
+struct DisplayRange {
+    offsets: [f64; 2],
+    lane: AtomicU32,
+}
+
+impl DisplayRange {
+    fn new(output: &super::Output) -> Option<Self> {
+        let mut offsets = [0., 0.];
+        for route in &output.routes {
+            let depth = f64::from(route.depth);
+            let from = if route.bipolar { -depth } else { 0. };
+            offsets[0] += from.min(depth);
+            offsets[1] += from.max(depth);
+        }
+        (offsets[0] < offsets[1]).then(|| Self {
+            offsets,
+            lane: AtomicU32::new(f32::NAN.to_bits()),
+        })
+    }
+}
+
+impl crate::RenderPlan {
+    /// Normalized [low, base, high] for an enabled, directly modulated
+    /// built-in parameter. This is an envelope of possible travel, not a
+    /// peak measurement. Read only immutable metadata and shared controls.
+    pub fn modulation_range(&self, device: DeviceId, key: &str) -> Option<[f32; 3]> {
+        let info = self.device_info(self.find_device(device)?);
+        if !info.enabled || !info.has_instance {
+            return None;
+        }
+        let binding = info.modulation.iter().find(|binding| {
+            binding.display.is_some() && info.descs.get(binding.param).is_some_and(|d| d.key == key)
+        })?;
+        let range = binding.display.as_ref()?;
+        let desc = info.descs.get(binding.param)?;
+        let plain = if binding.automated {
+            f32::from_bits(range.lane.load(Ordering::Relaxed))
+        } else {
+            info.params.get(binding.param)
+        };
+        if !plain.is_finite() {
+            return None;
+        }
+        let base = desc.normalize(plain);
+        let [lo, hi] = range
+            .offsets
+            .map(|delta| (f64::from(base) + delta).clamp(0., 1.) as f32);
+        Some([lo, base, hi])
+    }
 }
 
 /// Keep control history under a project-wide byte limit, separate from audio
@@ -580,6 +636,7 @@ pub(crate) fn prepare(
                 output,
                 param: index,
                 automated: d.curves.iter().any(|c| c.id as usize == index),
+                display: DisplayRange::new(&plan.outputs[output]),
             });
             if state.automation.len() != d.descs.len() {
                 state.automation = ParamBlock::new(d.descs.len());
@@ -665,7 +722,13 @@ impl Controls<'_> {
             // Flow overwrote a lane in this frame. A manual value must always
             // be read from the actual controls, never the previous result.
             let base = if binding.automated && at >= 0 {
-                self.scratch.get(binding.param)
+                let plain = self.scratch.get(binding.param);
+                if suffix == 0
+                    && let Some(range) = &binding.display
+                {
+                    range.lane.store(plain.to_bits(), Ordering::Relaxed);
+                }
+                plain
             } else {
                 info.params.get(binding.param)
             };

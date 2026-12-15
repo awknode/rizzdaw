@@ -562,6 +562,7 @@ impl DeviceChainView {
                 let mut value = old;
                 let response = ui.add(
                     ParamKnob::new(&mut value, desc)
+                        .modulation(device.param(desc.key).and_then(|p| p.modulation))
                         .diameter(34.0)
                         .enabled(device.enabled),
                 );
@@ -602,6 +603,7 @@ impl DeviceChainView {
                     let mut value = param.value;
                     let response = ui.add(
                         ParamKnob::new(&mut value, param.desc)
+                            .modulation(param.modulation)
                             .diameter(34.0)
                             .enabled(device.enabled),
                     );
