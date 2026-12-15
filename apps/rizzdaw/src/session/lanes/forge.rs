@@ -5,6 +5,9 @@ use rizz_core::Document;
 use rizz_dsp::forge::params::{DESCRIPTORS, DESTINATIONS, V1};
 use rizz_engine::forge_node::lanes::{Lane, Lanes, RackInputs};
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::session) struct Id {
     owner: TrackId,

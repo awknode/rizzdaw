@@ -11,7 +11,24 @@ Select a **track or master effect** and a continuous control in the automation w
 - Select a point and choose how to reach the next one: **Step** holds, **Linear** interpolates in plain parameter units, **Curved** eases in and out. Outside the points the nearest endpoint holds. Undo and redo use the project history, with one entry per completed graph drag.
 - The first master edit creates a visible **Master automation** track. Keep it: deleting this track deletes the master lanes, too. Undo restores them. Track effect data lives on the original track. Removing a device makes its lanes dormant; the same stable ID is required to play them again.
 
-## Recording one control
+## Forge instrument lanes
+
+Open your own project with **Project → Open trusted Forge project…**. In
+**Automation**, choose a `Forge` control on an enabled instrument track.
+The two filter cutoffs use Hz, oscillator positions and levels use 0–1,
+and glide uses seconds. Active macro mappings own their targets; those
+controls are omitted from the direct lane list. Ordinary Open plays the
+compatibility audio and doesn't offer instrument edits.
+
+Choose **Point value** and **Create lane** or **Add at playhead**. You can
+also click or drag in the graph. **Use last touched Forge control** returns
+to the last eligible control you changed. The graph edits the base value
+before modulation. Each completed edit renders a new backing WAV beside the
+project. Wait for that render to finish before the next edit. Undo and
+redo switch both the curve and audio. Keep the generated WAVs for history.
+If the source changes during rendering, the edit is cancelled.
+
+## Recording one effect control
 
 Create the lane first. Keep the automation window visible while playing. Move **Write value** or the matching generic device control. The editor samples gestures at UI cadence at the reported playhead tick. Playback evaluates the resulting envelope at audio sample resolution.
 
