@@ -406,6 +406,7 @@ pub(crate) fn generate(pack: &Value, seed: u64) -> Result<Value> {
         let variations = array(&section["variations"]);
         let choice = seed.wrapping_add(index as u64) % variations.len() as u64;
         let rotation = number(&variations[choice as usize]) as usize;
+        let mut has_hook = false;
         for active in array(&section["active"]) {
             let role = text(active);
             let t = tracks
@@ -426,6 +427,16 @@ pub(crate) fn generate(pack: &Value, seed: u64) -> Result<Value> {
             let mut clip =
                 json!({"track":role,"name":name,"start_ticks":bars*3840,"length_ticks":count*3840});
             if let Some(mut spec) = t["source"].get("compose").cloned() {
+                // Keep both scaffold MIDI and native re-composition on the same spec.
+                if spec["style"] == "hook" {
+                    has_hook = true;
+                    if let Some(hook) = section.get("hook") {
+                        spec["seed"] = hook["seed"].clone();
+                        if let Some(phrase) = hook.get("section") {
+                            spec["section"] = phrase.clone();
+                        }
+                    }
+                }
                 let degrees = spec["progression"]
                     .as_array_mut()
                     .ok_or("missing progression")?;
@@ -466,6 +477,9 @@ pub(crate) fn generate(pack: &Value, seed: u64) -> Result<Value> {
                 }
             }
         }
+        if !has_hook && section.get("hook").is_some() {
+            return Err(format!("sections[{index}].hook: no active hook part"));
+        }
         bars += count;
     }
     if roles != used {
@@ -497,6 +511,25 @@ mod tests {
             "../../../examples/styles/minimal/style.json"
         ))
         .unwrap()
+    }
+
+    #[test]
+    fn hook_requires_an_active_part_and_bounded_k7_options() {
+        let mut pack = example();
+        pack["sections"][0]["hook"] = json!({"seed":7});
+        assert!(generate(&pack, 0).is_err());
+        pack["tracks"][0]["source"]["compose"]["style"] = json!("hook");
+        generate(&pack, 0).unwrap();
+        for bad in [
+            json!({}),
+            json!({"seed":-1}),
+            json!({"seed":4294967296_u64}),
+            json!({"seed":1,"section":"verse"}),
+            json!({"seed":1,"bars":16}),
+        ] {
+            pack["sections"][0]["hook"] = bad;
+            assert!(generate(&pack, 0).is_err());
+        }
     }
 
     #[test]
