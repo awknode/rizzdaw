@@ -87,6 +87,56 @@ fn flac_round_trip_16_and_24_bit() {
 }
 
 #[test]
+fn loop_preview_rejects_truncated_wav_but_a_six_second_prefix_still_plays() {
+    use rizz_media::decode::{Preview, decode_preview};
+    let dir = TempDir::new("loop-completion");
+    let path = dir.file("cycle.wav");
+    let cancel = std::sync::atomic::AtomicBool::default();
+    let input = [sine(440., 0.25, 8000, 64_000), dc(-0.25, 64_000)];
+    for format in [WavFormat::Float32, WavFormat::Int16] {
+        let mut bytes = wav_bytes(&input, 8000, format).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        let full = decode_preview(&path, Preview::Loop, &cancel).unwrap();
+        assert_eq!(full.buffer.frames(), 64_000);
+        assert_eq!(full.buffer.num_channels(), 2);
+        // Many complete packets remain. The RIFF data declaration still
+        // describes eight seconds, even if the demuxer reports a clean EOF.
+        bytes.truncate(bytes.len() - 16_384);
+        std::fs::write(&path, bytes).unwrap();
+        assert!(
+            matches!(decode_preview(&path, Preview::Loop, &cancel), Err(MediaError::Corrupt(e)) if e.contains("truncated PCM loop"))
+        );
+        let prefix = decode_preview(&path, Preview::OneShot, &cancel).unwrap();
+        for ch in 0..2 {
+            assert_eq!(
+                prefix.buffer.channel(ch),
+                &full.buffer.channel(ch)[..48_000]
+            );
+        }
+    }
+}
+
+#[test]
+fn loop_preview_checks_flac_streaminfo_only_when_the_total_is_known() {
+    use rizz_media::decode::{Preview, decode_preview};
+    let dir = TempDir::new("loop-streaminfo");
+    let path = dir.file("cycle.flac");
+    let cancel = std::sync::atomic::AtomicBool::default();
+    let mut bytes = flac_bytes(&[dc(0.25, 32_768)], 8000, 16).unwrap();
+    let longer = flac_bytes(&[dc(0.25, 36_864)], 8000, 16).unwrap();
+    // Both fixtures contain whole 4096-frame blocks. Preserve the longer
+    // header but end on the exact boundary after eight valid blocks.
+    std::fs::write(&path, &longer[..bytes.len()]).unwrap();
+    assert!(decode_preview(&path, Preview::Loop, &cancel).is_err());
+    // Zero in the 36-bit STREAMINFO total means unknown, not empty.
+    bytes[21] &= 0xf0;
+    bytes[22..26].fill(0);
+    std::fs::write(&path, bytes).unwrap();
+    let complete = decode_preview(&path, Preview::Loop, &cancel).unwrap();
+    assert_eq!(complete.buffer.frames(), 32_768);
+}
+
+#[test]
 fn preview_flac_caps_real_frames_at_packet_boundaries_without_limiting_import() {
     use rizz_media::decode::{Preview, decode_preview};
     use std::sync::atomic::AtomicBool;

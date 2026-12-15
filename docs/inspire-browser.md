@@ -153,6 +153,10 @@ MP3 and OGG previews use the same native-frame limits at 8–192 kHz:
 * One-shots stop at six seconds, even partway through a decoded packet.
   Only that prefix is auditioned and checked. Loops are rejected if a packet
   would take the decoded audio past 24 seconds, before Sync or pitch fitting.
+  Files also checks the decoded loop length against a finalized PCM or float
+  RIFF WAV data chunk or a nonzero native FLAC sample count. When the length
+  is unknown or estimated (including MP3 and Vorbis), an early end may go
+  undetected. A normal end of stream alone doesn't indicate damage.
   For a duration change, Sync accepts 80 ms–24 s input and output and ¼–4×
   duration. Try disabling Sync if a tempo fit fails.
 * The decoder admits up to 1,024 container packets. Each decoded packet must

@@ -6,7 +6,7 @@
 //! [`MediaWarning::ChannelsDropped`] warning.
 
 use std::fs::File;
-use std::io::{Cursor, ErrorKind};
+use std::io::{BufReader, Cursor, ErrorKind, Read, Seek};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -126,8 +126,9 @@ pub enum Preview {
 /// container allocations precede packet inspection and are not bounded here.
 ///
 /// # Errors
-/// As for [`decode_file_with_progress`], plus cancellation, format changes,
-/// rates outside 8–192 kHz and preview packet or duration limits.
+/// As for [`decode_file_with_progress`], plus cancellation, rate or channel
+/// count changes, rates outside 8–192 kHz, packet or duration limits and
+/// incomplete loops with exact PCM WAVE or native FLAC frame declarations.
 pub fn decode_preview(
     path: &Path,
     mode: Preview,
@@ -136,9 +137,100 @@ pub fn decode_preview(
     if cancel.load(Ordering::Relaxed) {
         return Err(MediaError::Cancelled);
     }
-    let file = File::open(path)?;
+    let mut file = File::open(path)?;
+    let declared = if mode == Preview::Loop {
+        let count = loop_frames(&mut file, cancel)?;
+        file.rewind()?;
+        count
+    } else {
+        None
+    };
     let mss = MediaSourceStream::new(Box::new(file), MediaSourceStreamOptions::default());
-    decode_stream(path, mss, None, Some((mode, cancel)), &mut |_| true)
+    let audio = decode_stream(path, mss, None, Some((mode, cancel)), &mut |_| true)?;
+    if declared.is_some_and(|n| n != audio.buffer.frames() as u64) {
+        return Err(MediaError::Corrupt(
+            "loop length disagrees with declared frames".into(),
+        ));
+    }
+    Ok(audio)
+}
+
+// EOF itself is not an error. Inspect only exact declarations on the same
+// handle: a demuxer may clamp the WAV payload to the bytes actually present,
+// and track.num_frames can be an estimate or include lossy codec padding.
+fn loop_frames(file: &mut File, cancel: &AtomicBool) -> Result<Option<u64>, MediaError> {
+    let len = file.metadata()?.len();
+    if len < 26 {
+        return Ok(None);
+    }
+    let mut input = BufReader::new(file);
+    let mut header = [0; 12];
+    input.read_exact(&mut header)?;
+    if &header[..4] == b"fLaC" && header[4] & 0x7f == 0 && header[5..8] == [0, 0, 34] {
+        // STREAMINFO bytes 10..18 pack rate, channels, bit depth and a
+        // 36-bit sample count. Zero explicitly means unknown.
+        input.seek_relative(6)?;
+        let mut packed = [0; 8];
+        input.read_exact(&mut packed)?;
+        let count = u64::from_be_bytes(packed) & ((1 << 36) - 1);
+        return Ok((count != 0).then_some(count));
+    }
+    if &header[..4] != b"RIFF" || &header[8..] != b"WAVE" {
+        return Ok(None);
+    }
+    let mut remaining = len - 12;
+    let mut align: Option<u32> = None;
+    while remaining >= 8 {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(MediaError::Cancelled);
+        }
+        let mut chunk = [0; 8];
+        input.read_exact(&mut chunk)?;
+        remaining -= 8;
+        let size = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
+        if &chunk[..4] == b"data" {
+            let Some(width) = align else { return Ok(None) };
+            // Streaming writers may not have finalized the chunk size.
+            if size == 0 || size == u32::MAX {
+                return Ok(None);
+            }
+            if u64::from(size) > remaining {
+                return Err(MediaError::Corrupt("truncated PCM loop data".into()));
+            }
+            if !size.is_multiple_of(width) {
+                return Err(MediaError::Corrupt("partial PCM loop frame".into()));
+            }
+            return Ok(Some(u64::from(size / width)));
+        }
+        let padded = u64::from(size) + u64::from(size % 2);
+        if padded > remaining {
+            return Ok(None);
+        }
+        let mut consumed = 0;
+        if &chunk[..4] == b"fmt " && size >= 16 {
+            let mut fmt = [0; 40];
+            consumed = size.min(40);
+            input.read_exact(&mut fmt[..consumed as usize])?;
+            let tag = u16::from_le_bytes([fmt[0], fmt[1]]);
+            // PCM or IEEE float, including their WAVE_FORMAT_EXTENSIBLE GUIDs.
+            let pcm = matches!(tag, 1 | 3)
+                || (tag == 0xfffe
+                    && consumed == 40
+                    && matches!(fmt[24], 1 | 3)
+                    && fmt[25..]
+                        == [
+                            0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71,
+                        ]);
+            let width = u16::from_le_bytes([fmt[12], fmt[13]]);
+            if !pcm || width == 0 {
+                return Ok(None);
+            }
+            align = Some(u32::from(width));
+        }
+        input.seek_relative(padded as i64 - i64::from(consumed))?;
+        remaining -= padded;
+    }
+    Ok(None)
 }
 
 impl Preview {
