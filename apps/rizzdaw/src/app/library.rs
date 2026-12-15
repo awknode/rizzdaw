@@ -147,6 +147,9 @@ fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, Str
         return Ok(Audio::new(render(cancel)?, 48000, false, recipe.title));
     }
     if let Some((kind, key)) = recipe.effect {
+        if let SoundKind::Forge(name) = kind {
+            return audition::forge(name, key, recipe.tempo, cancel);
+        }
         if matches!(kind, SoundKind::MusicRack(_) | SoundKind::DrumKit(_)) {
             return racks::preview(kind, key, recipe.tempo, recipe.title, cancel);
         }
@@ -284,6 +287,7 @@ impl Library {
             if matches!(
                 item.kind,
                 SoundKind::Device(_)
+                    | SoundKind::Forge(_)
                     | SoundKind::Chain(_)
                     | SoundKind::MusicRack(_)
                     | SoundKind::DrumKit(_)
@@ -357,7 +361,18 @@ impl Library {
         visible: bool,
     ) -> Result<(), String> {
         self.view.null_audio = null_audio;
-        self.key = SoundKind::audition_key(ctx);
+        let key = SoundKind::audition_key(ctx);
+        if key != self.key
+            && self
+                .view
+                .preview
+                .as_deref()
+                .is_some_and(|path| path.starts_with("rizz://Forge/"))
+        {
+            self.stop();
+            self.view.wave = None;
+        }
+        self.key = key;
         if (null_audio && !self.silent) || !visible {
             self.stop();
         }
