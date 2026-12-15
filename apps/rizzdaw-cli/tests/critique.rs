@@ -356,11 +356,13 @@ fn critique_cli_accepts_slug_and_explicit_path_and_refuses_unsafe_or_unavailable
         direct.to_str().unwrap(),
     ]);
     assert_eq!(by_file["style"], "Glass Orchard");
+    let pressure = success(&["critique", project_text, "--style", "dubstep"]);
+    assert_eq!(pressure["style"], "Pressure Lock");
 
     for (style, detail) in [
         ("../minimal", "unsafe"),
         ("minimal/../../minimal", "unsafe"),
-        ("dubstep", "unavailable"),
+        ("missing-fixture", "unavailable"),
         ("bad name", "unsafe"),
     ] {
         let out = cli(&["critique", project_text, "--style", style]);
@@ -588,6 +590,7 @@ fn bar_peak_dbfs(report: &Value, bars: &[i64]) -> Option<f64> {
 fn critique_cli_real_fixture_matches_complete_golden_and_plans_all_fixes() {
     let temp = Temp::new();
     let project = golden_project(&temp.0);
+    let revision = blake3::hash(&fs::read(&project).unwrap()).to_string();
     let project_text = project.to_str().unwrap();
     let master = success(&["listen", project_text]);
     let bass = success(&["listen", project_text, "--track", "Bass"]);
@@ -633,6 +636,7 @@ fn critique_cli_real_fixture_matches_complete_golden_and_plans_all_fixes() {
 
     let expected = json!({
         "version": 1,
+        "revision": revision,
         "style": "Critique Probe",
         "range": {"first_bar": 1, "last_bar": 4},
         "findings": [
