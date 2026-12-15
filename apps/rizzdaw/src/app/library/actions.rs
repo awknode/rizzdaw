@@ -161,7 +161,11 @@ impl RizzApp {
                 let same = Arc::ptr_eq(&pending.original, self.session.document());
                 self.files.style = None;
                 let path = result.map_err(|_| "Style worker interrupted")??;
-                if !same || clean(&self.session).is_err() || action.is_some() {
+                if !same
+                    || clean(&self.session).is_err()
+                    || action.is_some()
+                    || self.windows.forge.guard_replacement(&self.session).is_err()
+                {
                     return Err(format!(
                         "Project changed; open the new song manually: {}",
                         path.display()
@@ -219,6 +223,7 @@ impl RizzApp {
                 if kind != SoundKind::Style("minimal") {
                     return Err("Unknown style".into());
                 }
+                self.windows.forge.guard_replacement(&self.session)?;
                 clean(&self.session)?;
                 if self.files.style.is_some() {
                     return Err("A song is already being created".into());

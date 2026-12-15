@@ -223,6 +223,25 @@ impl Scope {
 }
 
 impl Panel {
+    /// Local edits aren't part of Session history. Keep guarding them across
+    /// unrelated edits, Undo and Save As, but never across a document reset.
+    pub(crate) fn guard_replacement(&self, s: &Session) -> Result<(), String> {
+        if self.entry.as_ref().is_some_and(|entry| {
+            entry.binding.epoch == s.studio_epoch()
+                && entry.draft.dirty()
+                && !matches!(
+                    entry.pending.as_ref().and_then(|t| t.get()),
+                    Some(PatchOutcome::Published)
+                )
+        }) {
+            return Err(
+                "Resolve your draft in Project → Forge before replacing or closing this project."
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
     fn close(&mut self) {
         self.open = false;
         self.requested = None;
@@ -238,6 +257,10 @@ impl Panel {
         let Some(entry) = self.entry.as_mut() else {
             return;
         };
+        if entry.binding.epoch != s.studio_epoch() {
+            self.close();
+            return;
+        }
         let Some(ticket) = entry.pending.as_ref() else {
             return;
         };
@@ -248,7 +271,12 @@ impl Panel {
                 entry.pending = None;
             }
             None if entry.current(s) => (),
-            _ => self.close(),
+            Some(PatchOutcome::Published) => self.close(),
+            _ => {
+                let _ = ticket.set(PatchOutcome::Cancelled);
+                entry.pending = None;
+                self.message = "Apply was cancelled. Your Forge draft is still here.".into();
+            }
         }
     }
 
@@ -256,11 +284,7 @@ impl Panel {
     pub(crate) fn choose_preset(&mut self, s: &Session, owner: TrackId, name: &'static str) {
         self.resolve_apply(s);
         self.open = true;
-        if self
-            .entry
-            .as_ref()
-            .is_some_and(|e| e.current(s) && e.draft.dirty())
-        {
+        if self.guard_replacement(s).is_err() {
             self.message = "Apply or cancel the current draft before loading another sound.".into();
             return;
         }
@@ -278,7 +302,8 @@ impl Panel {
         let Some((binding, owner, name)) = self.requested.take() else {
             return Ok(());
         };
-        if !binding.current(s)
+        if self.guard_replacement(s).is_err()
+            || !binding.current(s)
             || s.is_saving()
             || s.media.importing()
             || s.recovery_path().is_some()
@@ -310,11 +335,12 @@ impl Panel {
             .default_size([1040., 644.])
             .resizable(true)
             .show(ctx, |ui| {
-                if let Err(message) = self.ui(ui, s) {
-                    self.message = message;
-                }
                 if !self.message.is_empty() {
                     ui.colored_label(rizz_ui::theme::WARNING, &self.message);
+                }
+                if let Err(message) = self.ui(ui, s) {
+                    self.message = message;
+                    ctx.request_repaint();
                 }
             });
         if !open {
@@ -347,7 +373,31 @@ impl Panel {
         }
         self.load_requested(s)?;
         let presets = self.library.as_deref().unwrap_or_default();
-        if self.entry.as_ref().is_some_and(|e| !e.current(s)) {
+        if let Some(entry) = &self.entry
+            && !entry.current(s)
+        {
+            if entry.draft.dirty() {
+                ui.heading("Project changed · Forge draft retained");
+                ui.label("This draft cannot be applied to the changed project. Copy its settings before discarding or closing Forge. No project edits will be replaced.");
+                ui.strong(entry.draft.name());
+                if let Some(request) = entry.draft.request() {
+                    if let Some(grit) = request.grit {
+                        ui.label(format!("Separate Shaper Grit: {grit:.3}"));
+                    }
+                    if ui.button("Copy draft settings").clicked() {
+                        ui.ctx().copy_text(request.body.to_string());
+                    }
+                    if ui.button("Discard retained draft").clicked() {
+                        self.entry = None;
+                        self.message.clear();
+                        return Ok(());
+                    }
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        ui.monospace(format!("{:#}", request.body));
+                    });
+                }
+                return Ok(());
+            }
             self.entry = None;
             self.message =
                 "The project changed. Choose a track to load its current settings.".into();

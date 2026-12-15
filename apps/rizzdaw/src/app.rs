@@ -149,12 +149,16 @@ impl RizzApp {
         {
             self.shell.resume_after_save(action, &mut self.session);
         }
-        if ctx.input(|i| i.viewport().close_requested())
-            && (!self.in_arrangement()
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if let Err(message) = self.guard_replacement() {
+                self.shell.toasts_mut().push(Kind::Error, message);
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            } else if !self.in_arrangement()
                 || self.session.is_saving()
-                || !self.shell.request_close(&self.session))
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                || !self.shell.request_close(&self.session)
+            {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
         }
         for message in self.session.notices.drain(..) {
             self.shell.toasts_mut().push(Kind::Info, message);
@@ -302,6 +306,10 @@ impl RizzApp {
         !self.trusted.pending() && self.project_ready()
     }
 
+    pub(crate) fn guard_replacement(&self) -> Result<(), String> {
+        self.windows.forge.guard_replacement(&self.session)
+    }
+
     fn project_ready(&self) -> bool {
         self.in_arrangement()
             && !self.canvas.visible()
@@ -421,15 +429,27 @@ impl RizzApp {
             self.windows.error = Some(e);
         }
         if self.shell.take_close_confirmed() {
-            self.link.disconnect();
-            self.session.discard_on_close();
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            if let Err(message) = self.guard_replacement() {
+                self.shell.toasts_mut().push(Kind::Error, message);
+            } else {
+                self.link.disconnect();
+                self.session.discard_on_close();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
         }
         self.windows.show(&ctx, &mut self.session);
     }
 
     fn actions(&mut self, guard: Option<GuardedAction>) -> Result<(), String> {
         for action in std::mem::take(&mut self.session.requests) {
+            if matches!(
+                &action,
+                ModelAction::Command(CommandId::NewProject | CommandId::OpenProject)
+                    | ModelAction::OpenRecent(_)
+            ) {
+                self.guard_replacement()?;
+            }
             match action {
                 ModelAction::Command(CommandId::NewProject) => self.session.new_confirmed()?,
                 ModelAction::Command(CommandId::OpenProject) => {

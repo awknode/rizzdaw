@@ -175,7 +175,9 @@ impl Windows {
                 );
                 ui.horizontal(|ui| {
                     let result = if ui.button("Restore").clicked() {
-                        s.restore_recovery()
+                        self.forge
+                            .guard_replacement(s)
+                            .and_then(|()| s.restore_recovery())
                     } else if ui.button("Discard").clicked() {
                         s.discard_recovery()
                     } else if ui.button("Open folder").clicked() {

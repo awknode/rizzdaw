@@ -696,6 +696,55 @@ fn browser_slot_order_is_checked_and_chain_undo_restores_document() {
 }
 
 #[test]
+fn local_forge_edits_block_style_launch_late_open_and_project_replacement() {
+    let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut app =
+        RizzApp::null_audio(&egui::Context::default(), root.path().join("profile")).unwrap();
+    let (session, id) = crate::windows::forge_synth(root.path());
+    app.session = session;
+    clean(&app.session).unwrap();
+    let original = app.session.document().clone();
+    let path = root.path().join("song.rizz");
+    let epoch = app.session.studio_epoch();
+    app.windows.forge.begin_test_conversion(&app.session, id);
+    let launch = LibraryAction {
+        kind: SoundKind::Style("minimal"),
+        target: LibraryTarget::NewSong,
+    };
+    assert!(
+        app.dispatch_library(Some(launch))
+            .unwrap_err()
+            .contains("Forge")
+    );
+    assert!(app.files.style.is_none());
+    // Start from an empty panel, then edit locally while generation is pending.
+    app.windows.forge = Default::default();
+    app.guard_replacement().unwrap();
+    let (tx, result) = mpsc::channel();
+    app.files.style = Some(PendingStyle {
+        original: original.clone(),
+        result,
+    });
+    app.windows.forge.begin_test_conversion(&app.session, id);
+    tx.send(Ok(path.clone())).unwrap();
+    let error = app.dispatch_library(None).unwrap_err();
+    assert!(error.contains("open the new song manually"));
+    assert!(error.contains(path.to_str().unwrap()));
+    assert!(app.files.style.is_none());
+    for action in [
+        ModelAction::Command(rizz_ui::keymap::CommandId::NewProject),
+        ModelAction::OpenRecent(path.to_string_lossy().into_owned()),
+    ] {
+        app.session.requests.push(action);
+        assert!(app.actions(None).unwrap_err().contains("Forge"));
+    }
+    assert_eq!(app.session.studio_epoch(), epoch);
+    assert!(Arc::ptr_eq(app.session.document(), &original));
+    assert!(app.windows.forge.browser_draft().is_some());
+    assert_eq!(app.session.undo_len(), 0);
+}
+
+#[test]
 fn dirty_style_request_and_late_song_cannot_replace_user_edits() {
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let (mut app, _) = setup(&egui::Context::default(), dir.path());

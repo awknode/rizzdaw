@@ -78,6 +78,12 @@ pub(crate) fn synth(root: &Path) -> (Session, TrackId) {
 }
 
 impl Panel {
+    pub(crate) fn begin_test_conversion(&mut self, s: &Session, id: TrackId) {
+        self.library = Some(library().unwrap());
+        self.open = true;
+        self.entry = Some(Entry::new(s, id, self.library.as_ref().unwrap()).unwrap());
+    }
+
     pub(crate) fn defer_library(&mut self) -> std::sync::mpsc::Sender<()> {
         assert!(self.loading.is_none() && self.entry.is_none());
         let (tx, rx) = std::sync::mpsc::channel();
@@ -158,6 +164,57 @@ fn forge_browser_request_rechecks_delayed_owner_and_preserves_unsaved_draft() {
 }
 
 #[test]
+fn forge_conflict_retains_patch_without_rebinding_or_overwriting_mixer_edits() {
+    for pending in [false, true] {
+        let root = Staging::new(&std::env::temp_dir()).unwrap();
+        let (mut s, id) = synth(root.path());
+        let original = s.document().clone();
+        let mut panel = Panel::default();
+        panel.begin_test_conversion(&s, id);
+        let entry = panel.entry.as_mut().unwrap();
+        entry.draft.set_plain("osc1.pos", 0.25).unwrap();
+        let request = entry.draft.request().unwrap();
+        if pending {
+            entry.pending = Some(s.commit_forge_patch(request.clone(), true).unwrap());
+        }
+        s.apply(ModelAction::SetTrackVolume(0, -4.)).unwrap();
+        let changed = s.document().clone();
+        settle(&mut s);
+        assert!(Arc::ptr_eq(&changed, s.document()));
+        assert_eq!(s.undo_len(), 1);
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(1280., 720.))
+            .with_context_setup(rizz_ui::theme::install)
+            .build_ui_state(
+                |ui, (p, s): &mut (Panel, Session)| p.show(ui.ctx(), s),
+                (panel, s),
+            );
+        h.run_steps(4);
+        assert!(h.query_by_label("Apply").is_none());
+        let (p, s) = h.state_mut();
+        assert!(p.open && p.guard_replacement(s).is_err());
+        assert!(p.entry.as_ref().unwrap().pending.is_none());
+        assert!(Arc::ptr_eq(&changed, s.document()));
+        s.apply(ModelAction::Undo).unwrap();
+        assert!(Arc::ptr_eq(&original, s.document()));
+        p.choose_preset(s, id, "Crosswalk");
+        assert!(p.requested.is_none());
+        assert_eq!(p.entry.as_ref().unwrap().draft.request().unwrap(), request);
+        h.run_steps(4);
+        assert!(h.query_by_label("Apply").is_none());
+        h.get_by_label("Copy draft settings").click();
+        h.run_steps(2);
+        assert!(h.state().0.entry.is_some());
+        h.get_by_label("Discard retained draft").click();
+        h.run_steps(3);
+        let (p, s) = h.state();
+        assert!(p.entry.is_none() && p.guard_replacement(s).is_ok());
+        assert_eq!(s.undo_len(), 0);
+        assert!(Arc::ptr_eq(&original, s.document()));
+    }
+}
+
+#[test]
 fn forge_failed_apply_keeps_edits_until_one_explicit_retry() {
     let root = Staging::new(&std::env::temp_dir()).unwrap();
     let (mut s, id) = synth(root.path());
@@ -197,6 +254,7 @@ fn forge_failed_apply_keeps_edits_until_one_explicit_retry() {
     h.run_steps(6);
     let (panel, s) = h.state_mut();
     assert!(panel.open && panel.message.contains("Injected failure"));
+    assert!(panel.guard_replacement(s).is_err());
     assert_eq!(s.media.pending(), 0);
     assert_eq!(s.undo_len(), 0);
     assert!(Arc::ptr_eq(s.document(), &original));
