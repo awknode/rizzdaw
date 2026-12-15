@@ -52,26 +52,14 @@ pub(crate) fn register(r: &Response, d: &DeviceCardData, key: &'static str, valu
 }
 
 fn section(anchor: &str) -> Option<&'static str> {
-    let (path, slug) = anchor.split_once('#')?;
-    let doc = match path {
-        "docs/sound.md" => include_str!("../../../../docs/sound.md"),
-        "docs/sound-color.md" => include_str!("../../../../docs/sound-color.md"),
-        "docs/sound-space.md" => include_str!("../../../../docs/sound-space.md"),
-        "docs/sound-eq.md" => include_str!("../../../../docs/sound-eq.md"),
-        "docs/sound-bass.md" => include_str!("../../../../docs/sound-bass.md"),
-        "docs/sound-dynamics.md" => include_str!("../../../../docs/sound-dynamics.md"),
-        _ => return None,
-    };
-    doc.split("\n## ").find(|part| {
-        part.lines().next().is_some_and(|title| {
-            title
-                .trim_start_matches("# ")
-                .to_ascii_lowercase()
-                .replace(',', "")
-                .replace(' ', "-")
-                == slug
+    // Ship the quick-reference sections with the crate, including when the
+    // desktop is packaged without the repository's Markdown manual.
+    include_str!("control_guide.txt")
+        .split("\n\n")
+        .find_map(|entry| {
+            let (key, body) = entry.split_once('\n')?;
+            (key == anchor).then_some(body)
         })
-    })
 }
 
 pub(super) fn finish(ctx: &Context, blocked: bool) {
@@ -127,8 +115,8 @@ pub(super) fn finish(ctx: &Context, blocked: bool) {
             .show(ctx, |ui| {
                 ui.small(anchor);
                 let (title, body) = text.split_once('\n').unwrap_or((text, ""));
-                ui.heading(title.trim_start_matches("# "));
-                ui.label(body.trim().replace("**", ""));
+                ui.heading(title);
+                ui.label(body.trim());
             });
         if !open {
             ctx.data_mut(|m| m.remove::<&'static str>(guide));
