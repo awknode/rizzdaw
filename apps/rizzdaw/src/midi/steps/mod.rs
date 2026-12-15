@@ -28,8 +28,7 @@ impl Cell {
     }
 }
 
-#[derive(Clone)]
-struct Sequence {
+pub(super) struct Sequence {
     original: Pattern,
     revision: u64,
     width: u32,
@@ -134,14 +133,19 @@ impl Sequence {
 }
 
 impl MidiStudio {
+    // The egui context outlives project replacement. Keep pending edits with
+    // their editor even when two projects share a revision and notes.
+    fn resume_steps(&mut self) -> Sequence {
+        self.step_draft
+            .take()
+            .filter(|s| s.revision == self.revision() && s.original == self.pattern)
+            .unwrap_or_else(|| Sequence::read(self, 16))
+    }
+
     pub(super) fn steps_menu(&mut self, ui: &mut egui::Ui) {
         ui.menu_button("Steps", |ui| {
             ui.set_width(306.);
-            let id = ui.make_persistent_id("step sequence");
-            let mut seq = ui
-                .data(|d| d.get_temp::<Sequence>(id))
-                .filter(|s| s.revision == self.revision() && s.original == self.pattern)
-                .unwrap_or_else(|| Sequence::read(self, 16));
+            let mut seq = self.resume_steps();
             ui.label("Steps across clip · switching size reloads notes");
             ui.horizontal(|ui| {
                 for count in [16, 32, 64] {
@@ -234,10 +238,9 @@ impl MidiStudio {
                 close |= ui.button("Cancel").clicked();
             });
             if close {
-                ui.data_mut(|d| d.remove::<Sequence>(id));
                 ui.close();
             } else {
-                ui.data_mut(|d| d.insert_temp(id, seq));
+                self.step_draft = Some(seq);
             }
         });
     }

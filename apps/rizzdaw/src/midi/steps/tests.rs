@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn identical_project_replacement_drops_unapplied_steps() {
+    let mut editor = MidiStudio::default();
+    let saved = editor.save();
+    editor.restore(&saved).unwrap();
+    let mut pending = editor.resume_steps();
+    pending.cells[0].on = true;
+    editor.step_draft = Some(pending);
+    let reopened = editor.resume_steps();
+    assert_eq!(reopened.render().unwrap().notes.len(), 1);
+    let revision = editor.revision();
+    editor.step_draft = Some(reopened);
+
+    // Studio resets the editor before restoring the next project's draft.
+    editor = MidiStudio::default();
+    editor.restore(&saved).unwrap();
+    assert_eq!(editor.revision(), revision);
+    assert_eq!(editor.save(), saved);
+    assert_eq!(editor.resume_steps().render().unwrap(), editor.pattern);
+    assert!(editor.undo.is_empty());
+}
+
+#[test]
 fn exact_wire_notes_at_each_size_and_one_undo() {
     for (count, width) in [(16, 480), (32, 240), (64, 120)] {
         let mut s = MidiStudio::default();
