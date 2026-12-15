@@ -185,6 +185,14 @@ fn loop_preview_rejects_truncated_wav_but_a_six_second_prefix_still_plays() {
         assert!(
             matches!(decode_preview(&path, Preview::Loop, &cancel), Err(MediaError::Corrupt(e)) if e.contains("truncated PCM loop"))
         );
+        let bounds = DecodeLimit {
+            max_frames: 100_000,
+            max_packets: 1024,
+        };
+        assert!(matches!(
+            decode_file_bounded(&path, bounds, &mut |_| true),
+            Err(MediaError::Corrupt(_))
+        ));
         let prefix = decode_preview(&path, Preview::OneShot, &cancel).unwrap();
         for ch in 0..2 {
             assert_eq!(
@@ -207,12 +215,29 @@ fn loop_preview_checks_flac_streaminfo_only_when_the_total_is_known() {
     // header but end on the exact boundary after eight valid blocks.
     std::fs::write(&path, &longer[..bytes.len()]).unwrap();
     assert!(decode_preview(&path, Preview::Loop, &cancel).is_err());
+    let bounds = DecodeLimit {
+        max_frames: 100_000,
+        max_packets: 1024,
+    };
+    let short = decode_file_bounded(&path, bounds, &mut |_| true).unwrap();
+    assert_eq!(short.audio.buffer.frames(), 32_768);
+    assert!(
+        short.truncated,
+        "a complete packet is not a complete source"
+    );
     // Zero in the 36-bit STREAMINFO total means unknown, not empty.
     bytes[21] &= 0xf0;
     bytes[22..26].fill(0);
     std::fs::write(&path, bytes).unwrap();
     let complete = decode_preview(&path, Preview::Loop, &cancel).unwrap();
     assert_eq!(complete.buffer.frames(), 32_768);
+    assert_eq!(
+        decode_file_bounded(&path, bounds, &mut |_| true)
+            .unwrap()
+            .audio
+            .buffer,
+        complete.buffer
+    );
 }
 
 #[test]

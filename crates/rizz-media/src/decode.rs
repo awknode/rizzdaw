@@ -123,7 +123,8 @@ pub struct DecodeLimit {
 #[derive(Debug, Clone)]
 pub struct BoundedDecode {
     pub audio: DecodedAudio,
-    /// Conservative at exact bounds: never publish partial peaks to the full cache.
+    /// A bound was reached, or an exact source declaration disagrees with the
+    /// prefix. False is not proof of integrity for unknown-length streams.
     pub truncated: bool,
     /// Container metadata only. Do not use for allocation or as proof of EOF.
     pub expected_frames: Option<u64>,
@@ -134,7 +135,8 @@ pub struct BoundedDecode {
 ///
 /// # Errors
 /// As for [`decode_file_with_progress`]. Zero limits, changing formats and
-/// packets too large for preview conversion are rejected.
+/// packets too large for preview conversion are rejected. Unlike resident
+/// import, this fails on a damaged packet instead of splicing around it.
 pub fn decode_file_bounded(
     path: &Path,
     limit: DecodeLimit,
@@ -145,9 +147,13 @@ pub fn decode_file_bounded(
             "decode limits must be non-zero".into(),
         ));
     }
-    let file = File::open(path)?;
+    let mut file = File::open(path)?;
+    let declared = declared_frames(&mut file, || !progress(0.))?;
+    file.rewind()?;
     let mss = MediaSourceStream::new(Box::new(file), MediaSourceStreamOptions::default());
-    decode_stream(path, mss, Mode::Prefix(limit), progress)
+    let mut prefix = decode_stream(path, mss, Mode::Prefix(limit), progress)?;
+    prefix.truncated |= declared.is_some_and(|n| n != prefix.audio.buffer.frames() as u64);
+    Ok(prefix)
 }
 
 /// Browser-only native PCM policy. Never use a partial preview for import.
@@ -177,7 +183,7 @@ pub fn decode_preview(
     }
     let mut file = File::open(path)?;
     let declared = if mode == Preview::Loop {
-        let count = loop_frames(&mut file, cancel)?;
+        let count = declared_frames(&mut file, || cancel.load(Ordering::Relaxed))?;
         file.rewind()?;
         count
     } else {
@@ -196,7 +202,10 @@ pub fn decode_preview(
 // EOF itself is not an error. Inspect only exact declarations on the same
 // handle: a demuxer may clamp the WAV payload to the bytes actually present,
 // and track.num_frames can be an estimate or include lossy codec padding.
-fn loop_frames(file: &mut File, cancel: &AtomicBool) -> Result<Option<u64>, MediaError> {
+fn declared_frames(
+    file: &mut File,
+    mut cancelled: impl FnMut() -> bool,
+) -> Result<Option<u64>, MediaError> {
     let len = file.metadata()?.len();
     if len < 26 {
         return Ok(None);
@@ -219,7 +228,7 @@ fn loop_frames(file: &mut File, cancel: &AtomicBool) -> Result<Option<u64>, Medi
     let mut remaining = len - 12;
     let mut align: Option<u32> = None;
     while remaining >= 8 {
-        if cancel.load(Ordering::Relaxed) {
+        if cancelled() {
             return Err(MediaError::Cancelled);
         }
         let mut chunk = [0; 8];
@@ -394,7 +403,10 @@ fn decode_stream(
             Ok(Some(p)) => p,
             Ok(None) => break,
             // A truncated final packet ends the stream.
-            Err(SymError::IoError(e)) if e.kind() == ErrorKind::UnexpectedEof => break,
+            Err(SymError::IoError(e)) if e.kind() == ErrorKind::UnexpectedEof => {
+                truncated = true;
+                break;
+            }
             Err(SymError::ResetRequired) if matches!(mode, Mode::Import | Mode::Snapshot(_)) => {
                 break;
             }
