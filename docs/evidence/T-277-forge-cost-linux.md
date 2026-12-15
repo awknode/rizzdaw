@@ -38,6 +38,17 @@ exceed 100%. Scheduling delays affect it. Setup, printing, hardware, file I/O
 and output checks are outside timing. One run per case; maxima are observed
 values, not guarantees. Tests have no speed threshold.
 
+## Production pass methodology
+
+Repeat each release case three times within one command, with fresh plans.
+Drain callback meters after warmup and before the last eight blocks; require
+each track to report signal in that final 80 ms window. The baseline accepted
+any peak, even from warmup. Scope data remains undrained in both runs. This
+is back-to-back rendering; elapsed load includes scheduling delays. Voice
+counts describe the scheduled score. Heavy schedules 16 single-copy and
+32 seven-copy notes (240 oscillator-one components). Compare median runs
+with the original single run; neither result isolates process CPU time.
+
 ## Follow-up
 
 Reducing saw notes saved 12.398 ms per callback on average, reducing unison

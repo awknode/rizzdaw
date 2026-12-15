@@ -291,14 +291,20 @@ fn measure(case: Fixture, warm: usize, calls: usize) -> Result<Cost> {
             .engine
             .process_block(&mut [&mut a[..BLOCK], &mut b[..BLOCK]], BLOCK);
     }
+    while parts.handle.pop_meter().is_some() {}
     let mut times = vec![Duration::ZERO; calls];
-    for ((left, right), time) in a
+    for (index, ((left, right), time)) in a
         .as_chunks_mut::<BLOCK>()
         .0
         .iter_mut()
         .zip(b.as_chunks_mut::<BLOCK>().0)
         .zip(&mut times)
+        .enumerate()
     {
+        // Require fresh track peaks even if the queue filled earlier.
+        if index == calls.saturating_sub(8) {
+            while parts.handle.pop_meter().is_some() {}
+        }
         let mut output: [&mut [f32]; 2] = [left, right];
         let start = Instant::now();
         parts.engine.process_block(&mut output, BLOCK);
@@ -338,20 +344,24 @@ pub(super) fn run() -> Result<()> {
     println!(
         "forge rate={RATE} block={BLOCK} warm={warm} calls={calls} J1 targets: offline>=40x mean<=5% core"
     );
-    for case in CASES {
-        let c = measure(case, warm, calls)?;
-        let voices: usize = (0..case.tracks).map(|lane| case.voices(lane)).sum();
-        println!(
-            "forge {} tracks={} voices={voices} saw_unison={} fx={} offline={:.3}x mean={:.6}ms max={:.6}ms core={:.3}%",
-            case.name,
-            case.tracks,
-            case.unison,
-            case.effects,
-            c.offline_x,
-            c.mean_ms,
-            c.max_ms,
-            c.core_pct
-        );
+    let repeats = if cfg!(debug_assertions) { 1 } else { 3 };
+    for pass in 1..=repeats {
+        println!("forge pass {pass}/{repeats}");
+        for case in CASES {
+            let c = measure(case, warm, calls)?;
+            let voices: usize = (0..case.tracks).map(|lane| case.voices(lane)).sum();
+            println!(
+                "forge {} tracks={} voices={voices} saw_unison={} fx={} offline={:.3}x mean={:.6}ms max={:.6}ms core={:.3}%",
+                case.name,
+                case.tracks,
+                case.unison,
+                case.effects,
+                c.offline_x,
+                c.mean_ms,
+                c.max_ms,
+                c.core_pct
+            );
+        }
     }
     Ok(())
 }
