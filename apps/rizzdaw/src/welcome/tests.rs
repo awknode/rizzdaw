@@ -110,6 +110,86 @@ fn welcome_desktop_keyboard_and_modal_cancel_pending_work() {
 }
 
 #[test]
+fn switching_starters_expires_the_cache_and_retires_a_late_song() {
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let mut h = desktop(dir.path());
+    h.get_by_label("Start from a style").click();
+    h.run_steps(4);
+    let (tx, rx) = mpsc::channel();
+    let cancel = Arc::<AtomicBool>::default();
+    let w = &mut h.state_mut().0;
+    std::fs::write(&w.cli, b"fixture").unwrap();
+    w.cache = Some((stamp(&w.cli).unwrap(), vec![[0.; 2]; 100]));
+    w.worker = Some(Job {
+        rx,
+        cancel: cancel.clone(),
+    });
+    h.run_steps(3);
+    assert!(h.state().0.cache.is_some());
+    h.get_by_label("Dubstep").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(cancel.load(Ordering::Acquire));
+    assert!(tx.send(Ok(Ready::Song("late.rizz".into()))).is_err());
+    let w = &h.state().0;
+    assert_eq!(w.style, Starter::PressureLock);
+    assert!(w.cache.is_none() && w.worker.is_none());
+    h.get_by_label("F minor · 140 BPM · 64 bars");
+    h.get_by_label("Preview 10 seconds");
+    h.get_by_label("Create song");
+    h.get_by_label("Glass Orchard").click();
+    h.run_steps(4);
+    assert_eq!(h.state().0.style, Starter::Orchard);
+    assert!(
+        h.state()
+            .1
+            .as_ref()
+            .unwrap()
+            .session
+            .project_path()
+            .is_none()
+    );
+}
+
+#[test]
+fn cancel_preparation_beats_a_song_ready_on_pointer_release() {
+    let root = Staging::new(&std::env::temp_dir()).unwrap();
+    let mut h = desktop(root.path());
+    let epoch = h.state().1.as_ref().unwrap().session.studio_epoch();
+    let demo = h
+        .state()
+        .0
+        .demos
+        .iter()
+        .find(|(name, _)| *name == "Afterglow")
+        .unwrap()
+        .1
+        .clone();
+    let (tx, rx) = mpsc::channel();
+    let w = &mut h.state_mut().0;
+    w.page = Page::Styles;
+    w.worker = Some(Job {
+        rx,
+        cancel: Arc::default(),
+    });
+    h.run_steps(5);
+    let pos = h.get_by_label("Cancel preparation").rect().center();
+    h.hover_at(pos);
+    h.drag_at(pos);
+    h.run_steps(2);
+    tx.send(Ok(Ready::Song(demo))).unwrap();
+    h.drop_at(pos);
+    h.run_steps(4);
+    let (w, app) = h.state();
+    let session = &app.as_ref().unwrap().session;
+    assert_eq!(session.studio_epoch(), epoch);
+    assert!(session.project_path().is_none());
+    assert_eq!(w.page, Page::Styles);
+    assert!(w.worker.is_none() && w.message.is_empty());
+}
+
+#[test]
 fn welcome_replaced_blank_project_discards_queued_result() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let mut h = desktop(dir.path());
@@ -201,6 +281,31 @@ fn demo_picker_opens_the_factory_mix_instead_of_its_starter() {
 }
 
 #[test]
+#[ignore = "release companion: renders the full Pressure Lock project and a ten-second drop preview"]
+fn pressure_lock_browser_plays_the_drop_and_removes_staging() {
+    let cli = PathBuf::from(std::env::var_os("RIZZ_TEST_CLI").expect("set the release companion"));
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let root = dir.path().join("Style songs");
+    let cancel = AtomicBool::new(false);
+    let Ready::Preview(_, frames) =
+        generate_style(&cli, &root, Starter::PressureLock, true, &cancel).unwrap()
+    else {
+        panic!("expected stereo preview")
+    };
+    assert_eq!(frames.len(), 480_000);
+    assert_eq!(frames.last(), Some(&[0., 0.]));
+    // Distinguish the full drop from the quiet intro or a silent source.
+    let power: f64 = frames
+        .iter()
+        .flatten()
+        .map(|&v| f64::from(v).powi(2))
+        .sum::<f64>()
+        / 960_000.;
+    assert!(power > 0.01, "drop below -20 dBFS RMS: {power}");
+    assert_eq!(std::fs::read_dir(root).unwrap().count(), 0);
+}
+
+#[test]
 fn real_companion_preview_creation_and_existing_target() {
     let Some(cli) = std::env::var_os("RIZZ_TEST_CLI").map(PathBuf::from) else {
         return;
@@ -209,7 +314,9 @@ fn real_companion_preview_creation_and_existing_target() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let root = dir.path().join("Style songs");
     let cancel = AtomicBool::new(false);
-    let Ready::Preview(version, frames) = generate(&cli, &root, true, &cancel).unwrap() else {
+    let Ready::Preview(version, frames) =
+        generate_style(&cli, &root, Starter::Orchard, true, &cancel).unwrap()
+    else {
         panic!("expected stereo preview")
     };
     assert_eq!(frames.len(), 480_000);
@@ -224,7 +331,8 @@ fn real_companion_preview_creation_and_existing_target() {
     std::fs::write(&w.cli, b"replacement").unwrap();
     w.invalidate();
     assert!(w.cache.is_none());
-    let Ready::Song(path) = generate(&cli, &root, false, &cancel).unwrap() else {
+    let Ready::Song(path) = generate_style(&cli, &root, Starter::Orchard, false, &cancel).unwrap()
+    else {
         panic!("expected project")
     };
     let before = std::fs::read(&path).unwrap();
@@ -233,7 +341,15 @@ fn real_companion_preview_creation_and_existing_target() {
     assert!(!app.session.document().tracks().is_empty());
     assert_eq!(app.session.document().tempo().get(), 114.);
     assert_eq!(
-        generate_at(&cli, path.parent().unwrap(), false, &cancel, version).unwrap_err(),
+        generate_at(
+            &cli,
+            path.parent().unwrap(),
+            false,
+            &cancel,
+            version,
+            Starter::Orchard
+        )
+        .unwrap_err(),
         "Style output already exists"
     );
     assert_eq!(std::fs::read(&path).unwrap(), before);
@@ -265,7 +381,7 @@ fn stereo_preview_is_bounded_fades_and_expires_with_companion() {
         wav.finalize().unwrap();
     };
     write(480001, 1.5);
-    let Ready::Preview(_, frames) = read_preview(&path, version).unwrap() else {
+    let Ready::Preview(_, frames) = read_preview(&path, version, 0).unwrap() else {
         panic!()
     };
     assert_eq!(frames.len(), 480000);
@@ -278,11 +394,19 @@ fn stereo_preview_is_bounded_fades_and_expires_with_companion() {
     w.invalidate();
     assert!(w.cache.is_none());
     write(48, 0.5);
-    assert!(read_preview(&path, version).is_err());
+    assert!(read_preview(&path, version, 0).is_err());
     write(480000, f32::NAN);
-    assert!(read_preview(&path, version).is_err());
+    assert!(read_preview(&path, version, 0).is_err());
     assert_eq!(
-        generate_at(&w.cli, dir.path(), false, &AtomicBool::new(false), version).unwrap_err(),
+        generate_at(
+            &w.cli,
+            dir.path(),
+            false,
+            &AtomicBool::new(false),
+            version,
+            Starter::Orchard
+        )
+        .unwrap_err(),
         "Style output already exists"
     );
     assert_eq!(std::fs::read(w.cli).unwrap(), b"replacement");

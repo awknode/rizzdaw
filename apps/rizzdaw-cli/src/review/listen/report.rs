@@ -1,5 +1,5 @@
 //! Serialize in schema order. Measurements have independent event and level windows.
-use super::Capture;
+use super::{Cancel, Capture, deadline};
 use rizz_core::{PPQ, Samples, Ticks, TimeMap};
 use rizz_engine::analysis::{self, key, lowend, rhythm, spectral, wobble};
 use rizzdaw_cli::listen::Source;
@@ -107,6 +107,7 @@ fn intervals(
     audio: &Capture,
     spec: &spectral::Report,
     bars: bool,
+    cancel: &mut Cancel<'_>,
 ) -> Result<Vec<Interval>, String> {
     let Some(grid) = audio.grid else {
         return Ok(vec![]);
@@ -115,6 +116,7 @@ fn intervals(
     let index = |s| grid.samples_to_ticks(Samples(s as i64)).get() / ticks;
     let mut output = Vec::new();
     for i in index(audio.range.start)..=index(audio.range.end) {
+        deadline(cancel)?;
         let start = grid.ticks_to_samples(Ticks(i * ticks)).get() as usize;
         let end = grid.ticks_to_samples(Ticks((i + 1) * ticks)).get() as usize;
         if start < audio.range.start || end > audio.range.end {
@@ -147,7 +149,11 @@ fn intervals(
     Ok(output)
 }
 
-fn levels(audio: &Capture) -> Result<(analysis::Analysis, Option<f64>), String> {
+fn levels(
+    audio: &Capture,
+    cancel: &mut Cancel<'_>,
+) -> Result<(analysis::Analysis, Option<f64>), String> {
+    deadline(cancel)?;
     let channels = if audio.right.is_some() { 2 } else { 1 };
     let scale = audio.bits.map_or(1., |n| f64::from(1_u32 << (n - 1)));
     let stereo: Vec<_> = audio
@@ -163,13 +169,24 @@ fn levels(audio: &Capture) -> Result<(analysis::Analysis, Option<f64>), String> 
     let raw = stereo
         .iter()
         .flat_map(|pair| pair.iter().take(channels))
-        .map(|v| Ok::<_, String>(*v * scale));
+        .enumerate()
+        .map(|(i, v)| {
+            if i % 8192 == 0 {
+                deadline(cancel)?;
+            }
+            Ok::<_, String>(*v * scale)
+        });
     let measured = analysis::analyze(audio.rate, channels as u16, audio.bits, raw)?;
-    let peak = analysis::true_peak_estimate(&stereo, measured.sample_peak, || Ok::<_, String>(()))?;
+    let peak = analysis::true_peak_estimate(&stereo, measured.sample_peak, || deadline(cancel))?;
     Ok((measured, peak))
 }
 
-pub(super) fn encode(mut audio: Capture, source: &Source) -> Result<Vec<u8>, String> {
+pub(super) fn encode(
+    mut audio: Capture,
+    source: &Source,
+    cancel: &mut Cancel<'_>,
+) -> Result<Vec<u8>, String> {
+    deadline(cancel)?;
     let (tap, track) = match source {
         Source::Project { track: Some(name) } => ("track_post_fader", Some(name.as_str())),
         Source::Project { track: None } => ("master", None),
@@ -183,6 +200,7 @@ pub(super) fn encode(mut audio: Capture, source: &Source) -> Result<Vec<u8>, Str
         .take()
         .map(|m| spectrum(&m).map(|s| s.kicks))
         .transpose()?;
+    deadline(cancel)?;
     let (spec, key) = {
         let mix = audio.right.as_ref().map(|r| {
             audio
@@ -193,11 +211,14 @@ pub(super) fn encode(mut audio: Capture, source: &Source) -> Result<Vec<u8>, Str
                 .collect::<Vec<_>>()
         });
         let mono = mix.as_deref().unwrap_or(&audio.left);
+        let spec = spectrum(mono)?;
+        deadline(cancel)?;
         (
-            spectrum(mono)?,
+            spec,
             key::analyze(mono, audio.rate, audio.range.clone())?.key,
         )
     };
+    deadline(cancel)?;
     let kicks = master.as_ref().unwrap_or(&spec.kicks);
     let low = lowend::analyze(
         &audio.left,
@@ -206,9 +227,9 @@ pub(super) fn encode(mut audio: Capture, source: &Source) -> Result<Vec<u8>, Str
         audio.range.clone(),
         kicks.as_deref(),
     )?;
-    let (level, true_peak_estimate_dbtp) = levels(&audio)?;
-    let per_bar = intervals(&audio, &spec, true)?;
-    let per_beat = intervals(&audio, &spec, false)?;
+    let (level, true_peak_estimate_dbtp) = levels(&audio, cancel)?;
+    let per_bar = intervals(&audio, &spec, true, cancel)?;
+    let per_beat = intervals(&audio, &spec, false, cancel)?;
     let summary = Summary {
         centroid_hz: spec.centroid_hz,
         flux_ratio: spec.flux_ratio,
@@ -243,7 +264,39 @@ pub(super) fn encode(mut audio: Capture, source: &Source) -> Result<Vec<u8>, Str
         per_beat,
     };
     report.validate_timeline()?;
+    deadline(cancel)?;
     let mut bytes = serde_json::to_vec(&report).map_err(|e| e.to_string())?;
     bytes.push(b'\n');
+    deadline(cancel)?;
     Ok(bytes)
+}
+
+#[test]
+fn expiry_during_analysis_or_at_serialization_discards_output() {
+    let audio = || Capture {
+        rate: 48000,
+        grid: None,
+        range: 0..48000,
+        bits: None,
+        left: vec![0.; 48000],
+        right: None,
+        master: None,
+    };
+    let source = Source::Wav { bpm: None };
+    let mut checks = 0;
+    encode(audio(), &source, &mut || {
+        checks += 1;
+        false
+    })
+    .unwrap();
+    assert!(checks > 4);
+    for expire_at in [checks / 2, checks] {
+        let mut n = 0;
+        let error = encode(audio(), &source, &mut || {
+            n += 1;
+            n >= expire_at
+        })
+        .unwrap_err();
+        assert!(error.contains("timed out"));
+    }
 }

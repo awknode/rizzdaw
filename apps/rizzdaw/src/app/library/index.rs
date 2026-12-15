@@ -73,9 +73,13 @@ fn add_native(items: &mut Vec<Sample>) {
         s.category = category.into();
         s.tags = tags.into();
         s.factory = true;
-        if matches!(kind, SoundKind::Style(_)) {
-            s.key = "Dm Am".into();
-            s.bpm = Some(114.);
+        if let SoundKind::Style(id) = kind {
+            let (keys, bpm) = match id {
+                "dubstep" => ("Fm Em Gm", 140.),
+                _ => ("Dm Am", 114.),
+            };
+            s.key = keys.into();
+            s.bpm = Some(bpm);
         }
         s.index_metadata();
         items.push(s);
@@ -123,6 +127,12 @@ fn add_native(items: &mut Vec<Sample>) {
         "Styles",
         "Glass Orchard",
         "study light · Dm Am · 114 BPM · new song",
+    );
+    add(
+        SoundKind::Style("dubstep"),
+        "Styles",
+        "Dubstep · Pressure Lock",
+        "dubstep half-time wobble · Fm Em Gm · 140 BPM · 64 bars · new song",
     );
     items.extend(rizz_dsp::forge::presets::ALL.iter().map(Sample::forge));
 }

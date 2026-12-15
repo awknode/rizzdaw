@@ -16,6 +16,7 @@ mod plugins;
 mod project;
 pub mod sampler;
 mod session;
+mod starter;
 mod studio;
 mod windows;
 
@@ -24,6 +25,7 @@ pub use audio::soak;
 pub use export::{WavExport, WavOptions};
 pub use project::{AppPaths, SaveKind};
 pub use session::Session;
+pub use starter::Starter;
 
 #[derive(Default, Debug, Clone, Copy)]
 pub enum RecoveryPolicy {

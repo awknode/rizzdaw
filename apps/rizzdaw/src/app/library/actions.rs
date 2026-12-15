@@ -13,6 +13,10 @@ use std::{
 };
 
 pub(super) struct PendingStyle {
+    id: &'static str,
+    generation: Option<u64>,
+    epoch: u64,
+    path: Option<PathBuf>,
     original: Arc<Document>,
     result: mpsc::Receiver<Result<PathBuf, String>>,
 }
@@ -48,16 +52,14 @@ fn clean(session: &Session) -> Result<(), String> {
     Ok(())
 }
 
-fn create(root: PathBuf, cli: PathBuf) -> Result<PathBuf, String> {
+fn create(root: PathBuf, cli: PathBuf, style: crate::Starter) -> Result<PathBuf, String> {
     if !cli.is_file() {
         return Err("Install rizzdaw-cli beside the app to create a style song".into());
     }
     std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-    let folder = root.join(format!("Glass Orchard {}", uuid::Uuid::new_v4()));
+    let folder = root.join(format!("{} {}", style.title(), uuid::Uuid::new_v4()));
     let status = std::process::Command::new(cli)
-        .args([
-            "new-song", "--style", "minimal", "--key", "Dm", "--bars", "8", "--seed", "7", "--out",
-        ])
+        .args(style.command())
         .arg(&folder)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -65,7 +67,7 @@ fn create(root: PathBuf, cli: PathBuf) -> Result<PathBuf, String> {
         .map_err(|e| e.to_string())?;
     let path = folder.join("Song.rizz");
     if !status.success() || !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
-        return Err("Unable to create Glass Orchard".into());
+        return Err(format!("Unable to create {}", style.title()));
     }
     Ok(path)
 }
@@ -165,7 +167,11 @@ impl RizzApp {
         if let Some(pending) = &self.files.style {
             let result = pending.result.try_recv();
             if !matches!(result, Err(mpsc::TryRecvError::Empty)) {
-                let same = Arc::ptr_eq(&pending.original, self.session.document());
+                let id = pending.id;
+                let same = Arc::ptr_eq(&pending.original, self.session.document())
+                    && pending.epoch == self.session.studio_epoch()
+                    && pending.generation == self.session.edit_generation()
+                    && pending.path.as_deref() == self.session.project_path();
                 self.files.style = None;
                 let path = result.map_err(|_| "Style worker interrupted")??;
                 if !same
@@ -179,7 +185,7 @@ impl RizzApp {
                     ));
                 }
                 self.session.open(path)?;
-                self.remember_native(SoundKind::Style("minimal"));
+                self.remember_native(SoundKind::Style(id));
                 return Ok(());
             }
         }
@@ -227,9 +233,10 @@ impl RizzApp {
             LibraryTarget::Track(track) => (DeviceTarget::Track(track), None),
             LibraryTarget::Slot(target, index, next) => (target, Some((index, next))),
             LibraryTarget::NewSong => {
-                if kind != SoundKind::Style("minimal") {
+                let SoundKind::Style(id) = kind else {
                     return Err("Unknown style".into());
-                }
+                };
+                let style = crate::Starter::lookup(id).ok_or("Unknown style")?;
                 self.windows.forge.guard_replacement(&self.session)?;
                 clean(&self.session)?;
                 if self.files.style.is_some() {
@@ -241,9 +248,13 @@ impl RizzApp {
                 let root = self.session.paths.local.join("Style songs");
                 let (send, result) = mpsc::channel();
                 std::thread::spawn(move || {
-                    let _ = send.send(create(root, cli));
+                    let _ = send.send(create(root, cli, style));
                 });
                 self.files.style = Some(PendingStyle {
+                    id,
+                    epoch: self.session.studio_epoch(),
+                    generation: self.session.edit_generation(),
+                    path: self.session.project_path().map(PathBuf::from),
                     original: self.session.document().clone(),
                     result,
                 });

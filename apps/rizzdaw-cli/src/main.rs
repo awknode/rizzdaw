@@ -51,6 +51,7 @@ USAGE:
     rizzdaw-cli align <reference.wav> <recorded.wav>
     rizzdaw-cli new-song <new-folder> [--bars N] [--bpm N] [--root N] [--scale major|minor] [--swing N]
     rizzdaw-cli new-song --style ID [--key KEY] [--bars N] [--seed N] --out <new-folder>
+    rizzdaw-cli style dubstep --out <new-folder> [--key Fm|Em|Gm] [--seed N]
     rizzdaw-cli render <project.rizz> <out.wav> [--block N] [--rate R] [--range BARS] [--pcm24] [--plugin-cache FILE]
     rizzdaw-cli validate <project.rizz>
     rizzdaw-cli info <project.rizz>

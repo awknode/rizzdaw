@@ -206,7 +206,9 @@ pub(crate) fn execute(request: &Request, pack: &Value) -> Result<Value, String> 
     if blake3::hash(&final_bytes) != revision {
         return Err("project changed during critique".into());
     }
-    evaluate(&report, pack, &project)
+    let mut result = evaluate(&report, pack, &project)?;
+    result["revision"] = json!(revision.to_string());
+    Ok(result)
 }
 
 fn emit(value: &Value) -> u8 {
@@ -222,13 +224,15 @@ fn emit(value: &Value) -> u8 {
 }
 
 fn command(words: &[String]) -> Result<(Request, Value), String> {
-    let usage = "critique: expected <project.rizz> --style STYLE [--range FIRST:LAST]";
+    let usage =
+        "critique: expected <project.rizz> --style STYLE [--range FIRST:LAST] [--section NAME]";
     let (project, options) = words.split_first().ok_or(usage)?;
     if project.starts_with("--") {
         return Err(usage.into());
     }
     let mut style = None;
     let mut range = None;
+    let mut section = None;
     let mut it = options.iter();
     while let Some(flag) = it.next() {
         let value = it
@@ -238,6 +242,7 @@ fn command(words: &[String]) -> Result<(Request, Value), String> {
         match flag.as_str() {
             "--style" if style.is_none() => style = Some(value.clone()),
             "--range" if range.is_none() => range = Some(value.clone()),
+            "--section" if section.is_none() => section = Some(value.clone()),
             _ => return Err(format!("{flag}: unknown or duplicate option")),
         }
     }
@@ -251,7 +256,31 @@ fn command(words: &[String]) -> Result<(Request, Value), String> {
     if !matches!(request.source, Source::Project { .. }) {
         return Err("critique: expected a .rizz project".into());
     }
-    let pack = load_pack(&style)?;
+    let mut pack = load_pack(&style)?;
+    if let Some(name) = section {
+        // A standalone section starts at bar one. Resolve the original pack
+        // first and keep its entire role list, including any missing tracks.
+        let bars = request
+            .bars
+            .as_ref()
+            .filter(|bars| *bars.start() == 1 && *bars.end() <= 64)
+            .ok_or("--section: specify a standalone range from 1:1 to 1:64")?;
+        let mut parts = pack["sections"]
+            .as_array()
+            .ok_or("Missing sections")?
+            .iter()
+            .filter(|s| {
+                s["name"]
+                    .as_str()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(&name))
+            });
+        let mut part = parts.next().ok_or("--section: unknown section")?.clone();
+        if parts.next().is_some() {
+            return Err("--section: ambiguous section".into());
+        }
+        part["bars"] = json!(*bars.end());
+        pack["sections"] = json!([part]);
+    }
     Ok((request, pack))
 }
 
@@ -1109,7 +1138,7 @@ fn evaluate(report: &Value, pack: &Value, project: &ProjectContext) -> Result<Va
                         .map_or("no per-bar evidence", String::as_str);
                     format!("bass tap unavailable: {detail}; no recipe snippet emitted")
                 } else {
-                    "no project track matches style role \"bass\"; reserved action 'wobble' (A7) is not yet implementable".to_owned()
+                    "no project track matches style role \"bass\"; inspect the track names before choosing a 'wobble' target".to_owned()
                 };
                 findings.push(finding(
                     "wobble",
@@ -1146,7 +1175,7 @@ fn evaluate(report: &Value, pack: &Value, project: &ProjectContext) -> Result<Va
                         target,
                         &place,
                         Value::Null,
-                        Some("no matching per-bar wobble window was measured; reserved action 'wobble' (A7) is not yet implementable"),
+                        Some("no matching per-bar wobble window was measured; listen to the bass over the active bars before editing"),
                     ));
                 } else {
                     let ratio = round4(f64::from(active) / f64::from(checked));
@@ -1159,7 +1188,7 @@ fn evaluate(report: &Value, pack: &Value, project: &ProjectContext) -> Result<Va
                     };
                     let fix = Value::Null;
                     let note = (severity != "ok").then_some(
-                        "reserved action 'wobble' (A7) is not yet implementable; no recipe snippet emitted",
+                        "inspect the bass modulation and listen to the active bars before planning 'wobble'; it adds a source, so choose the rate and depth manually",
                     );
                     findings.push(finding(
                         "wobble",
@@ -1652,7 +1681,7 @@ mod tests {
         assert_eq!(item["fix"]["actions"][0]["duck_db"], 5.0);
     }
     #[test]
-    fn critique_notes_reserved_wobble_without_emitting_an_unsupported_fix() {
+    fn critique_leaves_wobble_depth_and_rate_to_the_author() {
         let mut pack = minimal_pack();
         pack["meta"]["tags"] = json!(["wobble", "study"]);
         let report = clean_report();
@@ -1671,7 +1700,10 @@ mod tests {
         assert_eq!(item["target"]["band"], "wobble_dbfs");
         assert!(item["fix"].is_null());
         let note = item["note"].as_str().unwrap();
-        assert!(note.contains("reserved action 'wobble'"), "{note}");
+        assert!(
+            note.contains("'wobble'") && note.contains("adds a source"),
+            "{note}"
+        );
         for finding in findings(&output) {
             if let Some(actions) = finding["fix"]["actions"].as_array() {
                 assert!(actions.iter().all(|a| a["op"] != "wobble"));
@@ -1866,10 +1898,33 @@ mod tests {
     }
 
     #[test]
+    fn critique_standalone_drop_uses_all_active_roles_across_the_requested_span() {
+        let parse = |section: &str, range: &str| {
+            command(&[
+                "test.rizz".into(),
+                "--style".into(),
+                "dubstep".into(),
+                "--section".into(),
+                section.into(),
+                "--range".into(),
+                range.into(),
+            ])
+        };
+        let (_, pack) = parse("drop", "1:32").unwrap();
+        let schedule = sections(&pack).unwrap();
+        assert_eq!(schedule.len(), 1);
+        assert_eq!((schedule[0].first, schedule[0].last), (1, 32));
+        assert_eq!(schedule[0].active, ["kick", "snare", "hats", "sub", "bass"]);
+        assert!(parse("Breakdown", "1:32").is_err());
+        assert!(parse("Drop", "2:32").is_err());
+        assert!(parse("Drop", "1:65").is_err());
+    }
+
+    #[test]
     fn critique_pack_path_rejects_unsafe_and_unavailable_names() {
         assert!(pack_path("../minimal").is_err());
         assert!(pack_path("minimal/../../minimal").is_err());
-        assert!(pack_path("dubstep").is_err());
+        assert!(pack_path("missing-style").is_err());
         assert!(pack_path("bad name").is_err());
         assert_eq!(
             load_pack("minimal").unwrap()["meta"]["name"],

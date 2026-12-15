@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use crate::project::BuiltinParamCodec;
+use crate::style::Arrangement;
 use rizz_core::time::TICKS_PER_BAR;
 use rizz_core::{
     Clip, ClipId, ConstantTempoMap, Document, MediaId, MediaRef, Passthrough, ProjectId,
@@ -18,6 +19,7 @@ use rizz_engine::{
     compose::generate,
 };
 use rizz_persist::{Extensions, encode_rizz, open_project};
+use rizzdaw_cli::forge::ProjectForge;
 use serde_json::{Value, json};
 
 use crate::{EXIT_IO_ERROR, EXIT_OK, EXIT_USAGE, wav::Wav};
@@ -49,7 +51,7 @@ pub(crate) fn run(args: &[OsString]) -> u8 {
     exit
 }
 
-fn prepare(args: &[OsString]) -> Result<(PathBuf, Document)> {
+fn prepare(args: &[OsString]) -> Result<(PathBuf, Arrangement)> {
     let mut options = Vec::new();
     let (folder, flags) = if args.first().is_some_and(|s| s == "--style") {
         let mut out = None;
@@ -151,10 +153,16 @@ fn prepare(args: &[OsString]) -> Result<(PathBuf, Document)> {
         let track = Track::new(TrackId::new(), name, color).with_clip(Arc::new(clip));
         doc = doc.with_track(Arc::new(track));
     }
-    Ok((folder, doc))
+    Ok((
+        folder,
+        Arrangement {
+            doc,
+            instruments: Vec::new(),
+        },
+    ))
 }
 
-fn create(folder: &Path, draft: Document) -> Result<Value> {
+fn create(folder: &Path, draft: Arrangement) -> Result<Value> {
     for parent in folder.ancestors().skip(1) {
         if fs::symlink_metadata(parent)?.is_symlink() {
             return Err("Choose a folder without symlink ancestors".into());
@@ -166,11 +174,7 @@ fn create(folder: &Path, draft: Document) -> Result<Value> {
     std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
     dir.create(folder)?;
     let mut created = Vec::new();
-    let result = write_song(folder, draft, |path| {
-        let file = File::create_new(path)?;
-        created.push(path.to_owned());
-        Ok(file)
-    });
+    let result = write_song(folder, draft, &mut created);
     if result.is_err() {
         for file in created.iter().rev() {
             let _ = fs::remove_file(file);
@@ -180,17 +184,30 @@ fn create(folder: &Path, draft: Document) -> Result<Value> {
     result
 }
 
+fn new_file(path: &Path, created: &mut Vec<PathBuf>) -> io::Result<File> {
+    let file = File::create_new(path)?;
+    created.push(path.to_owned());
+    Ok(file)
+}
+
 fn write_song(
     folder: &Path,
-    draft: Document,
-    mut new_file: impl FnMut(&Path) -> io::Result<File>,
+    arrangement: Arrangement,
+    created: &mut Vec<PathBuf>,
 ) -> Result<Value> {
+    let Arrangement {
+        doc: draft,
+        instruments,
+    } = arrangement;
     let map = ConstantTempoMap::new(draft.tempo(), RATE)?;
     let mut doc = draft.clone();
     let mut end = 0;
     for (index, track) in draft.tracks().iter().enumerate() {
         for (part, clip) in track.clips().iter().enumerate() {
             end = end.max(clip.start().get() + clip.length().get());
+            if doc.media().contains_key(&clip.media()) {
+                continue; // Repeated drum placement, already printed and hashed.
+            }
             let frames = map.ticks_to_samples(clip.length()).get() as usize;
             let name = if PARTS.iter().any(|p| p.0 == track.name()) && track.clips().len() == 1 {
                 format!("{}.wav", track.name())
@@ -227,18 +244,43 @@ fn write_song(
                 .with_sample_rate_hint(RATE)
                 .with_track(Arc::new(voice))
                 .with_media(Arc::new(source));
-            backing(&solo, frames, new_file(&path)?)?;
+            let input: Value = serde_json::from_str(clip.passthrough().as_json().unwrap_or("{}"))?;
+            if let Some(rack) = input.get("org.rizzdaw.rack") {
+                let rack: rizz_engine::rack::Rack = serde_json::from_value(rack.clone())?;
+                let samples = rack.render(draft.tempo().get(), RATE, None)?;
+                let rendered = samples.get(..frames).ok_or("Rack shorter than placement")?;
+                let (left, right): (Vec<_>, Vec<_>) = rendered.iter().map(|s| (s[0], s[1])).unzip();
+                let mut file = new_file(&path, created)?;
+                let mut wav = Wav::new(&mut file, RATE, false)?;
+                wav.write(&left, &right)?;
+                wav.finish()?;
+                file.sync_all()?;
+            } else {
+                backing(&solo, frames, new_file(&path, created)?)?;
+            }
             let hash = rizz_media::to_hex(&rizz_media::hash_file(&path)?);
             doc = doc.with_media(Arc::new(media(hash)?.with_path_relative(Some(name))));
         }
     }
     let project = folder.join("Song.rizz");
-    let bytes = encode_rizz(&doc, &Extensions::default(), &BuiltinParamCodec)?;
-    let mut file = new_file(&project)?;
+    let dsp = DspProcessorFactory::new();
+    let host = ProjectForge::new(&project, &BuiltinParamCodec, &dsp);
+    for (id, slot) in instruments {
+        doc = host.convert(&doc, id, slot, RATE)?;
+        let track = doc.track(id).ok_or("Missing Forge track")?;
+        let wrapper = track.clips().first().ok_or("Missing printed score")?;
+        let audio = doc
+            .media()
+            .get(&wrapper.media())
+            .ok_or("Missing printed media")?;
+        created.push(PathBuf::from(audio.path_absolute()));
+    }
+    let bytes = encode_rizz(&doc, &Extensions::default(), &host)?;
+    let mut file = new_file(&project, created)?;
     file.write_all(&bytes)?;
     file.sync_all()?;
     drop(file);
-    let loaded = open_project(&project, &BuiltinParamCodec)?;
+    let loaded = open_project(&project, &host)?;
     if !loaded.warnings.is_empty() || *loaded.document != doc {
         return Err("Project verification failed".into());
     }
@@ -251,6 +293,38 @@ fn write_song(
 }
 
 pub(crate) fn backing(solo: &Document, frames: usize, mut file: File) -> Result<()> {
+    let mut wav = Wav::new(&mut file, RATE, false)?;
+    synth_blocks(solo, frames, |block| wav.write(block, block))?;
+    wav.finish()?;
+    file.sync_all()?;
+    Ok(())
+}
+
+/// The dry synth's two backing channels are identical. Section recipes can
+/// keep the original mono signal losslessly alongside the stereo Forge print.
+pub(crate) fn mono_backing(solo: &Document, frames: usize, file: File) -> Result<()> {
+    let mut wav = hound::WavWriter::new(
+        io::BufWriter::new(&file),
+        hound::WavSpec {
+            channels: 1,
+            sample_rate: RATE,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        },
+    )?;
+    synth_blocks(solo, frames, |block| {
+        block.iter().try_for_each(|v| wav.write_sample(*v))
+    })?;
+    wav.finalize()?;
+    file.sync_all()?;
+    Ok(())
+}
+
+fn synth_blocks(
+    solo: &Document,
+    frames: usize,
+    mut write: impl FnMut(&[f32]) -> hound::Result<()>,
+) -> Result<()> {
     const BLOCK: usize = 1024;
     let media = MediaCacheProvider::from(rizz_media::MediaCache::new());
     let plan = compile(
@@ -264,14 +338,14 @@ pub(crate) fn backing(solo: &Document, frames: usize, mut file: File) -> Result<
         return Err(warning.message.clone().into());
     }
     let mut renderer = OfflineRenderer::new(Arc::new(plan), BLOCK)?;
-    let mut wav = Wav::new(&mut file, RATE, false)?;
     let (mut l, mut r) = ([0.; BLOCK], [0.; BLOCK]);
     for start in (0..frames).step_by(BLOCK) {
         let n = BLOCK.min(frames - start);
         renderer.render_into(&mut l[..n], &mut r[..n]);
-        wav.write(&l[..n], &l[..n])?;
+        if renderer.engine_mut().is_faulted() || !l[..n].iter().all(|x| x.is_finite()) {
+            return Err("Incomplete synth backing".into());
+        }
+        write(&l[..n])?;
     }
-    wav.finish()?;
-    file.sync_all()?;
     Ok(())
 }

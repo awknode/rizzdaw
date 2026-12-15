@@ -165,6 +165,17 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
                 format!("Expanded recipe exceeds {ACTION_LIMIT} actions"),
             )
         })?;
+        if action.value["op"] == "style" {
+            if let Some(key) = &action.duplicate {
+                return Err(invalid_action(index, format!("duplicate field {key:?}")));
+            }
+            doc = super::catalog::check("style", &action.value)
+                .and_then(|()| forge.section(&doc, index, &action.value, &mut remaining))
+                .and_then(|next| checked(Arc::new(next)))
+                .map_err(|message| invalid_action(index, message))?;
+            timing_change = Some(index);
+            continue;
+        }
         if action.value["op"] == "riser" {
             if let Some(key) = &action.duplicate {
                 return Err(invalid_action(index, format!("duplicate field {key:?}")));
@@ -276,7 +287,7 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
     }
     let mut prints = None;
     if let Some(index) = tempo_change {
-        forge.retime(&doc, index)?;
+        forge.retime(&mut doc, index)?;
     }
     if forge.changed() {
         forge.preflight(&doc, audio.remaining())?;
