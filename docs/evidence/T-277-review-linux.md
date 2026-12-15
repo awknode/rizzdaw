@@ -476,3 +476,40 @@ Pass starts at one. Block starts at zero after warm-up. Frame starts at zero
 including warm-up. The inclusive count is diagnostic; production uses a
 strict deadline comparison. The dry outliers warrant separate investigation.
 Wall-clock samples alone cannot assign the excess to DSP or scheduling.
+
+## Heavy callback thread profile · `d6006efb` · Linux
+
+`nl1-thread-d6006efb1b` measured five rotated passes of `forge-profile`
+in a private release archive of the same revision. Each workload had 32
+warm-up blocks, then 600 timed calls per pass at 48 kHz / 480 frames.
+The probe sampled `CLOCK_THREAD_CPUTIME_ID` outside the `process_block`
+wall timer. `RUSAGE_THREAD` counters and endpoint CPU IDs bracketed both.
+The slightly wider CPU interval can give small negative wall-minus-CPU
+differences. These are instrumented diagnostics, separate from the gate.
+
+| Workload | Wall ≥10 ms | CPU ≥10 ms | Wall ≥10, CPU <10 | Both ≥10, no observed event |
+|---|---:|---:|---:|---:|
+| Dry | 42 | 3 | 39 | 0 |
+| Shaper | 139 | 70 | 69 | 28 |
+| Squash | 62 | 5 | 57 | 0 |
+| Full chain | 349 | 234 | 115 | 119 |
+| J1 | 0 | 0 | 0 | 0 |
+
+Each row covers 3,000 calls. Every wall-only overrun coincided with an
+involuntary switch. In 119 full-chain overruns the thread itself consumed
+at least 10 ms with no recorded context switch, page fault or change of CPU
+between observations. A scheduling fix alone would leave a processing-time
+problem on this host. The counters cannot exclude events outside the guest.
+
+| Full chain (ms) | p50 | p95 | p99 | p99.9 | Max |
+|---|---:|---:|---:|---:|---:|
+| Wall | 9.346001 | 10.709715 | 13.872684 | 33.862127 | 41.103674 |
+| Thread CPU | 9.322034 | 10.229570 | 11.902976 | 13.733508 | 14.843551 |
+
+The worst elapsed block (pass 5, block 380, frame 197760) used 10.104602 ms
+of CPU and recorded 12 involuntary switches. The worst CPU block was 382
+in the same pass. Median paired mean CPU differences versus Dry were
+3.092376 ms for Shaper, 1.132703 ms for Squash and 4.297704 ms for both.
+These include graph overhead. Each workload produced a single stereo hash
+across its five passes. The baseline trace SHA-256 is
+`40ae0120b145afe6e4000c904f61f5a7cf21830933d9de4000f697685efb23db`.
