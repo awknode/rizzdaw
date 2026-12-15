@@ -64,19 +64,19 @@ impl Asset {
     }
 
     pub(in crate::agent) fn cost(&self, doc: &Document) -> Result<u64, String> {
-        // Preflight both plan and apply against the final document. A move
-        // or trim would desynchronize the staged audio and absolute curves.
+        // A7's curves use absolute time. Section sources instead print
+        // from local zero and may move, including the first shared drum.
         let clip = doc
             .track(self.owner)
             .and_then(|t| t.clips().iter().find(|c| c.id() == self.clip.id()))
-            .ok_or("Missing riser source")?;
+            .ok_or("Missing staged source")?;
         if clip.media() != self.clip.media()
-            || clip.start() != self.clip.start()
+            || (!self.section && clip.start() != self.clip.start())
             || clip.length() != self.clip.length()
             || clip.source_offset().get() != 0
             || (self.rack.is_some() && clip.passthrough() != self.clip.passthrough())
         {
-            return Err("Cannot move, trim or replace a staged riser or snare build".into());
+            return Err("Staged source changed length, offset, timing or content".into());
         }
         if self.section {
             let track = doc.track(self.owner).ok_or("Missing section track")?;
@@ -123,8 +123,14 @@ impl Asset {
         let mut file = File::create_new(&path).map_err(message)?;
         if let Some(rack) = &self.rack {
             let pcm = rack.render(doc.tempo().get(), RATE, None)?;
-            if pcm.len() + 1 < frames || (!self.section && pcm.len().abs_diff(frames) > 1) {
-                return Err("Unexpected roll duration".into());
+            let steps = if rack.version == 2 { rack.length } else { 16 };
+            let expected =
+                (15. * f64::from(RATE) / doc.tempo().get() * f64::from(steps)).round() as usize;
+            if pcm.len() != expected
+                || (self.section && frames > expected)
+                || (!self.section && pcm.len().abs_diff(frames) > 1)
+            {
+                return Err("Unexpected rack duration".into());
             }
             let mut wav = crate::wav::Wav::new(&mut file, RATE, false).map_err(message)?;
             let (mut l, mut r) = ([0.; 1024], [0.; 1024]);
@@ -142,7 +148,7 @@ impl Asset {
             let clip = doc
                 .track(self.owner)
                 .and_then(|t| t.clips().iter().find(|c| c.id() == self.clip.id()))
-                .ok_or("Missing riser score")?;
+                .ok_or("Missing staged synth score")?;
             let dry = (**clip)
                 .clone()
                 .with_start(Ticks::ZERO)

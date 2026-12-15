@@ -156,6 +156,17 @@ fn dubstep_blank_section_keeps_independent_drums_and_charges_each_print_once() {
     assert_eq!(parts[3]["clips"][1]["end_ticks"], 32 * 3840);
     let drums = recipe(10, json!(["kick"]));
     run(&drums, true);
+    let mut reversed = drums.clone();
+    reversed["actions"].as_array_mut().unwrap().reverse();
+    let retimed = run(&reversed, true);
+    let mut planned: Vec<_> = retimed["state"]["media"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["length_frames"].as_u64().unwrap())
+        .collect();
+    planned.sort_unstable();
+    assert_eq!(planned, [164571, 329143]);
     assert_eq!(fs::read_dir(root).unwrap().count(), 1);
     cli(
         root,
@@ -164,6 +175,17 @@ fn dubstep_blank_section_keeps_independent_drums_and_charges_each_print_once() {
         true,
     );
     let song = cli(root, &["inspect", "Drums.rizz"], None, true);
+    for name in ["kick", "Kick"] {
+        let mut collision = drums.clone();
+        collision["actions"][0] = json!({"op":"mix","track":"kick","name":name});
+        let error = cli(root, &["plan", "Drums.rizz", "-"], Some(&collision), false);
+        assert!(
+            error["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("track already exists")
+        );
+    }
     let clips = &song["tracks"][0]["clips"];
     assert_eq!(song["media_count"], 2);
     assert_eq!(clips[0]["media"], clips[1]["media"]);
@@ -187,6 +209,90 @@ fn dubstep_blank_section_keeps_independent_drums_and_charges_each_print_once() {
     );
     assert_eq!(fs::read_dir(root).unwrap().count(), before);
     assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+#[ignore = "release CLI: print two 32-bar scores and measure all six taps"]
+fn standalone_drop_from_blank_reopens_with_both_scores_and_all_scheduled_roles() {
+    use rizz_core::{Document, ProjectId, ProjectMeta};
+    let temp = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let root = temp.path();
+    let blank = Document::new(ProjectMeta::new(
+        ProjectId::new(),
+        "Drop",
+        "2026-12-15T00:00:00Z",
+        "0.9.0",
+    ))
+    .with_sample_rate_hint(48000);
+    let original =
+        rizz_persist::encode_rizz(&blank, &Default::default(), &rizz_persist::NoCodec).unwrap();
+    fs::write(root.join("Blank.rizz"), &original).unwrap();
+    let section = |roles: Value| json!({"op":"style","style":"dubstep","section":"Drop","seed":7,"at_bar":1,"bars":32,"roles":roles});
+    let edit = |src: &str, out: &str, revision: &str, actions: Value| {
+        let recipe = json!({"version":1,"revision":revision,"actions":actions});
+        let plan = cli(root, &["plan", src, "-"], Some(&recipe), true);
+        assert_eq!(plan["source_revision"], revision);
+        assert!(!root.join(out).exists());
+        let applied = cli(root, &["apply", src, "-", out], Some(&recipe), true);
+        let inspected = cli(root, &["inspect", out], None, true);
+        assert_eq!(applied["revision"], inspected["revision"]);
+        assert_eq!(inspected["warnings"], json!([]));
+        inspected
+    };
+    let first = edit(
+        "Blank.rizz",
+        "Beat.rizz",
+        &blake3::hash(&original).to_string(),
+        json!([
+            {"op":"tempo","bpm":140}, section(json!(["kick","snare","hats","bass"])),
+            {"op":"insert","track":null,"type":"builtin.limiter","params":{"drive_db":7,"ceiling_db":-1.6}}
+        ]),
+    );
+    let song = edit(
+        "Beat.rizz",
+        "Drop.rizz",
+        first["revision"].as_str().unwrap(),
+        json!([
+            section(json!(["sub"])),{"op":"route","track":"sub","duck_from":"kick","duck_db":8}
+        ]),
+    );
+    let tracks = &song["tracks"];
+    assert_eq!(tracks.as_array().unwrap().len(), 5);
+    assert_eq!(tracks[3]["forge"], first["tracks"][3]["forge"]);
+    for i in [3, 4] {
+        assert_eq!(tracks[i]["forge"]["enabled"], true);
+        assert_eq!(tracks[i]["mix"]["duck_from"], tracks[0]["id"]);
+    }
+    let pack = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/styles/dubstep")
+        .canonicalize()
+        .unwrap();
+    let report = cli(
+        root,
+        &[
+            "critique",
+            "Drop.rizz",
+            "--style",
+            pack.to_str().unwrap(),
+            "--range",
+            "1:32",
+            "--section",
+            "Drop",
+        ],
+        None,
+        true,
+    );
+    assert_eq!(report["revision"], song["revision"]);
+    assert_eq!(report["range"], json!({"first_bar":1,"last_bar":32}));
+    let findings = report["findings"].as_array().unwrap();
+    let activity = findings
+        .iter()
+        .find(|f| f["id"] == "section_activity.1")
+        .unwrap();
+    assert_eq!(activity["measured"]["roles"].as_object().unwrap().len(), 5);
+    assert_ne!(activity["severity"], "missing", "{activity}");
+    assert!(findings.iter().any(|f| f["id"] == "wobble"));
+    assert_eq!(fs::read(root.join("Blank.rizz")).unwrap(), original);
 }
 
 #[test]

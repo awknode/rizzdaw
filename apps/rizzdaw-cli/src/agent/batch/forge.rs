@@ -275,7 +275,15 @@ impl<'a> Drafts<'a> {
     /// Tempo belongs to every score's render key. Validate against the old
     /// clock, then preflight and print just once at the final tempo. Even at
     /// the minimum rate, seven 30-second tails exceed the recipe budget.
-    pub(super) fn retime(&mut self, doc: &Document, index: usize) -> Result<()> {
+    pub(super) fn retime(&mut self, doc: &mut Arc<Document>, index: usize) -> Result<()> {
+        // A later tempo action changes the duration of staged media too.
+        // Refresh even if the final tempo equals the original one.
+        for (at, asset) in &self.sources {
+            let next = asset
+                .stage((**doc).clone())
+                .map_err(|e| super::invalid_action(*at, e))?;
+            *doc = Arc::new(next);
+        }
         if doc.tempo() == self.original.tempo() {
             return Ok(());
         }

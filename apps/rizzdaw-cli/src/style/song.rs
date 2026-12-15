@@ -281,12 +281,7 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
     }
     let mix = &pack["mix"];
     let label = |role: &str| {
-        if generated
-            && !doc
-                .tracks()
-                .iter()
-                .any(|t| t.name().eq_ignore_ascii_case(role))
-        {
+        if generated {
             return role.to_owned();
         }
         requested.map_or_else(
@@ -300,12 +295,17 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
         .copied()
         .chain(array(&mix["buses"]).iter().map(|b| text(&b["name"])))
     {
-        if doc.tracks().iter().any(|t| t.name() == label(role)) {
+        // Never silently qualify a new part while an unqualified routing
+        // selector would still address a pre-existing track.
+        if doc
+            .tracks()
+            .iter()
+            .any(|t| t.name().eq_ignore_ascii_case(&label(role)))
+        {
             return Err(format!("track already exists: {}", label(role)));
         }
         ids.insert(role, TrackId::new());
     }
-    let labels: BTreeMap<_, _> = ids.keys().map(|&role| (role, label(role))).collect();
     if doc.tracks().len() + ids.len() > 256 {
         return Err("style would exceed 256 tracks".into());
     }
@@ -331,7 +331,7 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
             patch.duck_from = Some(*source);
             patch.duck_db = number(&duck["duck_db"]) as f32;
         }
-        let track = Track::new(id, labels[role].clone(), Rgb::new(95, 175, 201))
+        let track = Track::new(id, label(role), Rgb::new(95, 175, 201))
             .with_clips(clips)
             .with_pan(number(&m["pan"]) as f32)
             .map_err(message)?
@@ -347,7 +347,7 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
             "room" => Role::Room,
             _ => Role::Group,
         };
-        let track = Track::new(ids[name], labels[name].clone(), Rgb::new(189, 141, 217));
+        let track = Track::new(ids[name], label(name), Rgb::new(189, 141, 217));
         doc = doc.with_track(Arc::new(
             Patch {
                 role,

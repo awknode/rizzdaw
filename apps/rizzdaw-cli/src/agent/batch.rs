@@ -287,7 +287,7 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
     }
     let mut prints = None;
     if let Some(index) = tempo_change {
-        forge.retime(&doc, index)?;
+        forge.retime(&mut doc, index)?;
     }
     if forge.changed() {
         forge.preflight(&doc, audio.remaining())?;
