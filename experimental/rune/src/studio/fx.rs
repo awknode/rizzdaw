@@ -2607,8 +2607,10 @@ mod tests {
             assert_eq!(slot.kind(), &DeviceKind::Builtin(kind));
             let descs = rizz_dsp::builtin_params(kind);
             assert!(!descs.is_empty());
-            let control = format!("fx-param-{}", descs[0].key);
-            assert!(rt.find(&control).is_some(), "missing {control}");
+            for desc in descs {
+                let control = format!("fx-param-{}", desc.key);
+                assert!(rt.find(&control).is_some(), "missing {control}");
+            }
             rt.click("fx-remove");
         }
         assert!(rt.state.song.doc().tracks()[1].devices().is_empty());
