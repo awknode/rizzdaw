@@ -69,7 +69,7 @@ struct Voice {
 }
 
 impl Voice {
-    fn pitch(self) -> f64 {
+    fn pitch(&self) -> f64 {
         self.start + (f64::from(self.note.seed.key) - self.start) * self.progress
     }
     fn retarget(&mut self, note: Note, mode: Mode) -> Gate {
@@ -219,11 +219,13 @@ impl VoiceManager for Voices {
         v.released = Some(self.serial);
         Gate::Release(v.id)
     }
+    #[inline]
     fn glide(&mut self, id: VoiceId, seconds: f32) {
         if let Some(v) = self.current(id) {
             v.seconds = seconds;
         }
     }
+    #[inline]
     fn feedback(&mut self, id: VoiceId, level: f32, finished: bool) {
         if let Some(v) = self.current(id) {
             v.level = level.abs().min(1.);
@@ -273,6 +275,7 @@ impl StealFade for Fade {
         self.duration = sample_rate.div_ceil(1000);
         self.remaining = self.duration;
     }
+    #[inline]
     fn mix(&mut self, incoming: [f32; 2]) -> [f32; 2] {
         self.remaining = self.remaining.saturating_sub(1);
         if self.remaining == 0 {

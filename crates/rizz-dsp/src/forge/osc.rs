@@ -151,6 +151,7 @@ impl Oscillator for Osc {
         self.separate_energy = 0.;
         self.mixed_energy = 0.;
     }
+    #[inline]
     fn next(&mut self, tables: &Tables, step: f64, p: OscParams) -> [f32; 2] {
         if !step.is_finite() {
             return [0.; 2];
@@ -164,6 +165,19 @@ impl Oscillator for Osc {
             self.phases[0] = wrap(self.phases[0] + rate);
             return [tables.read(read, p.pos, rate * mult, &mut self.mips[0]); 2];
         }
+        self.unison(tables, step, p, n, amount)
+    }
+}
+
+impl Osc {
+    fn unison(
+        &mut self,
+        tables: &Tables,
+        step: f64,
+        p: OscParams,
+        n: usize,
+        amount: f64,
+    ) -> [f32; 2] {
         self.stack.update(p, n);
         let mut out = [0.; 2];
         let mut separate = 0.;

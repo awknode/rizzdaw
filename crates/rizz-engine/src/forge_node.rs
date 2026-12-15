@@ -401,7 +401,7 @@ struct Slot {
 }
 
 struct State {
-    last_targets: [Option<u64>; CONTROLS],
+    last_targets: [Option<f64>; CONTROLS],
     // Include every slot gated since the last chase, even after release:
     // a steal residual may still be audible.
     used: usize,
@@ -691,6 +691,29 @@ impl Slot {
         }
     }
 
+    fn local_sources(&mut self, patch: &Patch, frame: &ControlFrame, used: &Dependencies) {
+        self.sources.macros = patch.macros;
+        self.sources.lfo = frame.shared;
+        for i in 0..4 {
+            if used.lfo[i] && !patch.global[i] {
+                self.sources.lfo[i] = patch.lfo(
+                    i,
+                    Clock {
+                        seed: self.seed,
+                        voice_start: self.seed.note_tick,
+                        ..frame.clock
+                    },
+                );
+            }
+        }
+        for i in 1..3 {
+            if used.env[i] {
+                self.sources.env[i] = self.env[i].next(patch.envelopes[i], frame.rate);
+            }
+        }
+    }
+
+    #[inline]
     fn modulate(
         &mut self,
         patch: &Patch,
@@ -700,26 +723,10 @@ impl Slot {
         shared: &[Option<f64>; CONTROLS],
         changed: u32,
     ) {
-        let clock = Clock {
-            seed: self.seed,
-            voice_start: self.seed.note_tick,
-            ..frame.clock
-        };
-        self.sources.macros = patch.macros;
-        self.sources.lfo = array::from_fn(|i| {
-            if patch.global[i] || !used.lfo[i] {
-                frame.shared[i]
-            } else {
-                patch.lfo(i, clock)
-            }
-        });
-        self.sources.env = array::from_fn(|i| {
-            if used.env[i] {
-                self.env[i].next(patch.envelopes[i], frame.rate)
-            } else {
-                0.
-            }
-        });
+        self.sources.env[0] = self.env[0].next(patch.envelopes[0], frame.rate);
+        if used.local.contains(&true) {
+            self.local_sources(patch, frame, used);
+        }
         // Each gate starts with all destinations pending. Keep ticking every
         // interrupted ramp through step N, even on a constant input plateau.
         let mut work = changed | self.pending;
@@ -793,6 +800,7 @@ impl ForgeNode {
         hooks.gate(event);
     }
 
+    #[inline]
     fn controls(&self, sample: i64, hooks: &mut impl Hooks) -> ControlFrame {
         let rate = self.map.sample_rate();
         let bpm = self.map.tempo().get();
@@ -852,11 +860,14 @@ impl ForgeNode {
         let frame = self.controls(at, hooks);
         // Only the instantaneous targets are shared. A newly gated voice
         // starts at the current value, while older voices continue ramping.
-        let shared = array::from_fn(|i| {
-            let input = frame.inputs[i];
+        let state = &mut *self.state;
+        let mut changed = 0;
+        for (i, last) in state.last_targets.iter_mut().enumerate() {
             if self.dependencies.local[i] {
-                return None;
+                changed |= 1 << i;
+                continue;
             }
+            let input = frame.inputs[i];
             let read = |s| match s {
                 Source::Lfo(n) => frame.shared[usize::from(n - 1)],
                 Source::Macro(n) => self.patch.macros[usize::from(n - 1)],
@@ -877,28 +888,32 @@ impl ForgeNode {
                     }
                 }
             }
-            Matrix::resolve(&self.targets[i], input.base_plain, sum)
-        });
-        let state = &mut *self.state;
-        let mut changed = 0;
-        for (i, (last, value)) in state.last_targets.iter_mut().zip(shared).enumerate() {
-            let bits = value.map(f64::to_bits);
-            if bits.is_none() || bits != *last {
+            let value = if sum == 0. {
+                Some(input.base_plain)
+            } else {
+                Matrix::resolve(&self.targets[i], input.base_plain, sum)
+            };
+            if value.is_none() || value.map(f64::to_bits) != last.map(f64::to_bits) {
                 changed |= 1 << i;
-                *last = bits;
+                *last = value;
             }
         }
         for slot in &mut state.slots[..state.used] {
             if let Some(id) = slot.id {
+                // A new gate marks every control pending, including the
+                // first sample following chase's temporary zero glide.
+                let update_glide = (slot.pending | changed) & (1 << 6) != 0;
                 slot.modulate(
                     &self.patch,
                     &self.targets,
                     &frame,
                     &self.dependencies,
-                    &shared,
+                    &state.last_targets,
                     changed,
                 );
-                state.voices.glide(id, slot.values[6]);
+                if update_glide {
+                    state.voices.glide(id, slot.values[6]);
+                }
             }
         }
         let mut dry = [[0.; 2]; SLOTS];

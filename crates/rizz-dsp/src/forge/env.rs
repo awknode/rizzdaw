@@ -87,7 +87,20 @@ impl Envelope for Env {
         }
     }
 
+    #[inline]
     fn next(&mut self, params: Adsr, sample_rate: u32) -> f32 {
+        // gate_on always enters Attack. A held sustain still follows edits,
+        // but has no curve, frame count, or legato progress to evaluate.
+        if matches!(self.stage, Stage::Sustain) {
+            self.level = clamp_unit(params.sustain);
+            return self.level;
+        }
+        self.segment(params, sample_rate)
+    }
+}
+
+impl Env {
+    fn segment(&mut self, params: Adsr, sample_rate: u32) -> f32 {
         let rate = f64::from(sample_rate);
         let sustain = clamp_unit(sanitize(params.sustain, 0.0, 1.0));
         let curves = [
