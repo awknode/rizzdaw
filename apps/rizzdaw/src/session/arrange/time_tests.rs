@@ -585,6 +585,147 @@ fn duplicate_section_copies_clips_cues_and_automation_with_fresh_ids() {
 }
 
 #[test]
+fn rendered_delete_inside_fades_keeps_outer_shapes_and_native_offset() {
+    use rizz_engine::{
+        DspProcessorFactory, EngineConfig, NoPlugins, OfflineRenderer,
+        adapters::{MediaBuffer, MediaProvider},
+        compile,
+    };
+    struct Dc(Vec<f32>);
+    impl MediaBuffer for Dc {
+        fn channel_count(&self) -> usize {
+            2
+        }
+        fn frames(&self) -> usize {
+            self.0.len()
+        }
+        fn channel(&self, _: usize) -> &[f32] {
+            &self.0
+        }
+    }
+    struct Media;
+    impl MediaProvider for Media {
+        fn decoded(&self, _: &MediaRef, rate: u32) -> Option<Arc<dyn MediaBuffer>> {
+            assert_eq!(rate, 44100);
+            Some(Arc::new(Dc(vec![0.5; 100000])))
+        }
+    }
+    // At 120 bpm/44.1 kHz, 161 ticks = 3697.96875 frames. Delete one
+    // bar from the middle, cutting through both 320-tick outer fades.
+    let base = make_editor(&[(0, 4162)], false);
+    let doc = base.document();
+    let t = &doc.tracks()[0];
+    for (shape, midpoint) in [
+        (FadeShape::Linear, 0.5),
+        (FadeShape::EqualPower, std::f32::consts::FRAC_1_SQRT_2),
+    ] {
+        let c = (*t.clips()[0])
+            .clone()
+            .with_source_offset(Samples(7))
+            .unwrap()
+            .with_fades(Ticks(320), Ticks(320), shape)
+            .unwrap();
+        let track = Track::new(t.id(), "DC", Rgb::new(1, 2, 3)).with_clip(Arc::new(c));
+        let before = Arc::new(
+            (**doc)
+                .clone()
+                .with_tracks(vec![track.into()])
+                .with_loop(None, false)
+                .unwrap(),
+        );
+        let mut editor = DocumentController::new(before.clone());
+        time::apply(&mut editor, TimeOp::Delete { at: 161, len: 3840 }).unwrap();
+        let clips = editor.document().tracks()[0].clips();
+        assert_eq!(clips[1].source_offset(), Samples(91905));
+        assert_eq!(
+            (clips[0].fade_out(), clips[1].fade_in()),
+            (Ticks(0), Ticks(0))
+        );
+        let plan = compile(
+            editor.document(),
+            &Media,
+            &DspProcessorFactory,
+            &NoPlugins,
+            EngineConfig::new(44100, 480),
+        )
+        .unwrap();
+        let mut renderer = OfflineRenderer::new(Arc::new(plan), 480).unwrap();
+        let (l, r) = renderer.render(7400);
+        for channel in [l, r] {
+            let full = channel[3698];
+            assert!(full > 0.1);
+            assert_eq!(channel[0], 0.);
+            for frame in [1849, 5547] {
+                assert!((channel[frame] / full - midpoint).abs() < 1e-4);
+            }
+            assert!((channel[3697] / full - 1.).abs() < 0.001);
+            assert!(channel[7395].abs() < 0.001);
+            assert_eq!(channel[7396], 0.);
+        }
+        editor.apply(ModelAction::Undo).unwrap();
+        assert!(Arc::ptr_eq(editor.document(), &before));
+    }
+}
+
+#[test]
+fn time_edits_move_curve_anchors_without_synthesizing_boundary_values() {
+    let base = make_editor(&[(0, 12000)], false);
+    let doc = base.document();
+    let track = &doc.tracks()[0];
+    let mut bank = Lanes::read(track).unwrap();
+    bank.lanes[0].points = vec![
+        Point {
+            tick: 100,
+            value: -9.,
+            shape: Shape::Curved,
+        },
+        Point {
+            tick: 9000,
+            value: 3.,
+            shape: Shape::Step,
+        },
+    ];
+    let data = bank.apply(track).unwrap();
+    let before = Arc::new(
+        (**doc)
+            .clone()
+            .with_tracks(vec![Arc::new((**track).clone().with_passthrough(data))]),
+    );
+    for (op, last) in [
+        (
+            TimeOp::Insert {
+                at: 3840,
+                len: 3840,
+            },
+            12840,
+        ),
+        (
+            TimeOp::Delete {
+                at: 3840,
+                len: 3840,
+            },
+            5160,
+        ),
+        (
+            TimeOp::Duplicate {
+                start: 3840,
+                end: 7680,
+            },
+            12840,
+        ),
+    ] {
+        let mut editor = DocumentController::new(before.clone());
+        time::apply(&mut editor, op).unwrap();
+        let actual = Lanes::read(&editor.document().tracks()[0]).unwrap();
+        let mut expected = bank.clone();
+        expected.lanes[0].points[1].tick = last;
+        assert_eq!(actual, expected);
+        editor.apply(ModelAction::Undo).unwrap();
+        assert!(Arc::ptr_eq(editor.document(), &before));
+    }
+}
+
+#[test]
 fn empty_effect_lane_is_removed_but_other_data_is_kept() {
     let mut editor = make_editor(&[(0, 3840)], false);
     let doc = editor.document().clone();
