@@ -40,7 +40,18 @@ fn rejected(fields: &str) {
 }
 
 #[test]
+fn unrelated_newer_track_shape_keeps_its_schema_diagnostic() {
+    let text = br#"{"rizz":"project","schema_version":99,"project":{"name":"\u0041","tracks":{}}}"#;
+    assert!(matches!(
+        decode_any(text, &TestCodec),
+        Err(PersistError::UnsupportedNewerSchema { found: 99, .. })
+    ));
+}
+
+#[test]
 fn duplicate_track_keys_and_nested_names_are_checked_after_unescaping() {
+    let id = sample_document().tracks()[1].id();
+    rejected(&format!(r#""\u0069d":"{id}","{KEY}":{EMPTY}"#));
     rejected(&format!(r#""{KEY}":null,"{KEY}":{EMPTY}"#));
     rejected(&format!(
         r#""org.rizzdaw.midi\u002dfx":null,"{KEY}":{EMPTY}"#

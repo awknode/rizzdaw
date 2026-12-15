@@ -17,14 +17,22 @@ fn visit<'a>(
     text: &'a str,
     mut check: impl FnMut(&'a str) -> Result<(), Invalid>,
 ) -> Result<(), Invalid> {
-    let Some(project) = field(text, "project")? else {
+    // Shape errors (including a newer schema) belong to project decoding.
+    // The MIDI check only applies to extensions on named track objects.
+    if !text.trim_start().starts_with('{') {
+        return Ok(());
+    }
+    let Some(project) = field(text, "project")?.filter(|p| p.starts_with('{')) else {
         return Ok(());
     };
-    let Some(tracks) = field(project, "tracks")? else {
+    let Some(tracks) = field(project, "tracks")?.filter(|t| t.starts_with('[')) else {
         return Ok(());
     };
     elements(tracks, |track| {
-        if let Some(raw) = field(track, KEY)? {
+        if track.starts_with('{')
+            && let Some(raw) = field(track, KEY)?
+        {
+            field(track, "id")?.ok_or(Invalid)?;
             check(raw)?;
         }
         Ok(())
