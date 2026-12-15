@@ -49,7 +49,45 @@ counts describe the scheduled score. Heavy schedules 16 single-copy and
 32 seven-copy notes (240 oscillator-one components). Compare median runs
 with the original single run; neither result isolates process CPU time.
 
-## Follow-up
+## Production results · `fa2ff27` on `c857268`
+
+Three passes in order, same settings as above. Means and load are medians
+of the three runs; maximum is the worst individual block across all runs.
+
+| Case | Offline × (runs 1 / 2 / 3) | Median × | Mean ms | Worst ms | One core % |
+|---|---|---:|---:|---:|---:|
+| J1 | 16.173 / 17.708 / 17.835 | 17.708 | 0.568728 | 2.064016 | 5.687 |
+| Heavy | 0.644 / 0.610 / 0.632 | 0.632 | 15.986352 | 64.758530 | 159.864 |
+| Dry | 1.003 / 0.958 / 0.960 | 0.960 | 9.950361 | 24.799224 | 99.504 |
+| Single unison | 0.857 / 0.810 / 0.866 | 0.857 | 11.775134 | 48.116126 | 117.751 |
+| Four per track | 0.849 / 0.828 / 0.849 | 0.849 | 11.737022 | 38.918006 | 117.370 |
+
+J1 throughput rose 2.79× and mean callback time fell 65.9%. **Neither
+budget passed** in any run. Six seconds of audio still take about 339 ms
+against a 150 ms offline budget. Mean deadlines used 5.909%, 5.687% and
+5.641%, above 5%. Heavy throughput rose 2.20× and mean time fell 55.3%,
+still over the 10 ms deadline. Removing Shaper and Squash saved about
+6.04 ms in median means, versus 4.21 ms for reducing unison and 4.25 ms
+for reducing voices. Profile the inserts separately and measure the remaining
+single-voice filter and control cost before further changes.
+
+The renderer now shares instantaneous modulation targets where dependencies
+permit, retaining independent voice smoothers. It skips unused modulation
+sources, caches stable pitch, stack coefficients and mip selection, and
+advances silent single-lane oscillators without reading tables. Muted unison
+still runs its coherence estimator. No block-rate approximation was used.
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/batch.py forgefast` succeeded
+once, log `nl1-forgefast-dd47f21b2f.log` (measurements 827–845). Both format
+and strict Clippy stages passed, including the prior iterator correction.
+187 test executions passed: perf 10, engine 73 and DSP 52 each in debug and
+release. One unrelated release-only modulation profile was ignored. Checks
+include fresh per-track peaks, chase with changing inputs and local via,
+cached versus continuously rendered oscillator state, partitioning, allocation
+guards, print verification and both saw and FM alias floors. V9 integration
+was outside this run; update dependency classification if it adds new sources.
+
+## Baseline follow-up
 
 Reducing saw notes saved 12.398 ms per callback on average, reducing unison
 saved 11.165 ms, and removing both inserts saved 6.661 ms. These separate
