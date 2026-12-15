@@ -18,6 +18,7 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     match args.as_slice() {
         [cmd] if cmd == "forge" => forge::run(),
+        [cmd] if cmd == "forge-profile" => forge::profile::run(),
         [cmd, case, mode] if cmd == "matrix" => {
             matrix::run(&case.to_string_lossy(), &mode.to_string_lossy())
         }
@@ -33,7 +34,7 @@ fn main() -> Result<()> {
             engine::run(Path::new(dir), seconds.to_string_lossy().parse()?)
         }
         _ => bail!(
-            "usage: rizz-perf generate NEW_DIR | generate-inspire NEW_DIR | render DIR CLI | engine DIR [SECONDS] | forge | matrix CASE scan|index (via matrix.py)\nwith --features ui: ui DIR | shell"
+            "usage: rizz-perf generate NEW_DIR | generate-inspire NEW_DIR | render DIR CLI | engine DIR [SECONDS] | forge | forge-profile | matrix CASE scan|index (via matrix.py)\nwith --features ui: ui DIR | shell"
         ),
     }
 }

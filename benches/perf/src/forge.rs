@@ -1,4 +1,6 @@
 //! V13: measure live Forge synthesis separately from setup and print generation.
+pub(super) mod profile;
+
 use anyhow::{Result, anyhow, ensure};
 use rizz_core::engine_api::{EngineCommandSink, MeterTarget};
 use rizz_core::{
@@ -148,7 +150,7 @@ fn supersaw(unison: u8) -> String {
     .to_string()
 }
 
-fn build(case: Fixture) -> Result<Arc<RenderPlan>> {
+fn document(case: Fixture) -> Result<Document> {
     let mut doc = Document::new(ProjectMeta::new(
         ProjectId::from_u128(BASE),
         "V13",
@@ -220,6 +222,11 @@ fn build(case: Fixture) -> Result<Arc<RenderPlan>> {
         }
         doc = doc.with_track(Arc::new(track));
     }
+    Ok(doc)
+}
+
+fn build(case: Fixture) -> Result<Arc<RenderPlan>> {
+    let doc = document(case)?;
     let plan = compile(&doc, &case, &case, &NoPlugins, CONFIG)?;
     ensure!(plan.report().is_clean(), "{:?}", plan.report());
     case.check(&plan)?;
@@ -254,11 +261,21 @@ fn active(left: &[f32], right: &[f32]) -> bool {
 }
 
 fn measure(case: Fixture, warm: usize, calls: usize) -> Result<Cost> {
+    measure_with(case, warm, calls, || build(case), |plan| case.check(plan))
+}
+
+fn measure_with(
+    case: Fixture,
+    warm: usize,
+    calls: usize,
+    fresh: impl Fn() -> Result<Arc<RenderPlan>>,
+    check: impl Fn(&RenderPlan) -> Result<()>,
+) -> Result<Cost> {
     let frames = calls * BLOCK;
     let end = ((warm + calls) * BLOCK) as i64;
     ensure!(calls > 0 && end < FRAMES, "outside held notes");
     let (mut l, mut r) = (vec![0.; frames], vec![0.; frames]);
-    let mut offline = OfflineRenderer::new(build(case)?, BLOCK)?;
+    let mut offline = OfflineRenderer::new(fresh()?, BLOCK)?;
     for _ in 0..warm {
         offline.render_into(&mut l[..BLOCK], &mut r[..BLOCK]);
     }
@@ -273,7 +290,7 @@ fn measure(case: Fixture, warm: usize, calls: usize) -> Result<Cost> {
         offline.engine_mut().position_samples() == end,
         "offline clock"
     );
-    case.check(
+    check(
         offline
             .engine_mut()
             .active_plan()
@@ -283,7 +300,7 @@ fn measure(case: Fixture, warm: usize, calls: usize) -> Result<Cost> {
     // Fresh node state, same sample window. Keep all output for exact
     // comparison; the timer covers only the actual callback entry point.
     let mut parts = Engine::create(CONFIG)?;
-    parts.handle.submit_plan(build(case)?)?;
+    parts.handle.submit_plan(fresh()?)?;
     parts.engine.start_without_fade();
     let (mut a, mut b) = (vec![0.; frames], vec![0.; frames]);
     for _ in 0..warm {
@@ -314,7 +331,7 @@ fn measure(case: Fixture, warm: usize, calls: usize) -> Result<Cost> {
         !parts.engine.is_faulted() && parts.engine.position_samples() == end,
         "callback clock or fault"
     );
-    case.check(
+    check(
         parts
             .engine
             .active_plan()
