@@ -11,6 +11,7 @@
 //! twice and closing the float hands polling back to the main window.
 use super::layout::BottomTab;
 use super::{Palette, Studio, browser, fx, mix};
+use rizzdaw_rune::design::tooltip;
 use rune::{Cx, El, SharedWindowSpec, Tx};
 
 /// Which panel a float window hosts. Keys double as shared-window keys.
@@ -161,17 +162,24 @@ fn view_for(panel: Panel) -> fn(&Studio, &mut Cx<Studio>) -> El {
     }
 }
 
+fn configure_help(s: &Studio, cx: &mut Cx<Studio>) {
+    cx.help_look(s.direction().tokens().help_look());
+}
+
 fn mixer_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
+    configure_help(s, cx);
     let (w, h) = cx.window_size();
     frame(s, w, h, Panel::Mixer, mix::view(s, w, h - 32.))
 }
 
 fn devices_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
+    configure_help(s, cx);
     let (w, h) = cx.window_size();
     frame(s, w, h, Panel::Devices, fx::view(s, w, h - 32.))
 }
 
 fn editor_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
+    configure_help(s, cx);
     let (w, h) = cx.window_size();
     let p = Palette::new(s.style, w, h, cx.env().scale);
     frame(
@@ -184,6 +192,7 @@ fn editor_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
 }
 
 fn browser_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
+    configure_help(s, cx);
     let (w, h) = cx.window_size();
     let p = Palette::new(s.style, w, h, cx.env().scale);
     frame(s, w, h, Panel::Browser, browser::view(s, &p, w, h - 32.))
@@ -213,12 +222,15 @@ fn frame(s: &Studio, w: f32, h: f32, panel: Panel, content: El) -> El {
                 .child(p.label("floating — close or dock to reattach", 11., 500., p.dim))
                 .child(rune::spacer())
                 .child(
-                    p.control("float-dock", "Dock", 68., false, |_| {})
-                        .on_press(|_s: &mut Studio, tx: &mut Tx| {
-                            // close_window triggers on_close, which clears the flag.
-                            tx.close_window();
-                        })
-                        .label("Re-dock this panel into the main window"),
+                    tooltip(
+                        p.control("float-dock", "Dock", 68., false, |_| {})
+                            .on_press(|_s: &mut Studio, tx: &mut Tx| {
+                                // close_window triggers on_close, which clears the flag.
+                                tx.close_window();
+                            }),
+                        "Re-dock this panel into the main window",
+                    )
+                    .label("Re-dock this panel into the main window"),
                 ),
         )
         .child(content)

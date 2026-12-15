@@ -1,6 +1,6 @@
 //! Modal overlays: keyboard help, style gallery, developer diagnostics.
 use super::{Palette, Studio, Style};
-use rizzdaw_rune::design::Direction;
+use rizzdaw_rune::design::{Direction, tooltip, tooltip_keys};
 use rune::{El, el};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -69,9 +69,13 @@ pub fn overlay(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .absolute(24. * u, 19. * u),
         )
         .child(
-            p.control("dock-dismiss", "Close   Esc", 104., false, |s| {
-                s.dock.close_modal()
-            })
+            tooltip_keys(
+                p.control("dock-dismiss", "Close   Esc", 104., false, |s| {
+                    s.dock.close_modal()
+                }),
+                "Close this dialog",
+                ["Esc"],
+            )
             .absolute(752. * u, 18. * u),
         );
     let dialog = match mode {
@@ -188,8 +192,8 @@ fn gallery(mut dialog: El, s: &Studio, p: &Palette) -> El {
                     .absolute((16. + 81. * j as f32) * u, 216. * u),
             );
         }
-        let apply = t
-            .interactive(
+        let apply = tooltip(
+            t.interactive(
                 el().key(format!("dock-style-{i}"))
                     .role("button")
                     .label(format!("Use {}", direction.name()))
@@ -209,7 +213,9 @@ fn gallery(mut dialog: El, s: &Studio, p: &Palette) -> El {
                         t.background,
                     )),
             )
-            .on_press(move |s: &mut Studio| s.style = style);
+            .on_press(move |s: &mut Studio| s.set_style(style)),
+            format!("Apply {} to the studio", direction.name()),
+        );
         dialog = dialog.child(
             card.child(apply.absolute(16. * u, 288. * u))
                 .absolute((24. + 282. * i as f32) * u, 66. * u),
@@ -291,8 +297,11 @@ fn telemetry(mut dialog: El, s: &Studio, p: &Palette) -> El {
                 .absolute(24. * u, 425. * u),
         )
         .child(
-            p.control("dock-refresh", "Refresh", 104., false, refresh)
-                .absolute(752. * u, 420. * u),
+            tooltip(
+                p.control("dock-refresh", "Refresh", 104., false, refresh),
+                "Read the latest engine telemetry snapshot",
+            )
+            .absolute(752. * u, 420. * u),
         )
 }
 

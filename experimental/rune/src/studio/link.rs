@@ -1,6 +1,7 @@
 //! Reuse the desktop's bounded loopback worker and create-new pairing file.
 //! Playback v1 has no proposal, edit, recording or filesystem commands.
 use super::{Page, Palette, Studio};
+use rizzdaw_rune::design::{tooltip, tooltip_keys};
 use rune::{El, FileDialogOptions, Tx, el};
 use serde_json::{Value, json};
 use std::{
@@ -329,18 +330,25 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .absolute(22. * u, 130. * u),
         )
         .child(
-            p.control("link-close", "Close", 90., false, close)
-                .autofocus()
-                .absolute(448. * u, 190. * u),
+            tooltip(
+                p.control("link-close", "Close", 90., false, close),
+                "Close Agent Link",
+            )
+            .autofocus()
+            .absolute(448. * u, 190. * u),
         );
     if s.link.active() {
         modal = modal.child(
-            p.control(
-                "link-disconnect",
-                &format!("Disconnect · {} min left", s.link.minutes),
-                214.,
-                true,
-                disconnect,
+            tooltip_keys(
+                p.control(
+                    "link-disconnect",
+                    &format!("Disconnect · {} min left", s.link.minutes),
+                    214.,
+                    true,
+                    disconnect,
+                ),
+                "Disconnect the paired agent",
+                ["Ctrl", "Alt", "D"],
             )
             .absolute(22. * u, 190. * u),
         );
@@ -350,9 +358,16 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .enumerate()
         {
             modal = modal.child(
-                p.control(&format!("link-pair-{i}"), name, 188., i == 0, |_| {})
-                    .on_press(move |s: &mut Studio, tx: &mut Tx| pair(s, tx, i == 1))
-                    .absolute((22. + 201. * i as f32) * u, 190. * u),
+                tooltip(
+                    p.control(&format!("link-pair-{i}"), name, 188., i == 0, |_| {})
+                        .on_press(move |s: &mut Studio, tx: &mut Tx| pair(s, tx, i == 1)),
+                    if i == 0 {
+                        "Create a private pairing file for status monitoring"
+                    } else {
+                        "Create a private pairing file with transport control"
+                    },
+                )
+                .absolute((22. + 201. * i as f32) * u, 190. * u),
             );
         }
     }

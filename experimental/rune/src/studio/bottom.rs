@@ -7,6 +7,7 @@
 use super::layout::BottomTab;
 use super::{Page, Palette, Studio, drums, fx, mix, notes};
 use rizzdaw_rune::controller::Controller;
+use rizzdaw_rune::design::{tooltip, tooltip_keys};
 use rune::{El, Tx, el};
 
 /// Tab strip height in points at scale 1.0.
@@ -51,13 +52,21 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .child(el().size(w, 1.).fill(p.dim).absolute(0., 0.).a11y_hidden());
     let mut x = 10.0 * u;
     for t in BottomTab::ALL {
+        let tip = match t {
+            BottomTab::Editor => "Show the selected clip editor",
+            BottomTab::Mixer => "Show the mixer in the bottom panel",
+            BottomTab::Devices => "Show the device rack in the bottom panel",
+        };
         tree = tree.child(
-            p.control(
-                &format!("bottom-tab-{}", t.name().to_lowercase()),
-                t.name(),
-                84.,
-                t == tab,
-                move |s| select_keep(s, t),
+            tooltip(
+                p.control(
+                    &format!("bottom-tab-{}", t.name().to_lowercase()),
+                    t.name(),
+                    84.,
+                    t == tab,
+                    move |s| select_keep(s, t),
+                ),
+                tip,
             )
             .absolute(x, 5.0 * u),
         );
@@ -79,25 +88,42 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     }
     let panel = super::float::Panel::from_bottom_tab(tab);
     let floated = panel.floated(s);
+    let float_keys = match panel {
+        super::float::Panel::Mixer => ["Ctrl", "Shift", "2"],
+        super::float::Panel::Devices => ["Ctrl", "Shift", "3"],
+        super::float::Panel::Editor => ["Ctrl", "Shift", "4"],
+        super::float::Panel::Browser => ["Ctrl", "Shift", "7"],
+    };
     tree = tree
         .child(
-            p.control("bottom-zoom", "Zoom", 64., false, move |s| zoom(s, tab))
-                .label("Open this panel as a full page")
-                .absolute(w - 316.0 * u, 5.0 * u),
+            tooltip(
+                p.control("bottom-zoom", "Zoom", 64., false, move |s| zoom(s, tab)),
+                "Open this panel as a full page",
+            )
+            .label("Open this panel as a full page")
+            .absolute(w - 316.0 * u, 5.0 * u),
         )
         .child(
-            p.control("bottom-float", "Float", 64., floated, |_| {})
-                .on_press(move |s: &mut Studio, tx: &mut Tx| {
-                    super::float::float(s, panel, tx);
-                })
-                .label("Detach this panel into its own window")
-                .absolute(w - 158.0 * u, 5.0 * u),
+            tooltip_keys(
+                p.control("bottom-float", "Float", 64., floated, |_| {})
+                    .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                        super::float::float(s, panel, tx);
+                    }),
+                "Detach this panel into its own window",
+                float_keys,
+            )
+            .label("Detach this panel into its own window")
+            .absolute(w - 158.0 * u, 5.0 * u),
         )
         .child(
-            p.control("bottom-close", "Close", 64., false, |s| {
-                s.layout.bottom_open = false;
-                s.layout.mark();
-            })
+            tooltip_keys(
+                p.control("bottom-close", "Close", 64., false, |s| {
+                    s.layout.bottom_open = false;
+                    s.layout.mark();
+                }),
+                "Close the bottom panel",
+                ["Tab"],
+            )
             .label("Close the bottom panel  ·  Tab reopens it")
             .absolute(w - 82.0 * u, 5.0 * u),
         );
@@ -169,85 +195,91 @@ pub fn editor_pub(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
 /// double-click to collapse or restore.
 pub fn splitter(p: &Palette, w: f32, y: f32, avail: f32) -> El {
     let u = p.scale;
-    el().key("resize-bottom")
-        .role("slider")
-        .label("Bottom panel height")
-        .focusable(true)
-        .focus_ring(2., -2., p.accent)
-        .size(w, 10. * u)
-        .absolute(0., y - 5. * u)
-        .center()
-        .hover_fill(p.accent.alpha(0.22))
-        .on_step(move |s: &mut Studio, delta, _| {
-            let tab = s.layout.bottom_tab;
-            let height = (s.layout.bottom_tab_height(tab) + delta as f32 * 12.).max(80.);
-            s.layout.set_bottom_tab_height(tab, height);
-            s.layout.mark();
-        })
-        .on_double_press(|s: &mut Studio, _tx: &mut rune::Tx| {
-            s.layout.bottom_open = false;
-            s.layout.mark();
-        })
-        .on_drag(move |s: &mut Studio, d, tx| {
-            let tab = s.layout.bottom_tab;
-            if d.phase == rune::Phase::Down {
-                d.data = s.layout.bottom_tab_height(tab);
-            }
-            let height = if d.cancelled() {
-                d.data
-            } else {
-                (d.data - d.dy / u).clamp(80., (avail / u) * 0.8)
-            };
-            s.layout.set_bottom_tab_height(tab, height);
-            s.layout.mark();
-            tx.instant();
-        })
-        .child(
-            el().size(52. * u, 3. * u)
-                .radius(1.5)
-                .fill(p.dim)
-                .a11y_hidden(),
-        )
+    tooltip(
+        el().key("resize-bottom")
+            .role("slider")
+            .label("Bottom panel height")
+            .focusable(true)
+            .focus_ring(2., -2., p.accent)
+            .size(w, 10. * u)
+            .absolute(0., y - 5. * u)
+            .center()
+            .hover_fill(p.accent.alpha(0.22))
+            .on_step(move |s: &mut Studio, delta, _| {
+                let tab = s.layout.bottom_tab;
+                let height = (s.layout.bottom_tab_height(tab) + delta as f32 * 12.).max(80.);
+                s.layout.set_bottom_tab_height(tab, height);
+                s.layout.mark();
+            })
+            .on_double_press(|s: &mut Studio, _tx: &mut rune::Tx| {
+                s.layout.bottom_open = false;
+                s.layout.mark();
+            })
+            .on_drag(move |s: &mut Studio, d, tx| {
+                let tab = s.layout.bottom_tab;
+                if d.phase == rune::Phase::Down {
+                    d.data = s.layout.bottom_tab_height(tab);
+                }
+                let height = if d.cancelled() {
+                    d.data
+                } else {
+                    (d.data - d.dy / u).clamp(80., (avail / u) * 0.8)
+                };
+                s.layout.set_bottom_tab_height(tab, height);
+                s.layout.mark();
+                tx.instant();
+            })
+            .child(
+                el().size(52. * u, 3. * u)
+                    .radius(1.5)
+                    .fill(p.dim)
+                    .a11y_hidden(),
+            ),
+        "Drag to resize the bottom panel; double-click to close it",
+    )
 }
 
 /// Vertical splitter at the browser dock's right edge.
 pub fn browser_splitter(p: &Palette, x: f32, y: f32, h: f32, w: f32) -> El {
     let u = p.scale;
-    el().key("resize-browser")
-        .role("slider")
-        .label("Browser width")
-        .focusable(true)
-        .focus_ring(2., -2., p.accent)
-        .size(10. * u, h)
-        .absolute(x - 5. * u, y)
-        .center()
-        .hover_fill(p.accent.alpha(0.22))
-        .on_step(move |s: &mut Studio, delta, _| {
-            s.layout.browser_width = (s.layout.browser_width + delta as f32 * 16.).max(200.);
-            s.layout.mark();
-        })
-        .on_double_press(|s: &mut Studio, _tx: &mut rune::Tx| {
-            s.layout.browser_open = false;
-            s.layout.mark();
-        })
-        .on_drag(move |s: &mut Studio, d, tx| {
-            if d.phase == rune::Phase::Down {
-                d.data = s.layout.browser_width;
-            }
-            s.layout.browser_width = if d.cancelled() {
-                d.data
-            } else {
-                (d.data + d.dx / u).clamp(200., (w / u) * 0.5)
-            };
-            s.layout.mark();
-            tx.instant();
-        })
-        .child(
-            el().size(3. * u, 52. * u)
-                .radius(1.5)
-                .fill(p.dim)
-                .a11y_hidden(),
-        )
+    tooltip(
+        el().key("resize-browser")
+            .role("slider")
+            .label("Browser width")
+            .focusable(true)
+            .focus_ring(2., -2., p.accent)
+            .size(10. * u, h)
+            .absolute(x - 5. * u, y)
+            .center()
+            .hover_fill(p.accent.alpha(0.22))
+            .on_step(move |s: &mut Studio, delta, _| {
+                s.layout.browser_width = (s.layout.browser_width + delta as f32 * 16.).max(200.);
+                s.layout.mark();
+            })
+            .on_double_press(|s: &mut Studio, _tx: &mut rune::Tx| {
+                s.layout.browser_open = false;
+                s.layout.mark();
+            })
+            .on_drag(move |s: &mut Studio, d, tx| {
+                if d.phase == rune::Phase::Down {
+                    d.data = s.layout.browser_width;
+                }
+                s.layout.browser_width = if d.cancelled() {
+                    d.data
+                } else {
+                    (d.data + d.dx / u).clamp(200., (w / u) * 0.5)
+                };
+                s.layout.mark();
+                tx.instant();
+            })
+            .child(
+                el().size(3. * u, 52. * u)
+                    .radius(1.5)
+                    .fill(p.dim)
+                    .a11y_hidden(),
+            ),
+        "Drag to resize the browser; double-click to close it",
+    )
 }
 
 #[cfg(test)]
@@ -339,6 +371,8 @@ mod tests {
         layout.set_bottom_tab_height(BottomTab::Mixer, 388.0);
         layout.set_bottom_tab_height(BottomTab::Devices, 217.0);
         layout.bottom_tab = BottomTab::Devices;
+        layout.theme = rizzdaw_rune::design::Direction::Technical;
+        layout.accent = Some(rizzdaw_rune::design::Accent::Violet);
         layout.mark();
         // Bypass the debounce: first save has no prior instant.
         layout.save(&dir);
@@ -350,6 +384,8 @@ mod tests {
         assert_eq!(loaded.bottom_tab_height(BottomTab::Mixer), 388.0);
         assert_eq!(loaded.bottom_tab_height(BottomTab::Devices), 217.0);
         assert_eq!(loaded.bottom_tab, BottomTab::Devices);
+        assert_eq!(loaded.theme, rizzdaw_rune::design::Direction::Technical);
+        assert_eq!(loaded.accent, Some(rizzdaw_rune::design::Accent::Violet));
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
@@ -370,6 +406,8 @@ mod tests {
                 tab.name()
             );
         }
+        assert_eq!(loaded.theme, rizzdaw_rune::design::Direction::Precision);
+        assert_eq!(loaded.accent, None);
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
@@ -477,6 +515,74 @@ mod tests {
                 "{key} must start at its final layout frame, not spring from an origin"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn narrow_footer_lanes_do_not_overlap() -> anyhow::Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let mut rt = Runtime::new(
+            Studio::new(Score::load(&path, true)?),
+            crate::view,
+            (700., 620.),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+        let message = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("footer-message"))
+            .expect("footer message");
+        let status = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("footer-status"))
+            .expect("compact footer status");
+        assert!(
+            message.rect[2] <= status.rect[0] + 0.5,
+            "message {:?} overlaps status {:?}",
+            message.rect,
+            status.rect
+        );
+        assert_eq!(status.text.as_deref(), Some("NULL AUDIO"));
+
+        let mut narrow = Runtime::new(
+            Studio::new(Score::load(&path, true)?),
+            crate::view,
+            (380., 620.),
+            Env::new(true, 1.),
+        );
+        narrow.frame(0.0);
+        assert!(narrow.find("footer-message").is_some());
+        assert!(
+            narrow.find("footer-status").is_none(),
+            "the status lane drops away before it can overlap the message"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn bottom_chrome_tooltip_rests_then_dismisses() -> anyhow::Result<()> {
+        let mut rt = full_studio_runtime()?;
+        rt.frame(0.0);
+        let (x, y) = rt.find("bottom-float").expect("float button is mounted");
+        rt.pointer_move(x, y);
+        rt.frame(0.2);
+        assert!(
+            rt.help_tooltip().is_none(),
+            "tooltip does not appear before the rest delay"
+        );
+        rt.frame(0.7);
+        assert_eq!(
+            rt.help_tooltip().map(|(text, _)| text),
+            Some("Detach this panel into its own window Ctrl Shift 4")
+        );
+        rt.pointer_move(x + 180.0, y);
+        rt.frame(0.016);
+        assert!(
+            rt.help_tooltip().is_none(),
+            "leaving the control dismisses it"
+        );
         Ok(())
     }
 
