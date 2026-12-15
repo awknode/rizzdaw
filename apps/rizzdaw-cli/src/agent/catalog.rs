@@ -258,6 +258,36 @@ fn definitions() -> Vec<Value> {
     ]
 }
 
+fn forge_parameters() -> Value {
+    use rizz_dsp::forge::params::{DESCRIPTORS, RATE_PATTERNS, Taper, V1};
+    let mut controls = json!({});
+    for d in &DESCRIPTORS {
+        let mut entry = match d.taper {
+            Taper::Choice(_) if d.is_boolean() => {
+                json!({"type":"boolean","default":d.default != 0.})
+            }
+            Taper::Choice(values) => {
+                json!({"enum":values,"default":values.get(d.default as usize)})
+            }
+            Taper::Integer => {
+                json!({"type":"integer","minimum":d.min as i32,"maximum":d.max as i32,"default":d.default as i32})
+            }
+            Taper::Log | Taper::Linear => json!({"type":"number","minimum":0,"maximum":1,
+                "default":d.normalize(f64::from(d.default)), "unit":d.unit,
+                "plain":[d.min,d.max],"taper":if d.taper==Taper::Log {"log"} else {"linear"}}),
+        };
+        entry["description"] = json!(d.help);
+        if V1::destination(d.key).is_some() {
+            entry["target"] = json!(format!("forge:{}", d.key));
+        }
+        controls[d.key] = entry;
+    }
+    for pattern in RATE_PATTERNS {
+        controls[pattern] = json!({"type":"object","description":"Synced LFO rate pattern; steps select length and rate."});
+    }
+    controls
+}
+
 pub(super) fn describe() -> Value {
     let mut actions = DEFINITIONS.clone();
     actions.extend(crate::studio::catalog());
@@ -266,7 +296,7 @@ pub(super) fn describe() -> Value {
         builtins[kind.type_str()] = parameters(kind);
     }
     json!({
-        "actions":actions,"ppq":PPQ,"builtins":builtins,
+        "actions":actions,"ppq":PPQ,"builtins":builtins,"forge":forge_parameters(),
         "recipe":{"version":1,"actions":[{"op":"master","volume_db":-3}]},
         "revision":"Optional recipe field: BLAKE3 of original project bytes from inspect",
         "selectors":"Track and clip UUIDs must match an ID and cannot also name another item. Use non-UUID names.",

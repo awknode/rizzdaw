@@ -9,7 +9,7 @@ use rizz_dsp::{
         lfo::{Clock, Frame, Lfo, LfoParams, Modulator, Origin, Rate, Shape},
         matrix::{Destination, Matrix, ModMatrix, Route, Source, Sources, TrackInput},
         osc::{Osc, OscParams, Oscillator, Warp},
-        params::{ParamId, Taper},
+        params::{DESCRIPTORS, Descriptor, ParamId, Registry, V1},
         tables::{CYCLE, TableBank, Tables},
         voice::{self, Fade, Gate, StealFade, VoiceId, VoiceManager, VoiceParams, Voices},
     },
@@ -76,23 +76,45 @@ impl std::ops::Deref for Bank {
 
 /// Dense node-local IDs: 0/1 cutoff, 2/3 table position, 4/5 oscillator
 /// level, 6 glide seconds. The registry adapter resolves these on the worker.
-pub const CONTROLS: usize = 7;
+pub const CONTROLS: usize = rizz_dsp::forge::params::DESTINATIONS;
 
 /// Worker mapping for unprefixed registry keys. Reject `None` before building
 /// a route; raw registry ordinals are not node-local IDs.
 pub fn control_id(key: &str) -> Option<ParamId> {
-    const KEYS: [&str; CONTROLS] = [
-        "filter1.cutoff",
-        "filter2.cutoff",
-        "osc1.pos",
-        "osc2.pos",
-        "osc1.level",
-        "osc2.level",
-        "glide.time",
-    ];
-    KEYS.iter()
-        .position(|&name| name == key)
-        .map(|i| ParamId(i as u16))
+    V1::destination(key)
+}
+
+/// M2 addresses add a namespace. Playback, authoring and print workers use
+/// the same prefix of the v1 table, in exactly the order of `Patch::bases`.
+pub struct Controls;
+impl Registry for Controls {
+    fn resolve(&self, key: &str) -> Option<ParamId> {
+        control_id(key.strip_prefix("forge.")?)
+    }
+    fn descriptors(&self) -> &[Descriptor] {
+        static TABLE: [Descriptor; CONTROLS] = {
+            let keys = [
+                "forge.filter1.cutoff",
+                "forge.filter2.cutoff",
+                "forge.osc1.pos",
+                "forge.osc2.pos",
+                "forge.osc1.level",
+                "forge.osc2.level",
+                "forge.glide.time",
+            ];
+            let mut table = [DESCRIPTORS[0]; CONTROLS];
+            let mut i = 0;
+            while i < CONTROLS {
+                table[i] = Descriptor {
+                    key: keys[i],
+                    ..DESCRIPTORS[i]
+                };
+                i += 1;
+            }
+            table
+        };
+        &TABLE
+    }
 }
 
 pub struct Patch {
@@ -443,16 +465,15 @@ impl ForgeNode {
         if !(44100..=192000).contains(&rate) {
             return Err(Error::InvalidPatch);
         }
-        let targets = array::from_fn(|i| Destination {
-            id: ParamId(i as u16),
-            min: if i < 2 { 20. } else { 0. },
-            max: match i {
-                0 | 1 => 20000.,
-                6 => 2.,
-                _ => 1.,
-            },
-            taper: if i < 2 { Taper::Log } else { Taper::Linear },
-            ramp_samples: (rate + 100) / 200,
+        let targets = array::from_fn(|i| {
+            let desc = &DESCRIPTORS[i];
+            Destination {
+                id: ParamId(i as u16),
+                min: f64::from(desc.min),
+                max: f64::from(desc.max),
+                taper: desc.taper,
+                ramp_samples: (rate + 100) / 200,
+            }
         });
         let valid = |s| match s {
             Source::Lfo(n) => (1..=4).contains(&n),

@@ -130,6 +130,25 @@ fn forge_plan_is_read_only_and_apply_publishes_one_relocatable_print() {
     fs::write(&input, source.to_string()).unwrap();
     let original = fs::read(&input).unwrap();
     let actions = s.call(&["actions"], "", true);
+    let parameters = actions["forge"].as_object().unwrap();
+    assert_eq!(parameters.len(), 398);
+    assert_eq!(
+        parameters
+            .values()
+            .filter(|p| p.get("target").is_some())
+            .count(),
+        7
+    );
+    assert_eq!(
+        parameters["filter1.cutoff"]["plain"],
+        json!([20.0, 20000.0])
+    );
+    assert_eq!(
+        parameters["filter1.cutoff"]["target"],
+        "forge:filter1.cutoff"
+    );
+    assert_eq!(parameters["lfo1.bipolar"]["type"], "boolean");
+    assert_eq!(parameters["lfo1.pattern"]["type"], "object");
     let spec = actions["actions"]
         .as_array()
         .unwrap()

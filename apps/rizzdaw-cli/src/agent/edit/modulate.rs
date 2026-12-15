@@ -168,7 +168,7 @@ pub(super) fn append(doc: &Document, t: &Track, a: &Value) -> Result<Track, Stri
         track: t,
         keys: &keys,
         forge: if forge {
-            Some(&rizz_engine::forge_print::Controls)
+            Some(&rizz_engine::forge_node::Controls)
         } else {
             None
         },

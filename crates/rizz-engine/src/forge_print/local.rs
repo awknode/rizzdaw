@@ -2,47 +2,10 @@
 //! the instrument; each origin-relative source sample is consumed at lag zero.
 use super::{Hooks, PrintHooks, Result, Track, Value, invalid, json};
 use crate::{
-    forge_node::{CONTROLS, control_id},
+    forge_node::{CONTROLS, Controls},
     modulators::{self, Destination, Owner, Plan, Resolved, Write},
 };
-use rizz_dsp::forge::{
-    matrix::TrackInput,
-    params::{Descriptor, ParamId, Registry, Taper},
-};
-
-// Owner requires dense descriptors even for raw offsets. Forge itself applies
-// the taper after adding the internal matrix, just as in live playback.
-/// Dense, qualified destinations supported by the live node and local prints.
-pub struct Controls;
-impl Registry for Controls {
-    fn resolve(&self, key: &str) -> Option<ParamId> {
-        control_id(key.strip_prefix("forge.")?)
-    }
-    fn descriptors(&self) -> &[Descriptor] {
-        const fn desc(key: &'static str, min: f32, max: f32, taper: Taper) -> Descriptor {
-            Descriptor {
-                key,
-                min,
-                max,
-                default: min,
-                taper,
-                unit: "",
-                help: "",
-                smoothing_ms: 5.,
-            }
-        }
-        static TABLE: [Descriptor; CONTROLS] = [
-            desc("forge.filter1.cutoff", 20., 20000., Taper::Log),
-            desc("forge.filter2.cutoff", 20., 20000., Taper::Log),
-            desc("forge.osc1.pos", 0., 1., Taper::Linear),
-            desc("forge.osc2.pos", 0., 1., Taper::Linear),
-            desc("forge.osc1.level", 0., 1., Taper::Linear),
-            desc("forge.osc2.level", 0., 1., Taper::Linear),
-            desc("forge.glide.time", 0., 2., Taper::Linear),
-        ];
-        &TABLE
-    }
-}
+use rizz_dsp::forge::{matrix::TrackInput, params::Registry};
 
 pub(super) fn resolve(track: &Track) -> Result<(Value, Resolved)> {
     let fields: Value = serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))?;

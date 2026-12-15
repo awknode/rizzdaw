@@ -41,11 +41,8 @@ fn index(key: &str) -> Option<usize> {
 }
 
 pub fn bounds(key: &str) -> Option<(f32, f32)> {
-    Some(match index(key)? {
-        0 | 1 => (20., 20000.),
-        6 => (0., 2.),
-        _ => (0., 1.),
-    })
+    let d = super::DESCRIPTORS.get(index(key)?)?;
+    Some((d.min, d.max))
 }
 
 impl Lanes {
