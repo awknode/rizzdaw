@@ -15,6 +15,7 @@
 
 mod about;
 pub mod arrange;
+pub(crate) mod control_help;
 pub mod detached;
 pub mod dialogs;
 pub mod docks;
@@ -430,6 +431,10 @@ impl RizzUi {
         }
 
         // ---- Overlays -----------------------------------------------------------
+        control_help::finish(
+            &ctx,
+            modal_open || workspace.host_blocked || workspace.editor_focus,
+        );
         if self.palette.open {
             let mut entries = palette::entries(&model.recent_files(), &model.insertable_devices());
             if !self.transport.native {
