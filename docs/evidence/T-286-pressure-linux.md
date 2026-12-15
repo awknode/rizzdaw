@@ -29,8 +29,12 @@ mono last-note priority in the F minor plan. All 24 dry sub windows per
 song measured **65.4064–69.2957 Hz** with identical stereo channels. The
 E and G minor regressions check scheduled notes, not rendered frequencies.
 This additional audit postdates the archived `metrics.json`. Nine synthetic
-tests passed with the expanded scorer. The subsequent `6628edd9` budget
-boundary regression needs a separate build.
+tests passed with the expanded scorer. In `nl1-studioexpand-0609c77301`,
+`cargo test --locked --release -p rizzdaw-cli --test critique --test workshop_report --test style --no-fail-fast`
+passed the subsequent `6628edd9` budget boundary regression. This checks
+128 versus 129 expanded actions and charges repeated builds for one shared
+cutoff lane. The [workshop report](T-288-review-linux.md) lists the other
+results. `python3 -B examples/styles/check.py "$CLI"` passed all seven tests.
 
 ### J3 · revised standalone Drop
 

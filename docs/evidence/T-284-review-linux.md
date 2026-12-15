@@ -51,6 +51,19 @@ now cover a later dirty edit, delayed style completion, replacement, Escape,
 same-path reset and a close arriving after a result was already installed.
 Grit unlinking, rate-pattern preservation and keyboard navigation passed.
 
+## Expanded host check · `0609c773`
+
+In `nl1-studioexpand-0609c77301`, `cargo test --locked -p rizzdaw -p rizz-ui --no-fail-fast`
+passed 764, failed four and ignored 20 executions. The four page PNGs
+matched the gallery byte for byte. All Forge editor tests, the browser
+handoff and the MIDI veto of both pending preset queues passed. Timing
+for `arrange_build_times_32_tracks` reached 104.35 ms p95 against a
+100 ms debug ceiling. Three Flow/Forge tests failed during temporary
+storage exhaustion: teardown, substituted print (OS error 28) and the
+selector's history count. The separate ignored Pressure Lock audition
+failed with companion status 4. A CLI roll test reported OS error 28.
+Recheck those failures with isolated temporary storage before sign-off.
+
 ## Scope
 
 This covers the four editor pages and their Linux host. U2's sample and
