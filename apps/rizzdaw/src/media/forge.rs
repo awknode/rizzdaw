@@ -22,6 +22,7 @@ impl Drop for Cached {
 }
 
 type Output = Result<(Arc<Track>, Decoded, PendingPrint, Cached), String>;
+type Touch = (TrackId, rizz_core::DeviceId, &'static str);
 
 pub(super) struct Job {
     original: Arc<Document>,
@@ -29,6 +30,7 @@ pub(super) struct Job {
     project: PathBuf,
     cancelled: bool,
     change: ForgeChange,
+    conversion_touch: Option<Touch>,
     worker: JoinHandle<Output>,
 }
 
@@ -66,6 +68,10 @@ impl Media {
         convert: bool,
     ) -> Result<(), String> {
         let target = request.target;
+        let conversion_touch = request
+            .last_touched
+            .filter(|_| convert)
+            .map(|key| (target.track, target.slot, key));
         if editor.edit_generation() != Some(target.revision) {
             return Err("The project changed. Reopen Forge to edit this track.".into());
         }
@@ -121,7 +127,11 @@ impl Media {
                 }
                 .map_err(|e| e.to_string())
             },
-        )
+        )?;
+        if let Some(job) = self.forge.as_mut() {
+            job.conversion_touch = conversion_touch;
+        }
+        Ok(())
     }
 
     fn start_forge(
@@ -180,6 +190,7 @@ impl Media {
             generation,
             project,
             change,
+            conversion_touch: None,
             cancelled: false,
             worker,
         });
@@ -191,17 +202,15 @@ impl Media {
         editor: &mut DocumentController,
         audio: &mut Audio,
         project: Option<&Path>,
-    ) {
-        let Some(job) = self.forge.as_mut() else {
-            return;
-        };
+    ) -> Option<Touch> {
+        let job = self.forge.as_mut()?;
         job.cancelled |= project != Some(job.project.as_path())
             || editor.edit_generation() != Some(job.generation)
             || !Arc::ptr_eq(editor.document(), &job.original);
         if !job.worker.is_finished() || editor.undo_stack().in_gesture() {
-            return;
+            return None;
         }
-        let Some(job) = self.forge.take() else { return };
+        let job = self.forge.take()?;
         let result = job
             .worker
             .join()
@@ -212,7 +221,7 @@ impl Media {
                 if !job.cancelled {
                     self.notices.push(format!("Forge edit cancelled · {e}"));
                 }
-                return;
+                return None;
             }
         };
         let commit = if job.cancelled || !Arc::ptr_eq(&cached.cache, &audio.cache) {
@@ -230,12 +239,13 @@ impl Media {
         };
         if let Err(e) = commit {
             self.notices.push(e);
-            return;
+            return None;
         }
         pending.keep();
         cached.unpublished = None;
         self.register(editor, audio, file, false, false);
         self.resample(editor.document(), audio);
+        job.conversion_touch
     }
 
     #[cfg(test)]

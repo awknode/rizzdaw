@@ -248,3 +248,68 @@ fn forge_desktop_patch_and_grit_are_one_edit_with_stable_score_and_verified_reop
     );
     assert!(matches!(Entry::new(&s,id,&all),Err(e) if e.contains("Compatibility playback")));
 }
+
+#[test]
+fn forge_desktop_conversion_discards_stale_grit_and_clears_an_inherited_rate_pattern() {
+    let root = Staging::new(&std::env::temp_dir()).unwrap();
+    let (mut s, id) = synth(root.path());
+    let initial = s.document().clone();
+    let all = library().unwrap();
+    let preset = all.iter().find(|p| p.name == "Crosswalk").unwrap();
+    let edit = |s: &Session| {
+        let mut entry = Entry::new(s, id, &all).unwrap();
+        entry.draft.select(preset).unwrap();
+        entry.draft.pattern("lfo1.pattern", None).unwrap();
+        entry.draft.set("lfo1.sync", json!("1/16")).unwrap();
+        entry.draft.set_plain("filter1.drive", 9.).unwrap();
+        entry.draft.set_plain("osc1.pos", 0.25).unwrap();
+        let mut request = entry.draft.request().unwrap();
+        assert!(request.replace);
+        assert_eq!(request.body["set"].get("lfo1.pattern"), Some(&Value::Null));
+        request.grit = Some(0.5);
+        request
+    };
+    let stale = edit(&s);
+    s.commit_forge_patch(stale.clone(), true).unwrap();
+    let saved = root.path().join("busy.rizz");
+    assert!(s.save_as(&saved).is_err());
+    assert!(!saved.exists());
+    s.apply(ModelAction::SetTrackVolume(0, -4.)).unwrap();
+    s.apply(ModelAction::Undo).unwrap();
+    settle(&mut s);
+    assert!(Arc::ptr_eq(s.document(), &initial));
+    assert_eq!(s.undo_len(), 0);
+    assert!(s.commit_forge_patch(stale, true).is_err());
+    assert!(
+        !std::fs::read_dir(root.path())
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with("forge-"))
+    );
+
+    let request = edit(&s);
+    s.commit_forge_patch(request, true).unwrap();
+    settle(&mut s);
+    assert_eq!(s.undo_len(), 1);
+    let track = s.document().track(id).unwrap();
+    let slot = track.native_instrument().unwrap();
+    let patch: Value = serde_json::from_str(&slot.patch_json).unwrap();
+    assert_eq!(patch["preset"], "Crosswalk");
+    assert!(patch["set"].get("lfo1.pattern").is_none());
+    assert_eq!(patch["set"]["lfo1.sync"], "1/16");
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(860., 520.))
+        .with_context_setup(rizz_ui::theme::install)
+        .build_ui_state(|ui, s: &mut Session| s.lanes_ui(ui), s);
+    h.get_by_label("Use last touched Forge control").click();
+    h.run_steps(3);
+    h.get_by_label("Create lane").click();
+    h.run_steps(3);
+    let s = h.state_mut();
+    settle(s);
+    let bank =
+        rizz_engine::forge_node::lanes::Lanes::read(s.document().track(id).unwrap()).unwrap();
+    assert_eq!(bank.lanes.len(), 1);
+    assert_eq!(bank.lanes[0].target, "forge.osc1.pos");
+    assert_eq!(bank.lanes[0].points[0].value, 0.25);
+}

@@ -746,11 +746,13 @@ impl Session {
         }
         self.media.poll(&mut self.editor, &mut self.audio)?;
         let allow_forge = !self.read_only && !self.is_saving() && !self.waiting_on_plugins();
-        self.media.poll_forge(
+        if let Some((owner, slot, key)) = self.media.poll_forge(
             &mut self.editor,
             &mut self.audio,
             self.source.as_deref().filter(|_| allow_forge),
-        );
+        ) {
+            self.touch_forge_control(owner, slot, key);
+        }
         if self.paged_generation() != generation
             && self
                 .editor

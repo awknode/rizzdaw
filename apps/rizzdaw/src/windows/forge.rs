@@ -315,12 +315,19 @@ impl Panel {
         if !available {
             ui.weak("Finish the current operation to apply a patch.");
         }
+        // Observe edits, not repaints: a later touch in Flow wins even while
+        // this window is still showing its previous automation destination.
+        let touch = |d: &Draft| d.last_touched().map(|key| (key, d.value(key)));
+        let previous = touch(&entry.draft);
         let action = ui
             .add_enabled_ui(available, |ui| {
                 self.editor.show(ui, &mut entry.draft, inputs)
             })
             .inner;
-        if let Some(key) = entry.draft.last_touched() {
+        if !entry.convert
+            && previous != touch(&entry.draft)
+            && let Some(key) = entry.draft.last_touched()
+        {
             s.touch_forge_control(target.track, target.slot, key);
         }
         match action {
