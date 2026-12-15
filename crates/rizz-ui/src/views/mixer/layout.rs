@@ -246,8 +246,14 @@ impl MixerView {
                             });
                         });
                         if bank.overflow() > 0. {
-                            self.large_screen.jump[side] =
-                                minimap(ui, bank, area.state.offset().x, &channels, data, side);
+                            self.large_screen.jump[side] = minimap(
+                                ui,
+                                bank,
+                                area.state.clamped_offset().x,
+                                &channels,
+                                data,
+                                side,
+                            );
                         }
                     },
                 );
