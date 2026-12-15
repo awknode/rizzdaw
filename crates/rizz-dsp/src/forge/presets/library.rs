@@ -115,4 +115,32 @@ library! {
     "White Heat", "dance", "dense", "Needle Flag", 0.5, 0.87, 0.15, 0.09, 0.12, ["1/8"], Stack(16,36.);
     "Sky Bridge", "trance", "anthem", "Basic", 0.5, 0.77, 0.21, 0.18, 0.04, ["1/4"], Stack(13,31.);
 }
+"FX/Riser/Impact" "fx" [28,76] => {
+    "Pressure Valve", "dance", "riser", "Steam Tunnel", 0.16, 0.36, 0.33, 0.05, 0.06, ["1/8"], Rise(1.5);
+    "Spindrift", "trance", "riser", "White Rapids", 0.32, 0.4, 0.21, 0.07, 0., ["1/16"], Rise(1.25);
+    "Fire Escape", "breaks", "riser", "Zip Line", 0.09, 0.29, 0.46, 0.14, 0.12, ["1/8T"], Rise(0.8);
+    "Lift Shaft", "cinematic", "riser", "Cloud Break", 0.24, 0.32, 0.16, 0.04, 0.09, ["1/4"], Rise(1.66);
+    "Trap Door", "cinematic", "impact", "Harbor Freight", 0.71, 0.53, 0.29, 0.11, 0.28, ["1/4"], Snap(0.62);
+    "Loose Change", "breaks", "impact", "Nickel Frost", 0.81, 0.94, 0.07, 0.03, 0.12, ["1/8"], Snap(0.43);
+    "Dust Kick", "house", "impact", "Sand Tray", 0.36, 0.68, 0.38, 0.12, 0.18, ["1/16"], Snap(0.52);
+    "Pallet Drop", "industrial", "impact", "Quarry Call", 0.65, 0.76, 0.24, 0.19, 0.23, ["1/8T"], Snap(0.56);
+    "Bubble Jet", "dub", "liquid", "Helium Arcade", 0.5, 0.61, 0.44, 0.22, 0.08, ["1/16"], Mouth(0.48);
+    "Fault Signal", "glitch", "broken", "Raster Bloom", 0.84, 0.73, 0.35, 0.25, 0.11, ["1/8T"], Bend(0.73);
+    "Static Field", "ambient", "hiss", "Library Air", 0.79, 0.88, 0.18, 0.1, 0.05, ["1/8"], Stack(5,42.);
+    "Tunnel Fan", "industrial", "rotary", "Drain Grate", 0.47, 0.58, 0.28, 0.3, 0.15, ["1/4"], Mouth(-0.43);
+}
+"Arp/Sequence" "sequence" [36,80] => {
+    "Step Ladder", "house", "ascending", "Basic", 0.5, 0.59, 0.27, 0.29, 0.05, ["1/4"], Sequence([35,54,75,100]);
+    "Signal Box", "chip", "skipping", "Two Rungs", 0.67, 0.65, 0.21, 0.24, 0., ["1/8"], Sequence([100,0,64,83]);
+    "Clothesline", "pop", "swinging", "Gold Keys", 0.44, 0.63, 0.12, 0.16, 0.03, ["1/4"], Sequence([91,32,74,0]);
+    "Descending Rail", "trance", "falling", "Glass Pennant", 0.61, 0.68, 0.28, 0.25, 0.07, ["1/8T"], Sequence([100,79,61,34]);
+    "Stairwell", "wave", "hollow", "Square Sail", 0.94, 0.54, 0.33, 0.32, 0.12, ["1/4"], Sequence([78,0,100,18]);
+    "Side Door", "garage", "offbeat", "Slow Braid", 0.52, 0.56, 0.25, 0.18, 0.14, ["1/8"], Sequence([0,92,38,100]);
+    "Ocean Beacon", "ambient", "beacon", "Wire Chime", 0.38, 0.74, 0.11, 0.21, 0., ["1/4"], Sequence([100,51,0,0]);
+    "Bitstream", "glitch", "rapid", "Byte Pebble", 0.81, 0.71, 0.31, 0.23, 0.08, ["1/16"], Sequence([88,24,100,45]);
+    "Loose Spoke", "breaks", "uneven", "Split Throat", 0.36, 0.6, 0.37, 0.28, 0.15, ["1/8T"], Sequence([100,66,0,82]);
+    "Night Clerk", "house", "pumping", "Portico", 0.83, 0.62, 0.19, 0.2, 0.04, ["1/4"], Sequence([16,65,100,80]);
+    "Tilt Table", "funk", "clipped", "Side Lit", 0.36, 0.57, 0.41, 0.26, 0.17, ["1/8"], Sequence([82,100,12,0]);
+    "Flash Flood", "dance", "gated", "Storm Cable", 0.27, 0.72, 0.23, 0.24, 0.1, ["1/4"], Sequence([100,0,94,56]);
+}
 }

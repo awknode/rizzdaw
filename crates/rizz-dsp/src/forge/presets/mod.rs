@@ -34,6 +34,8 @@ enum Color {
     Snap(f64),
     Bend(f64),
     Swell(f64, f64),
+    Rise(f64),
+    Sequence([u8; 4]),
 }
 use Color::*;
 
@@ -61,8 +63,13 @@ impl Preset {
     fn expand(&self, [rate, depth, grit, pos]: [Option<f64>; 4]) -> String {
         // All strings are static factory literals, never caller-supplied text.
         let sync = rate.map_or(self.rates[0], |x| RATES[((x * 4.) as usize).min(3)]);
+        let shape = if matches!(self.color, Sequence(_)) {
+            "steps"
+        } else {
+            "sine"
+        };
         let mut s = format!(
-            r#"{{"version":1,"preset":"{}","set":{{"osc1.table":"{}","osc1.pos":{:?},"osc1.level":0.45,"filter1.mode":"low","filter1.cutoff":{:?},"filter1.resonance":{:?},"lfo1.global":true,"lfo1.origin":"transport","lfo1.shape":"sine","lfo1.sync":"{}","lfo1.bipolar":true"#,
+            r#"{{"version":1,"preset":"{}","set":{{"osc1.table":"{}","osc1.pos":{:?},"osc1.level":0.45,"filter1.mode":"low","filter1.cutoff":{:?},"filter1.resonance":{:?},"lfo1.global":true,"lfo1.origin":"transport","lfo1.shape":"{shape}","lfo1.sync":"{}","lfo1.bipolar":true"#,
             self.name,
             self.table,
             pos.unwrap_or(self.position),
@@ -78,6 +85,17 @@ impl Preset {
         let mut extra = String::new();
         match self.color {
             Plain=>(),
+            Rise(seconds)=>{
+                write!(s,r#", "env1.attack":{},"env1.release":0.62,"env2.attack":{},"env2.sustain":1.0"#,seconds/10.,seconds/10.).unwrap();
+                extra.push_str(r#",{"slot":2,"source":"env2","dest":"filter1.cutoff","depth":0.56},{"slot":3,"source":"env2","dest":"osc1.pos","depth":0.63}"#);
+            }
+            Sequence(steps)=>{
+                s.push_str(r#", "lfo1.count":4"#);
+                for (i,v) in steps.iter().enumerate(){
+                    write!(s,r#", "lfo1.step.{}.value":{}"#,i+1,f64::from(*v)/100.).unwrap();
+                }
+                extra.push_str(r#",{"slot":2,"source":"lfo1","dest":"osc1.level","depth":0.45}"#);
+            }
             Swell(attack,release)=>{
                 copies=3;
                 write!(s,r#", "env1.attack":{},"env1.release":{release},"osc1.random":0.6,"osc1.spread":0.9"#,attack/10.).unwrap();
@@ -118,3 +136,58 @@ macro_rules! library {
     };
 }
 include!("library.rs");
+
+#[test]
+fn catalog_contract() {
+    use std::collections::BTreeSet;
+    assert_eq!(ALL.len(), 128);
+    for (bank, count) in [
+        ("Wobble", 24),
+        ("Bass", 24),
+        ("Lead", 16),
+        ("Pad", 16),
+        ("Pluck/Keys", 16),
+        ("Supersaw", 8),
+        ("FX/Riser/Impact", 12),
+        ("Arp/Sequence", 12),
+    ] {
+        assert_eq!(
+            ALL.iter().filter(|p| p.bank == bank).count(),
+            count,
+            "{bank}"
+        );
+    }
+    let mut names = BTreeSet::new();
+    let mut sounds = BTreeSet::new();
+    for p in ALL {
+        assert!(!p.name.trim().is_empty() && names.insert(p.name.to_lowercase()));
+        assert!(std::ptr::eq(find(p.name).unwrap(), p));
+        assert!(p.tags.iter().all(|t| !t.trim().is_empty()));
+        assert!(p.tags.contains(&p.genre) && p.tags.contains(&p.character));
+        assert!(p.key_range[0] < p.key_range[1] && p.key_range[1] <= 127);
+        assert!(super::recipes::ALL.iter().any(|r| r.name == p.table));
+        assert!(p.rates.iter().all(|r| RATES.contains(r)));
+        let patch = p.patch_json();
+        assert!(
+            sounds.insert(patch.split_once("\"set\":").unwrap().1.to_owned()),
+            "{}",
+            p.name
+        );
+        if matches!(p.bank, "Bass" | "Wobble") {
+            assert_eq!(p.with_macros([None; 4]).unwrap(), patch);
+            for i in 0..4 {
+                let adjust = |value| {
+                    let mut knobs = [None; 4];
+                    knobs[i] = Some(value);
+                    p.with_macros(knobs)
+                };
+                assert_ne!(adjust(0.).unwrap(), adjust(1.).unwrap());
+                for invalid in [-0.01, 1.01, f64::NAN, f64::INFINITY] {
+                    assert!(adjust(invalid).is_none());
+                }
+            }
+        } else {
+            assert!(p.with_macros([Some(0.); 4]).is_none());
+        }
+    }
+}
