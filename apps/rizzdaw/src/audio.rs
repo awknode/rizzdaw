@@ -589,7 +589,7 @@ impl Audio {
             }
         }
         let notify = recovering && !self.pending_transport.contains(&TransportCmd::Play);
-        if !recovering && self.prepare_playback(doc)? {
+        if !recovering && self.prepare_playback(doc, project)? {
             return Ok(());
         }
         while let Some(&cmd) = self.pending_transport.first() {
@@ -969,6 +969,133 @@ mod tests {
             host.poll();
             assert!(host.checked_out_instances().is_empty());
         }
+    }
+
+    #[test]
+    fn prepared_playback_verified_forge_matches_linear_and_rejects_stale_media() {
+        use rizz_core::{NativeInstrumentSlot, Passthrough, Track, document::Blake3Hex};
+        use rizz_engine::alloc_guard;
+        use rizz_ui::views::devices::{BassReading, DeviceCardData};
+        use serde_json::json;
+        let temp = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+        let path = temp.path().join("Seek.rizz");
+        let owner = TrackId::new();
+        let id = DeviceId::new();
+        let filter = DeviceId::new();
+        let media = MediaId::new();
+        let file = MediaRef::new(
+            media,
+            "source.wav",
+            Blake3Hex::new("ab".repeat(32)).unwrap(),
+            1,
+            48000,
+            96000,
+        )
+        .unwrap();
+        let pattern = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{"version":1,"tone":"Silk","bars":1,"step":240,"root":0,"scale":"Chromatic","notes":[{"start":0,"duration":960,"key":48,"velocity":100}]}}});
+        let clip = Clip::new(ClipId::new(), media, Ticks(0), Ticks(3840))
+            .unwrap()
+            .with_passthrough(Passthrough::from_json(pattern.to_string()));
+        let graph = json!({(rizz_engine::modulators::KEY):{"version":1,"modulators":[{"slot":1,"source":{"type":"lfo","shape":"sine","sync":"1/8T","retrigger":"transport"},"targets":[{"param":"forge.osc1.level","depth":-0.25,"polarity":"unipolar"}]}]}});
+        let kind = BuiltinKind::AutoFilter;
+        let track = Track::new(owner, "Native", Rgb::new(10, 20, 30))
+            .with_clip(clip.into())
+            .with_devices(vec![
+                DeviceSlot::new(filter, DeviceKind::Builtin(kind)).into(),
+            ])
+            .with_passthrough(Passthrough::from_json(graph.to_string()));
+        let source = (*crate::project::untitled())
+            .clone()
+            .with_media(file.into())
+            .with_tracks(vec![track.into()]);
+        let slot = NativeInstrumentSlot {
+            id,
+            enabled: true,
+            patch_json: json!({"version":1,"set":{"osc1.table":"Basic"}}).to_string(),
+        };
+        let dsp = DspProcessorFactory::new();
+        let worker = rizzdaw_cli::forge::ProjectForge::new(&path, &rizz_persist::NoCodec, &dsp);
+        let doc = worker.convert(&source, owner, slot, 48000).unwrap();
+        rizz_persist::save_atomic(
+            &path,
+            &doc,
+            &Default::default(),
+            &worker,
+            &Default::default(),
+        )
+        .unwrap();
+        let (fake, mut audio) = fake_audio();
+        let host = PluginHostService::new_with_clap(rizz_plugin::ScanCache::new());
+        let flush = |a: &mut Audio| a.flush_project(&doc, &host, Some(&path));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        audio.poll(&doc).unwrap();
+        audio.playback_inputs(Some(1), false);
+        audio.transport(TransportCmd::Play);
+        while audio.plan.is_none() {
+            assert!(Instant::now() < deadline);
+            flush(&mut audio).unwrap();
+            std::thread::yield_now();
+        }
+        let cb = fake.callbacks().unwrap();
+        let render = || {
+            let mut pcm = [0f32; 512];
+            alloc_guard::assert_no_alloc(|| cb.render(&mut pcm, 2));
+            pcm
+        };
+        // At 120 BPM and 48 kHz, 256 ticks is exactly 6400 frames.
+        for _ in 0..25 {
+            render();
+        }
+        let expected = render();
+        assert!(expected.iter().any(|x| x.abs() > 0.001));
+        let original = audio.plan.clone().unwrap();
+        assert!(original.has_modulation());
+        assert_eq!(original.device_available(id), Some(true));
+        let seek = |audio: &mut Audio| {
+            audio.transport(TransportCmd::Seek(Ticks(256)));
+            while audio.handle.prepared_capacity() {
+                assert!(Instant::now() < deadline);
+                flush(audio).unwrap();
+                std::thread::yield_now();
+            }
+        };
+        seek(&mut audio);
+        // A path-only Save As must invalidate even a queued receipt.
+        audio
+            .flush_project(&doc, &host, Some(&path.with_file_name("Other.rizz")))
+            .unwrap();
+        render();
+        audio.poll(&doc).unwrap();
+        assert!(Arc::ptr_eq(&original, audio.plan.as_ref().unwrap()));
+        seek(&mut audio);
+        let actual = render();
+        audio.poll(&doc).unwrap();
+        assert_eq!(audio.status().position_samples, 6656);
+        assert_eq!(
+            actual
+                .iter()
+                .zip(expected)
+                .position(|(x, y)| x.to_bits() != y.to_bits()),
+            None
+        );
+        let live = audio.plan.clone().unwrap();
+        assert!(!Arc::ptr_eq(&original, &live));
+        assert_eq!(live.device_available(id), Some(true));
+        let cards = [DeviceCardData::builtin(filter, kind, &[])];
+        assert!(
+            matches!(audio.bass.poll(&cards,true).as_slice(),[(device,BassReading::AutoFilter(trace))] if *device==filter && trace.len()==1)
+        );
+        let backing = &doc.media()[&doc.tracks()[0].clips()[0].media()];
+        std::fs::write(backing.path_absolute(), b"replaced").unwrap();
+        audio.transport(TransportCmd::Seek(Ticks(120)));
+        while flush(&mut audio).is_ok() {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(audio.rebuild && audio.handle.prepared_capacity());
+        render();
+        assert_eq!(audio.status().position_samples, 6912);
+        assert!(Arc::ptr_eq(&live, audio.plan.as_ref().unwrap()));
     }
 
     #[test]
