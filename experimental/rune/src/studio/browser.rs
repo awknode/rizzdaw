@@ -6,7 +6,7 @@
 //! virtualized, in-app drags carry typed file payloads, and corrupt or unreadable
 //! files are shown as row/preview errors rather than aborting the browser.
 
-use super::{Palette, Studio};
+use super::{Palette, Studio, edit::ctxmenu};
 use rizz_core::{MediaId, MediaRef};
 use rizzdaw_rune::controller::{
     BrowserImportPoll,
@@ -478,6 +478,84 @@ pub fn start_file_import(
     }
 }
 
+fn browser_entries(s: &Studio) -> Vec<ctxmenu::Entry> {
+    use ctxmenu::Entry as Menu;
+    let Some(ctxmenu::Target::Browser {
+        path,
+        is_dir,
+        audio,
+    }) = s.edit.context.open_target()
+    else {
+        return Vec::new();
+    };
+    let mut list = Vec::new();
+    if *audio {
+        let has_track = !s.song.doc().tracks().is_empty();
+        let selected = s.browser.preview.selected_path() == Some(path.as_path());
+        let playing = selected && s.browser.preview.is_playing();
+        list.extend([
+            Menu::item(
+                "ctx-browser-import-selected",
+                "Import at playhead",
+                "",
+                has_track,
+            ),
+            Menu::item("ctx-browser-import-new", "Import onto new track", "", true),
+            Menu::separator(),
+            Menu::check("ctx-browser-preview", "Preview", "", playing),
+        ]);
+    }
+    list.push(Menu::check(
+        "ctx-browser-favourite",
+        "Favourite",
+        "",
+        s.browser.core.is_favourite(path),
+    ));
+    list.push(Menu::separator());
+    list.push(Menu::item(
+        "ctx-browser-reveal",
+        match (cfg!(windows), *is_dir) {
+            (true, true) => "Reveal folder in Explorer",
+            (true, false) => "Reveal in Explorer",
+            (false, true) => "Reveal folder in file manager",
+            (false, false) => "Reveal in file manager",
+        },
+        "",
+        true,
+    ));
+    list
+}
+
+fn browser_execute(s: &mut Studio, tx: &mut Tx, key: &str, target: &ctxmenu::Target) {
+    let ctxmenu::Target::Browser { path, audio, .. } = target else {
+        return;
+    };
+    match key {
+        "ctx-browser-import-selected" if *audio => s.import(path),
+        "ctx-browser-import-new" if *audio => {
+            let tick = s.position;
+            start_file_import(s, path, None, tick, ImportDestination::Arrange);
+        }
+        "ctx-browser-preview" if *audio => {
+            if s.browser.preview.selected_path() != Some(path.as_path()) {
+                let (size, modified_ms) = s.browser.core.file_stamp(path).unwrap_or((0, 0));
+                s.browser
+                    .preview
+                    .select_with_output(path.clone(), size, modified_ms, !s.null);
+            } else {
+                s.browser.preview.toggle_playback(!s.null);
+            }
+        }
+        "ctx-browser-favourite" => s.browser.core.toggle_favourite(path),
+        "ctx-browser-reveal" => {
+            if let Err(error) = tx.reveal_path(path.clone()) {
+                s.notice = format!("Reveal browser file: {error}");
+            }
+        }
+        _ => {}
+    }
+}
+
 pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
     let mut changed = s.browser.core.poll();
     let row_height = s.browser.row_height.get().max(1.0);
@@ -866,7 +944,15 @@ fn sort_name(key: SortKey) -> &'static str {
     }
 }
 
-fn row_view(s: &Studio, p: &Palette, row: Row, index: usize, y: f32, width: f32) -> El {
+fn row_view(
+    s: &Studio,
+    p: &Palette,
+    row: Row,
+    index: usize,
+    row_y: f32,
+    origin: (f32, f32),
+    width: f32,
+) -> El {
     let u = p.scale;
     let selected = s.browser.selected_path.as_ref() == Some(&row.path)
         || (s.browser.selected_media.is_some() && s.browser.selected_media == row.media);
@@ -881,10 +967,11 @@ fn row_view(s: &Studio, p: &Palette, row: Row, index: usize, y: f32, width: f32)
     let row_height = 32. * u;
     let click = row.clone();
     let double = row.clone();
+    let context = row.clone();
     let mut element = el()
         .key(format!("browser-row-{index}"))
         .size(width, row_height)
-        .absolute(0., y)
+        .absolute(0., row_y)
         .radius(3. * u)
         .role("button")
         .label(if row.is_dir {
@@ -896,6 +983,28 @@ fn row_view(s: &Studio, p: &Palette, row: Row, index: usize, y: f32, width: f32)
         .focus_ring(1., 1., p.accent)
         .fill(if selected { p.grid } else { p.panel })
         .hover_fill(p.grid.alpha(0.75))
+        .pointer_buttons([rune::PointerButton::Secondary])
+        .on_drag(|_: &mut Studio, _: &mut rune::Drag, _: &mut rune::Tx| {
+            // Right-drag past the click slop suppresses the popup while
+            // primary-button in-app file drags keep their existing behavior.
+        })
+        .on_secondary_press_local(move |s: &mut Studio, point, tx| {
+            s.browser.selected_path = Some(context.path.clone());
+            s.browser.selected_media = context.media;
+            let scroll = s.browser.row_scroll.get();
+            ctxmenu::open(
+                s,
+                ctxmenu::Surface::Browser,
+                ctxmenu::Target::Browser {
+                    path: context.path.clone(),
+                    is_dir: context.is_dir,
+                    audio: context.audio(),
+                },
+                [origin.0 + point.x, origin.1 + row_y - scroll + point.y],
+                format!("browser-row-{index}"),
+                tx,
+            );
+        })
         .on_press(move |s: &mut Studio, tx: &mut Tx| {
             select_row(s, &click);
             tx.instant();
@@ -984,7 +1093,15 @@ fn rows_viewport(
     let total_h = (total_rows as f32 * row_h).max(height);
     let mut content = el().key("browser-row-content").size(width, total_h);
     for (index, row) in rows {
-        content = content.child(row_view(s, p, row, index, index as f32 * row_h, width));
+        content = content.child(row_view(
+            s,
+            p,
+            row,
+            index,
+            index as f32 * row_h,
+            (x, y),
+            width,
+        ));
     }
     let scroll_state = s.browser.row_scroll.clone();
     el().key("browser-rows-viewport")
@@ -1475,6 +1592,15 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             (list_x, rows_y, list_w, rows_h),
         ))
         .child(preview_panel(s, p, preview_x, preview_w, h));
+    tree = tree.child(ctxmenu::overlay(
+        s,
+        p,
+        ctxmenu::Surface::Browser,
+        "production-browser",
+        (w, h),
+        browser_entries,
+        browser_execute,
+    ));
     tree
 }
 
@@ -1718,6 +1844,7 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             row,
             index,
             index as f32 * row_h,
+            (2. * u, rows_y),
             list_w,
         ));
     }
@@ -1768,13 +1895,30 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .child(preview_panel(s, p, 0., w, preview_h)),
         );
     }
+    tree = tree.child(ctxmenu::overlay(
+        s,
+        p,
+        ctxmenu::Surface::Browser,
+        "browser-dock",
+        (w, h),
+        browser_entries,
+        browser_execute,
+    ));
     tree
 }
 
 /// Single-line compact row: name, then BPM/key/size trailing meta. The
 /// interaction contract (click select, double-click import, drag payload,
 /// accessibility labels) matches the full-width rows exactly.
-fn compact_row_view(s: &Studio, p: &Palette, row: Row, index: usize, y: f32, width: f32) -> El {
+fn compact_row_view(
+    s: &Studio,
+    p: &Palette,
+    row: Row,
+    index: usize,
+    row_y: f32,
+    origin: (f32, f32),
+    width: f32,
+) -> El {
     let u = p.scale;
     let selected = s.browser.selected_path.as_ref() == Some(&row.path)
         || (s.browser.selected_media.is_some() && s.browser.selected_media == row.media);
@@ -1782,6 +1926,7 @@ fn compact_row_view(s: &Studio, p: &Palette, row: Row, index: usize, y: f32, wid
     let row_height = 34. * u;
     let click = row.clone();
     let double = row.clone();
+    let context = row.clone();
     let meta = if row.is_dir {
         "folder".to_owned()
     } else {
@@ -1799,7 +1944,7 @@ fn compact_row_view(s: &Studio, p: &Palette, row: Row, index: usize, y: f32, wid
     let mut element = el()
         .key(format!("browser-row-{index}"))
         .size(width, row_height)
-        .absolute(0., y)
+        .absolute(0., row_y)
         .radius(3. * u)
         .role("button")
         .label(if row.is_dir {
@@ -1811,6 +1956,28 @@ fn compact_row_view(s: &Studio, p: &Palette, row: Row, index: usize, y: f32, wid
         .focus_ring(1., 1., p.accent)
         .fill(if selected { p.grid } else { p.panel })
         .hover_fill(p.grid.alpha(0.75))
+        .pointer_buttons([rune::PointerButton::Secondary])
+        .on_drag(|_: &mut Studio, _: &mut rune::Drag, _: &mut rune::Tx| {
+            // Right-drag past the click slop suppresses the popup while
+            // primary-button in-app file drags keep their existing behavior.
+        })
+        .on_secondary_press_local(move |s: &mut Studio, point, tx| {
+            s.browser.selected_path = Some(context.path.clone());
+            s.browser.selected_media = context.media;
+            let scroll = s.browser.row_scroll.get();
+            ctxmenu::open(
+                s,
+                ctxmenu::Surface::Browser,
+                ctxmenu::Target::Browser {
+                    path: context.path.clone(),
+                    is_dir: context.is_dir,
+                    audio: context.audio(),
+                },
+                [origin.0 + point.x, origin.1 + row_y - scroll + point.y],
+                format!("browser-row-{index}"),
+                tx,
+            );
+        })
         .on_press(move |s: &mut Studio, tx: &mut Tx| {
             select_row(s, &click);
             tx.instant();
@@ -1850,6 +2017,185 @@ fn compact_row_view(s: &Studio, p: &Palette, row: Row, index: usize, y: f32, wid
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rune::{Env, Runtime};
+
+    fn isolated_runtime() -> anyhow::Result<(Runtime<Studio>, PathBuf)> {
+        let song_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let mut studio = Studio::new(crate::Score::load(&song_path, true)?);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let config = std::env::temp_dir().join(format!(
+            "rizzdaw-browser-menu-test-{}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&config)?;
+        studio.browser = State::new(&config);
+        studio.browser.mode = Mode::Project;
+        Ok((
+            Runtime::new(studio, crate::view, (1280., 720.), Env::new(true, 1.)),
+            config,
+        ))
+    }
+
+    fn right_click(rt: &mut Runtime<Studio>, key: &str) {
+        let (x, y) = rt.find(key).expect("browser row is visible");
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(0.016);
+    }
+
+    #[test]
+    fn browser_context_menu_opens_and_import_selection_executes() -> anyhow::Result<()> {
+        let (mut rt, _config) = isolated_runtime()?;
+        // Import execution needs a real absolute filesystem path. Project media
+        // rows expose the document's stored path verbatim (relative in the
+        // example fixture), so use the Files mode against the fixture folder.
+        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow")
+            .canonicalize()?;
+        rt.state.browser.mode = Mode::Files;
+        rt.state.browser.core.navigate_to(folder);
+        rt.state.page = crate::Page::Browser;
+        for _ in 0..120 {
+            // Runtime::new drives the view tree directly, without AppSpec's
+            // application-level poll hook, so drain the isolated listing worker
+            // explicitly in this test.
+            if rt.state.browser.core.poll() {
+                rt.invalidate();
+            }
+            rt.frame(0.016);
+            if rt.find("browser-row-0").is_some() {
+                break;
+            }
+        }
+        assert!(rt.find("browser-row-0").is_some(), "filesystem rows render");
+        let row_key = rt
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element
+                    .key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("browser-row-"))
+                    && element
+                        .label
+                        .as_deref()
+                        .is_some_and(|label| label.ends_with(".wav"))
+            })
+            .and_then(|element| element.key)
+            .expect("fixture folder contains a visible WAV row");
+        let clips = rt.state.song.doc().tracks()[rt.state.track].clips().len();
+        right_click(&mut rt, &row_key);
+        assert!(rt.find("ctx-menu-popup").is_some(), "browser menu opens");
+        for key in [
+            "ctx-browser-import-selected",
+            "ctx-browser-import-new",
+            "ctx-browser-preview",
+            "ctx-browser-favourite",
+            "ctx-browser-reveal",
+        ] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        let preview = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("ctx-browser-preview"))
+            .expect("preview item exists");
+        assert_eq!(preview.role, "menuitemcheckbox");
+
+        rt.click("ctx-browser-import-selected");
+        rt.frame(0.016);
+        assert!(
+            rt.find("ctx-menu-popup").is_none(),
+            "activation closes the menu"
+        );
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].clips().len(),
+            clips + 1,
+            "import at playhead uses the existing import command: {}",
+            rt.state.notice
+        );
+        assert!(matches!(rt.state.page, crate::Page::Arrange));
+        Ok(())
+    }
+
+    #[test]
+    fn browser_context_menu_favourite_toggles_and_light_dismisses() -> anyhow::Result<()> {
+        let (mut rt, _config) = isolated_runtime()?;
+        rt.state.page = crate::Page::Browser;
+        rt.frame(0.);
+        right_click(&mut rt, "browser-row-0");
+        assert!(rt.find("ctx-menu-popup").is_some());
+        let path = rt
+            .state
+            .browser
+            .selected_path
+            .clone()
+            .expect("right-click marks the row selected");
+        assert!(!rt.state.browser.core.is_favourite(&path));
+        rt.click("ctx-browser-favourite");
+        rt.frame(0.016);
+        assert!(rt.state.browser.core.is_favourite(&path));
+        assert!(rt.find("ctx-menu-popup").is_none());
+
+        right_click(&mut rt, "browser-row-0");
+        assert!(rt.find("ctx-menu-popup").is_some());
+        rt.pointer_down(1200., 690.);
+        rt.pointer_up(1200., 690.);
+        rt.frame(0.016);
+        assert!(
+            rt.find("ctx-menu-popup").is_none(),
+            "outside press light-dismisses the browser menu"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn compact_browser_row_context_menu_opens_and_right_drag_does_not() -> anyhow::Result<()> {
+        let (mut rt, _config) = isolated_runtime()?;
+        rt.state.layout.browser_open = true;
+        rt.frame(0.);
+        assert!(
+            rt.find("browser-row-0").is_some(),
+            "compact project rows render"
+        );
+        right_click(&mut rt, "browser-row-0");
+        assert!(
+            rt.find("ctx-menu-popup").is_some(),
+            "compact browser menu opens"
+        );
+        assert!(rt.find("ctx-browser-import-selected").is_some());
+
+        let (x, y) = rt.find("browser-row-0").expect("row still exists");
+        rt.pointer_down(1200., 690.);
+        rt.pointer_up(1200., 690.);
+        rt.frame(0.016);
+        assert!(rt.find("ctx-menu-popup").is_none());
+        rt.secondary_down(x, y);
+        rt.pointer_move(x + 18., y + 2.);
+        rt.secondary_up(x + 18., y + 2.);
+        rt.frame(0.016);
+        assert!(
+            rt.find("ctx-menu-popup").is_none(),
+            "right-drag past slop suppresses the compact row menu"
+        );
+
+        // The secondary-gesture drag hook must not displace the row's existing
+        // primary-button in-app file drag payload.
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 22., y + 2.);
+        assert!(
+            rt.is_app_dragging(),
+            "primary row drags still carry the browser file payload"
+        );
+        rt.cancel_pointer();
+        rt.frame(0.016);
+        assert!(!rt.is_app_dragging());
+        Ok(())
+    }
 
     #[test]
     fn breadcrumbs_keep_the_current_leaf_when_deep_paths_are_truncated() {

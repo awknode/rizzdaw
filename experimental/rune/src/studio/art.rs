@@ -1,8 +1,9 @@
 use super::{
     Studio,
+    edit::ctxmenu,
     score::{BAR, Score},
 };
-use rizz_core::{Clip, Track};
+use rizz_core::{Clip, Track, TrackId};
 use rune::{Anim, Color, Curve, Easing, El, Shape, TextStyle, canvas, el, text};
 
 /// Quick ease-out hovers: fast enough to feel immediate, smooth enough that
@@ -46,6 +47,230 @@ fn short(name: &str, max: usize) -> String {
         "{}…",
         name.chars().take(max.saturating_sub(1)).collect::<String>()
     )
+}
+
+fn arrangement_entries(s: &Studio) -> Vec<ctxmenu::Entry> {
+    use ctxmenu::Entry as Menu;
+    match s.edit.context.open_target() {
+        Some(ctxmenu::Target::Clip) => {
+            let Some(clip) = s.selected() else {
+                return Vec::new();
+            };
+            let Some(track) = s.song.doc().tracks().get(s.track) else {
+                return Vec::new();
+            };
+            let locked = s.song.ctl.track_locked(track.id()).unwrap_or(true);
+            let editable = !locked && !rizz_engine::freeze::is_frozen(track);
+            let multi = s.edit.group.len() > 1 && s.edit.group.contains(&clip.id());
+            let position = s.position;
+            let can_split =
+                editable && !multi && clip.start().get() < position && position < clip.end().get();
+            let step = s.drag_step_name();
+            vec![
+                Menu::item("ctx-clip-cut", "Cut", "Ctrl+X", editable),
+                Menu::item("ctx-clip-copy", "Copy", "Ctrl+C", editable),
+                Menu::item("ctx-clip-duplicate", "Duplicate", "Ctrl+D", editable),
+                Menu::item("ctx-clip-delete", "Delete", "Delete", editable),
+                Menu::separator(),
+                Menu::item("ctx-clip-split", "Split at playhead", "S", can_split),
+                Menu::item(
+                    "ctx-clip-consolidate",
+                    "Consolidate clips",
+                    "Ctrl+J",
+                    editable && multi,
+                ),
+                Menu::item("ctx-clip-loop", "Loop clip", "", editable),
+                Menu::separator(),
+                Menu::item(
+                    "ctx-clip-start-earlier",
+                    format!("Trim start earlier  ·  {step}"),
+                    "",
+                    editable,
+                ),
+                Menu::item(
+                    "ctx-clip-start-later",
+                    format!("Trim start later  ·  {step}"),
+                    "",
+                    editable,
+                ),
+                Menu::item(
+                    "ctx-clip-end-earlier",
+                    format!("Trim end earlier  ·  {step}"),
+                    "",
+                    editable,
+                ),
+                Menu::item(
+                    "ctx-clip-end-later",
+                    format!("Trim end later  ·  {step}"),
+                    "",
+                    editable,
+                ),
+            ]
+        }
+        Some(ctxmenu::Target::Track) => {
+            let Some(track) = s.song.doc().tracks().get(s.track) else {
+                return Vec::new();
+            };
+            let locked = s.song.ctl.track_locked(track.id()).unwrap_or(false);
+            let frozen = rizz_engine::freeze::is_frozen(track);
+            let freezable = frozen
+                || track
+                    .clips()
+                    .iter()
+                    .any(|clip| rizz_engine::freeze::has_pattern(clip));
+            let printable = !locked && !frozen && !track.clips().is_empty();
+            vec![
+                Menu::check("ctx-track-mute", "Mute", "", track.mute()),
+                Menu::check("ctx-track-solo", "Solo", "", track.solo()),
+                Menu::separator(),
+                Menu::item(
+                    "ctx-track-freeze",
+                    if frozen { "Thaw track" } else { "Freeze track" },
+                    "",
+                    !locked && freezable,
+                ),
+                Menu::item("ctx-track-bounce", "Bounce track in place", "", printable),
+                Menu::item("ctx-track-print", "Print track to new lane", "", printable),
+                Menu::separator(),
+                Menu::check("ctx-track-lock", "Lock track", "", locked),
+                Menu::item(
+                    "ctx-track-properties",
+                    "Rename / track properties…",
+                    "",
+                    true,
+                ),
+            ]
+        }
+        Some(ctxmenu::Target::Empty { lane, .. }) => {
+            let lane_valid = lane.is_some_and(|lane| lane < s.song.doc().tracks().len());
+            vec![
+                Menu::item(
+                    "ctx-empty-paste",
+                    "Paste at clicked position",
+                    "",
+                    lane_valid && !s.clipboard_is_empty(),
+                ),
+                Menu::separator(),
+                Menu::item("ctx-empty-insert-track", "Insert track", "", true),
+            ]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Run the existing whole-track print/replace render operations with the same
+/// post-render selection and feedback the Bounce page applies.
+fn print_or_bounce_track(s: &mut Studio, track: TrackId, print: bool) {
+    let mut result = None;
+    s.run(|ctl| {
+        result = Some(if print {
+            ctl.print_track(track)?
+        } else {
+            ctl.bounce_in_place(track)?
+        });
+        Ok(())
+    });
+    if let Some(id) = result
+        && let Some((lane, index)) =
+            s.song
+                .doc()
+                .tracks()
+                .iter()
+                .enumerate()
+                .find_map(|(lane, track)| {
+                    track
+                        .clips()
+                        .iter()
+                        .position(|clip| clip.id() == id)
+                        .map(|index| (lane, index))
+                })
+    {
+        s.select_clip(lane, index);
+        s.first = s
+            .first
+            .min(lane)
+            .max((lane + 1).saturating_sub(s.visible_rows.get()));
+        s.notice = if print {
+            "Print created · unmute the new lane to audition it"
+        } else {
+            "Bounced in place · Undo restores the source"
+        }
+        .into();
+    }
+}
+
+fn arrangement_execute(s: &mut Studio, _tx: &mut rune::Tx, key: &str, target: &ctxmenu::Target) {
+    match key {
+        "ctx-clip-cut" => s.apply_action("cut"),
+        "ctx-clip-copy" => s.apply_action("copy"),
+        "ctx-clip-duplicate" => s.apply_action("duplicate"),
+        "ctx-clip-delete" => s.apply_action("delete"),
+        "ctx-clip-split" => s.apply_action("split"),
+        "ctx-clip-consolidate" => super::bounce::consolidate(s),
+        "ctx-clip-loop" => s.apply_action("loop-clip"),
+        "ctx-clip-start-earlier" => s.apply_action("start-earlier"),
+        "ctx-clip-start-later" => s.apply_action("start-later"),
+        "ctx-clip-end-earlier" => s.apply_action("end-earlier"),
+        "ctx-clip-end-later" => s.apply_action("end-later"),
+        "ctx-track-mute" | "ctx-track-solo" | "ctx-track-freeze" | "ctx-track-bounce"
+        | "ctx-track-print" | "ctx-track-lock" => {
+            let Some(track) = s.song.doc().tracks().get(s.track) else {
+                return;
+            };
+            let id = track.id();
+            let (mute, solo) = (track.mute(), track.solo());
+            let frozen = rizz_engine::freeze::is_frozen(track);
+            let locked = s.song.ctl.track_locked(id).unwrap_or(false);
+            match key {
+                "ctx-track-mute" => s.run(|ctl| ctl.set_mute(id, !mute)),
+                "ctx-track-solo" => s.run(|ctl| ctl.set_solo(id, !solo)),
+                "ctx-track-freeze" if frozen => s.run(|ctl| ctl.thaw_track(id)),
+                "ctx-track-freeze" => s.run(|ctl| ctl.freeze_track(id)),
+                "ctx-track-bounce" => print_or_bounce_track(s, id, false),
+                "ctx-track-print" => print_or_bounce_track(s, id, true),
+                "ctx-track-lock" => s.run(|ctl| ctl.set_track_locked(id, !locked)),
+                _ => {}
+            }
+        }
+        "ctx-track-properties" => s.switch(super::Page::Tracks),
+        "ctx-empty-paste" => {
+            if let ctxmenu::Target::Empty {
+                lane: Some(lane),
+                tick,
+            } = target
+            {
+                s.paste_clip_at(*lane, *tick);
+            }
+        }
+        "ctx-empty-insert-track" => s.apply_action("track-add"),
+        _ => {}
+    }
+}
+
+/// Open the clip menu while preserving an existing multi-selection when the
+/// pressed clip belongs to it, as desktop arrange pages do.
+fn open_clip_menu(
+    s: &mut Studio,
+    tx: &mut rune::Tx,
+    row: usize,
+    index: usize,
+    clip: rizz_core::ClipId,
+    anchor: [f32; 2],
+) {
+    if s.edit.group.len() > 1 && s.edit.group.contains(&clip) {
+        s.track = row;
+        s.clip = index;
+    } else {
+        s.select_clip(row, index);
+    }
+    ctxmenu::open(
+        s,
+        ctxmenu::Surface::Arrange,
+        ctxmenu::Target::Clip,
+        anchor,
+        "arrangement",
+        tx,
+    );
 }
 
 impl Palette {
@@ -434,11 +659,38 @@ impl Palette {
         };
         let mut body = el()
             .key("arrangement")
+            .size(w, h)
+            .hit()
+            .fill(self.bg)
             .role("listbox")
             .label("Arrangement: arrows select clips and tracks; Enter seeks to selection")
             .focusable(true)
             .on_mount(|_: &mut Studio, tx| tx.focus("arrangement", false))
             .focus_ring(2., -2., self.accent)
+            .pointer_buttons([rune::PointerButton::Secondary])
+            .on_drag(|_: &mut Studio, _: &mut rune::Drag, _: &mut rune::Tx| {
+                // Declaring the secondary button lets Rune distinguish a
+                // right-click from a right-drag; arrangement panning/marquee
+                // gestures remain free to use the primary button.
+            })
+            .on_secondary_press_local(move |s: &mut Studio, point, tx| {
+                if point.x < x || point.x >= x + width || point.y < ruler {
+                    return;
+                }
+                let row = first + ((point.y - ruler).max(0.) / rh).floor() as usize;
+                let lane = (row < s.song.doc().tracks().len()).then_some(row);
+                let tick = (left + (point.x - x).clamp(0., width) / ppt)
+                    .round()
+                    .max(0.) as i64;
+                ctxmenu::open(
+                    s,
+                    ctxmenu::Surface::Arrange,
+                    ctxmenu::Target::Empty { lane, tick },
+                    [point.x, point.y],
+                    "arrangement",
+                    tx,
+                );
+            })
             .on_wheel(move |s: &mut Studio, ev, tx| {
                 if ev.cancelled {
                     return false;
@@ -702,6 +954,22 @@ impl Palette {
                 })
                 .hover_fill(self.grid)
                 .hover_motion(hover_enter(), hover_exit())
+                .pointer_buttons([rune::PointerButton::Secondary])
+                .on_drag(|_: &mut Studio, _: &mut rune::Drag, _: &mut rune::Tx| {
+                    // Presence of the drag handler makes a right-drag cancel
+                    // the context press at the platform-standard slop.
+                })
+                .on_secondary_press_local(move |s: &mut Studio, point, tx| {
+                    s.select_track(i);
+                    ctxmenu::open(
+                        s,
+                        ctxmenu::Surface::Arrange,
+                        ctxmenu::Target::Track,
+                        [point.x, y + point.y],
+                        "arrangement",
+                        tx,
+                    );
+                })
                 .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
                     s.select_track(i);
                     tx.instant();
@@ -804,10 +1072,12 @@ impl Palette {
                     lift(color.mix(self.ink, 0.22), 0.34)
                 };
                 let clip_id = c.id();
+                let item_x = x + start.max(0.);
+                let item_y = y + 3. * u;
                 let mut item = el()
                     .key(format!("clip-{}", c.id()))
                     .size(cw, ch)
-                    .absolute(x + start.max(0.), y + 3. * u)
+                    .absolute(item_x, item_y)
                     .radius(radius)
                     .fill(base)
                     .clip_soft(radius)
@@ -827,6 +1097,10 @@ impl Palette {
                         base.mix(self.ink, 0.12)
                     } else {
                         base.mix(self.bg, 0.25)
+                    })
+                    .pointer_buttons([rune::PointerButton::Secondary])
+                    .on_secondary_press_local(move |s: &mut Studio, point, tx| {
+                        open_clip_menu(s, tx, i, j, clip_id, [item_x + point.x, item_y + point.y]);
                     })
                     .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
                         s.select_clip(i, j);
@@ -850,6 +1124,12 @@ impl Palette {
                         },
                     )
                     .on_drag(move |s: &mut Studio, d, tx| {
+                        if tx.button() == rune::PointerButton::Secondary {
+                            // The secondary button exists here only so travel
+                            // past the click slop suppresses the context menu;
+                            // it never starts a clip move.
+                            return;
+                        }
                         tx.instant();
                         s.edit.ghost = None;
                         if d.phase == rune::Phase::Down {
@@ -971,6 +1251,86 @@ impl Palette {
                     build()
                 };
                 item = item.child(leaf);
+                // Desktop edge trimming: the outer few points of a clip are
+                // resize grips. The move gesture still owns the middle of the
+                // clip; the grips preview one bounded trim and commit a single
+                // undoable trim command on release.
+                if cw >= 24. * u {
+                    let grip = (8. * u).min(cw * 0.25);
+                    for (edge, suffix, edge_x) in [
+                        (rizz_core::edit::TrimEdge::Start, "start", 0.),
+                        (rizz_core::edit::TrimEdge::End, "end", cw - grip),
+                    ] {
+                        item = item.child(
+                            el().key(format!("clip-{}-trim-{suffix}", c.id()))
+                                .absolute(edge_x, 0.)
+                                .size(grip, ch)
+                                .hit()
+                                .cursor(rune::Cursor::ResizeEw)
+                                .a11y_hidden()
+                                .pointer_buttons([rune::PointerButton::Primary])
+                                .on_drag(move |s: &mut Studio, d, tx| {
+                                    tx.instant();
+                                    s.edit.ghost = None;
+                                    if d.phase == rune::Phase::Down {
+                                        s.edit.drag = None;
+                                        let editable =
+                                            s.song.doc().tracks().get(i).is_some_and(|track| {
+                                                !s.song.ctl.track_locked(track.id()).unwrap_or(true)
+                                                    && !rizz_engine::freeze::is_frozen(track)
+                                            });
+                                        s.edit.trim_drag = if editable {
+                                            super::edit::ClipTrim::begin(s, clip_id, i, edge)
+                                        } else {
+                                            None
+                                        };
+                                        return;
+                                    }
+                                    let Some(trim) = s.edit.trim_drag.take() else {
+                                        return;
+                                    };
+                                    if d.cancelled() || !trim.valid(s, clip_id) {
+                                        return;
+                                    }
+                                    if d.dx.abs() <= 4. {
+                                        if d.phase != rune::Phase::Up {
+                                            s.edit.trim_drag = Some(trim);
+                                        }
+                                        return;
+                                    }
+                                    let grid = if d.press_mods().shift {
+                                        1
+                                    } else {
+                                        s.drag_step()
+                                    };
+                                    let raw = ((d.dx / ppt / grid as f32).round() as i64)
+                                        .saturating_mul(grid);
+                                    let delta = trim.bounded(raw);
+                                    if d.phase == rune::Phase::Up {
+                                        trim.commit(s, delta);
+                                        tx.focus("arrangement", false);
+                                    } else {
+                                        let (a, b) = trim.span(delta);
+                                        let row = trim.row();
+                                        let lo = (((a as f32) - left) * ppt).max(0.);
+                                        let hi = (((b as f32) - left) * ppt).min(width);
+                                        s.edit.ghost =
+                                            if row >= first && row < first + count && hi > lo {
+                                                Some(vec![[
+                                                    x + lo,
+                                                    ruler + (row - first) as f32 * rh + 3. * u,
+                                                    (hi - lo).max(1.),
+                                                    ch,
+                                                ]])
+                                            } else {
+                                                Some(Vec::new())
+                                            };
+                                        s.edit.trim_drag = Some(trim);
+                                    }
+                                }),
+                        );
+                    }
+                }
                 body = body.child(item);
             }
         }
@@ -1075,6 +1435,15 @@ impl Palette {
                     .live_offset(&s.cursor),
             ),
         )
+        .child(ctxmenu::overlay(
+            s,
+            self,
+            ctxmenu::Surface::Arrange,
+            "arrangement",
+            (w, h),
+            arrangement_entries,
+            arrangement_execute,
+        ))
     }
 
     pub fn detail(&self, s: &Studio, w: f32, h: f32) -> El {
@@ -1456,7 +1825,7 @@ fn marks(song: &Score, c: &Clip, mut shape: Shape, plot: Plot, detail: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Cx, Env, Runtime};
+    use rune::{Cx, Env, Key, KeyEvent, Runtime};
     use std::path::{Path, PathBuf};
 
     fn metrics() -> ArrangementDropMetrics {
@@ -1579,6 +1948,436 @@ mod tests {
         rt.pointer_up(1050., 100.);
         rt.frame(3.0 / 60.0);
         assert!(!rt.is_app_dragging());
+        Ok(())
+    }
+
+    fn context_key(rt: &mut Runtime<Studio>, k: Key) {
+        let event = KeyEvent::from(k);
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+    }
+
+    fn first_clip_center(rt: &Runtime<Studio>) -> (String, f32, f32) {
+        let element = rt
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element
+                    .key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("clip-"))
+                    && !element.exiting
+                    && element.rect[2] > 4.
+                    && element.rect[3] > 4.
+            })
+            .expect("fixture arrangement has a visible clip");
+        (
+            element.key.clone().unwrap_or_default(),
+            element.rect[0] + element.rect[2] * 0.5,
+            element.rect[1] + element.rect[3] * 0.5,
+        )
+    }
+
+    fn right_click(rt: &mut Runtime<Studio>, x: f32, y: f32) {
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(0.016);
+    }
+
+    #[test]
+    fn clip_edge_drag_previews_then_commits_one_grid_trim() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        let element = rt
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element
+                    .key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("clip-"))
+                    && !element.exiting
+                    && element.rect[2] > 30.
+            })
+            .expect("wide fixture clip exists");
+        let key = element.key.clone().expect("clip key");
+        let id = rt.state.song.doc().tracks()[0].clips()[0].id();
+        let before = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        let x = element.rect[0] + 2.;
+        let y = element.rect[1] + element.rect[3] * 0.5;
+        assert_eq!(key, format!("clip-{id}"));
+
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        assert!(
+            rt.state.edit.trim_drag.is_some(),
+            "the left grip starts a trim gesture"
+        );
+        rt.pointer_move(x + 32., y);
+        rt.frame(0.016);
+        assert!(
+            rt.state.edit.ghost.as_ref().is_some_and(|g| g.len() == 1),
+            "moving the edge previews exactly one trimmed clip"
+        );
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].clips()[0].start(),
+            before.start(),
+            "the document is untouched until pointer-up"
+        );
+        rt.pointer_up(x + 32., y);
+        rt.frame(0.016);
+        let after = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        assert!(rt.state.edit.trim_drag.is_none());
+        assert!(rt.state.edit.ghost.is_none());
+        assert_eq!(after.end(), before.end(), "left trim keeps the end fixed");
+        assert!(
+            after.start() > before.start(),
+            "dragging the left edge right trims the clip: {}",
+            rt.state.notice
+        );
+        let grid = rt.state.drag_step();
+        assert_eq!(
+            (after.start().get() - before.start().get()) % grid,
+            0,
+            "unmodified edge drags snap to the arrangement grid"
+        );
+        assert!(
+            rt.state.song.ctl.undo()?,
+            "one undo step is enough for the whole edge drag"
+        );
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].clips()[0].start(),
+            before.start()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn clip_context_menu_opens_executes_duplicate_and_closes() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        let (_, x, y) = first_clip_center(&rt);
+        let clips = rt.state.song.doc().tracks()[rt.state.track].clips().len();
+        right_click(&mut rt, x, y);
+        assert!(rt.find("ctx-menu-popup").is_some(), "clip menu opens");
+        for key in [
+            "ctx-clip-cut",
+            "ctx-clip-copy",
+            "ctx-clip-duplicate",
+            "ctx-clip-delete",
+            "ctx-clip-split",
+            "ctx-clip-consolidate",
+            "ctx-clip-loop",
+        ] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        let consolidate = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("ctx-clip-consolidate"))
+            .expect("consolidate item exists");
+        assert!(
+            consolidate.disabled,
+            "consolidate requires a multi-clip selection"
+        );
+        rt.click("ctx-clip-duplicate");
+        rt.frame(0.016);
+        assert!(
+            rt.find("ctx-menu-popup").is_none(),
+            "activation closes the menu"
+        );
+        assert_eq!(
+            rt.state.song.doc().tracks()[rt.state.track].clips().len(),
+            clips + 1,
+            "duplicate uses the existing arrangement command"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn clip_context_menu_preserves_a_multi_selection_on_member_clips() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        let ids = rt.state.song.doc().tracks()[0]
+            .clips()
+            .iter()
+            .take(2)
+            .map(|clip| clip.id())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(ids.len() >= 2, "fixture needs two clips on the first track");
+        rt.state.edit.group = ids.clone();
+        let key = format!("clip-{}", ids.iter().next_back().expect("second clip"));
+        let element = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key.as_str()))
+            .expect("group member clip is visible");
+        right_click(
+            &mut rt,
+            element.rect[0] + element.rect[2] * 0.5,
+            element.rect[1] + element.rect[3] * 0.5,
+        );
+        assert!(rt.find("ctx-menu-popup").is_some());
+        assert_eq!(
+            rt.state.edit.group, ids,
+            "right-clicking a member keeps the multi-selection intact"
+        );
+        let consolidate = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("ctx-clip-consolidate"))
+            .expect("consolidate item exists");
+        assert!(
+            !consolidate.disabled,
+            "multi-selection enables the existing consolidate command"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn clip_context_menu_keyboard_wraps_and_enter_executes() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        let (_, x, y) = first_clip_center(&rt);
+        let clips = rt.state.song.doc().tracks()[rt.state.track].clips().len();
+        right_click(&mut rt, x, y);
+        assert!(rt.find("ctx-menu-popup").is_some());
+        // The first enabled row is focused on open. Up wraps to the final trim
+        // row; Down then steps forward through the wrap rather than stopping.
+        context_key(&mut rt, Key::Up);
+        context_key(&mut rt, Key::Down);
+        assert!(
+            rt.elements()
+                .into_iter()
+                .any(|element| element.key.as_deref() == Some("ctx-clip-cut") && element.focused),
+            "wrapping keeps focus on a real menu item"
+        );
+        // Cut -> Copy -> Duplicate.
+        context_key(&mut rt, Key::Down);
+        context_key(&mut rt, Key::Down);
+        context_key(&mut rt, Key::Enter);
+        rt.frame(0.016);
+        assert!(rt.find("ctx-menu-popup").is_none());
+        assert_eq!(
+            rt.state.song.doc().tracks()[rt.state.track].clips().len(),
+            clips + 1,
+            "Enter activates Duplicate"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn clip_context_menu_escape_light_dismiss_and_right_drag_contract() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        let (_, x, y) = first_clip_center(&rt);
+        right_click(&mut rt, x, y);
+        assert!(rt.find("ctx-menu-popup").is_some());
+        context_key(&mut rt, Key::Escape);
+        assert!(
+            rt.find("ctx-menu-popup").is_none(),
+            "Escape closes the menu"
+        );
+
+        right_click(&mut rt, x, y);
+        assert!(rt.find("ctx-menu-popup").is_some());
+        rt.pointer_down(960., 590.);
+        rt.pointer_up(960., 590.);
+        rt.frame(0.016);
+        assert!(
+            rt.find("ctx-menu-popup").is_none(),
+            "an outside primary press light-dismisses the menu"
+        );
+
+        rt.secondary_down(x, y);
+        rt.pointer_move(x + 18., y + 2.);
+        rt.secondary_up(x + 18., y + 2.);
+        rt.frame(0.016);
+        assert!(
+            rt.find("ctx-menu-popup").is_none(),
+            "right-drag past the click slop suppresses the context menu"
+        );
+
+        // Edge grips are primary-button trim controls only. A secondary press
+        // at the same few points still belongs to the clip's context menu,
+        // while secondary travel suppresses it without starting a trim edit.
+        let (key, _, _) = first_clip_center(&rt);
+        let clip_rect = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key.as_str()))
+            .expect("clip element")
+            .rect;
+        let edge_x = clip_rect[0] + 2.;
+        let edge_y = clip_rect[1] + clip_rect[3] * 0.5;
+        right_click(&mut rt, edge_x, edge_y);
+        assert!(
+            rt.find("ctx-menu-popup").is_some(),
+            "secondary-clicking a trim grip opens the owning clip menu"
+        );
+        context_key(&mut rt, Key::Escape);
+        let start = rt.state.song.doc().tracks()[0].clips()[0].start();
+        rt.secondary_down(edge_x, edge_y);
+        rt.pointer_move(edge_x + 24., edge_y);
+        rt.secondary_up(edge_x + 24., edge_y);
+        rt.frame(0.016);
+        assert!(rt.find("ctx-menu-popup").is_none());
+        assert!(rt.state.edit.trim_drag.is_none());
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].clips()[0].start(),
+            start,
+            "secondary edge drags never trim"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn track_context_menu_toggles_existing_track_state() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        // The first lane header occupies the arrangement sidebar beneath the ruler.
+        right_click(&mut rt, 70., 58.);
+        assert!(rt.find("ctx-menu-popup").is_some(), "track menu opens");
+        for key in [
+            "ctx-track-mute",
+            "ctx-track-solo",
+            "ctx-track-freeze",
+            "ctx-track-bounce",
+            "ctx-track-print",
+            "ctx-track-lock",
+            "ctx-track-properties",
+        ] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        for key in ["ctx-track-mute", "ctx-track-solo", "ctx-track-lock"] {
+            let element = rt
+                .elements()
+                .into_iter()
+                .find(|element| element.key.as_deref() == Some(key))
+                .expect("track check item exists");
+            assert_eq!(element.role, "menuitemcheckbox");
+        }
+        let muted = rt.state.song.doc().tracks()[rt.state.track].mute();
+        rt.click("ctx-track-mute");
+        rt.frame(0.016);
+        assert!(rt.find("ctx-menu-popup").is_none());
+        assert_eq!(
+            rt.state.song.doc().tracks()[rt.state.track].mute(),
+            !muted,
+            "Mute executes the existing track command"
+        );
+        right_click(&mut rt, 70., 58.);
+        rt.click("ctx-track-properties");
+        rt.frame(0.016);
+        assert!(
+            matches!(rt.state.page, crate::Page::Tracks),
+            "the rename item opens the existing track-management surface"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn empty_arrangement_paste_uses_the_clicked_tick() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        let (_, clip_x, clip_y) = first_clip_center(&rt);
+        right_click(&mut rt, clip_x, clip_y);
+        rt.click("ctx-clip-copy");
+        rt.frame(0.016);
+        assert!(rt.find("ctx-menu-popup").is_none());
+
+        // Move the arrangement window beyond the fixture content so the click
+        // is empty timeline on an existing lane rather than unused space.
+        rt.state.left = 100_000.;
+        rt.invalidate();
+        rt.frame(0.016);
+        let x = 500.;
+        let y = 58.;
+        right_click(&mut rt, x, y);
+        assert!(rt.find("ctx-menu-popup").is_some());
+        let paste = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("ctx-empty-paste"))
+            .expect("paste item exists");
+        assert!(!paste.disabled, "copying a clip enables paste-at-position");
+        let (left, ppt, _) = rt.state.viewport.get();
+        let sidebar = Palette::new(rt.state.style, 1100., 620., 1.).sidebar();
+        let expected = (left + (x - sidebar) / ppt).round().max(0.) as i64;
+        rt.click("ctx-empty-paste");
+        rt.frame(0.016);
+        assert!(rt.find("ctx-menu-popup").is_none());
+        let pasted = rt.state.selected().expect("paste selects the new clip");
+        assert_eq!(pasted.start().get(), expected);
+        Ok(())
+    }
+
+    #[test]
+    fn arrangement_context_menu_flips_and_clamps_inside_the_surface() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        // Bottom-right unused timeline space is the worst-case anchor: the menu
+        // must flip up/left rather than escape the clipped arrangement surface.
+        right_click(&mut rt, 970., 590.);
+        assert!(rt.find("ctx-menu-popup").is_some());
+        let arrangement = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("arrangement"))
+            .expect("arrangement element exists");
+        let popup = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("ctx-menu-popup"))
+            .expect("context popup exists");
+        assert!(
+            popup.target[0] >= arrangement.rect[0] - 0.5
+                && popup.target[1] >= arrangement.rect[1] - 0.5
+                && popup.target[0] + popup.target[2]
+                    <= arrangement.rect[0] + arrangement.rect[2] + 0.5
+                && popup.target[1] + popup.target[3]
+                    <= arrangement.rect[1] + arrangement.rect[3] + 0.5,
+            "popup target {:?} must stay inside arrangement {:?}",
+            popup.target,
+            arrangement.rect
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn empty_arrangement_menu_marks_unavailable_paste_disabled() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        // Far below the four-track fixture is unused arrangement space.
+        right_click(&mut rt, 520., 500.);
+        assert!(rt.find("ctx-menu-popup").is_some(), "empty-area menu opens");
+        let paste = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("ctx-empty-paste"))
+            .expect("empty-area menu has paste");
+        assert!(paste.disabled, "empty clipboard disables paste-at-position");
+        assert!(rt.find("ctx-empty-insert-track").is_some());
+        rt.click("ctx-empty-paste");
+        rt.frame(0.016);
+        assert!(
+            rt.find("ctx-menu-popup").is_some(),
+            "disabled items are visible but do not activate or close the menu"
+        );
+        context_key(&mut rt, Key::Escape);
+        assert!(rt.find("ctx-menu-popup").is_none());
+
+        let tracks = rt.state.song.doc().tracks().len();
+        right_click(&mut rt, 520., 500.);
+        rt.click("ctx-empty-insert-track");
+        rt.frame(0.016);
+        assert!(rt.find("ctx-menu-popup").is_none());
+        assert_eq!(
+            rt.state.song.doc().tracks().len(),
+            tracks + 1,
+            "Insert track executes the existing track command"
+        );
         Ok(())
     }
 }

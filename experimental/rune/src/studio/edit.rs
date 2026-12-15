@@ -1,11 +1,14 @@
 //! Selection and edit dock. Keep the live timeline above the commands.
 use super::{Page, Palette, Studio};
 use rizz_core::{
-    Clip, FadeShape, PPQ,
+    Clip, ConstantTempoMap, FadeShape, PPQ, Samples, TimeMap,
     edit::{ClipboardContents, TrimEdge},
 };
 use rune::{El, Key, KeyEvent, el};
 use std::{collections::BTreeSet, sync::Arc};
+
+#[path = "ctxmenu.rs"]
+pub(super) mod ctxmenu;
 
 #[derive(Default)]
 pub struct State {
@@ -14,6 +17,9 @@ pub struct State {
     grid: usize,
     pub ghost: Option<Vec<[f32; 4]>>,
     pub(super) drag: Option<ClipDrag>,
+    pub(super) trim_drag: Option<ClipTrim>,
+    /// Open arrangement/browser context menu, if any.
+    pub(super) context: ctxmenu::State,
     /// Arrangement insertion point while a browser file drag is overhead.
     pub file_drop: Option<FileDropTarget>,
 }
@@ -87,6 +93,98 @@ impl ClipDrag {
         }
     }
 }
+
+/// One edge-trim gesture. Like clip moves, the document is not edited while
+/// the pointer travels: the ghost previews the bounded edge and one undoable
+/// `TrimClip` command commits on release.
+pub(super) struct ClipTrim {
+    doc: Arc<rizz_core::Document>,
+    clip: rizz_core::ClipId,
+    edge: TrimEdge,
+    row: usize,
+    start: i64,
+    end: i64,
+    before: i64,
+    after: i64,
+    max_len: i64,
+}
+
+/// Convert a native-frame allowance to whole project ticks without rounding
+/// outward past the available media.
+fn available_ticks(map: &ConstantTempoMap, frames: i64) -> i64 {
+    let ticks = map.samples_to_ticks(Samples(frames));
+    if map.ticks_to_samples(ticks).get() <= frames {
+        ticks.get()
+    } else {
+        (ticks.get() - 1).max(0)
+    }
+}
+
+impl ClipTrim {
+    pub fn begin(s: &Studio, clip: rizz_core::ClipId, row: usize, edge: TrimEdge) -> Option<Self> {
+        let doc = s.song.doc().clone();
+        let clip_ref = doc.tracks().get(row)?.clip(clip)?;
+        let start = clip_ref.start().get();
+        let end = clip_ref.end().get();
+        let length = clip_ref.length().get();
+        let (mut before, mut after, mut max_len) = (0, 0, length);
+        if let Some(media) = doc.media().get(&clip_ref.media())
+            && let Ok(map) = ConstantTempoMap::new(doc.tempo(), media.native_rate())
+        {
+            let frames = i64::try_from(media.length_frames()).unwrap_or(i64::MAX);
+            let offset = clip_ref.source_offset().get();
+            before = available_ticks(&map, offset);
+            after = available_ticks(&map, (frames - offset - 1).max(0));
+            max_len = available_ticks(&map, (frames - offset).max(0)).max(length);
+        }
+        Some(Self {
+            doc,
+            clip,
+            edge,
+            row,
+            start,
+            end,
+            before,
+            after,
+            max_len,
+        })
+    }
+
+    pub fn valid(&self, s: &Studio, clip: rizz_core::ClipId) -> bool {
+        self.clip == clip && Arc::ptr_eq(&self.doc, s.song.doc())
+    }
+
+    pub fn row(&self) -> usize {
+        self.row
+    }
+
+    /// Bound a snapped delta by timeline zero, minimum clip length, and the
+    /// media available beyond either edge.
+    pub fn bounded(&self, raw: i64) -> i64 {
+        let length = self.end - self.start;
+        match self.edge {
+            TrimEdge::Start => raw.clamp(
+                (-self.start).max(-self.before),
+                (length - 1).min(self.after),
+            ),
+            TrimEdge::End => (raw + length).clamp(1, self.max_len) - length,
+        }
+    }
+
+    pub fn span(&self, delta: i64) -> (i64, i64) {
+        match self.edge {
+            TrimEdge::Start => (self.start + delta, self.end),
+            TrimEdge::End => (self.start, self.end + delta),
+        }
+    }
+
+    pub fn commit(self, s: &mut Studio, delta: i64) {
+        if delta != 0 {
+            s.run(|ctl| ctl.trim_clip(self.clip, self.edge, delta));
+        }
+    }
+}
+
 const STEPS: [(&str, i64); 5] = [
     ("1/16", PPQ / 4),
     ("1/8", PPQ / 2),
@@ -121,6 +219,38 @@ impl Studio {
     }
     pub(super) fn drag_step(&self) -> i64 {
         STEPS[self.edit.grid].1
+    }
+    pub(super) fn drag_step_name(&self) -> &'static str {
+        STEPS[self.edit.grid].0
+    }
+    pub(super) fn clipboard_is_empty(&self) -> bool {
+        self.edit.clipboard.is_empty()
+    }
+    /// Paste the existing arrangement clipboard at an explicit arrangement
+    /// position. This is the same controller paste operation the Edit page and
+    /// Ctrl+V use; only the insertion tick comes from the clicked timeline
+    /// location rather than the playhead.
+    pub(super) fn paste_clip_at(&mut self, lane: usize, tick: i64) {
+        let Some(track) = self.song.doc().tracks().get(lane).map(|track| track.id()) else {
+            self.notice = "Choose a track for paste".into();
+            return;
+        };
+        let contents = self.edit.clipboard.clone();
+        let mut pasted = None;
+        self.run(|ctl| {
+            pasted = Some(ctl.paste_clip(&contents, track, tick)?);
+            Ok(())
+        });
+        if let Some(id) = pasted
+            && let Some(index) = self
+                .song
+                .doc()
+                .tracks()
+                .get(lane)
+                .and_then(|track| track.clips().iter().position(|clip| clip.id() == id))
+        {
+            self.select_clip(lane, index);
+        }
     }
     pub(super) fn apply_action(&mut self, cmd: &str) {
         let step = STEPS[self.edit.grid].1;
