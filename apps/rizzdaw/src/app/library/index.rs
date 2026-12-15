@@ -22,6 +22,8 @@ struct Row {
     path: String,
     name: String,
     tags: String,
+    genre: Option<String>,
+    character: Option<String>,
     bpm: Option<f64>,
     key: Option<String>,
     category: String,
@@ -338,6 +340,8 @@ impl Index {
         };
         sample.name = row.name;
         sample.tags = row.tags;
+        sample.genre = row.genre.unwrap_or_default();
+        sample.character = row.character.unwrap_or_default();
         sample.category = row.category;
         sample.bpm = row.bpm.filter(|b| (20.0..=999.0).contains(b));
         sample.key = row

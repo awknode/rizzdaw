@@ -44,6 +44,8 @@ pub struct Sample {
     pub bpm: Option<f64>,
     pub key: String,
     pub tags: String,
+    pub genre: String,
+    pub character: String,
     pub directory: String,
     forge: Option<&'static rizz_dsp::forge::presets::Preset>,
     search: String,
@@ -65,14 +67,21 @@ impl Sample {
             bpm: None,
             key: String::new(),
             tags: String::new(),
+            genre: String::new(),
+            character: String::new(),
         }
     }
 
     pub fn index_metadata(&mut self) {
+        if self.forge.is_none() {
+            self.index_facets();
+        }
         self.search.push_str(&normalize(&format!(
-            " {} {} {} {}",
+            " {} {} {} {} {} {}",
             self.name,
             self.category,
+            self.genre,
+            self.character,
             self.summary(),
             if self.factory { "factory" } else { "user" }
         )));
@@ -196,7 +205,11 @@ impl Results {
                     _ => true,
                 };
                 (shelf
-                    && (self.category == 0 || sample.category == CATEGORIES[self.category])
+                    && (self.category == 0
+                        || sample.category == CATEGORIES[self.category]
+                        || sample
+                            .sound_type()
+                            .eq_ignore_ascii_case(CATEGORIES[self.category].trim_end_matches('s')))
                     && terms.iter().all(|&t| sample.matches_term(t)))
                 .then_some(i)
             }));
@@ -209,10 +222,10 @@ impl Results {
             self.rows.sort_by_cached_key(|&i| {
                 let item = &samples[i];
                 let group = match self.sort {
-                    2 => normalize(&item.category),
+                    2 => normalize(item.sound_type()),
                     3 => normalize(&item.key),
-                    4 => normalize(item.forge.map_or(item.tags.as_str(), |p| p.genre)),
-                    5 => normalize(item.forge.map_or(item.tags.as_str(), |p| p.character)),
+                    4 => normalize(item.forge.map_or(item.genre.as_str(), |p| p.genre)),
+                    5 => normalize(item.forge.map_or(item.character.as_str(), |p| p.character)),
                     _ => String::new(),
                 };
                 (group, normalize(&item.name), i)
@@ -370,7 +383,7 @@ impl Results {
             }).response.on_hover_text("Choose the audition tonic for Inspire, Forge, effects, music racks and key-tagged tonal audio. This sets the root note only; it does not detect project harmony or change major/minor mode.");
             ui.ctx().accesskit_node_builder(pitch.id,|n|n.set_label(format!("Audition tonic: {}",notes[(key%12) as usize])));
             ui.ctx().data_mut(|m|m.insert_temp(egui::Id::unique("audition root"),key));
-            ui.small("?").on_hover_text("Combine type:forge, bank:wobble, genre:dubstep, character:growl or key:C1 with words. Recent always shows the latest items first.");
+            ui.small("?").on_hover_text("Combine words with type:midi, genre:house, character:bright or key:Am. Type follows the sound, even in Kits. For Forge try bank:wobble key:C1. Recent shows the latest items first.");
         });
         let favorites = Arc::downgrade(&view.favorites);
         let recent = Arc::downgrade(&view.recent);

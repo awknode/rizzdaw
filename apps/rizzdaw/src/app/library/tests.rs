@@ -136,6 +136,22 @@ fn catalog_preserves_metadata_and_ignores_bad_entries() {
 }
 
 #[test]
+fn browser_catalog_facets_override_flat_tags_without_losing_them() {
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    fs::write(dir.path().join("Theme.mid"), []).unwrap();
+    let rows = serde_json::json!([{"path":"Theme.mid", "name":"Theme", "category":"Kits",
+        "tags":"bright house", "genre":"jungle", "character":"glassy"}]);
+    fs::write(dir.path().join("catalog.json"), rows.to_string()).unwrap();
+    let mut found = index::Index::default();
+    found.catalog(dir.path(), &AtomicBool::default()).unwrap();
+    let item = &found.samples[0];
+    assert_eq!(item.kind, SoundKind::Midi);
+    assert_eq!(item.tags, "bright house");
+    assert_eq!(item.genre, "jungle");
+    assert_eq!(item.character, "glassy");
+}
+
+#[test]
 fn browser_unicode_keys_agree_for_user_files_and_factory_catalog() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let root = dir.path();
