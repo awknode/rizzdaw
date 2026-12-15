@@ -1,0 +1,51 @@
+{
+  "version":1,
+  "meta":{
+    "name":"Ferrite Loop","description":"A low kick shadow, a rotating metal tick and a narrow two-degree sequence in a tiled room.",
+    "bpm":{"min":128,"default":131,"max":134},"feel":"straight",
+    "keys":["Dm","Cm","Em"],"tags":["techno","rumble","rolling"]
+  },
+  "tracks":[
+    {"role":"kick","source":{"rack":{"version":2,"length":64,"swing":0,"pads":[
+      {"sound":"kick","gain_db":0,"pitch":-2,"decay_ms":182,"cycle":16,"steps":[124,0,0,0,114,0,0,0,120,0,0,0,116,0,0,0]},
+      {"sound":"kick","gain_db":-15,"pitch":7,"decay_ms":30,"cycle":16,"steps":[92,0,0,0,0,0,0,0,0,0,0,0,75,0,0,0]},
+      {"sound":"hat","gain_db":-14,"steps":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},
+      {"sound":"perc","gain_db":-10,"steps":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}
+    ]}},"chain":[],"mix":{"gain_db":-4,"pan":0}},
+    {"role":"fx","source":{"rack":{"version":2,"length":64,"swing":0,"pads":[
+      {"sound":"kick","gain_db":0,"pitch":-2,"decay_ms":182,"cycle":16,"steps":[124,0,0,0,114,0,0,0,120,0,0,0,116,0,0,0]},
+      {"sound":"kick","gain_db":-15,"pitch":7,"decay_ms":30,"cycle":16,"steps":[92,0,0,0,0,0,0,0,0,0,0,0,75,0,0,0]},
+      {"sound":"hat","gain_db":-14,"steps":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},
+      {"sound":"perc","gain_db":-10,"steps":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}
+    ]}},"chain":[
+      {"type":"builtin.reverb","enabled":true,"params":{"mode":1,"predelay_ms":32,"decay_ms":1480,"damping":82,"size":67,"width":0,"mix":100}},
+      {"type":"builtin.squash","enabled":true,"params":{"depth":55,"time":74}},
+      {"type":"builtin.filter","enabled":true,"params":{"mode":0,"slope":1,"freq_hz":205}}
+    ],"mix":{"gain_db":-8,"pan":0}},
+    {"role":"hats","source":{"rack":{"version":2,"length":64,"swing":0,"pads":[
+      {"sound":"hat","gain_db":-4,"pitch":-3,"cycle":16,"steps":[0,60,93,0,0,54,90,52,0,0,104,0,0,48,84,45]},
+      {"sound":"perc","gain_db":-6,"pitch":9,"pan":-28,"cycle":5,"steps":[103,0,0,64,0,0,0,0,0,0,0,0,0,0,0,0]},
+      {"sound":"perc","gain_db":-9,"pitch":-5,"pan":29,"cycle":7,"steps":[0,0,83,0,0,0,55,0,0,0,0,0,0,0,0,0]},
+      {"sound":"snare","gain_db":-10,"decay_ms":82,"cycle":16,"steps":[0,0,0,0,0,0,0,0,0,0,0,0,77,0,0,42]}
+    ]}},"chain":[],"mix":{"gain_db":-9,"pan":0}},
+    {"role":"bass","source":{
+      "compose":{"style":"arp","tone":"Hollow","root":38,"scale":"minor","progression":[1,1,2,1]},
+      "forge":{"version":1,"preset":"Counterweight","set":{"mode":"mono","osc1.level":0.78,"filter1.cutoff":0.32,"env1.decay":0.49,"env1.sustain":0.28,"env1.release":0.35}}
+    },"modulators":[{"source":{"type":"lfo","shape":"triangle","sync":"1/1D","retrigger":"transport"},
+      "targets":[{"param":"forge:osc1.pos","depth":0.19}]}],"chain":[],"mix":{"gain_db":-2,"pan":0}},
+    {"role":"lead","source":{"compose":{"style":"arp","tone":"Prism","root":62,"scale":"minor","progression":[1,1,2,1]}},
+      "chain":[{"type":"builtin.delay","enabled":true,"params":{"sync":1,"division":2,"feedback":21,"mix":17}}],"mix":{"gain_db":-15,"pan":0.12}}
+  ],
+  "sections":[
+    {"name":"Rotor","bars":4,"energy":0.58,"active":["kick","fx","hats"],"variations":[0]},
+    {"name":"Motor","bars":4,"energy":0.92,"active":["kick","fx","bass","lead"],"variations":[0,3]},
+    {"name":"Air Gap","bars":4,"energy":0.38,"active":["hats","lead"],"variations":[3,1]},
+    {"name":"Return","bars":4,"energy":1,"active":["kick","fx","hats","bass","lead"],"variations":[2,0]}
+  ],
+  "mix":{
+    "buses":[],"sends":[],"ducks":[{"track":"fx","duck_from":"kick","duck_db":10},{"track":"bass","duck_from":"kick","duck_db":4}],
+    "master":[{"type":"builtin.limiter","enabled":true,"params":{}}],
+    "targets":{"integrated_lufs":[-18,-11],"true_peak_estimate_dbtp":-1,"sub_mono_below_hz":120,"tilt_db_per_octave":[-8,-2],"sidechain_dip_db":[2,12]}
+  },
+  "agent":[{"request":"Shorten the apparent kick shadow","actions":[{"op":"mix","track":"fx","volume_db":-12}]}]
+}
