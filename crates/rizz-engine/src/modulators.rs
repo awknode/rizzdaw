@@ -344,6 +344,35 @@ pub fn read(track: &Track) -> Result<Option<Extension>, String> {
 }
 
 pub type SourceId = (TrackId, u8);
+
+/// A surviving track modulation route, identified by owner and zero-based slot.
+/// Polarity is the **destination** interpretation, after any source conversion.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InsertRoute {
+    pub source: SourceId,
+    /// Signed fraction of the descriptor's normalized travel, -1 through +1.
+    pub depth: f32,
+    pub bipolar: bool,
+}
+
+/// One plan's bounded observation of a directly modulated built-in parameter.
+/// Read on the control thread. Match generation and device before presenting;
+/// the last observation can remain available after playback stops.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InsertReading<'a> {
+    pub generation: u64,
+    pub device: DeviceId,
+    pub desc: &'static ParamDesc,
+    pub base_plain: f32,
+    /// Last target supplied to the processor, before its internal smoothing.
+    /// Absent until a live write for this base. Not a measured DSP output.
+    pub target_plain: Option<f32>,
+    /// Possible low, base, high. Not the extrema of the last block.
+    pub normalized_span: [f32; 3],
+    /// At most eight routes, ordered by source slot. Dormant routes are absent.
+    pub routes: &'a [InsertRoute],
+}
+
 /// Owner and slot, key, expanded consumer (one tuple per dependent strip).
 pub type Dependency = (SourceId, TrackId, TrackId);
 

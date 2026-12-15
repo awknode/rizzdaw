@@ -1,6 +1,8 @@
 //! Track-local insert bindings. Resolve identities against the document, then
 //! bind to the processor's actual descriptor table after compensation is known.
-use super::{Destination, Owner, Plan, Resolved, Sample, Source, Write};
+use super::{
+    Destination, InsertReading, InsertRoute, Owner, Plan, Resolved, Sample, Source, Write,
+};
 use crate::forge_node::{CONTROLS, Controls as ForgeControls, Hooks};
 use crate::mix::Route;
 use crate::music_rack::{Layers, RackChain, RackControl};
@@ -11,7 +13,7 @@ use rizz_core::ConstantTempoMap;
 use rizz_core::{DeviceId, Document, TrackId, processor::ParamBlock};
 use rizz_dsp::forge::{matrix::TrackInput, params::Registry};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) struct GlobalInputs<'a> {
     pub plan: &'a Plan,
@@ -436,7 +438,7 @@ pub(crate) fn bind_layers(
             let route = plan.and_then(|plan| {
                 plan.destinations().enumerate().find_map(|(o, d)| match d {
                     Destination::Macro { index, manual } if index == m => {
-                        Some((o, manual, DisplayRange::new(&plan.outputs[o])))
+                        Some((o, manual, DisplayRange::new(plan, &plan.outputs[o])))
                     }
                     _ => None,
                 })
@@ -490,11 +492,11 @@ impl Binding {
     }
 }
 
-/// Immutable sum of the possible offsets on one live destination. Only a
-/// Flow lane has a moving base: publish its final sample once per span.
+/// Immutable route data plus one latest-value mailbox per destination.
 struct DisplayRange {
     offsets: [f64; 2],
-    lane: AtomicU32,
+    routes: Box<[InsertRoute]>,
+    observed: AtomicU64,
 }
 
 impl DisplayRange {
@@ -505,9 +507,17 @@ impl DisplayRange {
         [lo, base, hi]
     }
 
-    fn new(output: &super::Output) -> Option<Self> {
+    fn new(plan: &Plan, output: &super::Output) -> Option<Self> {
         let mut offsets = [0., 0.];
+        let mut routes = Vec::new();
         for route in &output.routes {
+            if matches!(output.dest, Destination::Device { .. }) {
+                routes.push(InsertRoute {
+                    source: (plan.owner, plan.states[route.state].slot),
+                    depth: route.depth,
+                    bipolar: route.bipolar,
+                });
+            }
             let depth = f64::from(route.depth);
             let from = if route.bipolar { -depth } else { 0. };
             offsets[0] += from.min(depth);
@@ -515,8 +525,25 @@ impl DisplayRange {
         }
         (offsets[0] < offsets[1]).then(|| Self {
             offsets,
-            lane: AtomicU32::new(f32::NAN.to_bits()),
+            routes: routes.into_boxed_slice(),
+            observed: AtomicU64::new(u64::MAX), // two NaNs until the first span
         })
+    }
+
+    // Pair the precise lane/knob base and processor target from the same
+    // frame. No other mutable state is published through this atomic.
+    fn publish(&self, base: f32, target: Option<f32>) {
+        let pair =
+            (u64::from(base.to_bits()) << 32) | u64::from(target.unwrap_or(f32::NAN).to_bits());
+        self.observed.store(pair, Ordering::Relaxed);
+    }
+
+    fn last(&self) -> (f32, f32) {
+        let pair = self.observed.load(Ordering::Relaxed);
+        (
+            f32::from_bits((pair >> 32) as u32),
+            f32::from_bits(pair as u32),
+        )
     }
 }
 
@@ -574,6 +601,13 @@ impl crate::RenderPlan {
     /// built-in parameter. This is an envelope of possible travel, not a
     /// peak measurement. Read only immutable metadata and shared controls.
     pub fn modulation_range(&self, device: DeviceId, key: &str) -> Option<[f32; 3]> {
+        Some(self.modulation_reading(device, key)?.normalized_span)
+    }
+
+    /// Look up an enabled direct insert by descriptor key. A Flow-controlled
+    /// base needs one rendered span. A manual knob is readable immediately,
+    /// but its previous target is hidden when the live control has moved.
+    pub fn modulation_reading(&self, device: DeviceId, key: &str) -> Option<InsertReading<'_>> {
         let info = self.device_info(self.find_device(device)?);
         if !info.enabled || !info.has_instance {
             return None;
@@ -585,16 +619,25 @@ impl crate::RenderPlan {
         })?;
         let range = binding.display.as_ref()?;
         let desc = info.descs.get(binding.param)?;
+        let (observed_base, target) = range.last();
         let plain = if binding.automated {
-            f32::from_bits(range.lane.load(Ordering::Relaxed))
+            observed_base
         } else {
             info.params.get(binding.param)
         };
         if !plain.is_finite() {
             return None;
         }
-        let base = desc.normalize(plain);
-        Some(range.bounds(base))
+        Some(InsertReading {
+            generation: self.generation(),
+            device,
+            desc,
+            base_plain: plain,
+            target_plain: (plain.to_bits() == observed_base.to_bits() && target.is_finite())
+                .then_some(target),
+            normalized_span: range.bounds(desc.normalize(plain)),
+            routes: &range.routes,
+        })
     }
 }
 
@@ -672,7 +715,7 @@ pub(crate) fn prepare(
                 output,
                 param: index,
                 automated: d.curves.iter().any(|c| c.id as usize == index),
-                display: DisplayRange::new(&plan.outputs[output]),
+                display: DisplayRange::new(&plan, &plan.outputs[output]),
             });
             if state.automation.len() != d.descs.len() {
                 state.automation = ParamBlock::new(d.descs.len());
@@ -773,21 +816,21 @@ impl Controls<'_> {
             // Flow overwrote a lane in this frame. A manual value must always
             // be read from the actual controls, never the previous result.
             let base = if binding.automated && at >= 0 {
-                let plain = self.scratch.get(binding.param);
-                if suffix == 0
-                    && let Some(range) = &binding.display
-                {
-                    range.lane.store(plain.to_bits(), Ordering::Relaxed);
-                }
-                plain
+                self.scratch.get(binding.param)
             } else {
                 info.params.get(binding.param)
             };
-            let value = match plan.write(binding.output, info.arrival + suffix, at, base) {
-                Some(Write::Plain(value)) => value,
-                _ => base,
+            let target = match plan.write(binding.output, info.arrival + suffix, at, base) {
+                Some(Write::Plain(value)) => Some(value),
+                _ => None,
             };
-            self.scratch.set(binding.param, value);
+            self.scratch.set(binding.param, target.unwrap_or(base));
+            if suffix == 0
+                && at >= 0
+                && let Some(range) = &binding.display
+            {
+                range.publish(base, target);
+            }
         }
     }
 }
