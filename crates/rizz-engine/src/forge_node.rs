@@ -451,6 +451,9 @@ struct Edge {
 #[derive(Default)]
 struct Dependencies {
     lfo: [bool; 4],
+    // Positive tick period only for a routed, shared transport sine. Compiled
+    // from this node's patch, never carried across a swap with voice state.
+    sine_ticks: [f64; 4],
     env: [bool; 3],
     routes: [u16; CONTROLS],
     local: [bool; CONTROLS],
@@ -471,6 +474,20 @@ impl Dependencies {
                     Source::Lfo(n) => {
                         let i = usize::from(n - 1);
                         used.lfo[i] = true;
+                        let l = &patch.lfos[i];
+                        if patch.global[i]
+                            && patch.patterns[i].is_none()
+                            && matches!(l.origin, Origin::Transport)
+                            && matches!(l.shape, Shape::Sine)
+                            && l.bipolar
+                            && l.fine == 1.
+                            && l.phase_deg == 0.
+                            && l.delay_bars == 0.
+                            && l.fade_bars == 0.
+                            && let Rate::Sync(division) = l.rate
+                        {
+                            used.sine_ticks[i] = division.ticks() as f64;
+                        }
                         !patch.global[i]
                     }
                     Source::Env(n) => {
@@ -847,10 +864,19 @@ impl ForgeNode {
             },
         };
         let shared = array::from_fn(|i| {
-            if self.dependencies.lfo[i] && self.patch.global[i] {
-                self.patch.lfo(i, clock)
+            if !self.dependencies.lfo[i] || !self.patch.global[i] {
+                return 0.;
+            }
+            let period = self.dependencies.sine_ticks[i];
+            if period > 0. && sample >= 0 {
+                // The map gives finite nonnegative ticks. With zero anchor and
+                // phase, unit fine and an open gate, only the division remains.
+                // Sine never snaps; exact integers subtract to positive zero.
+                let raw = clock.tick / period;
+                let frac = raw - raw.floor();
+                (std::f64::consts::TAU * frac).sin().clamp(-1., 1.) as f32
             } else {
-                0.
+                self.patch.lfo(i, clock)
             }
         });
         let bases = self.patch.bases();
@@ -1121,6 +1147,9 @@ fn clean(frame: Stereo, count: &mut u64) -> Stereo {
         }
     })
 }
+
+#[cfg(test)]
+mod sine_oracle;
 
 #[cfg(test)]
 mod tests {
