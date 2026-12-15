@@ -212,12 +212,54 @@ impl Results {
         query: &str,
         actions: &mut Vec<DockAction>,
     ) {
-        let popup = egui::Popup::is_any_open(ui.ctx());
+        let popup = egui::Popup::is_any_open(ui.ctx()) || !ui.input(|i| i.focused);
         self.focus = ui.memory(|m| m.focused()).filter(|&id| {
             ui.ctx()
                 .read_response(id)
                 .is_some_and(|r| ui.max_rect().contains(r.rect.center()))
         });
+        // show_rows builds an overscan row even when its centre is outside
+        // the pointer clip. Bound the tools (including the optional wave)
+        // before allocating results above the mixer, not just their labels.
+        let reserve = 2. * (ROW_HEIGHT + ui.spacing().item_spacing.y);
+        let changed = egui::ScrollArea::vertical()
+            .id_salt("library tools")
+            .min_scrolled_height(32.)
+            .max_height((ui.available_height() - reserve).max(32.))
+            .auto_shrink([false, true])
+            .show(ui, |ui| self.tools(ui, view, query, popup, actions))
+            .inner;
+        if self.rows.is_empty() {
+            return;
+        }
+        let mut scroll = egui::ScrollArea::vertical()
+            .id_salt("samples")
+            .min_scrolled_height(ROW_HEIGHT)
+            .auto_shrink([false, false]);
+        if changed {
+            scroll = scroll.vertical_scroll_offset(0.);
+        }
+        scroll.show_rows(ui, ROW_HEIGHT, self.rows.len(), |ui, rows| {
+            for row in rows {
+                let sample = &view.samples[self.rows[row]];
+                // Pointer and focus events refer to the previous layout. Never
+                // transfer the activation to a replacement at the same index.
+                ui.push_id(&sample.path, |ui| {
+                    sample.row(ui, view, popup || changed, actions)
+                });
+            }
+        });
+    }
+
+    fn tools(
+        &mut self,
+        ui: &mut Ui,
+        view: &LibraryView,
+        query: &str,
+        popup: bool,
+        actions: &mut Vec<DockAction>,
+    ) -> bool {
+        ui.spacing_mut().item_spacing.y = 3.;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.;
             ui.add_space(8.);
@@ -262,6 +304,7 @@ impl Results {
             ] {
                 let response = egui::ComboBox::from_id_salt(name)
                     .width(width)
+                    .truncate()
                     .selected_text(options[*index])
                     .show_ui(ui, |ui| {
                         for (i, label) in options.iter().enumerate() {
@@ -275,15 +318,17 @@ impl Results {
             }
         });
         ui.horizontal(|ui|{
+            ui.spacing_mut().item_spacing.x=4.;
             ui.add_space(6.);
             let order=["Source order","Name","Type","Key"];
-            let sort=egui::ComboBox::from_id_salt("browser sort").width(102.).selected_text(order[self.sort]).show_ui(ui,|ui|{
+            let width=(ui.available_width()-78.).clamp(64.,120.);
+            let sort=egui::ComboBox::from_id_salt("browser sort").width(width).truncate().selected_text(order[self.sort]).show_ui(ui,|ui|{
                 for (i,label) in order.into_iter().enumerate(){ui.selectable_value(&mut self.sort,i,label);}
             }).response;
             ui.ctx().accesskit_node_builder(sort.id,|n|n.set_label(format!("Sort by: {}",order[self.sort])));
             let notes=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
             let mut key=SoundKind::audition_key(ui.ctx());
-            let pitch=egui::ComboBox::from_id_salt("preview note").width(48.).selected_text(notes[(key%12) as usize]).show_ui(ui,|ui|{
+            let pitch=egui::ComboBox::from_id_salt("preview note").width(48.).truncate().selected_text(notes[(key%12) as usize]).show_ui(ui,|ui|{
                 for (i,label) in notes.into_iter().enumerate(){ui.selectable_value(&mut key,60+i as u8,label);}
             }).response.on_hover_text("Inspire audition note");
             ui.ctx().accesskit_node_builder(pitch.id,|n|n.set_label(format!("Inspire audition note: {}",notes[(key%12) as usize])));
@@ -388,12 +433,12 @@ impl Results {
             } else if view.status.is_empty() {
                 "Choose a folder with audio, MIDI or RizzDAW projects."
             } else {
-                return;
+                return changed;
             };
             egui::Frame::NONE.inner_margin(8).show(ui, |ui| {
                 ui.label(signal::hint(guidance));
             });
-            return;
+            return changed;
         }
         ui.horizontal(|ui| {
             ui.add_space(8.);
@@ -416,19 +461,47 @@ impl Results {
                 .truncate(),
             );
         });
-        let mut scroll = egui::ScrollArea::vertical()
-            .id_salt("samples")
-            .auto_shrink([false, false]);
-        if changed {
-            scroll = scroll.vertical_scroll_offset(0.);
-        }
-        scroll.show_rows(ui, ROW_HEIGHT, self.rows.len(), |ui, rows| {
-            for row in rows {
-                let sample = &view.samples[self.rows[row]];
-                ui.push_id(&sample.path, |ui| sample.row(ui, view, popup, actions));
-            }
-        });
+        changed
     }
+}
+
+#[derive(PartialEq)]
+enum Activation {
+    Apply,
+    Audition,
+    Click,
+}
+
+fn activation(ui: &Ui, r: &egui::Response, blocked: bool) -> Option<Activation> {
+    if blocked || !r.enabled() || ui.ctx().text_edit_focused() {
+        return None;
+    }
+    if r.has_focus() {
+        // egui also synthesizes a click for keyboard input. Classify the
+        // original event first so repeats and shortcuts cannot fall through.
+        let press = ui.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    repeat,
+                    modifiers,
+                    ..
+                } if matches!(key, egui::Key::Enter | egui::Key::Space) => {
+                    Some((*key, !*repeat && modifiers.is_none()))
+                }
+                _ => None,
+            })
+        });
+        if let Some((key, plain)) = press {
+            return plain.then_some(if key == egui::Key::Enter {
+                Activation::Apply
+            } else {
+                Activation::Audition
+            });
+        }
+    }
+    r.clicked().then_some(Activation::Click)
 }
 
 impl Sample {
@@ -521,19 +594,15 @@ impl Sample {
                 path: self.path.clone(),
             });
         }
-        if !popup
-            && response.has_focus()
-            && response.enabled()
-            && ui.input(|i| i.key_pressed(egui::Key::Enter))
-            && !ui.ctx().text_edit_focused()
-        {
+        let activation = activation(ui, &response, popup);
+        if activation == Some(Activation::Apply) {
             actions.push(match self.kind {
                 SoundKind::Audio => DockAction::AddSample(self.path.clone()),
                 SoundKind::Midi => DockAction::AddMidi(self.path.clone()),
                 SoundKind::Rack => DockAction::LoadKit(self.path.clone()),
                 _ => DockAction::OpenSong(self.path.clone()),
             });
-        } else if !popup && response.clicked() {
+        } else if activation.is_some() {
             actions.push(if self.kind == SoundKind::Project {
                 DockAction::OpenSong(self.path.clone())
             } else if view.null_audio {
@@ -718,6 +787,7 @@ mod tests {
 
     #[derive(Default)]
     struct Browser {
+        query: String,
         view: LibraryView,
         results: Results,
         actions: Vec<DockAction>,
@@ -750,6 +820,58 @@ mod tests {
             );
         h.run_steps(3);
         h
+    }
+
+    #[test]
+    fn browser_narrow_results_keep_second_button_clickable_and_ignore_stale_enter() {
+        let mut song = Sample::new("root/Start.rizz".into(), "Start.rizz");
+        song.kind = SoundKind::Project;
+        let mut voice = Sample::new("rizz://Inspire/Prism".into(), "Prism");
+        voice.kind = SoundKind::Inspire("Prism");
+        let view = LibraryView {
+            samples: Arc::new(vec![voice, song]),
+            ..Default::default()
+        };
+        let mut h = Harness::builder()
+            .with_size(vec2(200., 216.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, b: &mut Browser| {
+                    b.results.show(ui, &b.view, &b.query, &mut b.actions);
+                },
+                Browser {
+                    view,
+                    ..Default::default()
+                },
+            );
+        h.run_steps(5);
+        let button = h.get_by_label("Open Start.rizz");
+        assert!(
+            button.rect().right() <= 200. && button.rect().bottom() <= 216.,
+            "{:?}",
+            button.rect()
+        );
+        button.click();
+        h.run_steps(3);
+        assert!(
+            matches!(h.state().actions.as_slice(),[DockAction::OpenSong(p)] if p=="root/Start.rizz")
+        );
+        h.state_mut().actions.clear();
+        h.get_by_label("Prism").focus();
+        h.run_steps(2);
+        h.state_mut().query = "start".into();
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+        assert!(h.query_by_label("Prism").is_none());
+        assert!(h.state().actions.is_empty());
+        assert!(super::super::LibraryAction::take(&h.ctx).is_none());
+        h.get_by_label("Start.rizz").focus();
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+        assert!(
+            matches!(h.state().actions.as_slice(),[DockAction::OpenSong(p)] if p=="root/Start.rizz")
+        );
     }
 
     #[test]
