@@ -598,7 +598,16 @@ mod tests {
     use super::*;
     use crate::Score;
     use rune::{Cx, Env, Runtime};
-    use std::path::Path;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    struct ProjectCopy(PathBuf);
+
+    impl Drop for ProjectCopy {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
 
     fn drum_clip(s: &Studio) -> Option<(usize, usize, ClipId)> {
         for (i, track) in s.song.doc().tracks().iter().enumerate() {
@@ -615,18 +624,38 @@ mod tests {
         None
     }
 
-    fn studio_runtime() -> anyhow::Result<Runtime<Studio>> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../examples/night-market/Night Market.rizz.json");
+    fn studio_runtime() -> anyhow::Result<(Runtime<Studio>, ProjectCopy)> {
+        // Drum commits print verified WAV siblings beside the project. Never
+        // let those test artifacts land in examples: run every drum session
+        // from a private copy and keep the folder alive for the controller.
+        let original = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/night-market");
+        let temp = std::env::temp_dir().join(format!("rune-drums-{}", rizz_core::ProjectId::new()));
+        fs::create_dir(&temp)?;
+        let copy = ProjectCopy(temp.clone());
+        for entry in fs::read_dir(original)? {
+            let entry = entry?;
+            if entry.path().is_file()
+                && !entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("Rune Drums ")
+            {
+                fs::copy(entry.path(), temp.join(entry.file_name()))?;
+            }
+        }
+        let path = temp.join("Night Market.rizz.json");
         let song = Score::load(&path, true)?;
-        Ok(Runtime::new(
-            Studio::new(song),
-            |s, _: &mut Cx<Studio>| {
-                let p = Palette::new(s.style, 1100., 620., 1.);
-                view(s, &p, 1100., 620.)
-            },
-            (1100., 620.),
-            Env::new(true, 1.),
+        Ok((
+            Runtime::new(
+                Studio::new(song),
+                |s, _: &mut Cx<Studio>| {
+                    let p = Palette::new(s.style, 1100., 620., 1.);
+                    view(s, &p, 1100., 620.)
+                },
+                (1100., 620.),
+                Env::new(true, 1.),
+            ),
+            copy,
         ))
     }
 
@@ -643,7 +672,7 @@ mod tests {
 
     #[test]
     fn drag_paints_a_row_of_hits_as_one_undo_step() -> anyhow::Result<()> {
-        let mut rt = studio_runtime()?;
+        let (mut rt, _project) = studio_runtime()?;
         rt.frame(0.0);
         let (_, _, id) = drum_clip(&rt.state).expect("night market has drum clips");
         assert_eq!(step_value(&rt.state, id, 0, 0), 0, "fixture starts empty");
@@ -677,7 +706,7 @@ mod tests {
 
     #[test]
     fn click_toggles_one_step_without_a_stroke_edit() -> anyhow::Result<()> {
-        let mut rt = studio_runtime()?;
+        let (mut rt, _project) = studio_runtime()?;
         rt.frame(0.0);
         let (_, _, id) = drum_clip(&rt.state).expect("drum clip");
         assert_eq!(step_value(&rt.state, id, 0, 0), 0);
@@ -696,14 +725,14 @@ mod tests {
 
     #[test]
     fn right_click_erases_a_hit_and_a_cancelled_stroke_publishes_nothing() -> anyhow::Result<()> {
-        let mut rt = studio_runtime()?;
+        let (mut rt, _project) = studio_runtime()?;
         rt.frame(0.0);
         let (_, _, id) = drum_clip(&rt.state).expect("drum clip");
         // Hat row (pad 2) carries the fixture's hits.
         let hit_step = (0..16)
             .find(|&step| step_value(&rt.state, id, 2, step) != 0)
             .expect("fixture hats have hits");
-        rt.click(&format!("drum-paint"));
+        rt.click("drum-paint");
         rt.frame(0.016);
         let before = step_value(&rt.state, id, 2, hit_step);
         let key = format!("drum-step-2-{hit_step}");

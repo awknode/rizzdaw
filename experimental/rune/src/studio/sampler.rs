@@ -817,7 +817,7 @@ mod tests {
         rt.frame(0.0);
         let src = source(&rt.state)?;
         let even = src.even();
-        let [x, y, w, h] = wave_rect(&mut rt, 4);
+        let [x, y, w, h] = wave_rect(&rt, 4);
         let press = (x + w - 1., y + h / 2.);
         rt.pointer_down(press.0, press.1);
         rt.frame(0.016);
