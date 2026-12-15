@@ -26,7 +26,9 @@ pub(crate) struct Panel {
     pub open: bool,
     library: Option<Vec<Preset>>,
     loading: Option<JoinHandle<Result<Vec<Preset>, String>>>,
+    load_failed: bool,
     requested: Option<(Binding, TrackId, &'static str)>,
+    loaded: Option<&'static str>,
     editor: Editor,
     entry: Option<Entry>,
     scope: Scope,
@@ -245,10 +247,22 @@ impl Panel {
     fn close(&mut self) {
         self.open = false;
         self.requested = None;
+        self.loaded = None;
+        self.load_failed = false;
         if let Some(ticket) = self.entry.take().and_then(|entry| entry.pending) {
             let _ = ticket.set(PatchOutcome::Cancelled);
         }
         self.message.clear();
+    }
+
+    pub(crate) fn cancel_requested(&mut self) {
+        if self.requested.take().is_some() && self.entry.is_none() {
+            self.close();
+        }
+    }
+
+    pub(crate) fn take_loaded(&mut self) -> Option<&'static str> {
+        self.loaded.take()
     }
 
     // Keep the draft in place. A completion can only affect its own entry,
@@ -292,6 +306,7 @@ impl Panel {
         match Binding::new(s) {
             Ok(binding) => {
                 self.requested = Some((binding, owner, name));
+                self.load_failed = false;
                 self.message.clear();
             }
             Err(message) => self.message = message,
@@ -318,12 +333,21 @@ impl Panel {
         let mut entry = Entry::new(s, owner, presets)?;
         entry.draft.select(preset)?;
         self.entry = Some(entry);
+        self.loaded = Some(name);
         self.editor = Editor::default();
         self.message.clear();
         Ok(())
     }
 
     pub(super) fn show(&mut self, ctx: &egui::Context, s: &mut Session) {
+        if let Some((_, owner, _)) = &self.requested
+            && (ctx.input(|i| {
+                !i.focused || i.key_pressed(egui::Key::Escape) || i.viewport().close_requested()
+            }) || ctx.memory(|m| m.top_modal_layer().is_some())
+                || s.rack_draft_pending(ctx, *owner))
+        {
+            self.cancel_requested();
+        }
         self.resolve_apply(s);
         if !self.open {
             self.close();
@@ -339,6 +363,10 @@ impl Panel {
                     ui.colored_label(rizz_ui::theme::WARNING, &self.message);
                 }
                 if let Err(message) = self.ui(ui, s) {
+                    if self.library.is_none() {
+                        self.load_failed = true;
+                        self.requested = None;
+                    }
                     self.message = message;
                     ctx.request_repaint();
                 }
@@ -350,6 +378,13 @@ impl Panel {
 
     fn ui(&mut self, ui: &mut egui::Ui, s: &mut Session) -> Result<(), String> {
         if self.library.is_none() {
+            if self.load_failed {
+                if !ui.button("Retry loading Forge library").clicked() {
+                    return Ok(());
+                }
+                self.message.clear();
+                self.load_failed = false;
+            }
             if self.loading.is_none() {
                 self.loading = Some(
                     std::thread::Builder::new()

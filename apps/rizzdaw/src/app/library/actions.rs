@@ -92,6 +92,12 @@ impl RizzApp {
     pub fn library_actions(&mut self, ctx: &egui::Context, blocked: bool) {
         let action = LibraryAction::take(ctx);
         if action.is_some()
+            || self.files.style.is_some()
+            || ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            self.windows.forge.cancel_requested();
+        }
+        if action.is_some()
             || ctx.input(|i| i.key_pressed(egui::Key::Escape))
             || self
                 .files
@@ -127,6 +133,7 @@ impl RizzApp {
             || self.shell.palette_open()
         {
             self.files.forge = None;
+            self.windows.forge.cancel_requested();
             return;
         }
         if let Some(LibraryAction {
@@ -276,6 +283,8 @@ impl RizzApp {
                     track: id,
                     preset: name,
                 });
+                // The panel still has to admit the track and load the preset.
+                return Ok(());
             }
             (SoundKind::Forge(_), _, _) => return Err("Drop Forge presets onto a track".into()),
             (SoundKind::MusicRack(name), DeviceTarget::Track(id), None) => {
@@ -304,7 +313,7 @@ impl RizzApp {
         Ok(())
     }
 
-    fn remember_native(&mut self, kind: SoundKind) {
+    pub(in crate::app) fn remember_native(&mut self, kind: SoundKind) {
         if let Some(item) = self.files.view.samples.iter().find(|s| s.kind == kind) {
             let path = item.path.clone();
             self.files.remember(&path);

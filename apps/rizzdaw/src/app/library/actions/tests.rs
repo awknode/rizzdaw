@@ -259,9 +259,10 @@ fn browser_forge_enter_and_track_drop_wait_for_draft_then_cancel_or_apply() {
     assert!(app.windows.forge.browser_draft().is_none());
     assert_eq!(app.session.undo_len(), depth);
     assert_eq!(app.session.media.pending(), 0);
-    app.windows.forge.open = false;
+    h.get_by_label("Close window").click();
     h.run_steps(6);
     let app = &mut h.state_mut().as_mut().unwrap().0;
+    assert!(!app.windows.forge.open);
     let release = app.windows.forge.defer_library();
     let start = h.get_by_label("Crosswalk").rect().center();
     let end = egui::pos2(740., h.get_by_label("Mute track Bass").rect().center().y);
@@ -304,6 +305,39 @@ fn browser_forge_enter_and_track_drop_wait_for_draft_then_cancel_or_apply() {
     assert_eq!(patch["preset"], "Crosswalk");
     h.run_steps(3);
     assert!(!h.state().as_ref().unwrap().0.windows.forge.open);
+}
+
+#[test]
+fn browser_forge_refusal_or_blocked_delivery_never_records_recent() {
+    let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let ctx = egui::Context::default();
+    let (mut app, id) = setup(&ctx, root.path());
+    app.files.view.samples = Arc::new(vec![Sample::forge(
+        rizz_dsp::forge::presets::find("Crosswalk").unwrap(),
+    )]);
+    let request = |app: &mut RizzApp, id| {
+        app.dispatch_library(Some(LibraryAction {
+            kind: SoundKind::Forge("Crosswalk"),
+            target: LibraryTarget::Track(id),
+        }))
+        .unwrap();
+        let (track, preset) = app.take_forge_preset().unwrap();
+        app.windows.forge.choose_preset(&app.session, track, preset);
+    };
+    request(&mut app, id); // Unsaved destination.
+    assert!(app.windows.forge.take_loaded().is_none());
+    assert!(app.files.view.recent.is_empty() && app.session.settings.sound_recent.is_empty());
+    let saved = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let (s, id) = crate::windows::forge_synth(saved.path());
+    app.session = s;
+    request(&mut app, id);
+    app.library_actions(&ctx, true);
+    assert!(!app.windows.forge.open);
+    app.windows.forge.begin_test_conversion(&app.session, id);
+    request(&mut app, id); // Existing dirty draft.
+    assert_eq!(app.windows.forge.browser_draft(), Some((id, "Wobble 1/8T")));
+    assert!(app.windows.forge.take_loaded().is_none());
+    assert!(app.files.view.recent.is_empty() && app.session.settings.sound_recent.is_empty());
 }
 
 #[test]

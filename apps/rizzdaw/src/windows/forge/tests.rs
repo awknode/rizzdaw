@@ -3,7 +3,7 @@ use crate::{AppOptions, AppPaths, project};
 use egui_kittest::{Harness, kittest::Queryable};
 use rizz_core::{
     BuiltinKind, Clip, ClipId, ConstantTempoMap, DeviceKind, DeviceSlot, MediaId, MediaRef,
-    ParamValues, Passthrough, Rgb, Ticks, document::Blake3Hex,
+    ParamValues, Passthrough, Rgb, Ticks,
 };
 use rizz_engine::{DspProcessorFactory, forge_score};
 use rizz_persist::{NoCodec, open_project, save_atomic};
@@ -27,10 +27,26 @@ pub(crate) fn settle(s: &mut Session) {
 // The source clip's pattern, not the rendered audio, supplies the score.
 pub(crate) fn synth(root: &Path) -> (Session, TrackId) {
     let id = TrackId::new();
+    // A missing reference opens the host Locate modal before browser delivery.
+    let audio = root.join("midi.wav");
+    let mut wav = hound::WavWriter::create(
+        &audio,
+        hound::WavSpec {
+            channels: 1,
+            sample_rate: 48000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )
+    .unwrap();
+    for _ in 0..96000 {
+        wav.write_sample(0_i16).unwrap();
+    }
+    wav.finalize().unwrap();
     let source = MediaRef::new(
         MediaId::new(),
-        root.join("midi.wav").to_str().unwrap(),
-        Blake3Hex::new("00".repeat(32)).unwrap(),
+        audio.to_str().unwrap(),
+        rizz_media::to_hex(&rizz_media::hash_file(&audio).unwrap()),
         1,
         48000,
         96000,
@@ -74,6 +90,7 @@ pub(crate) fn synth(root: &Path) -> (Session, TrackId) {
     .unwrap();
     s.open_confirmed(&path).unwrap();
     settle(&mut s);
+    assert!(s.media.missing.is_empty());
     (s, id)
 }
 
@@ -160,6 +177,57 @@ fn forge_browser_request_rechecks_delayed_owner_and_preserves_unsaved_draft() {
         pending.body
     );
     assert!(Arc::ptr_eq(s.document(), &original));
+    assert_eq!(s.undo_len(), 0);
+}
+
+#[test]
+fn delayed_browser_draft_honors_escape_rack_conflict_and_explicit_library_retry() {
+    let root = Staging::new(&std::env::temp_dir()).unwrap();
+    let (s, id) = synth(root.path());
+    let original = s.document().clone();
+    let mut panel = Panel::default();
+    let release = panel.defer_library();
+    panel.choose_preset(&s, id, "Crosswalk");
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280., 720.))
+        .with_context_setup(rizz_ui::theme::install)
+        .build_ui_state(
+            |ui, (p, s): &mut (Panel, Session)| p.show(ui.ctx(), s),
+            (panel, s),
+        );
+    h.run_steps(3);
+    assert!(h.state().0.requested.is_some());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    release.send(()).unwrap();
+    let (p, s) = h.state_mut();
+    assert!(!p.open && p.requested.is_none() && p.take_loaded().is_none());
+    p.library = Some(p.loading.take().unwrap().join().unwrap().unwrap());
+    p.choose_preset(s, id, "Crosswalk");
+    let rack = egui::Id::unique(("rack draft", s.studio_epoch(), id));
+    h.ctx.data_mut(|d| d.insert_temp(rack, true));
+    h.run_steps(3);
+    h.ctx.data_mut(|d| d.insert_temp(rack, false));
+    let (p, s) = h.state_mut();
+    assert!(p.entry.is_none() && p.requested.is_none() && p.take_loaded().is_none());
+    p.library = None;
+    p.loading = Some(std::thread::spawn(|| Err("Fixture library failure".into())));
+    p.choose_preset(s, id, "Crosswalk");
+    let until = Instant::now() + Duration::from_secs(10);
+    while !h.state().0.load_failed {
+        assert!(Instant::now() < until);
+        h.run_steps(2);
+    }
+    h.run_steps(4);
+    let (p, s) = h.state_mut();
+    assert!(p.loading.is_none() && p.requested.is_none() && p.take_loaded().is_none());
+    assert!(p.message.contains("Fixture library failure"));
+    assert!(Arc::ptr_eq(s.document(), &original));
+    h.get_by_label("Retry loading Forge library").click();
+    h.run_steps(3);
+    let (p, s) = h.state_mut();
+    assert!(!p.load_failed && (p.loading.is_some() || p.library.is_some()));
+    assert!(p.entry.is_none() && p.requested.is_none() && p.take_loaded().is_none());
     assert_eq!(s.undo_len(), 0);
 }
 

@@ -124,6 +124,9 @@ impl RizzApp {
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        if !self.in_arrangement() || ctx.input(|i| i.key_pressed(egui::Key::Escape) || !i.focused) {
+            self.windows.forge.cancel_requested();
+        }
         if ctx.input(|i| i.viewport().close_requested()) {
             self.link.disconnect();
         }
@@ -439,6 +442,9 @@ impl RizzApp {
             }
         }
         self.windows.show(&ctx, &mut self.session);
+        if let Some(name) = self.windows.forge.take_loaded() {
+            self.remember_native(rizz_ui::app_shell::docks::SoundKind::Forge(name));
+        }
     }
 
     fn actions(&mut self, guard: Option<GuardedAction>) -> Result<(), String> {
@@ -536,7 +542,9 @@ impl RizzApp {
                 }
                 DockAction::Preview(path) | DockAction::InspectSound(path) => {
                     self.link.cancel_preview();
-                    self.files.remember(&path);
+                    if !path.starts_with("rizz://Forge/") {
+                        self.files.remember(&path);
+                    }
                     self.files.preview(path, self.session.audio.null);
                 }
                 DockAction::StopPreview => self.files.stop(),
