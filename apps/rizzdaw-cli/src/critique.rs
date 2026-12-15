@@ -141,7 +141,7 @@ fn resolve_role<'a>(tracks: &'a [ProjectTrack], role: &str) -> Result<&'a Projec
     }
 }
 
-fn execute(request: &Request, pack: &Value) -> Result<Value, String> {
+pub(crate) fn execute(request: &Request, pack: &Value) -> Result<Value, String> {
     let before = read_project_bytes(&request.path)?;
     let revision = blake3::hash(&before);
     let document = decode_project(&before)?;
