@@ -11,19 +11,19 @@ from workspace import (CLI_TIMEOUT, ROOT, Workspace, allowed, blank, decode, dem
                        local, sibling, validate)
 
 
-STYLE_SHA256 = '93c7f4643148e30d49804bf3e4c74823aabd03ee2d37d91bdee9572cbc95a316'
+STYLE_SHA256 = '1be3af4f410992fc3d5471e945bcd53cd67073d042bea29b8bab255375567452'
 BEAT = ('kick', 'snare', 'hats', 'bass')
 DROP = (*BEAT, 'sub')
 
 
 def recipes():
-    # f0b82dd5:apps/rizzdaw-cli/tests/style.rs standalone_drop_from_blank…
+    # 289192b4:apps/rizzdaw-cli/tests/style.rs standalone_drop_from_blank…
     def section(roles):
         return dict(op='style', style='dubstep', section='Drop', seed=7, at_bar=1, bars=32,
                     roles=list(roles))
     return ([dict(op='tempo', bpm=140), section(BEAT), dict(op='insert', track=None,
-             type='builtin.limiter', params=dict(drive_db=7, ceiling_db=-1.6))],
-            [section(['sub']), dict(op='route', track='sub', duck_from='kick', duck_db=8)])
+             type='builtin.limiter', params=dict(drive_db=12.5, ceiling_db=-1.6))],
+            [section(['sub']), dict(op='route', track='sub', duck_from='kick', duck_db=5)])
 
 
 def save(path, value):
