@@ -11,6 +11,7 @@ use egui::{Color32, RichText, Stroke, Ui, pos2, vec2};
 use rizz_core::params::ParamUnit;
 use rizz_dsp::forge::params::{Taper, V1};
 use serde_json::json;
+mod sound;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Page {
@@ -26,6 +27,7 @@ pub struct Editor {
     pub page: Page,
     error: Option<String>,
     query: String,
+    sound: sound::Cache,
 }
 
 impl Editor {
@@ -88,7 +90,8 @@ impl Editor {
                 .auto_shrink([false, false])
                 .show(ui, |ui| match self.page {
                     Page::Simple => self.simple(ui, draft, inputs),
-                    _ => {}
+                    Page::Oscillators | Page::Filter => self.sound_page(ui, draft),
+                    Page::Mod => {}
                 });
         });
         action
