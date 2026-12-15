@@ -2107,7 +2107,14 @@ impl Rack<'_> {
         for chunk in params.chunks(4) {
             let mut controls = Vec::with_capacity(chunk.len());
             for desc in chunk.iter().copied() {
-                controls.push(self.knob(s, slot, desc, desc.name, size, colors));
+                let boolean = desc.choices.len() == 2
+                    && desc.choices.first() == Some(&"off")
+                    && desc.choices.get(1) == Some(&"on");
+                controls.push(if boolean {
+                    self.toggle(s, slot, desc, desc.name, colors)
+                } else {
+                    self.knob(s, slot, desc, desc.name, size, colors)
+                });
             }
             grid = grid.child(self.control_row(controls, compact));
         }
@@ -2610,6 +2617,14 @@ mod tests {
             for desc in descs {
                 let control = format!("fx-param-{}", desc.key);
                 assert!(rt.find(&control).is_some(), "missing {control}");
+            }
+            if kind == BuiltinKind::Squash {
+                rt.click("fx-param-low_solo");
+                let edited = &rt.state.song.doc().tracks()[1].devices()[0];
+                assert_eq!(edited.params().get("low_solo"), Some(1.0));
+                rt.click("fx-param-low_solo");
+                let edited = &rt.state.song.doc().tracks()[1].devices()[0];
+                assert_eq!(edited.params().get("low_solo"), Some(0.0));
             }
             rt.click("fx-remove");
         }
