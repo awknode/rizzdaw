@@ -90,11 +90,11 @@ cargo test --locked -p rizzdaw --lib -- session::mix mixer --test-threads=1
 ## Follow-up checks for the next preview
 
 These commands require the later J1 test, B7 recipes and W2 mixer.
-First check that the preview under test includes `b39ab88`. Record the
+First check that the preview under test includes `a3f241a`. Record the
 SHA and test output, including the names of ignored tests.
 
 ```powershell
-git merge-base --is-ancestor b39ab88 HEAD
+git merge-base --is-ancestor a3f241a HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Use a preview containing the updated mixer' }
 cargo test --release --locked -p rizzdaw-cli --test forge_j1 -- --include-ignored --nocapture --test-threads=1
 cargo test --locked -p rizzdaw-cli --test routing_recipe -- --nocapture
@@ -116,7 +116,8 @@ Remove-Item Env:RIZZ_W2_CAPTURE
   leave the kick audible and exclude Pad. Both CLI dips must reach 3 dB.
 - In **L**, inspect all eight send rows and the duck and insert controls.
   Test **Less**, **+6**, inline naming, undo, folding, clip hold and both
-  overviews. Keep Master visible. Save the 1920×1080 fixture beside the
+  overviews. Keep Master visible. Compare the [Linux fixture](../evidence/nl1-visuals/mixer-large-a3f241a.png).
+  Save the 1920×1080 fixture beside the
   native mixed-DPI captures in J8.
 - Compare two Auto Filters with different cutoffs before and after follower
   scheduling, undo, seek and stop. Check each card shows its own reading.
@@ -140,6 +141,12 @@ counts at cycles 50 and 150 (absolute difference ≤2), callback evidence,
 worker-side Initialize rejection and subsequent successful open, immediate
 stop after input acknowledgment and verified WAV delivery. Include normal
 close and rapid drop cases.
+
+On previews containing `b204ff3`, the recorder reports separate **after
+play** and **after input** runs. Retain the two 50/150 slopes, plus the
+number of stops before the first packet. A zero-frame cancellation is valid
+only for the immediate stop after successful play. The second run requires
+nonempty input and checks each finalized WAV against the captured frame count.
 
 For input and output independently, test MMCSS success, fallback success
 and forced denial of both. Only the last should report one `RealtimeDenied`

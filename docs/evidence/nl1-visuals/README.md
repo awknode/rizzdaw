@@ -1,5 +1,19 @@
 # Next Level · Linux development screenshots
 
+## Large mixer · 1920 × 1080
+
+![Eight Bass sends, a kick detector, three inserts and separate track and Return overviews](mixer-large-a3f241a.png)
+
+This is the W2 GPU-rendered kittest fixture at `a3f241a`. It uses 16
+source tracks, eight Returns and simulated stereo meters. Click **L** to
+show all eight sends on Bass, its Kick detector and the Auto Filter,
+Shaper and Squash inserts. Both overview bars fit below the faders.
+The test scrolls the source bank and checks that the first Return and
+Master keep their screen positions. Native mixed-DPI tracking is part of J8.
+
+To reproduce, set `RIZZ_W2_CAPTURE` to a fresh directory name and run
+`cargo test --locked -p rizz-ui --lib -- detached_1920_bank --test-threads=1`.
+
 ## Detachable mixer · Night Market
 
 ![Detached mixer during playback, with Bring back visible in the dock](mixer-pop-out-78c2363.png)
