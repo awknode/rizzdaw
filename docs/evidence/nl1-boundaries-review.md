@@ -7,7 +7,10 @@
   12063, the first unmonitored sample 12064. Testing without M2 distinguishes
   the two values even where an LFO edge previously masked expiry. Includes
   512-frame blocks. Added coverage for disappearing mappings and a pending
-  write crossing a same-file reopen with matching generation.
+  write crossing a same-file reopen. The focused run exposed a mistaken
+  assumption that generations repeat. Reopening creates a fresh controller
+  stamp even for identical bytes. The corrected fixture checks both the
+  rejection of a stale pass and a clean editor under the new session epoch.
 - **26ed140** closes the earlier project admission issue: count the updated
   bank once, then all other readable banks including later tracks and dormant
   or master targets. Writes above 64 fail; clearing remains possible for an

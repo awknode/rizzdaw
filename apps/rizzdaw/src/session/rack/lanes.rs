@@ -434,10 +434,8 @@ mod tests {
         for key in ["vendor", "org.rizzdaw.effect-lanes"] {
             assert_eq!(saved[key], fields[key]);
         }
-        // After reopen, the legacy extension map must not resurrect the
-        // final deleted lane when the edited track omits its field.
-        // Reopening the same bytes can reproduce the owner, lane and edit
-        // generation. Only the session epoch distinguishes this pending pass.
+        // Reopening the same bytes preserves the owner and lane, but the
+        // new controller has its own edit generation and UI session epoch.
         let ctx = egui::Context::default();
         rizz_ui::theme::install(&ctx);
         let epoch = s.studio_epoch();
@@ -454,19 +452,30 @@ mod tests {
             ui.data_mut(|d| d.insert_temp(key, pending.clone()));
         });
         output.textures_delta.clear();
-        let generation = s.edit_generation();
+        let generation = s.edit_generation().unwrap();
         s.open(&path).unwrap();
         assert_ne!(s.studio_epoch(), epoch);
-        assert_eq!(s.edit_generation(), generation);
+        assert_ne!(s.edit_generation().unwrap(), generation);
+        let reopened = read(&s);
+        assert_eq!(reopened, written);
+        assert!(
+            pending
+                .record(&mut s, id, &reopened, point(41, 0.125), false, false)
+                .is_err()
+        );
         let rack = MusicRack::read(s.document().track(id).unwrap())
             .unwrap()
             .unwrap();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             show(&mut s, ui, id, &rack);
+            let key = ui.make_persistent_id(("rack automation", id, s.studio_epoch()));
+            let fresh = ui.data(|d| d.get_temp::<Editor>(key)).unwrap();
+            assert!(fresh.pass.is_none() && fresh.message.is_empty() && fresh.mode == Mode::Read);
         });
         output.textures_delta.clear();
         assert_eq!(s.undo_len(), 0);
         assert_eq!(read(&s), written);
+        // The legacy extension map must not resurrect the final deleted lane.
         let mut cleared = written.clone();
         cleared.points.clear();
         let generation = s.edit_generation().unwrap();
