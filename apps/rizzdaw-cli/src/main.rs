@@ -38,6 +38,7 @@ pub(crate) const EXIT_USAGE: u8 = 64;
 const HELP: &str = r##"RizzDAW headless tools
 
 USAGE:
+    rizzdaw-cli style list
     rizzdaw-cli style --check DIR
     rizzdaw-cli style --generate DIR --seed N
     rizzdaw-cli beat <pulse|breaks|house|empty|rack.json|-> <new.wav> [--bpm N] [--sample audio] [--pad N]
@@ -49,6 +50,7 @@ USAGE:
     rizzdaw-cli review <project> --revision HASH --start TICKS --end TICKS [--track ID ...] [--cancel-file PATH]
     rizzdaw-cli align <reference.wav> <recorded.wav>
     rizzdaw-cli new-song <new-folder> [--bars N] [--bpm N] [--root N] [--scale major|minor] [--swing N]
+    rizzdaw-cli new-song --style ID [--key KEY] [--bars N] [--seed N] --out <new-folder>
     rizzdaw-cli render <project.rizz> <out.wav> [--block N] [--rate R] [--range BARS] [--pcm24] [--plugin-cache FILE]
     rizzdaw-cli validate <project.rizz>
     rizzdaw-cli info <project.rizz>

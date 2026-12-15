@@ -9,6 +9,9 @@ use std::path::Path;
 use rizzdaw_cli::chains::Chain;
 use serde_json::{Value, json};
 
+mod song;
+pub(crate) use song::{arrange, section};
+
 const SCHEMA: &str = include_str!("../../../docs/schema/style.schema.json");
 const LIMIT: u64 = 256 * 1024;
 type Result<T> = std::result::Result<T, String>;
@@ -28,6 +31,9 @@ pub(crate) fn run(args: &[OsString]) -> u8 {
 }
 
 fn command(args: &[OsString]) -> Result<Value> {
+    if matches!(args,[cmd] if cmd=="list") {
+        return song::list();
+    }
     let (dir, seed, check) = match args {
         [flag, dir] if flag == "--check" => (dir, 0, true),
         [flag, dir, opt, seed] if flag == "--generate" && opt == "--seed" => (

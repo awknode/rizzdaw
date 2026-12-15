@@ -331,6 +331,7 @@ pub(super) fn apply(
     }
     let doc = doc.as_ref();
     match op {
+        "style" => crate::style::section(doc, a),
         "rack" => {
             super::rack::replace(extensions, &a["rack"])?;
             Ok(doc.clone())
