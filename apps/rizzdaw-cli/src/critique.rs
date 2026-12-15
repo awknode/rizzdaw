@@ -206,7 +206,9 @@ fn execute(request: &Request, pack: &Value) -> Result<Value, String> {
     if blake3::hash(&final_bytes) != revision {
         return Err("project changed during critique".into());
     }
-    evaluate(&report, pack, &project)
+    let mut result = evaluate(&report, pack, &project)?;
+    result["revision"] = json!(revision.to_string());
+    Ok(result)
 }
 
 fn emit(value: &Value) -> u8 {
@@ -222,13 +224,15 @@ fn emit(value: &Value) -> u8 {
 }
 
 fn command(words: &[String]) -> Result<(Request, Value), String> {
-    let usage = "critique: expected <project.rizz> --style STYLE [--range FIRST:LAST]";
+    let usage =
+        "critique: expected <project.rizz> --style STYLE [--range FIRST:LAST] [--section NAME]";
     let (project, options) = words.split_first().ok_or(usage)?;
     if project.starts_with("--") {
         return Err(usage.into());
     }
     let mut style = None;
     let mut range = None;
+    let mut section = None;
     let mut it = options.iter();
     while let Some(flag) = it.next() {
         let value = it
@@ -238,6 +242,7 @@ fn command(words: &[String]) -> Result<(Request, Value), String> {
         match flag.as_str() {
             "--style" if style.is_none() => style = Some(value.clone()),
             "--range" if range.is_none() => range = Some(value.clone()),
+            "--section" if section.is_none() => section = Some(value.clone()),
             _ => return Err(format!("{flag}: unknown or duplicate option")),
         }
     }
@@ -251,7 +256,31 @@ fn command(words: &[String]) -> Result<(Request, Value), String> {
     if !matches!(request.source, Source::Project { .. }) {
         return Err("critique: expected a .rizz project".into());
     }
-    let pack = load_pack(&style)?;
+    let mut pack = load_pack(&style)?;
+    if let Some(name) = section {
+        // A standalone section starts at bar one. Resolve the original pack
+        // first and keep its entire role list, including any missing tracks.
+        let bars = request
+            .bars
+            .as_ref()
+            .filter(|bars| *bars.start() == 1 && *bars.end() <= 64)
+            .ok_or("--section: specify a standalone range from 1:1 to 1:64")?;
+        let mut parts = pack["sections"]
+            .as_array()
+            .ok_or("Missing sections")?
+            .iter()
+            .filter(|s| {
+                s["name"]
+                    .as_str()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(&name))
+            });
+        let mut part = parts.next().ok_or("--section: unknown section")?.clone();
+        if parts.next().is_some() {
+            return Err("--section: ambiguous section".into());
+        }
+        part["bars"] = json!(*bars.end());
+        pack["sections"] = json!([part]);
+    }
     Ok((request, pack))
 }
 
@@ -1863,6 +1892,29 @@ mod tests {
         assert_eq!(item["severity"], "ok");
         assert_eq!(item["measured"], 1.0);
         assert_eq!(item["target"], 0.9);
+    }
+
+    #[test]
+    fn critique_standalone_drop_uses_all_active_roles_across_the_requested_span() {
+        let parse = |section: &str, range: &str| {
+            command(&[
+                "test.rizz".into(),
+                "--style".into(),
+                "dubstep".into(),
+                "--section".into(),
+                section.into(),
+                "--range".into(),
+                range.into(),
+            ])
+        };
+        let (_, pack) = parse("drop", "1:32").unwrap();
+        let schedule = sections(&pack).unwrap();
+        assert_eq!(schedule.len(), 1);
+        assert_eq!((schedule[0].first, schedule[0].last), (1, 32));
+        assert_eq!(schedule[0].active, ["kick", "snare", "hats", "sub", "bass"]);
+        assert!(parse("Breakdown", "1:32").is_err());
+        assert!(parse("Drop", "2:32").is_err());
+        assert!(parse("Drop", "1:65").is_err());
     }
 
     #[test]
