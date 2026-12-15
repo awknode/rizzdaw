@@ -245,10 +245,8 @@ fn browser_forge_enter_and_track_drop_queue_one_draft_without_editing() {
         app.files.view.favorites.as_slice(),
         ["rizz://Forge/Wobble 1/8T"]
     );
-    assert_eq!(
-        app.session.settings.sound_recent.as_slice(),
-        ["rizz://Forge/Wobble 1/8T"]
-    );
+    // Taking the request is not confirmation from the Forge panel.
+    assert!(app.session.settings.sound_recent.is_empty());
 }
 
 #[test]
@@ -781,6 +779,9 @@ fn browser_enter_guards_pending_import_and_clean_open_changes_epoch_once() {
 fn browser_slot_order_is_checked_and_chain_undo_restores_document() {
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let (mut app, id) = setup(&egui::Context::default(), dir.path());
+    let mut item = Sample::new("rizz://Chains/Slate Punch".into(), "Slate Punch");
+    item.kind = SoundKind::Chain("Slate Punch");
+    app.files.view.samples = Arc::new(vec![item]);
     let before = app.session.document().clone();
     let depth = app.session.undo_len();
     let action = LibraryAction {

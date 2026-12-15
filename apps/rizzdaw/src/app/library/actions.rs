@@ -330,6 +330,8 @@ impl RizzApp {
                     track: id,
                     preset: name,
                 });
+                // The panel still has to admit the track and load the preset.
+                return Ok(());
             }
             (SoundKind::Forge(_), _, _) => return Err("Drop Forge presets onto a track".into()),
             (SoundKind::MusicRack(name), DeviceTarget::Track(id), None) => {
