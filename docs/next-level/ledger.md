@@ -98,7 +98,7 @@ scheduled separately, at most four jobs across the host.
 | U0 | T-221 | A | A | accepted | Hidden Filter gesture `4adba94`, 24 unit and 11 view tests; [25 ranked findings](../evidence/T-221-ux-audit.md) and [re-review](../evidence/T-221-review-linux.md) `fcad558`; `291875b` → `06f889c` |
 | K8 | T-222 | F | F | accepted | Corrected split builds, cycles and CLI tests `470cbed`, [approval](../evidence/T-222-review-linux.md) `01a65eb`, merged `5d3248c`; 7 Studio generator tests passed at `fa8e817` |
 | T5 | T-223 | F | F | blocked | `352bcc9` needs atomic multi-cue undo and modulation coverage |
-| D2 | T-224 | I | A | active | [Windows worksheet](https://github.com/mojomast/rizzdaw/blob/6752f06/docs/handoff/next-level-nl1-windows.md) separates `1d97a8c` from later J1, B7 and W2 checks; [sidechain and mixer captures](https://github.com/mojomast/rizzdaw/tree/ef99035/docs/evidence/nl1-visuals) on task branch |
+| D2 | T-224 | I | A | active | [Windows worksheet](https://github.com/mojomast/rizzdaw/blob/4a70774/docs/handoff/next-level-nl1-windows.md) separates `1d97a8c` from later J1, B7, W2 and Q2 checks; [sidechain and mixer captures](https://github.com/mojomast/rizzdaw/tree/4a70774/docs/evidence/nl1-visuals) on task branch |
 
 ### Routing and windows · 2026-12-14
 
@@ -123,7 +123,7 @@ after the ready wobble critical path. Bases are pinned at assignment.
 | B8 | T-262 | F → A | A | accepted | Original T-233 reservation fulfilled by `task/T-262-nl-b8`, one assignment only. J7 engine numbers and four-call CLI `0bdb035` passed at `57c5658`; [review](../evidence/nl1-routing-style-review.md) `5c369b1` |
 | W0 | T-234 | A | A | accepted | `1420981` → `0c13c46`; [review](../evidence/T-234-review-linux.md) `5df0396`; merged `ff15c9a` |
 | W1 | T-235 | F → A | A | accepted | Local Linux: `7b4c632` → `3150398`, [review](../evidence/nl1-queue-review.md), 3 host + 12 mixer journeys passed, 1 ignored; 31 UI cases passed at `74d6e9f`. [Detach and return capture](https://github.com/mojomast/rizzdaw/tree/ef9903522cfcff96b415cf91844af3e212cdfe2f/docs/evidence/nl1-visuals). J8 native Windows still open |
-| W2 | T-236 | F → lead | A | active | [Review](../evidence/nl1-continuity-review.md) → [interaction and undo approval](../evidence/nl1-library-review.md). `a3f241a` footer visibility and inline sends. GPU recheck and native J8 open |
+| W2 | T-236 | F → lead | A | review | [Interaction and undo approval](../evidence/nl1-library-review.md). `a3f241a` footer and inline sends passed 85 tests and strict Clippy. [GPU capture](https://github.com/mojomast/rizzdaw/blob/4a70774/docs/evidence/nl1-visuals/mixer-large-a3f241a.png). Final review and native J8 open |
 | W3 | T-237 | F | F | blocked | W1; NL2 extra panels |
 
 NL1 gates: J1–J3, J7 (except plugins) and J8. For routing v1 retain

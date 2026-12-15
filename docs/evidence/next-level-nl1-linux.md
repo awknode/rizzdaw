@@ -686,3 +686,14 @@ chain undo and dirty style guards passed. The fifteen failures encountered
 an unnamed selector. `77edc4d` labels both selectors. `8664e6c` connects the
 desktop action handler. Strict Clippy stopped at the W2 accessor on the
 original base. Recheck the corrected integration before U1/U2 acceptance.
+
+### W2 · `a3f241a` overview and insert visibility
+
+`nl1-panorama-e7efddbb63`, base `656919f`, T-236 `a3f241a`: formatting,
+52 UI tests, 21 desktop tests, 12 mixer window tests (one ignored) and
+`cargo clippy --locked -p rizz-ui -p rizzdaw -p rizz-engine --all-targets -- -D warnings`
+passed. The [1920×1080 fixture](https://github.com/mojomast/rizzdaw/blob/4a70774/docs/evidence/nl1-visuals/mixer-large-a3f241a.png)
+shows the lower edge of both overview bars and all eight send rows,
+the duck controls and three inserts on Bass. The test checks both bounds,
+then scrolls the main bank while keeping the first Return and Master fixed.
+This is a kittest GPU render using simulated meter values. J8 remains native.
