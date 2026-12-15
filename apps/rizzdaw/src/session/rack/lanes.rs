@@ -449,10 +449,11 @@ mod tests {
             .record(&mut s, id, &written, point(40, 0.125), true, false)
             .unwrap();
         assert!(pending.pass.is_some());
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let key = ui.make_persistent_id(("rack automation", id, epoch));
             ui.data_mut(|d| d.insert_temp(key, pending.clone()));
         });
+        output.textures_delta.clear();
         let generation = s.edit_generation();
         s.open(&path).unwrap();
         assert_ne!(s.studio_epoch(), epoch);
@@ -460,9 +461,10 @@ mod tests {
         let rack = MusicRack::read(s.document().track(id).unwrap())
             .unwrap()
             .unwrap();
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             show(&mut s, ui, id, &rack);
         });
+        output.textures_delta.clear();
         assert_eq!(s.undo_len(), 0);
         assert_eq!(read(&s), written);
         let mut cleared = written.clone();
