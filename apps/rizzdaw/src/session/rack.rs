@@ -94,6 +94,13 @@ impl Draft {
 }
 
 impl Session {
+    pub(crate) fn rack_draft_pending(&self, ctx: &egui::Context, id: TrackId) -> bool {
+        ctx.data(|d| {
+            d.get_temp::<bool>(egui::Id::unique(("rack draft", self.studio_epoch(), id)))
+                .unwrap_or(false)
+        })
+    }
+
     pub(crate) fn commit_rack(
         &mut self,
         id: TrackId,
@@ -190,6 +197,13 @@ impl Session {
             if !draft.message.is_empty() { ui.label(&draft.message); }
             controls::edit(ui, &mut draft.rack);
         });
-        ui.data_mut(|data| data.insert_temp(key, draft));
+        ui.data_mut(|data| {
+            let pending = draft.base.is_none() && draft.rack != factory::example(0);
+            data.insert_temp(
+                egui::Id::unique(("rack draft", self.studio_epoch(), id)),
+                pending,
+            );
+            data.insert_temp(key, draft);
+        });
     }
 }

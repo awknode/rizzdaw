@@ -82,6 +82,23 @@ impl RizzApp {
         {
             return;
         }
+        if let Some(LibraryAction {
+            kind: SoundKind::MusicRack(_),
+            target,
+        }) = action
+        {
+            let track = match target {
+                LibraryTarget::Selected => self.session.selection().track,
+                LibraryTarget::Track(id) => Some(id),
+                _ => None,
+            };
+            if track.is_some_and(|id| self.session.rack_draft_pending(ctx, id)) {
+                self.shell
+                    .toasts_mut()
+                    .push(Kind::Error, "Apply or revert the pending rack draft first");
+                return;
+            }
+        }
         if let Err(error) = self.dispatch_library(action) {
             self.shell.toasts_mut().push(Kind::Error, error);
         }
@@ -112,6 +129,32 @@ impl RizzApp {
             return Ok(());
         };
         self.files.stop();
+        if matches!(kind, SoundKind::MusicRack(_) | SoundKind::DrumKit(_)) {
+            if self.session.read_only()
+                || self.session.is_saving()
+                || self.session.media.importing()
+                || self.session.recovery_path().is_some()
+                || self.files.style.is_some()
+            {
+                return Err("Finish pending work before loading a rack".into());
+            }
+            if !self.files.view.samples.iter().any(|s| s.kind == kind) {
+                return Err("Rack no longer in catalog".into());
+            }
+        }
+        if let (SoundKind::DrumKit(name), LibraryTarget::Selected) = (kind, &target) {
+            // Use the guarded importer and its beat-undo history, including
+            // the same bounded JSON validation as indexed kit files.
+            let kit = super::racks::kit(name)?;
+            let temp =
+                rizzdaw_cli::Staging::new(&std::env::temp_dir()).map_err(|e| e.to_string())?;
+            let path = temp.path().join("kit.json");
+            std::fs::write(&path, serde_json::to_vec(&kit).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+            self.studio.load_kit(&self.session, &path)?;
+            self.remember_native(kind);
+            return Ok(());
+        }
         let (target, slot) = match target {
             LibraryTarget::Selected => (
                 DeviceTarget::Track(
@@ -148,6 +191,23 @@ impl RizzApp {
             }
         };
         match (kind, target, slot) {
+            (SoundKind::MusicRack(name), DeviceTarget::Track(id), None) => {
+                let rack = super::racks::music(name)?;
+                let track = self.session.document().track(id).ok_or("Missing track")?;
+                if rizz_engine::mix::MusicRack::read(track)?.is_some()
+                    || track.native_instrument().is_some()
+                    || crate::session::track_tone::assigned(self.session.document(), id)?.is_some()
+                    || track
+                        .passthrough()
+                        .as_json()
+                        .is_some_and(|s| s.contains("org.rizzdaw.forge"))
+                {
+                    return Err(
+                        "Track already has a rack or instrument · choose another track".into(),
+                    );
+                }
+                self.session.commit_rack(id, Some(&rack))?;
+            }
             (SoundKind::Inspire(name), DeviceTarget::Track(id), None) => self
                 .session
                 .set_track_tone(id, Some(Tone::named(name).ok_or("Unknown Inspire preset")?))?,

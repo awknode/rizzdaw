@@ -40,9 +40,24 @@ desired arrangement lane, or drop an effect or chain on a device **+** to
 choose the insertion point. Undo removes the entire insertion.
 
 Glass Orchard creates a fresh project with the sibling `rizzdaw-cli`; save
-before creating it. Style preview is in the first-run chooser. The Kits
-category supports indexed drum racks and kit samples. Forge presets and
-general instrument racks still need a registered source and assignment path.
+before creating it. Style preview is in the first-run chooser. Forge presets
+are not in this catalog.
+
+## Factory racks and beats
+
+Search `type:rack` for **Crosswind** and **Understory** (native synth layers
+and splits), **Side light** (parallel effects) or **Empty** (direct FX path).
+Click or press Space for a one-bar phrase at project tempo through the rack.
+Enter assigns it to the selected track; dragging to a lane targets that track.
+Use an editable regular track without a rack or assigned instrument. Synth
+layers need native MIDI clips to play in the arrangement. Undo restores the
+previous track. Use the rack editor to replace an existing rack deliberately.
+
+Search `type:kit` for **Pulse beat**, **House beat** and **Breaks beat**
+alongside indexed kits. Click or press Space to audition a bar at project
+tempo. Enter loads the beat in Drums; use **Undo beat** there to restore the
+previous beat. Loading a beat does not insert a clip. The browser omits the
+silent empty drum template and skips unavailable presets.
 
 ## Preview and use
 

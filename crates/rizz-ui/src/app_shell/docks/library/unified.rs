@@ -136,7 +136,7 @@ impl Sample {
         if popup || !r.enabled() || ui.ctx().text_edit_focused() || !ui.input(|i| i.focused) {
             return;
         }
-        if r.drag_started() && !matches!(self.kind, SoundKind::Style(_)) {
+        if r.drag_started() && !matches!(self.kind, SoundKind::Style(_) | SoundKind::DrumKit(_)) {
             r.dnd_set_drag_payload(self.kind);
         }
         if let Some(activation) = super::activation(ui, &r, popup) {
@@ -150,19 +150,24 @@ impl Sample {
                 SoundKind::Device(_) | SoundKind::Chain(_) if !space => {
                     LibraryAction::send(ui.ctx(), self.kind, LibraryTarget::Selected)
                 }
-                SoundKind::Inspire(_) | SoundKind::Device(_) | SoundKind::Chain(_) => {
-                    actions.push(if view.null_audio {
-                        DockAction::InspectSound(self.path.clone())
-                    } else {
-                        self.preview_action(view.preview.as_deref() == Some(&self.path))
-                    })
-                }
+                SoundKind::Inspire(_)
+                | SoundKind::Device(_)
+                | SoundKind::Chain(_)
+                | SoundKind::MusicRack(_)
+                | SoundKind::DrumKit(_) => actions.push(if view.null_audio {
+                    DockAction::InspectSound(self.path.clone())
+                } else {
+                    self.preview_action(view.preview.as_deref() == Some(&self.path))
+                }),
                 _ => return,
             }
         }
         r.on_hover_text(match self.kind {
             SoundKind::Style(_) => "Create and open a fresh song with the companion CLI",
-            SoundKind::Inspire(_) => "Click to audition · Enter to assign · Drag to a track",
+            SoundKind::DrumKit(_) => "Click or Space to audition · Enter to load in Drums",
+            SoundKind::MusicRack(_) | SoundKind::Inspire(_) => {
+                "Click to audition · Enter to assign · Drag to a track"
+            }
             _ => "Space to audition · Click or Enter to insert on the selected track",
         });
     }
