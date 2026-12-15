@@ -147,6 +147,11 @@ impl Studio {
         } else {
             layout::Layout::load(&paths.local)
         };
+        // Appearance is app chrome, so it is applied before the first frame;
+        // shared windows observe the same process-wide accent override when
+        // they construct their own palettes.
+        rizzdaw_rune::design::set_accent_override(layout.accent);
+        let style = session::style_for_direction(layout.theme);
         let clip = usize::from(
             song.doc()
                 .tracks()
@@ -193,7 +198,7 @@ impl Studio {
             frame: None,
             song,
             anchor,
-            style: Style::Precision,
+            style,
             track: 0,
             clip,
             first: 0,
@@ -529,6 +534,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         cx.reduced_motion(true);
     }
     let (w, h) = cx.window_size();
+    cx.help_look(s.direction().tokens().help_look());
     let palette = Palette::new(s.style, w, h, cx.env().scale);
     let scale = palette.scale;
     let top = 124.0 * scale;
@@ -647,7 +653,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let footer_text = if s.output.busy() {
         "Rendering WAV snapshot…    /    You can keep editing".to_string()
     } else if !s.notice.is_empty() {
-        s.notice.chars().take(82).collect()
+        s.notice.clone()
     } else if s.record.active() {
         "Take active  /  Record → Stop, then commit or cancel".into()
     } else if s.song.ctl.offline_inserts() > 0 {
@@ -671,36 +677,55 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             song.peaks.len()
         )
     };
-    tree = tree.child(
-        el().absolute(0.0, h - footer)
-            .size(w, footer)
-            .fill(palette.panel)
-            .child(
-                palette
-                    .label(footer_text, 11., 500., palette.dim)
-                    .absolute(16. * scale, 6. * scale),
-            )
-            .child(
-                palette
-                    .label(
-                        format!(
-                            "{}    /    {}",
-                            if s.lost {
-                                "OFFLINE"
-                            } else if s.null {
-                                "NULL AUDIO"
-                            } else {
-                                "DEVICE"
-                            },
-                            s.link.label()
-                        ),
-                        10.,
-                        650.,
-                        palette.accent,
-                    )
-                    .absolute(w - 205. * scale, 7. * scale),
-            ),
-    );
+    let device = if s.lost {
+        "OFFLINE"
+    } else if s.null {
+        "NULL AUDIO"
+    } else {
+        "DEVICE"
+    };
+    // The footer is one-line chrome, not two absolutely positioned strings
+    // racing each other. Reserve the right-hand status lane before truncating
+    // the message; at genuinely narrow widths the link half of the status
+    // drops away first, then the lane itself.
+    let compact_status = w < 850. * scale;
+    let status_text = if compact_status {
+        device.to_owned()
+    } else {
+        format!("{}    /    {}", device, s.link.label())
+    };
+    let show_status = w >= 420. * scale;
+    let status_x = w - 205. * scale;
+    let text_right = if show_status {
+        status_x - 14. * scale
+    } else {
+        w - 10. * scale
+    };
+    let footer_text_w = (text_right - 16. * scale).max(24. * scale);
+    let mut footer_el = el()
+        .absolute(0.0, h - footer)
+        .size(w, footer)
+        .fill(palette.panel)
+        .child(
+            palette
+                .label(&footer_text, 11., 500., palette.dim)
+                .key("footer-message")
+                .size(footer_text_w, 15. * scale)
+                .truncate()
+                .help_when_truncated(footer_text)
+                .absolute(16. * scale, 6. * scale),
+        );
+    if show_status {
+        footer_el = footer_el.child(
+            palette
+                .label(status_text, 10., 650., palette.accent)
+                .key("footer-status")
+                .size(195. * scale, 14. * scale)
+                .truncate()
+                .absolute(status_x, 7. * scale),
+        );
+    }
+    tree = tree.child(footer_el);
     if s.link.open && s.prompt.is_none() {
         tree = tree.child(link::view(s, &palette, w, h).absolute(0., 0.));
     }
@@ -720,6 +745,9 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
 }
 
 pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if menus::keyboard(s, event, tx) {
+        return true;
+    }
     // Shifted digit chords (Ctrl+Shift+2…) cannot match Key::Command('2'):
     // Shift remaps the digit's character, so they arrive as Command('@') on a
     // US layout — and as something else again on others. Match the physical
@@ -787,6 +815,7 @@ pub(crate) fn studio_key_capture(s: &mut Studio, event: &rune::KeyEvent, tx: &mu
         || s.link.open
         || s.dock.modal()
         || s.menus.is_open()
+        || s.menus.access_keys_active()
     {
         return false;
     }
@@ -838,9 +867,9 @@ fn main() -> anyhow::Result<()> {
         poll: Some(poll),
         on_key: Some(studio_key),
         scenes: &[
-            ("precision", |s: &mut Studio| s.style = Style::Precision),
-            ("instrument", |s| s.style = Style::Instrument),
-            ("minimal", |s| s.style = Style::Minimal),
+            ("precision", |s: &mut Studio| s.set_style(Style::Precision)),
+            ("instrument", |s| s.set_style(Style::Instrument)),
+            ("minimal", |s| s.set_style(Style::Minimal)),
             ("mixer", |s| s.switch(Page::Mixer)),
             ("devices", |s| s.switch(Page::Devices)),
             ("edit", |s| s.switch(Page::Edit)),
@@ -874,6 +903,7 @@ fn main() -> anyhow::Result<()> {
     // necessary because focused controls otherwise consume Space before AppSpec::on_key.
     let mut app = app
         .on_key_capture(studio_key_capture)
+        .modifier_keys()
         .on_placement(float::record_placement)
         .on_close_request(session::close_request)
         .on_quit_request(session::quit_request);
