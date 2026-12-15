@@ -39,6 +39,43 @@ fn presets_are_strict_native_only_and_portable() {
 }
 
 #[test]
+fn browser_midi_refuses_orphan_forge_mapping_and_bypassed_rack() {
+    let root = Staging::new(&std::env::temp_dir()).unwrap();
+    let mut s = Session::new(&AppOptions {
+        null_audio: true,
+        paths: Some(AppPaths::under(root.path())),
+        ..Default::default()
+    })
+    .unwrap();
+    let mut rack = factory::example(2);
+    rack.bypass = true;
+    let roll = crate::midi::MidiStudio::default();
+    for data in [
+        json!({(rizz_engine::forge_node::lanes::RACK_KEY): {}}),
+        json!({(MusicRack::KEY): rack}),
+    ] {
+        let id = TrackId::new();
+        s.commit_mix(
+            "Fixture",
+            Some((id, "Keys".into(), Rgb::new(1, 2, 3))),
+            None,
+            |t| Ok((t.id() == id).then(|| Passthrough::from_json(data.to_string()))),
+        )
+        .unwrap();
+        let before = s.document().clone();
+        let selection = s.selection();
+        let depth = s.undo_len();
+        let result =
+            crate::studio::pattern::Edit::browser(&s, Ticks(960), &roll, Some(id), &Arc::new(()));
+        assert!(matches!(result, Err(e) if e.contains("without a rack or Forge")));
+        assert!(!s.media.importing());
+        assert!(Arc::ptr_eq(s.document(), &before));
+        assert_eq!(s.selection(), selection);
+        assert_eq!(s.undo_len(), depth);
+    }
+}
+
+#[test]
 fn one_edit_undo_redo_reopen_and_clear_keep_siblings() {
     let root = Staging::new(&std::env::temp_dir()).unwrap();
     let mut s = Session::new(&AppOptions {

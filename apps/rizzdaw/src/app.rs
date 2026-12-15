@@ -145,10 +145,7 @@ impl RizzApp {
         }
         let was_available = self.link_available();
         // begin_frame can commit an already completed pattern render.
-        self.files.check_midi_epoch(self.session.studio_epoch());
-        if self.files.escape_pressed(&ctx) {
-            self.files.cancel_midi();
-        }
+        self.files.guard_midi_publication(&ctx, &self.session);
         if let Err(e) = self.session.begin_frame() {
             self.windows.error = Some(e);
             self.after_save = None;

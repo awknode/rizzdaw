@@ -246,6 +246,7 @@ fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, Str
 }
 
 struct PendingMidi {
+    target: Option<rizz_core::TrackId>,
     reply: pattern::Pending,
     _permit: Arc<()>,
     path: String,
@@ -415,6 +416,20 @@ impl Library {
         self.midi = None;
     }
 
+    pub(super) fn guard_midi_publication(&mut self, ctx: &egui::Context, session: &crate::Session) {
+        self.check_midi_epoch(session.studio_epoch());
+        // A local rack draft doesn't advance the document generation.
+        if self.escape_pressed(ctx)
+            || self
+                .midi
+                .as_ref()
+                .and_then(|m| m.target)
+                .is_some_and(|id| session.rack_draft_pending(ctx, id))
+        {
+            self.cancel_midi();
+        }
+    }
+
     pub(super) fn check_midi_epoch(&mut self, epoch: u64) {
         if self.midi.as_ref().is_some_and(|m| m.epoch != epoch) {
             self.cancel_midi();
@@ -441,6 +456,7 @@ impl Library {
         let permit = Arc::new(());
         let edit = pattern::Edit::browser(session, rizz_core::Ticks(at), &roll, target, &permit)?;
         self.midi = Some(PendingMidi {
+            target,
             reply: session.import_pattern(edit)?,
             _permit: permit,
             epoch: session.studio_epoch(),

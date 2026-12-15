@@ -711,6 +711,41 @@ fn browser_midi_refuses_missing_selection_competition_and_stale_or_blocked_plus(
 }
 
 #[test]
+fn browser_midi_rack_draft_vetoes_admission_and_late_publication() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let ctx = egui::Context::default();
+    let (mut app, id) = setup(&ctx, dir.path());
+    let mut p = midi_request(&mut app, &dir.path().join("Keys.mid"));
+    let draft = egui::Id::unique(("rack draft", app.session.studio_epoch(), id));
+    let before = app.session.document().clone();
+    let selection = app.session.selection();
+    let depth = app.session.undo_len();
+    ctx.data_mut(|m| m.insert_temp(draft, true));
+    for destination in [
+        MidiDestination::Selected(Some(id)),
+        MidiDestination::Lane(id, 960),
+    ] {
+        p.destination = destination;
+        assert!(
+            app.browser_midi(&ctx, p.clone())
+                .unwrap_err()
+                .contains("pending rack")
+        );
+        assert!(!app.session.media.importing() && app.files.midi.is_none());
+    }
+    ctx.data_mut(|m| m.insert_temp(draft, false));
+    app.browser_midi(&ctx, p).unwrap();
+    ctx.data_mut(|m| m.insert_temp(draft, true));
+    app.files.guard_midi_publication(&ctx, &app.session);
+    settle_browser_midi(&mut app);
+    assert!(app.session.rack_draft_pending(&ctx, id));
+    assert!(Arc::ptr_eq(&before, app.session.document()));
+    assert_eq!(app.session.selection(), selection);
+    assert_eq!(app.session.undo_len(), depth);
+    assert!(app.files.view.recent.is_empty());
+}
+
+#[test]
 fn browser_midi_host_escape_vetoes_ready_publication_and_same_frame_plus() {
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let ctx = egui::Context::default();

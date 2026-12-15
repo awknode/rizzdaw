@@ -372,8 +372,10 @@ impl Edit {
             let metadata: Value =
                 serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))
                     .map_err(|_| "Unreadable MIDI destination metadata")?;
-            if track.native_instrument().is_some()
-                || metadata.get("org.rizzdaw.forge").is_some()
+            if crate::media::freeze::forge::present(track)
+                || metadata
+                    .get(rizz_engine::forge_node::lanes::RACK_KEY)
+                    .is_some()
                 || MusicRack::read(track)?.is_some()
                 || v2::Patch::read(track)?.role != v2::Role::Track
             {

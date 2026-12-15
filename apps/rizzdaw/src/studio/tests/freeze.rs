@@ -50,6 +50,31 @@ fn arm_meter_releases_when_selection_changes_without_retargeting() {
 }
 
 #[test]
+fn browser_midi_refuses_score_only_wrapper_outside_placement_range() {
+    let (_case, mut s, studio) = setup();
+    let track = s.selection().track.unwrap();
+    let source = &s.document().track(track).unwrap().clips()[0];
+    let clip = (**source)
+        .clone()
+        .with_id(ClipId::new())
+        .with_passthrough(Passthrough::from_json(
+            json!({(rizz_engine::forge_score::KEY): {}}).to_string(),
+        ));
+    let at = clip.end();
+    s.apply(ModelAction::Edit(EditCommand::AddClip { track, clip }))
+        .unwrap();
+    let before = s.document().clone();
+    let selection = s.selection();
+    let depth = s.undo_len();
+    let result = pattern::Edit::browser(&s, at, &studio.midi, Some(track), &Arc::new(()));
+    assert!(matches!(result, Err(e) if e.contains("without a rack or Forge")));
+    assert!(!s.media.importing());
+    assert!(Arc::ptr_eq(s.document(), &before));
+    assert_eq!(s.selection(), selection);
+    assert_eq!(s.undo_len(), depth);
+}
+
+#[test]
 fn browser_midi_keeps_private_roll_and_declines_frozen_lane() {
     let (_case, mut s, mut studio) = setup();
     let id = s.selection().track.unwrap();
