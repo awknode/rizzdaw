@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "meta": {
+    "name": "Latchkey Rain",
+    "description": "A muted key figure drops out to expose a stepped 808 and tiny bursts of pitched metal.",
+    "bpm": {"min":140,"default":144,"max":150}, "feel":"half-time",
+    "keys":["Fm"], "tags":["trap","808","hat rolls","dark keys"]
+  },
+  "tracks": [
+    {
+      "role":"kick",
+      "source":{"rack":{"version":2,"length":32,"swing":0,"pads":[
+        {"sound":"kick","gain_db":0,"steps":[125,0,0,0, 0,0,96,0, 0,0,0,115, 0,0,0,0],
+         "extra":[[122,0,0,92, 0,0,0,0, 0,0,117,0, 0,0,107,0],
+                  [0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0],
+                  [0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0]]},
+        {"sound":"perc","pitch":-6,"gain_db":-12,"cycle":16,"steps":[93,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0]},
+        {"sound":"kick","pitch":5,"decay_ms":55,"gain_db":-9,"cycle":16,"steps":[97,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0]},
+        {"sound":"hat","gain_db":-20,"cycle":16,"steps":[72,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0]}
+      ]}}, "chain":[], "mix":{"gain_db":-3,"pan":0}
+    },
+    {
+      "role":"snare",
+      "source":{"rack":{"version":2,"length":16,"swing":0,"pads":[
+        {"sound":"snare","gain_db":0,"steps":[0,0,0,0, 0,0,0,0, 122,0,0,0, 0,0,0,0]},
+        {"sound":"clap","pitch":-2,"gain_db":-5,"steps":[0,0,0,0, 0,0,0,0, 109,0,0,0, 0,0,0,0]},
+        {"sound":"perc","pan":-29,"pitch":7,"gain_db":-8,"steps":[0,0,0,0, 0,57,0,0, 0,0,0,0, 0,0,0,0]},
+        {"sound":"snare","pan":27,"pitch":5,"gain_db":-12,"steps":[0,0,0,0, 0,0,0,0, 0,0,0,0, 0,52,0,0]}
+      ]}}, "chain":[], "mix":{"gain_db":-4,"pan":0}
+    },
+    {
+      "role":"hats",
+      "source":{"rack":{"version":2,"length":32,"swing":9,"pads":[
+        {"sound":"hat","gain_db":0,"decay_ms":43,"steps":[98,0,62,0, 90,0,56,74, 0,0,79,0, 97,0,59,0],
+         "extra":[[92,0,65,0, 79,0,0,0, 0,55,82,0, 85,64,76,0],
+                  [0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0],
+                  [0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0]],
+         "expression":[
+           {"ratchets":[1,1,1,1, 1,1,1,3, 1,1,1,1, 1,1,1,1]},
+           {"ratchets":[1,1,1,1, 1,1,1,1, 1,1,1,1, 1,2,4,1],
+            "pitch":[0,0,0,0, 0,0,0,0, 0,0,0,0, 0,-3,-7,0]}, {}, {}]},
+        {"sound":"hat","decay_ms":178,"gain_db":-6,"pan":38,"cycle":16,"steps":[0,0,0,0, 0,0,0,0, 0,0,89,0, 0,0,0,0]},
+        {"sound":"hat","pitch":8,"gain_db":-9,"pan":-44,"cycle":16,"steps":[0,0,0,49, 0,0,0,0, 0,0,0,0, 63,0,0,0]},
+        {"sound":"perc","pitch":10,"gain_db":-13,"steps":[0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,64]}
+      ]}}, "chain":[], "mix":{"gain_db":-7,"pan":0}
+    },
+    {
+      "role":"bass",
+      "source":{
+        "compose":{"style":"bass","root":41,"scale":"minor","tone":"Silk","progression":[1,1,3,2,1,4,3,2]},
+        "forge":{"version":1,"preset":"Long Chute","route":[],"set":{
+          "mode":"mono","glide.time":0,"osc1.table":"Basic","osc1.pos":0.055,"osc1.level":0.78,
+          "osc2.level":0,"filter1.mode":"low","filter1.cutoff":0.43,"filter1.drive":0.16,
+          "env1.attack":0.0004,"env1.decay":0.69,"env1.sustain":0.27,"env1.release":0.46
+        }}
+      }, "chain":[], "mix":{"gain_db":-2,"pan":0}
+    },
+    {
+      "role":"chords",
+      "source":{"compose":{"style":"chords","root":53,"scale":"minor","tone":"Silk","progression":[1,1,3,2,1,4,3,2]}},
+      "chain":[{"type":"builtin.filter","enabled":true,"params":{"mode":0,"freq_hz":880,"slope":1}}],
+      "mix":{"gain_db":-6,"pan":-0.08}
+    }
+  ],
+  "sections":[
+    {"name":"Porch","bars":4,"energy":0.44,"active":["chords","hats"],"variations":[0,4]},
+    {"name":"Drop","bars":8,"energy":1,"active":["kick","snare","hats","bass","chords"],"variations":[0,4]},
+    {"name":"Blackout","bars":4,"energy":0.86,"active":["kick","snare","bass"],"variations":[2,6]},
+    {"name":"Answer","bars":4,"energy":0.97,"active":["kick","snare","hats","bass","chords"],"variations":[4,0]}
+  ],
+  "mix":{
+    "buses":[],"sends":[],"ducks":[{"track":"bass","duck_from":"kick","duck_db":4}],
+    "master":[{"type":"builtin.limiter","enabled":true,"params":{"drive_db":6,"ceiling_db":-1.6}}],
+    "targets":{"integrated_lufs":[-16,-9],"true_peak_estimate_dbtp":-1,"sub_mono_below_hz":100,"tilt_db_per_octave":[-7,-1],"sidechain_dip_db":[2,6]}
+  },
+  "agent":[{"request":"Tuck the rolls behind the keys","actions":[{"op":"mix","track":"hats","volume_db":-10}]}]
+}
