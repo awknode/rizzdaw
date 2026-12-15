@@ -50,10 +50,74 @@ impl SoundKind {
 }
 
 impl Sample {
+    /// Factory identity is the full catalog name, including any slash in a
+    /// division. The path is a shelf key, never a filesystem lookup.
+    pub fn forge(p: &'static rizz_dsp::forge::presets::Preset) -> Self {
+        let note = |key: u8| {
+            let pitch = ROOTS[usize::from(key % 12)];
+            format!("{pitch}{}", i16::from(key / 12) - 1)
+        };
+        let [lo, hi] = p.key_range;
+        let mut item = Self::new(format!("rizz://Forge/{}", p.name), "");
+        item.kind = SoundKind::Forge(p.name);
+        item.name = p.name.into();
+        item.category = "Forge".into();
+        item.factory = true;
+        item.forge = Some(p);
+        item.key = format!("{}–{}", note(lo), note(hi));
+        item.tags = format!("{} · {} · {} · {}", p.bank, p.genre, p.character, item.key);
+        item.index_metadata();
+        item.search.push(' ');
+        item.search.push_str(&normalize(&p.tags.join(" ")));
+        item
+    }
+
     pub(super) fn matches_term(&self, term: &str) -> bool {
         let Some((field, query)) = term.split_once(':') else {
             return self.search.contains(term);
         };
+        if let Some(p) = self.forge {
+            let tag = |value: &str| {
+                value
+                    .split_whitespace()
+                    .any(|word| word.eq_ignore_ascii_case(query))
+            };
+            match field {
+                "genre" => return tag(p.genre),
+                "character" => return tag(p.character),
+                "bank" => {
+                    return tag(p.bank)
+                        || p.tags
+                            .first()
+                            .is_some_and(|s| s.eq_ignore_ascii_case(query));
+                }
+                "key" => {
+                    let [lo, hi] = p.key_range;
+                    let pitch_len = if query.as_bytes().get(1) == Some(&b'#') {
+                        2
+                    } else {
+                        1
+                    };
+                    let Some((pitch, octave)) = query.split_at_checked(pitch_len) else {
+                        return false;
+                    };
+                    let Some(i) = ROOTS
+                        .iter()
+                        .position(|root| root.eq_ignore_ascii_case(pitch))
+                    else {
+                        return false;
+                    };
+                    if octave.is_empty() {
+                        return (lo..=hi).any(|k| usize::from(k % 12) == i);
+                    }
+                    return octave.parse::<i8>().is_ok_and(|n| {
+                        let key = (i16::from(n) + 1) * 12 + i as i16;
+                        (i16::from(lo)..=i16::from(hi)).contains(&key)
+                    });
+                }
+                _ => {}
+            }
+        }
         match field {
             "key" => self
                 .key
@@ -152,6 +216,7 @@ impl Sample {
                 }
                 SoundKind::Style(_)
                 | SoundKind::Inspire(_)
+                | SoundKind::Forge(_)
                 | SoundKind::Device(_)
                 | SoundKind::Chain(_)
                 | SoundKind::MusicRack(_)
@@ -170,6 +235,9 @@ impl Sample {
         r.on_hover_text(match self.kind {
             SoundKind::Style(_) => "Space to audition · Click or Enter to create a fresh song",
             SoundKind::DrumKit(_) => "Click or Space to audition · Enter to load in Drums",
+            SoundKind::Forge(_) => {
+                "Click or Space to audition · Enter or drag to a track to open a Forge draft"
+            }
             SoundKind::MusicRack(_) | SoundKind::Inspire(_) => {
                 "Click to audition · Enter to assign · Drag to a track"
             }
@@ -181,6 +249,69 @@ impl Sample {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn browser_forge_fields_ranges_tag_sorts_and_shelves() {
+        let items = Arc::new(
+            rizz_dsp::forge::presets::ALL
+                .iter()
+                .map(Sample::forge)
+                .collect::<Vec<_>>(),
+        );
+        let mut r = Results::default();
+        r.update(
+            &items,
+            "TYPE:forge bank:wobble genre:dubstep character:growl key:C#1",
+        );
+        assert!(r.rows.len() > 1);
+        assert!(
+            r.rows
+                .iter()
+                .all(|&i| items[i].forge.unwrap().character == "growl")
+        );
+        for query in [
+            "genre:growl",
+            "character:dubstep",
+            "bank:wobble key:F3",
+            "key:🎹",
+        ] {
+            r.update(&items, query);
+            assert!(r.rows.is_empty(), "{query}");
+        }
+        r.update(&items, "type:forge 1/8T wide key:E3");
+        assert_eq!(r.rows.len(), 1);
+        assert_eq!(items[r.rows[0]].path, "rizz://Forge/Wobble 1/8T");
+        for sort in [4, 5] {
+            let mut sorted = Results {
+                sort,
+                ..Default::default()
+            };
+            sorted.update(&items, "type:forge");
+            let key = |i: usize| {
+                let p = items[i].forge.unwrap();
+                (
+                    if sort == 4 { p.genre } else { p.character },
+                    normalize(p.name),
+                )
+            };
+            assert!(sorted.rows.windows(2).all(|w| key(w[0]) <= key(w[1])));
+        }
+        let pins = Arc::new(vec![items[3].path.clone(), items[0].path.clone()]);
+        let mut shelf = Results {
+            shelf: 3,
+            favorites: Arc::downgrade(&pins),
+            ..Default::default()
+        };
+        shelf.update(&items, "forge");
+        assert_eq!(shelf.rows, [0, 3]);
+        let mut recent = Results {
+            shelf: 4,
+            recent: Arc::downgrade(&pins),
+            sort: 4,
+            ..Default::default()
+        };
+        recent.update(&items, "forge");
+        assert_eq!(recent.rows, [3, 0]);
+    }
     #[test]
     fn browser_drop_on_empty_device_slot_emits_exact_owner_and_index() {
         use crate::views::devices::{DeviceChainData, DeviceChainView};

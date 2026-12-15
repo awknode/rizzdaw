@@ -147,6 +147,9 @@ fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, Str
         return Ok(Audio::new(render(cancel)?, 48000, false, recipe.title));
     }
     if let Some((kind, key)) = recipe.effect {
+        if let SoundKind::Forge(name) = kind {
+            return audition::forge(name, key, recipe.tempo, cancel);
+        }
         if matches!(kind, SoundKind::MusicRack(_) | SoundKind::DrumKit(_)) {
             return racks::preview(kind, key, recipe.tempo, recipe.title, cancel);
         }
@@ -213,6 +216,7 @@ fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, Str
 }
 
 pub(super) struct Library {
+    forge: Option<actions::PendingForge>,
     epoch: Option<u64>,
     style_preview: Option<StylePreview>,
     style: Option<actions::PendingStyle>,
@@ -232,6 +236,7 @@ impl Library {
 
     pub fn new(root: Option<&Path>) -> Self {
         let mut library = Self {
+            forge: None,
             epoch: None,
             style_preview: None,
             style: None,
@@ -252,6 +257,7 @@ impl Library {
     }
 
     pub fn refresh(&mut self, root: Option<&Path>) {
+        self.forge = None;
         self.stop();
         self.view.wave = None;
         self.view.folder = root.map(|p| p.to_string_lossy().into_owned().into());
@@ -284,6 +290,7 @@ impl Library {
             if matches!(
                 item.kind,
                 SoundKind::Device(_)
+                    | SoundKind::Forge(_)
                     | SoundKind::Chain(_)
                     | SoundKind::MusicRack(_)
                     | SoundKind::DrumKit(_)
@@ -357,7 +364,18 @@ impl Library {
         visible: bool,
     ) -> Result<(), String> {
         self.view.null_audio = null_audio;
-        self.key = SoundKind::audition_key(ctx);
+        let key = SoundKind::audition_key(ctx);
+        if key != self.key
+            && self
+                .view
+                .preview
+                .as_deref()
+                .is_some_and(|path| path.starts_with("rizz://Forge/"))
+        {
+            self.stop();
+            self.view.wave = None;
+        }
+        self.key = key;
         if (null_audio && !self.silent) || !visible {
             self.stop();
         }
