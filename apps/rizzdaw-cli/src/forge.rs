@@ -74,8 +74,14 @@ impl<'a> ProjectForge<'a> {
         if lanes.lanes.iter().any(|l| l.device == slot.id) {
             return Err(invalid("Unresolved Forge automation"));
         }
+        let patch: Value = serde_json::from_str(&slot.patch_json)?;
+        // The native writer compares the round-tripped slot byte for byte.
+        // Refuse an unsaveable draft before publishing or admitting it live.
+        if serde_json::to_vec(&patch)? != slot.patch_json.as_bytes() {
+            return Err(invalid("Use canonical saved patch JSON"));
+        }
         let inputs = Inputs {
-            patch: serde_json::from_str(&slot.patch_json)?,
+            patch,
             automation: json!([]),
             macros: json!({}),
             modulators: json!([]),
@@ -108,12 +114,20 @@ impl<'a> ProjectForge<'a> {
         if !(1..=256).contains(&track.clips().len()) {
             return Err(invalid("Expected 1–256 instrument clips"));
         }
-        let source = self.bind(track, &slot)?;
-        let patch: Value = serde_json::from_str(&slot.patch_json)?;
-        // Compare canonical wire bytes, not a JSON Value to a string value.
-        if serde_json::to_vec(&patch)? != slot.patch_json.as_bytes() {
-            return Err(invalid("Use canonical saved patch JSON"));
+        rizz_engine::freeze::ensure_editable(track).map_err(io::Error::other)?;
+        for clip in track.clips() {
+            let fields: Value = serde_json::from_str(clip.passthrough().as_json().unwrap_or("{}"))?;
+            if fields["org.rizzdaw.pattern"]["instrument"] != "synth"
+                || fields.get("org.rizzdaw.freeze").is_some()
+                || fields.get("org.rizzdaw.flow-freeze").is_some()
+                || fields.get(rizz_engine::forge_score::KEY).is_some()
+            {
+                return Err(invalid(
+                    "Convert only editable synth clips on a dedicated track",
+                ));
+            }
         }
+        let source = self.bind(track, &slot)?;
         let clips: Vec<_> = track.clips().iter().map(|clip| (**clip).clone()).collect();
         let mut tracks = doc.tracks().to_vec();
         let index = tracks
@@ -152,6 +166,9 @@ impl<'a> ProjectForge<'a> {
             .with_passthrough(Passthrough::from_json(fields.to_string()));
         tracks[index] = Arc::new(base.with_clip(Arc::new(wrapper)));
         let candidate = shadow.with_media(Arc::new(reference)).with_tracks(tracks);
+        if rizz_core::validate::has_errors(&rizz_core::validate(&candidate)) {
+            return Err(invalid("Invalid converted Forge project"));
+        }
         let result = candidate
             .track(owner)
             .ok_or_else(|| invalid("Missing converted track"))?;
