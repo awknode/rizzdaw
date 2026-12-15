@@ -96,3 +96,16 @@ The high-slot release, stereo cascade and sustain tests ran on this pin.
 The four-note mean passed the 5% limit in each run. The largest observed
 callback increased from 1.088 to 1.343 ms. The 40× offline target and
 heavy 10 ms deadline remain open. [All 15 measurements and commands](https://github.com/mojomast/rizzdaw/blob/6a245885861f5cf191e3357cf72a18641195e008/docs/evidence/T-277-forge-cost-linux.md).
+
+## Third stereo comparison and V9 integration
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/compare_forge.py b5a56c9fbb4495082c5647898956c0ad06a779c1`
+completed in `nl1-forgeab-b140b5d558`. The probe verified the frozen
+`b75e376` baseline, then compared all 20 files. **0 of 432,416 samples
+differed**, including both stereo channels and signed zeros.
+
+`nl1-forgeunion-dcdc4ecd83` ran the V9 integration commands above on
+tree `0c8a5626743cc44205f66a61cfcfe449861c2b11` (`bb0902c` plus `6a24588`),
+also running `cargo test --locked --release -p rizz-engine --test forge_wobble -- --test-threads=1`.
+**84 passed, zero failed or ignored**; formatting and strict Clippy passed.
+This was a separate build. The preview at `cd34ad1` still uses the earlier DSP.
