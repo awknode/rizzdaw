@@ -3,7 +3,8 @@ use crate::{AppOptions, AppPaths, project};
 use egui_kittest::{Harness, kittest::Queryable};
 use rizz_core::{
     Clip, ClipId, MediaId, MediaRef, NativeInstrumentSlot, Passthrough, Rgb, Ticks, Track,
-    document::Blake3Hex, engine_api::EngineCommandSink,
+    document::Blake3Hex,
+    engine_api::{EngineCommandSink, TransportCmd},
 };
 use rizz_engine::{
     DspProcessorFactory, Engine, EngineConfig, MediaCacheProvider, NoPlugins, OfflineRenderer,
@@ -254,6 +255,34 @@ fn forge_selector_creates_exact_plain_lane_and_remembers_only_live_controls() {
     let s = h.state_mut();
     settle(s);
     assert_eq!(controls(s.document())[0].points[0].value, 800.);
+    // Interpolation, unlike a held value, depends on the playhead. Use the
+    // controller seek directly so the null driver cannot advance this tick.
+    s.commit_forge_lane(
+        id,
+        vec![
+            Point {
+                shape: Shape::Linear,
+                ..point(600.)
+            },
+            Point {
+                tick: 960,
+                ..point(1800.)
+            },
+        ],
+    )
+    .unwrap();
+    settle(s);
+    s.editor
+        .apply(ModelAction::Transport(TransportCmd::Seek(Ticks(480))))
+        .unwrap();
+    assert_eq!(s.editor.playhead_ticks(), 480);
+    h.run_steps(3);
+    h.get_by_label("Add at playhead").click();
+    h.run_steps(3);
+    let s = h.state_mut();
+    settle(s);
+    let middle = controls(s.document())[0].points[1];
+    assert_eq!((middle.tick, middle.value), (480, 1200.));
     s.commit_forge_lane(id, vec![]).unwrap();
     settle(s);
     assert!(
