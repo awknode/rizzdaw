@@ -1,5 +1,5 @@
 //! Offline prints. Render from an isolated source and commit one admitted graph.
-use super::{DocumentController, project};
+use super::{DocumentController, project, routing::map_fields};
 use anyhow::{Context, Result, ensure};
 use rizz_core::{
     Clip, ClipId, DeviceKind, Document, MediaId, MediaRef, Passthrough, Ticks, TimeMap, Track,
@@ -9,7 +9,7 @@ use rizz_engine::{
     DspProcessorFactory, EngineConfig, MediaCacheProvider, NoPlugins, OfflineRenderer,
     automation::Lanes,
     compile, freeze,
-    mix::{MusicRack, Patch, Role},
+    mix::{MusicRack, Role, v2},
     pan_gains,
 };
 use rizz_media::{ImportOptions, MediaCache, import::VerifiedSnapshot};
@@ -85,7 +85,7 @@ impl DocumentController {
         freeze::ensure_editable(track).map_err(anyhow::Error::msg)?;
         check(track.passthrough(), self.extensions.tracks.get(&id), false)?;
         ensure!(
-            Patch::read(track).map_err(anyhow::Error::msg)?.role == Role::Track,
+            map_fields(&v2::Patch::read(track).map_err(anyhow::Error::msg)?).role == Role::Track,
             "Select a source, not a bus"
         );
         ensure!(

@@ -23,7 +23,7 @@ mod project;
 pub mod record;
 pub mod recovery;
 pub mod relink;
-mod routing;
+pub mod routing;
 mod sampler;
 pub mod save;
 mod stretch;
@@ -47,11 +47,75 @@ use rizz_persist::Extensions;
 use audio::Audio;
 pub use audio::Telemetry;
 
+/// Undo history plus the monotonic document revision used by mixer routing
+/// intents. Every successful mutation of the current snapshot advances the
+/// revision, including undo/redo restoration to a previously seen document.
+#[derive(Debug, Clone)]
+struct History {
+    inner: UndoStack,
+    revision: u64,
+}
+
+impl History {
+    fn new(doc: Arc<Document>) -> Self {
+        Self {
+            inner: UndoStack::new(doc),
+            revision: 0,
+        }
+    }
+
+    fn advance_if_changed(&mut self, before: &Arc<Document>) {
+        if !Arc::ptr_eq(before, self.inner.current()) {
+            self.revision += 1;
+        }
+    }
+
+    fn push(&mut self, label: impl Into<String>, doc: Arc<Document>) {
+        let before = Arc::clone(self.inner.current());
+        self.inner.push(label, doc);
+        self.advance_if_changed(&before);
+    }
+
+    fn undo(&mut self) -> Option<Arc<Document>> {
+        let before = Arc::clone(self.inner.current());
+        let next = self.inner.undo();
+        self.advance_if_changed(&before);
+        next
+    }
+
+    fn redo(&mut self) -> Option<Arc<Document>> {
+        let before = Arc::clone(self.inner.current());
+        let next = self.inner.redo();
+        self.advance_if_changed(&before);
+        next
+    }
+
+    fn begin_gesture(&mut self, label: impl Into<String>) {
+        self.inner.begin_gesture(label);
+    }
+
+    fn end_gesture(&mut self) {
+        self.inner.end_gesture();
+    }
+
+    fn mark_saved(&mut self) {
+        self.inner.mark_saved();
+    }
+}
+
+impl std::ops::Deref for History {
+    type Target = UndoStack;
+
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
 /// Non-RT owner. Keep the document private so the graph cannot fall behind edits.
 pub struct DocumentController {
     auto_crossfade: bool,
     audio: Audio,
-    history: UndoStack,
+    history: History,
     source: PathBuf,
     extensions: Extensions,
     warnings: Vec<String>,
@@ -132,7 +196,7 @@ impl DocumentController {
         Ok(Self {
             auto_crossfade: false,
             audio,
-            history: UndoStack::new(loaded.document),
+            history: History::new(loaded.document),
             source,
             extensions: loaded.extensions,
             warnings,
@@ -163,6 +227,11 @@ impl DocumentController {
 
     pub fn undo_stack(&self) -> &UndoStack {
         &self.history
+    }
+
+    /// Monotonic document revision for draft UI intent validation.
+    pub fn document_revision(&self) -> u64 {
+        self.history.revision
     }
 
     pub fn play(&mut self) -> Result<()> {
@@ -244,14 +313,14 @@ impl DocumentController {
     }
 
     pub fn undo(&mut self) -> Result<bool> {
-        self.restore(UndoStack::undo)
+        self.restore(History::undo)
     }
 
     pub fn redo(&mut self) -> Result<bool> {
-        self.restore(UndoStack::redo)
+        self.restore(History::redo)
     }
 
-    fn restore(&mut self, step: fn(&mut UndoStack) -> Option<Arc<Document>>) -> Result<bool> {
+    fn restore(&mut self, step: fn(&mut History) -> Option<Arc<Document>>) -> Result<bool> {
         self.commit_plugin_changes()?;
         // Only commit history once the engine has accepted the replacement.
         let mut staged = self.history.clone();

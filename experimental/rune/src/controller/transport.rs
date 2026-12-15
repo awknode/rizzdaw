@@ -59,7 +59,7 @@ mod tests {
     use std::sync::Arc;
 
     use rizz_audio_io::fake::{FakeBackend, FakeDevice};
-    use rizz_core::{Document, ProjectId, ProjectMeta, undo::UndoStack};
+    use rizz_core::{Document, ProjectId, ProjectMeta};
 
     use super::*;
     use crate::controller::Audio;
@@ -89,7 +89,7 @@ mod tests {
             auto_crossfade: false,
             import_remaining: 256 << 20,
             audio,
-            history: UndoStack::new(Arc::new(doc)),
+            history: crate::controller::History::new(Arc::new(doc)),
             source,
             extensions: Default::default(),
             warnings,

@@ -3,9 +3,9 @@
 use super::{Studio, Style};
 use rizz_core::edit::{EditCommand, TrackMix};
 use rizz_core::{Db, Track, TrackId};
-use rizz_engine::mix::{Patch, Role};
+use rizz_engine::mix::{Role, v2};
 use rizzdaw_rune::{
-    controller::Telemetry,
+    controller::{Telemetry, routing::map_fields},
     controls::{Control, EntryError, Input, Meter, Parameter},
     design::{CAPTION, Direction, HAIRLINE, LABEL, NUMBER, SECTION, Tokens},
 };
@@ -889,8 +889,8 @@ impl ChannelKind {
 }
 
 fn channel_kind(s: &Studio, track: &Track) -> ChannelKind {
-    match Patch::read(track)
-        .map(|patch| patch.role)
+    match v2::Patch::read(track)
+        .map(|patch| map_fields(&patch).role)
         .unwrap_or(Role::Track)
     {
         Role::Group => ChannelKind::Group,
