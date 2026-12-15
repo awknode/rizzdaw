@@ -26,6 +26,23 @@ struct Capture {
 
 const RANGE: Error = Error("range", "--range: expected complete bars inside the source");
 
+fn deadline(cancel: &mut Cancel<'_>) -> std::result::Result<(), String> {
+    check(cancel).map_err(|e| e.to_string())
+}
+
+// The renderer and source snapshot drop before analysis. The master tap is
+// consumed before forming the mono stem. Mono analysis and the selected
+// stereo true-peak buffer also have disjoint lifetimes.
+fn analysis_budget(end: usize, selected: usize, channels: u16) -> Result<()> {
+    let prefix = end as u64;
+    let mono = if channels == 2 { prefix } else { 0 };
+    let samples = prefix * u64::from(channels) + mono.max(2 * selected as u64);
+    if samples > media::MEMORY / 8 {
+        return Err(limit("listen: analysis buffers exceed 256 MiB"));
+    }
+    Ok(())
+}
+
 fn ticks(request: &Request) -> Option<Range<Ticks>> {
     request.bars.as_ref().map(|bars| {
         // Both bounds are positive u32 and the product fits in i64.
@@ -90,6 +107,7 @@ fn project(request: &Request, name: Option<&str>, cancel: &mut Cancel<'_>) -> Re
     let grid = ConstantTempoMap::new(doc.tempo(), selection.rate).map_err(|_| INVALID)?;
     let range = selection.frames.clone();
     let end = extent(&range, selection.rate, frame(grid, last)?)?;
+    analysis_budget(end, range.len(), 2)?;
     let planes = if track.is_some() { 3 } else { 2 };
     selection.reserved_bytes += end as u64 * 8 * planes;
     let snapshot = media::Snapshot::listen(&request.path, hash, &doc, &selection, cancel)?;
@@ -186,7 +204,11 @@ fn project(request: &Request, name: Option<&str>, cancel: &mut Cancel<'_>) -> Re
     })
 }
 
-fn wav(request: &Request, bpm: Option<f64>) -> std::result::Result<Capture, String> {
+fn wav(
+    request: &Request,
+    bpm: Option<f64>,
+    cancel: &mut Cancel<'_>,
+) -> std::result::Result<Capture, String> {
     let mut input = hound::WavReader::open(&request.path).map_err(|e| e.to_string())?;
     let spec = input.spec();
     let rate = spec.sample_rate;
@@ -206,6 +228,7 @@ fn wav(request: &Request, bpm: Option<f64>) -> std::result::Result<Capture, Stri
         _ => 0..length,
     };
     let end = extent(&range, rate, length).map_err(|e| e.to_string())?;
+    analysis_budget(end, range.len(), spec.channels).map_err(|e| e.to_string())?;
     if end * 8 * (usize::from(spec.channels) + 1) > 256 << 20 {
         return Err("WAV capture exceeds 256 MiB".into());
     }
@@ -231,7 +254,10 @@ fn wav(request: &Request, bpm: Option<f64>) -> std::result::Result<Capture, Stri
             .ok_or("Incomplete WAV frame")?
             .map_err(|e| e.to_string())
     };
-    for _ in 0..end {
+    for i in 0..end {
+        if i % 8192 == 0 {
+            deadline(cancel)?;
+        }
         left.push(next()?);
         if let Some(r) = &mut right {
             r.push(next()?);
@@ -277,12 +303,22 @@ pub(crate) fn run(args: &[OsString]) -> u8 {
 /// Reuse the validated offline capture without stdout or a nested CLI process.
 pub(crate) fn measure(request: &Request) -> std::result::Result<Vec<u8>, String> {
     let start = Instant::now();
+    let mut cancel = || start.elapsed() >= Duration::from_secs(120);
     let audio = match &request.source {
-        Source::Wav { bpm } => wav(request, *bpm),
-        Source::Project { track } => project(request, track.as_deref(), &mut || {
-            start.elapsed() >= Duration::from_secs(120)
-        })
-        .map_err(|e| e.to_string()),
-    };
-    audio.and_then(|a| report::encode(a, &request.source))
+        Source::Wav { bpm } => wav(request, *bpm, &mut cancel),
+        Source::Project { track } => {
+            project(request, track.as_deref(), &mut cancel).map_err(|e| e.to_string())
+        }
+    }?;
+    let bytes = report::encode(audio, &request.source, &mut cancel)?;
+    deadline(&mut cancel)?;
+    Ok(bytes)
+}
+
+#[test]
+fn analysis_budgets_the_prefix_and_largest_simultaneous_scratch() {
+    assert!(analysis_budget(5_300_000, 2_640_000, 2).is_ok());
+    assert!(analysis_budget(12_000_000, 48_000, 2).is_err());
+    assert!(analysis_budget(12_000_000, 48_000, 1).is_ok());
+    assert!(analysis_budget(32_000_000, 4_800_000, 1).is_err());
 }
