@@ -1,6 +1,9 @@
 //! Stateless projections of the current device frame. No smoothing or DSP simulation.
 use rizz_core::{DeviceId, document::BuiltinKind, params::ParamDesc};
 
+#[cfg(feature = "engine")]
+pub mod telemetry;
+
 /// One UI snapshot for a device. Absence means no host reading. Traces
 /// contain simultaneous (bipolar LFO, cutoff Hz) pairs, oldest first.
 #[derive(Clone, Debug, PartialEq)]

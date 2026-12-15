@@ -70,7 +70,7 @@ impl Sample {
     }
 }
 
-pub fn normalize(text: &str) -> String {
+fn normalize(text: &str) -> String {
     text.replace('\\', "/")
         .replace('♯', "#")
         .replace('♭', "b")
@@ -321,5 +321,37 @@ impl Filter<'_> {
                 (group, normalize(&item.name), i)
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn combined_query_keeps_recent_order_and_distinct_same_name_files() {
+        let items = ["Rain", "Wind", "Room"].map(|dir| {
+            let path = format!("{dir}/Pad.wav");
+            let mut item = Sample::new(path.clone(), &path);
+            item.tags = "genre:ambient character:warm".into();
+            item.key = if dir == "Wind" { "A" } else { "F#" }.into();
+            item.index_metadata();
+            item
+        });
+        let recent = [
+            items[2].path.clone(),
+            items[1].path.clone(),
+            items[0].path.clone(),
+        ];
+        let mut rows = vec![99];
+        let filter = Filter {
+            category: Some("Samples"),
+            shelf: Shelf::Recent(&recent),
+            sort: Sort::Name,
+        };
+        filter.search(&items, "PAD genre:ambient key:F♯ character:warm", &mut rows);
+        assert_eq!(rows, [2, 0]);
+        filter.search(&items, "type:midi", &mut rows);
+        assert!(rows.is_empty());
     }
 }

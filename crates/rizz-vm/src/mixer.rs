@@ -3,6 +3,8 @@ use rizz_core::ids::{DeviceId, TrackId};
 use std::sync::Arc;
 
 pub mod layout;
+#[cfg(feature = "engine")]
+pub mod routing;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SendSlot {
