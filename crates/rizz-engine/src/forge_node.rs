@@ -1152,6 +1152,9 @@ fn clean(frame: Stereo, count: &mut u64) -> Stereo {
 mod sine_oracle;
 
 #[cfg(test)]
+mod direct_oracle;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use rizz_core::{TempoBpm, Ticks};
