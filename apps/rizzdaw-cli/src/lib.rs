@@ -4,6 +4,7 @@
 pub mod audition;
 pub mod chains;
 pub mod clip_gain;
+pub mod forge;
 pub mod listen;
 use std::collections::BTreeSet;
 use std::fs::{self, File};
