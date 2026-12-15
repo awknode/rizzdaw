@@ -315,6 +315,10 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | U2 | T-269 | F → A | A | active | [Unsaved-project guard](../evidence/nl1-snapshot-host-review.md) passed twice. `e315ed4` passed both narrow browser selections plus keyboard, rack drop and project transition checks. Forge presets await V12 |
 | M5 | T-270 | A | lead | active | `95cfc01` + `a29693a` passed [built-in actions](../agent-modulation.md) and all six generators. `1cdc388` discovery and rendered audio checks pending. Macro and Forge targets await bindings |
 | M3 | T-271 | A | lead | active | M2 accepted. Rack macro lanes, recording and mapped stage playback. Preserve the existing Flow wire and compensated clocks |
+| X6 | T-272 | A | lead | active | NL2 Effects queue 1/4. Frequency shift, ring modulation, measured latency and image suppression |
+| X7 | T-273 | F → A | lead | queued | NL2 Effects queue 2/4. Transient shaping and zero-latency drum and sine checks |
+| X8 | T-274 | F → A | lead | queued | NL2 Effects queue 3/4. Vowel and comb processing; V2 and X0 accepted |
+| X10 | T-275 | F → A | lead | queued | NL2 Effects queue 4/4. Actual dynamics gain changes and bypass readings; X1 accepted |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -687,3 +691,17 @@ compiled rack test verified the 25–100% range around an applied 75% base.
 The [review](../evidence/nl1-rack-controls-review.md) records the eleven
 checks against `5b3f25d`. That candidate contains the implementation; this
 acceptance is in the subsequent ledger.
+
+### Third Astra queue and published Linux preview
+
+The owner added a third concurrent Astra queue of four tickets. Audio and
+Studio continue NL1; Effects takes X6 → X7 → X8 → X10 from `5b3f25d`.
+Each has a private task checkout and branch. Test the four committed tips
+together, then hand off for independent review. All three queues share
+one heavy build slot with two Cargo jobs. The NL2 effect factories remain
+reserved until integration for that milestone.
+
+`5b3f25d` passed [all 21 Linux stages](../evidence/next-level-nl1-linux.md)
+and the live publication audit. It carries 47 accepted entries. `147fac3`
+records the 48th acceptance, U5. The trusted desktop command, device
+automation, retained J1 captures and style Space audition are later changes.

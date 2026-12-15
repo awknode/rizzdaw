@@ -857,3 +857,35 @@ cargo test --locked -p rizzdaw --lib -- project:: snapshot forge prepared_playba
 cargo test --locked -p rizz-engine --test modulation_inserts --test forge_print --test rt_safety --no-fail-fast
 cargo clippy --locked -p rizz-engine -p rizz-audio-io -p rizzdaw-cli -p rizzdaw -p rizz-ui --all-targets -- -D warnings
 ```
+
+## `5b3f25d14c3f2648851f9ad3ea2613e8bca490f4` · published Linux preview
+
+`nl1-gate-5b3f25d14c` completed all 21 stages in 27 min 36 s, with a
+5.6 GiB memory peak. The companion CLI was built before the workspace
+tests and its absolute path passed in `RIZZ_TEST_CLI`. Workspace: 1,888
+passed, zero failed, 32 ignored. The vendor hygiene, real CLI startup,
+verified export, rack entry/reset and narrow browser regressions passed.
+Separate passes: 85 persistence fault tests, six perf tests, 18 GUI
+journeys and six style tests. All 80 renders and 120 comparisons passed,
+as did the factory byte check. The 384,000-frame Afterglow stereo PCM24
+render at 48 kHz matched at 64, 512 and 4096 frames; SHA-256
+`90629d6cf3f8682c27274705f4c2d896eb5d26df45f05e369c6f42494844d6af`.
+
+The expanded gate includes these two release probes:
+
+```sh
+cargo test --release --locked -p rizzdaw-cli --test forge_j1 -- --include-ignored --nocapture --test-threads=1
+cargo test --release --locked -p rizz-engine --test modulation_inserts profile_live_modulation_against_identical_unrouted_inserts -- --ignored --nocapture --test-threads=1
+```
+
+The wide C1 saw measured 7.00/7.50 Hz at 140/150 BPM, both with 27.55 dB
+swing. The additional square passed all eight per-beat rate checks. At
+64/256/480 frames and 48 kHz the Filter averaged 1.38/1.30/1.33% of the
+block period. The 512-route case averaged 66.68/65.77/64.46%. These means
+do not bound physical callback peaks.
+
+`python3 -B /tmp/opencode/nl1-8894eaf/audit_preview.py 5b3f25d14c3f2648851f9ad3ea2613e8bca490f4`
+passed the complete pinned audit. After fast-forwarding the preview from
+`1d97a8c`, `git ls-remote origin refs/heads/preview/next-level-nl1 refs/heads/main`
+confirmed the full SHA above and `745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8`
+respectively. Native checks remain in the [Windows worksheet](../handoff/next-level-nl1-windows.md).
