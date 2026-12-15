@@ -76,6 +76,36 @@ the plain base before modulation: `forge:filter1.cutoff` and
 0–2 seconds. Supply `points` or a generator. An empty points array clears
 the selected curve. Each change participates in the compatibility print key.
 
+### Find and shape a factory sound
+
+Run `actions` (MCP: `rizz_actions`). Filter `forge_presets` by `bank`,
+`genre`, `character`, `tags` and inclusive MIDI `key_range`. `rates` gives
+the initial division or the sequence of one-beat divisions. Use the exact
+`name` to select a sound. For example, start from a Wobble preset and
+change the speed, depth and table position:
+
+```json
+{"version":1,"actions":[
+  {"op":"forge","track":"Bass","preset":"Wobble 1/8T",
+   "macros":{"M1":0.75,"M2":0.6,"M4":0.45}}
+]}
+```
+
+Presets marked `macros: true` take these optional performance controls in
+the same action as `preset`. Values run from 0 to 1. Omit a key to keep
+its factory setting. See `forge_macros` for the machine-readable ranges.
+
+| Key | Effect |
+|---|---|
+| M1 · Wobble Rate | 1/4 at 0, 1/8 at 0.25, 1/8T at 0.5, 1/16 at 0.75 through 1. Replaces a rate pattern with a single division. |
+| M2 · Wobble Depth | Sweep depth from 0 to 0.5. |
+| M3 · Grit | Filter drive from 0 to 18 dB and the enabled local Shaper from 0 to 36 dB. Multiple enabled Shapers require individual device edits. |
+| M4 · Vowel/Table | Scan oscillator one's table from start to end. |
+
+The order is preset, performance controls, then explicit `set` and `route`.
+The project saves the expanded patch. Later `set` edits keep all other
+settings; supplying `preset` again starts over from the factory sound.
+
 ### Map a rack macro to Forge
 
 Run `forge_rack` after `forge`, or on a supported saved Forge track. This

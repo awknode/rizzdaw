@@ -161,6 +161,19 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
             super::catalog::check("forge", &action.value)
                 .and_then(|()| forge.edit(&doc, index, &action.value))
                 .map_err(|message| invalid_action(index, message))?;
+            if let Some(grit) = action.value["macros"]["M3"].as_f64() {
+                let owner =
+                    edit::track_index(&doc, action.value["track"].as_str().unwrap_or_default())
+                        .map_err(|why| invalid_action(index, why))?;
+                if let Some(track) =
+                    rizzdaw_cli::forge_edit::shaper_grit(&doc.tracks()[owner], grit)
+                        .map_err(|why| invalid_action(index, why))?
+                {
+                    let mut tracks = doc.tracks().to_vec();
+                    tracks[owner] = track.into();
+                    doc = Arc::new((*doc).clone().with_tracks(tracks));
+                }
+            }
             continue;
         }
         let forge_lane = action.value["op"] == "automate"
