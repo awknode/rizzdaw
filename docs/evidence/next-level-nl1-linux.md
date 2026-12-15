@@ -1082,3 +1082,28 @@ One test passed, none failed or ignored, 397 filtered. Reopening the same
 bytes issued a distinct edit generation and session epoch. The pending
 write was rejected, the new editor was in Read mode with no pending pass,
 and clearing the last lane survived undo, redo, save and another reopen.
+
+## Published `b75e376` · 2026-12-15 · 50/64 NL1
+
+`nl1-gate-b75e376ed6` ran on `b75e376ed65804752c323f2fcde22b476d9104f5`.
+All 21 stages exited zero (25 min 9.5 s of stages; 42 min 14 s including
+the shared build queue). The release audit checked every stage's revision,
+named regressions, the three protected routing blobs, audio parity and live
+ancestry. The preview advanced from `5b3f25d` to the exact tested SHA,
+confirmed with `git ls-remote`. Live main was `745e4ab`.
+
+| Check | Result |
+|---|---|
+| Formatting, perf and journey builds, strict Clippy, CLI build | Passed |
+| Locked workspace | 1,912 passed, 0 failed, 32 ignored; includes M3 same-file reopen, stale-pass rejection and final lane removal |
+| Persistence fault injection | 85 passed |
+| Deny, clean-room, cpal and assets | Passed |
+| Standalone performance and GUI journeys | 6 and 18 passed respectively |
+| Release build, Forge C1 and motion profile | Build passed; 2 and 1 tests passed respectively |
+| Afterglow | 384,000 stereo PCM24 frames at 48 kHz. Identical at 64/512/4096; SHA-256 `90629d6cf3f8682c27274705f4c2d896eb5d26df45f05e369c6f42494844d6af` |
+| Showcase, parity, factory and styles | Showcase passed, 80 renders and 120 comparisons passed, factory byte comparison passed, 6 style tests passed |
+
+At 48 kHz and 64/256/480 frames the M2 Filter used 1.35/1.29/1.26% of
+the period. The 8×8×8 stress graph used 71.31/68.15/67.26%. These are
+Linux motion measurements. The separate V13 four-note Forge baseline and
+the native Windows qualification remain open.

@@ -838,3 +838,17 @@ NL2 timeline follow-up on T-223. The Windows worksheet at `fc84c9a` now
 includes a saved-project macro edit and three native performance runs.
 All 14 blocks parsed with `System.Management.Automation.Language.Parser`.
 The new sections require descendant builds containing the indicated work.
+
+### Published `b75e376` · 50/64 NL1 · 2026-12-15
+
+[All 21 Linux stages passed](../evidence/next-level-nl1-linux.md), including
+the corrected M3 reopen test. Live origin confirmed the exact audited SHA
+`b75e376ed65804752c323f2fcde22b476d9104f5` on `preview/next-level-nl1`.
+This publication includes accepted U5, V8 and M3. The next PR #2 report
+is due at 56 acceptances or the daily update, whichever comes first.
+
+After release of the leases, `retire_tree.py` checked origin, ancestry,
+the published acceptance rows, worktree contents and active processes.
+Dry runs and SHA-pinned removal succeeded for T-267 `7b0040c`, T-250
+`ba9c276` and T-271 `546f3aa` (273,520 KiB total). Rechecked that all three
+local branch tips are retained and ancestors of the published preview.
