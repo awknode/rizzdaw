@@ -159,6 +159,14 @@ impl MixerView {
                         ui.close();
                     }
                 }
+                ui.separator();
+                ui.label("Recipes · selected track");
+                for &(name, label, hint) in crate::vm::mixer::RECIPES {
+                    if ui.button(label).on_hover_text(hint).clicked() {
+                        self.routing_edit = Some(RoutingEdit::Recipe(name));
+                        ui.close();
+                    }
+                }
             });
         }
         if ui.available_width() > 106.

@@ -24,6 +24,55 @@ pub enum ReturnKind {
     Empty,
     Group,
 }
+
+pub const RECIPES: &[(&str, &str, &str)] = &[
+    (
+        "drum_bus",
+        "Drum bus",
+        "Route the selection through a new group with gentle compression.",
+    ),
+    (
+        "parallel_crush",
+        "Parallel crush",
+        "Send the selection before its fader to Saturation and Squash.",
+    ),
+    (
+        "reverb_return",
+        "Filtered reverb",
+        "Send the selection to a wet reverb with a 250 Hz high-pass filter.",
+    ),
+    (
+        "ghost_kick_pump",
+        "Ghost kick pump",
+        "Mute the selected dedicated kick. Duck every Bass and Pad track from its pre-fader signal.",
+    ),
+    (
+        "kick_bass_duck",
+        "Kick / bass duck",
+        "Use the selected kick to duck every Bass track after the kick fader.",
+    ),
+];
+
+/// Only matching whole words count. A name like 'Ambassador' is not a bass.
+pub fn recipe_targets<'a>(
+    name: &str,
+    selected: TrackId,
+    sources: impl Iterator<Item = (TrackId, &'a str)>,
+) -> Vec<TrackId> {
+    let mut ids = vec![selected];
+    if matches!(name, "ghost_kick_pump" | "kick_bass_duck") {
+        ids.extend(sources.filter_map(|(id, label)| {
+            let matches = label.split(|c: char| !c.is_alphanumeric()).any(|word| {
+                word.eq_ignore_ascii_case("bass")
+                    || word.eq_ignore_ascii_case("sub")
+                    || (name == "ghost_kick_pump"
+                        && (word.eq_ignore_ascii_case("pad") || word.eq_ignore_ascii_case("pads")))
+            });
+            (id != selected && matches).then_some(id)
+        }));
+    }
+    ids
+}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     Send {
