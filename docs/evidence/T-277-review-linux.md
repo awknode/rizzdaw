@@ -246,3 +246,31 @@ interaction alone was about 44 µs. The whole 40× offline budget is 250 µs,
 so even eliminating that interaction would leave direct synthesis above
 budget. The variants are diagnostic only; all acceptance renders retain
 the actual four held notes, filter, motion and original workload.
+
+## Exact prewarp reuse · `6fa090c8` · 2026-12-15
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/batch.py forgeprewarp`
+ran `nl1-forgeprewarp-c92c5d3dbd` on T-277, tree
+`4d01be84eed642675c4766d462d1711f2aeedaea`. **262 passed, zero failed,
+two ignored.** The debug run omitted the manual focus diagnostic and live
+modulation profile. Three release `j1_focus` runs matched all 243 stereo
+hashes against `7dd1a3c7`. All 20 frozen files matched (432,416 samples).
+Formatting, strict Clippy on the perf manifest, DSP and engine, Forge
+alias checks and the engine allocation guards passed. Debug and release
+`cargo test --locked -p rizz-dsp --lib -- zdf` exercised the independent
+scalar oracle, including unequal rates, staggered cutoffs and resets.
+The release version used `--include-ignored --test-threads=1`.
+
+`cargo run --locked --release --manifest-path benches/perf/Cargo.toml -- forge`
+gave these ordinary results. Times are callback ms per 480 frames.
+
+| Fixture | Median offline | Median mean | Worst block | Median core |
+|---|---:|---:|---:|---:|
+| J1 | 31.553× | 0.317580 | 3.687444 | 3.176% |
+| Heavy | 0.980× | 10.118748 | 41.512309 | 101.187% |
+
+Direct J1 focus medians were 443.05, 291.32 and 299.91 µs/block. In the
+separate `forge-profile` diagnostic, the full-chain worst block was
+65.45 ms. The J1 median improved over paired Shaper alone. These noisy
+measurements do not establish a Heavy improvement. V13 remains open for
+40× J1 throughput and dependable Heavy deadlines.

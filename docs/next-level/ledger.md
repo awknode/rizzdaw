@@ -320,7 +320,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
 | X10 | T-275 | F → A | lead | review | NL2 `5021ff4` verified [live mixer readings](../evidence/nl2-effects-review-linux.md) for six dynamics types, including keyed and prepared playback. 336 passed, one ignored |
 | V9 | T-276 | F → A | Effects + Audio | accepted | [Review](../evidence/T-276-review-linux.md): 66 registry tests, 209 combined passes at `2d5d355`, 170 CLI passes and both MCP probes at `6bfc35a`. Saved edits and reprints, all controls, rack mappings and graph guards |
-| V13 | T-277 | A | Audio | active | [Shaper comparison and J1 profile](../evidence/T-277-review-linux.md): `da17ff52` J1 27.555× offline vs 40×, Heavy 10.05 ms. `6fa090c8` prewarp candidate under test |
+| V13 | T-277 | A | Audio | active | [Exact filter prewarp reuse](../evidence/T-277-review-linux.md): `6fa090c8` J1 31.553× offline vs 40×, Heavy 10.119 ms. `e7d9585c` LFO clock shortcut under test |
 | K2 | T-278 | F → A | Studio | review | NL2 `8021bdc` scale lock, raw releases, fold, degree transpose and medium-width Generate access |
 | K3 | T-279 | F → A | Studio | review | NL2 `90bfdf7` chord stamps, pentatonic triads, progressions and strum |
 | K6 | T-280 | F → A | Studio | review | NL2 `167700d` step editing, project-scoped drafts and round trip. Slide waits on K4 |
@@ -329,11 +329,12 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | M4 | T-283 | lead | Studio | accepted | [Desktop automation](../evidence/T-283-review-linux.md) `54e29ea` → `500b861`: 108 tests passed. Selector, interpolation, verified print and undo, reopen, replacement and cache reclamation covered |
 | V10 | T-284 | F → A | lead | accepted | `3af998cc` → `26f2a919`. [Four reviewed pages and guarded drafts](../evidence/T-284-review-linux.md) passed; 135 host checks passed on `901a40a5`, two external fixtures ignored |
 | A7 | T-285 | lead | Audio | accepted | [Sound design review](../evidence/T-285-review-linux.md) `a9c84a4`: 154 passed, one ignored. All eight interior rates passed. Activation beat diagnostic remains biased. |
-| G1 | T-286 | Studio + lead | A | active | `ba57369b` → `58ca3a32`. [Both J2 drops](../evidence/T-286-pressure-linux.md) passed, repeated masters identical. Desktop verification and human genre listening pending |
+| G1 | T-286 | Studio + lead | A | active | `ba57369b` → `58ca3a32`. [Both J2 drops](../evidence/T-286-pressure-linux.md) passed, repeated masters identical. Welcome preview and cancellation passed on `901a40a5`. Human genre listening pending |
 | A6 | T-287 | Studio → Effects | lead | active | `d16fb0d8` → `cde7f81d`. 33 offline tests; scripted [J3](../evidence/T-286-pressure-linux.md) and [J7](../evidence/T-287-routing-linux.md) passed. Actual model trials outstanding |
 | A9 | T-288 | F → A | lead | accepted | [CR-018](../changes/CR-018.md) `a39a63ca` → `9ce1b459`. [Saved-copy review](../evidence/T-288-review-linux.md): 24 Python tests, 7 release workshop tests, both real stdio probes and stale suggestion checks passed |
-| A8 | T-289 | Effects | A | active | NL2 only, `task/T-289-nl-a8` from `068d7811` with A7. Deterministic intent plans; lead owns CLI wiring |
-| G2 | T-290 | Audio | A | active | NL2 only, `task/T-290-nl-g2` from `ba57369b` with G0, V12 and generator support. Original two-step pack under `examples/styles/dnb/` |
+| A8 | T-289 | Effects + lead | Audio | active | NL2 only, `387a035c` from `068d7811`. Eight intent templates and a revision-bound dry-run CLI under review |
+| G2 | T-290 | Audio | Effects | active | NL2 only, `7b1f8b35` from `ba57369b`. Glass Viaduct, an original 174 BPM two-step starter. Seed and movement checks pending |
+| D1 | T-291 | Studio | A | active | `task/T-291-nl-d1` from `8aa4925f` with A9, G6 and V10. Guides and tour; G7 showcase and Windows captures outstanding |
 
 ### Effects and styles design, routing graph · local acceptance
 
