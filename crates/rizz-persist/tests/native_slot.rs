@@ -256,6 +256,35 @@ fn ordinary_vendor_fields_remain_literal_objects_in_both_formats() {
 }
 
 #[test]
+fn structural_pattern_survives_native_and_opaque_saves() {
+    struct Exact(Value);
+    impl ParamCodec for Exact {
+        fn choices(&self, _: &str, _: &str) -> Option<&'static [&'static str]> {
+            None
+        }
+        fn accepts_forge(&self, _: &Document, _: &Track, s: &NativeInstrumentSlot) -> bool {
+            serde_json::from_str::<Value>(&s.patch_json).is_ok_and(|v| v == self.0)
+        }
+    }
+    let doc = project().with_tempo(rizz_core::TempoBpm::new(140.).unwrap());
+    let mut wire = envelope();
+    let steps = ["1/4", "1/8", "1/8T", "1/16"].map(|rate| json!({"length":"1/4","rate":rate}));
+    wire["patch"]["set"] = json!({"lfo1.phase":0.25,"lfo1.fine":0.5,"lfo1.pattern":{"mode":"continuous","steps":steps}});
+    let codec = Exact(wire["patch"].clone());
+    let mut extra = Extensions::default();
+    extra
+        .tracks
+        .entry(doc.tracks()[0].id())
+        .or_default()
+        .insert(KEY.into(), wire);
+    let bytes = encode_rizz(&doc, &extra, &NoCodec).unwrap();
+    let new = decode_rizz(&bytes, &codec).unwrap();
+    assert!(new.document.tracks()[0].native_instrument().is_some());
+    let bytes = encode_rizz(&new.document, &new.extensions, &codec).unwrap();
+    assert_eq!(decode_rizz(&bytes, &NoCodec).unwrap().extensions, extra);
+}
+
+#[test]
 fn old_reader_round_trip_consumes_only_the_recognized_source() {
     let doc = project();
     let id = doc.tracks()[0].id();

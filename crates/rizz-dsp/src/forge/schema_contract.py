@@ -31,6 +31,14 @@ class PatchSchema(unittest.TestCase):
                 route = ROUTE | {field: ROUTE[field] + ending}
                 self.assertFalse(self.validator.is_valid(PATCH | {"route": [route]}))
 
+    def test_pattern(self):
+        step = dict(length="1/4", rate="hold")
+        for n in range(1, 5):
+            key = f"lfo{n}.pattern"
+            self.validator.validate(PATCH | {"set": {key: dict(steps=[step]*32)}})
+            for steps in ([], [step]*33, [step | dict(rate="free")], [step | dict(extra=0)]):
+                self.assertFalse(self.validator.is_valid(PATCH | {"set": {key: dict(steps=steps)}}))
+
     def test_closed_and_bounded(self):
         for override in (
             {"version": 2}, {"extra": None}, {"set": {"lfo1.pattern": {}}},
