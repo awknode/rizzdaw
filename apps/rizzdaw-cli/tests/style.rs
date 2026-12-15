@@ -105,6 +105,91 @@ fn dubstep_plan_is_seeded_and_keeps_real_sources_and_the_drop_grid() {
 }
 
 #[test]
+fn dubstep_blank_section_keeps_independent_drums_and_charges_each_print_once() {
+    use rizz_core::{Document, ProjectId, ProjectMeta};
+    let temp = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let root = temp.path();
+    let blank = Document::new(ProjectMeta::new(
+        ProjectId::new(),
+        "Drop",
+        "2026-12-15T00:00:00Z",
+        "0.9.0",
+    ))
+    .with_sample_rate_hint(48000);
+    let path = root.join("Blank.rizz");
+    let bytes =
+        rizz_persist::encode_rizz(&blank, &Default::default(), &rizz_persist::NoCodec).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    let recipe = |bars, roles: Value| {
+        json!({"version":1,"actions":[{"op":"tempo","bpm":140},
+        {"op":"style","style":"dubstep","section":"Drop","seed":7,"at_bar":1,"bars":bars,"roles":roles}]})
+    };
+    let run = |r: &Value, ok| cli(root, &["plan", "Blank.rizz", "-"], Some(r), ok);
+    let all = json!(["kick", "snare", "hats", "bass", "sub"]);
+    let full = run(&recipe(16, all.clone()), true);
+    assert_eq!(full["state"]["track_count"], 5);
+    let over = run(&recipe(32, all), false);
+    assert!(
+        over["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("64 MiB")
+    );
+    for roles in [
+        json!([]),
+        json!(["kick", "kick"]),
+        json!(["not-active"]),
+        json!(["lead"]),
+    ] {
+        run(&recipe(4, roles), false);
+    }
+    let draft = run(&recipe(32, json!(["kick", "snare", "hats", "bass"])), true);
+    let parts = &draft["state"]["tracks"];
+    assert_eq!(parts[3]["mix"]["duck_from"], parts[0]["id"]);
+    assert_eq!(
+        parts[3]["forge"]["patch"]["set"]["lfo1.pattern"]["steps"]
+            .as_array()
+            .unwrap()
+            .len(),
+        24
+    );
+    assert_eq!(parts[3]["clips"][1]["end_ticks"], 32 * 3840);
+    let drums = recipe(10, json!(["kick"]));
+    run(&drums, true);
+    assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+    cli(
+        root,
+        &["apply", "Blank.rizz", "-", "Drums.rizz"],
+        Some(&drums),
+        true,
+    );
+    let song = cli(root, &["inspect", "Drums.rizz"], None, true);
+    let clips = &song["tracks"][0]["clips"];
+    assert_eq!(song["media_count"], 2);
+    assert_eq!(clips[0]["media"], clips[1]["media"]);
+    assert_ne!(clips[0]["id"], clips[1]["id"]);
+    assert_ne!(clips[1]["media"], clips[2]["media"]);
+    assert_eq!(clips[2]["length_ticks"], 7680);
+    let mut lengths = Vec::new();
+    for row in song["media"].as_array().unwrap() {
+        let wav = hound::WavReader::open(row["path_absolute"].as_str().unwrap()).unwrap();
+        assert_eq!(wav.spec().channels, 2);
+        lengths.push(wav.duration());
+    }
+    lengths.sort_unstable();
+    assert_eq!(lengths, [164571, 329143]);
+    let before = fs::read_dir(root).unwrap().count();
+    cli(
+        root,
+        &["apply", "Blank.rizz", "-", "Drums.rizz"],
+        Some(&drums),
+        false,
+    );
+    assert_eq!(fs::read_dir(root).unwrap().count(), before);
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[test]
 fn bundled_style_through_new_song_section_plan_apply_and_reopen() {
     let temp = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let root = temp.path();

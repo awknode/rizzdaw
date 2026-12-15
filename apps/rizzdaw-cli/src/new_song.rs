@@ -293,6 +293,38 @@ fn write_song(
 }
 
 pub(crate) fn backing(solo: &Document, frames: usize, mut file: File) -> Result<()> {
+    let mut wav = Wav::new(&mut file, RATE, false)?;
+    synth_blocks(solo, frames, |block| wav.write(block, block))?;
+    wav.finish()?;
+    file.sync_all()?;
+    Ok(())
+}
+
+/// The dry synth's two backing channels are identical. Section recipes can
+/// keep the original mono signal losslessly alongside the stereo Forge print.
+pub(crate) fn mono_backing(solo: &Document, frames: usize, file: File) -> Result<()> {
+    let mut wav = hound::WavWriter::new(
+        io::BufWriter::new(&file),
+        hound::WavSpec {
+            channels: 1,
+            sample_rate: RATE,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        },
+    )?;
+    synth_blocks(solo, frames, |block| {
+        block.iter().try_for_each(|v| wav.write_sample(*v))
+    })?;
+    wav.finalize()?;
+    file.sync_all()?;
+    Ok(())
+}
+
+fn synth_blocks(
+    solo: &Document,
+    frames: usize,
+    mut write: impl FnMut(&[f32]) -> hound::Result<()>,
+) -> Result<()> {
     const BLOCK: usize = 1024;
     let media = MediaCacheProvider::from(rizz_media::MediaCache::new());
     let plan = compile(
@@ -306,14 +338,14 @@ pub(crate) fn backing(solo: &Document, frames: usize, mut file: File) -> Result<
         return Err(warning.message.clone().into());
     }
     let mut renderer = OfflineRenderer::new(Arc::new(plan), BLOCK)?;
-    let mut wav = Wav::new(&mut file, RATE, false)?;
     let (mut l, mut r) = ([0.; BLOCK], [0.; BLOCK]);
     for start in (0..frames).step_by(BLOCK) {
         let n = BLOCK.min(frames - start);
         renderer.render_into(&mut l[..n], &mut r[..n]);
-        wav.write(&l[..n], &l[..n])?;
+        if renderer.engine_mut().is_faulted() || !l[..n].iter().all(|x| x.is_finite()) {
+            return Err("Incomplete synth backing".into());
+        }
+        write(&l[..n])?;
     }
-    wav.finish()?;
-    file.sync_all()?;
     Ok(())
 }

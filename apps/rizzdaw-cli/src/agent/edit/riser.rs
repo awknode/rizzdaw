@@ -15,11 +15,49 @@ pub(in crate::agent) struct Asset {
     owner: TrackId,
     clip: Arc<Clip>,
     rack: Option<Box<Rack>>,
+    // Section drums can share one dry WAV. A7 builds instead round both
+    // absolute edges and have a unique source for each four-bar placement.
+    section: bool,
 }
 
 impl Asset {
+    pub(in crate::agent) fn section(owner: TrackId, clip: Arc<Clip>) -> Result<Self, String> {
+        let fields: Value = serde_json::from_str(
+            clip.passthrough()
+                .as_json()
+                .ok_or("Missing section source")?,
+        )
+        .map_err(message)?;
+        let rack = fields
+            .get(crate::agent::rack::CLIP)
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(message)?;
+        if rack.is_none() && fields["org.rizzdaw.pattern"]["instrument"] != "synth" {
+            return Err("Expected synthesized section audio".into());
+        }
+        Ok(Self {
+            owner,
+            clip,
+            rack,
+            section: true,
+        })
+    }
+
+    fn channels(&self) -> u16 {
+        if self.section && self.rack.is_none() {
+            1
+        } else {
+            2
+        }
+    }
+
     fn frames(&self, doc: &Document) -> Result<u64, String> {
         let map = ConstantTempoMap::new(doc.tempo(), RATE).map_err(message)?;
+        if self.section {
+            return Ok(map.ticks_to_samples(self.clip.length()).get() as u64);
+        }
         // Round both project edges, not each four-bar chunk in isolation.
         let at = |t| map.ticks_to_samples(t).get();
         Ok((at(self.clip.end()) - at(self.clip.start())) as u64)
@@ -40,19 +78,33 @@ impl Asset {
         {
             return Err("Cannot move, trim or replace a staged riser or snare build".into());
         }
-        Ok(4096 + self.frames(doc)? * 8)
+        if self.section {
+            let track = doc.track(self.owner).ok_or("Missing section track")?;
+            if track.clips().iter().any(|c| {
+                c.media() == self.clip.media()
+                    && (c.length() != self.clip.length()
+                        || c.source_offset().get() != 0
+                        || (self.rack.is_some() && c.passthrough() != self.clip.passthrough()))
+            }) {
+                return Err(
+                    "Cannot trim or replace a shared section source before publication".into(),
+                );
+            }
+        }
+        Ok(4096 + self.frames(doc)? * 4 * u64::from(self.channels()))
     }
 
     fn name(&self) -> String {
-        format!("rise-{}.wav", self.clip.media())
+        let prefix = if self.section { "part" } else { "rise" };
+        format!("{prefix}-{}.wav", self.clip.media())
     }
 
-    fn stage(&self, doc: Document) -> Result<Document, String> {
+    pub(in crate::agent) fn stage(&self, doc: Document) -> Result<Document, String> {
         let media = MediaRef::new(
             self.clip.media(),
             self.name(),
             rizz_media::to_hex(&blake3::hash(&[])),
-            2,
+            self.channels(),
             RATE,
             self.frames(&doc)?,
         )
@@ -71,7 +123,7 @@ impl Asset {
         let mut file = File::create_new(&path).map_err(message)?;
         if let Some(rack) = &self.rack {
             let pcm = rack.render(doc.tempo().get(), RATE, None)?;
-            if pcm.len().abs_diff(frames) > 1 {
+            if pcm.len() + 1 < frames || (!self.section && pcm.len().abs_diff(frames) > 1) {
                 return Err("Unexpected roll duration".into());
             }
             let mut wav = crate::wav::Wav::new(&mut file, RATE, false).map_err(message)?;
@@ -91,7 +143,12 @@ impl Asset {
                 .track(self.owner)
                 .and_then(|t| t.clips().iter().find(|c| c.id() == self.clip.id()))
                 .ok_or("Missing riser score")?;
-            let dry = (**clip).clone().with_start(Ticks::ZERO).map_err(message)?;
+            let dry = (**clip)
+                .clone()
+                .with_start(Ticks::ZERO)
+                .map_err(message)?
+                .with_gain_db(rizz_core::Db::UNITY)
+                .map_err(message)?;
             let track = Track::new(self.owner, "Rise", Rgb::new(90, 170, 220))
                 .with_pan(-1.)
                 .map_err(message)?
@@ -100,14 +157,19 @@ impl Asset {
                 .with_tempo(doc.tempo())
                 .with_sample_rate_hint(RATE)
                 .with_track(Arc::new(track));
-            crate::new_song::backing(&self.stage(solo)?, frames, file).map_err(message)?;
+            let solo = self.stage(solo)?;
+            if self.section {
+                crate::new_song::mono_backing(&solo, frames, file).map_err(message)?;
+            } else {
+                crate::new_song::backing(&solo, frames, file).map_err(message)?;
+            }
         }
         let hash = rizz_media::to_hex(&rizz_media::hash_file(&path).map_err(message)?);
         let media = MediaRef::new(
             self.clip.media(),
             path.to_str().ok_or("Expected a UTF-8 path")?,
             hash,
-            2,
+            self.channels(),
             RATE,
             frames as u64,
         )
@@ -165,6 +227,7 @@ pub(in crate::agent) fn prepare(doc: &Document, a: &Value) -> Result<Rise, Strin
     .with_name(&name)
     .with_passthrough(Passthrough::from_json(pattern.to_string()));
     let source = Asset {
+        section: false,
         owner,
         clip: Arc::new(clip),
         rack: None,
@@ -205,6 +268,7 @@ pub(in crate::agent) fn prepare(doc: &Document, a: &Value) -> Result<Rise, Strin
             .with_name(&name)
             .with_passthrough(Passthrough::from_json(recipe.to_string()));
             let asset = Asset {
+                section: false,
                 owner,
                 clip: Arc::new(clip),
                 rack: Some(Box::new(rack)),

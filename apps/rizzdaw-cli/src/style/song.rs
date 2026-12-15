@@ -103,15 +103,11 @@ pub(crate) struct Arrangement {
     pub instruments: Vec<(TrackId, NativeInstrumentSlot)>,
 }
 
-pub(crate) fn section(doc: &Document, a: &Value) -> Result<Document> {
+pub(crate) fn section(doc: &Document, a: &Value) -> Result<Arrangement> {
     if a["section"].as_str().is_none_or(str::is_empty) {
         return Err("expected section name".into());
     }
-    let result = arrange(doc.clone(), a)?;
-    if !result.instruments.is_empty() {
-        return Err("Use new-song for a style with instrument prints".into());
-    }
-    Ok(result.doc)
+    arrange(doc.clone(), a)
 }
 
 pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
@@ -149,6 +145,24 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
     if indices.is_empty() || requested.is_some() && indices.len() != 1 {
         return Err("unknown or ambiguous section".into());
     }
+    let generated = a["style"] == "dubstep";
+    // A long drop can exceed the per-recipe print limit. A role subset
+    // uses the same seeded plan; it never substitutes a cheaper voice.
+    let subset = a.get("roles").map(array);
+    if let Some(roles) = subset {
+        let active = array(&sections[indices[0]]["active"]);
+        if !generated
+            || requested.is_none()
+            || roles.is_empty()
+            || roles.len() > active.len()
+            || roles
+                .iter()
+                .enumerate()
+                .any(|(i, role)| !active.contains(role) || roles[..i].contains(role))
+        {
+            return Err("roles: choose distinct active parts of a dubstep section".into());
+        }
+    }
     let mut rows: BTreeMap<&str, Vec<Arc<Clip>>> = BTreeMap::new();
     // A rack is fixed per role. Its dry print is independent of placement,
     // clip gain and section; only a truncated final occurrence needs new PCM.
@@ -172,6 +186,9 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
         }
         let name = format!("Part {}", i + 1);
         for item in array(&part["active"]) {
+            if subset.is_some_and(|roles| !roles.contains(item)) {
+                continue;
+            }
             let role = text(item);
             let gain =
                 Db::new(((number(&part["energy"]) - 1.) * 6.) as f32).ok_or("invalid clip gain")?;
@@ -180,9 +197,6 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
                 .find(|t| t["role"] == role)
                 .ok_or("Missing style source")?;
             if let Some(rack) = source["source"].get("rack") {
-                if requested.is_some() {
-                    return Err("Use new-song to print this section's drum racks".into());
-                }
                 let stride = rack["length"]
                     .as_i64()
                     .filter(|n| matches!(*n, 16 | 32 | 64))
@@ -238,7 +252,7 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
             let mut data =
                 json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":midi}});
             data.sort_all_objects();
-            let media = if requested.is_some() {
+            let media = if requested.is_some() && !generated {
                 backing(&doc, role)?
             } else {
                 MediaId::new()
@@ -267,6 +281,14 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
     }
     let mix = &pack["mix"];
     let label = |role: &str| {
+        if generated
+            && !doc
+                .tracks()
+                .iter()
+                .any(|t| t.name().eq_ignore_ascii_case(role))
+        {
+            return role.to_owned();
+        }
         requested.map_or_else(
             || role.to_owned(),
             |s| format!("{role} · {s} {}", offset + 1),
@@ -283,6 +305,7 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
         }
         ids.insert(role, TrackId::new());
     }
+    let labels: BTreeMap<_, _> = ids.keys().map(|&role| (role, label(role))).collect();
     if doc.tracks().len() + ids.len() > 256 {
         return Err("style would exceed 256 tracks".into());
     }
@@ -308,7 +331,7 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
             patch.duck_from = Some(*source);
             patch.duck_db = number(&duck["duck_db"]) as f32;
         }
-        let track = Track::new(id, label(role), Rgb::new(95, 175, 201))
+        let track = Track::new(id, labels[role].clone(), Rgb::new(95, 175, 201))
             .with_clips(clips)
             .with_pan(number(&m["pan"]) as f32)
             .map_err(message)?
@@ -324,7 +347,7 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
             "room" => Role::Room,
             _ => Role::Group,
         };
-        let track = Track::new(ids[name], label(name), Rgb::new(189, 141, 217));
+        let track = Track::new(ids[name], labels[name].clone(), Rgb::new(189, 141, 217));
         doc = doc.with_track(Arc::new(
             Patch {
                 role,
