@@ -87,11 +87,15 @@ impl Song {
             .unwrap()
     }
 
+    #[track_caller]
     fn report(&self, revision: &str, extra: &[&str]) -> Value {
         let mut args = vec!["workshop-report", "snapshot.rizz", "--revision", revision];
         args.extend_from_slice(extra);
         let out = self.call(&args);
-        assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+        assert!(
+            out.status.success() && out.stderr.is_empty(),
+            "expected success for {args:?}: {out:?}"
+        );
         assert!(out.stdout.len() <= 400 * 1024);
         assert_eq!(out.stdout.iter().filter(|&&b| b == b'\n').count(), 1);
         let text = std::str::from_utf8(&out.stdout).unwrap();
@@ -103,13 +107,14 @@ impl Song {
         result["report"].clone()
     }
 
+    #[track_caller]
     fn refuses(&self, flags: &[&str]) {
         let mut args = vec!["workshop-report", "snapshot.rizz"];
         args.extend_from_slice(flags);
         let out = self.call(&args);
         assert!(
             !out.status.success() && out.stdout.is_empty() && out.stderr.is_empty(),
-            "{out:?}"
+            "expected silent refusal for {args:?}: {out:?}"
         );
     }
 }
@@ -200,22 +205,37 @@ fn enabled_forge_is_reviewed_as_its_compatibility_print() {
 
     // The review reader uses BuiltinParamCodec. Compare with the same WAV
     // and mixer after removing the opaque instrument from a control project.
-    let heard = song.report(&rev, &["--track", "Lead"]);
+    let listen = ["--track", "Lead", "--range", "1:1"];
+    let style = ["--style", "minimal", "--range", "1:1"];
+    let heard = song.report(&rev, &listen);
     assert!(heard["summary"]["sample_peak_dbfs"].as_f64().unwrap() > -60.);
-    let critique = song.report(&rev, &["--style", "minimal"]);
+    let mut critique = song.report(&rev, &style);
+    assert_eq!(critique["range"], json!({"first_bar":1,"last_bar":1}));
+    // Forge reserves 30 seconds after note-off, beyond minimal's four bars.
+    song.refuses(&["--revision", &rev, "--style", "minimal"]);
     assert_eq!(fs::read(&path).unwrap(), bytes);
     let plain = (**track).clone().with_passthrough(Default::default());
     let control = (*loaded.document)
         .clone()
         .with_tracks(vec![Arc::new(plain)]);
     let plain_rev = song.save(&control);
-    assert_eq!(heard, song.report(&plain_rev, &["--track", "Lead"]));
-    assert_eq!(critique, song.report(&plain_rev, &["--style", "minimal"]));
+    assert_ne!(rev, plain_rev);
+    assert_eq!(heard, song.report(&plain_rev, &listen));
+    let control = song.report(&plain_rev, &style);
+    // Revision-aware critique also pins the snapshot inside the report.
+    if let Some(pin) = critique.get_mut("revision") {
+        assert_eq!(pin.as_str(), Some(rev.as_str()));
+        *pin = json!(plain_rev);
+    }
+    assert_eq!(critique, control);
 
     fs::write(path, bytes).unwrap();
     fs::remove_file(wav).unwrap();
-    song.refuses(&["--revision", &rev]);
-    song.refuses(&["--revision", &rev, "--style", "minimal"]);
+    for request in [listen, style] {
+        let mut flags = vec!["--revision", rev.as_str()];
+        flags.extend(request);
+        song.refuses(&flags);
+    }
 }
 
 #[test]
