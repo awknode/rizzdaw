@@ -12,6 +12,7 @@ pub struct State {
     fine: bool,
     stroke: Option<Stroke>,
     drag: Option<Drag>,
+    create: Option<Create>,
 }
 
 struct Drag {
@@ -20,6 +21,24 @@ struct Drag {
     start: i64,
     duration: i64,
     key: u8,
+}
+
+/// A drag-create on empty cells: press in empty space, sweep right or left to
+/// size, release to publish one note. Stays in memory until pointer-up so a
+/// cancelled gesture writes nothing; a click that never leaves the click slop
+/// is left to the press handler, which adds the same one-step note.
+struct Create {
+    source: Weak<Clip>,
+    bar: i64,
+    key: u8,
+    column: usize,
+    span: (usize, usize),
+}
+
+impl Create {
+    fn matches(&self, clip: &Arc<Clip>, bar: i64) -> bool {
+        self.bar == bar && self.source.upgrade().is_some_and(|c| Arc::ptr_eq(&c, clip))
+    }
 }
 
 struct Stroke {
@@ -210,7 +229,35 @@ fn pitch(key: u8) -> String {
 
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let u = p.scale;
-    let mut panel = el().key("notes-editor").size(w, h).fill(p.bg);
+    // Focusable like the arrangement and the mixer bank: clicking any cell
+    // focuses the editor, so Delete and Backspace act on the selection.
+    let mut panel = el()
+        .key("notes-editor")
+        .size(w, h)
+        .fill(p.bg)
+        .focusable(true)
+        .focus_ring(2., -2., p.accent)
+        .on_key(
+            |s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx| {
+                if !matches!(event.key, rune::Key::Delete | rune::Key::Backspace) {
+                    return false;
+                }
+                let Some((weak, i)) = s.notes.selected.clone() else {
+                    return false;
+                };
+                let Some(source) = weak.upgrade() else {
+                    return false;
+                };
+                if current(s).is_none_or(|c| !Arc::ptr_eq(c, &source))
+                    || !Controller::midi_grid(&source).is_ok_and(|g| i < g.notes.len())
+                {
+                    return false;
+                }
+                s.run(|ctl| ctl.remove_note(&source, i));
+                tx.instant();
+                true
+            },
+        );
     let Some(track) = s.song.doc().tracks().get(s.track) else {
         return panel.child(
             p.label("Add a track to create MIDI", 15., 600., p.dim)
@@ -451,6 +498,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .drag
         .as_ref()
         .filter(|drag| drag.source.upgrade().is_some_and(|c| Arc::ptr_eq(&c, clip)));
+    let create = s.notes.create.as_ref().filter(|c| c.matches(clip, bar));
     // Bin attacks only for hit testing. Never snap an imported onset, change
     // note order, or split a note that sustains across a bar line.
     for (index, n) in grid.notes.iter().enumerate() {
@@ -512,11 +560,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             let hit = hits[slot];
             let tick = base + col * grid.step;
             let active = hit.is_some() && hit == selected;
-            let preview = ghost.is_some_and(|drag| {
+            let preview = (ghost.is_some_and(|drag| {
                 drag.key == key
                     && drag.start < tick + grid.step
                     && drag.start + drag.duration > tick
-            });
+            })) || (create
+                .is_some_and(|c| c.key == key && (c.span.0..=c.span.1).contains(&(col as usize))));
             let fill = if preview {
                 p.dim.mix(p.accent, 0.75)
             } else if active {
@@ -570,6 +619,83 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     }
                     tx.instant();
                 });
+            if hit.is_none() {
+                let source = clip.clone();
+                let step = grid.step;
+                let length = grid.bars * BAR;
+                cell = cell.on_drag(move |s: &mut Studio, d, tx| {
+                    tx.instant();
+                    if d.cancelled() || current(s).is_none_or(|c| !Arc::ptr_eq(c, &source)) {
+                        s.notes.create = None;
+                        return;
+                    }
+                    if d.phase == rune::Phase::Down {
+                        s.notes.create = Some(Create {
+                            source: Arc::downgrade(&source),
+                            bar,
+                            key,
+                            column: col as usize,
+                            span: (col as usize, col as usize),
+                        });
+                    }
+                    let Some(mut sketch) = s
+                        .notes
+                        .create
+                        .take()
+                        .filter(|c| c.matches(&source, bar) && c.key == key)
+                    else {
+                        return;
+                    };
+                    let end = (col + (d.dx / cell_w).round() as i64).clamp(0, cols - 1) as usize;
+                    sketch.span = (sketch.column.min(end), sketch.column.max(end));
+                    if d.phase == rune::Phase::Up {
+                        // A press that never left the click slop belongs to
+                        // on_press, which adds the same one-step note.
+                        if d.dx.abs() > 4. || d.dy.abs() > 4. {
+                            let start = base + sketch.span.0 as i64 * step;
+                            let duration = ((sketch.span.1 - sketch.span.0 + 1) as i64 * step)
+                                .min(length - start);
+                            let same = current(s)
+                                .and_then(|c| Controller::midi_grid(c).ok())
+                                .is_some_and(|grid| grid.notes.len() == count);
+                            if same && duration >= 1 {
+                                edit(s, &source, Some(count), |ctl| {
+                                    ctl.begin_gesture("Add note");
+                                    let added = ctl.add_note(&source, start, key, velocity);
+                                    // add_note republishes the clip, so the
+                                    // resize must re-resolve the fresh Arc.
+                                    if added.is_ok() && duration != step {
+                                        let fresh = ctl
+                                            .project()
+                                            .tracks()
+                                            .iter()
+                                            .find_map(|t| t.clip(source.id()))
+                                            .cloned();
+                                        if let Some(fresh) = fresh {
+                                            let _ = ctl.resize_note(&fresh, count, duration);
+                                        }
+                                    }
+                                    ctl.end_gesture();
+                                    added
+                                });
+                            }
+                        }
+                    } else {
+                        s.notes.create = Some(sketch);
+                    }
+                });
+            } else {
+                let source = clip.clone();
+                cell = cell.on_secondary_press(move |s: &mut Studio, _, tx| {
+                    if current(s).is_none_or(|c| !Arc::ptr_eq(c, &source)) {
+                        return;
+                    }
+                    if let Some(i) = hit {
+                        s.run(|ctl| ctl.remove_note(&source, i));
+                        tx.instant();
+                    }
+                });
+            }
             if let Some(i) = hit {
                 let source = clip.clone();
                 let n = grid.notes[i];
@@ -866,7 +992,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     } else {
         panel = panel.child(
             p.label(
-                "Click to add or select   ·   Drag to move   ·   Shift-drag to resize   ·   Note arrows reach overlapping notes   ·   Drag Vel to paint visible chords",
+                "Click or drag to add   ·   Drag to move   ·   Shift-drag to resize   ·   Right-click or Delete erases   ·   Drag Vel to paint visible chords",
                 12.,
                 550.,
                 p.dim,
@@ -914,5 +1040,140 @@ mod tests {
             [Some((73, 60, 2)), Some((73, 70, 1))]
         );
         assert_eq!(neighbors(vec![], None), [None, None]);
+    }
+
+    use rune::{Cx, Env, Runtime};
+    use std::path::Path;
+
+    fn studio_runtime() -> anyhow::Result<Runtime<Studio>> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/night-market/Night Market.rizz.json");
+        let song = crate::Score::load(&path, true)?;
+        Ok(Runtime::new(
+            Studio::new(song),
+            |s, _: &mut Cx<Studio>| {
+                let p = Palette::new(s.style, 1100., 620., 1.);
+                view(s, &p, 1100., 620.)
+            },
+            (1100., 620.),
+            Env::new(true, 1.),
+        ))
+    }
+
+    fn cell_key(s: &Studio, key: u8, tick: i64) -> String {
+        let id = s.song.doc().tracks()[s.track].clips()[s.clip].id();
+        format!("notes-cell-{id}-{key}-{tick}")
+    }
+
+    fn grid_len(s: &Studio) -> usize {
+        Controller::midi_grid(&s.song.doc().tracks()[s.track].clips()[s.clip])
+            .expect("midi clip")
+            .notes
+            .len()
+    }
+
+    fn note_shape(s: &Studio, key: u8, start: i64) -> Option<(i64, i64)> {
+        let grid = Controller::midi_grid(&s.song.doc().tracks()[s.track].clips()[s.clip])
+            .expect("midi clip");
+        grid.notes
+            .iter()
+            .find(|n| n.key == key && n.start == start)
+            .map(|n| (n.duration, grid.step))
+    }
+
+    #[test]
+    fn right_click_erases_only_the_note_under_the_pointer() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.0);
+        // Lantern call's C4 row is empty at the start of bar 1.
+        let before = grid_len(&rt.state);
+        let cell = cell_key(&rt.state, 60, 0);
+        rt.click(&cell);
+        rt.frame(0.016);
+        assert_eq!(grid_len(&rt.state), before + 1, "click adds");
+        let (x, y) = rt.find(&cell).expect("cell");
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(0.016);
+        assert_eq!(grid_len(&rt.state), before, "right-click erases the note");
+        assert_eq!(
+            rt.state.notice, "",
+            "erase is a clean edit: {}",
+            rt.state.notice
+        );
+        assert!(rt.state.song.ctl.undo()?, "erase undoes");
+        assert_eq!(grid_len(&rt.state), before + 1);
+        Ok(())
+    }
+
+    #[test]
+    fn delete_key_removes_the_selected_note() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.0);
+        let before = grid_len(&rt.state);
+        let cell = cell_key(&rt.state, 60, 0);
+        rt.click(&cell);
+        rt.frame(0.016);
+        assert_eq!(grid_len(&rt.state), before + 1);
+        assert!(rt.state.notes.selected.is_some(), "a new note is selected");
+        rt.key(rune::KeyEvent::from(rune::Key::Delete));
+        rt.key_up(rune::KeyEvent::from(rune::Key::Delete));
+        rt.frame(0.016);
+        assert_eq!(grid_len(&rt.state), before);
+        // With nothing selected the key falls through for other handlers.
+        rt.state.notes.selected = None;
+        rt.frame(0.016);
+        let len = grid_len(&rt.state);
+        rt.key(rune::KeyEvent::from(rune::Key::Delete));
+        rt.frame(0.016);
+        assert_eq!(grid_len(&rt.state), len, "no selection, no delete");
+        Ok(())
+    }
+
+    #[test]
+    fn drag_create_sizes_one_note_as_one_undo_step() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.0);
+        let before = grid_len(&rt.state);
+        let start_key = cell_key(&rt.state, 60, 0);
+        let end_key = cell_key(&rt.state, 60, 720);
+        let start = rt.find(&start_key).expect("start cell");
+        let end = rt.find(&end_key).expect("end cell");
+        rt.pointer_down(start.0, start.1);
+        rt.frame(0.016);
+        assert_eq!(
+            grid_len(&rt.state),
+            before,
+            "the sweep previews in memory before any edit"
+        );
+        rt.pointer_move((start.0 + end.0) / 2., start.1);
+        rt.frame(0.016);
+        rt.pointer_move(end.0, end.1);
+        rt.frame(0.016);
+        rt.pointer_up(end.0, end.1);
+        rt.frame(0.016);
+        assert_eq!(
+            grid_len(&rt.state),
+            before + 1,
+            "exactly one note, never a duplicate"
+        );
+        let (duration, step) = note_shape(&rt.state, 60, 0).expect("note");
+        assert_eq!(duration, 4 * step, "four columns sized by the sweep");
+        assert!(rt.state.song.ctl.undo()?, "one undo for the whole create");
+        assert_eq!(grid_len(&rt.state), before);
+        Ok(())
+    }
+
+    #[test]
+    fn click_without_a_sweep_adds_a_single_step_note() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.0);
+        let before = grid_len(&rt.state);
+        rt.click(&cell_key(&rt.state, 60, 0));
+        rt.frame(0.016);
+        assert_eq!(grid_len(&rt.state), before + 1);
+        let (duration, step) = note_shape(&rt.state, 60, 0).expect("note");
+        assert_eq!(duration, step);
+        Ok(())
     }
 }
