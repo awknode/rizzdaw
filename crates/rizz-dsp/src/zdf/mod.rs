@@ -80,6 +80,50 @@ pub struct Zdf {
 }
 
 impl Zdf {
+    /// Stereo instrument pair with common controls. Equal SVF states and
+    /// inputs have identical next states. Only copy sections that ticked:
+    /// a disabled second stage may retain different left/right history.
+    #[inline]
+    pub fn process_pair(
+        [left, right]: &mut [Self; 2],
+        input: [f32; 2],
+        p: FilterParams,
+    ) -> [f32; 2] {
+        if matches!(p.mode, Mode::Comb | Mode::Ladder | Mode::Formant) || left.rate != right.rate {
+            return [left.process(input[0], p), right.process(input[1], p)];
+        }
+        let hz = flush(p.cutoff_hz).clamp(20., 20000.);
+        let r = flush(p.resonance).clamp(0., 1.);
+        let db = flush(p.drive_db).clamp(0., 36.);
+        let gain = if db == 0. { 1. } else { 10_f32.powf(db / 20.) };
+        let g = left.warp(hz);
+        let damping = std::f32::consts::SQRT_2 * (1. - 0.95 * r);
+        let same = |a: Svf, b: Svf| {
+            a.band.to_bits() == b.band.to_bits() && a.low.to_bits() == b.low.to_bits()
+        };
+        let mono = input[0].to_bits() == input[1].to_bits()
+            && same(left.sections[0], right.sections[0])
+            && (!p.cascade || same(left.sections[1], right.sections[1]));
+        let tick = |filter: &mut Self, x: f32| {
+            let first = filter.sections[0].tick((bounded(x) * gain).tanh(), g, damping, p.mode);
+            bounded(if p.cascade {
+                filter.sections[1].tick(first, g, damping, p.mode)
+            } else {
+                first
+            })
+        };
+        let l = tick(left, input[0]);
+        if mono {
+            right.sections[0] = left.sections[0];
+            if p.cascade {
+                right.sections[1] = left.sections[1];
+            }
+            [l, l]
+        } else {
+            [l, tick(right, input[1])]
+        }
+    }
+
     fn warp(&self, hz: f32) -> f32 {
         (std::f32::consts::PI * hz / self.rate).tan()
     }

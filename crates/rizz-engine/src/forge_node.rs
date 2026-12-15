@@ -745,20 +745,19 @@ impl Slot {
         let mut params = patch.filters;
         params[0].cutoff_hz = self.values[0];
         params[1].cutoff_hz = self.values[1];
-        array::from_fn(|ch| {
-            let a = if patch.filter_enabled[0] {
-                self.filters[0][ch].process(raw[ch], params[0])
-            } else {
-                raw[ch]
-            };
-            if !patch.filter_enabled[1] {
-                a
-            } else if patch.parallel && patch.filter_enabled[0] {
-                0.5 * (a + self.filters[1][ch].process(raw[ch], params[1]))
-            } else {
-                self.filters[1][ch].process(a, params[1])
-            }
-        })
+        let a = if patch.filter_enabled[0] {
+            Zdf::process_pair(&mut self.filters[0], raw, params[0])
+        } else {
+            raw
+        };
+        if !patch.filter_enabled[1] {
+            a
+        } else if patch.parallel && patch.filter_enabled[0] {
+            let b = Zdf::process_pair(&mut self.filters[1], raw, params[1]);
+            array::from_fn(|ch| 0.5 * (a[ch] + b[ch]))
+        } else {
+            Zdf::process_pair(&mut self.filters[1], a, params[1])
+        }
     }
 }
 
