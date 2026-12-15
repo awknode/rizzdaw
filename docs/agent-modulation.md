@@ -33,8 +33,7 @@ square starts high. Ramps reach the opposite extreme one tick before reset.
 hold their values. Subdivision ticks round down from each cycle origin.
 Reject colliding steps or more than 1,024 points before expansion.
 
-Catalog follow-up for lead (b86e600): publish closed source variants with
-their defaults and ranges; expose target/points versus generator versus
-legacy lane as schema alternatives, forbid extra point properties and
-describe normalized steps and the expansion limit. Current top-level
-checks alone do not express these constraints.
+`actions` describes source variants, ranges and defaults under
+`modulate.fields.source.oneOf`. For `automate`, use the action's `oneOf`
+alongside `required` and `fields` to select the legacy, explicit device or
+generated device form. Device ranges depend on the resolved insert.

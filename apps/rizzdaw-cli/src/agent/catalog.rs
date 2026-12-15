@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 
 use super::{ACTION_LIMIT, PROJECT_LIMIT, RECIPE_LIMIT};
 
+mod motion;
+
 pub(super) const LAST_TICK: i64 = 1_000_000_000;
 pub(super) const WAV_LIMIT: u64 = 16 << 20;
 pub(super) const AUDIO_LIMIT: u64 = 64 << 20;
@@ -155,25 +157,21 @@ fn definitions() -> Vec<Value> {
             "Append a track modulator to continuous built-in controls. Use a local insert UUID or unique name.",
             &["track", "source", "targets"],
             json!({"track":track,
-                "source":{"type":"object","required":["type"],"properties":{"type":{"enum":["lfo","steps","follower"]},"from":track}},
+                "source":motion::source(&track),
                 "targets":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","additionalProperties":false,
                     "required":["device","param","depth"],"properties":{"device":{"type":"string"},"param":{"type":"string"},"depth":number(-1.,1.),"polarity":{"enum":["unipolar","bipolar"]}}}}}),
             json!({"op":"modulate","track":"Bass","source":{"type":"lfo","shape":"sine","sync":"1/8T","retrigger":"transport"},"targets":[{"device":"Filter","param":"freq_hz","depth":0.7}]}),
         ),
-        action(
+        motion::alternatives(action(
             "Replace a curve. Use lane + points for volume/pan offsets or cutoff in Hz. For device:<insert>/<parameter> use target and either points or a generator. [] clears.",
             &["track"],
             json!({"track":track,"lane":{"enum":["volume","pan","cutoff"]},
                 "target":{"type":"string","description":"device:Filter/freq_hz, local insert UUID or unique name"},
-                "generator":{"type":"object","additionalProperties":false,
-                    "required":["shape","from_tick","to_tick","period","min","max"],
-                    "properties":{"shape":{"enum":["sine","triangle","ramp_up","ramp_down","square","steps"]},
-                    "from_tick":tick,"to_tick":tick,"period":{"type":"string"},"min":{"type":"number"},"max":{"type":"number"},
-                    "steps":{"type":"array","items":{"type":"number"}}}},
-                "points":{"type":"array","maxItems":1024,"items":{"type":"object","required":["tick","value"],
+                "generator":motion::generator(&tick),
+                "points":{"type":"array","maxItems":1024,"items":{"type":"object","additionalProperties":false,"required":["tick","value"],
                     "properties":{"tick":tick,"value":{"type":"number","ranges":{"volume":[-60,12],"pan":[-1,1],"cutoff":[20,20000]}}}}}}),
             json!({"op":"automate","track":"Lead","lane":"cutoff","points":[{"tick":0,"value":300},{"tick":3840,"value":8000}]}),
-        ),
+        )),
         action(
             "Set constant tempo (does not stretch audio)",
             &["bpm"],
