@@ -103,7 +103,7 @@ impl MixerView {
             .show(&mut child, |ui| {
                 if let Some(strip) = self.strips.get(&track.id) {
                     let mut expanded = !self.large_screen.compact_sends.contains(&track.id);
-                    if let Some(intent) = Self::send_controls(ui, strip, &mut expanded) {
+                    if let Some(intent) = Self::send_rows(ui, strip, &mut expanded, true) {
                         self.routing_edit = Some(RoutingEdit::Intent(intent));
                     }
                     if expanded || strip.sends.len() <= 2 {
@@ -220,6 +220,9 @@ impl MixerView {
                         ui.set_width(bank.viewport);
                         let mut scroll = egui::ScrollArea::horizontal()
                             .id_salt(("bank", side))
+                            // Reserve the independent overview below the bank.
+                            // The outer layout also includes this footer.
+                            .max_height(height + 12.)
                             .auto_shrink([false, false]);
                         if let Some(x) = self.large_screen.jump[side].take() {
                             scroll = scroll.horizontal_scroll_offset(x);

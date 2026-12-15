@@ -6,6 +6,15 @@ impl MixerView {
     /// Shared by detached and docked placements. One commit on release; keep
     /// the preview local so lost capture cannot leave an open undo gesture.
     pub fn send_controls(ui: &mut Ui, strip: &Strip, expanded: &mut bool) -> Option<Intent> {
+        Self::send_rows(ui, strip, expanded, false)
+    }
+
+    pub(super) fn send_rows(
+        ui: &mut Ui,
+        strip: &Strip,
+        expanded: &mut bool,
+        inline: bool,
+    ) -> Option<Intent> {
         let mut edit = None;
         ui.push_id((strip.track, strip.revision), |ui| {
             let visible = strip.visible(*expanded);
@@ -45,10 +54,14 @@ impl MixerView {
                         if let Some(mut slot) = old {
                             let id = ui.make_persistent_id("level preview");
                             let mut db = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(slot.db);
-                            let response = ui.add(
+                            let knob =
                                 Knob::new(&mut db, -60.0..=6., format!("Send {} level", index + 1))
-                                    .diameter(24.),
-                            );
+                                    .diameter(24.);
+                            let response = ui.add(if inline {
+                                knob.inline(true).format(|value| format!("{value:.1}"))
+                            } else {
+                                knob
+                            });
                             if response.dragged() {
                                 ui.data_mut(|d| d.insert_temp(id, db));
                             } else {
