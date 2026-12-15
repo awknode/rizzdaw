@@ -290,6 +290,8 @@ impl Media {
         self.resample(editor.document(), audio);
         if let Some(ticket) = job.ticket {
             let _ = ticket.set(PatchOutcome::Published);
+            self.notices
+                .push("Forge edit applied · Undo restores the previous track.".into());
         }
         job.conversion_touch
     }

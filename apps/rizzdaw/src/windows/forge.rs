@@ -448,7 +448,7 @@ impl Panel {
         let owner = s.document().track(target.track).ok_or("Missing track")?;
         ui.strong(owner.name());
         if entry.pending.is_some() {
-            ui.label("Applying Forge edits… Close this window to cancel the pending edit.");
+            ui.label("Applying Forge edits… Closing only cancels if the edit is still pending when the close is handled. If already applied, use Undo.");
             ui.spinner();
             return Ok(());
         }

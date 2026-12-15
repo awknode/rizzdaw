@@ -283,6 +283,57 @@ fn forge_failed_apply_keeps_edits_until_one_explicit_retry() {
 }
 
 #[test]
+fn forge_close_input_after_ready_print_reports_publication_and_allows_undo() {
+    let root = Staging::new(&std::env::temp_dir()).unwrap();
+    let (mut s, id) = synth(root.path());
+    let before = s.document().clone();
+    let mut panel = Panel::default();
+    panel.begin_test_conversion(&s, id);
+    let entry = panel.entry.as_mut().unwrap();
+    let ticket = s
+        .commit_forge_patch(entry.draft.request().unwrap(), true)
+        .unwrap();
+    entry.pending = Some(ticket.clone());
+    // Paint the pending window without polling, then deliver X in the first
+    // normal frame after the worker is ready: begin_frame wins the race.
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280., 720.))
+        .with_context_setup(rizz_ui::theme::install)
+        .build_ui_state(
+            |ui, (p, s, poll): &mut (Panel, Session, bool)| {
+                if *poll {
+                    s.begin_frame().unwrap();
+                }
+                p.show(ui.ctx(), s);
+                if *poll {
+                    s.end_frame().unwrap();
+                }
+            },
+            (panel, s, false),
+        );
+    h.run_steps(4);
+    let limit = Instant::now() + Duration::from_secs(60);
+    while !h.state().1.media.forge_ready() {
+        assert!(Instant::now() < limit);
+        std::thread::sleep(Duration::from_millis(3));
+    }
+    h.get_by_label("Close window").click();
+    h.state_mut().2 = true;
+    h.run_steps(3);
+    let (p, s, _) = h.state_mut();
+    assert!(matches!(ticket.get(), Some(PatchOutcome::Published)));
+    assert!(!p.open && p.entry.is_none());
+    assert!(
+        s.notices
+            .iter()
+            .any(|n| n.contains("Forge edit applied") && n.contains("Undo"))
+    );
+    assert_eq!(s.undo_len(), 1);
+    s.apply(ModelAction::Undo).unwrap();
+    assert!(Arc::ptr_eq(s.document(), &before));
+}
+
+#[test]
 fn forge_pending_close_and_same_path_reset_discard_only_the_submitted_entry() {
     for reset in [false, true] {
         let root = Staging::new(&std::env::temp_dir()).unwrap();
