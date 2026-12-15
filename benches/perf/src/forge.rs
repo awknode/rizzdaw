@@ -293,11 +293,13 @@ fn measure(case: Fixture, warm: usize, calls: usize) -> Result<Cost> {
     }
     let mut times = vec![Duration::ZERO; calls];
     for ((left, right), time) in a
-        .chunks_exact_mut(BLOCK)
-        .zip(b.chunks_exact_mut(BLOCK))
+        .as_chunks_mut::<BLOCK>()
+        .0
+        .iter_mut()
+        .zip(b.as_chunks_mut::<BLOCK>().0)
         .zip(&mut times)
     {
-        let mut output = [left, right];
+        let mut output: [&mut [f32]; 2] = [left, right];
         let start = Instant::now();
         parts.engine.process_block(&mut output, BLOCK);
         *time = start.elapsed();
