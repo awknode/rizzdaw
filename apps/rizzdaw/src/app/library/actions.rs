@@ -158,6 +158,23 @@ impl RizzApp {
             }
             return;
         }
+        // The projected device order can change while the workspace handles
+        // input. Reuse the pre-paint document stamp, even for an end drop
+        // where an equal-length reorder would leave the anchor unchanged.
+        if let Some(drop) = action
+            && matches!(drop.target, LibraryTarget::Slot(..))
+            && self
+                .files
+                .view
+                .queue_activation(drop)
+                .and_then(|queued| queued.resolve(epoch, self.session.edit_generation()))
+                .is_none()
+        {
+            self.shell
+                .toasts_mut()
+                .push(Kind::Error, "Project changed; drop again");
+            return;
+        }
         if let Some(LibraryAction {
             kind: SoundKind::MusicRack(_) | SoundKind::Forge(_),
             target,

@@ -34,6 +34,7 @@ use crate::views::mixer::{
 use crate::widgets::tabs::segmented;
 
 mod library;
+pub use crate::vm::browser::{LibraryAction, LibraryTarget};
 pub use library::{LibraryView, Sample, SoundKind, Wave};
 
 /// MIDI stays separate from audio file imports. Capture the document at
@@ -91,20 +92,7 @@ impl MidiPlacement {
     }
 }
 
-/// A single browser activation for the current UI pass. Device slots carry
-/// both adjacent identity and index so a reordered target can be rejected.
-#[derive(Debug, Clone, Copy)]
-pub enum LibraryTarget {
-    Selected,
-    Track(rizz_core::TrackId),
-    Slot(DeviceTarget, usize, Option<DeviceId>),
-    NewSong,
-}
-#[derive(Clone, Copy)]
-pub struct LibraryAction {
-    pub kind: SoundKind,
-    pub target: LibraryTarget,
-}
+// Desktop-only, single-pass activation mailbox.
 impl LibraryAction {
     fn id(ctx: &egui::Context) -> egui::Id {
         egui::Id::unique((ctx.viewport_id(), "library activation"))

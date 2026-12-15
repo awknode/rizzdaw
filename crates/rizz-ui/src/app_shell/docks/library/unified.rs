@@ -1,46 +1,12 @@
 use super::super::{LibraryAction, LibraryTarget};
 use super::*;
+#[cfg(test)]
 use rizz_core::{
-    DeviceId, DeviceKind,
+    DeviceKind,
     edit::{DeviceTarget, EditCommand},
 };
 
 impl SoundKind {
-    /// Track append and device-slot insertion share a typed command sequence.
-    /// The receiving controller applies all stages in one transaction.
-    pub fn insert_at(self, target: DeviceTarget, index: usize) -> Option<Vec<EditCommand>> {
-        let mut commands = Vec::new();
-        match self {
-            Self::Device(kind) if !rizz_dsp::builtin_params(kind).is_empty() => {
-                commands.push(EditCommand::AddDevice {
-                    target,
-                    index,
-                    id: DeviceId::new(),
-                    kind: DeviceKind::Builtin(kind),
-                })
-            }
-            Self::Chain(name) => {
-                let stages = rizz_dsp::chains::FACTORY.iter().find(|c| c.1 == name)?.2;
-                for (offset, &(kind, settings)) in stages.iter().enumerate() {
-                    let id = DeviceId::new();
-                    commands.push(EditCommand::AddDevice {
-                        target,
-                        index: index.checked_add(offset)?,
-                        id,
-                        kind: DeviceKind::Builtin(kind),
-                    });
-                    commands.extend(settings.iter().map(|&(key, value)| EditCommand::SetParam {
-                        device: id,
-                        key: key.into(),
-                        value,
-                    }));
-                }
-            }
-            _ => return None,
-        }
-        Some(commands)
-    }
-
     pub fn audition_key(ctx: &egui::Context) -> u8 {
         ctx.data(|m| {
             m.get_temp::<u8>(egui::Id::unique("audition root"))
