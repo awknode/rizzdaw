@@ -38,7 +38,12 @@ fn session(h: &App) -> &Session {
 }
 
 fn launch(dir: &Path, project: Option<PathBuf>) -> App {
+    launch_with_plugins(dir, project, vec![])
+}
+
+fn launch_with_plugins(dir: &Path, project: Option<PathBuf>, files: Vec<PathBuf>) -> App {
     let options = AppOptions {
+        isolated_clap_files: Some(files),
         paths: Some(AppPaths::under(dir.join("profile"))),
         null_audio: true,
         project,
@@ -278,12 +283,18 @@ fn j5_clap_controls_and_state() {
     }
 
     let case = Case::new("GUI-J5");
-    let folder = crate::plugin::install_fixture(&case);
-    settings(&case, serde_json::json!({"plugin_folders":[folder]}));
-    let mut h = fixture(&case);
+    let module = crate::plugin::install_fixture(&case);
+    settings(
+        &case,
+        serde_json::json!({"plugin_folders":[case.dir.join("unrelated")]}),
+    );
+    let take = Take::mixed(&case.dir);
+    save(&case.song(), &take.doc, &take.ext);
+    let launch_fixture = || launch_with_plugins(&case.dir, Some(case.song()), vec![module.clone()]);
+    let mut h = launch_fixture();
     let extensions = open_project(&case.song(), &Codec).unwrap().extensions;
     assert!(!extensions.is_empty());
-    assert_eq!(session(&h).host().registry().plugins().len(), 1);
+    crate::plugin::assert_fixture(session(&h).host(), &module);
     select_low(&mut h);
     h.get_by_label("Close Studio").click();
     h.run_steps(3);
@@ -365,8 +376,9 @@ fn j5_clap_controls_and_state() {
     assert_eq!(saved.document, expected);
 
     drop(h);
-    let h = launch(&case.dir, Some(case.song()));
+    let h = launch_fixture();
     let s = session(&h);
+    crate::plugin::assert_fixture(s.host(), &module);
     assert_eq!(s.document(), &saved.document);
     assert_eq!(s.device_latency(device), Some(0));
     assert_eq!(gain(s), changed);
