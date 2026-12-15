@@ -22,7 +22,10 @@ and swing is zero. Both default to bipolar. `follower` is unipolar, with
 Self-keys and feedback through outputs, sends, sidechains or other followers
 are rejected. Existing assignments retain their IDs and order.
 
-Device automation replaces one lane. Use `points` (strictly increasing
+Device automation replaces one lane. Flow supports 64 effect lanes across
+the project, including master and dormant lanes. Replace a lane in place
+or clear one with `points: []` before adding a new lane at the limit.
+Use `points` (strictly increasing
 integer `tick` and plain-unit `value`, linear interpolation; `[]` clears)
 or `generator`. The legacy `lane` form retains its original parser.
 The example writes 200, 800, 200 Hz at ticks 0, 480, 960. The endpoint is
