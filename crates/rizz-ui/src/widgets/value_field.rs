@@ -42,6 +42,16 @@ pub fn exact_entry_active(ui: &Ui, id: Id) -> bool {
 /// `Some(value)` when the user commits a valid number (Enter or focus loss).
 /// Escape cancels. The value is clamped to `range`.
 pub fn exact_entry(ui: &mut Ui, id: Id, rect: Rect, range: &RangeInclusive<f64>) -> Option<f64> {
+    entry_with(ui, id, rect, range, |s| super::units::number(s, None))
+}
+
+pub fn entry_with(
+    ui: &mut Ui,
+    id: Id,
+    rect: Rect,
+    range: &RangeInclusive<f64>,
+    parse: impl FnOnce(&str) -> Option<f64>,
+) -> Option<f64> {
     let key = id.with("exact");
     let mut st = ui.data(|d| d.get_temp::<EditState>(key))?;
     let mut out = None;
@@ -63,13 +73,7 @@ pub fn exact_entry(ui: &mut Ui, id: Id, rect: Rect, range: &RangeInclusive<f64>)
     if esc {
         done = true;
     } else if enter || r.lost_focus() {
-        let cleaned: String = st
-            .text
-            .chars()
-            .filter(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | ','))
-            .collect::<String>()
-            .replace(',', ".");
-        if let Ok(v) = cleaned.parse::<f64>() {
+        if let Some(v) = parse(&st.text).filter(|v| v.is_finite()) {
             out = Some(v.clamp(*range.start(), *range.end()));
         }
         done = true;
@@ -94,6 +98,7 @@ pub struct ValueField<'a> {
     range: RangeInclusive<f64>,
     label: String,
     suffix: String,
+    default: Option<f64>,
     decimals: usize,
     speed: f64,
     width: f32,
@@ -108,11 +113,17 @@ impl<'a> ValueField<'a> {
             range,
             label: String::new(),
             suffix: String::new(),
+            default: None,
             decimals: 2,
             speed: 0.01,
             width: 80.0,
             enabled: true,
         }
+    }
+    /// Fields with no natural default keep double-click entry.
+    pub fn default_value(mut self, value: f64) -> Self {
+        self.default = Some(value);
+        self
     }
     /// Accessible name (and tooltip).
     pub fn label(mut self, l: impl Into<String>) -> Self {
@@ -159,11 +170,33 @@ impl Widget for ValueField<'_> {
         let old = *self.value;
 
         if exact_entry_active(ui, id) {
-            if let Some(v) = exact_entry(ui, id, rect, &self.range) {
+            if let Some(v) = entry_with(ui, id, rect, &self.range, |s| {
+                use rizz_core::params::ParamUnit as U;
+                let suffix = self.suffix.trim();
+                let unit = match suffix.to_ascii_lowercase().as_str() {
+                    "db" => U::Db,
+                    "hz" => U::Hz,
+                    "ms" => U::Ms,
+                    "%" => U::Percent,
+                    _ => {
+                        return super::units::number(
+                            s.trim().strip_suffix(suffix).unwrap_or(s),
+                            Some(U::None),
+                        );
+                    }
+                };
+                super::units::number(s, Some(unit))
+            }) {
                 *self.value = v;
             }
         } else if self.enabled {
-            if response.double_clicked() {
+            if response.double_clicked()
+                && let Some(default) = self.default
+            {
+                *self.value = default;
+            } else if response.double_clicked()
+                || (response.clicked() && ui.input(|i| i.modifiers.command))
+            {
                 begin_exact_entry(ui, id, *self.value, self.decimals);
                 ui.ctx().request_repaint();
             } else if response.dragged() {
@@ -174,6 +207,8 @@ impl Widget for ValueField<'_> {
                     1.0
                 };
                 *self.value += f64::from(d.x - d.y) * self.speed * fine;
+            } else {
+                *self.value += f64::from(super::knob::wheel(ui, &response)) * self.speed * 10.;
             }
             if response.has_focus() {
                 super::lock_arrows(ui, id);

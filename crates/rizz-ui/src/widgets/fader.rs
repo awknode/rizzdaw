@@ -6,7 +6,7 @@ use egui::{
 };
 
 use super::InteractState;
-use super::value_field::{begin_exact_entry, exact_entry, exact_entry_active};
+use super::value_field::{begin_exact_entry, entry_with, exact_entry_active};
 use crate::theme::{
     self, ACCENT_A, BG, RADIUS_CONTROL, RAISED, STROKE, TEXT, TEXT_DIM, lerp_color,
 };
@@ -51,8 +51,8 @@ pub fn format_db(db: f32) -> String {
 /// A vertical fader.
 ///
 /// - Drag it (hold Shift for fine control).
-/// - Ctrl+click resets it to 0 dB (R-UI-03).
-/// - A double-click types an exact dB value.
+/// - A double-click resets it to 0 dB.
+/// - Ctrl+click or Enter types an exact dB value.
 /// - When focused, Up/Down step it by 0.5 dB.
 #[must_use = "add it with `ui.add(...)`"]
 pub struct Fader<'a> {
@@ -106,19 +106,24 @@ impl Widget for Fader<'_> {
         let mut pos = db_to_pos(*self.db);
 
         if exact_entry_active(ui, id) {
-            if let Some(v) = exact_entry(ui, id, readout, &(f64::from(MIN_DB)..=f64::from(MAX_DB)))
-            {
+            if let Some(v) = entry_with(
+                ui,
+                id,
+                readout,
+                &(f64::from(MIN_DB)..=f64::from(MAX_DB)),
+                |s| super::units::number(s, Some(rizz_core::params::ParamUnit::Db)),
+            ) {
                 *self.db = v as f32;
                 pos = db_to_pos(*self.db);
             }
         } else if self.enabled {
             let ctrl = ui.input(|i| i.modifiers.command);
             if response.double_clicked() {
-                begin_exact_entry(ui, id, f64::from(self.db.max(MIN_DB)), 1);
-                ui.ctx().request_repaint();
-            } else if response.clicked() && ctrl {
                 *self.db = 0.0;
                 pos = db_to_pos(0.0);
+            } else if response.clicked() && ctrl {
+                begin_exact_entry(ui, id, f64::from(self.db.max(MIN_DB)), 1);
+                ui.ctx().request_repaint();
             } else if response.dragged() {
                 let fine = if ui.input(|i| i.modifiers.shift) {
                     0.1
@@ -127,6 +132,17 @@ impl Widget for Fader<'_> {
                 };
                 pos = (pos - response.drag_delta().y / track.height() * fine).clamp(0.0, 1.0);
                 *self.db = pos_to_db(pos);
+            } else {
+                let steps = super::knob::wheel(ui, &response);
+                if steps != 0. {
+                    let next = self.db.max(MIN_DB) + steps * 0.5;
+                    *self.db = if next <= MIN_DB {
+                        f32::NEG_INFINITY
+                    } else {
+                        next.min(MAX_DB)
+                    };
+                    pos = db_to_pos(*self.db);
+                }
             }
             if response.has_focus() {
                 super::lock_arrows(ui, id);

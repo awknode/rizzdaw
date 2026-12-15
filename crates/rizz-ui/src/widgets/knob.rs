@@ -7,24 +7,53 @@ use egui::{
 };
 
 use super::InteractState;
-use super::value_field::{begin_exact_entry, exact_entry, exact_entry_active};
+use super::value_field::{begin_exact_entry, entry_with, exact_entry_active};
 use crate::theme::paint_gradient_polyline;
 use crate::theme::{self, ACCENT_A, BG, RAISED, STROKE, TEXT, TEXT_DIM, lerp_color};
+use rizz_core::params::ParamUnit;
+
+fn drag_step(y: f32, span: f32, shift: bool) -> f32 {
+    -y / 200. * span * if shift { 0.1 } else { 1. }
+}
+
+/// Consume vertical wheel input once per event, not once per smoothing frame.
+pub fn wheel(ui: &Ui, response: &Response) -> f32 {
+    if !response.hovered() || !response.enabled() {
+        return 0.;
+    }
+    ui.input_mut(|i| {
+        if i.modifiers.command || i.modifiers.alt || i.modifiers.shift {
+            return 0.;
+        }
+        let mut steps = 0.;
+        for event in &i.events {
+            if let egui::Event::MouseWheel { delta, .. } = event
+                && delta.y.abs() > delta.x.abs()
+            {
+                steps += delta.y.signum();
+            }
+        }
+        if steps != 0. {
+            i.smooth_scroll_delta.y = 0.;
+        }
+        steps
+    })
+}
 
 /// What a double-click does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DoubleClick {
     /// Type an exact value (device parameters, R-UI-04).
-    #[default]
     ExactEntry,
     /// Reset to the default (mixer pan, R-UI-03).
+    #[default]
     Reset,
 }
 
 /// A rotary knob.
 ///
 /// - Drag vertically to change it (hold Shift for fine control).
-/// - Ctrl+click resets it to the default.
+/// - Ctrl+click or Enter opens exact entry; wheel steps while hovered.
 /// - A double-click types an exact value or resets, see [`DoubleClick`].
 /// - When focused, the arrow keys step it and Home resets it.
 #[must_use = "add it with `ui.add(...)`"]
@@ -39,6 +68,7 @@ pub struct Knob<'a> {
     inline: bool,
     bipolar: bool,
     double_click: DoubleClick,
+    unit: Option<ParamUnit>,
     enabled: bool,
 }
 
@@ -56,9 +86,15 @@ impl<'a> Knob<'a> {
             diameter: 40.0,
             inline: false,
             bipolar: false,
-            double_click: DoubleClick::ExactEntry,
+            double_click: DoubleClick::Reset,
+            unit: None,
             enabled: true,
         }
+    }
+    /// Restrict typed suffixes to the value's dimension.
+    pub fn unit(mut self, unit: ParamUnit) -> Self {
+        self.unit = Some(unit);
+        self
     }
     /// Short visual caption; keep the full label for hover and AccessKit.
     pub(crate) fn caption(mut self, caption: &'a str) -> Self {
@@ -143,28 +179,27 @@ impl Widget for Knob<'_> {
             } else {
                 readout_rect.expand2(Vec2::new(0.0, 2.0))
             };
-            if let Some(v) = exact_entry(ui, id, entry, &r) {
+            let unit = self
+                .unit
+                .or_else(|| (self.bipolar && lo == -1. && hi == 1.).then_some(ParamUnit::Pan));
+            if let Some(v) = entry_with(ui, id, entry, &r, |s| super::units::number(s, unit)) {
                 *self.value = v as f32;
             }
         } else if self.enabled {
             let ctrl = ui.input(|i| i.modifiers.command);
-            if response.double_clicked() {
-                match self.double_click {
-                    DoubleClick::Reset => *self.value = self.default,
-                    DoubleClick::ExactEntry => {
-                        begin_exact_entry(ui, id, f64::from(*self.value), 2);
-                        ui.ctx().request_repaint();
-                    }
-                }
-            } else if response.clicked() && ctrl {
+            if response.double_clicked() && self.double_click == DoubleClick::Reset {
                 *self.value = self.default;
+            } else if response.double_clicked() || (response.clicked() && ctrl) {
+                begin_exact_entry(ui, id, f64::from(*self.value), 2);
+                ui.ctx().request_repaint();
             } else if response.dragged() {
-                let fine = if ui.input(|i| i.modifiers.shift) {
-                    0.1
-                } else {
-                    1.0
-                };
-                *self.value -= response.drag_delta().y / 200.0 * span * fine;
+                *self.value += drag_step(
+                    response.drag_delta().y,
+                    span,
+                    ui.input(|i| i.modifiers.shift),
+                );
+            } else {
+                *self.value += wheel(ui, &response) * span / 50.;
             }
             if response.has_focus() {
                 super::lock_arrows(ui, id);
@@ -314,4 +349,35 @@ pub fn paint_knob(ui: &Ui, center: Pos2, d: f32, t: f32, bipolar: bool, st: &Int
         ],
         Stroke::new(2.0, col),
     );
+}
+
+#[cfg(test)]
+mod ergonomics {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable};
+    #[test]
+    fn fine_drag_is_one_tenth() {
+        assert_eq!(drag_step(-50., 2., false), 0.5);
+        assert_eq!(drag_step(50., 2., true), -0.05);
+    }
+    #[test]
+    fn double_click_resets_to_declared_default() {
+        let mut h = Harness::builder()
+            // Three default 250 ms steps would simulate two separate clicks.
+            .with_step_dt(1.0 / 60.0)
+            .with_size(egui::vec2(240., 180.))
+            .with_context_setup(crate::theme::install)
+            .build_ui_state(
+                |ui, v| {
+                    ui.add(Knob::new(v, -1.0..=1., "Balance").default_value(0.));
+                },
+                0.75,
+            );
+        h.run_steps(3);
+        for _ in 0..2 {
+            h.get_by_label("Balance").click();
+            h.run_steps(3);
+        }
+        assert_eq!(*h.state(), 0.);
+    }
 }
