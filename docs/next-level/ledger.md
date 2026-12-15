@@ -320,7 +320,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
 | X10 | T-275 | F → A | lead | review | NL2 `5021ff4` verified [live mixer readings](../evidence/nl2-effects-review-linux.md) for six dynamics types, including keyed and prepared playback. 336 passed, one ignored |
 | V9 | T-276 | F → A | Effects + Audio | accepted | [Review](../evidence/T-276-review-linux.md): 66 registry tests, 209 combined passes at `2d5d355`, 170 CLI passes and both MCP probes at `6bfc35a`. Saved edits and reprints, all controls, rack mappings and graph guards |
-| V13 | T-277 | A | Audio | active | [Zero-tick gate](../evidence/T-277-review-linux.md): `e7d9585c` J1 33.545× offline vs 40×. 20 stereo files identical. `e0714565` fixes the formatter path; next candidate targets the shared sine |
+| V13 | T-277 | A | Audio | active | [Zero-tick gate](../evidence/T-277-review-linux.md): `e7d9585c` J1 33.545× offline vs 40×. 20 stereo files identical. `e0714565` fixes the formatter path; `fd884752` includes prepared sine and compatible live cutoff edits in the scalar comparison |
 | K2 | T-278 | F → A | Studio | review | NL2 `8021bdc` scale lock, raw releases, fold, degree transpose and medium-width Generate access |
 | K3 | T-279 | F → A | Studio | review | NL2 `90bfdf7` chord stamps, pentatonic triads, progressions and strum |
 | K6 | T-280 | F → A | Studio | review | NL2 `167700d` step editing, project-scoped drafts and round trip. Slide waits on K4 |
@@ -332,9 +332,12 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | G1 | T-286 | Studio + lead | A | active | `ba57369b` → `58ca3a32`. [Both J2 drops](../evidence/T-286-pressure-linux.md) passed, repeated masters identical. Welcome preview and cancellation passed on `901a40a5`. Human genre listening pending |
 | A6 | T-287 | Studio → Effects | lead | active | `d16fb0d8` → `cde7f81d`. 33 offline tests; scripted [J3](../evidence/T-286-pressure-linux.md) and [J7](../evidence/T-287-routing-linux.md) passed. Actual model trials outstanding |
 | A9 | T-288 | F → A | lead | accepted | [CR-018](../changes/CR-018.md) `a39a63ca` → `9ce1b459`. [Saved-copy review](../evidence/T-288-review-linux.md): 24 Python tests, 7 release workshop tests, both real stdio probes and stale suggestion checks passed |
-| A8 | T-289 | Effects + lead | Audio + Studio | active | NL2 only, `1e137c04` from `068d7811`. Eight revision-bound dry-run templates. Saved-state and overlap corrections pending runtime verification |
-| G2 | T-290 | Audio | Effects | active | NL2 only, `7b1f8b35` from `ba57369b`. Glass Viaduct: repeated seed 7 masters identical, −10.41 LUFS overall, −8.86 in the drop. Reese contrast 8.92–9.87 dB against ≤0.035 dB absolute at zero depth. Compiled registration pending |
+| A8 | T-289 | Effects + lead | Audio + Studio | active | NL2 only, `95f6477a` from `068d7811`. Eight revision-bound dry-run templates. Compressed-copy rebind and seven saved-state corrections pending runtime verification |
+| G2 | T-290 | Audio + lead | Effects | active | NL2 only, `54944bd5` from `ba57369b`. Glass Viaduct: repeated seed 7 masters identical, −10.41 LUFS overall, −8.86 in the drop. Reese contrast 8.92–9.87 dB against ≤0.035 dB absolute at zero depth. Compiled registration under test |
 | D1 | T-291 | Studio | Audio | review | `0f2b4f39` → `b2767967`. Five guides and the Make it wobble tour. Site build and keyboard checks passed. G7 showcase and Windows captures outstanding |
+| G3 | T-292 | Studio | A | active | NL2 `task/T-292-nl-g3` from `800e9fbf`. House, techno and UK garage packs |
+| G4 | T-293 | Effects | A | active | NL2 `task/T-293-nl-g4` from `800e9fbf`. Trap and future bass packs, pitch steps before K4 |
+| K5 | T-294 | Audio | A | active | NL2 `task/T-294-nl-k5` from `800e9fbf`. Bounded compile-time MIDI transforms. Integrator owns placement after independent review |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -1132,3 +1135,16 @@ resolved. After review, `0f2b4f39` corrected the audition action and clarified
 starter excerpts, Dubstep roles and Workshop review. All 23 guide links
 resolved. The diagram and Pressure Lock exercise introduce the preview;
 the G7 showcase and native screenshots remain open.
+
+### Verification snapshot · `800e9fbf` · 2026-12-15
+
+The 58-card candidate has tree `417bfcb9713519bb0d5b8ef3f99de3bb04e71a67`.
+It adds A9, V10 and U2 to the last published checkpoint and includes the
+G1 starter, scripted A6 controls and preliminary D1 tour for verification.
+The separate V13 candidate and the NL2 task branches are outside this run.
+
+The initial A8 batch at `387a035c` passed four binder tests, three wire
+tests and 27 agent tests. Strict Clippy failed on constant-size option
+chunks. `e1c0ff57` uses `as_chunks` and checks for leftover arguments.
+The follow-up checks target Git tree `1825da793e3d9004f9ded4c69526e69c9ba4da1d`
+from the A8 and G2 task tips above, with no changes to the preview.
