@@ -66,7 +66,7 @@ impl Song {
             .write_all(recipe.to_string().as_bytes())
             .unwrap();
         let result = child.wait_with_output().unwrap();
-        assert_eq!(result.status.success(), ok, "{actions}: {result:?}");
+        assert_eq!(result.status.success(), ok, "{recipe}: {result:?}");
         let reply: Value =
             serde_json::from_slice(if ok { &result.stdout } else { &result.stderr }).unwrap();
         assert_eq!(reply["ok"], ok);
