@@ -84,6 +84,60 @@ fn shared_coordinates_match_fractional_reference_at_wraps_and_frame_edges() {
 }
 
 #[test]
+fn prepared_polynomials_match_four_taps_across_mips_and_stereo_transitions() {
+    use super::{
+        Seed,
+        osc::{Osc, OscParams, Oscillator, Warp},
+    };
+    let frames: [[f32; CYCLE]; 3] =
+        std::array::from_fn(|j| std::array::from_fn(|i| ((i * (j + 3)) % 127) as f32 / 63. - 1.));
+    let prepared = Tables::build(&frames).unwrap();
+    let raw = Tables::prepare(&frames, 0).unwrap();
+    assert!(matches!(prepared.storage, Storage::Polynomials(_)));
+    assert!(matches!(raw.storage, Storage::Samples(_)));
+    let mut a = Osc::default();
+    let mut b = Osc::default();
+    let seed = Seed {
+        note_tick: -13,
+        key: 39,
+    };
+    let mut stereo = false;
+    crate::alloc_guard::assert_no_alloc(|| {
+        a.reset(seed);
+        b.reset(seed);
+        for i in 0..4096 {
+            let step = [-0.25, 0.5, 0., -0., 0.0061, -0.0049, 0.00001][(i / 17) % 7];
+            let p = OscParams {
+                pos: (i % 257) as f32 / 256.,
+                warp: [
+                    Warp::None,
+                    Warp::Bend,
+                    Warp::Sync,
+                    Warp::Mirror,
+                    Warp::PulseWidth,
+                ][(i / 31) % 5],
+                amount: (i % 17) as f32 / 16.,
+                unison: [1, 2, 7, 16][(i / 53) % 4],
+                detune_cents: 16.,
+                curve: 1.2,
+                spread: 0.85,
+                blend: 0.7,
+                random: 0.65,
+            };
+            let expected = b.next(&raw, step, p);
+            if i % 73 < 21 {
+                a.advance_silent(&prepared, step, p);
+            } else {
+                let actual = a.next(&prepared, step, p);
+                stereo |= actual[0] != actual[1];
+                assert_eq!(actual.map(f32::to_bits), expected.map(f32::to_bits));
+            }
+        }
+    });
+    assert!(stereo);
+}
+
+#[test]
 fn frame_limits_and_continuity() {
     assert!(Tables::build(&[]).is_none());
     assert!(Tables::build(&vec![[0.; CYCLE]; 257]).is_none());

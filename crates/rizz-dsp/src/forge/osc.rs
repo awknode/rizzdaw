@@ -297,6 +297,44 @@ mod tests {
     }
 
     #[test]
+    fn bounded_carrier_matches_signed_remainder_and_warped_reads() {
+        let table = Tables::build(&[sine(), sine().map(|x| -x)]).unwrap();
+        let mut osc = Osc::default();
+        crate::alloc_guard::assert_no_alloc(|| {
+            let mut phase = -0_f64;
+            osc.phases[0] = phase;
+            for i in 0..4096 {
+                let step = [-0., -f64::EPSILON / 8., 0., 0.5, 0.9, -0.75, 0.007, -0.013][i % 8];
+                let rate = step.clamp(-0.5, 0.5);
+                let p = OscParams {
+                    warp: [
+                        Warp::None,
+                        Warp::Bend,
+                        Warp::Sync,
+                        Warp::Mirror,
+                        Warp::PulseWidth,
+                    ][(i / 11) % 5],
+                    amount: (i % 33) as f32 / 32.,
+                    pos: (i % 65) as f32 / 64.,
+                    ..P
+                };
+                let (read, scale) = warp(phase, p.warp, f64::from(p.amount));
+                let expected = table.sample(read, p.pos, rate * scale);
+                if i % 19 < 12 {
+                    assert_eq!(
+                        osc.next(&table, step, p).map(f32::to_bits),
+                        [expected.to_bits(); 2]
+                    );
+                } else {
+                    osc.advance_silent(&table, step, p);
+                }
+                phase = (phase + rate).rem_euclid(1.);
+                assert_eq!(osc.phases[0].to_bits(), phase.to_bits());
+            }
+        });
+    }
+
+    #[test]
     fn silent_motion_and_cached_stacks_match_continuously_rendered_uncached_lanes() {
         let bank = Tables::build(&[sine(), sine().map(|x| -x)]).unwrap();
         let mut fast = Osc::default();
