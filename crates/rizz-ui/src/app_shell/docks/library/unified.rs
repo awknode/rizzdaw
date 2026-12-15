@@ -80,9 +80,9 @@ impl Sample {
         view: &LibraryView,
         popup: bool,
         actions: &mut Vec<DockAction>,
+        width: f32,
     ) {
-        let (rect, _) =
-            ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::hover());
         let mut main = rect.shrink2(vec2(6., 2.));
         let fav = egui::Rect::from_center_size(main.left_center() + vec2(13., 0.), vec2(26., 26.));
         main.min.x += 32.;

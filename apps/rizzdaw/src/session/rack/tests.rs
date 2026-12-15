@@ -96,7 +96,7 @@ impl MediaProvider for NoMedia {
     }
 }
 
-fn render(rack: &MusicRack, key: u8, velocity: u8, block: usize) -> Vec<f32> {
+fn voice_doc(rack: &MusicRack, key: u8, velocity: u8) -> Document {
     let media_id = MediaId::new();
     let media = MediaRef::new(
         media_id,
@@ -119,14 +119,47 @@ fn render(rack: &MusicRack, key: u8, velocity: u8, block: usize) -> Vec<f32> {
         .with_passthrough(Passthrough::from_json(
             json!({(MusicRack::KEY):rack}).to_string(),
         ));
-    let doc = Document::new(ProjectMeta::new(
+    Document::new(ProjectMeta::new(
         ProjectId::new(),
         "Rack",
         "2026-01-01T00:00:00Z",
         "0.8.3",
     ))
     .with_media(Arc::new(media))
-    .with_track(Arc::new(track));
+    .with_track(Arc::new(track))
+}
+
+#[test]
+fn rack_macro_travel_uses_bound_routes_once_per_owner() {
+    let mut rack = factory::example(0);
+    rack.macros[0] = 0.75;
+    let doc = voice_doc(&rack, 60, 100);
+    let track = doc.tracks()[0].as_ref();
+    let id = track.id();
+    let mut fields: Value = serde_json::from_str(track.passthrough().as_json().unwrap()).unwrap();
+    let source = |slot, depth, polarity| json!({"slot":slot,"source":{"type":"lfo","shape":"square","sync":"1/4","retrigger":"transport"},"targets":[{"param":"rack.macro.1","depth":depth,"polarity":polarity}]});
+    fields[rizz_engine::modulators::KEY] =
+        json!({"version":1,"modulators":[source(1,0.375,"bipolar"),source(2,-0.125,"unipolar")]});
+    let routed = track
+        .clone()
+        .with_passthrough(Passthrough::from_json(fields.to_string()));
+    let doc = doc.with_tracks(vec![Arc::new(routed)]);
+    let plan = rizz_engine::compile(
+        &doc,
+        &NoMedia,
+        &DspProcessorFactory::new(),
+        &NoPlugins,
+        EngineConfig::new(48000, 256),
+    )
+    .unwrap();
+    let ranges = plan.rack_macro_ranges(id);
+    assert_eq!(ranges[0], Some([0.25, 0.75, 1.]));
+    assert!(ranges[1..].iter().all(Option::is_none));
+    assert_eq!(plan.rack_macro_ranges(TrackId::new()), [None; 8]);
+}
+
+fn render(rack: &MusicRack, key: u8, velocity: u8, block: usize) -> Vec<f32> {
+    let doc = voice_doc(rack, key, velocity);
     let plan = rizz_engine::compile(
         &doc,
         &NoMedia,

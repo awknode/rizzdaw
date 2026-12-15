@@ -138,7 +138,15 @@ cargo test --locked -p rizzdaw-cli --test forge_export --test forge_host -- --te
 cargo test --locked -p rizzdaw --lib -- freeze::forge prepared_playback --test-threads=1
 cargo test --release --locked -p rizz-engine --test modulation_inserts profile_live_modulation_against_identical_unrouted_inserts -- --ignored --nocapture --test-threads=1
 cargo test --locked -p rizz-ui --lib -- views::devices::equalizer views::devices::param_knob --test-threads=1
-cargo test --locked -p rizzdaw --bin rizzdaw -- welcome::tests --test-threads=1
+$previousCli = $env:RIZZ_TEST_CLI
+try {
+    $env:RIZZ_TEST_CLI = (Resolve-Path -ErrorAction Stop 'target/release/rizzdaw-cli.exe').Path
+    cargo test --locked -p rizzdaw --bin rizzdaw -- welcome::tests --test-threads=1
+    if ($LASTEXITCODE -ne 0) { throw 'First-run companion tests failed' }
+} finally {
+    $env:RIZZ_TEST_CLI = $previousCli
+}
+cargo test --locked -p rizz-ui --lib browser_narrow_results_keep_second_button_clickable_and_ignore_stale_enter -- --test-threads=1
 cargo test --locked -p rizzdaw --lib -- app::library --test-threads=1
 ```
 
@@ -161,7 +169,17 @@ cargo test --locked -p rizzdaw --lib -- app::library --test-threads=1
   Orchard, cancel preparation, reopen and create a song. Replay the tour
   from Help. Import a MIDI file, choose a different project in the browser,
   then cancel the unsaved-work prompt. Verify the imported edit remains
-  available and undoable. Repeat using the keyboard.
+  available and undoable. Repeat using the keyboard. Confirm that at
+  200 points wide the second result's Open button is still clickable when
+  the scrollbar expands. Change the filter with a row focused and press
+  Enter; the newly substituted row must not activate from stale input.
+- On builds including `6409db5`, check the companion test actually ran with
+  `RIZZ_TEST_CLI` set. Keep the Signal Hill full mix and the 480,000-frame
+  preview results. For `69c0714` the release J1 test also measures each beat
+  on the C1 square after reopening. Require `1/4, 1/8, 1/8T, 1/16` at 140
+  and 150 BPM within ±3%. Record the wide saw hold separately: its one-beat
+  detection is unreliable. Compare the square's individual beat labels and
+  measured rates with [Linux evidence](../evidence/next-level-nl1-linux.md).
 
 ## Q2 / Q3 · WASAPI stream ownership
 

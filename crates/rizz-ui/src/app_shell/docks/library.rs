@@ -249,15 +249,27 @@ impl Results {
             scroll = scroll.vertical_scroll_offset(0.);
         }
         scroll.show_rows(ui, ROW_HEIGHT, self.rows.len(), |ui, rows| {
-            let visible = (viewport_right - ui.cursor().left()).max(0.);
-            ui.set_max_width(ui.available_width().min(visible));
+            // Floating scrollbars overlay the right edge when hovered. Reserve
+            // the expanded bar, not just its narrow idle marker.
+            let bar = &ui.spacing().scroll;
+            let gutter = if bar.floating
+                && self.rows.len() as f32 * (ROW_HEIGHT + ui.spacing().item_spacing.y)
+                    > ui.clip_rect().height()
+            {
+                bar.bar_width
+            } else {
+                0.
+            };
+            let visible =
+                (viewport_right.min(ui.clip_rect().right()) - ui.cursor().left() - gutter)
+                    .max(0.)
+                    .min(ui.available_width());
             for row in rows {
                 let sample = &view.samples[self.rows[row]];
                 // Pointer and focus events refer to the previous layout. Never
                 // transfer the activation to a replacement at the same index.
                 ui.push_id(&sample.path, |ui| {
-                    ui.set_max_width(ui.available_width().min(visible));
-                    sample.row(ui, view, popup || changed, actions)
+                    sample.row(ui, view, popup || changed, actions, visible)
                 });
             }
         });
@@ -566,7 +578,14 @@ impl Sample {
         }
     }
 
-    fn row(&self, ui: &mut Ui, view: &LibraryView, popup: bool, actions: &mut Vec<DockAction>) {
+    fn row(
+        &self,
+        ui: &mut Ui,
+        view: &LibraryView,
+        popup: bool,
+        actions: &mut Vec<DockAction>,
+        width: f32,
+    ) {
         if matches!(
             self.kind,
             SoundKind::Device(_)
@@ -576,12 +595,11 @@ impl Sample {
                 | SoundKind::DrumKit(_)
                 | SoundKind::Style(_)
         ) {
-            self.native_row(ui, view, popup, actions);
+            self.native_row(ui, view, popup, actions, width);
             return;
         }
         let active = view.preview.as_deref() == Some(&self.path);
-        let (row, _) =
-            ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
+        let (row, _) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::hover());
         let container = ui.interact(row, ui.scope_id().with("menu"), Sense::hover());
         let compact = row.width() < 306.;
         let wide = row.width() >= 370.;
@@ -843,7 +861,12 @@ mod tests {
         let mut voice = Sample::new("rizz://Inspire/Prism".into(), "Prism");
         voice.kind = SoundKind::Inspire("Prism");
         let view = LibraryView {
-            samples: Arc::new(vec![voice, song]),
+            samples: Arc::new(vec![
+                voice,
+                song,
+                Sample::new("root/More.wav".into(), "More.wav"),
+                Sample::new("root/Extra.wav".into(), "Extra.wav"),
+            ]),
             ..Default::default()
         };
         let mut h = Harness::builder()

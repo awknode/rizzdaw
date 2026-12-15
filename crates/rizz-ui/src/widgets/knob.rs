@@ -69,6 +69,7 @@ pub struct Knob<'a> {
     bipolar: bool,
     double_click: DoubleClick,
     unit: Option<ParamUnit>,
+    travel: Option<[f32; 3]>,
     enabled: bool,
 }
 
@@ -88,6 +89,7 @@ impl<'a> Knob<'a> {
             bipolar: false,
             double_click: DoubleClick::Reset,
             unit: None,
+            travel: None,
             enabled: true,
         }
     }
@@ -97,8 +99,14 @@ impl<'a> Knob<'a> {
         self
     }
     /// Short visual caption; keep the full label for hover and AccessKit.
-    pub(crate) fn caption(mut self, caption: &'a str) -> Self {
+    pub fn caption(mut self, caption: &'a str) -> Self {
         self.caption = Some(caption);
+        self
+    }
+    /// Applied normalized low, base and high, independent of a pending edit.
+    pub fn travel(mut self, range: Option<[f32; 3]>) -> Self {
+        self.travel =
+            range.filter(|&[lo, base, hi]| 0. <= lo && lo <= base && base <= hi && hi <= 1.);
         self
     }
     /// Default value (reset target).
@@ -264,6 +272,9 @@ impl Widget for Knob<'_> {
                 Pos2::new(rect.center().x, rect.top() + 14.0 + d * 0.5)
             };
             paint_knob(ui, center, d, anim_t, self.bipolar, &st);
+            if let Some(range) = self.travel {
+                paint_range(ui, center, d, range);
+            }
             let p = ui.painter();
             if !self.inline {
                 p.text(
