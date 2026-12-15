@@ -1005,7 +1005,13 @@ mod tests {
         audio.transport(TransportCmd::Seek(Ticks(960)));
         wait(&mut audio);
         assert!(audio.bass.poll(&cards, true).is_empty());
+        audio.transport(TransportCmd::Seek(Ticks(720)));
+        audio.transport(TransportCmd::Seek(Ticks(960)));
         audio.transport(TransportCmd::Play);
+        assert_eq!(
+            audio.pending_transport,
+            [TransportCmd::Seek(Ticks(960)), TransportCmd::Play]
+        );
         draw();
         assert!(!audio.status().playing);
         assert!(Arc::ptr_eq(&initial, audio.plan.as_ref().unwrap()));
@@ -1107,6 +1113,35 @@ mod tests {
                 .all(|s| s[0].abs() > 0.1 && s[1].abs() < 1e-5)
         );
         assert!(!audio.pending());
+        // A runtime override is independent of the saved document. The
+        // seek starts at 6000, wraps at 6100, then advances 156 from 5000.
+        audio.transport(TransportCmd::SetLoop(Some((Ticks(200), Ticks(244))), true));
+        audio.flush(&doc, &host).unwrap();
+        render();
+        queue(&mut audio);
+        render();
+        audio.poll(&doc).unwrap();
+        assert_eq!(audio.status().position_samples, 5156);
+        let pin = audio.plan.clone().unwrap();
+        queue(&mut audio);
+        assert!(audio.fast_edit(&EditCommand::SetTrackMix {
+            track: id,
+            mix: TrackMix::Pan(1.)
+        }));
+        render();
+        audio.poll(&doc).unwrap();
+        assert!(Arc::ptr_eq(&pin, audio.plan.as_ref().unwrap()));
+        assert_eq!(pin.track_mix_params(id).unwrap().get(MIX_PAN_SLOT), 1.);
+        assert_eq!(audio.status().position_samples, 5412);
+        queue(&mut audio);
+        // Reopening at the same rate reuses the engine. Its queued entry
+        // must be invalid before even the first callback, ahead of UI poll.
+        audio.io.open(AudioSettings::default()).unwrap();
+        let replacement = fake.callbacks().unwrap();
+        alloc_guard::assert_no_alloc(|| replacement.render(&mut [0f32; 512], 2));
+        audio.poll(&doc).unwrap();
+        assert!(Arc::ptr_eq(&pin, audio.plan.as_ref().unwrap()));
+        assert_eq!(audio.status().position_samples, 5668);
     }
 
     #[test]
