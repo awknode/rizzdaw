@@ -8,10 +8,16 @@ use rizz_core::{
 use rizz_engine::mix::{Patch, Role, validate_graph};
 use std::{collections::BTreeMap, sync::Arc};
 
-const BANK: &[(&str, &[u8])] = &[(
-    "minimal",
-    include_bytes!("../../../../examples/styles/minimal/style.json"),
-)];
+const BANK: &[(&str, &[u8])] = &[
+    (
+        "minimal",
+        include_bytes!("../../../../examples/styles/minimal/style.json"),
+    ),
+    (
+        "dubstep",
+        include_bytes!("../../../../examples/styles/dubstep/style.json"),
+    ),
+];
 
 fn load(id: &str, seed: u64) -> Result<Value> {
     let (_, bytes) = BANK

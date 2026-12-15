@@ -34,6 +34,75 @@ fn cli(root: &Path, args: &[&str], recipe: Option<&Value>, ok: bool) -> Value {
 }
 
 #[test]
+fn dubstep_plan_is_seeded_and_keeps_real_sources_and_the_drop_grid() {
+    let temp = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let root = temp.path();
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/styles/dubstep");
+    let args = [
+        "style",
+        "--generate",
+        folder.to_str().unwrap(),
+        "--seed",
+        "7",
+    ];
+    let plan = cli(root, &args, None, true);
+    assert_eq!(plan, cli(root, &args, None, true));
+    assert_eq!(plan["bars"], 64);
+    assert_eq!(plan["pack"]["meta"]["bpm"]["default"], 140);
+    let sections = plan["pack"]["sections"].as_array().unwrap();
+    assert_eq!(
+        sections
+            .iter()
+            .map(|s| s["bars"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [16, 8, 16, 8, 8, 8]
+    );
+    let actions = plan["recipe"]["actions"].as_array().unwrap();
+    assert!(actions.len() <= 128);
+    for id in ["sub", "bass", "fx"] {
+        assert_eq!(
+            actions
+                .iter()
+                .filter(|a| a["op"] == "forge" && a["track"] == id)
+                .count(),
+            1
+        );
+    }
+    for id in ["sub", "bass"] {
+        let clips: Vec<_> = plan["clips"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["track"] == id)
+            .collect();
+        assert_eq!(clips.len(), 2);
+        assert_eq!(clips[0]["start_ticks"], 24 * 3840);
+        assert_eq!(clips[1]["start_ticks"], 56 * 3840);
+    }
+    assert!(
+        actions
+            .iter()
+            .any(|a| a["op"] == "modulate" && a["track"] == "bass")
+    );
+    let bass = actions
+        .iter()
+        .find(|a| a["op"] == "forge" && a["track"] == "bass")
+        .unwrap();
+    let steps = bass["set"]["lfo1.pattern"]["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 24);
+    assert!(steps.iter().all(|s| s["length"] == "1/4"));
+    assert_eq!(
+        steps
+            .chunks_exact(4)
+            .map(|bar| serde_json::to_string(bar).unwrap())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        6
+    );
+    assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+}
+
+#[test]
 fn bundled_style_through_new_song_section_plan_apply_and_reopen() {
     let temp = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let root = temp.path();
@@ -144,7 +213,7 @@ fn reject_unsafe_unknown_and_out_of_range_style_inputs_before_publication() {
         );
         assert!(!root.join("Rejected").exists());
     }
-    for id in ["../minimal", "dubstep", "minimal/style.json"] {
+    for id in ["../minimal", "missing-style", "minimal/style.json"] {
         cli(
             root,
             &["new-song", "--style", id, "--out", "Rejected"],

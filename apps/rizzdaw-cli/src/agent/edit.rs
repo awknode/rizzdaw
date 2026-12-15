@@ -17,10 +17,10 @@ mod audio;
 mod automate;
 mod forge_rack;
 mod modulate;
-pub(super) use modulate::append as style_motion;
 
 pub(super) use arrangement::inspect_crossfade;
 pub(super) use audio::AudioInputs;
+pub(super) use modulate::append as style_motion;
 
 fn message(error: impl ToString) -> String {
     error.to_string()
