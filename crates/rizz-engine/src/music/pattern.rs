@@ -50,6 +50,8 @@ impl From<Scale> for scale::Scale {
 
 /// Editable snapshot. Validate after direct field edits and before publishing.
 /// Indices refer to the original order in one draft revision only.
+/// Use [`Pattern::decode`] for project data. Derived deserialization alone
+/// is for trusted snapshots and does not enforce the draft limits.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Pattern {
@@ -80,8 +82,14 @@ impl Pattern {
     /// Bound the note list before deserializing and resolve the actual Inspire
     /// tone, including any edited patch, before exposing an editable draft.
     pub fn decode(data: &Value) -> Result<Self, String> {
-        if data["notes"].as_array().is_none_or(|a| a.len() > MAX_NOTES) {
-            return Err("Missing or oversized MIDI note list".into());
+        let rows = data["notes"]
+            .as_array()
+            .filter(|a| a.len() <= MAX_NOTES)
+            .ok_or("Missing or oversized MIDI note list")?;
+        // Serde also accepts positional structs and object-form unit variants.
+        // Neither is a v1 synth score. Never turn one into an active recipe.
+        if !data["scale"].is_string() || rows.iter().any(|row| !row.is_object()) {
+            return Err("Invalid MIDI pattern or unsupported version".into());
         }
         let pattern = Self::deserialize(data).map_err(|e| e.to_string())?;
         if !pattern.valid() {
@@ -111,6 +119,9 @@ impl Pattern {
 
     /// Nearest scale tone, preferring the lower key on ties.
     pub fn conform(&mut self) {
+        if !self.valid() {
+            return;
+        }
         let scale = self.scale.into();
         for n in &mut self.notes {
             n.key = scale::snap(n.key, self.root, scale, scale::SnapDirection::Nearest);
@@ -119,6 +130,9 @@ impl Pattern {
 
     /// Check every pitch before changing any note.
     pub fn transpose(&mut self, delta: i8) -> Result<(), String> {
+        if !self.valid() {
+            return Err("Invalid MIDI pattern or unsupported version".into());
+        }
         if self
             .notes
             .iter()

@@ -19,6 +19,8 @@ fn last_tick_is_editable_and_newer_or_oversized_scores_are_refused() {
     assert_eq!(serde_json::to_value(parsed).unwrap(), midi);
     for (pointer, value) in [
         ("/version", json!(2)),
+        ("/scale", json!({"Minor":null})),
+        ("/notes/0", json!([0, 240, 60, 100])),
         ("/bars", json!(65)),
         ("/root", json!(12)),
         ("/step", json!(60)),
@@ -69,6 +71,22 @@ fn v1_pitch_membership_and_tie_breaking_match_the_desktop_roll() {
             }
         }
     }
+}
+
+#[test]
+fn pitch_and_grid_edits_do_not_repair_invalid_drafts() {
+    let mut p = Pattern {
+        notes: vec![note(128)],
+        scale: Scale::Dorian,
+        ..Default::default()
+    };
+    let original = p.clone();
+    assert!(p.transpose(-1).is_err());
+    p.conform();
+    p.quantize();
+    assert_eq!(p, original);
+    assert_eq!(nearest(125, 0), 125);
+    assert_eq!(nearest(u32::MAX, 960), 4_294_967_040);
 }
 
 #[test]
