@@ -181,6 +181,13 @@ pub(crate) struct Media {
 }
 
 impl Media {
+    #[cfg(test)]
+    pub(crate) fn pattern_ready(&self) -> bool {
+        self.loading
+            .iter()
+            .any(|b| matches!(b.drop, Some(DropAt::Pattern(..))) && b.worker.is_finished())
+    }
+
     pub fn new(path: PathBuf) -> Self {
         Self {
             accepted_browser_audio: Vec::new(),

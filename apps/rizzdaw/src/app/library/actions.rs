@@ -2,7 +2,9 @@
 use crate::{RizzApp, Session, midi::Tone};
 use rizz_core::{Document, edit::DeviceTarget};
 use rizz_ui::{
-    app_shell::docks::{LibraryAction, LibraryTarget, MidiPlacement, MidiSource, SoundKind},
+    app_shell::docks::{
+        LibraryAction, LibraryTarget, MidiDestination, MidiPlacement, MidiSource, SoundKind,
+    },
     model::UiModel,
     toasts::Kind,
 };
@@ -92,7 +94,7 @@ impl RizzApp {
     pub fn library_actions(&mut self, ctx: &egui::Context, blocked: bool) {
         let action = LibraryAction::take(ctx);
         let midi = MidiPlacement::take(ctx);
-        let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let escape = self.files.escape_pressed(ctx);
         let cancel_drag = || {
             if egui::DragAndDrop::payload::<MidiSource>(ctx).is_some() {
                 egui::DragAndDrop::clear_payload(ctx);
@@ -101,9 +103,8 @@ impl RizzApp {
         if escape {
             cancel_drag();
         }
-        if action.is_some()
-            || midi.is_some()
-            || ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        let superseded = action.is_some() || midi.is_some() || escape;
+        if superseded
             || self
                 .files
                 .forge
@@ -183,13 +184,27 @@ impl RizzApp {
     ) -> Result<(), String> {
         let MidiPlacement {
             source,
-            track,
-            tick,
+            destination,
         } = placement;
-        let id = track.ok_or("Select a destination track or use + to create one")?;
+        let (target, tick) = match destination {
+            MidiDestination::NewTrack => (None, None),
+            MidiDestination::Selected(None) => {
+                return Err("Select a destination track or use + to create one".into());
+            }
+            MidiDestination::Selected(Some(id)) => {
+                if self.session.selection().track != Some(id) {
+                    return Err("MIDI selection changed. Try again.".into());
+                }
+                (Some(id), None)
+            }
+            MidiDestination::Lane(id, at) => (Some(id), Some(at)),
+            MidiDestination::Conflict => return Err("Choose one MIDI destination at a time".into()),
+        };
         if source.epoch != self.session.studio_epoch()
             || Some(source.generation) != self.session.edit_generation()
-            || (tick.is_none() && self.session.selection().track != Some(id))
+            || !source
+                .catalog
+                .ptr_eq(&Arc::downgrade(&self.files.view.samples))
             || !self
                 .files
                 .view
@@ -199,18 +214,13 @@ impl RizzApp {
         {
             return Err("MIDI source or destination changed. Try again.".into());
         }
-        if self.session.rack_draft_pending(ctx, id) {
+        if target.is_some_and(|id| self.session.rack_draft_pending(ctx, id)) {
             return Err("Apply or revert the pending rack draft first".into());
         }
         let at = tick.unwrap_or_else(|| crate::studio::cursor(&self.session));
         self.files.stop();
         self.files
-            .place_midi(&mut self.session, &source.path, at, Some(id))?;
-        self.session
-            .settings
-            .sound_recent
-            .clone_from(&self.files.view.recent);
-        Ok(())
+            .place_midi(&mut self.session, &source.path, at, target)
     }
 
     fn dispatch_library(&mut self, action: Option<LibraryAction>) -> Result<(), String> {

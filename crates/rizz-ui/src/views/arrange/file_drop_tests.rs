@@ -34,7 +34,7 @@ fn draw(ctx: &Context, mut input: RawInput, show: impl FnMut(&mut Ui)) -> egui::
 
 #[test]
 fn browser_midi_lane_uses_the_arrange_grid_and_never_imports_audio() {
-    use crate::app_shell::docks::{MidiPlacement, MidiSource};
+    use crate::app_shell::docks::{MidiDestination, MidiPlacement, MidiSource};
     let ctx = Context::default();
     crate::theme::install(&ctx);
     let mut view = ArrangeView::default();
@@ -59,6 +59,7 @@ fn browser_midi_lane_uses_the_arrange_grid_and_never_imports_audio() {
             &ctx,
             MidiSource {
                 path: "Bass.mid".into(),
+                catalog: Default::default(),
                 epoch: 7,
                 generation: 11,
             },
@@ -88,7 +89,7 @@ fn browser_midi_lane_uses_the_arrange_grid_and_never_imports_audio() {
             },
         );
         let p = received.unwrap();
-        assert_eq!((p.track, p.tick), (Some(id), Some(expected)));
+        assert_eq!(p.destination, MidiDestination::Lane(id, expected));
         assert_eq!((p.source.epoch, p.source.generation), (7, 11));
         assert!(intents.actions.is_empty());
     }

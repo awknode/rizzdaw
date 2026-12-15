@@ -654,23 +654,32 @@ impl Sample {
             });
         }
         let activation = activation(ui, &response, popup);
+        let midi_source = || {
+            view.midi_context.map(|(epoch, generation, track)| {
+                (
+                    super::MidiSource {
+                        path: self.path.clone(),
+                        catalog: Arc::downgrade(&view.samples),
+                        epoch,
+                        generation,
+                    },
+                    track,
+                )
+            })
+        };
+        let drag_midi = response.drag_started_by(egui::PointerButton::Primary);
         if self.kind == SoundKind::Midi
             && !popup
             && response.enabled()
-            && let Some((epoch, generation, track)) = view.midi_context
+            && (drag_midi || activation == Some(Activation::Apply))
+            && let Some((source, track)) = midi_source()
         {
-            let source = || super::MidiSource {
-                path: self.path.clone(),
-                epoch,
-                generation,
-            };
-            if response.drag_started_by(egui::PointerButton::Primary) {
-                response.dnd_set_drag_payload(source());
-            } else if activation == Some(Activation::Apply) {
+            if drag_midi {
+                response.dnd_set_drag_payload(source);
+            } else {
                 super::MidiPlacement {
-                    source: source(),
-                    track,
-                    tick: None,
+                    source,
+                    destination: super::MidiDestination::Selected(track),
                 }
                 .send(ui.ctx());
             }
@@ -785,31 +794,31 @@ impl Sample {
         });
         if self.kind != SoundKind::Audio {
             response.on_hover_text(format!("{detail}\n{}\n{hint}", self.path));
-            let (icon, title, action) = if self.kind == SoundKind::Rack {
-                (
-                    Icon::Music,
-                    format!("Load {} in Drums", self.name),
-                    DockAction::LoadKit(self.path.clone()),
-                )
+            let (icon, title) = if self.kind == SoundKind::Rack {
+                (Icon::Music, format!("Load {} in Drums", self.name))
             } else if self.kind == SoundKind::Midi {
-                (
-                    Icon::Plus,
-                    format!("Add {} as MIDI track", self.name),
-                    DockAction::AddMidi(self.path.clone()),
-                )
+                (Icon::Plus, format!("Add {} as MIDI track", self.name))
             } else {
-                (
-                    Icon::FolderOpen,
-                    format!("Open {}", self.name),
-                    DockAction::OpenSong(self.path.clone()),
-                )
+                (Icon::FolderOpen, format!("Open {}", self.name))
             };
             if ui
                 .put(add, Button::icon(icon, title.clone()).tooltip(title))
                 .clicked()
                 && !popup
             {
-                actions.push(action);
+                match self.kind {
+                    SoundKind::Midi => {
+                        if let Some((source, _)) = midi_source() {
+                            super::MidiPlacement {
+                                source,
+                                destination: super::MidiDestination::NewTrack,
+                            }
+                            .send(ui.ctx());
+                        }
+                    }
+                    SoundKind::Rack => actions.push(DockAction::LoadKit(self.path.clone())),
+                    _ => actions.push(DockAction::OpenSong(self.path.clone())),
+                }
             }
             return;
         }

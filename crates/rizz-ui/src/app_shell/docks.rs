@@ -41,16 +41,23 @@ pub use library::{LibraryView, Sample, SoundKind, Wave};
 #[derive(Clone)]
 pub struct MidiSource {
     pub path: String,
+    pub catalog: std::sync::Weak<Vec<Sample>>,
     pub epoch: u64,
     pub generation: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MidiDestination {
+    NewTrack,
+    Selected(Option<rizz_core::TrackId>),
+    Lane(rizz_core::TrackId, i64),
+    Conflict,
 }
 
 #[derive(Clone)]
 pub struct MidiPlacement {
     pub source: MidiSource,
-    pub track: Option<rizz_core::TrackId>,
-    /// None means Enter on the selected track at the playhead.
-    pub tick: Option<i64>,
+    pub destination: MidiDestination,
 }
 
 impl MidiPlacement {
@@ -58,10 +65,17 @@ impl MidiPlacement {
         egui::Id::unique((ctx.viewport_id(), "browser MIDI placement"))
     }
 
-    pub(crate) fn send(self, ctx: &egui::Context) {
+    pub fn send(mut self, ctx: &egui::Context) {
         let id = Self::id(ctx);
         let pass = ctx.cumulative_pass_nr();
-        ctx.data_mut(|m| m.insert_temp(id, (pass, self)));
+        ctx.data_mut(|m| {
+            if m.get_temp::<(u64, Self)>(id)
+                .is_some_and(|(p, _)| p == pass)
+            {
+                self.destination = MidiDestination::Conflict;
+            }
+            m.insert_temp(id, (pass, self));
+        });
     }
 
     pub fn take(ctx: &egui::Context) -> Option<Self> {
@@ -131,7 +145,6 @@ pub enum DockAction {
     InspectSound(String),
     Favorite(String),
     SyncLoops(bool),
-    AddMidi(String),
     LoadKit(String),
     OpenSong(String),
     StopPreview,

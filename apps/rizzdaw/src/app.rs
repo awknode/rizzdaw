@@ -133,6 +133,8 @@ impl RizzApp {
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        // Capture before banners, shortcuts or a drag target can consume Escape.
+        self.files.capture_escape(&ctx);
         if ctx.input(|i| i.viewport().close_requested()) {
             self.link.disconnect();
         }
@@ -144,7 +146,7 @@ impl RizzApp {
         let was_available = self.link_available();
         // begin_frame can commit an already completed pattern render.
         self.files.check_midi_epoch(self.session.studio_epoch());
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if self.files.escape_pressed(&ctx) {
             self.files.cancel_midi();
         }
         if let Err(e) = self.session.begin_frame() {
@@ -555,7 +557,7 @@ impl RizzApp {
                 DockAction::StopPreview => self.files.stop(),
                 DockAction::LoadSampler(path) => self.load_sampler(path.into(), true),
                 DockAction::ExternalSampler(path) => self.load_sampler(path.into(), false),
-                DockAction::AddSample(ref path) | DockAction::AddMidi(ref path) => {
+                DockAction::AddSample(path) => {
                     self.files.stop();
                     let engine = self.session.engine();
                     let map =
@@ -565,15 +567,11 @@ impl RizzApp {
                         .samples_to_ticks(Samples(engine.position_samples))
                         .get()
                         .max(0);
-                    if matches!(action, DockAction::AddMidi(_)) {
-                        self.files.add_midi(&mut self.session, path, at_ticks)?;
-                    } else {
-                        self.session.apply(ModelAction::ImportBrowserAudio {
-                            path: path.clone(),
-                            track: self.session.selection().track,
-                            at_ticks,
-                        })?;
-                    }
+                    self.session.apply(ModelAction::ImportBrowserAudio {
+                        path,
+                        track: self.session.selection().track,
+                        at_ticks,
+                    })?;
                 }
                 DockAction::Chain(cmd) => self.session.fx_chain(cmd, &mut self.fx_copy)?,
                 DockAction::PluginControls => self.windows.plugins = true,

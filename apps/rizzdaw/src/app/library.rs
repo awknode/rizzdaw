@@ -253,6 +253,7 @@ struct PendingMidi {
 }
 
 pub(super) struct Library {
+    escape_frame: Option<u64>,
     forge: Option<actions::PendingForge>,
     epoch: Option<u64>,
     style_preview: Option<StylePreview>,
@@ -274,6 +275,7 @@ impl Library {
 
     pub fn new(root: Option<&Path>) -> Self {
         let mut library = Self {
+            escape_frame: None,
             forge: None,
             epoch: None,
             style_preview: None,
@@ -386,13 +388,27 @@ impl Library {
         }
     }
 
-    pub fn add_midi(
-        &mut self,
-        session: &mut crate::Session,
-        path: &str,
-        at: i64,
-    ) -> Result<(), String> {
-        self.place_midi(session, path, at, None)
+    pub(super) fn capture_escape(&mut self, ctx: &egui::Context) {
+        // Raw events survive egui's drag cancellation. Keep the veto across
+        // layout retries of this frame, even when the retry has no events.
+        if ctx.input(|i| {
+            i.raw.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key {
+                        key: egui::Key::Escape,
+                        pressed: true,
+                        ..
+                    }
+                )
+            })
+        }) {
+            self.escape_frame = Some(ctx.cumulative_frame_nr());
+        }
+    }
+
+    pub(super) fn escape_pressed(&self, ctx: &egui::Context) -> bool {
+        self.escape_frame == Some(ctx.cumulative_frame_nr())
     }
 
     pub(super) fn cancel_midi(&mut self) {

@@ -609,6 +609,152 @@ fn settle_browser_midi(app: &mut RizzApp) {
         .unwrap();
 }
 
+fn midi_request(app: &mut RizzApp, path: &std::path::Path) -> MidiPlacement {
+    std::fs::write(
+        path,
+        b"MThd\0\0\0\x06\0\0\0\x01\0\x60MTrk\0\0\0\x0c\0\x90\x3c\x64\x60\x80\x3c\0\0\xff\x2f\0",
+    )
+    .unwrap();
+    let mut item = Sample::new(path.to_str().unwrap().into(), "Keys.mid");
+    item.kind = SoundKind::Midi;
+    app.files.view.samples = Arc::new(vec![item]);
+    MidiPlacement {
+        source: MidiSource {
+            path: path.to_str().unwrap().into(),
+            catalog: Arc::downgrade(&app.files.view.samples),
+            epoch: app.session.studio_epoch(),
+            generation: app.session.edit_generation().unwrap(),
+        },
+        destination: MidiDestination::NewTrack,
+    }
+}
+
+#[test]
+fn browser_midi_refuses_missing_selection_competition_and_stale_or_blocked_plus() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let ctx = egui::Context::default();
+    let (mut app, id) = setup(&ctx, dir.path());
+    let path = dir.path().join("Keys.mid");
+    let p = midi_request(&mut app, &path);
+    app.session
+        .apply(ModelAction::Select(Default::default()))
+        .unwrap();
+    let before = app.session.document().clone();
+    let depth = app.session.undo_len();
+    for destination in [
+        MidiDestination::Selected(None),
+        MidiDestination::Selected(Some(id)),
+    ] {
+        assert!(
+            app.browser_midi(
+                &ctx,
+                MidiPlacement {
+                    destination,
+                    ..p.clone()
+                }
+            )
+            .is_err()
+        );
+    }
+    let mut stale = p.clone();
+    stale.source.epoch += 1;
+    assert!(app.browser_midi(&ctx, stale).is_err());
+    p.clone().send(&ctx);
+    MidiPlacement {
+        destination: MidiDestination::Lane(id, 0),
+        ..p.clone()
+    }
+    .send(&ctx);
+    app.library_actions(&ctx, false);
+    p.clone().send(&ctx);
+    app.library_actions(&ctx, true);
+    app.shell.show_about = true;
+    p.clone().send(&ctx);
+    app.library_actions(&ctx, false);
+    app.shell.show_about = false;
+    ctx.run_ui(
+        egui::RawInput {
+            focused: false,
+            ..Default::default()
+        },
+        |_| {
+            p.clone().send(&ctx);
+            app.library_actions(&ctx, false);
+        },
+    )
+    .textures_delta
+    .clear();
+    let current = midi_request(&mut app, &path);
+    assert!(app.browser_midi(&ctx, p).is_err());
+    assert!(!app.session.media.importing() && app.files.midi.is_none());
+    assert!(Arc::ptr_eq(&before, app.session.document()));
+    assert_eq!(app.session.undo_len(), depth);
+    assert!(app.files.view.recent.is_empty());
+    ctx.run_ui(
+        egui::RawInput {
+            focused: true,
+            ..Default::default()
+        },
+        |_| {
+            current.clone().send(&ctx);
+            app.library_actions(&ctx, false);
+        },
+    )
+    .textures_delta
+    .clear();
+    settle_browser_midi(&mut app);
+    assert_eq!(
+        app.session.document().tracks().len(),
+        before.tracks().len() + 1
+    );
+    assert_eq!(app.files.view.recent.as_slice(), [path.to_str().unwrap()]);
+}
+
+#[test]
+fn browser_midi_host_escape_vetoes_ready_publication_and_same_frame_plus() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let ctx = egui::Context::default();
+    let (mut app, id) = setup(&ctx, dir.path());
+    let plus = midi_request(&mut app, &dir.path().join("Keys.mid"));
+    let before = app.session.document().clone();
+    let depth = app.session.undo_len();
+    app.browser_midi(
+        &ctx,
+        MidiPlacement {
+            destination: MidiDestination::Lane(id, 960),
+            ..plus.clone()
+        },
+    )
+    .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !app.session.media.pattern_ready() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let raw = egui::RawInput {
+        events: vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        ..Default::default()
+    };
+    ctx.run_ui(raw, |ui| {
+        plus.clone().send(&ctx);
+        app.ui(ui);
+        assert!(MidiPlacement::take(&ctx).is_none());
+        assert!(app.files.escape_pressed(&ctx));
+    })
+    .textures_delta
+    .clear();
+    assert!(app.files.midi.is_none() && !app.session.media.importing());
+    assert!(Arc::ptr_eq(&before, app.session.document()));
+    assert_eq!(app.session.undo_len(), depth);
+    assert!(app.session.settings.sound_recent.is_empty());
+}
+
 #[test]
 fn browser_midi_drop_binds_lane_and_rejects_cancel_or_edit_undo_aba() {
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
@@ -642,11 +788,11 @@ fn browser_midi_drop_binds_lane_and_rejects_cancel_or_edit_undo_aba() {
     let mut p = MidiPlacement {
         source: MidiSource {
             path: path.to_str().unwrap().into(),
+            catalog: Arc::downgrade(&app.files.view.samples),
             epoch: app.session.studio_epoch(),
             generation: app.session.edit_generation().unwrap(),
         },
-        track: Some(lane),
-        tick: Some(1920),
+        destination: MidiDestination::Lane(lane, 1920),
     };
     let before = app.session.document().clone();
     app.browser_midi(&ctx, p.clone()).unwrap();
@@ -735,7 +881,7 @@ fn browser_enter_guards_pending_import_and_clean_open_changes_epoch_once() {
         let app = h.state_mut().as_mut().unwrap();
         if pending {
             app.files
-                .add_midi(&mut app.session, midi.to_str().unwrap(), 0)
+                .place_midi(&mut app.session, midi.to_str().unwrap(), 0, None)
                 .unwrap();
         }
         let before = app.session.document().clone();
