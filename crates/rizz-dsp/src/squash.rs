@@ -270,8 +270,10 @@ impl KeyedProcessor for Squash {
                 *out = (x * (1. - active) + y * active).clamp(-64., 64.) as f32;
             }
         }
+        // The wet detector stays warm even when the output is fully dry.
+        let dry = self.controls[4].current() == 0. || self.active.current() == 0.;
         for (meter, db) in self.meters.iter_mut().zip(self.state.applied) {
-            meter.publish(db);
+            meter.publish(if dry { 0. } else { db });
         }
         if let Some(fresh) = &self.fresh {
             fresh.store(true, Ordering::Release);
@@ -363,6 +365,25 @@ mod tests {
         assert!(run(1., true)[4095] < 0.002);
         assert_eq!(run(1., false), internal);
         assert_eq!(run(0., true), internal);
+    }
+
+    #[test]
+    fn x10_dry_and_host_bypass_clear_display() {
+        let (mut p, meters) = create_with_meter();
+        let b = ParamBlock::from_descs(params());
+        for mix in [100., 0.] {
+            b.set(4, mix);
+            let mut l = [1.; 8192];
+            p.process(&mut l, &mut [0.; 8192], 8192, &b);
+            let measured = 20. * l[8191].abs().log10();
+            assert!((meters[0].load() - measured).abs() < 0.1);
+            assert_eq!(crate::multiband::gain_change_db(&meters[0], false), 0.);
+            if mix == 0. {
+                assert!(meters.iter().all(|m| m.load() == 0.));
+            } else {
+                assert!(measured < -3.);
+            }
+        }
     }
 
     #[test]

@@ -31,7 +31,14 @@ pub fn params() -> &'static [ParamDesc] {
 /// Creates a true-peak limiter and prepares its interpolation filters (non-RT).
 #[must_use]
 pub fn create() -> Box<dyn Processor> {
-    device::<Limiter, 3>(&PARAMS)
+    create_with_meter().0
+}
+
+/// Signed limiting gain on the delayed, driven signal (excludes input trim).
+#[must_use]
+pub fn create_with_meter() -> (Box<dyn Processor>, crate::template_effect::Meter) {
+    let (processor, [meter]) = device::<Limiter, 3, 1>(&PARAMS);
+    (processor, meter)
 }
 
 // A fractional shift of 1/4, 1/2 or 3/4 sample. Window about the desired
@@ -51,6 +58,7 @@ fn kernel(fraction: f64) -> [f64; TAPS] {
 }
 
 struct Limiter {
+    applied: f32,
     phases: [[f64; TAPS]; 3],
     state: State,
 }
@@ -58,6 +66,7 @@ struct Limiter {
 impl Default for Limiter {
     fn default() -> Self {
         Self {
+            applied: 1.,
             phases: [kernel(0.25), kernel(0.5), kernel(0.75)],
             state: State::default(),
         }
@@ -134,7 +143,10 @@ impl State {
     }
 }
 
-impl Effect<3> for Limiter {
+impl Effect<3, 1> for Limiter {
+    fn gains(&self) -> [f32; 1] {
+        [self.applied]
+    }
     const LATENCY: u32 = DELAY as u32;
 
     fn clear(&mut self) {
@@ -153,6 +165,7 @@ impl Effect<3> for Limiter {
         // Also respect a falling automated ceiling during the attack ramp.
         let sample_peak = delayed[0].abs().max(delayed[1].abs());
         let gain = gain.min(limit / sample_peak.max(limit));
+        self.applied = gain as f32;
         delayed.map(|x| x * gain)
     }
 }

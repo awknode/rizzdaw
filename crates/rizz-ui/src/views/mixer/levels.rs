@@ -20,7 +20,29 @@ fn db(value: f32) -> String {
     }
 }
 
+#[test]
+fn x10_strip_combines_only_live_reductions() {
+    let mut view = MixerView::default();
+    view.include_gain_change(None, false, -36.);
+    view.include_gain_change(None, true, f32::NAN);
+    assert!(view.reduction.is_empty());
+    for db in [-3., -7., 6., -2.] {
+        view.include_gain_change(None, true, db);
+    }
+    assert_eq!(view.reduction.get(&None), Some(&7.));
+}
+
 impl MixerView {
+    /// Fold each fresh signed dynamics reading into the strip's reduction
+    /// display after the host clears the map and fills compressor values.
+    /// Positive band boosts never cancel another device's reduction.
+    pub fn include_gain_change(&mut self, id: Option<TrackId>, enabled: bool, change_db: f32) {
+        if enabled && change_db.is_finite() {
+            let reduction = self.reduction.entry(id).or_default();
+            *reduction = reduction.max(-change_db);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn meter(
         &mut self,
@@ -69,9 +91,10 @@ impl MixerView {
             info.label = Some(format!("{name} level"));
             info.value = Some(peak.into());
             info.current_text_value = Some(format!(
-                "{} dBFS, max {max}{}",
+                "{} dBFS, max {max}{}{}",
                 db(peak),
-                if b.clipped { ", clipped" } else { "" }
+                if b.clipped { ", clipped" } else { "" },
+                gr.map_or(String::new(), |v| format!(", gain reduction {v:.1} dB"))
             ));
             info
         });

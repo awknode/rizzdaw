@@ -6,6 +6,7 @@ use rizz_core::params::{ParamDesc, ParamUnit::*};
 use rizz_core::processor::Processor;
 
 use self::dynamics::{Effect, Envelope, Svf, Tuning, control, device, switch};
+use crate::template_effect::Meter;
 use crate::{db_to_lin, static_curve_gain_db};
 
 // Keep the three bands identical apart from persisted keys and labels.
@@ -83,7 +84,20 @@ pub fn params() -> &'static [ParamDesc] {
 /// Creates a stereo-linked three-band compressor (non-RT).
 #[must_use]
 pub fn create() -> Box<dyn Processor> {
-    device::<Multiband, 23>(&PARAMS)
+    create_with_meter().0
+}
+
+/// Signed band changes including makeup and bypass fade, before solo routing.
+#[must_use]
+pub fn create_with_meter() -> (Box<dyn Processor>, [Meter; 3]) {
+    device::<Multiband, 23, 3>(&PARAMS)
+}
+
+/// All X10 readers retain their last block when host bypass skips processing.
+/// Read through this gate using the active slot's enable bit on the UI thread.
+#[must_use]
+pub fn gain_change_db(meter: &Meter, enabled: bool) -> f32 {
+    if enabled { meter.load() } else { 0. }
 }
 
 #[derive(Default)]
@@ -121,12 +135,16 @@ impl Crossover {
 
 #[derive(Default)]
 struct Multiband {
+    applied: [f32; 3],
     cross: [Crossover; 2],
     tuning: [Tuning; 2],
     envelopes: [Envelope; 3],
 }
 
-impl Effect<23> for Multiband {
+impl Effect<23, 3> for Multiband {
+    fn gains(&self) -> [f32; 3] {
+        self.applied
+    }
     fn frame(&mut self, [l, r]: [f64; 2], p: [f32; 23], sr: u32) -> [f64; 2] {
         let lower = self.tuning[0].at(p[0], SQRT_2, sr);
         let upper = self.tuning[1].at(p[1], SQRT_2, sr);
@@ -144,7 +162,8 @@ impl Effect<23> for Multiband {
             // running during bypass and solo to avoid cold starts.
             let wet = 1.0 - p[k + 6];
             let audible = 1.0 - solo_mix + p[k + 5];
-            let g = f64::from(audible * (1.0 + wet * (gain - 1.0)));
+            self.applied[i] = 1.0 + wet * (gain - 1.0);
+            let g = f64::from(audible * self.applied[i]);
             sum[0] += g * left[i];
             sum[1] += g * right[i];
         }
@@ -159,6 +178,67 @@ use crate::alloc_guard;
 mod tests {
     use super::*;
     use rizz_core::processor::ParamBlock;
+
+    #[test]
+    fn x10_last_frame_gain_matches_output_and_host_bypass() {
+        for (index, (mut processor, meter)) in [
+            crate::limiter::create_with_meter(),
+            crate::gate::create_with_meter(),
+            crate::de_esser::create_with_meter(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let b = ParamBlock::from_descs(processor.params());
+            let mut x = [1.; 8192];
+            match index {
+                0 => b.set(1, -9.),
+                1 => b.set(1, 100.),
+                _ => {
+                    b.set(0, 6000.);
+                    for (i, v) in x.iter_mut().rev().enumerate() {
+                        *v = (std::f32::consts::FRAC_PI_4 * (i % 8) as f32).cos();
+                    }
+                }
+            }
+            processor.set_sample_rate(48000, 8192);
+            let mut r = [0.; 8192];
+            let n = if index == 1 { 240 } else { 8192 };
+            alloc_guard::assert_no_alloc(|| processor.process(&mut x, &mut r, n, &b));
+            let measured = 20. * x[n - 1].abs().log10();
+            assert!(
+                measured < -3. && (gain_change_db(&meter, true) - measured).abs() < 0.1,
+                "{index}: {measured}"
+            );
+            assert_eq!(gain_change_db(&meter, false), 0.);
+            alloc_guard::assert_no_alloc(|| processor.reset());
+            assert_eq!(meter.load(), 0.);
+        }
+    }
+
+    #[test]
+    fn x10_multiband_gain_and_bypass() {
+        let (mut p, meters) = create_with_meter();
+        let b = ParamBlock::from_descs(params());
+        for i in [3, 10, 17] {
+            b.set(i, 1.);
+            b.set(i + 3, -6.);
+        }
+        let mut l = [0.25; 8192];
+        let mut r = [0.; 8192];
+        alloc_guard::assert_no_alloc(|| p.process(&mut l, &mut r, 8192, &b));
+        let measured = 20. * (l[8191] * 4.).abs().log10();
+        assert!((measured + 6.).abs() < 0.1);
+        for m in &meters {
+            assert!((m.load() - measured).abs() < 0.1);
+            assert_eq!(gain_change_db(m, false), 0.);
+        }
+        for i in [8, 15, 22] {
+            b.set(i, 1.);
+        }
+        p.process(&mut l, &mut r, 8192, &b);
+        assert!(meters.iter().all(|m| m.load() == 0.));
+    }
 
     // Measure using the impulse response so the all-pass phase rotation
     // does not distort the magnitude comparison at a crossover.
@@ -283,6 +363,7 @@ mod tests {
 /// Common sample loop, control smoothing and detector primitives for the
 /// dynamics family. Only the processor factories and descriptors are public.
 pub(crate) mod dynamics {
+    use crate::template_effect::{Meter, MeterWriter};
     use crate::util::{BOOL_CHOICES, DEFAULT_SAMPLE_RATE, ramp_samples, read_param};
     use crate::{LogSmoother, Smoother};
     use rizz_core::params::{ParamDesc, ParamScale, ParamUnit};
@@ -349,7 +430,8 @@ pub(crate) mod dynamics {
         }
     }
 
-    pub trait Effect<const N: usize>: Default + Send + 'static {
+    pub trait Effect<const N: usize, const M: usize>: Default + Send + 'static {
+        fn gains(&self) -> [f32; M];
         const LATENCY: u32 = 0;
         fn frame(&mut self, input: [f64; 2], p: [f32; N], sr: u32) -> [f64; 2];
         fn clear(&mut self) {
@@ -357,25 +439,32 @@ pub(crate) mod dynamics {
         }
     }
 
-    struct Device<E, const N: usize> {
+    struct Device<E, const N: usize, const M: usize> {
+        meters: [MeterWriter; M],
         effect: E,
         descs: &'static [ParamDesc; N],
         ramps: [Ramp; N],
         sr: u32,
     }
 
-    pub fn device<E: Effect<N>, const N: usize>(
+    pub fn device<E: Effect<N, M>, const N: usize, const M: usize>(
         descs: &'static [ParamDesc; N],
-    ) -> Box<dyn Processor> {
-        Box::new(Device {
-            effect: E::default(),
-            descs,
-            ramps: descs.map(|d| Ramp::new(d, DEFAULT_SAMPLE_RATE)),
-            sr: DEFAULT_SAMPLE_RATE,
-        })
+    ) -> (Box<dyn Processor>, [Meter; M]) {
+        let meters = std::array::from_fn(|_| MeterWriter::new(0.));
+        let readers = meters.each_ref().map(MeterWriter::reader);
+        (
+            Box::new(Device {
+                meters,
+                effect: E::default(),
+                descs,
+                ramps: descs.map(|d| Ramp::new(d, DEFAULT_SAMPLE_RATE)),
+                sr: DEFAULT_SAMPLE_RATE,
+            }),
+            readers,
+        )
     }
 
-    impl<E: Effect<N>, const N: usize> Processor for Device<E, N> {
+    impl<E: Effect<N, M>, const N: usize, const M: usize> Processor for Device<E, N, M> {
         fn params(&self) -> &'static [ParamDesc] {
             self.descs
         }
@@ -392,6 +481,9 @@ pub(crate) mod dynamics {
         fn reset(&mut self) {
             self.ramps = self.descs.map(|d| Ramp::new(d, self.sr));
             self.effect.clear();
+            for meter in &mut self.meters {
+                meter.publish(0.);
+            }
         }
 
         fn process(
@@ -401,6 +493,9 @@ pub(crate) mod dynamics {
             frames: usize,
             params: &ParamBlock,
         ) {
+            if frames == 0 || left.is_empty() || right.is_empty() {
+                return;
+            }
             for (i, ramp) in self.ramps.iter_mut().enumerate() {
                 let target = read_param(params, self.descs, i);
                 match ramp {
@@ -415,6 +510,9 @@ pub(crate) mod dynamics {
                 let [a, b] = self.effect.frame(input, values, self.sr);
                 *l = a as f32;
                 *r = b as f32;
+            }
+            for (meter, gain) in self.meters.iter_mut().zip(self.effect.gains()) {
+                meter.publish(crate::lin_to_db(gain));
             }
         }
     }

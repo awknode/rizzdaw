@@ -10,6 +10,7 @@ use crate::Smoother;
 use crate::db_to_lin;
 use crate::key::{KeyFilter, KeyedProcessor, StereoKey};
 use crate::multiband::dynamics::{Pole, control};
+use crate::template_effect::{Meter, MeterWriter};
 use crate::util::{DEFAULT_SAMPLE_RATE, ramp_samples, read_param};
 
 static PARAMS: [ParamDesc; 9] = [
@@ -33,12 +34,21 @@ pub fn params() -> &'static [ParamDesc] {
 /// Creates a closed gate (non-RT).
 #[must_use]
 pub fn create() -> Box<dyn Processor> {
-    Box::new(GateDevice::new(DEFAULT_SAMPLE_RATE))
+    create_with_meter().0
+}
+
+/// Signed applied gain in dB for either main or external keying.
+#[must_use]
+pub fn create_with_meter() -> (Box<dyn Processor>, Meter) {
+    let device = GateDevice::new(DEFAULT_SAMPLE_RATE);
+    let reader = device.meter.reader();
+    (Box::new(device), reader)
 }
 
 // The shared dynamics adapter only accepts main audio. Keep its six
 // linear ramps and feed the selected detector into the existing gain law.
 struct GateDevice {
+    meter: MeterWriter,
     gate: Gate,
     ramps: [Smoother; 6],
     filter: KeyFilter,
@@ -48,6 +58,7 @@ struct GateDevice {
 impl GateDevice {
     fn new(sr: u32) -> Self {
         Self {
+            meter: MeterWriter::new(0.),
             gate: Gate::default(),
             filter: KeyFilter::default(),
             sr,
@@ -64,10 +75,17 @@ impl Processor for GateDevice {
         params()
     }
     fn set_sample_rate(&mut self, sr: u32, _: usize) {
-        *self = Self::new(sr.max(1));
+        self.sr = sr.max(1);
+        self.reset();
     }
     fn reset(&mut self) {
-        *self = Self::new(self.sr);
+        self.gate = Gate::default();
+        self.filter = KeyFilter::default();
+        for (r, d) in self.ramps.iter_mut().zip(&PARAMS) {
+            r.set_ramp_ms(d.smoothing_ms, self.sr);
+            r.reset();
+        }
+        self.meter.publish(0.);
     }
     fn process(&mut self, l: &mut [f32], r: &mut [f32], n: usize, p: &ParamBlock) {
         self.process_keyed(l, r, n, p, None);
@@ -93,6 +111,9 @@ impl KeyedProcessor for GateDevice {
         p: &ParamBlock,
         key: Option<StereoKey<'_>>,
     ) {
+        if frames == 0 || left.is_empty() || right.is_empty() {
+            return;
+        }
         for (i, ramp) in self.ramps.iter_mut().enumerate() {
             ramp.set_target(read_param(p, &PARAMS, i));
         }
@@ -110,11 +131,13 @@ impl KeyedProcessor for GateDevice {
             *l = a as f32;
             *r = b as f32;
         }
+        self.meter.publish(crate::lin_to_db(self.gate.applied));
     }
 }
 
 #[derive(Default)]
 struct Gate {
+    applied: f32,
     open: bool,
     below: u32,
     mix: f64,
@@ -155,6 +178,7 @@ impl Gate {
         }
         let floor = f64::from(db_to_lin(-range));
         let gain = floor + (1. - floor) * self.mix;
+        self.applied = gain as f32;
         [l * gain, r * gain]
     }
 }
