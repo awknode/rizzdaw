@@ -29,6 +29,93 @@ their own integrated SHA. For device sign-off retain both Q2 slopes, the
 Q5 hardware soak, and J8 captures at each display scale. The real plugin
 sidechain matrix is tracked under NL2 in Routing below.
 
+## Editor, browser and review checks after `068d7811`
+
+Use the published preview containing each indicated change. Record `git rev-parse HEAD`
+and verify ancestry before each group. Stop on a failed check. Keep the
+desktop executable and its release CLI together. Use a disposable folder
+and a new profile for Welcome.
+
+```powershell
+cargo build --locked --release -p rizzdaw -p rizzdaw-cli
+if ($LASTEXITCODE) { throw 'Build failed' }
+$cli = (Resolve-Path 'target/release/rizzdaw-cli.exe').Path
+$run = Join-Path $env:TEMP ('nl1-' + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $run -ErrorAction Stop | Out-Null
+git rev-parse HEAD
+Get-FileHash -Algorithm SHA256 -LiteralPath $cli
+```
+
+**V10 `e4c97ece`.** Open a trusted project with a saved synth. Compare
+[all four pages](../evidence/T-284-review-linux.md) at 1280×720 and again
+after moving to a higher-DPI monitor. In Simple, try Crosswalk, change the
+rate, cancel and check that the original sound remains. Apply one change,
+undo, redo and reopen. On Filter, use unlike filters and check each curve.
+Leave a new edit unapplied. Try a second preset, switching projects and
+closing the app. Resolve the draft, make another change and verify a fresh
+close prompt. Record focus, narration, keyboard traversal and live audio.
+
+**U2 `0b11c936`.** Use Files to audition a tagged tonal loop with a changed
+tonic and **Sync loops**. Compare its duration and pitch with the original
+import. On a regular track, check MIDI Enter at the playhead, lane drop at
+the snapped tick and **+** on a new track. Press Escape during import and
+verify no new clip or Recent entry. Load a Forge preset with Enter and then
+by lane drop. Check that each reaches the intended draft before Apply.
+
+**A9 `a39a63ca`.** Run with the matching CLI. Confirm `rizz_listen` and
+`rizz_critique` require `--allow-review` independently of write permission.
+Record NTFS junction, reparse-point and same-path replacement results,
+including any skipped checks. Verify the saved project bytes after review.
+
+```powershell
+git merge-base --is-ancestor a39a63ca HEAD
+if ($LASTEXITCODE) { throw 'A9 required' }
+$priorCli = $env:RIZZ_TEST_CLI
+try {
+    $env:RIZZ_TEST_CLI = $cli
+    python -B tools/test_workshop_review.py
+    if ($LASTEXITCODE) { throw 'Workshop review failed' }
+    python -B scripts/check-mcp.py --cli $cli
+    if ($LASTEXITCODE) { throw 'MCP checks failed' }
+    cargo test --locked --release -p rizzdaw-cli --test workshop_report
+    if ($LASTEXITCODE) { throw 'Workshop admission failed' }
+} finally { $env:RIZZ_TEST_CLI = $priorCli }
+```
+
+**G1 `ba57369b`.** Choose **Welcome → Start from a style → Dubstep**.
+Check the ten-second preview starts at the first drop (bar 25). Switch to
+Glass Orchard while preparing; verify no late audio. Hold **Cancel preparation**
+during generation and release it after completion. Verify the project hasn't
+changed. Then create and reopen Pressure Lock. Listen to both builds, the
+one-beat handoff into each drop, kick/sub separation and bass movement on
+speakers. Retain the 64-bar projects, drop excerpts, reports and a listening
+verdict. Compare [the nine J2 measurements](../evidence/T-286-pressure-linux.md)
+per drop and confirm both local master hashes agree.
+
+```powershell
+git merge-base --is-ancestor ba57369b HEAD
+if ($LASTEXITCODE) { throw 'G1 required' }
+python -B examples/styles/dubstep/check_j2.py $cli (Join-Path $run 'j2')
+if ($LASTEXITCODE) { throw 'Check j2/metrics.json' }
+```
+
+**Offline J3 and J7 controls `d16fb0d8` with G1.** Keep `bootstrap.json`,
+`record.json` and `j7/steady/receipts.json`. Compare the seven-call Drop
+and the [four-call routing controls](../evidence/T-287-routing-linux.md),
+including release after each Ghost burst. `model_gate` must be null. Live
+model trials need owner authorization.
+
+```powershell
+git merge-base --is-ancestor d16fb0d8 HEAD
+if ($LASTEXITCODE) { throw 'A6 offline controls required' }
+python -B -m unittest discover -s tools/agent-eval
+if ($LASTEXITCODE) { throw 'Offline grading failed' }
+python -B tools/agent-eval/check_j3.py $cli (Join-Path $run 'j3')
+if ($LASTEXITCODE) { throw 'J3 bootstrap failed' }
+python -B tools/agent-eval/check_j7.py $cli (Join-Path $run 'j7')
+if ($LASTEXITCODE) { throw 'J7 controls failed' }
+```
+
 ## Rune compatibility checkpoint for the Windows owner
 
 Static comparison only: [Rune `313d8294`](https://github.com/mojomast/rizzdaw/commit/313d829441b8411d6cf64678cfe27f8248bc0969)
