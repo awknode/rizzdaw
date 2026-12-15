@@ -753,3 +753,41 @@ the detector's confidence floor. The full J1 holds measured 7 and 7.5 Hz,
 27.55 dB swing, and all range comparisons passed. A successful full hold
 does not establish one-beat detection. Keep these failures with the later
 measurements when choosing rate-pattern presets.
+
+### M7 · `69c0714`, `nl1-retime-7265e82e21`
+
+`cargo test --release --locked -p rizzdaw-cli --test forge_j1 -- --include-ignored --nocapture --test-threads=1`
+and `cargo clippy --locked -p rizzdaw-cli --test forge_j1 -- -D warnings`
+passed with formatting. The original wide saw still measured 7/7.5 Hz at
+27.55 dB swing. A second source, Basic at the square end, uses normalized
+cutoff 0.2, resonance 0.35, phase 0.25 and bipolar depth 0.07. Its odd
+harmonics are 65 Hz apart. Sweeping approximately 49–129 Hz keeps the fifth
+harmonic on the sloping part of the low-pass response. Both patches passed
+the J1 partition and range checks. Only the square was used for the following
+per-beat measurements; the edit changes only `lfo1.pattern`.
+
+| BPM | J1 hold: Hz / swing / peak | 1/4 Hz | 1/8 Hz | 1/8T Hz | 1/16 Hz |
+|---:|---|---:|---:|---:|---:|
+| 140 | 7 / 23.58 dB / −27.13 dBFS | 2.36833 | 4.67833 | 7 | 9.33333 |
+| 150 | 7.5 / 26.16 dB / −27.13 dBFS | 2.55625 | 5 | 7.5 | 10 |
+
+After regeneration, save and reopen, A3 identified all eight divisions on
+beats 5–8 in the 150–2000 Hz stream. Largest rate error 2.25%; minimum
+confidence 0.9925. A nonzero seek 137 samples into beat 7 matched the full
+stereo slice bit for bit. The 200–2000 Hz J1 limits remain ±2%, ≥12 dB
+peak-to-trough and ≤−0.3 dBFS. This test does not exercise preset discovery.
+
+### Snapshot and browser follow-up
+
+`nl1-guarded-dfc84c6c58` ran 24 desktop cases, a separate unsaved-project
+rerun, six startup and five CLI cases successfully. The `660ad92` archive
+predated `d093666`, blocking UI and Clippy on the obsolete modifier field.
+
+`nl1-snapshot-22b0270386` on `19963bd` with `97411a2` and `f5b8b4a`:
+237 passed, five ignored. The EQ range, Shift transition, both prepared
+playback cases, desktop save and freeze cases passed. Formatting and strict
+Clippy passed. `reviewed_vendor_and_git_objects` failed because the archive
+omitted `tools/check-cpal.py`. On the actual checkout `python3 -B tools/check-cpal.py`
+passed (74 pristine and nine pinned), as did `python3 -B tools/check-assets.py --base origin/main`.
+The workspace gate must run the Rust hygiene test with the full checkout.
+See [host review](nl1-snapshot-host-review.md) and [bridge and EQ review](nl1-snapshot-review.md).
