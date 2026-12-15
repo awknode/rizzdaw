@@ -1,7 +1,8 @@
 //! Worker-side source rendering and atomic clip replacement. The original
 //! backing stays in the pool for other clips, clipboard and undo snapshots.
 use super::*;
-use rizz_engine::freeze::{ensure_editable, has_pattern, render_native, store, thaw};
+use rizz_engine::freeze::{ensure_editable, has_pattern, render_with_fx, store, thaw_with_fx};
+use rizz_engine::midi_fx::Resolved;
 use rizz_ui::model::linked;
 pub(crate) mod forge;
 
@@ -46,6 +47,7 @@ impl Media {
         }
         let track = doc.track(id).ok_or("Select a MIDI track")?;
         ensure_editable(track)?;
+        let fx = Resolved::read(&doc, track)?;
         let clips: Vec<_> = track
             .clips()
             .iter()
@@ -97,7 +99,7 @@ impl Media {
                             return Ok(reused(file));
                         }
                         let map = map(&snapshot, &clip)?;
-                        let frames = render_native(&clip, &map, remaining)?;
+                        let frames = render_with_fx(&clip, &map, remaining, &fx)?;
                         let cost = frames.len().max(
                             (frames.len() as u64 * u64::from(rate) / u64::from(map.sample_rate()))
                                 as usize,
@@ -161,10 +163,11 @@ impl Media {
     ) -> Result<(), String> {
         let doc = editor.document();
         let track = doc.track(id).ok_or("Missing track")?;
+        let fx = Resolved::read(doc, track)?;
         let mut clips = Vec::new();
         let mut changed = false;
         for c in track.clips() {
-            let live = thaw(c, &map(doc, c)?)?;
+            let live = thaw_with_fx(c, &map(doc, c)?, &fx)?;
             changed |= live.is_some();
             clips.push(live.unwrap_or_else(|| (**c).clone()));
         }

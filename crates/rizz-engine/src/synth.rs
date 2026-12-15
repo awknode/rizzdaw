@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use crate::inspire::{Tone, Voice as Native};
+use crate::midi_fx;
 use rizz_core::time::TICKS_PER_BAR;
 use rizz_core::{Clip, ConstantTempoMap, Samples, Ticks, TimeMap};
 use serde_json::Value;
@@ -22,6 +23,20 @@ pub(crate) struct Note {
     pub note_tick: i64,
     pub key: u8,
     pub velocity: u8,
+}
+
+struct Source {
+    ticks: i64,
+    notes: Vec<midi_fx::Note>,
+    tone: Tone,
+}
+
+pub(crate) struct Pattern {
+    frames: i64,
+    pub notes: Vec<Note>,
+    tone: Tone,
+    /// Charge all encoded and emitted notes, before trim or lane filtering.
+    pub cost: usize,
 }
 
 #[derive(Default)]
@@ -51,11 +66,7 @@ impl SynthBudget {
     }
 
     /// Validate the entire pattern before applying any voice limits.
-    pub(crate) fn parse(
-        clip: &Clip,
-        map: &ConstantTempoMap,
-        src: i64,
-    ) -> Option<(i64, Vec<Note>, Tone)> {
+    fn source(clip: &Clip) -> Option<Source> {
         let text = clip.passthrough().as_json()?;
         if text.len() > 1024 * 1024 {
             return None;
@@ -93,21 +104,7 @@ impl SynthBudget {
             return None;
         }
         let tone = serde_json::from_value(midi.get("tone")?.clone()).ok()?;
-        // A trim is a sample offset. Recover the original tick anchor for
-        // rounding, but retain the exact offset (including sub-tick trims).
-        let origin = clip
-            .start()
-            .get()
-            .checked_sub(map.samples_to_ticks(Samples(src)).get())?;
-        let base = map.ticks_to_samples(Ticks(origin)).get();
-        let frame = |tick| {
-            let absolute = origin.checked_add(tick)?;
-            map.ticks_to_samples(Ticks(absolute))
-                .get()
-                .checked_sub(base)
-        };
         let ticks = bars as i64 * TICKS_PER_BAR;
-        let frames = frame(ticks)?;
         let mut voices = Vec::with_capacity(notes.len());
         for note in notes {
             let on = note.get("start")?.as_i64()?;
@@ -122,17 +119,66 @@ impl SynthBudget {
             {
                 return None;
             }
-            let start = frame(on)?;
-            let off = frame(on + duration)?;
-            voices.push(Note {
-                start,
-                off,
-                note_tick: origin.checked_add(on)?,
+            voices.push(midi_fx::Note {
+                start: on,
+                duration,
                 key: key as u8,
                 velocity: velocity as u8,
             });
         }
-        Some((frames, voices, tone))
+        Some(Source {
+            ticks,
+            notes: voices,
+            tone,
+        })
+    }
+
+    /// Expand a complete pattern once, before rounding either endpoint or
+    /// cutting away a prefix. All instruments consume this same schedule.
+    pub(crate) fn parse(
+        clip: &Clip,
+        map: &ConstantTempoMap,
+        src: i64,
+        fx: &midi_fx::Resolved,
+    ) -> Result<Option<Pattern>, &'static str> {
+        let Some(source) = Self::source(clip) else {
+            return Ok(None);
+        };
+        let pattern = fx.transform(&source.notes, source.ticks)?;
+        let cost = source.notes.len().max(pattern.len());
+        // A trim is a sample offset. Recover the original tick anchor for
+        // rounding, but retain the exact offset (including sub-tick trims).
+        let timed = || {
+            let origin = clip
+                .start()
+                .get()
+                .checked_sub(map.samples_to_ticks(Samples(src)).get())?;
+            let base = map.ticks_to_samples(Ticks(origin)).get();
+            let frame = |tick| {
+                let absolute = origin.checked_add(tick)?;
+                map.ticks_to_samples(Ticks(absolute))
+                    .get()
+                    .checked_sub(base)
+            };
+            let frames = frame(source.ticks)?;
+            let mut notes = Vec::with_capacity(pattern.len());
+            for n in pattern.iter() {
+                notes.push(Note {
+                    start: frame(n.start)?,
+                    off: frame(n.start + n.duration)?,
+                    note_tick: origin.checked_add(n.start)?,
+                    key: n.key,
+                    velocity: n.velocity,
+                });
+            }
+            Some(Pattern {
+                frames,
+                notes,
+                tone: source.tone,
+                cost,
+            })
+        };
+        Ok(timed())
     }
 
     /// Unknown extensions keep ordinary media. A supported pattern that
@@ -142,12 +188,18 @@ impl SynthBudget {
         clip: &Clip,
         map: &ConstantTempoMap,
         src: i64,
+        fx: &midi_fx::Resolved,
     ) -> Result<Option<Synth>, &'static str> {
-        let Some((frames, pattern, tone)) = Self::parse(clip, map, src) else {
+        let Some(Pattern {
+            frames,
+            notes: pattern,
+            tone,
+            cost,
+        }) = Self::parse(clip, map, src, fx)?
+        else {
             return Ok(None);
         };
-        let notes = pattern.len();
-        if self.notes + notes > 65536 {
+        if self.notes + cost > 65536 {
             return Err("plan exceeds 65536 synth notes");
         }
         let start = map.ticks_to_samples(clip.start()).get();
@@ -157,7 +209,7 @@ impl SynthBudget {
             return Err("plan exceeds 256 concurrent synth lanes");
         }
         let rate = map.sample_rate();
-        let mut voices = Vec::with_capacity(notes);
+        let mut voices = Vec::with_capacity(pattern.len());
         for Note {
             start,
             off,
@@ -222,7 +274,7 @@ impl SynthBudget {
         for (_, n) in self.lanes.range_mut(start..end) {
             *n += lanes.len().max(1);
         }
-        self.notes += notes;
+        self.notes += cost;
         Ok(Some(Synth {
             frames,
             lanes,

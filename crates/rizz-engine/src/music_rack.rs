@@ -265,11 +265,10 @@ fn expand<'a>(
         }
         let map =
             ConstantTempoMap::new(doc.tempo(), config.sample_rate).map_err(|e| e.to_string())?;
-        let (sources, dry): (Vec<_>, Vec<_>) = track
-            .clips()
-            .iter()
-            .cloned()
-            .partition(|c| !rack.instrument || SynthBudget::parse(c, &map, 0).is_some());
+        let (sources, dry): (Vec<_>, Vec<_>) = track.clips().iter().cloned().partition(|c| {
+            !rack.instrument
+                || SynthBudget::parse(c, &map, 0, &Default::default()).is_ok_and(|p| p.is_some())
+        });
         if sources.is_empty() {
             continue;
         }
@@ -304,6 +303,7 @@ fn expand<'a>(
             tracks.push(Arc::new(route.apply(&passthrough)?));
             layers += 1;
         }
+        let midi = crate::midi_fx::Chain::read(track)?;
         for (i, chain) in rack.chains.iter().enumerate() {
             slots += chain.stages.len();
             copies += sources.len();
@@ -349,6 +349,10 @@ fn expand<'a>(
             .map_err(|e| e.to_string())?
             .with_pan(chain.pan)
             .map_err(|e| e.to_string())?;
+            let lane = match &midi {
+                Some(fx) => fx.apply(&lane)?,
+                None => lane,
+            };
             layers_by_id.insert(lane.id(), (track.id(), chain.clone()));
             tracks.push(Arc::new(patch.apply(&lane)?));
         }

@@ -70,8 +70,18 @@ pub fn render_native(
     map: &ConstantTempoMap,
     remaining: usize,
 ) -> Result<Vec<[f32; 2]>, String> {
+    render_with_fx(clip, map, remaining, &Default::default())
+}
+
+/// Render a native source with the same chain used for live playback.
+pub fn render_with_fx(
+    clip: &Clip,
+    map: &ConstantTempoMap,
+    remaining: usize,
+    fx: &crate::midi_fx::Resolved,
+) -> Result<Vec<[f32; 2]>, String> {
     let synth = SynthBudget::default()
-        .compile(clip, map, clip.source_offset().get())?
+        .compile(clip, map, clip.source_offset().get(), fx)?
         .ok_or("Unsupported native MIDI recipe")?;
     let frames = synth.frames as usize;
     if frames == 0 || frames > remaining.min(12_000_000) {
@@ -104,12 +114,21 @@ pub fn store(clip: &Clip, media: rizz_core::MediaId) -> Result<Clip, String> {
 /// # Errors
 /// Refuse conflicting or unknown data rather than losing it on a re-save.
 pub fn thaw(clip: &Clip, map: &ConstantTempoMap) -> Result<Option<Clip>, String> {
+    thaw_with_fx(clip, map, &Default::default())
+}
+
+/// Revalidate the current chain before restoring an editable source.
+pub fn thaw_with_fx(
+    clip: &Clip,
+    map: &ConstantTempoMap,
+    fx: &crate::midi_fx::Resolved,
+) -> Result<Option<Clip>, String> {
     if !has(clip, FROZEN) {
         return Ok(None);
     }
     let live = swap(clip, FROZEN, LIVE)?;
     SynthBudget::default()
-        .compile(&live, map, live.source_offset().get())?
+        .compile(&live, map, live.source_offset().get(), fx)?
         .ok_or("Unsupported frozen MIDI recipe. Clip unchanged.")?;
     Ok(Some(live))
 }
