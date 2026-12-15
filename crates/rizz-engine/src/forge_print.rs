@@ -59,6 +59,15 @@ pub struct BoundSource<'a> {
 }
 
 impl<'a> BoundSource<'a> {
+    /// Use the project's worker cache for both original and reopened prints.
+    pub fn from_catalog(
+        slot: &'a rizz_core::NativeInstrumentSlot,
+        inputs: Inputs,
+        banks: &mut crate::forge_patch::RecipeBanks,
+    ) -> Result<Self> {
+        Self::bind(slot, inputs, |id| banks.resolve(id))
+    }
+
     /// Resolve on the worker. The slot is authoritative: a different cached
     /// patch or a rejected registry key cannot be paired with its audio.
     pub fn bind(
