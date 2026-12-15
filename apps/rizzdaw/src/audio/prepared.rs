@@ -2,14 +2,16 @@
 use super::*;
 use rizz_engine::{PlaybackReceipt, PreparedPlayback, SeekError};
 
+type Observed = (PreparedPlayback, bass::Readings);
+
 #[derive(Default)]
 pub(super) struct Replay {
     revision: u64,
     generation: Option<u64>,
     blocked: bool,
-    worker: Option<mpsc::Receiver<Result<PreparedPlayback, SeekError>>>,
-    ready: Option<PreparedPlayback>,
-    receipt: Option<PlaybackReceipt>,
+    worker: Option<mpsc::Receiver<Result<Observed, SeekError>>>,
+    ready: Option<Observed>,
+    receipt: Option<(PlaybackReceipt, bass::Readings)>,
     // Original commands are only used on admission failure, never after
     // cancellation or after the callback has accepted the replacement.
     fallback: Vec<TransportCmd>,
@@ -32,18 +34,57 @@ impl Audio {
     }
 
     fn settle_playback(&mut self) {
-        if let Some(receipt) = self.exact.receipt.take()
+        if let Some((receipt, taps)) = self.exact.receipt.take()
             && let Some(plan) = receipt.settle()
         {
             self.plan = Some(plan);
+            self.bass = taps;
+            self.exact.fallback.clear();
             self.submissions += 1;
         }
     }
 
     pub(super) fn refresh_playback(&mut self) {
-        if self.exact.receipt.as_ref().is_some_and(|r| !r.pending()) {
+        if self
+            .exact
+            .receipt
+            .as_ref()
+            .is_some_and(|(r, _)| !r.pending())
+        {
             self.settle_playback();
+            self.exact.fallback.clear();
         }
+    }
+
+    /// A later scrub supersedes the seek position, not the pending Play.
+    /// A repeated Play keeps the seek position even while the engine status
+    /// still reports the old cursor. Stop and revision changes cancel both.
+    pub(super) fn interrupt_playback(&mut self, cmd: TransportCmd) -> bool {
+        self.settle_playback();
+        let queued_pair = self.exact.worker.is_some()
+            && matches!(
+                self.pending_transport.as_slice(),
+                [TransportCmd::Seek(_), TransportCmd::Play]
+            );
+        let resume = (!self.exact.fallback.is_empty() || queued_pair)
+            && matches!(cmd, TransportCmd::Play | TransportCmd::Seek(_));
+        if resume {
+            let seek = match cmd {
+                TransportCmd::Seek(_) => Some(cmd),
+                _ => self
+                    .exact
+                    .fallback
+                    .iter()
+                    .chain(&self.pending_transport)
+                    .copied()
+                    .find(|c| matches!(c, TransportCmd::Seek(_))),
+            };
+            self.pending_transport.clear();
+            self.pending_transport.extend(seek);
+            self.pending_transport.push(TransportCmd::Play);
+        }
+        self.cancel_playback();
+        resume
     }
 
     pub(crate) fn cancel_playback(&mut self) {
@@ -118,13 +159,15 @@ impl Audio {
         if self.exact.ready.is_some() && !self.handle.prepared_capacity() {
             return Ok(true);
         }
-        if let Some(ready) = self.exact.ready.take() {
+        if let Some((ready, taps)) = self.exact.ready.take() {
             let receipt = ready.receipt();
-            self.exact.fallback.clear();
             match self.handle.submit_prepared(ready, self.exact.revision) {
-                Ok(()) => self.exact.receipt = Some(receipt),
-                Err(SeekError::Stale) => (),
-                Err(e) => return Err(format!("Prepared playback rejected: {e:?}")),
+                Ok(()) => self.exact.receipt = Some((receipt, taps)),
+                Err(SeekError::Stale) => self.exact.fallback.clear(),
+                Err(e) => {
+                    self.exact.fallback.clear();
+                    return Err(format!("Prepared playback rejected: {e:?}"));
+                }
             }
             return Ok(true);
         }
@@ -142,7 +185,17 @@ impl Audio {
         if std::thread::Builder::new()
             .name("resident-playback".into())
             .spawn(move || {
-                let _ = tx.send(request.prepare(&MediaCacheProvider::new(cache)));
+                let result = request.prepare_observed(
+                    &MediaCacheProvider::new(cache),
+                    bass::Factory::default(),
+                    |factory, doc, plan| {
+                        let mut taps = factory.bind(doc, plan, None, &bass::Readings::default());
+                        // Drain all private prefix publications before submission.
+                        let _ = taps.poll(&[], false);
+                        taps
+                    },
+                );
+                let _ = tx.send(result);
             })
             .is_err()
         {
