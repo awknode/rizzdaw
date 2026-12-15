@@ -24,6 +24,7 @@ use rizz_ui::model::{Banner, EngineStatusSnapshot, MeterReading, TransportCmd};
 
 const MAX_BLOCK: usize = 4096;
 mod bass;
+mod forge;
 mod pages;
 mod prepared;
 pub mod soak;
@@ -124,6 +125,7 @@ pub(crate) struct Audio {
     pub rebuild: bool,
     pending_transport: Vec<TransportCmd>,
     exact: prepared::Replay,
+    forge: forge::Verifier,
     pub submissions: u64,
 }
 
@@ -202,6 +204,7 @@ impl Audio {
             rebuild: true,
             pending_transport: Vec::new(),
             exact: prepared::Replay::default(),
+            forge: forge::Verifier::default(),
             submissions: 0,
         })
     }
@@ -436,8 +439,18 @@ impl Audio {
         }
     }
 
-    /// Keep the last *submitted* plan, never a rejected or transitional draft.
+    #[cfg(test)]
     pub fn flush(&mut self, doc: &Document, host: &PluginHostService) -> Result<(), String> {
+        self.flush_project(doc, host, None)
+    }
+
+    /// Keep the last *submitted* plan, never a rejected or transitional draft.
+    pub(crate) fn flush_project(
+        &mut self,
+        doc: &Document,
+        host: &PluginHostService,
+        project: Option<&std::path::Path>,
+    ) -> Result<(), String> {
         // Session polls the host between Audio::poll and this call. If an
         // owner remains, do not compile a temporary pass-through in its place.
         if self.rebuild {
@@ -488,11 +501,15 @@ impl Audio {
                 return Err(format!("Plugin {id} is still busy. The audio graph was not updated. Check the plugin, then press Play to retry."));
             }
             self.checkout = Checkout::Ready;
+            let Some(patches) = self.forge.poll(doc, project) else {
+                self.forward_stop()?;
+                return Ok(());
+            };
             let provider = pages::Provider {
                 pages: &self.pages,
                 resident: MediaCacheProvider::new(self.cache.clone()),
             };
-            let dsp = bass::Factory::default();
+            let dsp = bass::Factory::verified(patches);
             let plugins = ClapPluginProvider::new(host);
             let draft = match &self.plan {
                 Some(prev) => recompile(doc, &provider, &dsp, &plugins, self.config, prev),
@@ -684,7 +701,7 @@ mod tests {
         }
     }
 
-    fn fake_audio() -> (FakeBackend, Audio) {
+    pub(super) fn fake_audio() -> (FakeBackend, Audio) {
         let fake = FakeBackend::new();
         fake.add_device(FakeDevice::new("test", "Test"));
         fake.set_default(Some("test"));

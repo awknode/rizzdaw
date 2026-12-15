@@ -10,22 +10,82 @@ const ARCHIVE: &str = "org.rizzdaw.flow-freeze";
 const INVALID: &str = "Invalid or conflicting Forge source; original retained";
 
 pub(crate) fn present(t: &Track) -> bool {
-    let contains = |p: &Passthrough, key: &str| {
-        p.as_json().is_some_and(|s| {
-            s.contains(key)
-                || s.contains("\\u")
-                    && serde_json::from_str::<Value>(s).is_ok_and(|v| v.get(key).is_some())
-        })
+    // A label or vendor payload is not a source. Malformed candidates must
+    // still reach the rejecting worker instead of destructive ordinary bounce.
+    let candidate = |p: &Passthrough, track: bool| {
+        let Some(s) = p.as_json() else { return false };
+        if !s.contains("\\u") && !s.contains(SLOT) && !s.contains(ARCHIVE) {
+            return false;
+        }
+        let Ok(v) = fields(p) else { return true };
+        if track {
+            return v.get(SLOT).is_some();
+        }
+        v.get(SCORE).is_some()
+            || v.get(ARCHIVE).is_some_and(|a| {
+                // Ordinary chain archives have their own strict decoder.
+                a.get("forgeArchive").is_some()
+                    || a.get("slot").is_some()
+                    || a.get("score").is_some()
+                    || a.get("clips").is_none()
+            })
     };
     t.native_instrument().is_some()
-        || contains(t.passthrough(), SLOT)
-        || t.clips()
-            .iter()
-            .any(|c| contains(c.passthrough(), SCORE) || contains(c.passthrough(), "forgeArchive"))
+        || candidate(t.passthrough(), true)
+        || t.clips().iter().any(|c| candidate(c.passthrough(), false))
+}
+
+// serde_json::Value normally keeps only the last copy. Reject duplicates
+// before any move, including escaped spellings inside the archived score.
+struct Unique;
+impl<'de> serde::Deserialize<'de> for Unique {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_any(Self)
+    }
+}
+impl<'de> serde::de::Visitor<'de> for Unique {
+    type Value = Self;
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("unique JSON fields")
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self, A::Error> {
+        let mut keys = std::collections::BTreeSet::new();
+        while let Some(k) = map.next_key::<String>()? {
+            if !keys.insert(k) {
+                return Err(serde::de::Error::custom(INVALID));
+            }
+            map.next_value::<Self>()?;
+        }
+        Ok(self)
+    }
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self, A::Error> {
+        while seq.next_element::<Self>()?.is_some() {}
+        Ok(self)
+    }
+    fn visit_bool<E>(self, _: bool) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_str<E>(self, _: &str) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_unit<E>(self) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_i64<E>(self, _: i64) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_u64<E>(self, _: u64) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_f64<E>(self, _: f64) -> Result<Self, E> {
+        Ok(self)
+    }
 }
 
 fn fields(p: &Passthrough) -> Result<Value, String> {
-    serde_json::from_str(p.as_json().unwrap_or("{}")).map_err(|e| e.to_string())
+    let s = p.as_json().unwrap_or("{}");
+    serde_json::from_str::<Unique>(s).map_err(|e| e.to_string())?;
+    serde_json::from_str(s).map_err(|e| e.to_string())
 }
 fn pack(mut data: Value) -> Passthrough {
     data.sort_all_objects();
@@ -71,7 +131,12 @@ pub(super) fn toggle(doc: &Document, id: TrackId) -> Result<Document, String> {
         }
         data.insert(SCORE.into(), a.score);
         if a.active {
-            Some(serde_json::from_value(a.slot).map_err(|_| INVALID)?)
+            let slot: NativeInstrumentSlot =
+                serde_json::from_value(a.slot.clone()).map_err(|_| INVALID)?;
+            if json!(&slot) != a.slot {
+                return Err(INVALID.into());
+            }
+            Some(slot)
         } else {
             root.insert(SLOT.into(), a.slot);
             None
@@ -157,6 +222,35 @@ impl Media {
 
 #[cfg(test)]
 #[test]
+fn forge_freeze_detects_fields_not_user_strings_and_rejects_duplicates() {
+    let clip = Clip::new(ClipId::new(), MediaId::new(), Ticks(0), Ticks(960)).unwrap();
+    let track = |outer: &str, inner: &str| {
+        Track::new(TrackId::new(), "plain", Rgb::new(1, 2, 3))
+            .with_passthrough(Passthrough::from_json(outer.to_owned()))
+            .with_clip(Arc::new(
+                clip.clone()
+                    .with_passthrough(Passthrough::from_json(inner.to_owned())),
+            ))
+    };
+    assert!(!present(&track(
+        r#"{"label":"org.rizzdaw.forge","nested":{"org.rizzdaw.forge":1}}"#,
+        r#"{"label":"forgeArchive","vendor":{"org.rizzdaw.forge-score":true}}"#
+    )));
+    assert!(present(&track(r#"{"org.rizzdaw.\u0066orge":null}"#, "{}")));
+    assert!(present(&track(
+        "{}",
+        r#"{"org.rizzdaw.flow-freeze":{"forge\u0041rchive":0}}"#
+    )));
+    assert!(
+        fields(&Passthrough::from_json(
+            r#"{"archive":[{"slot":1,"\u0073lot":2}]}"#
+        ))
+        .is_err()
+    );
+}
+
+#[cfg(test)]
+#[test]
 fn forge_freeze_reopens_and_thaws_only_verified_active_or_opaque_sources() {
     use rizz_core::{DeviceId, TempoBpm, document::Blake3Hex};
     use rizz_persist::{NoCodec, SaveOptions, open_project, save_atomic};
@@ -192,6 +286,33 @@ fn forge_freeze_reopens_and_thaws_only_verified_active_or_opaque_sources() {
         patch_json: json!({"version":1,"set":{"osc1.table":"Basic"}}).to_string(),
     };
     let source = host.convert(&doc, id, slot, 48000).unwrap();
+    let t = source.track(id).unwrap();
+    let mut disabled = t.native_instrument().unwrap().clone();
+    disabled.enabled = false;
+    let bypass = source.clone().with_tracks(vec![Arc::new(
+        (**t).clone().with_native_instrument(Some(disabled)),
+    )]);
+    let archived = toggle(&bypass, id).unwrap();
+    verify(&archived, id, &path).unwrap();
+    assert_eq!(toggle(&archived, id).unwrap(), bypass);
+    let frozen = &archived.tracks()[0];
+    let wrapper = &frozen.clips()[0];
+    for key in ["media", "owner", "forgeArchive", "score"] {
+        let mut extra = fields(wrapper.passthrough()).unwrap();
+        extra[ARCHIVE][key] = json!(null);
+        let modified = (**wrapper).clone().with_passthrough(pack(extra));
+        let bad = archived.clone().with_tracks(vec![Arc::new(
+            (**frozen).clone().with_clips(vec![modified.into()]),
+        )]);
+        assert!(present(&bad.tracks()[0]));
+        assert!(verify(&bad, id, &path).is_err());
+    }
+    let conflict = archived.clone().with_tracks(vec![Arc::new(
+        (**frozen)
+            .clone()
+            .with_native_instrument(t.native_instrument().cloned()),
+    )]);
+    assert!(toggle(&conflict, id).is_err());
     save_atomic(
         &path,
         &source,
