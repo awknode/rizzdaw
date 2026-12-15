@@ -1,0 +1,111 @@
+{
+  "version": 1,
+  "meta": {
+    "name": "Glass Viaduct",
+    "description": "A suspended chord gives way to a two-step break. Detuned saws brighten and recede in pairs of bars.",
+    "bpm": {"min": 172, "default": 174, "max": 176},
+    "feel": "straight",
+    "keys": ["Dm"],
+    "tags": ["drum and bass", "jungle", "two-step", "reese"]
+  },
+  "tracks": [
+    {
+      "role": "kick",
+      "source": {"rack": {"version": 2, "length": 64, "swing": 0, "pads": [
+        {"sound": "kick", "gain_db": 0, "cycle": 16, "steps": [124,0,0,0, 0,0,0,0, 0,0,116,0, 0,0,0,0]},
+        {"sound": "kick", "pitch": 3, "gain_db": -7, "steps": [0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0],
+         "extra": [[0,0,0,78, 0,0,0,0, 0,0,0,0, 0,0,0,0],
+                   [0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0],
+                   [0,0,0,0, 0,0,0,0, 0,0,0,0, 0,87,0,0]]},
+        {"sound": "perc", "gain_db": -15, "pitch": 8, "cycle": 16, "steps": [74,0,0,0, 0,0,0,0, 0,0,62,0, 0,0,0,0]},
+        {"sound": "hat", "gain_db": -18, "cycle": 16, "steps": [64,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0]}
+      ]}},
+      "chain": [], "mix": {"gain_db": -3, "pan": 0}
+    },
+    {
+      "role": "snare",
+      "source": {"rack": {"version": 2, "length": 32, "swing": 15, "pads": [
+        {"sound": "snare", "gain_db": 0, "cycle": 16, "steps": [0,0,0,0, 123,0,0,0, 0,0,0,0, 118,0,0,0]},
+        {"sound": "snare", "gain_db": -7, "pitch": 4, "steps": [0,0,40,0, 0,0,0,51, 0,35,0,0, 0,0,54,0],
+         "extra": [[0,0,0,0, 0,0,47,0, 0,39,0,0, 0,0,57,72],
+                   [0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0],
+                   [0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0]]},
+        {"sound": "clap", "gain_db": -8, "cycle": 16, "steps": [0,0,0,0, 82,0,0,0, 0,0,0,0, 101,0,0,0]},
+        {"sound": "perc", "gain_db": -12, "pitch": 6, "cycle": 16, "steps": [0,0,0,0, 0,0,72,0, 0,0,0,0, 0,0,0,0]}
+      ]}},
+      "chain": [{"type": "builtin.filter", "enabled": true, "params": {"mode": 1, "freq_hz": 155, "slope": 1}}],
+      "mix": {"gain_db": -3, "pan": 0}
+    },
+    {
+      "role": "hats",
+      "source": {"rack": {"version": 2, "length": 32, "swing": 25, "pads": [
+        {"sound": "hat", "gain_db": -2, "cycle": 16, "steps": [106,0,67,32, 91,0,69,0, 110,0,73,42, 93,0,82,0]},
+        {"sound": "hat", "gain_db": -6, "pitch": 5, "pan": 28, "cycle": 16, "steps": [0,33,0,0, 0,48,0,0, 0,37,0,0, 0,0,0,58]},
+        {"sound": "perc", "gain_db": -11, "pitch": 9, "pan": -28, "cycle": 16, "steps": [0,0,0,0, 0,0,0,44, 0,0,0,0, 0,61,0,0]},
+        {"sound": "hat", "gain_db": -4, "pitch": -5, "cycle": 16, "steps": [0,0,78,0, 0,0,0,0, 0,0,0,0, 0,0,88,0]}
+      ]}},
+      "chain": [], "mix": {"gain_db": -8, "pan": 0}
+    },
+    {
+      "role": "perc",
+      "source": {"rack": {"version": 2, "length": 16, "swing": 18, "pads": [
+        {"sound": "perc", "gain_db": -4, "pitch": -4, "steps": [0,0,0,91, 0,0,0,0, 77,0,0,0, 0,96,0,0]},
+        {"sound": "perc", "gain_db": -4, "pitch": 5, "pan": 19, "steps": [0,0,62,0, 0,0,81,0, 0,0,0,75, 0,0,0,0]},
+        {"sound": "snare", "gain_db": -6, "pitch": 7, "pan": -17, "steps": [0,0,0,0, 0,0,0,67, 0,0,0,0, 0,0,54,83]},
+        {"sound": "hat", "gain_db": -9, "steps": [0,44,0,0, 0,57,0,0, 0,48,0,0, 0,0,0,70]}
+      ]}},
+      "chain": [], "mix": {"gain_db": -6, "pan": 0}
+    },
+    {
+      "role": "bass",
+      "source": {
+        "compose": {"style": "chords", "tone": "Prism", "root": 50, "scale": "minor", "progression": [1,1,3,3,1,1,4,4]},
+        "forge": {"version": 1, "preset": "Twin Tunnels", "set": {
+          "mode": "mono", "osc1.table": "Basic", "osc1.pos": 0.32, "osc1.unison": 2,
+          "osc1.detune": 0.12, "osc1.spread": 0.48, "osc1.blend": 0.75, "osc1.random": 0,
+          "osc1.level": 0.9, "osc2.level": 0, "filter1.mode": "low", "filter1.cutoff": 0.83,
+          "filter1.resonance": 0.12, "filter1.drive": 0.08,
+          "env1.attack": 0.0008, "env1.sustain": 1, "env1.release": 0.54,
+          "lfo1.global": true, "lfo1.origin": "transport", "lfo1.shape": "sine",
+          "lfo1.sync": "1/1", "lfo1.fine": 0, "lfo1.bipolar": true
+        }, "route": [{"slot": 1, "source": "lfo1", "dest": "osc1.pos", "depth": 0.24}]}
+      },
+      "chain": [], "mix": {"gain_db": 2, "pan": 0}
+    },
+    {
+      "role": "sub",
+      "source": {
+        "compose": {"style": "chords", "tone": "Hollow", "root": 26, "scale": "minor", "progression": [1,1,3,3,1,1,4,4]},
+        "forge": {"version": 1, "preset": "Floor Pillow", "set": {
+          "mode": "mono", "osc1.table": "Basic", "osc1.pos": 0, "osc1.unison": 1,
+          "osc1.level": 0.98, "osc2.level": 0, "filter1.cutoff": 0.3, "filter1.resonance": 0,
+          "env1.attack": 0.001, "env1.sustain": 1, "env1.release": 0.48
+        }, "route": []}
+      },
+      "chain": [], "mix": {"gain_db": 4, "pan": 0}
+    },
+    {
+      "role": "pad",
+      "source": {"compose": {"style": "chords", "tone": "Silk", "root": 62, "scale": "minor", "progression": [1,6,3,4]}},
+      "chain": [{"type": "builtin.filter", "enabled": true, "params": {"mode": 1, "freq_hz": 185, "slope": 1}}],
+      "mix": {"gain_db": -7, "pan": 0}
+    }
+  ],
+  "sections": [
+    {"name": "Intro", "bars": 4, "energy": 0.55, "active": ["pad","hats"], "variations": [1,0]},
+    {"name": "Drop", "bars": 8, "energy": 1, "active": ["kick","snare","hats","bass","sub"], "variations": [0,4]},
+    {"name": "Roller", "bars": 4, "energy": 0.96, "active": ["kick","snare","hats","perc","bass","sub"], "variations": [0,6]},
+    {"name": "Break", "bars": 4, "energy": 0.42, "active": ["pad","snare"], "variations": [2,3]}
+  ],
+  "mix": {
+    "buses": [], "sends": [],
+    "ducks": [{"track": "sub", "duck_from": "kick", "duck_db": 6}, {"track": "bass", "duck_from": "kick", "duck_db": 4}],
+    "master": [{"type": "builtin.limiter", "enabled": true, "params": {"drive_db": 12.5, "ceiling_db": -1.6}}],
+    "targets": {"integrated_lufs": [-11,-7], "true_peak_estimate_dbtp": -1, "sub_mono_below_hz": 120,
+                "tilt_db_per_octave": [-7,-2], "sidechain_dip_db": [2,9]}
+  },
+  "agent": [
+    {"request": "Pull the roller fills back", "actions": [{"op": "mix", "track": "perc", "volume_db": -10}]},
+    {"request": "Bring the chord response forward", "actions": [{"op": "mix", "track": "pad", "volume_db": -5}]}
+  ]
+}
