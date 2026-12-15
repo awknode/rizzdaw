@@ -1,7 +1,7 @@
 //! Track-local insert bindings. Resolve identities against the document, then
 //! bind to the processor's actual descriptor table after compensation is known.
 use super::{Destination, Owner, Plan, Resolved, Sample, Source, Write};
-use crate::forge_node::{CONTROLS, Controls, Hooks};
+use crate::forge_node::{CONTROLS, Controls as ForgeControls, Hooks};
 use crate::mix::Route;
 use crate::music_rack::{Layers, RackChain, RackControl};
 use crate::plan::{DeviceInfo, DeviceRt, TrackInfo, TrackRt};
@@ -144,7 +144,7 @@ pub(crate) fn schedule(
                             .native_instrument()
                             .filter(|s| s.enabled && s.id == node.id)
                     })
-                    .map(|_| &Controls as &dyn Registry),
+                    .map(|_| &ForgeControls as &dyn Registry),
             }
             .resolve()
         } else {
