@@ -177,6 +177,14 @@ mod tests {
             (1., 0., [300., 870., 2240.]),
             (0.125, 0., [630., 1465., 2460.]),
             (0., 12., [1460., 2180., 4880.]),
+            (0.25, 12., [1060., 3680., 4960.]),
+            (0.5, 12., [540., 4580., 6020.]),
+            (0.75, 12., [1140., 1680., 4820.]),
+            (1., 12., [600., 1740., 4480.]),
+            (0., -12., [365., 545., 1220.]),
+            (0.25, -12., [265., 920., 1240.]),
+            (0.5, -12., [135., 1145., 1505.]),
+            (0.75, -12., [285., 420., 1205.]),
             (1., -12., [150., 435., 1120.]),
         ] {
             b.set(1, m);
@@ -191,6 +199,45 @@ mod tests {
                     (-5..=5).contains(&offset) && peak > 0.2,
                     "{hz} {offset} {peak}"
                 );
+            }
+        }
+    }
+    #[test]
+    fn high_rate_longest_comb_reset_and_feedback_limits() {
+        let mut p = create();
+        let b = ParamBlock::from_descs(params());
+        b.set(0, 1.);
+        b.set(5, 20.);
+        for (sr, period) in [(176400, 8820), (192000, 9600)] {
+            p.set_sample_rate(sr, period);
+            for feedback in [-0.95, 0.95] {
+                b.set(7, feedback);
+                let mut l = vec![0.; period];
+                let mut r = vec![0.; period];
+                assert_no_alloc(|| {
+                    p.reset();
+                    l[0] = 1.;
+                    p.process(&mut l, &mut r, period, &b);
+                    assert_eq!(l[0], 1.);
+                    for repeat in 0..32 {
+                        l.fill(0.);
+                        r.fill(if feedback < 0. && repeat % 2 == 1 {
+                            -1.
+                        } else {
+                            1.
+                        });
+                        p.process(&mut l, &mut r, period, &b);
+                        if repeat == 0 {
+                            assert!((l[0] - (feedback - 1.)).abs() < 0.01);
+                        }
+                        assert!(l.iter().chain(&r).all(|v| v.is_finite() && v.abs() < 41.));
+                    }
+                    p.reset();
+                    l.fill(0.);
+                    r.fill(0.);
+                    p.process(&mut l, &mut r, period, &b);
+                    assert!(l.iter().chain(&r).all(|&v| v == 0.));
+                });
             }
         }
     }
