@@ -55,7 +55,10 @@ old WAV for these edits. Moving or trimming the backing clip, an unsupported
 patch or a stale score blocks the edit. Local LFO and
 step sources can target Forge directly. Omit `device` and use a `forge:`
 parameter. The compatibility print requires a self-contained graph, so
-followers and insert targets are excluded on these tracks.
+followers and insert targets are excluded on these tracks, including edits
+that only add an insert modulator to a saved song. To move an insert
+parameter after the instrument, use `automate` with `device:Filter/freq_hz`
+or another supported insert target instead.
 Repeated edits to the same track in a recipe share one print of the final
 score, even across a rename.
 Attached WAV inputs and prints share 64 MiB including tail and header reservations.

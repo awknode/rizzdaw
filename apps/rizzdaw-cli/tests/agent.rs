@@ -230,6 +230,101 @@ fn forge_plan_is_read_only_and_apply_publishes_one_relocatable_print() {
 }
 
 #[test]
+fn saved_forge_rejects_insert_motion_even_without_a_patch_edit() {
+    const SLOT: &str = "org.rizzdaw.forge";
+    let s = Session::new();
+    let mut source = s.data("in.rizz.json");
+    source["project"]["tracks"][0]["devices"] = json!([]);
+    fs::write(s.0.join("in.rizz.json"), source.to_string()).unwrap();
+    let insert =
+        json!({"op":"insert","track":"Lead","type":"builtin.filter","params":{"freq_hz":400}});
+    let convert = json!({"op":"forge","track":"Lead","preset":"Wobble 1/8T"});
+    let motion = json!({"op":"modulate","track":"Lead","source":{"type":"lfo"},
+        "targets":[{"device":"Filter","param":"freq_hz","depth":0.25}]});
+    let recipe = |actions: Value| json!({"version":1,"actions":actions}).to_string();
+    // Confirm that the same insert and source are valid on an ordinary track.
+    s.call(
+        &["plan", "in.rizz.json", "-"],
+        &recipe(json!([insert, motion])),
+        true,
+    );
+    let draft = s.apply(json!([insert, convert, motion]), false);
+    assert_eq!(draft["error"]["index"], 2);
+    s.call(
+        &["apply", "in.rizz.json", "-", "saved.rizz.json"],
+        &recipe(json!([insert, convert])),
+        true,
+    );
+    let saved = s.data("saved.rizz.json");
+    let tempo = json!({"op":"tempo","bpm":157});
+    let mut renamed = motion.clone();
+    renamed["track"] = json!("Bass");
+    for (index, actions) in [
+        (0, json!([motion])),
+        (0, json!([motion, tempo])),
+        (1, json!([tempo, motion])),
+        (
+            1,
+            json!([{"op":"mix","track":"Lead","name":"Bass"},renamed]),
+        ),
+        (1, json!([convert, motion])),
+    ] {
+        let edits = recipe(actions);
+        let plan = s.call(&["plan", "saved.rizz.json", "-"], &edits, false);
+        let apply = s.call(
+            &["apply", "saved.rizz.json", "-", "bad.rizz"],
+            &edits,
+            false,
+        );
+        assert_eq!(plan["error"], apply["error"]);
+        assert_eq!(plan["error"]["index"], index);
+        assert!(
+            plan["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("targets[0].param")
+        );
+    }
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 3);
+    // Disabled and future slots still own their compatibility clips.
+    for (key, value) in [("enabled", json!(false)), ("version", json!(2))] {
+        let mut opaque = saved.clone();
+        let track = &mut opaque["project"]["tracks"][0];
+        track[SLOT][key] = value;
+        let trim = json!({"op":"trim","track":"Lead","clip":track["clips"][0]["id"],"edge":"start","delta_ticks":10});
+        fs::write(s.0.join("opaque.rizz.json"), opaque.to_string()).unwrap();
+        for (edit, field) in [(&trim, "backing"), (&motion, "targets[0].param")] {
+            let error = s.call(
+                &["apply", "opaque.rizz.json", "-", "bad.rizz"],
+                &recipe(json!([edit])),
+                false,
+            );
+            assert!(error["error"]["message"].as_str().unwrap().contains(field));
+        }
+    }
+    assert!(!s.0.join("bad.rizz").exists());
+    // A device lane is post-instrument and can safely reuse the saved print.
+    let edit = json!({"op":"automate","track":"Lead","target":"device:Filter/freq_hz",
+        "points":[{"tick":0,"value":200},{"tick":960,"value":800}]});
+    s.call(
+        &["apply", "saved.rizz.json", "-", "curve.rizz.json"],
+        &recipe(json!([edit])),
+        true,
+    );
+    let updated = s.data("curve.rizz.json");
+    assert_eq!(
+        updated["project"]["tracks"][0]["clips"],
+        saved["project"]["tracks"][0]["clips"]
+    );
+    let path = s.0.join("curve.rizz.json");
+    let factory = rizz_engine::DspProcessorFactory::new();
+    let host = rizzdaw_cli::forge::ProjectForge::new(&path, &NoCodec, &factory);
+    let verified = rizz_persist::open_project(&path, &host).unwrap();
+    assert!(verified.document.tracks()[0].native_instrument().is_some());
+    assert_eq!(s.data("saved.rizz.json"), saved);
+}
+
+#[test]
 fn saved_forge_lane_reprint_preserves_overlapping_sources_and_rejects_stale_wrappers() {
     use rizz_engine::forge_score::KEY;
     const SLOT: &str = "org.rizzdaw.forge";

@@ -197,7 +197,7 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
         }
         match action.value["op"].as_str() {
             Some("tempo") => tempo_change = Some(index),
-            Some("clip" | "trim" | "crossfade" | "uncrossfade") => {
+            Some("clip" | "trim" | "crossfade" | "uncrossfade" | "modulate") if !forge_motion => {
                 forge.protect_backing(&doc, index, &action.value)?
             }
             _ => {}

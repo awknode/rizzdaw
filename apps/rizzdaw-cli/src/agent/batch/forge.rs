@@ -206,23 +206,33 @@ impl<'a> Drafts<'a> {
         Ok(())
     }
 
-    /// A printed clip isn't the editable source. Even a legacy clip action
-    /// without an explicit `forge` op must not strand the embedded score.
+    /// The wrapper and the whole M2 graph belong to the print. An insert-only
+    /// graph would fail local resolution on reopen, even without a Forge edit.
     pub(super) fn protect_backing(
         &self,
         doc: &Document,
         index: usize,
         action: &Value,
     ) -> Result<()> {
-        if self.saved.is_empty() {
-            return Ok(());
-        }
         let Some(name) = action["track"].as_str() else {
             return Ok(());
         };
         let i = edit::track_index(doc, name).map_err(|why| super::invalid_action(index, why))?;
-        let id = doc.tracks()[i].id();
-        if self.saved.get(&id).is_some_and(|slot| slot.enabled) {
+        let track = &doc.tracks()[i];
+        let id = track.id();
+        // A disabled or future slot can be opaque to Saved. Its backing
+        // must remain usable if a supported reader later loads the score.
+        let fields: Value = serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))
+            .map_err(Failure::project)?;
+        let printed = self.saved.contains_key(&id) || fields.get("org.rizzdaw.forge").is_some();
+        if action["op"] == "modulate" {
+            if printed || self.active.iter().any(|draft| draft.owner == id) {
+                return Err(super::invalid_action(
+                    index,
+                    "targets[0].param: use a local forge: target on a Forge track; use automate for insert curves".into(),
+                ));
+            }
+        } else if printed {
             return Err(super::invalid_action(
                 index,
                 "clip: edit Forge settings instead of changing its compatibility backing".into(),
