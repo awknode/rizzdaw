@@ -17,6 +17,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod dynamics;
+use dynamics::Gain;
+
 #[derive(Clone)]
 enum Tap {
     Bands(Arc<AtomicBool>, [Meter; 3]),
@@ -58,6 +61,7 @@ impl Tap {
 #[derive(Default)]
 pub(super) struct Factory {
     direct: RefCell<HashMap<DeviceId, Tap>>,
+    gains: RefCell<HashMap<DeviceId, Gain>>,
     forge: RefCell<super::forge::Patches>,
 }
 impl ProcessorFactory for Factory {
@@ -79,16 +83,12 @@ impl ProcessorFactory for Factory {
     }
 
     fn create(&self, kind: K, slot: &DeviceSlot) -> Result<Box<dyn Processor>, String> {
-        if kind == K::Squash && matches!(slot.kind(), DeviceKind::Builtin(K::Squash)) {
-            let flag = Arc::default();
-            let (p, m) = rizz_dsp::squash::create_observed(Arc::clone(&flag));
-            self.direct
-                .borrow_mut()
-                .insert(slot.id(), Tap::Bands(flag, m));
-            Ok(p)
-        } else {
-            DspProcessorFactory.create(kind, slot)
+        if matches!(slot.kind(), DeviceKind::Builtin(actual) if *actual == kind)
+            && let Some(p) = self.observe(kind, slot.id())
+        {
+            return Ok(p);
         }
+        DspProcessorFactory.create(kind, slot)
     }
     fn create_crush(
         &self,
@@ -141,6 +141,7 @@ impl Factory {
                 && p.config().max_block == plan.config().max_block
         });
         let mut taps = self.direct.into_inner();
+        let mut gains = self.gains.into_inner();
         let slots = doc
             .tracks()
             .iter()
@@ -151,17 +152,21 @@ impl Factory {
                 continue;
             };
             let id = slot.id();
-            if taps.contains_key(&id) || plan.device_available(id) != Some(true) {
+            if plan.device_available(id) != Some(true)
+                || !previous.is_some_and(|p| p.device_available(id) == Some(true))
+            {
                 continue;
             }
-            if previous.is_some_and(|p| p.device_available(id) == Some(true))
-                && let Some(t) = old.taps.get(&id).filter(|t| t.kind() == *kind)
-            {
-                taps.insert(id, t.clone());
+            if let Some(t) = old.taps.get(&id).filter(|t| t.kind() == *kind) {
+                taps.entry(id).or_insert_with(|| t.clone());
+            }
+            if let Some(g) = old.gains.get(&id).filter(|g| g.kind == *kind) {
+                gains.entry(id).or_insert_with(|| g.carried());
             }
         }
         Readings {
             taps,
+            gains,
             ..Default::default()
         }
     }
@@ -176,6 +181,7 @@ struct Display {
 #[derive(Default)]
 pub(crate) struct Readings {
     taps: HashMap<DeviceId, Tap>,
+    gains: HashMap<DeviceId, Gain>,
     displays: HashMap<DeviceId, Display>,
 }
 impl Readings {
