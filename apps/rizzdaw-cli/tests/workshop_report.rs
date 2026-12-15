@@ -168,6 +168,37 @@ fn pinned_master_track_and_bundled_critique_are_real_and_read_only() {
 }
 
 #[test]
+fn critique_requires_the_whole_range_inside_one_arrangement() {
+    let song = Song::new();
+    let media = song.doc.tracks()[0].clips()[0].media();
+    let part = |name| {
+        let clips = (0..8)
+            .map(|bar| {
+                Arc::new(
+                    Clip::new(ClipId::new(), media, Ticks(bar * Ticks::BAR.0), Ticks::BAR).unwrap(),
+                )
+            })
+            .collect();
+        Arc::new(Track::new(TrackId::new(), name, Rgb::new(1, 2, 3)).with_clips(clips))
+    };
+    let doc = song
+        .doc
+        .clone()
+        .with_tracks(vec![part("lead"), part("bass")]);
+    let rev = song.save(&doc);
+    let critique = song.report(&rev, &["--style", "minimal", "--range", "1:4"]);
+    assert_eq!(critique["range"]["last_bar"], 4);
+    song.refuses(&["--revision", &rev, "--style", "minimal"]);
+    for range in ["1:8", "5:8"] {
+        song.refuses(&["--revision", &rev, "--style", "minimal", "--range", range]);
+    }
+    assert_eq!(
+        song.report(&rev, &["--range", "5:8"])["per_bar"][0]["bar"],
+        5
+    );
+}
+
+#[test]
 fn same_size_changed_nested_asset_including_unused_is_fatal() {
     let song = Song::new();
     let rev = song.save(&song.doc);

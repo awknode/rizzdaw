@@ -156,6 +156,17 @@ impl Job {
     fn report(&self) -> Option<Value> {
         if let Some(pack) = &self.pack {
             let report = crate::critique::execute(&self.request, pack).ok()?;
+            // Song generation can cycle the pack, but critique schedules only
+            // one pass from bar 1. Check the measured range even without --range.
+            let end = pack["sections"]
+                .as_array()?
+                .iter()
+                .try_fold(0_u64, |sum, s| sum.checked_add(s["bars"].as_u64()?))?;
+            let first = report["range"]["first_bar"].as_u64()?;
+            let last = report["range"]["last_bar"].as_u64()?;
+            if first == 0 || first > last || last > end {
+                return None;
+            }
             // Local critique embeds unresolved roles and tap errors in the
             // section findings. Never relay those details or partial metrics.
             // A measured tap can still have null loudness or undefined dips.
