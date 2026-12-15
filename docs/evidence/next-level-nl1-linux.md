@@ -592,3 +592,18 @@ At `372729a`, `python3 -B examples/styles/test_sound.py -v` passed 3/3,
 including byte regeneration and refusal of both a directory symlink and
 an existing pack. `python3 -B tools/check-assets.py --base 900742f` and
 `git diff --check` passed.
+
+## `8cd0760449f5fbcd72f2acb82d0486b3f4139692` · Linux candidate held
+
+The same 19 commands as `3c0ff06` above, with `--revision` set to this
+candidate, passed under `nl1-gate-8cd0760` (`gate-8cd0760449/`). The
+read-only publication audit checked log pins, live ancestry, protected
+routing files, clean diff, full parity and required regressions. Workspace:
+1,818 passed, zero failed, 30 ignored. Separate passes: 85 persistence
+fault tests, six performance tests, 18 GUI journeys, six style checks,
+Afterglow, showcase, 80 renders / 120 comparisons and factory byte checks.
+
+This pin predates the G8 output-directory fix. The follow-up `1d97a8c`
+adds only `cdc627a` review evidence and `372729a` generator safety and tests.
+`python3 -B examples/styles/test_sound.py -v` passed 3/3 on that pin. A
+new full run was submitted before publication.
