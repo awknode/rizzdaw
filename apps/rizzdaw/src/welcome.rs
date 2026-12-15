@@ -210,12 +210,24 @@ impl Welcome {
         let page = welcome::start(suppressed, &preference);
         let exe = std::env::current_exe().expect("native startup resolved its executable");
         let cli = exe.with_file_name(format!("rizzdaw-cli{}", std::env::consts::EXE_SUFFIX));
-        let demos = if suppressed {
+        let demos = if page != Page::Choose {
             vec![]
         } else {
             [
                 ("Afterglow", "afterglow/Afterglow.rizz.json"),
                 ("Night Market", "night-market/Night Market.rizz.json"),
+                (
+                    "Rose Quartz",
+                    "factory/sessions/Rose Quartz/Rose Quartz - Full Mix.rizz.json",
+                ),
+                (
+                    "Signal Hill",
+                    "factory/sessions/Signal Hill/Signal Hill - Full Mix.rizz.json",
+                ),
+                (
+                    "Silt Radio",
+                    "factory/sessions/Silt Radio/Silt Radio - Full Mix.rizz.json",
+                ),
             ]
             .into_iter()
             .filter_map(|(name, file)| {
