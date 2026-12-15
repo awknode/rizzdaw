@@ -93,7 +93,9 @@ fn generate(cli: &Path, root: &Path, preview: bool) -> Result<Ready, String> {
     }
     Ok(Ready::Preview(
         samples
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .enumerate()
             .map(|(i, s)| {
                 let gain = ((479999 - i) as f32 / 2400.).min(1.);
