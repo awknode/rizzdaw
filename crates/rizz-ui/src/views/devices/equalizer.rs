@@ -11,6 +11,7 @@ use super::{
     DeviceCardData, DeviceChainAction as Action, freq_to_norm, norm_to_freq,
     visuals::filter_uses_gain,
 };
+use crate::app_shell::control_help::register;
 use crate::theme::{self, BG, STROKE, TEXT, TEXT_DIM, WARNING};
 use crate::views::visualizer::SPECTRUM_FLOOR_DB;
 
@@ -292,6 +293,7 @@ fn handles(
         );
         let name = format!("Band {} • {}", i + 1, SHAPES[shape(b)]);
         response.widget_info(|| egui::WidgetInfo::slider(true, f64::from(b.hz), &name));
+        register(&response, device, ROWS[i][2].key, b.hz);
         if response.clicked() || response.drag_started() {
             *selected = i;
         }
@@ -367,9 +369,8 @@ fn numeric(
         rizz_core::params::ParamUnit::Db => drag.suffix(" dB").fixed_decimals(2),
         _ => drag.prefix("Q  ").fixed_decimals(2),
     };
-    let r = ui
-        .add_sized(vec2(92., 22.), drag)
-        .on_hover_text(format!("{} • Drag or click to type", d.name));
+    let r = ui.add_sized(vec2(92., 22.), drag);
+    register(&r, device, d.key, value);
     r.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), f64::from(value), d.name));
     if r.drag_started() {
         actions.push(Action::BeginGesture(d.name.into()));
@@ -386,27 +387,23 @@ fn controls(ui: &mut Ui, device: &DeviceCardData, i: usize, b: Band, actions: &m
     let [on, mode, freq, gain, q, solo] = ROWS[i];
     ui.horizontal(|ui| {
         let label = if b.enabled { "On" } else { "Off" };
-        if ui
-            .add_sized(vec2(42., 22.), egui::Button::new(label).selected(b.enabled))
-            .on_hover_text(on.name)
-            .clicked()
-        {
+        let enabled = ui.add_sized(vec2(42., 22.), egui::Button::new(label).selected(b.enabled));
+        register(&enabled, device, on.key, f32::from(b.enabled));
+        if enabled.clicked() {
             set(device, on, f32::from(!b.enabled), actions);
         }
         let label = RichText::new("Solo").color(if b.solo { WARNING } else { TEXT });
-        if ui
-            .add_enabled(
-                b.enabled,
-                egui::Button::new(label)
-                    .selected(b.solo)
-                    .min_size(vec2(48., 22.)),
-            )
-            .on_hover_text("Listen to this frequency region • combines with other solos")
-            .clicked()
-        {
+        let solo_button = ui.add_enabled(
+            b.enabled,
+            egui::Button::new(label)
+                .selected(b.solo)
+                .min_size(vec2(48., 22.)),
+        );
+        register(&solo_button, device, solo.key, f32::from(b.solo));
+        if solo_button.clicked() {
             set(device, solo, f32::from(!b.solo), actions);
         }
-        egui::ComboBox::from_id_salt("shape")
+        let menu = egui::ComboBox::from_id_salt("shape")
             .width(102.)
             .selected_text(SHAPES[shape(b)])
             .show_ui(ui, |ui| {
@@ -416,6 +413,7 @@ fn controls(ui: &mut Ui, device: &DeviceCardData, i: usize, b: Band, actions: &m
                     }
                 }
             });
+        register(&menu.response, device, mode.key, shape(b) as f32);
         numeric(ui, device, freq, b.hz * 0.005, actions);
         ui.add_enabled_ui(filter_uses_gain(b.mode), |ui| {
             numeric(ui, device, gain, 0.1, actions)

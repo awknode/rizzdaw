@@ -565,6 +565,7 @@ impl DeviceChainView {
                         .diameter(34.0)
                         .enabled(device.enabled),
                 );
+                crate::app_shell::control_help::register(&response, device, desc.key, value);
                 if !interactive {
                     continue;
                 }
@@ -603,6 +604,12 @@ impl DeviceChainView {
                         ParamKnob::new(&mut value, param.desc)
                             .diameter(34.0)
                             .enabled(device.enabled),
+                    );
+                    crate::app_shell::control_help::register(
+                        &response,
+                        device,
+                        param.desc.key,
+                        value,
                     );
                     let cmd =
                         (value.to_bits() != param.value.to_bits()).then(|| EditCommand::SetParam {
