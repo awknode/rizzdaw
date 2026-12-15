@@ -152,9 +152,20 @@ fn all_five_recipes_render_and_both_ducks_measure_at_least_three_db() {
                     .iter()
                     .find(|p| p.key == "band1_mode")
                     .unwrap();
+                // NoCodec leaves discrete tokens opaque. Reopen through the
+                // production CLI codec and check the exact EQ on this Return.
+                let inspect = call(root, &["inspect", &file], true);
+                let bus = inspect["tracks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|t| t["id"] == json!(last.id()))
+                    .unwrap();
+                let eq = &bus["devices"][1];
+                assert_eq!(eq["id"], json!(last.devices()[1].id()));
                 assert_eq!(
-                    desc.choices[params.get("band1_mode").unwrap() as usize],
-                    "high_pass"
+                    eq["params"]["band1_mode"].as_f64(),
+                    Some(desc.choice_index("high_pass").unwrap() as f64)
                 );
                 assert_eq!(patch("Pad").sends[0].tap, Tap::PostFader);
             }
