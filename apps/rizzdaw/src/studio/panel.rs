@@ -291,6 +291,9 @@ impl Studio {
                     let pressed =
                         enabled && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
                     if ui.selectable_label(index == v.index, label).clicked() || pressed {
+                        if v.index != index {
+                            v.seed = 0;
+                        }
                         v.index = index;
                         self.variations = Some(v);
                         if let Err(e) = self.preview(session) {
@@ -298,7 +301,16 @@ impl Studio {
                         }
                     }
                 }
-                if ui.button("Alternate").clicked() {
+                let distinct = v.seed != 0
+                    || self
+                        .midi
+                        .variation_preview(v.revision.0, v.index, 1)
+                        .is_ok();
+                if ui
+                    .add_enabled(distinct, Button::new("Alternate"))
+                    .on_disabled_hover_text("No distinct alternate for this pattern")
+                    .clicked()
+                {
                     self.stop();
                     v.seed ^= 1;
                     self.variations = Some(v);

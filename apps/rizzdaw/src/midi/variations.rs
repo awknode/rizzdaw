@@ -85,8 +85,12 @@ impl MidiStudio {
         if self.revision() != revision || !self.variations_ready() {
             return Err("Draft changed · reopen Variations".into());
         }
+        let pattern = vary(&self.pattern, index, seed)?;
+        if seed & 1 != 0 && vary(&self.pattern, index, 0).is_ok_and(|first| first == pattern) {
+            return Err("No distinct alternate for this pattern".into());
+        }
         Ok(Self {
-            pattern: vary(&self.pattern, index, seed)?,
+            pattern,
             ..Self::default()
         })
     }
@@ -163,6 +167,25 @@ mod tests {
         assert!(s.apply_variation(rev, 0, 0).is_err());
         s.history(true);
         assert_eq!(s.save(), thin.save());
+    }
+
+    #[test]
+    fn identical_alternates_cannot_be_auditioned_or_applied() {
+        let mut s = MidiStudio::default();
+        s.pattern.notes.push(Note {
+            start: 0,
+            duration: 101,
+            key: 127,
+            velocity: 90,
+        });
+        let source = s.save();
+        for index in 0..3 {
+            assert!(s.variation_preview(0, index, 0).is_ok());
+            assert!(s.variation_preview(0, index, 1).is_err());
+            assert!(s.apply_variation(0, index, 1).is_err());
+        }
+        assert_eq!(s.save(), source);
+        assert!(s.undo.is_empty());
     }
 
     #[test]
