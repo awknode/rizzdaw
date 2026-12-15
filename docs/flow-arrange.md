@@ -69,9 +69,21 @@ share media but have independent clip identities and no source links.
 Markers, sections and loop boundaries follow the edit. Removing an entire
 loop clears it.
 
-Mix, effect, instrument-step and rack macro points move with the music,
-including dormant macro lanes. Duplication copies points inside the range;
-it adds no boundary points, so ramps can stretch. Transport-synced LFOs
+When a cut falls inside a fade, the fade keeps its shape and shortens to
+fit the piece that retains the original edge. New cut edges have no fade.
+Listen at the join after deleting time and adjust the fades if needed.
+
+Keep both clips of a crossfade, or a comp overlay and its source take,
+together. They can move, duplicate or be removed as a whole. Copies refer
+to their new partners. If an edit would split a pair, affect only one
+partner or leave an unresolved reference, the entire edit stops. Move the
+boundaries or remove the crossfade or comp first.
+
+Volume, pan and cutoff points move with the music in both mix versions.
+Sends and detector keys keep their routing. Effect, instrument-step and
+rack macro points also move, including dormant macro lanes. Duplication
+copies points inside the range. No edit adds boundary points: a ramp with
+anchors on either side of the edit can stretch or shorten. Transport-synced LFOs
 and steps keep their rates and phases. Followers still use their input.
 
 Unfreeze affected tracks first. Edits that would retime Forge prints or
