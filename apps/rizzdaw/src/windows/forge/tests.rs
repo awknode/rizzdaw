@@ -105,6 +105,40 @@ fn forge_desktop_library_round_trips_every_factory_sound_through_the_draft() {
 }
 
 #[test]
+fn forge_browser_request_rechecks_delayed_owner_and_preserves_unsaved_draft() {
+    let root = Staging::new(&std::env::temp_dir()).unwrap();
+    let (mut s, id) = synth(root.path());
+    let original = s.document().clone();
+    let mut panel = Panel::default();
+    panel.choose_preset(&s, id, "Crosswalk");
+    assert!(panel.open && panel.entry.is_none());
+    // A change and undo can restore the original Arc during library loading.
+    s.apply(ModelAction::SetTrackVolume(0, -4.)).unwrap();
+    s.apply(ModelAction::Undo).unwrap();
+    panel.library = Some(library().unwrap());
+    assert!(Arc::ptr_eq(s.document(), &original));
+    assert!(panel.load_requested(&s).is_err());
+    assert!(panel.entry.is_none() && panel.requested.is_none());
+    panel.choose_preset(&s, id, "Crosswalk");
+    panel.load_requested(&s).unwrap();
+    let entry = panel.entry.as_mut().unwrap();
+    assert!(entry.convert);
+    assert_eq!(entry.draft.target().track, id);
+    assert_eq!(entry.draft.name(), "Crosswalk");
+    entry.draft.set_plain("filter1.drive", 7.).unwrap();
+    let pending = entry.draft.request().unwrap();
+    panel.choose_preset(&s, id, "Floor Pillow");
+    assert!(panel.message.contains("Apply or cancel"));
+    assert!(panel.requested.is_none());
+    assert_eq!(
+        panel.entry.as_ref().unwrap().draft.request().unwrap().body,
+        pending.body
+    );
+    assert!(Arc::ptr_eq(s.document(), &original));
+    assert_eq!(s.undo_len(), 0);
+}
+
+#[test]
 fn forge_desktop_cancel_and_convert_keep_the_original_until_a_verified_apply() {
     let root = Staging::new(&std::env::temp_dir()).unwrap();
     let (s, id) = synth(root.path());

@@ -23,16 +23,22 @@ pub(crate) struct Panel {
     pub open: bool,
     library: Option<Vec<Preset>>,
     loading: Option<JoinHandle<Result<Vec<Preset>, String>>>,
+    requested: Option<(Binding, TrackId, &'static str)>,
     editor: Editor,
     entry: Option<Entry>,
     scope: Scope,
     message: String,
 }
 
-struct Entry {
+struct Binding {
     original: Weak<Document>,
     epoch: u64,
     path: PathBuf,
+    revision: u64,
+}
+
+struct Entry {
+    binding: Binding,
     convert: bool,
     draft: Draft,
 }
@@ -77,8 +83,8 @@ fn synth_track(track: &Track) -> bool {
         })
 }
 
-impl Entry {
-    fn new(s: &Session, owner: TrackId, presets: &[Preset]) -> Result<Self, String> {
+impl Binding {
+    fn new(s: &Session) -> Result<Self, String> {
         let path = s
             .project_path()
             .ok_or("Save this project first. Forge keeps its audio beside the project.")?
@@ -86,12 +92,31 @@ impl Entry {
         if s.read_only() {
             return Err("Open an editable project to use Forge.".into());
         }
+        Ok(Self {
+            path,
+            epoch: s.studio_epoch(),
+            original: Arc::downgrade(s.document()),
+            revision: s.edit_generation().ok_or("Editor revision unavailable")?,
+        })
+    }
+
+    fn current(&self, s: &Session) -> bool {
+        self.epoch == s.studio_epoch()
+            && Some(self.path.as_path()) == s.project_path()
+            && s.edit_generation() == Some(self.revision)
+            && self.original.as_ptr() == Arc::as_ptr(s.document())
+    }
+}
+
+impl Entry {
+    fn new(s: &Session, owner: TrackId, presets: &[Preset]) -> Result<Self, String> {
+        let binding = Binding::new(s)?;
         let track = s
             .document()
             .track(owner)
             .ok_or("Select a synth track in the arrangement.")?;
         rizz_engine::freeze::ensure_editable(track)?;
-        let revision = s.edit_generation().ok_or("Editor revision unavailable")?;
+        let revision = binding.revision;
         let (draft, convert) = if let Some(slot) = track.native_instrument() {
             if !slot.enabled {
                 return Err("Enable the Forge instrument first.".into());
@@ -131,19 +156,14 @@ impl Entry {
             (draft, true)
         };
         Ok(Self {
-            original: Arc::downgrade(s.document()),
-            epoch: s.studio_epoch(),
-            path,
+            binding,
             convert,
             draft,
         })
     }
 
     fn current(&self, s: &Session) -> bool {
-        self.epoch == s.studio_epoch()
-            && Some(self.path.as_path()) == s.project_path()
-            && s.edit_generation() == Some(self.draft.target().revision)
-            && self.original.as_ptr() == Arc::as_ptr(s.document())
+        self.binding.current(s) && self.draft.target().revision == self.binding.revision
     }
 }
 
@@ -198,6 +218,51 @@ impl Scope {
 }
 
 impl Panel {
+    /// Browser activation opens a draft only, even when the library is warm.
+    pub(crate) fn choose_preset(&mut self, s: &Session, owner: TrackId, name: &'static str) {
+        self.open = true;
+        if self
+            .entry
+            .as_ref()
+            .is_some_and(|e| e.current(s) && e.draft.dirty())
+        {
+            self.message = "Apply or cancel the current draft before loading another sound.".into();
+            return;
+        }
+        self.requested = None;
+        match Binding::new(s) {
+            Ok(binding) => {
+                self.requested = Some((binding, owner, name));
+                self.message.clear();
+            }
+            Err(message) => self.message = message,
+        }
+    }
+
+    fn load_requested(&mut self, s: &Session) -> Result<(), String> {
+        let Some((binding, owner, name)) = self.requested.take() else {
+            return Ok(());
+        };
+        if !binding.current(s)
+            || s.is_saving()
+            || s.media.importing()
+            || s.recovery_path().is_some()
+        {
+            return Err("The project changed. Choose the preset again.".into());
+        }
+        let presets = self.library.as_deref().ok_or("Missing Forge library")?;
+        let preset = presets
+            .iter()
+            .find(|p| p.name == name)
+            .ok_or("Missing factory sound")?;
+        let mut entry = Entry::new(s, owner, presets)?;
+        entry.draft.select(preset)?;
+        self.entry = Some(entry);
+        self.editor = Editor::default();
+        self.message.clear();
+        Ok(())
+    }
+
     pub(super) fn show(&mut self, ctx: &egui::Context, s: &mut Session) {
         if !self.open {
             return;
@@ -217,6 +282,7 @@ impl Panel {
             });
         self.open &= open;
         if !self.open {
+            self.requested = None;
             self.entry = None;
             self.message.clear();
         }
@@ -244,8 +310,8 @@ impl Panel {
                     .join()
                     .map_err(|_| "Forge library worker stopped")??,
             );
-            self.message.clear();
         }
+        self.load_requested(s)?;
         let presets = self.library.as_deref().unwrap_or_default();
         if self.entry.as_ref().is_some_and(|e| !e.current(s)) {
             self.entry = None;
