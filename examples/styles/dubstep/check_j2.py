@@ -20,6 +20,7 @@ RATE = 48000
 BPM = 140
 BAR = 3840
 DROPS = ((25, 40), (57, 64))
+SUB_KEYS = (36, 36, 37, 36, 36, 37, 36, 36)  # seed 7, F minor, mono last-note priority
 SECTIONS = (('Intro', 16, 'lead hats snare'), ('Build', 8, 'kick hats perc fx'),
             ('Drop', 16, 'kick snare hats sub bass'), ('Break', 8, 'lead hats'),
             ('Build 2', 8, 'kick perc fx'), ('Drop 2', 8, 'kick snare hats sub bass lead'))
@@ -63,6 +64,41 @@ def kick_steps(rack):
     return sorted(hits)
 
 
+def validate_roll(halves):
+    # Independent K8 fixture, including all the quieter pages and final rest.
+    velocities = (48, 58, 69, 80, 91, 102, 113, 124)
+    strides = (8, 8, 4, 4, 2, 2, 1, 1)
+    require(len(halves) == 2, 'expected two roll halves')
+    for half, rack in enumerate(halves):
+        pad = rack['pads'][0]
+        require(rack['version'] == 2 and rack['length'] == 64 and rack['swing'] == 0
+                and pad['sound'] == 'snare' and pad.get('cycle', 0) == 0 and not pad.get('mute')
+                and not any(p.get('solo') for p in rack['pads']), 'inactive or shifted roll')
+        pages = [pad['steps'], *pad['extra']]
+        expressions = pad.get('expression', [{}] * 4)
+        require(len(pages) == len(expressions) == 4, 'incomplete roll')
+        for page, (row, expr) in enumerate(zip(pages, expressions)):
+            bar = half * 4 + page
+            expected = [velocities[bar] if i % strides[bar] == 0 else 0 for i in range(16)]
+            if bar == 7:
+                expected[-3:] = [0] * 3
+            ratchets = [2] * 13 + [1] * 3 if bar == 7 else [1] * 16
+            require(row == expected and expr.get('ratchets', [1] * 16) == ratchets
+                    and expr.get('probability', [100] * 16) == [100] * 16
+                    and expr.get('shift', [0] * 16) == [0] * 16, f'wrong roll bar {bar + 1}')
+
+
+def check_chords(rows, offset):
+    for row in rows:
+        notes = row['midi']['notes']
+        bars = row['length_ticks'] // BAR
+        require(len(notes) == 3 * bars, 'incomplete chord score')
+        for b in range(bars):
+            chord = notes[3 * b:3 * b + 3]
+            require(all(n['start'] == b * BAR and n['duration'] == 3456 and n['velocity'] > 0 for n in chord)
+                    and chord[-1]['key'] == SUB_KEYS[b % 8] + offset, 'wrong mono last note')
+
+
 def validate_song(pack, plan, song, state):
     for label, doc in [('plan', plan), ('song', song), ('inspect', state)]:
         require(doc['ok'] is True and type(doc['version']) is int and doc['version'] == 1, label)
@@ -100,6 +136,9 @@ def validate_song(pack, plan, song, state):
             require(slot['enabled'] is True and slot['id'] and slot['version'] == patch['version'] == 1
                     and patch['preset'] == spec['preset'] and patch['route'] == spec['route']
                     and all(patch['set'].get(k) == v for k, v in spec['set'].items()), f'{role}: Forge patch')
+            if role in ('bass', 'sub'):
+                require(patch['set']['mode'] == 'mono', f'{role}: expected mono voice')
+                check_chords(rows, 24 if role == 'bass' else 0)
             require(len(track['clips']) == 1 and track['clips'][0]['start_ticks'] == 0
                     and track['clips'][0]['source_offset_frames'] == 0
                     and track['clips'][0]['end_ticks'] >= sum(placements[-1]), f'{role}: print coverage')
@@ -111,18 +150,16 @@ def validate_song(pack, plan, song, state):
                         and clip.get('rack') == row.get('rack', source.get('rack')), f'{role}: offset, end or rack')
     rolls = [clip['rack'] for clip in tracks['perc']['clips']]
     require(rolls[:2] == rolls[2:] and rolls[0] != rolls[1], 'repeated build halves')
-    ending = rolls[1]['pads'][0]
-    require(ending['extra'][2] == [124] * 13 + [0] * 3
-            and ending['expression'][3]['ratchets'] == [2] * 13 + [1] * 3, 'build strokes or rest')
+    validate_roll(rolls[:2])
     lane, = tracks['fx']['forge_lanes']['lanes']
     require(lane['target'] == 'forge.filter1.cutoff' and
             [(p['tick'], p['value'], p['shape']) for p in lane['points']] ==
             [(61440, 160, 'linear'), (92159, 14000, 'linear'),
              (184320, 160, 'linear'), (215039, 14000, 'linear')], 'missing build automation')
-    for role in ('bass', 'sub'):
+    for role, expected in (('bass', 14), ('sub', 5)):
         mix = tracks[role]['mix']
         depth = mix['duck']['amount_db'] if 'duck' in mix else mix['duck_db']
-        require(mix['duck_from'] == tracks['kick']['id'] and finite(depth) and depth > 0, f'{role}: duck')
+        require(mix['duck_from'] == tracks['kick']['id'] and finite(depth) and depth == expected, f'{role}: duck')
     params = tracks['bass']['forge']['patch']['set']
     pattern = params['lfo1.pattern']
     require(params['lfo1.global'] is True and params['lfo1.origin'] == 'transport'
@@ -237,6 +274,52 @@ def digest(path):
     return h.hexdigest()
 
 
+def sub_frequency(payload, key):
+    # Only for the dry mono sine: check every positive crossing, avoiding
+    # edge transients, the downstream delay, and master kick harmonics.
+    require(len(payload) == RATE // 2 * 8, 'short sub window')
+    crossings = []
+    prev = peak = 0.0
+    for i, (left, right) in enumerate(struct.iter_unpack('<ff', payload)):
+        require(math.isfinite(left) and left == right, 'non-mono sub print')
+        if prev < 0 <= left:
+            crossings.append(i - left / (left - prev))
+        peak = max(peak, abs(left))
+        prev = left
+    require(peak > .001 and len(crossings) >= 30, 'quiet or missing sub')
+    expected = 440 * 2 ** ((key - 69) / 12)
+    require(all(abs(RATE / (b - a) - expected) <= .5 for a, b in zip(crossings, crossings[1:])),
+            f'sub is not a sustained MIDI {key}')
+    return RATE * (len(crossings) - 1) / (crossings[-1] - crossings[0])
+
+
+def measure_sub(root, state):
+    track, = [t for t in state['tracks'] if t['name'] == 'sub']
+    clip, = track['clips']
+    ref, = [m for m in state['media'] if m['id'] == clip['media']]
+    name = ref['path_relative']
+    require(re.fullmatch(r'forge-[0-9a-f-]{36}\.wav', name), 'expected sibling Forge print')
+    path = root / name
+    require(path.is_file() and not path.is_symlink(), 'missing sub print')
+    readings = []
+    with path.open('rb') as src:
+        # RizzDAW's own extensible float32 stereo Forge print, not an arbitrary WAV.
+        header = src.read(68)
+        size = ref['length_frames'] * 8
+        require(header[:20] == b'RIFF' + struct.pack('<I', size + 60) + b'WAVEfmt (\0\0\0'
+                and struct.unpack('<HHIIHH', header[20:36]) == (65534, 2, RATE, RATE * 8, 8, 32)
+                and header[44:60] == bytes.fromhex('0300000000001000800000aa00389b71')
+                and header[60:] == b'data' + struct.pack('<I', size)
+                and path.stat().st_size == size + 68, 'unexpected sub print format')
+        for first, last in DROPS:
+            for bar in range(first, last + 1):
+                key = SUB_KEYS[(bar - first) % 8]
+                src.seek(68 + (frame((bar - 1) * BAR) + RATE // 2) * 8)
+                hz = sub_frequency(src.read(RATE // 2 * 8), key)
+                readings.append(dict(bar=bar, key=key, hz=hz))
+    return readings
+
+
 def pcm_offset(src, size):
     # Python <3.12 wave cannot read the CLI's extensible PCM24 headers.
     riff, length, kind = struct.unpack('<4sI4s', src.read(12))
@@ -332,6 +415,7 @@ def run(cli, folder, metrics):
     state = call('inspect', 'inspect', project)
     rates, kicks = validate_song(pack, plan, song, state)
     metrics.update(revision=song['revision'], project_sha256=digest(project), pattern=rates,
+                   sub_print=measure_sub(project.parent, state),
                    track_ids={t['name']: t['id'] for t in state['tracks']})
     full = folder / 'master.wav'
     render = ('--range', '64', '--rate', '48000', '--block', '512', '--pcm24')

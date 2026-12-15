@@ -1,6 +1,7 @@
 """Synthetic J2 scoring regressions. No executable, model or audio files needed."""
 from copy import deepcopy
 import io
+import math
 import struct
 import unittest
 
@@ -45,6 +46,35 @@ def reports(first=25):
 
 
 class Score(unittest.TestCase):
+    def test_sounding_sub_rejects_wrong_register_silence_and_stereo(self):
+        def tone(hz, stereo=1):
+            samples = (.1 * math.sin(2 * math.pi * hz * i / 48000) for i in range(24000))
+            return b''.join(struct.pack('<ff', x, stereo * x) for x in samples)
+
+        self.assertAlmostEqual(j2.sub_frequency(tone(65.406), 36), 65.406, places=3)
+        self.assertAlmostEqual(j2.sub_frequency(tone(69.296), 37), 69.296, places=3)
+        for bad in (tone(87.307), tone(0), tone(65.406, -1), tone(65.406)[:-8]):
+            with self.assertRaises(ValueError):
+                j2.sub_frequency(bad, 36)
+
+    def test_roll_interior_accents_expression_and_rest(self):
+        racks = [deepcopy(SOURCES['perc']['rack']) for _ in range(2)]
+        early, late = [r['pads'][0] for r in racks]
+        early.update(steps=[48] + [0]*7 + [48] + [0]*7,
+                     extra=[[58, 0, 0, 0, 0, 0, 0, 0]*2, [69, 0, 0, 0]*4, [80, 0, 0, 0]*4])
+        late.update(steps=[91, 0]*8, extra=[[102, 0]*8, [113]*16, [124]*13 + [0]*3],
+                    expression=[{}, {}, {}, dict(ratchets=[2]*13 + [1]*3)])
+        j2.validate_roll(racks)
+        for row, step in [(early['extra'][1], 4), (late['steps'], 0), (late['extra'][2], 15),
+                          (late['expression'][3]['ratchets'], 12)]:
+            saved, row[step] = row[step], 1
+            with self.assertRaises(ValueError):
+                j2.validate_roll(racks)
+            row[step] = saved
+        early['expression'] = [{}, dict(probability=[70]*16), {}, {}]
+        with self.assertRaises(ValueError):
+            j2.validate_roll(racks)
+
     def test_two_ranges_and_oracle(self):
         self.assertEqual(RATES, [rate for phrase in PHRASES for rate in phrase])
         results = [j2.score(*reports(first)) for first in (25, 57)]

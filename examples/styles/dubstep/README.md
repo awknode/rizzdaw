@@ -21,9 +21,10 @@ Both sweeps appear on one `forge.filter1.cutoff` automation lane.
 Compare seeds 7 and 8. Each section selects a rotation by `(seed + section
 index) mod variation count` using zero-based indices. Both bass layers rotate
 together. Keep the build rotation at zero for the ascending noise part.
-To transpose to E or G minor, move every compose root by −1 or +2 semitones
-respectively; the key list alone does not transpose the notes. Recheck sub
-register after transposing.
+Use `rizzdaw-cli style dubstep --out Take --key Em --seed 7` with a new
+folder for E minor, or choose `Fm` or `Gm`. The native writer transposes
+the compose roots. When editing the pack itself, changing the list of keys
+alone does not transpose the notes.
 
 The hats mark beats one, two and four, leaving beat three open for the snare.
 The mid bass comes in on the downbeat. A fully wet eighth-note delay brings
@@ -60,6 +61,10 @@ below 120 Hz. Check for ≥3 dB bass reduction within 60 ms of each kick.
 Target −9 ±2 LUFS integrated, estimated true peak ≤−1 dBTP and no clipped
 samples. Run `python3 -B check_j2.py ABS_CLI ABS_NEW_DIRECTORY` from this
 folder for the two drop excerpts and the matching `metrics.json`.
+For the default F minor seed 7, `sub_print` measures the dry mono sine
+from 0.5 to 1.0 seconds into each drop bar, before the delay and ducking.
+Expect about 65.41 Hz or 69.30 Hz. The check also compares each roll page,
+both cutoff ramps and the 14 dB mid bass and 5 dB sub duck settings.
 
 A single agent apply at 48 kHz cannot hold
 all three origin-aligned Forge compatibility WAVs under its 64 MiB budget.
