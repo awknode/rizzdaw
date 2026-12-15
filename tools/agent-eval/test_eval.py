@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from evaluate import clean, configuration, recipe_hash, report, run_session, score
-from grading import TASKS, grade
+from grading import TASKS, grade, kick_grid
 from workspace import STEMS, Workspace, decode, encode, rendered_wav, schemas, validate
 
 
@@ -37,13 +37,19 @@ def drop():
     record = trace()
     record['task'] = 'j3'
     d = record['observations']
-    d['inspect']['tracks'] = [dict(name='Kick', id='k', mute=False, clips=[dict(end_ticks=122880)])] + [
+    d['inspect']['ppq'] = 960
+    pads = [dict(sound='kick', gain_db=0, steps=[110] + [0]*15, cycle=8)] + [
+        dict(sound=name, gain_db=-9, steps=[0]*16) for name in ('perc', 'snare', 'hat')]
+    clips = [dict(start_ticks=i, end_ticks=i+15360, length_ticks=15360, source_offset_frames=0,
+                  rack=dict(version=2, length=64, swing=0, pads=deepcopy(pads)))
+             for i in range(0, 122880, 15360)]
+    d['inspect']['tracks'] = [dict(name='Kick', id='k', mute=False, clips=clips)] + [
         dict(name=role, id=role, clips=[dict(end_ticks=122880)], mute=False,
              mix={'duck_from': 'k', 'duck_db': 6}) for role in ('Sub', 'Bass')]
     d['master'].update(summary=dict(tempo_bpm=140.5, sub_correlation_ratio=.95,
                                    integrated_lufs=-11, true_peak_estimate_dbtp=-1, clipped_samples=0),
                        per_bar=[dict(bar=i + 1, snare_on_three=i < 29) for i in range(32)],
-                       kicks=[dict(at_sample=4000 + i * 37800, dip_db=3) for i in range(64)])
+                       kicks=[dict(at_sample=i * 37800, dip_db=3) for i in range(64)])
     ids = ('tempo_bpm integrated_lufs true_peak_estimate_dbtp clipped_samples sidechain_dip_db '
            'sub_mono half_time_snare wobble tilt_db_per_octave').split()
     d['critique'] = {'revision': d['final'], 'range': dict(first_bar=1, last_bar=32),
@@ -134,7 +140,7 @@ class Replay(unittest.TestCase):
 
     def test_drop_evidence_and_window(self):
         for failure, change in [
-                ('kick_bars', lambda d: d['master'].update(kicks=d['master']['kicks'][:1])),
+                ('kick_coverage', lambda d: d['master'].update(kicks=d['master']['kicks'][:1])),
                 ('bass_kick_clock', lambda d: d['bass']['kicks'].pop()),
                 ('kick_unmuted', lambda d: d['inspect']['tracks'][0].update(mute=True)),
                 ('critique_complete', lambda d: d['critique']['findings'].pop()),
@@ -255,6 +261,49 @@ class Replay(unittest.TestCase):
             with self.assertRaises(ValueError):
                 decode(raw)
 
+    def test_drop_programmed_kicks(self):
+        r = drop()
+        d = r['observations']
+        clips = d['inspect']['tracks'][0]['clips']
+        for c in clips:
+            pad = c['rack']['pads'][0]
+            del pad['cycle']
+            pages = [[100 if i in hits else 0 for i in range(16)]
+                     for hits in [(0, 6), (0, 11), (0, 6, 14), (0, 12)]]
+            pad.update(steps=pages[0], extra=pages[1:])
+            c['rack']['pads'][1]['steps'][2] = 90  # not a kick
+        steps = [64*i+s for i in range(8) for s in (0, 6, 16, 27, 32, 38, 46, 48, 60)]
+        expected = [s*4725 for s in steps]
+        self.assertEqual(kick_grid(clips[::-1], 140, 44100), (expected, 32))
+        for name in ('master', 'bass'):
+            d[name]['kicks'] = [dict(at_sample=t, dip_db=3) for t in expected]
+            d[name]['kicks'][1]['at_sample'] += 1323  # exactly 30 ms
+        self.assertTrue(score(r)['passed'])
+        for mutate in (lambda hits: hits[1].update(at_sample=expected[1]+1324),
+                       lambda hits: hits.pop(1), lambda hits: hits.insert(1, dict(at_sample=2000, dip_db=4)),
+                       lambda hits: hits[1].update(at_sample=hits[0]['at_sample'])):
+            altered = deepcopy(r)
+            for name in ('master', 'bass'):
+                mutate(altered['observations'][name]['kicks'])
+            self.assertIn('kick_coverage', score(altered)['failures'])
+        d['bass']['kicks'][0]['dip_db'] = 2.99
+        self.assertIn('weakest_kick_dip_db_60ms', score(r)['failures'])
+
+    def test_drop_rejects_ambiguous_or_missing_timing(self):
+        for change in (lambda c: c.pop('rack'), lambda c: c.update(source_offset_frames=1),
+                       lambda c: c['rack'].update(humanize=20),
+                       lambda c: c['rack']['pads'][0].update(expression=[]),
+                       lambda c: c['rack']['pads'][0].update(extra=[[1]*16])):
+            r = drop()
+            change(r['observations']['inspect']['tracks'][0]['clips'][0])
+            self.assertIn('kick_schedule', score(r)['failures'])
+        r = drop()
+        clip = r['observations']['inspect']['tracks'][0]['clips'][0]
+        clip['rack']['swing'] = 60
+        clip['rack']['pads'][0]['steps'][1:3] = [100, 100]
+        self.assertEqual(kick_grid([clip], 140, 44100)[0][:3], [0, 7560, 9450])
+        self.assertIn('unambiguous_kick_grid', score(r)['failures'])
+
     def test_j3_boundary_and_wrong_program(self):
         r = drop()
         self.assertTrue(score(r)['passed'])
@@ -284,7 +333,7 @@ class Replay(unittest.TestCase):
 
     def test_padded_listen_does_not_prove_duration_or_hide_a_cli_error(self):
         r = drop()
-        r['observations']['inspect']['tracks'][0]['clips'][0]['end_ticks'] *= 2
+        r['observations']['inspect']['tracks'][0]['clips'][-1]['end_ticks'] *= 2
         r['transcript'][0]['calls'][0]['result'] = dict(ok=False, code='invalid_action', index=0)
         result = score(r)
         self.assertIn('arrangement_end_ticks', result['failures'])

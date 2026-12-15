@@ -111,6 +111,56 @@ def wobble(report, bass):
     return hits.count(4) / 32, len(detected), hits
 
 
+def kick_grid(clips, tempo, rate):
+    """Recover deterministic rack strikes, in absolute listen samples (960 PPQ)."""
+    def valid(condition):
+        if not condition:
+            raise ValueError('unsupported kick schedule')
+
+    valid(number(tempo) and tempo > 0 and type(rate) is int and 8000 <= rate <= 192000)
+    hits = []
+    for clip in clips:
+        start, length = clip['start_ticks'], clip['length_ticks']
+        valid(all(type(clip[k]) is int for k in ('start_ticks', 'length_ticks', 'end_ticks',
+                                                  'source_offset_frames')) and start >= 0
+              and clip['end_ticks'] == start + length and clip['source_offset_frames'] == 0)
+        rack = clip['rack']
+        valid(set(rack) <= {'version', 'pads', 'length', 'swing', 'seed', 'humanize', 'groove'}
+              and rack.get('humanize', 0) == 0 and rack.get('groove', 'straight') == 'straight')
+        size = rack.get('length', 0)
+        version = rack['version']
+        valid(type(version) is int and type(size) is int and
+              ((version == 1 and size == 0) or (version == 2 and size in (16, 32, 64))))
+        size = size or 16
+        swing = rack['swing']
+        valid(type(swing) is int and 0 <= swing <= 60 and 0 < length <= size * 240)
+        pads = rack['pads']
+        valid(isinstance(pads, list) and 4 <= len(pads) <= (4 if version == 1 else 16))
+        for pad in pads:
+            valid(set(pad) <= {'sound', 'gain_db', 'steps', 'extra', 'cycle', 'pitch', 'pan',
+                               'attack_ms', 'decay_ms', 'mute', 'solo'}
+                  and pad.get('mute', False) is False and pad.get('solo', False) is False)
+            if pad['sound'] != 'kick':
+                continue
+            cycle = pad.get('cycle', 0)
+            valid(type(cycle) is int and 0 <= cycle <= size and number(pad['gain_db'])
+                  and pad['gain_db'] > -60 and (version == 2 or not (cycle or 'extra' in pad)))
+            extra = pad.get('extra', [[0] * 16] * 3)
+            valid(isinstance(extra, list) and len(extra) == 3)
+            pages = [pad['steps'], *extra]
+            valid(all(isinstance(page, list) and len(page) == 16 for page in pages))
+            cells = [v for page in pages for v in page]
+            valid(all(type(v) is int and 0 <= v <= 127 for v in cells) and not any(cells[size:]))
+            for step in range(size):
+                # Swing follows the absolute step, even when the pad cycle is odd.
+                offset = 240 * (100 * step + (swing if step % 2 else 0))
+                if offset < length * 100 and cells[step % (cycle or size)]:
+                    hits.append(100 * start + offset)
+    valid(hits)
+    samples = [math.floor(t * rate * 60 / (96000 * tempo) + .5) for t in sorted(hits)]
+    return samples, len({t // 384000 for t in hits})
+
+
 def grade(task, data):
     checks = {}
 
@@ -200,12 +250,24 @@ def grade(task, data):
             check('beat_three_ratio', sum(b['snare_on_three'] is True for b in bars) / 32, .9, 1)
             dips = [k['dip_db'] for k in data['bass']['kicks']]
             positions = [k['at_sample'] for k in master['kicks']]
-            require('bass_kick_clock', [k['at_sample'] for k in data['bass']['kicks']] == positions)
+            bass_clock = [k['at_sample'] for k in data['bass']['kicks']]
+            require('bass_kick_clock', all(type(t) is int for t in bass_clock) and bass_clock == positions)
             require('ordered_kicks', all(type(t) is int and 0 <= t < master['end_sample'] for t in positions)
                     and positions == sorted(set(positions)))
-            # Count occupied bars, not just the number of onsets. Allow small detector jitter.
-            span = master['end_sample'] / 32
-            check('kick_bars', len({min(31, int(t / span + .01)) for t in positions}), 29, 32)
+            rate = master['sample_rate_hz']
+            try:
+                grid, occupied = kick_grid(tracks['kick']['clips'], tempo, rate)
+            except (KeyError, ValueError, TypeError, ArithmeticError):
+                grid, occupied = [], 0
+            require('kick_schedule', bool(grid) and data['inspect'].get('ppq') == 960)
+            tolerance = rate * 30 // 1000
+            require('unambiguous_kick_grid', all(b - a > 2 * tolerance for a, b in zip(grid, grid[1:])))
+            # Disjoint windows + sorted clocks: a complete bijection must pair by index.
+            require('kick_coverage', bool(grid) and len(grid) == len(positions) and all(
+                abs(hit - onset) <= tolerance for hit, onset in zip(positions, grid)))
+            checks['kick_coverage'].update(expected_samples=grid, detected_samples=positions)
+            # Keep the anti-single-transient guard on the score, independent of detector jitter.
+            check('kick_bars', occupied, 29, 32)
             check('weakest_kick_dip_db_60ms', min(dips) if dips and all(map(number, dips)) else None, 3, 200)
             findings = data['critique']['findings']
             required = {'tempo_bpm', 'integrated_lufs', 'true_peak_estimate_dbtp', 'clipped_samples',

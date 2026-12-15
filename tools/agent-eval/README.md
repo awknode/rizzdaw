@@ -75,9 +75,14 @@ score clips inside Forge wrappers, 140 BPM,
 ≥90% beat-three snares, centered sub, −11…−7 LUFS, kick-keyed ducking and
 at least 3 dB on the processed Bass tap per detected master kick using
 A2's 60 ms post-onset window. A mismatched onset list, a null
-dip, muted or silent key, or absent critique fails. As a guard against a
-single qualifying transient, require kicks in ≥29 bars (1% bar jitter
-allowance). The critique must cover bars 1–32, include the core mix,
+dip, muted or silent key, or absent critique fails. Recover the schedule
+from the final Kick clip racks (≥29 occupied bars), not a fixed hit count.
+Every scheduled strike needs exactly one ordered detection within ±30 ms;
+extra detections or overlapping match windows fail. This association
+tolerance is separate from the 60 ms dip measurement. Straight v1/v2 racks
+support swing and v2 pad cycles. Nonzero source offsets, missing racks,
+humanization, other grooves, expression and pad mute/solo are unsupported.
+The critique must cover bars 1–32, include the core mix,
 half-time and wobble findings and contain only measured `ok`, `low` or
 `high` findings.
 
