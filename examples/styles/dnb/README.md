@@ -2,7 +2,8 @@
 
 **174 BPM · D minor · 20 bars.** The first four bars pair a high Silk chord
 with a skipping hat. When the pad disappears, listen for a bright rasp that
-softens on the next bar, even though the bass holds the same pitch.
+softens on the next bar. Each bar has a fresh attack at the same pitch as
+its partner, followed by a short rest.
 
 | Bars | Section | What to edit |
 | --- | --- | --- |
@@ -28,7 +29,9 @@ below the Reese. Keep their progressions and section rotations together.
 ## Generate and listen
 
 From the repository root, set `CLI` to the executable path and use a **new**
-output directory. The pack can be loaded by directory before registration.
+output directory. On a build listing `dnb` in `style list`, create an
+editable starter with `rizzdaw-cli new-song --style dnb --key Dm --bars 20
+--seed 7 --out Glass`. For a reproducible directory build use:
 
 ```sh
 python3 -B examples/styles/dnb/test_dnb.py -v
@@ -46,7 +49,7 @@ Keep the byte-identical `.rizz` copy beside the generated media. Repeat seed
 7 in a fresh folder to compare the plan and rendered audio; seed 8 exchanges
 the two four-bar halves of the Drop. The offline tests need `jsonschema`.
 
-**Listening targets, pending render verification:** check `summary` for
+**Listening targets:** check `summary` for
 −11 to −7 integrated LUFS, estimated true peak ≤ −1 dBTP and zero clipped
 samples. Check both the arrangement and the Drop; the quieter bookends can
 lower the whole-song reading. Adjust limiter drive after listening.
@@ -60,3 +63,23 @@ As a control, generate a second copy from a temporary pack with only the
 `bass` route depth set to zero. Compare the four paired differences against
 that control. Keep detune, seed and ducking identical. This slow movement
 spans eight beats; a per-beat wobble estimate cannot establish it.
+
+### Directory verification · seed 7
+
+On Linux, pack `7b1f8b35` with the `0609c773` release CLI generated two
+identical master WAVs (SHA-256
+`5df5b4d5e3e72813e83a490a70e5fc13f279b7f9370974780339ddc3fc906db8`).
+The two sets of 12 source and print WAVs matched by content, each set
+totalling 61,599,736 bytes. The editable score clips retained the generated
+notes and durations, and the four drum tracks retained 3/8/8/4 rack clips.
+
+| Range | LUFS | Estimated dBTP | Clipped samples |
+| --- | ---: | ---: | ---: |
+| 1–20 | −10.41 | −1.57 | 0 |
+| 5–12 | −8.86 | −1.57 | 0 |
+
+The grid is 174 BPM; the onset detector chose the half-speed pulse at
+86.96 BPM. The four paired spectral differences were +9.00, +9.46, +8.92
+and +9.87 dB. With the same notes and zero route depth, all four absolute
+differences were below 0.035 dB. These results cover the directory commands
+above. Check a compiled starter independently when changing its renderer.
