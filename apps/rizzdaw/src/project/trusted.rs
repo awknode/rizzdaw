@@ -23,6 +23,13 @@ pub(crate) struct Pending {
 
 impl Pending {
     pub(crate) fn start(session: &Session, selected: PathBuf) -> Result<Self, String> {
+        Self::start_with(session, move || read(&selected))
+    }
+
+    pub(crate) fn start_with(
+        session: &Session,
+        load: impl FnOnce() -> Result<Verified, String> + Send + 'static,
+    ) -> Result<Self, String> {
         if session.is_dirty() || session.is_saving() {
             return Err("Save or discard changes before trusted open".into());
         }
@@ -33,7 +40,7 @@ impl Pending {
         let worker = std::thread::Builder::new()
             .name("trusted-forge-open".into())
             .spawn(move || {
-                let _ = tx.send(read(&selected));
+                let _ = tx.send(load());
             })
             .map_err(|e| e.to_string())?;
         Ok(Self {
