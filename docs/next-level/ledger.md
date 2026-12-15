@@ -332,8 +332,8 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | G1 | T-286 | Studio + lead | A | active | `ba57369b` → `58ca3a32`. [Both J2 drops](../evidence/T-286-pressure-linux.md) passed, repeated masters identical. Welcome preview and cancellation passed on `901a40a5`. Human genre listening pending |
 | A6 | T-287 | Studio → Effects | lead | active | `d16fb0d8` → `cde7f81d`. 33 offline tests; scripted [J3](../evidence/T-286-pressure-linux.md) and [J7](../evidence/T-287-routing-linux.md) passed. Actual model trials outstanding |
 | A9 | T-288 | F → A | lead | accepted | [CR-018](../changes/CR-018.md) `a39a63ca` → `9ce1b459`. [Saved-copy review](../evidence/T-288-review-linux.md): 24 Python tests, 7 release workshop tests, both real stdio probes and stale suggestion checks passed |
-| A8 | T-289 | Effects + lead | Audio + Studio | active | NL2 only, `95f6477a` from `068d7811`. Eight revision-bound dry-run templates. Compressed-copy rebind and seven saved-state corrections pending runtime verification |
-| G2 | T-290 | Audio + lead | Effects | active | NL2 only, `54944bd5` from `ba57369b`. Glass Viaduct: repeated seed 7 masters identical, −10.41 LUFS overall, −8.86 in the drop. Reese contrast 8.92–9.87 dB against ≤0.035 dB absolute at zero depth. Compiled registration under test |
+| A8 | T-289 | Effects + lead | Audio + Studio | review | NL2 only, `95f6477a` from `068d7811`. Eight dry-run plans matched the fixture; all eight compressed copies reopened as no-ops on `1825da79` |
+| G2 | T-290 | Audio + lead | Effects | review | NL2 only, `54944bd5` from `ba57369b`. Glass Viaduct: compiled registration, Roller insertion, repeated seed 7 masters and Reese movement passed on `1825da79` |
 | D1 | T-291 | Studio | Audio | review | `0f2b4f39` → `b2767967`. Five guides and the Make it wobble tour. Site build and keyboard checks passed. G7 showcase and Windows captures outstanding |
 | G3 | T-292 | Studio + lead | Audio | active | NL2 `3cfc64a9` from `800e9fbf`. House, techno and UK garage packs. Includes K7 variations in both generation paths |
 | G4 | T-293 | Effects + lead | Audio | active | NL2 `a65a2d7c` from `800e9fbf`. Trap and future bass packs, pitch steps before K4 |
@@ -1179,3 +1179,27 @@ decision and V13 the performance target. See the [Windows worksheet](../handoff/
 After live backup and integration checks, `retire_tree.py` dry runs and
 SHA-pinned removals released T-269 `159aa785`, T-284 `3af998cc` and
 T-288 `a39a63ca`. All three branches and their commit histories remain.
+
+### NL2 · A8 and G2 joint verification · 2026-12-15
+
+`git merge-tree --write-tree 95f6477a 54944bd5` reproduced the isolated
+tree `1825da793e3d9004f9ded4c69526e69c9ba4da1d`. The Linux batch
+`nl2-musicians-1825da793e` passed formatting, strict CLI Clippy and the
+release CLI build (SHA-256 `6e70c1405db4f8861f8c6625b9b8151dbe0a46825c6b1d2f839dbcaee8260541`).
+`cargo test --locked --release -p rizzdaw-cli --no-fail-fast` passed 206,
+failed 0 and ignored 6. The separate `--test intents -- --ignored
+--test-threads=1` run passed the compressed-copy regression. All 32
+additional checks passed.
+
+- A8: all eight plans matched the fixture and each applied copy reopened
+  with no further actions. Talking bass, mud removal and four- and eight-bar
+  builds also passed individual dry-run, stale revision, no-op and file
+  preservation probes. The existing bass duck in Glass Viaduct was recognized.
+- G2: two native `dnb` seed-7 songs at 174 BPM in D minor matched all 12 WAV
+  hashes. Both 20-bar masters matched the directory generator's SHA-256
+  `5df5b4d5e3e72813e83a490a70e5fc13f279b7f9370974780339ddc3fc906db8`.
+  The full mix measured −10.41 LUFS and the drop −8.86 LUFS. Estimated peaks
+  were −1.57 dBTP with zero clipped samples. The onset detector chose 86.96
+  BPM (half time). Reese contrast was 8.92–9.87 dB versus less than 0.035 dB
+  absolute in the zero-depth control. Existing-folder creation returned
+  `File exists`; both project inventories were preserved.
