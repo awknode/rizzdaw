@@ -874,12 +874,21 @@ fn routing_layout(strip: &RoutingStrip, expanded: bool, strip_height: f32) -> Ro
     let content_height = routing_content_height(visible);
     let pinned_height = ROUTE_ROW_H * 2.0 + ROUTE_GAP * 2.0;
     let natural_height = content_height + pinned_height;
-    let available =
-        (strip_height - BOTTOM_H - FADER_TOP - MIN_FADER_TRAVEL).max(ROUTE_ROW_H + ROUTE_PAD + 4.0);
+    let available = strip_height - BOTTOM_H - FADER_TOP - MIN_FADER_TRAVEL;
+    // The bottom-slot mixer can be shorter than the console's minimum useful
+    // routing block. Hide routing there rather than overlapping the pinned
+    // rows or stealing the last of the fader travel; the full-page mixer keeps
+    // the complete control set.
+    let minimum = pinned_height + ROUTE_ROW_H + ROUTE_PAD;
+    let viewport_height = if available < minimum {
+        0.0
+    } else {
+        natural_height.min(available)
+    };
     RoutingLayout {
         visible,
         content_height,
-        viewport_height: natural_height.min(available),
+        viewport_height,
     }
 }
 
@@ -2611,7 +2620,9 @@ fn strip(
         .child(canvas(shape).size(width, h).a11y_hidden())
         .child(scale_overlay(g, mode, h, master, t));
 
-    if let (Some(route), Some(layout)) = (routing, routing_layout) {
+    if let (Some(route), Some(layout)) = (routing, routing_layout)
+        && layout.viewport_height > 0.0
+    {
         body = body.child(
             routing_section(s, route, routing_expanded, layout, width, t).absolute(7.0, ROUTE_Y),
         );
@@ -3395,6 +3406,32 @@ mod tests {
         key(&mut rt, Key::Escape);
         assert!(rt.state.mix.entry.is_none());
         assert!(Arc::ptr_eq(rt.state.song.doc(), &before));
+        Ok(())
+    }
+
+    #[test]
+    fn compact_bottom_slot_hides_routing_instead_of_overlapping_fader() -> anyhow::Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let song = super::super::score::Score::load(&path, true)?;
+        let id = song.doc().tracks()[0].id();
+        let mut compact = Runtime::new(
+            Studio::new(song),
+            |s, _| view(s, 1100.0, 220.0),
+            (1100.0, 220.0),
+            Env::new(true, 1.),
+        );
+        compact.frame(0.0);
+        assert!(
+            compact.find(&format!("mix-routes-{id}")).is_none(),
+            "a bottom-slot-height strip must not paint overlapping routing rows"
+        );
+        assert!(compact.find(&format!("mix-volume-{id}")).is_some());
+
+        let mut full = studio_runtime()?;
+        let full_id = full.state.song.doc().tracks()[0].id();
+        full.frame(0.0);
+        assert!(full.find(&format!("mix-routes-{full_id}")).is_some());
         Ok(())
     }
 
