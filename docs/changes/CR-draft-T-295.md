@@ -128,14 +128,22 @@ interrupts it; use normal held-note priority on fallback, never invent a
 reverse slide. If a new explicit slide interrupts one, start at the current
 base pitch. Missing slide uses existing patch behaviour, including patch glide.
 
-### K5 provenance and timing
+### Stable identity before the first destructive operation
 
-K5 is a parallel integration dependency. Carry a worker-only source handle
-`(owner, source clip instance, original note ordinal)` and a stable emission
-ordinal through **every** transform. Bind slide pairs before transforming.
-Keep handles attached through stable sorts, pitch collisions and filtering;
-matching by key/start, zipping sorted arrays or serializing transient IDs
-would lose ownership. Do not change existing seeds, counters or note order.
+1. At `3751c994`, `RackChain::layer` filters temporary JSON before synth
+   parsing. For v2 validate the **whole** authored clip, assign original
+   ordinals in wire order and bind A→B before this split. Pass validated
+   tagged rows to layer selection; transpose and reject out-of-range rows
+   as today. Keep the binding separately. Never reparse A→C from a filtered
+   copy missing B. Scope identity to `(track, clip instance, layer, original
+   ordinal)`; linked repeats have distinct clip IDs.
+2. `Chain::transform` borrows untouched inputs for empty chains. Otherwise
+   carry an internal `(Note, parent, emission)` through the existing stable
+   onset sorts and `transform::stage` count/fill passes. For each actual output
+   in the fill pass use its zero-based **pre-sort emission index within the
+   stage** as the new emission tag, with the original parent. Never use these
+   tags as sort keys, seeds or random draw indices. Keep K5 counters, pool
+   order and skipped emissions unchanged. No tags in saved JSON.
 
 - Scale, Velocity and Humanize keep the parent. Each Chord voice and Ratchet
   hit inherits its parent. Each Arp emission inherits the actual selected held
@@ -144,7 +152,9 @@ would lose ownership. Do not change existing seeds, counters or note order.
   at `elapsed * original_duration / emitted_duration` in local tick units.
   Use checked wide rational arithmetic, no repeated point rounding through
   multiple stages. Share immutable curves by index; do not clone points per hit.
-- Project a slide only if A and B each have one surviving emission and still
+- Count survivors **after the last K5 stage, before sample conversion or
+  placement**, per layer. Fan-out pruned back to one counts as one. Project
+  a slide only if A and B each have one surviving emission and still
   form that unique adjacent overlapping pair in the transformed clip. If
   expansion, reordering, removal or a shortened gate invalidates the pair,
   leave the generated gates ordinary and report an inactive slide in preview.
@@ -158,6 +168,58 @@ would lose ownership. Do not change existing seeds, counters or note order.
   per-stage, pre-trim aggregate and lane ceilings. Reject over-budget plans on
   the worker; charge new side tables explicitly (≤32 knots per source note,
   ≤131072 knots per pattern, proposed ≤524288 stored knots per plan).
+
+Keep note and handle as one row through placement, filtering and lane assignment.
+The editor instead issues stable draft IDs at load (fresh IDs for inserts and
+copies). Recompute candidate pairs after each gesture and compare **IDs** to
+the pre-edit bindings. A newly inserted C between A and B must not silently
+become A's target. Require explicit retarget or clear for changed/lost pairs;
+copying both ends remaps the pair together. Validate before committing the
+single undo step; restore bindings on undo. Reorder alone is harmless.
+
+### Bounded Forge transition plan
+
+Before `Score::place` can discard A or clamp B, keep the uncut signed frame
+interval `[u,v)` for every emission. Use `SynthBudget::parse`'s absolute
+rounding and `u = frame(clip.start) + relative_on - src` (likewise off),
+checked in wide integers. Reject nonpositive spans. At sample `s` the curve
+coordinate is `clamp(s-u,0,v-u) * authored_duration / (v-u)`. Compare integer
+cross-products for knot selection; interpolate once in f64. This defines
+fractional knot times without rounding each knot or scaling the curve twice.
+
+Compile a forward table on the worker, at most one segment per target row:
+`(source ID, target ID, u, D, from, to, stop)`. At B's **uncut** attack `u`,
+`D = (rate*time_ms + 500) div 1000` in u64. Use
+`from + (to-from) * clamp(s-u,0,D)/D` in f64, exact endpoint at `u+D`.
+The B sample has elapsed **zero**, even though V5 normally advances first.
+Override the visited base and keep the voice manager's underlying base in
+sync for the next retarget. The override holds the target after D until
+interruption or off. A's off does not interrupt. For B→C, evaluate B at C's
+attack once on the worker and store that base as C's `from`; do not recurse
+at playback. No bend is baked into `from`.
+
+Initial supported subset: isolated Legato chains. The first source starts
+from rest at its key with no incoming glide (legato-only after silence or
+provably zero ordinary glide). Require a unique foreground transition and
+no outside gate, cross-clip priority change, retrigger or held-note return
+before the next explicit attack or final target off. Sweep gates in playback
+order, including the trimmed-away source prefix. If pitch history depends on
+ordinary modulated glide, priority interference or stealing, **disable the
+affected chain for the entire plan**, report `slide_history_unsupported` and
+use ordinary patch articulation consistently, including seeks and prints.
+Do not guess an earlier pitch at a discontinuity. A surviving B may resume
+without A only as a planned trim/chase continuation. A delayed real retarget
+must match the scheduled source, destination, lane generation and frame.
+
+Index precomputed segments by target row. Chase via one binary lookup per
+lane (≤32), reconstruct held order from uncut starts, then install current
+base and curve phase after the existing zero-glide chase step. Evaluate at
+most 16 knots per curve; no prefix DSP or replay of earlier slides. For a
+real off freeze the last sounding base, bend and pressure through the tail;
+clear on slot reuse. A held-note return uses ordinary articulation and resumes
+the returning note's original curve clock. Initialize both matrix values on
+every attack/retarget, explicitly zeroing absent fields (`Sources::note` is
+insufficient). Swap only compatible transition tables; otherwise rechase.
 
 ### Instrument delivery (implementation required)
 
@@ -175,7 +237,7 @@ would lose ownership. Do not change existing seeds, counters or note order.
   is insufficient because retarget can retain it. Apply cents / 100 to the
   voice pitch, expose cents / 2400 and pressure / 127 to the Bend and Pressure
   matrix sources. Preserve existing finite/frequency guards. Clear on steal,
-  release, replacement and reset; reconstruct on chase (currently glide can
+  replacement and reset; reconstruct on chase (currently glide can
   be forced to zero). Include expression, provenance-relevant ordering and
   policy revision in active compatibility/print keys only. Keep live, offline,
   freeze, rack dispatch and verified reprint on one prepared schedule.
@@ -196,6 +258,60 @@ would lose ownership. Do not change existing seeds, counters or note order.
 - Compile and bound tables off RT. Use fixed lane cursors in process, no JSON,
   allocation, locks, logging or I/O. Invalidate incompatible state on swap,
   preserve unchanged states and reserve space for note-offs before modulation.
+
+### Hosted delivery profile (proposed, opt-in per destination)
+
+Default capabilities at `3751c994` are **none** for these new dimensions.
+`InstrumentEvents` addresses port/channel zero; VST3 `Notes::push` has its
+own bounded list and zero tuning. Require an adapter report at prepare time:
+port/channel, stable note-ID support, supported dimensions, range, conversion,
+same-frame ordering, sample offsets, and capacities for each queue. Require
+an actual expression receiver: CLAP tuning uses semitones (`cents/100`) and
+pressure `value/127`; VST3 needs discovered note-expression type IDs and a
+verified normalized mapping for that instrument. Static note-on tuning is
+insufficient. Reject requested expressive playback with owner/dimension and
+`expression_unsupported` if unavailable. Keep source editable; explicit user
+bypass can audition plain gates. Never infer support from the format alone.
+
+- For exclusive mono pitch only, map `x=cents/range_cents` in [−1,1] to
+  `8192 + round(x * (8192 if x<0 else 8191))`, ties away from zero. Reject
+  an unknown/nonpositive range or out-of-range knot. No pressure substitute.
+  Block keyboard audition on the reserved channel (`mono_channel_busy`);
+  require an idle channel before checkout. Do not switch modes mid-note.
+- For each authored dimension send the current value at attack/chase, then
+  at absolute song frames divisible by 16 strictly inside the gate. No
+  re-phase on callback splits; a chase on a grid frame sends one value.
+  Use sample-and-hold. Bound error by 15 frames of the maximum absolute
+  segment slope plus adapter quantization: require ≤1 cent and ≤1 pressure
+  unit, else `expression_too_steep`. This conservative profile deliberately
+  refuses faster shapes. Measure **emitted** durations after K5. Exclude
+  gate discontinuities, which have exact initial/reset events.
+- At one offset: parameter steps, old offs, mono center, new mono bend,
+  fresh-ID ons, then per-ID initial tuning and pressure and surviving updates
+  in lane order. No update at off. Hold immutable reconciliation tokens in
+  `Player.held` (owner, layer, clip, parent, emission, gate and worker-computed
+  content digest covering curves, uncut phase and capability mapping). Never
+  dereference an old plan index. Changed token, lane or jump means release
+  and fresh attack with current values, even on expression-only edits.
+- Preflight per instance with a sliding maximum over configured block length
+  `L`: charge all gates, step events and mono resets, initial values plus
+  ≤`64*ceil(L/16)` continuing events for 32 two-curve lanes. Reserve 256
+  keyboard transitions once per block. Per discontinuous segment add up to
+  32 offs, 32 ons, 64 initial values, one mono center, one extra 64-event
+  grid rounding allowance and one chase step per parameter ID. Count the
+  first segment as discontinuous. Bound segment count using configured loop
+  length (at most `1+ceil(L/loop_frames)` with wrapping). Reserve **another**
+  32 offs and one center for emergency drain. Use checked sums in both
+  scheduler and adapter units; include queued UI parameters in their actual
+  queues. Reject if any queue cannot fit (4096 is a ceiling, not guaranteed
+  free space). No per-sample event materialization.
+- A transport change can violate the bound. Check capacity before each
+  segment and atomic same-offset group. On shortage use the reserved drain at
+  the first failed offset, clear score holds and bend, suppress new attacks
+  for the block, latch `expression_capacity` via a fixed status flag and
+  require successful preflight before resuming with chase. Retain keyboard
+  accounting separately. Export fails explicitly rather than writing a
+  truncated success. Never rely on a silent adapter push failure.
 
 ## Compatibility impact
 
@@ -262,8 +378,9 @@ Implementation order for independent review:
 
 ## Checks to rerun
 
-1. `python3 -B docs/schema/check_pattern_v2.py -v` checks the draft in isolation
-   (Python `jsonschema`). Mirror these cases in the actual parser. Add duplicate
+1. `python3 -B -m unittest discover -s docs/schema -p 'check_pattern*.py' -v`
+   checks isolated wire and numerical examples (Python `jsonschema`). Mirror
+   these cases in the actual parser and scheduler. Add duplicate
    owner/key, escaped spellings, nesting, raw and compact limits, future opaque
    records, malformed patches and unrelated-save refusal in both file formats.
 2. Lead: `./scripts/check.ps1`, persistence fault injection, v1 golden byte
@@ -272,7 +389,8 @@ Implementation order for independent review:
 3. At 120 BPM / 48 kHz the fixture's G1 attack is frame 24000. With an 808
    legato patch, neutral tuning and no pitch routes, MIDI 24→31 reaches 31
    at frame 33600 ±48 samples (200 ms ±1 ms), even though A ends at 30000.
-   Check intermediate pitch, constant-rate override and resumed patch glide.
+   Check 27.5 at 28800 and 29.25 at 31200 including direct seek and left
+   trim after A's off, constant-rate override and resumed patch glide.
    Compare Inspire PCM bit-for-bit against v1 with the three fields removed.
 4. Test K5 duplicate keys, fan-out and pruning, chord/arp ordering, seeded
    timing, partial trims, chase mid-transition, loop, swap, steals, hosted
