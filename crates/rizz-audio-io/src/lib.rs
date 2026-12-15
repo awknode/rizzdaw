@@ -39,6 +39,8 @@ pub mod periods;
 mod renderer;
 mod settings;
 mod timing;
+#[cfg(windows)]
+pub mod windows_process;
 pub use timing::{CallbackSummary, CallbackTiming, FRAME_BIN_MAX};
 
 pub use backend::{
