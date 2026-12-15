@@ -608,6 +608,22 @@ adds only `cdc627a` review evidence and `372729a` generator safety and tests.
 `python3 -B examples/styles/test_sound.py -v` passed 3/3 on that pin. A
 new full run was submitted before publication.
 
+## `1d97a8cd902cd37b1197cc002ae1f68b4a897a5a` · published Linux preview
+
+The 19-stage gate above ran again with `--revision` pinned to this commit.
+`nl1-gate-1d97a8c` completed successfully (`gate-1d97a8cd90/results`).
+Workspace: 1,818 passed, 0 failed, 30 ignored. Separate passes: 85 persistence
+fault tests, six performance tests, 18 GUI journeys and six style tests.
+All 80 renders and 120 comparisons passed, as did the factory byte check.
+Afterglow: 384,000 stereo PCM24 frames at 48 kHz, identical at 64/512/4096,
+SHA-256 `90629d6cf3f8682c27274705f4c2d896eb5d26df45f05e369c6f42494844d6af`.
+
+`python3 -B /tmp/opencode/nl1-8894eaf/audit_preview.py` verified the stage
+logs, live ancestry and protected routing paths. After the fast-forward from
+`3c0ff06`, `git ls-remote origin refs/heads/preview/next-level-nl1 refs/heads/main`
+confirmed the exact candidate and unchanged `745e4ab` main. The later J1
+release probe, B7 and W2 are outside this pin. Native Windows checks are open.
+
 ### J1 verified playback probe and rack binding · `b005fe8` + `3ac092a`
 
 `nl1-journey1-b4ac23688c.log`, base `d24a7d1`: 87 tests passed. Formatting

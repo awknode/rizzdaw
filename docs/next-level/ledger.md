@@ -611,3 +611,17 @@ the verified self-contained worker. `99282dd` covers the seven live Forge
 destinations. Audio retains the plan/render lease for prepared playback on
 T-251, and adds T-250 save regressions. Studio's corrected U3 guide packaging
 and U5 controls need a host batch. The `1d97a8c` gate supersedes `8cd0760`.
+
+### Published preview · 2026-12-15
+
+`1d97a8c` passed all 19 [Linux stages](../evidence/next-level-nl1-linux.md)
+and the publication audit. Live origin confirmed `preview/next-level-nl1`
+at that commit and `main` at `745e4ab`. The published ledger records 38
+acceptances; B6 and G8 bring the next integration to 40. See the
+[Windows worksheet](https://github.com/mojomast/rizzdaw/blob/ee68b94/docs/handoff/next-level-nl1-windows.md).
+
+After dry runs and individual `retire_tree.py --retire` checks on the
+published preview, released T-246, T-254, T-255, T-256, T-259, T-261,
+T-262 and T-263 (709,168 KiB of checkouts). Reconfirmed all eight branch
+tips locally and on live origin, and ancestry in `1d97a8c`. Retained T-258
+and T-219 with ignored files. T-231 and T-264 await pushed acceptance rows.
