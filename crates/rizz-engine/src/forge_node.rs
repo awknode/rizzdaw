@@ -5,7 +5,7 @@ use rizz_dsp::{
     forge::{
         Seed,
         env::{Adsr, Env, Envelope, Retrigger},
-        filter::{Filter, FilterParams, Mode, Zdf},
+        filter::{Filter, FilterParams, Mode, Prewarp, Zdf},
         lfo::{Clock, Frame, Lfo, LfoParams, Modulator, Origin, Rate, Shape},
         matrix::{Destination, Matrix, ModMatrix, Route, Source, Sources, TrackInput},
         osc::{Osc, OscParams, Oscillator, Warp},
@@ -776,22 +776,22 @@ impl Slot {
         }
     }
 
-    fn filter(&mut self, patch: &Patch, raw: Stereo) -> Stereo {
+    fn filter(&mut self, patch: &Patch, raw: Stereo, warp: &mut [Prewarp; 2]) -> Stereo {
         let mut params = patch.filters;
         params[0].cutoff_hz = self.values[0];
         params[1].cutoff_hz = self.values[1];
         let a = if patch.filter_enabled[0] {
-            Zdf::process_pair(&mut self.filters[0], raw, params[0])
+            Zdf::process_pair_shared(&mut self.filters[0], raw, params[0], &mut warp[0])
         } else {
             raw
         };
         if !patch.filter_enabled[1] {
             a
         } else if patch.parallel && patch.filter_enabled[0] {
-            let b = Zdf::process_pair(&mut self.filters[1], raw, params[1]);
+            let b = Zdf::process_pair_shared(&mut self.filters[1], raw, params[1], &mut warp[1]);
             array::from_fn(|ch| 0.5 * (a[ch] + b[ch]))
         } else {
-            Zdf::process_pair(&mut self.filters[1], a, params[1])
+            Zdf::process_pair_shared(&mut self.filters[1], a, params[1], &mut warp[1])
         }
     }
 }
@@ -948,6 +948,9 @@ impl ForgeNode {
         }
         // Edges have consumed the previous mixed sample. Each occupied slot
         // visits once, so its storage can hold dry audio until feedback.
+        // Equal targets need not mean equal ramps. Match the actual smoothed
+        // Hz inside each filter, with one scratch entry per stage this sample.
+        let mut warp = [Prewarp::default(), Prewarp::default()];
         state.voices.advance(|id, pitch, gain| {
             let j = usize::from(id.slot);
             let slot = &mut state.slots[j];
@@ -966,7 +969,7 @@ impl ForgeNode {
             let amp = 0.16 * gain * slot.sources.env[0];
             let safe = clean(raw, &mut state.invalid);
             slot.last = clean(
-                slot.filter(&self.patch, safe).map(|x| x * amp),
+                slot.filter(&self.patch, safe, &mut warp).map(|x| x * amp),
                 &mut state.invalid,
             );
         });

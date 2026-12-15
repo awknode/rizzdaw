@@ -85,15 +85,31 @@ pub struct Zdf {
     valid: usize,
 }
 
+/// One exact SVF prewarp, reusable across voices with independent histories.
+/// The zero default cannot match a prepared rate or a sanitized cutoff.
+#[derive(Default)]
+pub struct Prewarp {
+    rate: f32,
+    hz: f32,
+    g: f32,
+}
+
 impl Zdf {
     /// Stereo instrument pair with common controls. Equal SVF states and
     /// inputs have identical next states. Only copy sections that ticked:
     /// a disabled second stage may retain different left/right history.
     #[inline]
-    pub fn process_pair(
+    pub fn process_pair(pair: &mut [Self; 2], input: [f32; 2], p: FilterParams) -> [f32; 2] {
+        Self::process_pair_shared(pair, input, p, &mut Prewarp::default())
+    }
+
+    /// As `process_pair`, sharing only the pure tangent on a local cache miss.
+    #[inline]
+    pub fn process_pair_shared(
         [left, right]: &mut [Self; 2],
         input: [f32; 2],
         p: FilterParams,
+        shared: &mut Prewarp,
     ) -> [f32; 2] {
         if matches!(p.mode, Mode::Comb | Mode::Ladder | Mode::Formant) || left.rate != right.rate {
             return [left.process(input[0], p), right.process(input[1], p)];
@@ -107,8 +123,13 @@ impl Zdf {
             left.pair_gain = if db == 0. { 1. } else { 10_f32.powf(db / 20.) };
         }
         if left.pair_hz != hz {
+            if shared.hz != hz || shared.rate != left.rate {
+                shared.hz = hz;
+                shared.rate = left.rate;
+                shared.g = left.warp(hz);
+            }
             left.pair_hz = hz;
-            left.pair_g = left.warp(hz);
+            left.pair_g = shared.g;
         }
         let gain = left.pair_gain;
         let g = left.pair_g;
@@ -263,6 +284,9 @@ impl Filter for Zdf {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod prewarp_oracle;
 
 #[test]
 fn v2_butterworth_cutoff() {
