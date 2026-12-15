@@ -3,7 +3,7 @@ use crate::{AppOptions, AppPaths, project};
 use egui_kittest::{Harness, kittest::Queryable};
 use rizz_core::{
     Clip, ClipId, MediaId, MediaRef, NativeInstrumentSlot, Passthrough, Rgb, Ticks, Track,
-    document::Blake3Hex,
+    document::Blake3Hex, engine_api::EngineCommandSink,
 };
 use rizz_engine::{
     DspProcessorFactory, Engine, EngineConfig, MediaCacheProvider, NoPlugins, OfflineRenderer,
@@ -149,6 +149,35 @@ fn forge_selector_creates_exact_plain_lane_and_remembers_only_live_controls() {
     assert_eq!(bank.lanes[0].target, "forge.filter1.cutoff");
     assert_eq!(bank.lanes[0].points[0].value, 20.);
     assert_eq!(s.undo_len(), 1);
+    // The untouched slider shows the held curve value rather than 20 Hz.
+    // Adding before the first point must preserve that exact plain value.
+    s.commit_forge_lane(
+        id,
+        vec![Point {
+            tick: 120,
+            ..point(9000.)
+        }],
+    )
+    .unwrap();
+    settle(s);
+    h.run_steps(3);
+    h.get_by_label("Add at playhead").click();
+    h.run_steps(3);
+    settle(h.state_mut());
+    let held = &controls(h.state().document())[0].points;
+    assert_eq!(held.len(), 2);
+    assert_eq!((held[0].tick, held[0].value), (0, 9000.));
+    let n = h.state().undo_len();
+    h.get_by_label("Add at playhead").click();
+    h.run_steps(3);
+    settle(h.state_mut());
+    assert_eq!(h.state().undo_len(), n);
+    h.state_mut().lanes.value = Some(800.);
+    h.get_by_label("Add at playhead").click();
+    h.run_steps(3);
+    let s = h.state_mut();
+    settle(s);
+    assert_eq!(controls(s.document())[0].points[0].value, 800.);
     s.commit_forge_lane(id, vec![]).unwrap();
     settle(s);
     assert!(
@@ -223,7 +252,12 @@ fn forge_automation_reopens_one_print_and_live_blocks_match_offline() {
     let mut parts = Engine::create(cfg).unwrap();
     parts.handle.submit_plan(Arc::new(active)).unwrap();
     parts.engine.start_without_fade();
-    for (l, r) in left.chunks_exact(480).zip(right.chunks_exact(480)) {
+    for (l, r) in left
+        .as_chunks::<480>()
+        .0
+        .iter()
+        .zip(right.as_chunks::<480>().0)
+    {
         let (mut a, mut b) = ([0.; 480], [0.; 480]);
         parts.engine.process_block(&mut [&mut a, &mut b], 480);
         for (actual, expected) in a.iter().chain(&b).zip(l.iter().chain(r)) {

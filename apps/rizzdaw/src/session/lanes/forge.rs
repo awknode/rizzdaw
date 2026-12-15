@@ -161,10 +161,11 @@ impl Editor {
         }
         let result = ui
             .add_enabled_ui(editable, |ui| -> Result<_, String> {
-                let mut value = self
+                let displayed = self
                     .value
                     .or_else(|| rizz_engine::automation::evaluate(&t.points, tick))
                     .unwrap_or(t.axis.value);
+                let mut value = displayed;
                 let slider = egui::Slider::new(&mut value, t.axis.min..=t.axis.max)
                     .text(format!("Point value · {} {}", id.key, t.unit));
                 if ui.add(slider).on_hover_text(t.help).changed() {
@@ -174,7 +175,11 @@ impl Editor {
                 ui.weak(
                     "Editing a point renders a new Forge backing. Undo restores the previous one.",
                 );
-                self.timeline(ui, &t.axis, &t.points, tick)
+                let axis = Axis {
+                    value: displayed,
+                    ..t.axis
+                };
+                self.timeline(ui, &axis, &t.points, tick)
             })
             .inner?;
         self.drag_generation = s.edit_generation();
