@@ -60,6 +60,7 @@ pub mod shaper;
 mod smoother;
 pub mod squash;
 pub mod template_effect;
+pub mod transient;
 mod util;
 pub mod zdf;
 
