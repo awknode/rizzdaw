@@ -829,9 +829,16 @@ fn dock_input(model: &Session, files: LibraryView) -> DockInput {
                     if playing {
                         card.key_peak = plan.and_then(|p| p.device_key_peak(id));
                     }
-                    if let Some(block) = plan.and_then(|p| p.device_params(id)) {
+                    if let Some(live) = plan.filter(|p| {
+                        !model.audio.rebuild
+                            && p.device_param_descs(id) == Some(rizz_dsp::builtin_params(*kind))
+                    }) && let Some(block) = live.device_params(id)
+                    {
                         for (i, param) in card.params.iter_mut().enumerate() {
                             param.value = block.get(i);
+                            if slot.enabled() && live.has_modulation() {
+                                param.modulation = live.modulation_range(id, param.desc.key);
+                            }
                         }
                     }
                     card
