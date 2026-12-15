@@ -37,18 +37,30 @@ def integer(token):
     return int(token)
 
 
-def read(raw):
+class UnknownPreset(ValueError):
+    pass
+
+
+def depth(obj):
+    if isinstance(obj, dict):
+        obj = list(obj.values())
+    return 1 + max(map(depth, obj), default=0) if isinstance(obj, list) else 0
+
+
+def read(raw, *, inner=False):
     if len(raw.strip(b' \r\n\t')) > LIMIT:
         raise ValueError('oversize pattern')
     p = json.loads(raw.decode('utf8'), object_pairs_hook=unique, parse_int=integer,
                    parse_float=reject, parse_constant=reject)
+    if inner:
+        p = {'version': 2, 'instrument': 'synth', 'midi': p}
+    if depth(p) > 16 or len(encode(p)) > LIMIT:
+        raise ValueError('wrapper bounds')
     SHAPE.validate(p)
     midi = p['midi']
     tone = midi['tone']
-    if isinstance(tone, str):
-        if tone not in EDITABLE | CLASSIC:
-            raise ValueError('unknown preset')
-    elif tone['preset'] not in EDITABLE:
+    preset = tone if isinstance(tone, str) else tone['preset']
+    if isinstance(tone, dict) and preset in CLASSIC:
         raise ValueError('not an editable preset')
     notes = sorted(midi['notes'], key=lambda n: n['start'])
     for i, n in enumerate(notes):
@@ -67,6 +79,8 @@ def read(raw):
             target = notes[i+1]['start']
             if not n['start'] < target < end or (i+2 < len(notes) and notes[i+2]['start'] == target):
                 raise ValueError('expected one overlapping successor')
+    if preset not in EDITABLE | CLASSIC:
+        raise UnknownPreset(preset)
     return p
 
 
@@ -74,11 +88,39 @@ def encode(p):
     return json.dumps(p, separators=(',', ':')).encode()
 
 
-def write_shape(raw):
-    p = read(raw)
+def write_shape(raw, *, inner=False):
+    p = read(raw, inner=inner)
     if not any(n.keys() & {'slide', 'pitch', 'pressure'} for n in p['midi']['notes']):
         p['version'] = p['midi']['version'] = 1
-    return p
+    return p['midi'] if inner else p
+
+
+def project_token(raw):
+    """Model the K4 project decision for one isolated candidate token only."""
+    raw = raw.strip(b' \t\r\n')
+    if len(raw) > LIMIT:
+        raise ValueError('oversize token')
+    obj = json.loads(raw.decode(), object_pairs_hook=unique, parse_constant=reject)
+    if depth(obj) > 16:
+        raise ValueError('depth')
+    version = obj.get('version') if isinstance(obj, dict) else None
+    if type(version) is int and 3 <= version <= 4294967295:
+        return 'opaque', raw
+    try:
+        return 'editable', encode(write_shape(raw))
+    except UnknownPreset:
+        return 'opaque', raw
+
+
+def owner_fields(raw, *, forge):
+    """Isolated complete Forge entry or frozen extras; no project DTO here."""
+    if len(raw) > (131072 if forge else LIMIT):
+        raise ValueError('owner too large')
+    obj = json.loads(raw, object_pairs_hook=unique)
+    fields = obj['passthrough'] if forge else obj
+    if depth(fields) > 32:
+        raise ValueError('owner too deep')
+    return fields['org.rizzdaw.pattern' if forge else 'org.rizzdaw.freeze']
 
 
 class Contract(unittest.TestCase):
@@ -143,6 +185,64 @@ class Contract(unittest.TestCase):
                 self.b[field][1].update(bad)
                 self.invalid()
             self.b[field] = original
+
+    def test_inner_preserves_partial_tone_and_zero_pressure(self):
+        del self.a['slide'], self.b['pitch']
+        self.b['pressure'] = [{'tick':0, 'value':0}]
+        self.assertEqual(write_shape(encode(self.midi), inner=True), self.midi)
+        del self.b['pressure']
+        for patch in [{}, {'cutoff':0}]:
+            self.midi['tone'] = {'preset':'Nova', 'patch':patch}
+            expected = dict(self.midi, version=1)
+            self.assertEqual(write_shape(encode(self.midi), inner=True), expected)
+            self.assertEqual(write_shape(encode(self.p))['midi'], expected)
+            self.invalid(encode(self.midi))
+
+    def test_opaque_only_after_wire_checks(self):
+        self.midi['tone'] = 'Unknown'
+        raw = json.dumps(self.p, indent=3).encode()
+        future = b'{"version":3, "new" : ' + b'['*15 + b'0.125' + b']'*15 + b'}'
+        for token in [raw, future]:
+            self.assertEqual(project_token(token), ('opaque', token))
+            self.invalid(token)
+        self.a['extra'] = True
+        for bad in [encode(self.p), future.replace(b'0.125', b'[0]'),
+                    future.replace(b'"version"', b'"v\\u0065rsion":4,"version"'),
+                    b'{"version":4294967296}', b'{"version":3.0}']:
+            with self.assertRaises((ValueError, ValidationError)):
+                project_token(bad)
+
+    def test_dangling_descending_and_numeric_booleans(self):
+        self.midi['notes'] = [self.a]
+        self.invalid()
+        self.midi['notes'] = [self.b, self.a]
+        self.assertEqual(write_shape(encode(self.p)), self.p)
+        self.b['pressure'].reverse()
+        self.invalid()
+        self.b['pressure'].reverse()
+        for obj, key in [(self.a,'key'), (self.b,'velocity'), (self.b['pitch'][0],'tick'),
+                         (self.b['pitch'][1],'cents'), (self.b['pressure'][0],'value')]:
+            old, obj[key] = obj[key], True
+            self.invalid()
+            obj[key] = old
+
+    def test_owner_spans(self):
+        # Isolated raw owner examples, not a substitute for project admission.
+        for field in [b'id', b'project', b'tracks', b'clips', b'passthrough',
+                      b'org.rizzdaw.freeze', b'org.rizzdaw.pattern', b'org.rizzdaw.forge-score']:
+            escaped = b'\\u%04x'%field[0] + field[1:]
+            raw = b'{"'+field+b'":null,"'+escaped+b'":'+SLIDE+b'}'
+            with self.assertRaisesRegex(ValueError, 'duplicate field'):
+                json.loads(raw, object_pairs_hook=unique)
+        for prefix, suffix, cap in [
+            (b'{"vendor":"', b'","org.rizzdaw.freeze":'+SLIDE+b'}', LIMIT),
+            (b'{"passthrough":{"vendor":"', b'","org.rizzdaw.pattern":'+SLIDE+b'}}', 131072),
+        ]:
+            room = cap - len(prefix) - len(suffix)
+            forge = prefix.startswith(b'{"passthrough"')
+            self.assertEqual(owner_fields(prefix+b'x'*room+suffix, forge=forge), self.p)
+            with self.assertRaisesRegex(ValueError, 'owner too large'):
+                owner_fields(prefix+b'x'*(room+1)+suffix, forge=forge)
 
     def test_slide(self):
         self.midi['notes'].reverse()

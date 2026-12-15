@@ -34,7 +34,11 @@ describe the **value** of the existing clip key, not an entire clip. All
 requirements below supplement the schema. The only new version pair is
 **outer 2, inner 2**, instrument `synth`. The original seven fields remain
 required. Both versions move together, including in standalone MIDI editor
-transfers. Do not infer a version from field presence.
+transfers. Do not infer a version from field presence. Only the explicit
+`read_inner_midi(bytes)` editor entry accepts a bare MIDI object. Check its
+raw token first, supply the matching virtual synth wrapper for validation,
+and return just `midi` on standalone write. Project/clip readers never try
+this as a fallback. No standalone opaque import into an editable destination.
 
 | Note field | Meaning |
 | --- | --- |
@@ -69,8 +73,18 @@ sorting/repair. Empty `notes` is legal. Do not reorder the stored note array.
    tighter 131,072 bytes per encoded source, 1 MiB per score, 256 sources,
    4096 notes per score. Check raw and resulting compact bounds; restrict
    serializer-introduced pretty growth by compacting only admitted tokens,
-   never compact an oversize input to make it admissible. Check containers,
-   counts and depth before variable allocation; no unchecked size products.
+   never compact an oversize input to make it admissible. For a direct live or
+   frozen clip the complete limit is the encoded CR-002 **extra fields object**
+   (including keys, braces and vendor fields, excluding modeled clip fields).
+   On disk these fields are flattened: count `{` and `}`, raw extra key through
+   value spans including colon whitespace, and one comma per additional field.
+   In memory also check actual passthrough bytes. For Forge apply the same
+   inner check inside the tighter **whole entry** and score bounds above.
+   Count containers only, root object depth 1: max 16 in any candidate pattern
+   token (including opaque), 32 in its extra fields object, 64 in the enclosing
+   K4 project including nested scores. Standalone MIDI counts the virtual
+   wrapper toward depth and the compact wrapped byte cap. Check before variable
+   allocation. Do not impose these new caps on v1-only projects.
 3. Require plain decimal JSON integer tokens `0` or `-?[1-9][0-9]*` within
    schema ranges (at most six characters including sign). Reject `-0`,
    exponents, fractions, overflow and nonfinite values before conversion.
@@ -79,15 +93,24 @@ sorting/repair. Empty `notes` is legal. Do not reorder the stored note array.
    Validate curve bounds before interpolation. Resolve `tone` with the real
    Inspire catalog and `Tone` decoder; a patch merges only known overrides
    into an editable preset. Classic string tones cannot take patches.
-4. Malformed, ambiguous, mixed-version, oversized or unknown v2 records must
-   never become live through a permissive retry or a save. Refuse ambiguous
-   or invalid wire input before collapse; report the owner and path. A
-   unique, bounded future version or unsupported field set remains opaque:
-   retain its original token and disable semantic edits, conversions and
-   live interpretation. Allow unrelated saves only with verified preservation;
-   otherwise refuse before replacement. Use existing verified backing where
-   supported, else warn and leave offline. Never silently create blank MIDI.
-   A parsed map alone is not evidence of unique fields or original length.
+4. Apply this disposition in order. Refusal means fail import/open/save
+   atomically with owner and path; a bad draft never replaces its source.
+
+   | Received record | Disposition |
+   | --- | --- |
+   | Invalid UTF-8/JSON, duplicate path/owner/member, excessive bytes/depth, absent or malformed version | Refuse before collapse. |
+   | Unique outer integer 3…4294967295 | Opaque; do not assume the future body has `midi` or apply v2 numeric rules to its payload. |
+   | Known 1/2 wrapper and conflicting inner version | Refuse. Valid 1/1 stays on the original path. |
+   | 2/2 with extra field (including a note or patch field), invalid ranges, unknown enum or invalid slide | Refuse; v2 is closed, never strip the field. |
+   | Otherwise valid 2/2, well-formed preset name missing from this catalog | Opaque, including an unknown name with structurally valid partial overrides. A known noneditable Classic with overrides is invalid. |
+   | Fully validated 2/2 including Tone | Editable. Apply the write rule below. |
+
+   Opaque means preserve the exact token bytes alongside its owning path;
+   no semantic edits, conversion, normalization or live interpretation.
+   Use verified compatibility audio or warn and leave offline. Allow unrelated
+   saves only if reinserted bytes and ownership verify on reopen; otherwise
+   refuse before replacement. A `Value` alone cannot establish this. This is
+   a project reader policy; the strict editable validator rejects opaque input.
 
 ### One slide rule
 
@@ -185,7 +208,12 @@ writer for identical snapshots and options, not arbitrary input formatting.
 After full validation, a v2 record with **no** `slide`, `pitch` or `pressure`
 on any note (including no notes) emits the exact v1 shape: set **both**
 versions to 1 and keep all other fields and order. Promote both only on the
-first expression edit; clearing the last field reverses this. Apply the rule
+first expression edit. In particular retain the original **JSON value** for
+`tone` independently of the validated runtime `Tone`. Do not call its serializer
+to downgrade: an explicit `{"preset":"Nova","patch":{"cutoff":0}}` must stay
+partial, and an empty patch object must not collapse into a preset string.
+Retain raw spans as well where exact opaque preservation is required. Clearing
+the last expression field reverses promotion. Apply the rule
 to edits, import, standalone export, linked sources, frozen recipes and
 project save. Normalize admitted empty v2 at the boundary before snapshot
 verification. Never downgrade unknown or invalid records. Compare the same
