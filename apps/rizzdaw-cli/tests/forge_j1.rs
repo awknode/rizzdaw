@@ -133,6 +133,7 @@ fn verified_c1_wobble() {
             );
             assert!((result.rate_hz.unwrap() / expected - 1.).abs() <= 0.02);
             assert!(result.peak_to_trough_db >= 12. && peak_db <= -0.3);
+            check_retimed_patch(&host, &live, &saved, track.id(), id, &full[0]);
             for block in [64, 256, 480, 512, 4096] {
                 for (start, end) in [(0, frame(8)), (frame(2), frame(6))] {
                     if block == 512 && start == 0 {
@@ -151,5 +152,89 @@ fn verified_c1_wobble() {
                 }
             }
         }
+    }
+}
+
+/// Change the clock on the saved, sustained C1 patch, then listen to the
+/// reopened instrument. A stale backing or fixed-rate fallback cannot pass
+/// the four independent beat measurements.
+fn check_retimed_patch(
+    host: &ProjectForge<'_>,
+    doc: &Document,
+    saved: &std::path::Path,
+    owner: rizz_core::TrackId,
+    id: DeviceId,
+    original: &[f32],
+) {
+    let rates = ["1/4", "1/8", "1/8T", "1/16"];
+    let steps = rates.map(|rate| json!({"length":"1/4", "rate":rate}));
+    let revised = host
+        .regenerate(doc, owner, |slot, _| {
+            let mut patch: Value = serde_json::from_str(&slot.patch_json)?;
+            patch["set"]["lfo1.pattern"] = json!({"steps":steps, "mode":"reset"});
+            patch["set"]["lfo1.phase"] = json!(0.25);
+            slot.patch_json = patch.to_string();
+            Ok(())
+        })
+        .unwrap();
+    let path = saved.with_file_name("Rate-pattern.rizz");
+    save_atomic(
+        &path,
+        &revised,
+        &Default::default(),
+        host,
+        &SaveOptions::default(),
+    )
+    .unwrap();
+    let factory = DspProcessorFactory::new();
+    let reader = ProjectForge::new(&path, &NoCodec, &factory);
+    let reopened = open_project(&path, &reader).unwrap().document;
+    let wrapper = |d: &Document| d.track(owner).unwrap().clips()[0].media();
+    assert_ne!(wrapper(doc), wrapper(&reopened));
+    assert_eq!(
+        wrapper(&open_project(saved, host).unwrap().document),
+        wrapper(doc)
+    );
+    let bpm = doc.tempo().get();
+    let edge = |beat: usize| (beat as f64 * 60. * f64::from(RATE) / bpm).round() as usize;
+    let end = edge(9);
+    let full = pcm(&reopened, &reader, id, 480, 0, end);
+    assert!(
+        full[0]
+            .iter()
+            .zip(original)
+            .any(|(&a, &b)| (a - b).abs() > 0.001)
+    );
+    let seek = edge(6) + 137;
+    let range = pcm(&reopened, &reader, id, 4096, seek, end);
+    for (a, b) in range.iter().zip(&full) {
+        assert!(
+            a.iter()
+                .zip(&b[seek..])
+                .all(|(x, y)| x.to_bits() == y.to_bits())
+        );
+    }
+    let mono: Vec<_> = full[0]
+        .iter()
+        .zip(&full[1])
+        .map(|(&l, &r)| (f64::from(l) + f64::from(r)) * 0.5)
+        .collect();
+    let report = spectral::analyze(&mono, RATE, 0..end, Some(bpm)).unwrap();
+    for (i, label) in rates.into_iter().enumerate() {
+        let beat = edge(4 + i)..edge(5 + i);
+        let envelope: Vec<_> = report
+            .frames
+            .iter()
+            .filter(|frame| beat.contains(&(frame.at_sample as usize)))
+            .map(|frame| frame.wobble_dbfs)
+            .collect();
+        let detected = wobble::detect(&envelope, bpm);
+        let target = bpm * (i + 1) as f64 / 60.;
+        println!("M7 {bpm} BPM: {label} {:?} Hz", detected.rate_hz);
+        assert_eq!(detected.division, label, "{bpm}: {detected:?}");
+        assert!(
+            (detected.rate_hz.unwrap() / target - 1.).abs() <= 0.03,
+            "{bpm}: {detected:?}"
+        );
     }
 }
