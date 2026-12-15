@@ -461,6 +461,12 @@ Scripted against the release binary with a seeded corpus location
 - Phase 2/3 dispatched in parallel worktrees: `rizzdaw-wt/windows-rune-nl1`
   (merge `068d7811`, compat probes) and `rizzdaw-wt/nl1-verify` (detached
   clean NL1, native gate per docs/handoff/next-level-nl1-windows.md).
+- Housekeeping protocol (added mid-campaign): scripted/verification
+  sessions MUST run against a copied project in a temp dir, never the
+  real `examples/` projects — 142 bounce wavs + 9 autosave checkpoints
+  accumulated and were quarantined to `C:\tmp\nightmarket-artifacts`
+  (recoverable, delete after campaign close). Pattern gitignored.
+  Stale `studio-prev.exe` binaries are disposable.
 ## Wave 3 — control surfaces, macro lanes, Forge (complete)
 
 Merged into `task/windows-rune-nl1` at `c4913f2c` (three merge commits:
