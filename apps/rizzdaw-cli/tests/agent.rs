@@ -122,6 +122,58 @@ impl Session {
 }
 
 #[test]
+fn rune_effects_catalog_and_compressed_round_trip_follow_the_registry() {
+    let s = Session::new();
+    let catalog = s.call(&["actions"], "", true);
+    let enabled = rizz_dsp::available_builtins().any(|k| k == rizz_core::BuiltinKind::FreqShift);
+    let mut actions = Vec::new();
+    for (kind, params) in [
+        (
+            "builtin.freq_shift",
+            json!({"mode":"ring","shift_hz":-75.5,"fine_hz":1.25,"carrier_hz":220.,"feedback":25.,"mix":50.}),
+        ),
+        (
+            "builtin.transient",
+            json!({"attack_db":-3.,"sustain_db":2.,"output_db":-4.,"mix":75.}),
+        ),
+        (
+            "builtin.formant",
+            json!({"mode":"comb","morph":0.75,"shift_st":3.,"resonance":0.5,"tuning":"note","frequency_hz":110.,"note":57.,"feedback":-0.5}),
+        ),
+    ] {
+        let table = catalog["builtins"].get(kind);
+        assert_eq!(table.is_some(), enabled, "{kind}");
+        let action = json!({"op":"insert","track":null,"type":kind,"params":params});
+        if enabled {
+            let descs = table.unwrap().as_object().unwrap();
+            assert_eq!(descs.len(), params.as_object().unwrap().len());
+            assert!(
+                params
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .all(|k| descs.contains_key(k))
+            );
+            actions.push(action);
+        } else {
+            s.apply(json!([action]), false);
+            s.apply(json!([{"op":"insert","track":null,"type":kind}]), false);
+            assert!(!s.0.join("out.rizz").exists());
+        }
+    }
+    if enabled {
+        s.apply(json!(actions), true);
+        let view = s.call(&["inspect", "out.rizz"], "", true);
+        let chain = view["master"]["devices"].as_array().unwrap();
+        assert_eq!(chain.len(), 3);
+        for (device, action) in chain.iter().zip(actions) {
+            assert_eq!(device["type"], action["type"]);
+            assert_eq!(device["params"], action["params"]);
+        }
+    }
+}
+
+#[test]
 fn discovery_and_examples_form_a_real_plan() {
     let s = Session::new();
     let catalog = s.call(&["actions"], "", true);

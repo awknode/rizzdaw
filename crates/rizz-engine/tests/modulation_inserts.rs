@@ -9,6 +9,40 @@ use rizz_engine::{DspProcessorFactory, NoPlugins, OfflineRenderer, compile, modu
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+#[test]
+fn registered_formant_tracks_synced_morph_across_host_block_sizes() {
+    if rizz_dsp::builtin_params(BuiltinKind::Formant).is_empty() {
+        assert!(!rizz_dsp::available_builtins().any(|k| k == BuiltinKind::Formant));
+        return;
+    }
+    let mut p = Proj::new();
+    let media = p.mono((0..24000).map(|i| (i % 127) as f32 / 160. - 0.4).collect());
+    let vowel = builtin(BuiltinKind::Formant).with_params(ParamValues::new().with("morph", 0.5));
+    let id = vowel.id();
+    let owner = hard_left(track(vec![clip(media, 0, BEAT)])).with_devices(vec![vowel.into()]);
+    p.add_track(owner.clone());
+    let play = |p: &Proj, block| {
+        let plan = fresh(p, block);
+        assert_eq!(plan.device_available(id), Some(true));
+        assert!(
+            plan.report().warnings.is_empty(),
+            "{:?}",
+            plan.report().warnings
+        );
+        guarded(&mut OfflineRenderer::new(plan, block).unwrap(), 24000)
+    };
+    let dry = play(&p, 256);
+    p.replace_track(modulated(owner, vec![slot(1, &[id], "morph", 0.5)]));
+    let swept = play(&p, 256);
+    assert!(swept.iter().all(|x| x.is_finite()));
+    for (a, b) in swept.chunks_exact(1500).zip(dry.chunks_exact(1500)) {
+        assert!(a.iter().zip(b).any(|(x, y)| (x - y).abs() > 0.001));
+    }
+    for block in [64, 480, 512, 4096] {
+        assert!(swept == play(&p, block), "morph differs at block {block}");
+    }
+}
+
 fn moving_filter() -> Proj {
     let mut p = Proj::new();
     let media = p.mono((0..24000).map(|i| (i % 127) as f32 / 160. - 0.4).collect());
