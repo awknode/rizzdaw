@@ -36,7 +36,9 @@ fn controls(v: &Value) -> Result<&Map<String, Value>, String> {
     let set = v.as_object().ok_or("set: expected object")?;
     for (key, value) in set {
         if RATE_PATTERNS.contains(&key.as_str()) {
-            rizz_engine::modulators::rate_pattern(value, &format!("set.{key}"))?;
+            if !value.is_null() {
+                rizz_engine::modulators::rate_pattern(value, &format!("set.{key}"))?;
+            }
             continue;
         }
         let desc = V1::get(key).ok_or_else(|| format!("set.{key}: unsupported control"))?;
@@ -102,6 +104,8 @@ fn previous_patch(raw: &str, banks: &mut RecipeBanks) -> Result<Value, String> {
 /// resets the patch. Otherwise merge `set` into existing overrides. Supplying
 /// `route` replaces all slots (including old matrix depth overrides); `[]`
 /// clears. New overrides are applied last. No host state is changed.
+/// A null `lfoN.pattern` removes that pattern before binding, so the same
+/// edit can select free Hz. Null is never stored in a patch.
 ///
 /// # Errors
 /// Reject malformed previous data, unsupported edits and patches that cannot
@@ -151,7 +155,14 @@ pub fn patch(previous: Option<&str>, action: &Value) -> Result<String, String> {
         params.retain(|k, _| !k.starts_with("matrix."));
     }
     if let Some(updates) = set {
-        params.extend(updates.clone());
+        for (key, value) in updates {
+            if value.is_null() {
+                // controls() admits null only for the four rate patterns.
+                params.remove(key);
+            } else {
+                params.insert(key.clone(), value.clone());
+            }
+        }
     }
     if draft.get("route").is_none() {
         draft["route"] = json!([]);
@@ -173,6 +184,35 @@ pub fn patch(previous: Option<&str>, action: &Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_pattern_edits_accept_null_and_saved_patterns_remain_strict() {
+        let pattern = json!({"steps":[{"length":"1/4","rate":"1/8T"}]});
+        let mut inherited = json!({"macro7":0.75});
+        for key in RATE_PATTERNS {
+            inherited[key] = pattern.clone();
+        }
+        let raw = patch(None, &json!({"set":inherited})).unwrap();
+        let mut reset = json!({});
+        for key in RATE_PATTERNS {
+            reset[key] = Value::Null;
+        }
+        let result = patch(Some(&raw), &json!({"set":reset})).unwrap();
+        let data: Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(data["set"], json!({"macro7":0.75}));
+        for key in [
+            "lfo1.rate",
+            "lfo1.sync",
+            "lfo01.pattern",
+            "lfo5.pattern",
+            "macro7",
+        ] {
+            let error = patch(Some(&raw), &json!({"set":{(key):null}})).unwrap_err();
+            assert!(error.contains(&format!("set.{key}")), "{error}");
+        }
+        let malformed = r#"{"version":1,"set":{"lfo1.pattern":null}}"#;
+        assert!(patch(Some(malformed), &json!({"set":reset})).is_err());
+    }
 
     #[test]
     fn raw_previous_cannot_hide_duplicates_or_be_overwritten_by_a_reset() {
