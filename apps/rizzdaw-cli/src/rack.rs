@@ -14,6 +14,7 @@ use crate::{EXIT_IO_ERROR, EXIT_OK, EXIT_USAGE, wav::Wav};
 
 #[path = "../../rizzdaw/src/studio/drums/generate.rs"]
 mod generate;
+pub(crate) use generate::apply_build;
 
 enum Operation {
     Euclidean {

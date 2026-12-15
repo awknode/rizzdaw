@@ -17,6 +17,7 @@ mod audio;
 mod automate;
 mod forge_rack;
 mod modulate;
+pub(super) mod riser;
 mod wobble;
 
 pub(super) use arrangement::inspect_crossfade;

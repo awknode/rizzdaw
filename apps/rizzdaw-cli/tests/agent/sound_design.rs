@@ -10,6 +10,97 @@ fn action() -> Value {
 }
 
 #[test]
+fn riser_sources_follow_the_final_tempo_and_reopen_with_a_k8_build() {
+    let s = Session::new();
+    let input = s.0.join("in.rizz.json");
+    let before = fs::read(&input).unwrap();
+    let rise =
+        json!({"op":"riser","style":"both","at_bar":2,"bars":4,"snare_roll":true,"to":"drop"});
+    let recipe = json!({"version":1,"actions":[rise,{"op":"tempo","bpm":150}]}).to_string();
+    let plan = s.call(&["plan", "in.rizz.json", "-"], &recipe, true);
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1);
+    assert_eq!(plan["state"]["tracks"][3]["name"], "FX Rise 2");
+    let applied = s.call(&["apply", "in.rizz.json", "-", "rise.rizz"], &recipe, true);
+    assert_eq!(
+        plan["state"]["tracks"][3]["forge"]["patch"],
+        applied["state"]["tracks"][3]["forge"]["patch"]
+    );
+    let path = s.0.join("rise.rizz");
+    let dsp = DspProcessorFactory::new();
+    let host = ProjectForge::new(&path, &NoCodec, &dsp);
+    let live = rizz_persist::open_project(&path, &host).unwrap().document;
+    let fx = &live.tracks()[3];
+    let roll = &live.tracks()[4];
+    assert!(fx.native_instrument().is_some());
+    let lanes = rizz_engine::forge_node::lanes::Lanes::read(fx).unwrap();
+    for (key, start, end) in [
+        ("forge.filter1.cutoff", 160., 14000.),
+        ("forge.osc1.level", 0.01, 0.42),
+    ] {
+        let points = &lanes.lanes.iter().find(|l| l.target == key).unwrap().points;
+        assert_eq!((points[0].tick, points[0].value), (3840, start));
+        assert_eq!((points[1].tick, points[1].value), (19199, end));
+    }
+    assert_eq!(roll.clips()[0].start(), Ticks(3840));
+    let media = &live.media()[&roll.clips()[0].media()];
+    assert_eq!(media.length_frames(), 307200);
+    let mut wav = hound::WavReader::open(s.0.join(media.path_relative().unwrap())).unwrap();
+    assert!(wav.samples::<f32>().any(|v| v.unwrap().abs() > 0.01));
+    let mut count = 0;
+    for file in live
+        .media()
+        .values()
+        .filter(|v| v.path_relative().is_some_and(|p| p.starts_with("Forge-")))
+    {
+        assert_eq!(
+            rizz_persist::paths::hash_file(&s.0.join(file.path_relative().unwrap())).unwrap(),
+            file.content_hash().as_str()
+        );
+        count += 1;
+    }
+    assert_eq!(count, 3);
+    assert_eq!(fs::read(input).unwrap(), before);
+    let files = fs::read_dir(&s.0).unwrap().count();
+    s.call(&["apply", "in.rizz.json", "-", "rise.rizz"], &recipe, false);
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), files);
+}
+
+#[test]
+fn riser_rejects_bad_ranges_rolls_and_budget_without_any_print() {
+    let s = Session::new();
+    let a = json!({"op":"riser","style":"noise","at_bar":2,"bars":2});
+    for style in ["noise", "pitch", "both"] {
+        let mut rise = a.clone();
+        rise["style"] = json!(style);
+        s.call(
+            &["plan", "in.rizz.json", "-"],
+            &json!({"version":1,"actions":[rise]}).to_string(),
+            true,
+        );
+    }
+    for (key, value) in [
+        ("at_bar", json!(0)),
+        ("at_bar", json!(260416)),
+        ("bars", json!(0)),
+        ("bars", json!(65)),
+        ("to", json!("elsewhere")),
+        ("style", json!("unknown")),
+        ("snare_roll", json!(true)),
+        ("snare_roll", json!("yes")),
+    ] {
+        let mut rise = a.clone();
+        rise[key] = value;
+        s.apply(json!([rise]), false);
+    }
+    s.apply(json!([a, a]), false);
+    s.apply(
+        json!([{"op":"riser","style":"pitch","at_bar":100,"bars":4}]),
+        false,
+    );
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1);
+}
+
+#[test]
 fn wobble_fallback_adds_a_bounded_insert_and_preserves_the_plugin() {
     use rizz_engine::automation::Lanes;
     let s = Session::new();

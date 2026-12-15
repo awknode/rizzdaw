@@ -109,6 +109,14 @@ fn definitions() -> Vec<Value> {
     let params = json!({"type":"object","description":"See builtins. Plain numbers or exact choice tokens (also accepts choice indices)."});
     vec![
         action(
+            "Start a new Forge FX rise at a one-based bar. Sweep cutoff and level to the drop. Snare roll adds a separate four- or eight-bar K8 build.",
+            &["at_bar", "bars", "style"],
+            json!({"at_bar":{"type":"integer","minimum":1,"maximum":LAST_TICK/3840},
+                "bars":{"type":"integer","minimum":1,"maximum":64},"style":{"enum":["noise","pitch","both"]},
+                "to":{"enum":["drop"]},"snare_roll":boolean}),
+            json!({"op":"riser","at_bar":25,"bars":8,"style":"both","to":"drop"}),
+        ),
+        action(
             "Add a transport-synced wobble to a Forge instrument or a local Auto Filter. Bar range is one-based and inclusive. Omit bars for the whole timeline.",
             &["track", "pattern"],
             json!({"track":track,"pattern":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"string"},"description":"Synced divisions such as 1/8T, or hold"},

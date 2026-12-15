@@ -60,7 +60,13 @@ fn generate(raw: &Value, p: &Bounds<'_>) -> Result<Vec<Point>, String> {
     if start >= end || min >= max {
         return Err("generator: require increasing ticks and min < max".into());
     }
-    let period = period(&g.period).ok_or("generator.period: expected a musical division")?;
+    // A one-shot riser reaches its maximum on the last requested tick.
+    // Periodic ramps normally wrap on the tick after their last sample.
+    let period = if g.period == "span" && matches!(g.shape.as_str(), "ramp_up" | "ramp_down") {
+        end - start + 1
+    } else {
+        period(&g.period).ok_or("generator.period: expected a musical division")?
+    };
     if g.shape != "steps" && raw.get("steps").is_some() {
         return Err("generator.steps requires shape steps".into());
     }

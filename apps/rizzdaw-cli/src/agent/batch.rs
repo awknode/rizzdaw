@@ -149,6 +149,13 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
         let cost = if action.value["op"] == "routing_recipe" {
             rizzdaw_cli::patch::routing_recipe::cost(&action.value)
                 .map_err(|message| invalid_action(index, message))?
+        } else if action.value["op"] == "riser" {
+            // Track, patch, three curves, and any four-bar rack prints.
+            5 + if action.value["snare_roll"] == true {
+                if action.value["bars"] == 8 { 2 } else { 1 }
+            } else {
+                0
+            }
         } else {
             1
         };
@@ -158,6 +165,18 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
                 format!("Expanded recipe exceeds {ACTION_LIMIT} actions"),
             )
         })?;
+        if action.value["op"] == "riser" {
+            if let Some(key) = &action.duplicate {
+                return Err(invalid_action(index, format!("duplicate field {key:?}")));
+            }
+            doc = super::catalog::check("riser", &action.value)
+                .and_then(|()| edit::riser::prepare(&doc, &action.value))
+                .and_then(|rise| forge.rise(index, rise))
+                .and_then(|next| checked(Arc::new(next)))
+                .map_err(|message| invalid_action(index, message))?;
+            timing_change = Some(index);
+            continue;
+        }
         if action.value["op"] == "wobble" {
             if let Some(key) = &action.duplicate {
                 return Err(invalid_action(index, format!("duplicate field {key:?}")));
