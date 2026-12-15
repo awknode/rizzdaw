@@ -1,0 +1,42 @@
+{
+  "version":1,
+  "meta":{
+    "name":"Receipt Drawer", "description":"A worn keyboard loop; the drums come back without the surface hiss.",
+    "bpm":{"min":70,"default":80,"max":90}, "feel":"swing:58",
+    "keys":["Dm","Em","Cm"], "tags":["lofi","hip hop","swung keys"]
+  },
+  "tracks":[
+    {"role":"chords","source":{"compose":{"style":"chords","tone":"Silk","root":50,"scale":"minor","progression":[1,4,6,3,4,1,7,5]}},
+     "chain":[
+       {"type":"builtin.crush","enabled":true,"params":{"bits":9,"rate_hz":9200,"jitter":7,"mix":42}},
+       {"type":"builtin.saturation","enabled":true,"params":{"mode":0,"drive_db":6,"tone":-24,"mix":65,"output_db":-4}}
+     ],"mix":{"gain_db":-7,"pan":0,"bus":"Keys"}},
+    {"role":"bass","source":{"compose":{"style":"bass","tone":"Hollow","root":50,"scale":"minor","progression":[1,4,6,3,4,1,7,5]}},
+     "chain":[],"mix":{"gain_db":-9,"pan":0}},
+    {"role":"perc","source":{"rack":{"version":2,"length":16,"swing":16,"pads":[
+      {"sound":"kick","gain_db":-2,"steps":[110,0,0,51,0,0,0,0,0,0,94,0,0,0,0,0]},
+      {"sound":"snare","gain_db":-5,"steps":[0,0,0,0,91,0,0,0,0,29,0,0,101,0,0,0]},
+      {"sound":"hat","gain_db":-9,"steps":[62,0,39,0,0,32,72,0,49,0,0,34,0,0,67,25]},
+      {"sound":"perc","gain_db":-11,"steps":[0,0,0,0,0,0,0,63,0,0,0,0,0,42,0,0]}
+     ]}},"chain":[],"mix":{"gain_db":-4,"pan":0}},
+    {"role":"fx","source":{
+      "compose":{"style":"chords","tone":"Silk","root":36,"scale":"minor","progression":[1]},
+      "forge":{"version":1,"preset":"Static Field","route":[],"set":{
+        "osc1.table":"Library Air","osc1.pos":0.61,"osc1.level":0.26,"osc1.unison":3,"osc2.level":0,
+        "filter1.cutoff":0.79,"env1.attack":0.012,"env1.sustain":1,"env1.release":0.69}}
+     },"chain":[],"mix":{"gain_db":-23,"pan":0.06}}
+  ],
+  "sections":[
+    {"name":"Carbon","bars":2,"energy":0.48,"active":["chords","fx"],"variations":[4,0]},
+    {"name":"Pocket","bars":4,"energy":0.93,"active":["chords","bass","perc","fx"],"variations":[0,2]},
+    {"name":"Erasure","bars":2,"energy":0.35,"active":["chords"],"variations":[6,3]},
+    {"name":"Clean Copy","bars":4,"energy":1,"active":["chords","bass","perc"],"variations":[4,6]}
+  ],
+  "mix":{
+    "buses":[{"name":"Keys","role":"group"}],"sends":[],"ducks":[],
+    "master":[{"type":"builtin.limiter","enabled":true,"params":{"ceiling_db":-1.5}}],
+    "targets":{"integrated_lufs":[-23,-14],"true_peak_estimate_dbtp":-1,"sub_mono_below_hz":100,
+               "tilt_db_per_octave":[-8,-2],"sidechain_dip_db":[0,1]}
+  },
+  "agent":[{"request":"Bring the surface grain forward","actions":[{"op":"mix","track":"fx","volume_db":-18}]}]
+}
