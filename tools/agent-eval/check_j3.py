@@ -43,16 +43,17 @@ def sha(path):
 
 class Probe(Workspace):
     """Keep full private CLI returns before Workspace strips listen frames."""
-    def __init__(self, cli, root, bank, log):
+    def __init__(self, cli, root, bank, log, task='j3'):
         self.log = log
         self.style_bank = bank
-        super().__init__('j3', cli, root, None)
+        super().__init__(task, cli, root, None)
 
     def diagnostics(self, stdout_bytes, stderr_bytes, stderr):
         self.log['commands'][-1].update(stdout_bytes=stdout_bytes, stderr_bytes=stderr_bytes,
                                        stderr=stderr.decode('utf-8', errors='replace'))
 
     def invoke(self, argv, body=None):
+        # Both private probes fit inside the narrower J3 set plus inspection.
         demand(argv[0] in (*allowed('j3'), 'inspect'), 'unexpected_command')
         calls = self.log['commands']
         item = dict(phase=self.log['phase'], argv=argv, body=body)
@@ -70,7 +71,7 @@ class Probe(Workspace):
 
 
 def tool(ws, record, name, args):
-    validate('j3', name, args, ws.assets)
+    validate(record.get('task', 'j3'), name, args, ws.assets)
     demand(len(record['transcript']) < ws.spec.cap, 'call_limit')
     call = dict(name=name, args=args, result={'ok': False, 'code': 'incomplete'})
     record['transcript'].append({'calls': [call]})

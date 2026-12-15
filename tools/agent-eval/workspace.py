@@ -139,7 +139,7 @@ def sibling(root, filename, limit):
     return file.read_bytes()
 
 
-def rendered_wav(path):
+def rendered_wav(path, *, pcm=None):
     # The default CLI export is stereo float (including extensible WAV).
     local(path)
     size = path.stat().st_size
@@ -166,6 +166,8 @@ def rendered_wav(path):
                     block = f.read(min(n, 65536))
                     demand(block, 'render_truncated')
                     digest.update(block)
+                    if pcm is not None:  # Private operator null tests, never part of a tool result.
+                        pcm.frombytes(block)
                     n -= len(block)
             else:
                 f.seek(n, 1)
