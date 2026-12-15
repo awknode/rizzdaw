@@ -248,7 +248,7 @@ impl MidiStudio {
                             ui.separator();
                         }
                         ui.add_enabled_ui(!self.recording(), |ui| {
-                            self.tools(ui, true, inline_groove)
+                            self.tools(ui, true, inline_groove, bpm)
                         });
                         if width < 940. {
                             ui.end_row();
@@ -268,7 +268,7 @@ impl MidiStudio {
                         self.voice_and_files(ui, bpm);
                     });
                     ui.horizontal(|ui| {
-                        ui.add_enabled_ui(!self.recording(), |ui| self.tools(ui, false, true));
+                        ui.add_enabled_ui(!self.recording(), |ui| self.tools(ui, false, true, bpm));
                     });
                     ui.horizontal(|ui| self.navigation(ui, false, true));
                 }
@@ -368,7 +368,7 @@ impl MidiStudio {
         }
     }
 
-    fn tools(&mut self, ui: &mut Ui, compact: bool, inline_groove: bool) {
+    fn tools(&mut self, ui: &mut Ui, compact: bool, inline_groove: bool, bpm: f64) {
         if !compact {
             ui.colored_label(MINT, "Edit");
         }
@@ -406,6 +406,7 @@ impl MidiStudio {
         if compact {
             ui.menu_button("Edit", |ui| {
                 ui.set_width(300.);
+                ui.add_enabled_ui(self.view.drag.is_none(), |ui| self.chord_menu(ui, bpm));
                 if !inline_groove {
                     ui.horizontal(|ui| {
                         self.groove_button(ui);
@@ -424,6 +425,7 @@ impl MidiStudio {
                 "Groove, velocity painting, quantize, scale, transpose and clear"
             });
         } else {
+            ui.add_enabled_ui(self.view.drag.is_none(), |ui| self.chord_menu(ui, bpm));
             self.pitch_tools(ui, false);
         }
     }
