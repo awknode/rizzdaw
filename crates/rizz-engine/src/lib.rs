@@ -34,6 +34,7 @@ pub mod freeze;
 mod handle;
 pub mod inspire;
 mod instrument;
+mod key_peak;
 pub mod mix;
 pub mod modulators;
 pub mod music;

@@ -21,6 +21,10 @@ impl KeyPeak {
         }
     }
 
+    pub(crate) fn reset(&self) {
+        self.peak.store(0, Ordering::Relaxed);
+    }
+
     pub(crate) fn observe(&self, left: &[f32], right: &[f32]) {
         let mut peak = f32::from_bits(self.peak.load(Ordering::Relaxed));
         for (&l, &r) in left.iter().zip(right) {

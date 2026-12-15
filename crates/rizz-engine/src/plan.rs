@@ -271,6 +271,7 @@ pub(crate) struct DeviceInfo {
     pub(crate) id: DeviceId,
     pub(crate) sig: DeviceSig,
     pub(crate) crush_owner: Option<TrackId>,
+    pub(crate) key_peak: Option<Box<crate::key_peak::KeyPeak>>,
     pub(crate) enabled: bool,
     pub(crate) latency: u32,
     pub(crate) has_instance: bool,
@@ -641,6 +642,13 @@ impl RenderPlan {
     #[must_use]
     pub fn device_params(&self, id: DeviceId) -> Option<&Arc<ParamBlock>> {
         self.device(id).map(|d| &d.params)
+    }
+
+    /// Source and linear stereo peak at this device's compensated key input.
+    /// Unconnected devices have no reading. Instant attack, 20 dB / 300 ms release.
+    #[must_use]
+    pub fn device_key_peak(&self, id: DeviceId) -> Option<(TrackId, f32)> {
+        Some(self.device(id)?.key_peak.as_ref()?.read())
     }
 
     /// The device's parameter table (empty for plugins and unavailable devices).
@@ -1379,6 +1387,10 @@ impl Compiler<'_> {
                 }
                 if let Some(&(source, key)) = route.keys.iter().find(|(_, k)| k.device == d.id) {
                     let aligned = signal.max(departures[source]);
+                    d.key_peak = Some(Box::new(crate::key_peak::KeyPeak::new(
+                        key.source,
+                        self.config.sample_rate,
+                    )));
                     rt.key = Some(Box::new(InsertKey {
                         input: Input {
                             source,
@@ -1776,6 +1788,7 @@ impl Compiler<'_> {
                 id: slot.id(),
                 sig,
                 crush_owner,
+                key_peak: None,
                 enabled: slot.enabled(),
                 latency,
                 has_instance,

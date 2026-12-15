@@ -783,6 +783,7 @@ fn dock_input(model: &Session, files: LibraryView) -> DockInput {
             (DeviceTarget::Master, "Master", doc.master().devices())
         };
     let plan = model.audio.plan.as_deref();
+    let playing = model.audio.status().playing;
     // Keep the original three devices and scanned plugins at the top of
     // the insertion menu. The sidebar lists every native effect by name.
     let mut available_devices: Vec<_> = rizz_dsp::available_builtins()
@@ -819,6 +820,9 @@ fn dock_input(model: &Session, files: LibraryView) -> DockInput {
                         .map(|(k, v)| (k.to_owned(), v))
                         .collect();
                     let mut card = DeviceCardData::builtin(id, *kind, &values);
+                    if playing {
+                        card.key_peak = plan.and_then(|p| p.device_key_peak(id));
+                    }
                     if let Some(block) = plan.and_then(|p| p.device_params(id)) {
                         for (i, param) in card.params.iter_mut().enumerate() {
                             param.value = block.get(i);

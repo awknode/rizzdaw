@@ -198,7 +198,11 @@ fn run_chain(
         let key = match (&mut d.key, &mut sources) {
             (Some(edge), Some((done, scratch))) => {
                 edge.main_delay.process(l, r);
-                Some(read_input(&mut edge.input, edge.tap, done, scratch, n))
+                let input = read_input(&mut edge.input, edge.tap, done, scratch, n);
+                if let Some(meter) = &info.key_peak {
+                    meter.observe(input.0, input.1);
+                }
+                Some(input)
             }
             _ => None,
         };

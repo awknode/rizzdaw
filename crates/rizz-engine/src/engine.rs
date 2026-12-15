@@ -733,15 +733,18 @@ impl Engine {
             );
             if std::mem::take(&mut transport.reset_mix) {
                 rt.history.reset();
-                for t in &mut rt.tracks {
+                for (t, info) in rt.tracks.iter_mut().zip(&plan.tracks) {
                     if let Some(modulation) = &mut t.modulation {
                         modulation.reset();
                     }
                     t.pdc.reset();
                     t.clip_delay.reset();
                     t.signal_delay.reset();
-                    for device in &mut t.devices {
+                    for (device, descriptor) in t.devices.iter_mut().zip(&info.devices) {
                         if let Some(key) = &mut device.key {
+                            if let Some(meter) = &descriptor.key_peak {
+                                meter.reset();
+                            }
                             key.main_delay.reset();
                             key.input.delay.reset();
                             if let Some(p) = &mut device.proc {
