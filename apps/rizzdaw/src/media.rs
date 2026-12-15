@@ -3,6 +3,7 @@
 mod bounce;
 mod consolidate;
 mod forge;
+pub(crate) use forge::{PatchOutcome, PatchTicket};
 pub(crate) mod freeze;
 mod stems;
 mod stream;

@@ -251,7 +251,7 @@ impl Session {
         &mut self,
         request: rizz_ui::vm::forge::Request,
         convert: bool,
-    ) -> Result<(), String> {
+    ) -> Result<crate::media::PatchTicket, String> {
         if self.read_only() || self.is_saving() || self.waiting_on_plugins() {
             return Err("Finish saving or open an editable project to edit Forge".into());
         }

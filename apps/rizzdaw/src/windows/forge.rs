@@ -1,6 +1,9 @@
 //! Project → Forge. A local editor may outlive a selection, but can only
 //! publish to the original track, slot, editor revision and project folder.
-use crate::Session;
+use crate::{
+    Session,
+    media::{PatchOutcome, PatchTicket},
+};
 use rizz_core::{DeviceId, Document, Track, TrackId};
 use rizz_dsp::forge::{presets, recipes};
 use rizz_ui::{
@@ -41,6 +44,7 @@ struct Entry {
     binding: Binding,
     convert: bool,
     draft: Draft,
+    pending: Option<PatchTicket>,
 }
 
 fn library() -> Result<Vec<Preset>, String> {
@@ -159,6 +163,7 @@ impl Entry {
             binding,
             convert,
             draft,
+            pending: None,
         })
     }
 
@@ -218,8 +223,38 @@ impl Scope {
 }
 
 impl Panel {
+    fn close(&mut self) {
+        self.open = false;
+        self.requested = None;
+        if let Some(ticket) = self.entry.take().and_then(|entry| entry.pending) {
+            let _ = ticket.set(PatchOutcome::Cancelled);
+        }
+        self.message.clear();
+    }
+
+    // Keep the draft in place. A completion can only affect its own entry,
+    // even if another project has identical track, slot and revision IDs.
+    fn resolve_apply(&mut self, s: &Session) {
+        let Some(entry) = self.entry.as_mut() else {
+            return;
+        };
+        let Some(ticket) = entry.pending.as_ref() else {
+            return;
+        };
+        match ticket.get() {
+            Some(PatchOutcome::Failed(error)) if entry.current(s) && !s.read_only() => {
+                self.message =
+                    format!("Apply failed · {error}. Your draft is intact. Choose Apply to retry.");
+                entry.pending = None;
+            }
+            None if entry.current(s) => (),
+            _ => self.close(),
+        }
+    }
+
     /// Browser activation opens a draft only, even when the library is warm.
     pub(crate) fn choose_preset(&mut self, s: &Session, owner: TrackId, name: &'static str) {
+        self.resolve_apply(s);
         self.open = true;
         if self
             .entry
@@ -264,7 +299,9 @@ impl Panel {
     }
 
     pub(super) fn show(&mut self, ctx: &egui::Context, s: &mut Session) {
+        self.resolve_apply(s);
         if !self.open {
+            self.close();
             return;
         }
         let mut open = true;
@@ -280,11 +317,8 @@ impl Panel {
                     ui.colored_label(rizz_ui::theme::WARNING, &self.message);
                 }
             });
-        self.open &= open;
-        if !self.open {
-            self.requested = None;
-            self.entry = None;
-            self.message.clear();
+        if !open {
+            self.close();
         }
     }
 
@@ -363,6 +397,11 @@ impl Panel {
         let target = entry.draft.target();
         let owner = s.document().track(target.track).ok_or("Missing track")?;
         ui.strong(owner.name());
+        if entry.pending.is_some() {
+            ui.label("Applying Forge edits… Close this window to cancel the pending edit.");
+            ui.spinner();
+            return Ok(());
+        }
         if entry.convert {
             ui.label("Apply converts this track's synth clips to Forge. Undo restores them.");
         }
@@ -401,8 +440,8 @@ impl Panel {
                 if !entry.current(s) || request.target != target {
                     return Err("Forge target changed".into());
                 }
-                s.commit_forge_patch(request, entry.convert)?;
-                self.open = false;
+                entry.pending = Some(s.commit_forge_patch(request, entry.convert)?);
+                self.message.clear();
             }
             Some(Action::Cancel) => {
                 self.entry = None;

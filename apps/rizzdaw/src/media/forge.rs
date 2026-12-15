@@ -24,6 +24,16 @@ impl Drop for Cached {
 type Output = Result<(Arc<Track>, Decoded, PendingPrint, Cached), String>;
 type Touch = (TrackId, rizz_core::DeviceId, &'static str);
 
+// Only the UI thread resolves a ticket (on close or during poll). The worker
+// still owns the print, and dropping a ticket never detaches or joins it.
+pub(crate) type PatchTicket = Arc<std::sync::OnceLock<PatchOutcome>>;
+
+pub(crate) enum PatchOutcome {
+    Published,
+    Cancelled,
+    Failed(String),
+}
+
 pub(super) struct Job {
     original: Arc<Document>,
     generation: u64,
@@ -31,12 +41,16 @@ pub(super) struct Job {
     cancelled: bool,
     change: ForgeChange,
     conversion_touch: Option<Touch>,
+    ticket: Option<PatchTicket>,
     worker: JoinHandle<Output>,
 }
 
 impl Job {
     pub(super) fn cancel(&mut self) {
         self.cancelled = true;
+        if let Some(ticket) = &self.ticket {
+            let _ = ticket.set(PatchOutcome::Cancelled);
+        }
     }
 }
 
@@ -66,7 +80,7 @@ impl Media {
         project: PathBuf,
         request: Request,
         convert: bool,
-    ) -> Result<(), String> {
+    ) -> Result<PatchTicket, String> {
         let target = request.target;
         let conversion_touch = request
             .last_touched
@@ -128,10 +142,11 @@ impl Media {
                 .map_err(|e| e.to_string())
             },
         )?;
-        if let Some(job) = self.forge.as_mut() {
-            job.conversion_touch = conversion_touch;
-        }
-        Ok(())
+        let job = self.forge.as_mut().ok_or("Missing Forge print job")?;
+        job.conversion_touch = conversion_touch;
+        let ticket = PatchTicket::default();
+        job.ticket = Some(ticket.clone());
+        Ok(ticket)
     }
 
     fn start_forge(
@@ -191,6 +206,7 @@ impl Media {
             project,
             change,
             conversion_touch: None,
+            ticket: None,
             cancelled: false,
             worker,
         });
@@ -204,9 +220,13 @@ impl Media {
         project: Option<&Path>,
     ) -> Option<Touch> {
         let job = self.forge.as_mut()?;
-        job.cancelled |= project != Some(job.project.as_path())
+        if project != Some(job.project.as_path())
             || editor.edit_generation() != Some(job.generation)
-            || !Arc::ptr_eq(editor.document(), &job.original);
+            || !Arc::ptr_eq(editor.document(), &job.original)
+            || job.ticket.as_ref().is_some_and(|t| t.get().is_some())
+        {
+            job.cancel();
+        }
         if !job.worker.is_finished() || editor.undo_stack().in_gesture() {
             return None;
         }
@@ -219,12 +239,21 @@ impl Media {
             Ok(pair) => pair,
             Err(e) => {
                 if !job.cancelled {
+                    if let Some(ticket) = job.ticket {
+                        let _ = ticket.set(PatchOutcome::Failed(e.clone()));
+                    }
                     self.notices.push(format!("Forge edit cancelled · {e}"));
                 }
                 return None;
             }
         };
-        let commit = if job.cancelled || !Arc::ptr_eq(&cached.cache, &audio.cache) {
+        if job.cancelled && job.ticket.is_some() {
+            // The panel was dismissed or its binding was invalidated. Drop the
+            // unpublished cache and receipt without notifying a new project.
+            return None;
+        }
+        let stale = job.cancelled || !Arc::ptr_eq(&cached.cache, &audio.cache);
+        let commit = if stale {
             Err("Project changed during Forge render".into())
         } else if !pending.current() {
             Err("Forge media changed during render · original edit retained".into())
@@ -238,6 +267,13 @@ impl Media {
             )
         };
         if let Err(e) = commit {
+            if let Some(ticket) = job.ticket {
+                let _ = ticket.set(if stale {
+                    PatchOutcome::Cancelled
+                } else {
+                    PatchOutcome::Failed(e.clone())
+                });
+            }
             self.notices.push(e);
             return None;
         }
@@ -245,6 +281,9 @@ impl Media {
         cached.unpublished = None;
         self.register(editor, audio, file, false, false);
         self.resample(editor.document(), audio);
+        if let Some(ticket) = job.ticket {
+            let _ = ticket.set(PatchOutcome::Published);
+        }
         job.conversion_touch
     }
 
