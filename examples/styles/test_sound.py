@@ -46,8 +46,12 @@ class Pack(unittest.TestCase):
             self.assertTrue(9 <= crossings <= 12)
             s = clips['snare'][:4800]
             self.assertGreater(roughness(s), 4000)
-            self.assertGreater(abs(sum(v * math.sin(math.tau*185*i/48000)
-                                       for i, v in enumerate(s))) / len(s), 1000)
+            # The initial pitch drop leaves an arbitrary phase at 185 Hz.
+            # Use both quadratures to measure the body independently of phase.
+            projections = [sum(v * basis(math.tau*185*i/48000)
+                               for i, v in enumerate(s)) / len(s)
+                           for basis in (math.sin, math.cos)]
+            self.assertGreater(math.hypot(*projections), 1000)
             x = clips['riser']
             self.assertGreater(rms(x[-4800:]), 5*rms(x[:4800]))
             self.assertGreater(roughness(x[-4800:]), 5*roughness(x[:4800]))
