@@ -151,6 +151,9 @@ impl RizzApp {
             self.windows.error = Some(e);
             self.after_save = None;
         }
+        if let Err(error) = self.files.poll_midi(&ctx, self.session.studio_epoch()) {
+            self.shell.toasts_mut().push(Kind::Info, error);
+        }
         self.studio.poll(&mut self.session);
         for path in self.session.media.accepted_browser_audio.drain(..) {
             self.files.remember(&path);
@@ -233,7 +236,6 @@ impl RizzApp {
             && !self.shell.unsaved_dialog_open()
             && self.shell.layout.browser_open
             && self.shell.layout.browser_tab == BrowserTab::Files;
-        self.files.check_midi_epoch(self.session.studio_epoch());
         if let Err(error) = self.files.poll(&ctx, self.session.audio.null, browsing) {
             self.shell.toasts_mut().push(Kind::Info, error);
         }

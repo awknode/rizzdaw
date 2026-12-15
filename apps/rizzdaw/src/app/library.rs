@@ -368,7 +368,7 @@ impl Library {
     }
 
     pub fn remember(&mut self, path: &str) {
-        if self.view.recent.first().is_some_and(|p| p == path) {
+        if path.is_empty() || self.view.recent.first().is_some_and(|p| p == path) {
             return;
         }
         let recent = Arc::make_mut(&mut self.view.recent);
@@ -442,17 +442,8 @@ impl Library {
         self.key = key;
     }
 
-    pub fn poll(
-        &mut self,
-        ctx: &egui::Context,
-        null_audio: bool,
-        visible: bool,
-    ) -> Result<(), String> {
-        self.view.null_audio = null_audio;
-        self.sync_tonic(ctx);
-        if (null_audio && !self.silent) || !visible {
-            self.stop();
-        }
+    pub(super) fn poll_midi(&mut self, ctx: &egui::Context, epoch: u64) -> Result<(), String> {
+        self.check_midi_epoch(epoch);
         if let Some(pending) = self.midi.take() {
             match pending.reply.try_recv() {
                 Ok(Ok(_)) => {
@@ -463,6 +454,20 @@ impl Library {
                 Err(std::sync::mpsc::TryRecvError::Empty) => self.midi = Some(pending),
                 Err(_) => return Err("MIDI import interrupted".into()),
             }
+        }
+        Ok(())
+    }
+
+    pub fn poll(
+        &mut self,
+        ctx: &egui::Context,
+        null_audio: bool,
+        visible: bool,
+    ) -> Result<(), String> {
+        self.view.null_audio = null_audio;
+        self.sync_tonic(ctx);
+        if (null_audio && !self.silent) || !visible {
+            self.stop();
         }
         if let Some(result) = self.scan.poll() {
             ctx.request_repaint();

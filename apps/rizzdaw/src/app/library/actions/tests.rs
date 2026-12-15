@@ -607,7 +607,7 @@ fn settle_browser_midi(app: &mut RizzApp) {
         std::thread::sleep(Duration::from_millis(2));
     }
     app.files
-        .poll(&egui::Context::default(), true, true)
+        .poll_midi(&egui::Context::default(), app.session.studio_epoch())
         .unwrap();
 }
 
@@ -756,6 +756,19 @@ fn browser_enter_guards_pending_import_and_clean_open_changes_epoch_once() {
             assert!(Arc::ptr_eq(&before, app.session.document()));
             assert_eq!(app.session.studio_epoch(), epoch);
             assert!(app.session.is_dirty());
+            let app = h.state_mut().as_mut().unwrap();
+            app.session.new_confirmed().unwrap();
+            let replacement = app.session.document().clone();
+            settle_browser_midi(app);
+            assert!(app.files.midi.is_none());
+            assert!(Arc::ptr_eq(&replacement, app.session.document()));
+            assert!(
+                !app.files
+                    .view
+                    .recent
+                    .iter()
+                    .any(|p| std::path::Path::new(p) == midi)
+            );
         } else {
             assert_eq!(app.session.studio_epoch(), epoch + 1);
             assert_eq!(app.session.project_path(), Some(song.as_path()));
@@ -776,6 +789,10 @@ fn browser_slot_order_is_checked_and_chain_undo_restores_document() {
     };
     app.dispatch_library(Some(action)).unwrap();
     assert_eq!(app.session.document().track(id).unwrap().devices().len(), 2);
+    assert_eq!(
+        app.session.settings.sound_recent.as_slice(),
+        ["rizz://Chains/Slate Punch"]
+    );
     assert!(app.dispatch_library(Some(action)).is_err());
     assert_eq!(app.session.undo_len(), depth + 1);
     app.session.apply(ModelAction::Undo).unwrap();

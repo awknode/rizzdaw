@@ -348,7 +348,10 @@ fn arrangement_history_requires_browser_origin_and_committed_audio() {
         .is_empty()
     );
     let key = path.display().to_string();
-    assert_eq!(complete(browser(key.clone())), [key]);
+    assert_eq!(complete(browser(key.clone())), [key.as_str()]);
+    drop(app);
+    let reopened = crate::RizzApp::null_audio(&egui::Context::default(), dir.path()).unwrap();
+    assert_eq!(reopened.files.view.recent.as_slice(), [key]);
 }
 
 fn audition_file(files: &mut Library, path: &Path) -> Audio {
