@@ -3,9 +3,13 @@ use rizz_ui::vm::welcome::{self, Page, STEPS};
 use rizzdaw::{AppOptions, RecoveryPolicy, RizzApp, capture::Audition};
 use std::{
     path::{Path, PathBuf},
-    process::Command,
-    sync::mpsc,
-    time::Duration,
+    process::{Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant, SystemTime},
 };
 
 pub struct Desktop {
@@ -19,9 +23,28 @@ impl eframe::App for Desktop {
     }
 }
 
+#[derive(Debug)]
 enum Ready {
-    Preview(Vec<[f32; 2]>),
+    Preview(Stamp, Vec<[f32; 2]>),
     Song(PathBuf),
+}
+type Stamp = (u64, SystemTime);
+fn stamp(cli: &Path) -> Option<Stamp> {
+    let meta = cli.metadata().ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+struct Job {
+    rx: mpsc::Receiver<Result<Ready, String>>,
+    cancel: Arc<AtomicBool>,
+}
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+    }
 }
 pub struct Welcome {
     page: Page,
@@ -29,45 +52,105 @@ pub struct Welcome {
     root: PathBuf,
     cli: PathBuf,
     demos: Vec<(&'static str, PathBuf)>,
-    worker: Option<mpsc::Receiver<Result<Ready, String>>>,
-    cache: Option<Vec<[f32; 2]>>,
+    worker: Option<Job>,
+    cache: Option<(Stamp, Vec<[f32; 2]>)>,
     audio: Audition,
     message: String,
 }
 
-fn run(command: &mut Command) -> Result<(), String> {
-    let result = command.output().map_err(|e| e.to_string())?;
-    if result.status.success() {
-        Ok(())
-    } else {
-        Err(format!(
-            "Style unavailable: {}",
-            String::from_utf8_lossy(&result.stderr)
-                .chars()
-                .take(240)
-                .collect::<String>()
-        ))
+fn run(command: &mut Command, cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::Acquire) {
+        return Err("Cancelled".into());
+    }
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let started = Instant::now();
+    loop {
+        if cancel.load(Ordering::Acquire) || started.elapsed() > Duration::from_secs(90) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Style preparation cancelled or timed out".into());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => {
+                return Err(format!(
+                    "Style unavailable: companion CLI exited with {status}"
+                ));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e.to_string());
+            }
+        }
     }
 }
 
-fn generate(cli: &Path, root: &Path, preview: bool) -> Result<Ready, String> {
+fn generate(cli: &Path, root: &Path, preview: bool, cancel: &AtomicBool) -> Result<Ready, String> {
+    let version = stamp(cli).ok_or("Companion CLI unavailable")?;
     std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
-    let folder = root.join(format!("Glass Orchard {}", uuid::Uuid::new_v4()));
-    run(Command::new(cli)
-        .args([
-            "new-song", "--style", "minimal", "--key", "Dm", "--bars", "8", "--seed", "7", "--out",
-        ])
-        .arg(&folder))?;
+    let staging = preview
+        .then(|| rizzdaw_cli::Staging::new(root))
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let folder = staging
+        .as_ref()
+        .map_or(root, |s| s.path())
+        .join(format!("Glass Orchard {}", uuid::Uuid::new_v4()));
+    generate_at(cli, &folder, preview, cancel, version)
+}
+
+fn generate_at(
+    cli: &Path,
+    folder: &Path,
+    preview: bool,
+    cancel: &AtomicBool,
+    version: Stamp,
+) -> Result<Ready, String> {
+    if folder.symlink_metadata().is_ok() {
+        return Err("Style output already exists".into());
+    }
+    run(
+        Command::new(cli)
+            .args([
+                "new-song", "--style", "minimal", "--key", "Dm", "--bars", "8", "--seed", "7",
+                "--out",
+            ])
+            .arg(folder),
+        cancel,
+    )?;
     let path = folder.join("Song.rizz");
+    if !path.is_file() {
+        return Err("Missing generated song".into());
+    }
     if !preview {
         return Ok(Ready::Song(path));
     }
     let wav = folder.join("preview.wav");
-    run(Command::new(cli)
-        .arg("render")
-        .arg(path)
-        .arg(&wav)
-        .args(["--rate", "48000"]))?;
+    run(
+        Command::new(cli)
+            .arg("render")
+            .arg(path)
+            .arg(&wav)
+            .args(["--rate", "48000"]),
+        cancel,
+    )?;
+    if stamp(cli) != Some(version) {
+        return Err("Companion changed during preview".into());
+    }
+    read_preview(&wav, version)
+}
+
+fn read_preview(wav: &Path, version: Stamp) -> Result<Ready, String> {
+    if !wav.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return Err("Expected a regular preview file".into());
+    }
     let mut input = hound::WavReader::open(wav).map_err(|e| e.to_string())?;
     let spec = input.spec();
     if spec.channels != 2 || spec.sample_rate != 48000 {
@@ -92,6 +175,7 @@ fn generate(cli: &Path, root: &Path, preview: bool) -> Result<Ready, String> {
         return Err("Incomplete preview".into());
     }
     Ok(Ready::Preview(
+        version,
         samples
             .as_chunks::<2>()
             .0
@@ -99,7 +183,7 @@ fn generate(cli: &Path, root: &Path, preview: bool) -> Result<Ready, String> {
             .enumerate()
             .map(|(i, s)| {
                 let gain = ((479999 - i) as f32 / 2400.).min(1.);
-                [s[0] * gain, s[1] * gain]
+                [s[0].clamp(-1., 1.) * gain, s[1].clamp(-1., 1.) * gain]
             })
             .collect(),
     ))
@@ -119,7 +203,7 @@ impl Welcome {
             || mix_map
             || !matches!(options.recovery, RecoveryPolicy::Ask);
         let page = welcome::start(suppressed, &preference);
-        let exe = std::env::current_exe().unwrap_or_default();
+        let exe = std::env::current_exe().expect("native startup resolved its executable");
         let cli = exe.with_file_name(format!("rizzdaw-cli{}", std::env::consts::EXE_SUFFIX));
         let demos = if suppressed {
             vec![]
@@ -134,6 +218,9 @@ impl Welcome {
                     .skip(1)
                     .take(3)
                     .map(|dir| dir.join("examples").join(file))
+                    .chain([Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../examples")
+                        .join(file)])
                     .find(|path| path.is_file())
                     .map(|path| (name, path))
             })
@@ -152,10 +239,27 @@ impl Welcome {
         }
     }
 
+    fn cancel(&mut self) {
+        self.worker = None;
+        self.audio.stop();
+    }
+
+    fn invalidate(&mut self) {
+        if self
+            .cache
+            .as_ref()
+            .is_some_and(|(version, _)| stamp(&self.cli) != Some(*version))
+        {
+            self.cache = None;
+            self.audio.stop();
+        }
+    }
+
     fn request(&mut self, preview: bool) {
         self.message.clear();
-        self.audio.stop();
-        if preview && let Some(frames) = &self.cache {
+        self.cancel();
+        self.invalidate();
+        if preview && let Some((_, frames)) = &self.cache {
             if let Err(e) = self.audio.play(frames.clone(), 48000, false) {
                 self.message = e;
             }
@@ -168,15 +272,20 @@ impl Welcome {
             self.root.clone()
         };
         let (tx, rx) = mpsc::channel();
-        self.worker = Some(rx);
+        let cancel = Arc::<AtomicBool>::default();
+        self.worker = Some(Job {
+            rx,
+            cancel: cancel.clone(),
+        });
         std::thread::spawn(move || {
-            let _ = tx.send(generate(&cli, &root, preview));
+            let _ = tx.send(generate(&cli, &root, preview, &cancel));
         });
     }
 
     fn show(&mut self, ctx: &egui::Context, app: &mut RizzApp) {
         self.audio.poll();
         if welcome::take_replay(ctx) {
+            self.cancel();
             self.page = Page::Tour(0);
         }
         if self.page == Page::Closed {
@@ -187,7 +296,7 @@ impl Welcome {
             || app.shell.unsaved_dialog_open()
             || app.shell.palette_open()
         {
-            self.audio.stop();
+            self.cancel();
             return;
         }
         if !matches!(self.page, Page::Tour(_))
@@ -196,7 +305,7 @@ impl Welcome {
                 || app.session.undo_len() > 0)
         {
             self.page = Page::Closed;
-            self.audio.stop();
+            self.cancel();
             return;
         }
         if self.audio.position().is_some() || self.worker.is_some() {
@@ -204,15 +313,20 @@ impl Welcome {
         }
         let mut open = true;
         let mut song = None;
-        if let Some(rx) = &self.worker {
-            match rx.try_recv() {
+        if let Some(job) = &self.worker {
+            match job.rx.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => {}
                 result => {
                     self.worker = None;
                     match result.unwrap_or_else(|_| Err("Preview worker stopped".into())) {
-                        Ok(Ready::Preview(frames)) => {
-                            self.cache = Some(frames);
+                        Ok(Ready::Preview(version, frames))
+                            if stamp(&self.cli) == Some(version) =>
+                        {
+                            self.cache = Some((version, frames));
                             self.request(true);
+                        }
+                        Ok(Ready::Preview(..)) => {
+                            self.message = "Companion changed; preview again".into()
                         }
                         Ok(Ready::Song(path)) => song = Some(path),
                         Err(e) => self.message = e,
@@ -233,8 +347,9 @@ impl Welcome {
                 }
                 Page::Styles=>{
                     ui.heading("Glass Orchard");ui.label("D minor · 114 BPM · 8 bars");ui.label("A skipping figure opens into a two-part answer.");
-                    if !self.cli.is_file(){ui.label("Install the companion rizzdaw-cli beside the app to create or preview this style.");}
-                    else if self.worker.is_some(){ui.spinner();ui.label("Preparing Glass Orchard…");}
+                    self.invalidate();
+                    if self.worker.is_some(){ui.spinner();ui.label("Preparing Glass Orchard…");if ui.button("Cancel preparation").clicked(){self.cancel();}}
+                    else if !self.cli.is_file(){ui.label("Install the companion rizzdaw-cli beside the app to create or preview this style.");}
                     else{
                         if self.audio.position().is_some(){if ui.button("Stop preview").clicked(){self.audio.stop();}}
                         else if ui.button("Preview 10 seconds").clicked(){self.request(true);}
@@ -260,8 +375,7 @@ impl Welcome {
             if !self.message.is_empty(){ui.label(&self.message);}
         });
         if !open || dismiss {
-            self.audio.stop();
-            self.worker = None;
+            self.cancel();
             if let Err(e) = self.page.dismiss(&self.preference) {
                 tracing::warn!("Welcome preference: {e}");
             }
@@ -273,3 +387,6 @@ impl Welcome {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
