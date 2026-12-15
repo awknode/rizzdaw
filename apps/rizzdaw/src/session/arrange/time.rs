@@ -311,6 +311,73 @@ fn slice(
         .map_err(|e| format!("{}: {e}", clip.name()))
 }
 
+// Clip relationships are represented by IDs, not by ranges. A split or
+// partial duplicate cannot keep both halves attached to the original ID.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Whole {
+    Stay,
+    Move,
+    Remove,
+    Copy,
+}
+
+fn whole(clip: &Clip, op: TimeOp) -> Option<Whole> {
+    let (a, b) = (clip.start().get(), clip.end().get());
+    match op {
+        TimeOp::Insert { at, .. } if b <= at => Some(Whole::Stay),
+        TimeOp::Insert { at, .. } if a >= at => Some(Whole::Move),
+        TimeOp::Delete { at, .. } if b <= at => Some(Whole::Stay),
+        TimeOp::Delete { at, len } if a >= at.checked_add(len)? => Some(Whole::Move),
+        TimeOp::Delete { at, len } if a >= at && b <= at.checked_add(len)? => Some(Whole::Remove),
+        TimeOp::Duplicate { start, .. } if b <= start => Some(Whole::Stay),
+        TimeOp::Duplicate { end, .. } if a >= end => Some(Whole::Move),
+        TimeOp::Duplicate { start, end } if a >= start && b <= end => Some(Whole::Copy),
+        _ => None,
+    }
+}
+
+fn check_partners(track: &Track, op: TimeOp) -> Result<(), String> {
+    const COMP: &str = "org.rizzdaw.comp.v1";
+    const ERROR: &str =
+        "Keep each crossfade or comp pair together, or remove it before editing time.";
+    let actions: HashMap<_, _> = track
+        .clips()
+        .iter()
+        .map(|c| (c.id(), whole(c, op)))
+        .collect();
+    let id = |v: &Value| {
+        v.as_str()
+            .and_then(|s| s.parse::<ClipId>().ok())
+            .ok_or(ERROR)
+    };
+    // Include metadata on clips before the boundary: they may refer to a
+    // later partner that would be deleted, moved or split by this operation.
+    for clip in track.clips() {
+        let Some(raw) = clip.passthrough().as_json() else {
+            continue;
+        };
+        let fields: Value = serde_json::from_str(raw).map_err(|_| ERROR)?;
+        let check = |partner: ClipId| -> Result<(), String> {
+            let action = whole(clip, op).ok_or(ERROR)?;
+            if partner == clip.id() || actions.get(&partner) != Some(&Some(action)) {
+                return Err(ERROR.into());
+            }
+            Ok(())
+        };
+        if let Some(from) = fields.get(super::CROSSFADE) {
+            check(id(from)?)?;
+        }
+        if let Some(data) = fields.get(COMP) {
+            let pair = data.as_array().filter(|a| a.len() == 2).ok_or(ERROR)?;
+            if id(&pair[0])? != clip.id() {
+                return Err(ERROR.into());
+            }
+            check(id(&pair[1])?)?;
+        }
+    }
+    Ok(())
+}
+
 fn transform_clips(
     doc: &Document,
     track: &Track,
@@ -332,6 +399,7 @@ fn transform_clips(
     {
         return Err("Cannot retime a Forge instrument print with its embedded score.".into());
     }
+    check_partners(track, op)?;
     for clip in track.clips() {
         let start = clip.start().get();
         let end = clip.end().get();

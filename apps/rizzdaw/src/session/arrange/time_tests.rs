@@ -731,6 +731,120 @@ fn protected_second_track_aborts_before_publishing_any_anchor() {
 }
 
 #[test]
+fn paired_clips_move_and_duplicate_only_as_complete_groups() {
+    let base = make_editor(&[(0, 12000)], true);
+    let doc = base.document();
+    let media = doc.tracks()[0].clips()[0].media();
+    let clip = |start, len| Clip::new(ClipId::new(), media, Ticks(start), Ticks(len)).unwrap();
+    let first = clip(3840, 2400);
+    let second = clip(5760, 1440).with_passthrough(Passthrough::from_json(
+        json!({(CROSSFADE):first.id()}).to_string(),
+    ));
+    let take = clip(3840, 3360);
+    let alt = clip(3840, 3360);
+    let overlay = clip(4800, 960);
+    let data = json!({"org.rizzdaw.comp.v1":[overlay.id(),take.id()],"vendor":42});
+    let overlay = overlay.with_passthrough(Passthrough::from_json(data.to_string()));
+    let track =
+        |clips| Arc::new(Track::new(TrackId::new(), "Pair", Rgb::new(1, 2, 3)).with_clips(clips));
+    let cross = track(vec![first.into(), second.into()]);
+    let comp = track(vec![take.into(), alt.into(), overlay.into()]);
+    for pair in [&cross, &comp] {
+        let before = Arc::new(
+            (**doc)
+                .clone()
+                .with_tracks(vec![doc.tracks()[0].clone(), pair.clone()]),
+        );
+        let mut editor = DocumentController::new(before.clone());
+        for op in [
+            TimeOp::Insert {
+                at: 6000,
+                len: 3840,
+            },
+            TimeOp::Delete {
+                at: 5000,
+                len: 3840,
+            },
+            TimeOp::Duplicate {
+                start: 4800,
+                end: 7680,
+            },
+        ] {
+            assert!(
+                time::apply(&mut editor, op)
+                    .unwrap_err()
+                    .contains("crossfade or comp")
+            );
+            assert!(Arc::ptr_eq(editor.document(), &before));
+            assert_eq!(editor.undo_len(), 0);
+        }
+        for op in [
+            TimeOp::Insert {
+                at: 3840,
+                len: 3840,
+            },
+            TimeOp::Duplicate {
+                start: 3840,
+                end: 7680,
+            },
+        ] {
+            time::apply(&mut editor, op).unwrap();
+            let clips = editor.document().tracks()[1].clips();
+            let n = pair.clips().len();
+            let group = &clips[clips.len() - n..];
+            assert_eq!(group[0].start(), Ticks(7680));
+            assert_eq!(
+                group[0].id() != pair.clips()[0].id(),
+                matches!(op, TimeOp::Duplicate { .. })
+            );
+            let last = &group[n - 1];
+            let fields = json_of(last.passthrough().as_json());
+            if n == 2 {
+                assert_eq!(fields[CROSSFADE], json!(group[0].id()));
+            } else {
+                assert_eq!(
+                    fields["org.rizzdaw.comp.v1"],
+                    json!([last.id(), group[0].id()])
+                );
+                assert_eq!(fields["vendor"], 42);
+            }
+            editor.apply(ModelAction::Undo).unwrap();
+            assert!(Arc::ptr_eq(editor.document(), &before));
+        }
+        time::apply(
+            &mut editor,
+            TimeOp::Delete {
+                at: 3840,
+                len: 3840,
+            },
+        )
+        .unwrap();
+        assert!(editor.document().tracks()[1].clips().is_empty());
+        editor.apply(ModelAction::Undo).unwrap();
+        assert!(Arc::ptr_eq(editor.document(), &before));
+    }
+}
+
+#[test]
+fn separated_crossfade_cannot_lose_one_partner() {
+    let base = make_editor(&[(0, 960), (3840, 960)], false);
+    let doc = base.document();
+    let t = &doc.tracks()[0];
+    let a = &t.clips()[0];
+    let b = (*t.clips()[1])
+        .clone()
+        .with_passthrough(Passthrough::from_json(
+            json!({(CROSSFADE):a.id()}).to_string(),
+        ));
+    let track = (**t).clone().with_clips(vec![a.clone(), b.into()]);
+    let before = Arc::new((**doc).clone().with_tracks(vec![track.into()]));
+    let mut editor = DocumentController::new(before.clone());
+    assert!(time::apply(&mut editor, TimeOp::Delete { at: 0, len: 3840 }).is_err());
+    assert!(Arc::ptr_eq(editor.document(), &before));
+    assert_eq!(editor.undo_len(), 0);
+}
+
+#[test]
 fn split_keeps_source_links_section_copy_is_independent_and_prior_freeze_is_untouched() {
     let base = make_editor(&[(0, 10000)], true);
     let doc = base.document();
