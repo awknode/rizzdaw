@@ -319,8 +319,8 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X7 | T-273 | F → A | lead | review | NL2 `f228bc4` passed 40–1,000 Hz steady tones and drum transients. Factory integration pending |
 | X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
 | X10 | T-275 | F → A | lead | review | NL2 `5021ff4` verified [live mixer readings](../evidence/nl2-effects-review-linux.md) for six dynamics types, including keyed and prepared playback. 336 passed, one ignored |
-| V9 | T-276 | F → A | Studio | active | Registry `3b5ad1d` passed 66 tests. Combined CLI, saved scores, automation and rack inputs pinned at `56e3a1d`. Post-review fixes through `ea6cbca` require a separate check |
-| V13 | T-277 | A | Audio | active | Studio: [baseline](https://github.com/mojomast/rizzdaw/blob/f0538fc6cd5db084c50f22f15b9f7ca51de17165/docs/evidence/T-277-forge-cost-linux.md) misses J1 targets at 6.342× offline and 16.684% callback load. Hot-path optimization in progress |
+| V9 | T-276 | F → A | Studio | active | Registry `3b5ad1d` passed 66 tests. Combined build `56e3a1d` blocked by colliding `Controls` names. Corrected `2d5d355` queued with desktop edit guards and stdio MCP coverage |
+| V13 | T-277 | A | Audio | active | Studio: [first optimization](https://github.com/mojomast/rizzdaw/blob/886d48b15fba73145e0f0ab439e13cca03984a56/docs/evidence/T-277-forge-cost-linux.md) improves J1 from 6.342× to 17.708× offline and from 16.684% to 5.687% callback load. Both targets still open |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -872,3 +872,21 @@ matrix test retained only a left-channel reference. The lead queued a
 separate release comparison against `b75e376` with an identical probe in
 two isolated source archives. The comparison checks both channels including
 signed zero. Measurements and acceptance are pending.
+
+### Forge first optimization results · 2026-12-15
+
+`nl1-forgefast-dd47f21b2f` tested `fa2ff27` on `c857268`: 187 passes, zero
+failures and one ignored, including debug and release DSP executions. Strict
+Clippy and formatting passed. Three release runs gave median J1 throughput
+17.708× and mean callback 0.568728 ms (5.687% of 10 ms). The eight-track
+case reached 0.632× and 15.986352 ms (159.864%). V13 remains open against
+≥40× and ≤0.5 ms for J1. Origin holds `886d48b` including evidence. Studio
+has the second pass on the same branch, including scoped ZDF optimization
+and the two-channel test correction.
+
+`nl1-forgeactions-0bc56ef6ee` passed formatting and 85 fault tests, but the
+new Forge registry shared a name with the insert control buffers (E0255 and
+E0603). CLI, engine tests and strict Clippy were blocked. The MCP launcher
+had no binary to test. `2d5d355` aliases the registry in the insert module.
+`nl1-forgeguard-a505af1ece` covers the correction, rack safeguards, shared
+media budget, tempo-triggered reprints and both MCP probes.
