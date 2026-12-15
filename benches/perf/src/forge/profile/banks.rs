@@ -118,10 +118,9 @@ fn render(nodes: &mut [ForgeNode], warm: usize, calls: usize) -> Result<(f64, bl
     let (prefix, timed) = output.split_at_mut(warm * lanes);
     let (before, during) = positions.split_at(warm * BLOCK);
     let mut play = |clock: &[i64], blocks: &mut [([f32; BLOCK], [f32; BLOCK])]| {
-        for (at, group) in clock
-            .chunks_exact(BLOCK)
-            .zip(blocks.chunks_exact_mut(lanes))
-        {
+        let (times, remainder) = clock.as_chunks::<BLOCK>();
+        debug_assert!(remainder.is_empty());
+        for (at, group) in times.iter().zip(blocks.chunks_exact_mut(lanes)) {
             for (node, (left, right)) in nodes.iter_mut().zip(group) {
                 node.render(at, left, right);
             }
