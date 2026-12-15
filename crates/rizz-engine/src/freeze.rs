@@ -59,6 +59,39 @@ fn swap(clip: &Clip, from: &str, to: &str) -> Result<Clip, String> {
         .with_passthrough(Passthrough::from_json(data.to_string())))
 }
 
+/// Worker preflight for a group sharing one native backing. Use the original
+/// media's tempo map for every member. Even identical MIDI can round to
+/// different relative frames when the untrimmed timeline anchors differ.
+///
+/// # Errors
+/// Refuse inconsistent sources or schedules before publishing any audio.
+pub fn ensure_linked_print(
+    clips: &[&Clip],
+    map: &ConstantTempoMap,
+    fx: &crate::midi_fx::Resolved,
+) -> Result<(), String> {
+    let [first, rest @ ..] = clips else {
+        return Ok(());
+    };
+    if rest.is_empty() {
+        return Ok(());
+    }
+    let schedule = |clip: &Clip| {
+        SynthBudget::parse(clip, map, clip.source_offset().get(), fx)?
+            .ok_or("Unsupported native MIDI recipe")
+    };
+    let reference = schedule(first)?;
+    for clip in rest {
+        if first.media() != clip.media() || !reference.same_native_schedule(&schedule(clip)?) {
+            return Err(
+                "Linked MIDI copies need different audio. Unlink them before freezing this track."
+                    .into(),
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Render the entire source at its native rate (including material outside
 /// trims), before clip gain, fades, routing or FX. A previous fallback WAV
 /// may predate note edits or tempo changes. Worker thread only.
@@ -131,4 +164,90 @@ pub fn thaw_with_fx(
         .compile(&live, map, live.source_offset().get(), fx)?
         .ok_or("Unsupported frozen MIDI recipe. Clip unchanged.")?;
     Ok(Some(live))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::midi_fx::{Chain, Effect, Resolved};
+    use rizz_core::{
+        ClipId, Document, MediaId, ProjectId, ProjectMeta, Rgb, Samples, TempoBpm, Ticks, TrackId,
+    };
+    use serde_json::json;
+
+    #[test]
+    fn linked_ratchet_checks_relative_edges_even_when_dry_prints_match() {
+        let map = ConstantTempoMap::new(TempoBpm::new(140.).unwrap(), 48_000).unwrap();
+        let doc = Document::new(ProjectMeta::new(
+            ProjectId::new(),
+            "Test",
+            "2026-01-01T00:00:00Z",
+            "1",
+        ));
+        let track = Track::new(TrackId::new(), "Lead", Rgb::new(1, 2, 3));
+        let chain = Chain::new(vec![Effect::Ratchet {
+            division: "1/16".into(),
+            count: 4,
+            ramp: 30,
+        }])
+        .unwrap();
+        let fx = Resolved::read(&doc, &chain.apply(&track).unwrap()).unwrap();
+        let media = MediaId::new();
+        let group = ClipId::new();
+        // Three bars round to 246857 frames at both anchors. The dry
+        // quarter-note gate also matches; the sixteenth boundaries do not.
+        let data = json!({
+            "org.rizzdaw.link":{"version":1,"group":group.to_string()},
+            (LIVE):{"version":1,"instrument":"synth","midi":{
+                "version":1,"bars":3,"step":240,"root":0,"scale":"Minor","tone":"Silk",
+                "notes":[{"start":0,"duration":960,"key":60,"velocity":90}]
+            }}
+        });
+        let copy = |tick| {
+            Clip::new(ClipId::new(), media, Ticks(tick), Ticks(11520))
+                .unwrap()
+                .with_passthrough(Passthrough::from_json(data.to_string()))
+        };
+        let first = copy(0);
+        let shifted = copy(19200);
+        let pair = [&first, &shifted];
+        ensure_linked_print(&pair, &map, &Resolved::default()).unwrap();
+        let attack = |c| SynthBudget::parse(c, &map, 0, &fx).unwrap().unwrap().notes[1].start;
+        assert_eq!(attack(&first), 5143);
+        assert_eq!(attack(&shifted), 5142);
+        assert!(
+            ensure_linked_print(&pair, &map, &fx)
+                .unwrap_err()
+                .contains("Unlink")
+        );
+
+        // A later copy with a sub-tick trim still recovers a seven-bar
+        // anchor. The entire backing must match, even outside its trim.
+        let aligned = copy(26880 + 240)
+            .with_length(Ticks(11279))
+            .unwrap()
+            .with_source_offset(Samples(5144))
+            .unwrap();
+        ensure_linked_print(&[&first, &aligned], &map, &fx).unwrap();
+        let print = |c: &Clip| render_with_fx(c, &map, 246857, &fx).unwrap();
+        let a = print(&first);
+        let b = print(&aligned);
+        assert_eq!(a.len(), 246857);
+        assert_eq!(a.len(), b.len());
+        assert!(
+            a.iter()
+                .zip(b)
+                .all(|(&x, y)| x.map(f32::to_bits) == y.map(f32::to_bits))
+        );
+        let shared = MediaId::new();
+        for c in [&first, &aligned] {
+            let frozen = store(c, shared).unwrap();
+            let live = thaw_with_fx(&frozen, &map, &fx).unwrap().unwrap();
+            assert_eq!(live.media(), shared);
+            assert_eq!(live.source_offset(), c.source_offset());
+            let restored: Value =
+                serde_json::from_str(live.passthrough().as_json().unwrap()).unwrap();
+            assert_eq!(restored, data);
+        }
+    }
 }
