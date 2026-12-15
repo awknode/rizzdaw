@@ -320,7 +320,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
 | X10 | T-275 | F → A | lead | review | NL2 `5021ff4` verified [live mixer readings](../evidence/nl2-effects-review-linux.md) for six dynamics types, including keyed and prepared playback. 336 passed, one ignored |
 | V9 | T-276 | F → A | Studio | review | Registry `3b5ad1d` passed 66 tests. [Review](../evidence/T-276-review-linux.md): desktop, engine, CLI, persistence and MCP passed at `2d5d355`. Full CLI verification of graph protections through `6bfc35a` pending |
-| V13 | T-277 | A | Audio | active | Studio: [first optimization](https://github.com/mojomast/rizzdaw/blob/886d48b15fba73145e0f0ab439e13cca03984a56/docs/evidence/T-277-forge-cost-linux.md) improves J1 from 6.342× to 17.708× offline and from 16.684% to 5.687% callback load. Both targets still open |
+| V13 | T-277 | A | Audio | active | Studio: [second optimization](../evidence/T-277-review-linux.md) reaches 4.211% J1 callback load. 23.142× offline remains short of 40×. Heavy averages 14.061 ms |
 | K2 | T-278 | F → A | Audio | active | NL2 scale lock, highlight, fold and degree transpose |
 | K3 | T-279 | F → A | Audio | active | NL2 chord stamps, progressions and strum. Tempo passed through the roll menu at `1eadd40` |
 | K6 | T-280 | F → A | Audio | active | NL2 step editing and round trip. Recording and drag guard `455c477`; slide waits on K4 |
@@ -913,3 +913,16 @@ base. The integrator prewired the module declarations and the two roll
 entry points. Lease order: `midi/roll*`, `midi/chords*`, `midi/steps/`,
 `midi/variations*` with narrow Studio audition hooks. One `composer` batch
 checks the four committed inputs together. The queue is separate from NL1.
+
+### Second V13 profile and V9 staging · 2026-12-15
+
+T-277 `5f0034b` is backed up on origin. Its 201 passing executions covered
+`5912355`. Studio continues on the same ticket to address the offline cost.
+`c4ef7fc` stages V9 on the detached review tree. `8dcfc2a` adds the new swap
+regression. The `forgejoin` batch freezes a clean two-parent tree from that
+commit and `5f0034b` to test the combined engine.
+
+T-224 `8db3b86` updates the Windows instructions for the fixture's three
+internal repeats and checks the reopened mapping. All 14 PowerShell blocks
+parsed. The log verifier recognized all five groups of three measurements
+in the first optimized Linux log. Native Windows execution remains open.

@@ -32,3 +32,29 @@ SHA-256 of concatenated reference bytes in sorted filename order:
 `1f85cbc214f97ebc0bcf0a48a927fa1185a9df4053fc649afd0ce8cc0d754acf`.
 Subsequent passes reuse this reference only after checking both hashes,
 the file set and per-file sizes.
+
+## Second cost pass · `5912355` on `c857268`
+
+In `nl1-forgehot-6e99d72cbf`, **201 test executions passed**, zero failed,
+one release-only profile was ignored. Both formatting checks and strict
+Clippy passed. The five workloads ran three times each using the original
+live note counts, warmup, callback count and 48 kHz / 480-frame clock.
+
+| Workload | Median offline | Median mean callback | Period used |
+|---|---:|---:|---:|
+| Four notes, Wobble 1/8T | 23.142× | 0.421083 ms | 4.211% |
+| Eight tracks, 48 notes, Shaper and Squash | 0.679× | 14.061230 ms | 140.612% |
+
+J1 consumed 4.074%, 4.301% and 4.211%, all within the 5% mean target.
+Offline rates were 24.132×, 23.142× and 21.700×, all short of 40×. The
+heavy workload missed its deadline on average. Full results are on the
+[task branch](https://github.com/mojomast/rizzdaw/blob/5f0034bca76e8c6de5933dd120cd252706d053d1/docs/evidence/T-277-forge-cost-linux.md).
+
+Audio reviewed the new stereo filter path, occupied voice traversal and
+ramp masks. The shared transition requires bit-identical inputs and active
+filter states. The scalar reference now keeps and checks both channels.
+The lead added a separate integration case at `8dcfc2a`: exact cancellation
+of external and internal offsets, two 300 Hz jumps, a transfer just before
+sample 240 of the first ramp, a base change on the next transfer, then a
+loop to the same target. The test checks both channels against continuous
+playback and cutoff against a 1.25 Hz-per-sample calculation.
