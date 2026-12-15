@@ -161,7 +161,14 @@ impl Modulator for Lfo {
         let fade_ticks = fade * BARS_TICKS;
         let gate_open = if let Some(frame) = time.frame {
             if frame.sample_rate > 0 && time.bpm.is_finite() && (20.0..=999.0).contains(&time.bpm) {
-                reached_frame(frame, bpm, anchor + delay_ticks, 1.)
+                let gate_tick = anchor + delay_ticks;
+                // Tick zero rounds to frame zero at every valid rate and tempo.
+                // Zero delay alone is insufficient for a nonzero note anchor.
+                if gate_tick == 0. {
+                    frame.absolute >= 0
+                } else {
+                    reached_frame(frame, bpm, gate_tick, 1.)
+                }
             } else {
                 elapsed >= delay_ticks
             }
@@ -491,6 +498,9 @@ fn v4_uses_resolved_pattern_phase_instead_of_current_rate() {
         assert_eq!(Lfo::value(clock, &p), -1.);
     }
 }
+
+#[cfg(test)]
+mod gate_oracle;
 
 #[cfg(test)]
 fn base_params(shape: Shape) -> LfoParams {
