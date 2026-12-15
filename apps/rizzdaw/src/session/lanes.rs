@@ -513,9 +513,10 @@ impl Editor {
             })
             .unwrap_or("Choose a control");
         ui.add_enabled_ui(self.take.is_none(), |ui| {
-            egui::ComboBox::from_id_salt("effect-target")
+            egui::ComboBox::new("effect-target", "Control")
                 .selected_text(label)
-                .width(ui.available_width().max(120.))
+                .width((ui.available_width() - 76.).max(120.))
+                .truncate()
                 .show_ui(ui, |ui| {
                     for t in &instruments {
                         let mark = if t.points.is_empty() { "" } else { "● " };

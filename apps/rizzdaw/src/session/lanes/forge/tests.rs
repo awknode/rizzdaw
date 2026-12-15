@@ -217,6 +217,7 @@ fn forge_selector_creates_exact_plain_lane_and_remembers_only_live_controls() {
     h.run_steps(3);
     h.get_by_label("Use last touched Forge control").click();
     h.run_steps(3);
+    h.check_accessibility();
     h.get_by_label("Create lane").click();
     h.run_steps(3);
     let s = h.state_mut();

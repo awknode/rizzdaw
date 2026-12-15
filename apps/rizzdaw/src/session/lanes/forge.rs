@@ -26,7 +26,7 @@ pub(super) struct Control {
 
 pub(super) fn controls(doc: &Document) -> Vec<Control> {
     let mut out = Vec::new();
-    for track in doc.tracks() {
+    for (index, track) in doc.tracks().iter().enumerate() {
         let Some(slot) = track.native_instrument().filter(|s| s.enabled) else {
             continue;
         };
@@ -65,7 +65,7 @@ pub(super) fn controls(doc: &Document) -> Vec<Control> {
                     device: slot.id,
                     key: d.key,
                 },
-                label: format!("{} · Forge / {}", track.name(), d.key),
+                label: format!("{} · {} · Forge / {}", index + 1, track.name(), d.key),
                 help: d.help,
                 points,
                 axis: Axis {
