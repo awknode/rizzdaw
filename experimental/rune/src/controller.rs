@@ -12,6 +12,7 @@ mod collect;
 mod comp;
 mod drums;
 pub mod export;
+pub(crate) mod forge;
 mod freeze;
 mod fx;
 pub mod ideas;
@@ -122,6 +123,7 @@ pub struct DocumentController {
     // PCM stays resident while undo/redo can refer to an imported source.
     import_remaining: u64,
     browser_import: Option<browser::BrowserImport>,
+    forge_job: Option<forge::ForgeJob>,
 }
 
 pub type Controller = DocumentController;
@@ -202,6 +204,7 @@ impl DocumentController {
             warnings,
             import_remaining,
             browser_import: None,
+            forge_job: None,
         })
     }
 

@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, mpsc};
 
@@ -94,6 +94,7 @@ pub(super) struct Audio {
     // Validate queued seeks against the most recently submitted plan.
     pub map: ConstantTempoMap,
     pub cache: Arc<MediaCache>,
+    project: PathBuf,
     master: Option<MeterFrame>,
     tracks: HashMap<TrackId, MeterFrame>,
     // Drop only after the engine, pinned plan and retire collector.
@@ -169,10 +170,13 @@ impl Audio {
             ),
             _ => super::project::decode(doc, path, config.sample_rate, warnings)?,
         };
+        let codec = super::project::Builtins;
+        let processors = DspProcessorFactory::new();
+        let forge = rizzdaw_cli::forge::ProjectForge::new(path, &codec, &processors);
         let plan = compile(
             doc,
             &MediaCacheProvider::new(cache.clone()),
-            &DspProcessorFactory::new(),
+            &forge,
             &NoPlugins,
             config,
         )
@@ -193,6 +197,7 @@ impl Audio {
             position_ticks,
             map,
             cache,
+            project: path.to_path_buf(),
             master: None,
             tracks: HashMap::new(),
             plugins: Default::default(),
@@ -293,10 +298,13 @@ impl Audio {
 
     fn submit(&mut self, doc: &Document) -> Result<()> {
         self.plugins.prepare(doc)?;
+        let codec = super::project::Builtins;
+        let processors = DspProcessorFactory::new();
+        let forge = rizzdaw_cli::forge::ProjectForge::new(&self.project, &codec, &processors);
         let plan = recompile(
             doc,
             &MediaCacheProvider::new(self.cache.clone()),
-            &DspProcessorFactory::new(),
+            &forge,
             &rizz_engine::plugin_node::ClapPluginProvider::new(&self.plugins.host),
             self.config,
             &self.plan,

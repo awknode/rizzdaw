@@ -94,6 +94,7 @@ mod tests {
             extensions: Default::default(),
             warnings,
             browser_import: None,
+            forge_job: None,
         };
         Ok((ctl, backend))
     }
