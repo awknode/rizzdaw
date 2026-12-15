@@ -247,10 +247,13 @@ impl MidiStudio {
                     // Keep the short dock's single toolbar and the narrow
                     // dock's velocity lane visible. Edit carries the tools there.
                     let inline_groove = width >= 720. && ui.available_height() >= 245.;
+                    // A tall dock can wrap generation tools onto a second row.
+                    let inline_generate =
+                        width >= 1100. || (width >= 800. && ui.available_height() >= 380.);
                     ui.horizontal_wrapped(|ui| {
                         self.input_bar(ui, bpm, playhead);
                         ui.menu_button("MIDI", |ui| {
-                            if width < 1100. {
+                            if !inline_generate {
                                 self.generate_button(ui);
                             }
                             ui.horizontal(|ui| self.devices(ui));
@@ -258,7 +261,7 @@ impl MidiStudio {
                         })
                         .response
                         .on_hover_text("Generation, steps, device, synth voice, import and export");
-                        if width >= 1100. {
+                        if inline_generate {
                             self.generate_button(ui);
                         }
                         if width < 560. {
