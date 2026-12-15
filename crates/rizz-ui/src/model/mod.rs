@@ -28,7 +28,7 @@ pub mod visual;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-pub use controller::DocumentController;
+pub use controller::{DocumentController, ForgeChange};
 use egui::Color32;
 pub use mock::MockModel;
 pub use peaks::{PeakAtlas, PeakBin};

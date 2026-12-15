@@ -551,6 +551,7 @@ impl RizzApp {
         if let Some(action) = self.shell.take_app_menu() {
             match action {
                 AppMenu::OpenTrustedForge => self.pick_trusted_project()?,
+                AppMenu::Forge => self.windows.forge.open = true,
                 AppMenu::MidiStudio => self.studio.switch(Some(Tab::Midi)),
                 AppMenu::Drums => self.studio.switch(Some(Tab::Drums)),
                 AppMenu::FollowClip(id) => {
@@ -1094,6 +1095,7 @@ mod mix_tests {
         h.get_by_label("Project").click();
         h.run_steps(4);
         h.get_by_label("Open trusted Forge project…");
+        h.get_by_label("Forge instrument…");
         h.get_by_label("Production tools…").click();
         h.run_steps(5);
         h.get_by_label("Plugin library").click();

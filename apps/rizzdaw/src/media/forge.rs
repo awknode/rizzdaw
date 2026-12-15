@@ -1,8 +1,9 @@
 //! A verified print and its lane bank become editable together. Keep the
 //! worker alive across reset so a late receipt can't race another render.
 use super::*;
-use rizz_core::Track;
+use rizz_core::{NativeInstrumentSlot, Track};
 use rizz_engine::{DspProcessorFactory, forge_node::lanes::Lanes};
+use rizz_ui::{model::ForgeChange, vm::forge::Request};
 use rizzdaw_cli::forge::{PendingPrint, ProjectForge};
 
 // Hold the exact cache used for decode. Reset replaces the session's cache
@@ -27,6 +28,7 @@ pub(super) struct Job {
     generation: u64,
     project: PathBuf,
     cancelled: bool,
+    change: ForgeChange,
     worker: JoinHandle<Output>,
 }
 
@@ -45,6 +47,94 @@ impl Media {
         owner: TrackId,
         lanes: Lanes,
     ) -> Result<(), String> {
+        self.start_forge(
+            editor,
+            audio,
+            project,
+            owner,
+            ForgeChange::Automation,
+            move |host, doc| host.automate(doc, owner, &lanes).map_err(|e| e.to_string()),
+        )
+    }
+
+    pub(crate) fn print_forge_patch(
+        &mut self,
+        editor: &DocumentController,
+        audio: &Audio,
+        project: PathBuf,
+        request: Request,
+        convert: bool,
+    ) -> Result<(), String> {
+        let target = request.target;
+        if editor.edit_generation() != Some(target.revision) {
+            return Err("The project changed. Reopen Forge to edit this track.".into());
+        }
+        let track = editor
+            .document()
+            .track(target.track)
+            .ok_or("Missing Forge track")?;
+        rizz_engine::freeze::ensure_editable(track)?;
+        let shaper = if let Some(grit) = request.grit {
+            rizzdaw_cli::forge_edit::shaper_grit(track, grit)?.and_then(|updated| {
+                updated
+                    .devices()
+                    .iter()
+                    .zip(track.devices())
+                    .find_map(|(new, old)| {
+                        if old == new {
+                            return None;
+                        }
+                        Some((new.id(), new.params().get("drive_db")?))
+                    })
+            })
+        } else {
+            None
+        };
+        let change = ForgeChange::Patch {
+            slot: target.slot,
+            convert,
+            shaper,
+        };
+        let rate = audio.rate();
+        self.start_forge(
+            editor,
+            audio,
+            project,
+            target.track,
+            change,
+            move |host, doc| {
+                if convert {
+                    let slot = NativeInstrumentSlot {
+                        id: target.slot,
+                        enabled: true,
+                        patch_json: rizzdaw_cli::forge_edit::patch(None, &request.body)?,
+                    };
+                    host.stage_conversion(doc, target.track, slot, rate)
+                } else {
+                    host.stage_patch(
+                        doc,
+                        target.track,
+                        target.slot,
+                        &request.body,
+                        request.replace,
+                    )
+                }
+                .map_err(|e| e.to_string())
+            },
+        )
+    }
+
+    fn start_forge(
+        &mut self,
+        editor: &DocumentController,
+        audio: &Audio,
+        project: PathBuf,
+        owner: TrackId,
+        change: ForgeChange,
+        stage: impl FnOnce(&ProjectForge<'_>, &Document) -> Result<(Document, PendingPrint), String>
+        + Send
+        + 'static,
+    ) -> Result<(), String> {
         if self.pending() != 0 || editor.undo_stack().in_gesture() {
             return Err("Finish the current media operation or edit first".into());
         }
@@ -55,13 +145,11 @@ impl Media {
         let cache = audio.cache.clone();
         let rate = audio.rate();
         let worker = thread::Builder::new()
-            .name("forge-automation".into())
+            .name("forge-print".into())
             .spawn(move || {
                 let dsp = DspProcessorFactory::new();
                 let host = ProjectForge::new(&path, &rizz_persist::NoCodec, &dsp);
-                let (result, pending) = host
-                    .automate(&doc, owner, &lanes)
-                    .map_err(|e| e.to_string())?;
+                let (result, pending) = stage(&host, &doc)?;
                 let track = result.track(owner).ok_or("Missing rendered track")?;
                 let [wrapper] = track.clips() else {
                     return Err("Missing printed score".into());
@@ -91,6 +179,7 @@ impl Media {
             original: editor.document().clone(),
             generation,
             project,
+            change,
             cancelled: false,
             worker,
         });
@@ -136,7 +225,7 @@ impl Media {
                 job.generation,
                 &track,
                 &file.media,
-                "Edit Forge Automation",
+                job.change,
             )
         };
         if let Err(e) = commit {

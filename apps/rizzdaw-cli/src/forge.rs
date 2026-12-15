@@ -141,11 +141,44 @@ impl<'a> ProjectForge<'a> {
         slot: NativeInstrumentSlot,
         rate: u32,
     ) -> io::Result<Document> {
-        let track = Self::conversion_track(doc, owner)?;
-        let clips: Vec<_> = track.clips().iter().map(|clip| (**clip).clone()).collect();
-        let (next, receipt) = self.publish(doc, track, slot, rate, &clips, None)?;
+        let (next, receipt) = self.stage_conversion(doc, owner, slot, rate)?;
         receipt.keep();
         Ok(next)
+    }
+
+    /// Desktop conversion keeps rollback ownership until the host rechecks
+    /// its editor revision. Only the embedded notes supply the source audio.
+    pub fn stage_conversion(
+        &self,
+        doc: &Document,
+        owner: TrackId,
+        slot: NativeInstrumentSlot,
+        rate: u32,
+    ) -> io::Result<(Document, PendingPrint)> {
+        let track = Self::conversion_track(doc, owner)?;
+        let clips: Vec<_> = track.clips().iter().map(|clip| (**clip).clone()).collect();
+        self.publish(doc, track, slot, rate, &clips, None)
+    }
+
+    /// Validate a patch request only after checking the live original. This
+    /// path never replaces the existing score, slot ID or automation.
+    pub fn stage_patch(
+        &self,
+        doc: &Document,
+        owner: TrackId,
+        device: rizz_core::DeviceId,
+        action: &Value,
+        replace: bool,
+    ) -> io::Result<(Document, PendingPrint)> {
+        self.reprint(doc, owner, None, |slot, _| {
+            if slot.id != device || !slot.enabled {
+                return Err(invalid("Select an enabled Forge instrument"));
+            }
+            let previous = (!replace).then_some(slot.patch_json.as_str());
+            slot.patch_json =
+                crate::forge_edit::patch(previous, action).map_err(io::Error::other)?;
+            Ok(())
+        })
     }
 
     /// Edit one verified snapshot off-thread. The callback receives all original

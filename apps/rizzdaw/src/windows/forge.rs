@@ -1,0 +1,313 @@
+//! Project → Forge. A local editor may outlive a selection, but can only
+//! publish to the original track, slot, editor revision and project folder.
+use crate::Session;
+use rizz_core::{DeviceId, Document, Track, TrackId};
+use rizz_dsp::forge::{presets, recipes};
+use rizz_ui::{
+    UiModel,
+    views::forge::Editor,
+    vm::forge::{Action, Draft, Inputs, Mapping, Preset, Target, analysis::Frames},
+};
+use serde_json::Value;
+use std::{
+    path::PathBuf,
+    sync::{Arc, Weak},
+    thread::JoinHandle,
+};
+
+#[derive(Default)]
+pub(crate) struct Panel {
+    pub open: bool,
+    library: Option<Vec<Preset>>,
+    editor: Editor,
+    entry: Option<Entry>,
+    scope: Scope,
+    message: String,
+}
+
+struct Entry {
+    original: Weak<Document>,
+    epoch: u64,
+    path: PathBuf,
+    convert: bool,
+    draft: Draft,
+}
+
+fn library() -> Result<Vec<Preset>, String> {
+    presets::ALL
+        .iter()
+        .map(|p| {
+            let patch = serde_json::from_str(&p.patch_json()).map_err(|e| e.to_string())?;
+            let mappings = if p.has_macros() {
+                presets::MACROS
+                    .into_iter()
+                    .zip(["lfo1.sync", "matrix.1.depth", "filter1.drive", "osc1.pos"])
+                    .map(|(label, key)| Mapping {
+                        label: label.into(),
+                        key: key.into(),
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            Ok(Preset {
+                name: p.name.into(),
+                patch,
+                mappings,
+            })
+        })
+        .collect()
+}
+
+fn synth_track(track: &Track) -> bool {
+    !track.clips().is_empty()
+        && track.clips().len() <= 256
+        && track.clips().iter().all(|c| {
+            c.passthrough()
+                .as_json()
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                .is_some_and(|v| {
+                    v["org.rizzdaw.pattern"]["instrument"] == "synth"
+                        && v.get(rizz_engine::forge_score::KEY).is_none()
+                })
+        })
+}
+
+impl Entry {
+    fn new(s: &Session, owner: TrackId, presets: &[Preset]) -> Result<Self, String> {
+        let path = s
+            .project_path()
+            .ok_or("Save this project first. Forge keeps its audio beside the project.")?
+            .to_owned();
+        if s.read_only() {
+            return Err("Open an editable project to use Forge.".into());
+        }
+        let track = s
+            .document()
+            .track(owner)
+            .ok_or("Select a synth track in the arrangement.")?;
+        rizz_engine::freeze::ensure_editable(track)?;
+        let revision = s.edit_generation().ok_or("Editor revision unavailable")?;
+        let (draft, convert) = if let Some(slot) = track.native_instrument() {
+            if !slot.enabled {
+                return Err("Enable the Forge instrument first.".into());
+            }
+            let patch = serde_json::from_str(&slot.patch_json).map_err(|e| e.to_string())?;
+            (
+                Draft::new(
+                    Target {
+                        track: owner,
+                        slot: slot.id,
+                        revision,
+                    },
+                    patch,
+                )?,
+                false,
+            )
+        } else {
+            if crate::media::freeze::forge::present(track) {
+                return Err("Compatibility playback. Use Project → Open trusted Forge project… for a trusted local song.".into());
+            }
+            if !synth_track(track) {
+                return Err("Choose a dedicated track containing editable synth clips.".into());
+            }
+            let default = presets
+                .iter()
+                .find(|p| p.name == rizzdaw_cli::forge_edit::WOBBLE)
+                .ok_or("Missing factory preset")?;
+            let mut draft = Draft::new(
+                Target {
+                    track: owner,
+                    slot: DeviceId::new(),
+                    revision,
+                },
+                default.patch.clone(),
+            )?;
+            draft.select(default)?;
+            (draft, true)
+        };
+        Ok(Self {
+            original: Arc::downgrade(s.document()),
+            epoch: s.studio_epoch(),
+            path,
+            convert,
+            draft,
+        })
+    }
+
+    fn current(&self, s: &Session) -> bool {
+        self.epoch == s.studio_epoch()
+            && Some(self.path.as_path()) == s.project_path()
+            && s.edit_generation() == Some(self.draft.target().revision)
+            && self.original.as_ptr() == Arc::as_ptr(s.document())
+    }
+}
+
+// Build only the selected oscillator's recipe, with one outstanding job
+// across preset changes. Never show a stale table under a different name.
+#[derive(Default)]
+struct Scope {
+    frames: Option<Frames>,
+    worker: Option<JoinHandle<Frames>>,
+    position: Option<f32>,
+    samples: Vec<f32>,
+}
+
+impl Scope {
+    fn preview(&mut self, ctx: &egui::Context, d: &Draft) -> &[f32] {
+        if self.worker.as_ref().is_some_and(JoinHandle::is_finished)
+            && let Some(job) = self.worker.take()
+        {
+            self.frames = job.join().ok();
+            self.position = None;
+        }
+        let Some(recipe) = d
+            .value("osc1.table")
+            .as_ref()
+            .and_then(Value::as_str)
+            .and_then(recipes::find)
+        else {
+            return &[];
+        };
+        if let Some(frames) = self.frames.as_ref().filter(|f| f.name == recipe.name) {
+            let x = d.plain("osc1.pos").unwrap_or_default() as f32;
+            if self.position != Some(x) {
+                self.position = Some(x);
+                self.samples = frames.samples(x);
+            }
+            &self.samples
+        } else {
+            if self.worker.is_none() {
+                let ctx = ctx.clone();
+                self.worker = std::thread::Builder::new()
+                    .name("forge-scope".into())
+                    .spawn(move || {
+                        let frames = Frames::build(recipe);
+                        ctx.request_repaint();
+                        frames
+                    })
+                    .ok();
+            }
+            &[]
+        }
+    }
+}
+
+impl Panel {
+    pub(super) fn show(&mut self, ctx: &egui::Context, s: &mut Session) {
+        if !self.open {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("Forge instrument")
+            .open(&mut open)
+            .default_size([1040., 644.])
+            .resizable(true)
+            .show(ctx, |ui| {
+                if let Err(message) = self.ui(ui, s) {
+                    self.message = message;
+                }
+                if !self.message.is_empty() {
+                    ui.colored_label(rizz_ui::theme::WARNING, &self.message);
+                }
+            });
+        self.open &= open;
+        if !self.open {
+            self.entry = None;
+            self.message.clear();
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, s: &mut Session) -> Result<(), String> {
+        if self.library.is_none() {
+            self.library = Some(library()?);
+        }
+        let presets = self.library.as_deref().unwrap_or_default();
+        if self.entry.as_ref().is_some_and(|e| !e.current(s)) {
+            self.entry = None;
+            self.message =
+                "The project changed. Choose a track to load its current settings.".into();
+        }
+        if self.entry.is_none() {
+            let mut target = None;
+            ui.heading("Choose an instrument track");
+            ui.label("Select a verified Forge instrument or convert editable synth clips. Apply renders a new backing. Undo restores the previous track.");
+            let selected = s.selection().track;
+            egui::ScrollArea::vertical()
+                .max_height(350.)
+                .show(ui, |ui| {
+                    for (i, track) in s.document().tracks().iter().enumerate() {
+                        let kind = if track.native_instrument().is_some() {
+                            "Edit Forge"
+                        } else if crate::media::freeze::forge::present(track) {
+                            "Compatibility audio"
+                        } else {
+                            "Convert synth"
+                        };
+                        if ui
+                            .selectable_label(
+                                selected == Some(track.id()),
+                                format!("{}  ·  {}  ·  {kind}", i + 1, track.name()),
+                            )
+                            .clicked()
+                        {
+                            target = Some(track.id());
+                        }
+                    }
+                });
+            if let Some(owner) = target {
+                self.entry = Some(Entry::new(s, owner, presets)?);
+                self.editor = Editor::default();
+                self.message.clear();
+            }
+            return Ok(());
+        }
+        let Some(entry) = &mut self.entry else {
+            return Ok(());
+        };
+        let target = entry.draft.target();
+        let owner = s.document().track(target.track).ok_or("Missing track")?;
+        ui.strong(owner.name());
+        if entry.convert {
+            ui.label("Apply converts this track's synth clips to Forge. Undo restores them.");
+        }
+        let mappings = presets
+            .iter()
+            .find(|p| p.name == entry.draft.name())
+            .map_or(&[][..], |p| p.mappings.as_slice());
+        let waveform = self.scope.preview(ui.ctx(), &entry.draft);
+        let inputs = Inputs {
+            presets,
+            waveform,
+            mappings,
+        };
+        let available =
+            !s.read_only() && !s.is_saving() && !s.waiting_on_plugins() && s.media.pending() == 0;
+        if !available {
+            ui.weak("Finish the current operation to apply a patch.");
+        }
+        let action = ui
+            .add_enabled_ui(available, |ui| {
+                self.editor.show(ui, &mut entry.draft, inputs)
+            })
+            .inner;
+        if let Some(key) = entry.draft.last_touched() {
+            s.touch_forge_control(target.track, target.slot, key);
+        }
+        match action {
+            Some(Action::Apply(request)) => {
+                if !entry.current(s) || request.target != target {
+                    return Err("Forge target changed".into());
+                }
+                s.commit_forge_patch(request, entry.convert)?;
+                self.open = false;
+            }
+            Some(Action::Cancel) => {
+                self.entry = None;
+                self.message.clear();
+            }
+            None => (),
+        }
+        Ok(())
+    }
+}
