@@ -98,7 +98,7 @@ scheduled separately, at most four jobs across the host.
 | U0 | T-221 | A | A | accepted | Hidden Filter gesture `4adba94`, 24 unit and 11 view tests; [25 ranked findings](../evidence/T-221-ux-audit.md) and [re-review](../evidence/T-221-review-linux.md) `fcad558`; `291875b` → `06f889c` |
 | K8 | T-222 | F | F | accepted | Corrected split builds, cycles and CLI tests `470cbed`, [approval](../evidence/T-222-review-linux.md) `01a65eb`, merged `5d3248c`; 7 Studio generator tests passed at `fa8e817` |
 | T5 | T-223 | F → A | lead | review | NL2 `9081c5e` stages one undo across clips, loops, lanes and cue sheets. `e673e64` passed 20 desktop tests and strict Clippy on rerun. Later `56936ae` Forge automation guard awaits execution |
-| D2 | T-224 | I | A | active | [Windows worksheet](../handoff/next-level-nl1-windows.md) and [sidechain and mixer captures](../evidence/nl1-visuals). Eight J1 projects verified at `9d52486`. All 12 PowerShell blocks parsed at `3ce308a`. Native execution still required |
+| D2 | T-224 | I | A | active | [Windows worksheet](../handoff/next-level-nl1-windows.md) and [sidechain and mixer captures](../evidence/nl1-visuals). Eight J1 projects verified at `9d52486`. All 14 PowerShell blocks parsed at `fc84c9a`. Native execution still required |
 
 ### Routing and windows · 2026-12-14
 
@@ -319,8 +319,8 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X7 | T-273 | F → A | lead | review | NL2 `f228bc4` passed 40–1,000 Hz steady tones and drum transients. Factory integration pending |
 | X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
 | X10 | T-275 | F → A | lead | review | NL2 `5021ff4` verified [live mixer readings](../evidence/nl2-effects-review-linux.md) for six dynamics types, including keyed and prepared playback. 336 passed, one ignored |
-| V9 | T-276 | F → A | Studio | active | Audio: registry, pure patch edits and host round trips. Lead library hook `e84e5d9`; CLI dispatch and catalog follow review |
-| V13 | T-277 | A | Audio | active | Studio: baseline live Forge fixture, cost attribution and release measurements before DSP changes |
+| V9 | T-276 | F → A | Studio | active | Registry `3b5ad1d` passed 66 tests. Combined CLI, saved scores, automation and rack inputs pinned at `56e3a1d`. Post-review fixes through `ea6cbca` require a separate check |
+| V13 | T-277 | A | Audio | active | Studio: [baseline](https://github.com/mojomast/rizzdaw/blob/f0538fc6cd5db084c50f22f15b9f7ca51de17165/docs/evidence/T-277-forge-cost-linux.md) misses J1 targets at 6.342× offline and 16.684% callback load. Hot-path optimization in progress |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -812,3 +812,29 @@ protection of a second track. The additional guard `56936ae` postdates it.
 Effects' live meter run passed. `5021ff4` is backed up on origin and staged
 for NL2. Effects is reviewing frozen inputs for the registry, CLI, benchmark
 and timeline work. The NL1 verification checkout stays on `b75e376`.
+
+### Forge integration and review · 2026-12-15
+
+The `registry` batch (`nl1-registry-3fb0c277eb`, `3b5ad1d` on `c857268`)
+passed 66 tests, formatting and strict Clippy. This covers the typed
+registry, patch editing and host binding. The lead incorporated the recipe
+dispatcher, seven continuous automation destinations, local modulation,
+saved scores and macro mappings on T-276. Audio added pattern removal
+and full-dispatch coverage. `nl1-forgeactions-0bc56ef6ee` is pinned to
+`56e3a1d`. Independent review found two later fixes: only project validated
+macro objects into inspection results (`ca34652`) and prevent rack edits
+and write passes from invalidating a desktop backing (`ea6cbca`). Both
+need verification beyond that pin. M5 and V9 remain open.
+
+`nl1-forgecost-02cbfce29d` tested `13d6fde` on the same base: 54 tests
+passed. Strict Clippy reported two fixed-size iterator diagnostics, addressed
+at `a0ffe2e` after the run. The eight-track case averaged 35.757 ms per
+10 ms callback. Studio now owns Forge DSP and node hot-path changes on
+T-277, excluding the V9 registry. Reconcile overlapping node changes before
+integration. The baseline measures elapsed time, not a native audio device.
+
+Effects found that an unrelated v2 bus could block T5 edits. It owns the
+NL2 timeline follow-up on T-223. The Windows worksheet at `fc84c9a` now
+includes a saved-project macro edit and three native performance runs.
+All 14 blocks parsed with `System.Management.Automation.Language.Parser`.
+The new sections require descendant builds containing the indicated work.
