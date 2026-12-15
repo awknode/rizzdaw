@@ -195,6 +195,42 @@ and passed, including formatting and strict Clippy. 246 test executions passed,
 one ignored. Log `nl1-forgepulse-904fda8fa5.log`, lines 1019–1036. External
 stereo and merged V9 verification of this pin remain separate.
 
+## Fifth production pass · `3ef940e5d06e1076f18e52618a837dcbea98b8ff`
+
+Same production fixture and release protocol. Runs in execution order:
+
+| Case | Offline × | Mean ms | Max ms | Mean % |
+| --- | --- | --- | --- | --- |
+| J1 | 28.008 / 29.678 / 29.782 | 0.357856 / 0.335358 / 0.338670 | 2.027771 / 0.468984 / 0.984676 | 3.579 / 3.354 / 3.387 |
+| Heavy | 0.871 / 0.898 / 0.902 | 11.288370 / 11.305120 / 11.194325 | 35.501555 / 33.906180 / 16.368546 | 112.884 / 113.051 / 111.943 |
+| Dry | 1.788 / 1.712 / 1.698 | 5.626947 / 5.649235 / 5.790324 | 8.581858 / 12.300471 / 11.536838 | 56.269 / 56.492 / 57.903 |
+| Single unison | 1.171 / 1.121 / 1.193 | 8.505650 / 8.401820 / 8.572164 | 15.093278 / 17.441947 / 21.433046 | 85.056 / 84.018 / 85.722 |
+| Four per track | 1.079 / 1.089 / 1.119 | 9.245724 / 9.237856 / 9.118185 | 27.208954 / 22.587208 / 17.291106 | 92.457 / 92.379 / 91.182 |
+
+Compared with `d2bf4fca`, median J1 throughput rose 7.2% to **29.678×**.
+All runs missed 40× and met the 5% mean callback budget. Median mean was
+0.338670 ms (3.387%), down 2.0%, but the worst observed callback rose from
+1.080313 to 2.027771 ms. Heavy improved from 0.860× to 0.898× and from
+11.819052 to 11.288370 ms, still 1.288370 ms over deadline. Its worst block
+fell from 47.578144 to 35.501555 ms. All three diagnostics improved in both
+medians and worst observed callback, but each still had blocks above 10 ms.
+Dry vs heavy differs by 5.639135 ms in median mean, single unison vs heavy
+by 2.782720 ms. These comparisons overlap and include scheduling effects.
+
+The worker now stores the original rounded cubic subexpressions in place of
+samples when that representation fits 4 MiB per bank. Nine-frame bank payload
+is 3,244,032 bytes instead of 811,008, shared via Arc. Larger banks retain
+scalar taps. Preparation time and cache pressure across many distinct banks
+are unmeasured. Carrier phase advances use a single bounded wrap adjustment;
+unwarped unison selects its read path once per stack. Guarded tests compare
+phase bits with signed remainder and both stereo channels with the original
+four-tap storage through morph, warp, unison and silent transitions.
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/batch.py forgepulse` passed
+once, including formatting and strict Clippy. 250 test executions passed,
+one ignored. Log `nl1-forgepulse-d54d7c7964.log`, lines 1023–1040. Prior
+external stereo and merged checks do not cover this pin.
+
 ## Baseline follow-up
 
 Reducing saw notes saved 12.398 ms per callback on average, reducing unison
