@@ -726,6 +726,12 @@ impl Session {
             self.audio.cancel_playback();
         }
         self.media.poll(&mut self.editor, &mut self.audio)?;
+        let allow_forge = !self.read_only && !self.is_saving() && !self.waiting_on_plugins();
+        self.media.poll_forge(
+            &mut self.editor,
+            &mut self.audio,
+            self.source.as_deref().filter(|_| allow_forge),
+        );
         if self.paged_generation() != generation
             && self
                 .editor
