@@ -149,6 +149,7 @@ struct Squash {
     controls: [Smoother; KEY],
     active: Smoother,
     meters: [MeterWriter; 3],
+    effective: Option<[MeterWriter; 3]>,
     fresh: Option<Arc<AtomicBool>>,
 }
 
@@ -161,17 +162,39 @@ pub fn create() -> Box<dyn Processor> {
 /// Signed wet gain changes in dB, low to high, before solo and global trims.
 #[must_use]
 pub fn create_with_meter() -> (Box<dyn Processor>, [Meter; 3]) {
-    build(None)
+    build(None, None)
 }
 
 /// Publish freshness after all three existing applied meters have been updated.
 pub fn create_observed(fresh: Arc<AtomicBool>) -> (Box<dyn Processor>, [Meter; 3]) {
-    build(Some(fresh))
+    build(Some(fresh), None)
 }
 
-fn build(fresh: Option<Arc<AtomicBool>>) -> (Box<dyn Processor>, [Meter; 3]) {
+/// X9 reports wet band gain. X10 includes the smoothed mix and activation
+/// fade, still excluding global trims and solo routing. These are signed dB
+/// changes in the band coefficients, not full-band output level estimates.
+/// Gate both sets on host enable when bypass skips processing.
+pub struct BandMeters {
+    pub wet: [Meter; 3],
+    pub effective: [Meter; 3],
+}
+
+/// Plan-time factory for both displays. Freshness follows both publications.
+#[must_use]
+pub fn create_with_band_meters(fresh: Arc<AtomicBool>) -> (Box<dyn Processor>, BandMeters) {
+    let writers = std::array::from_fn(|_| MeterWriter::new(0.));
+    let effective = writers.each_ref().map(MeterWriter::reader);
+    let (processor, wet) = build(Some(fresh), Some(writers));
+    (processor, BandMeters { wet, effective })
+}
+
+fn build(
+    fresh: Option<Arc<AtomicBool>>,
+    effective: Option<[MeterWriter; 3]>,
+) -> (Box<dyn Processor>, [Meter; 3]) {
     let mut p = Squash {
         fresh,
+        effective,
         sr: DEFAULT_SAMPLE_RATE,
         state: State::default(),
         controls: [Smoother::new(0., 0); KEY],
@@ -207,6 +230,11 @@ impl Processor for Squash {
         }
         for m in &mut self.meters {
             m.publish(0.);
+        }
+        if let Some(meters) = &mut self.effective {
+            for meter in meters {
+                meter.publish(0.);
+            }
         }
         if let Some(fresh) = &self.fresh {
             fresh.store(false, Ordering::Release);
@@ -274,6 +302,13 @@ impl KeyedProcessor for Squash {
         let dry = self.controls[4].current() == 0. || self.active.current() == 0.;
         for (meter, db) in self.meters.iter_mut().zip(self.state.applied) {
             meter.publish(if dry { 0. } else { db });
+        }
+        if let Some(meters) = &mut self.effective {
+            let mix = self.controls[4].current() * 0.01 * self.active.current();
+            for (meter, db) in meters.iter_mut().zip(self.state.applied) {
+                let gain = 1. - mix + mix * db_to_lin(db);
+                meter.publish(crate::lin_to_db(gain));
+            }
         }
         if let Some(fresh) = &self.fresh {
             fresh.store(true, Ordering::Release);
@@ -365,6 +400,38 @@ mod tests {
         assert!(run(1., true)[4095] < 0.002);
         assert_eq!(run(1., false), internal);
         assert_eq!(run(0., true), internal);
+    }
+
+    #[test]
+    fn x10_partial_mix_tracks_output_while_x9_stays_wet() {
+        let fresh = Arc::new(AtomicBool::new(false));
+        let (mut p, meters) = create_with_band_meters(fresh.clone());
+        let b = ParamBlock::from_descs(params());
+        b.set(4, 50.);
+        // Settled unity DC lives in the low band. Its -20 dB threshold
+        // and 10:1 ratio give -18 dB wet, roughly -5 dB at half mix.
+        for bypass in [false, true] {
+            b.set(13, f32::from(bypass));
+            let mut l = [1.; 8192];
+            let mut r = [0.; 8192];
+            assert_no_alloc(|| p.process(&mut l, &mut r, 8192, &b));
+            assert!(fresh.swap(false, Ordering::Acquire));
+            let measured = 20. * l[8191].abs().log10();
+            assert!((meters.effective[0].load() - measured).abs() < 0.1);
+            assert_eq!(
+                crate::multiband::gain_change_db(&meters.effective[0], false),
+                0.
+            );
+            if bypass {
+                assert_eq!(meters.effective[0].load(), 0.);
+                assert_eq!(meters.wet[0].load(), 0.);
+            } else {
+                assert!((meters.wet[0].load() + 18.).abs() < 0.1);
+                assert!((measured + 4.97).abs() < 0.1);
+            }
+        }
+        assert_no_alloc(|| p.reset());
+        assert!(meters.effective.iter().all(|m| m.load() == 0.));
     }
 
     #[test]
