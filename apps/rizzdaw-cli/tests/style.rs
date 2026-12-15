@@ -152,11 +152,8 @@ fn dubstep_plan_is_seeded_and_keeps_real_sources_and_the_drop_grid() {
     assert_eq!(fs::read_dir(root).unwrap().count(), 0);
 }
 
-#[test]
-fn dubstep_blank_section_keeps_independent_drums_and_charges_each_print_once() {
+fn save_blank(root: &Path) -> Vec<u8> {
     use rizz_core::{Document, ProjectId, ProjectMeta};
-    let temp = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
-    let root = temp.path();
     let blank = Document::new(ProjectMeta::new(
         ProjectId::new(),
         "Drop",
@@ -164,10 +161,54 @@ fn dubstep_blank_section_keeps_independent_drums_and_charges_each_print_once() {
         "0.9.0",
     ))
     .with_sample_rate_hint(48000);
-    let path = root.join("Blank.rizz");
     let bytes =
         rizz_persist::encode_rizz(&blank, &Default::default(), &rizz_persist::NoCodec).unwrap();
-    fs::write(&path, &bytes).unwrap();
+    fs::write(root.join("Blank.rizz"), &bytes).unwrap();
+    bytes
+}
+
+#[test]
+fn dubstep_section_charges_one_cutoff_lane_across_repeated_builds() {
+    let temp = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let root = temp.path();
+    let original = save_blank(root);
+    // One track, one Forge slot, one cutoff lane, plus one clip per build.
+    // Fill the rest of the 128-action budget with ordinary single edits.
+    for (section, at_bar, bars, padding, points) in
+        [("Build", 1, 8, 124, 2), ("Build 2", 5, 16, 123, 4)]
+    {
+        let plan = |count, ok| {
+            let mut actions = vec![json!({"op":"master","volume_db":-3}); count];
+            actions.push(json!({"op":"style","style":"dubstep","section":section,
+                "roles":["fx"],"at_bar":at_bar,"bars":bars}));
+            cli(
+                root,
+                &["plan", "Blank.rizz", "-"],
+                Some(&json!({"version":1,"actions":actions})),
+                ok,
+            )
+        };
+        let accepted = plan(padding, true);
+        let lanes = accepted["state"]["tracks"][0]["forge_lanes"]["lanes"]
+            .as_array()
+            .unwrap();
+        assert_eq!(lanes.len(), 1);
+        assert_eq!(lanes[0]["target"], "forge.filter1.cutoff");
+        assert_eq!(lanes[0]["points"].as_array().unwrap().len(), points);
+        let rejected = plan(padding + 1, false);
+        assert_eq!(
+            rejected["error"]["message"],
+            "Expanded style exceeds the recipe action limit"
+        );
+    }
+    assert_eq!(fs::read(root.join("Blank.rizz")).unwrap(), original);
+}
+
+#[test]
+fn dubstep_blank_section_keeps_independent_drums_and_charges_each_print_once() {
+    let temp = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let root = temp.path();
+    let bytes = save_blank(root);
     let recipe = |bars, roles: Value| {
         json!({"version":1,"actions":[{"op":"tempo","bpm":140},
         {"op":"style","style":"dubstep","section":"Drop","seed":7,"at_bar":1,"bars":bars,"roles":roles}]})
@@ -256,7 +297,7 @@ fn dubstep_blank_section_keeps_independent_drums_and_charges_each_print_once() {
         false,
     );
     assert_eq!(fs::read_dir(root).unwrap().count(), before);
-    assert_eq!(fs::read(path).unwrap(), bytes);
+    assert_eq!(fs::read(root.join("Blank.rizz")).unwrap(), bytes);
 }
 
 #[test]

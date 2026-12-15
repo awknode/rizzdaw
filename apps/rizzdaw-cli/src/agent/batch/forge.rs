@@ -188,9 +188,13 @@ impl<'a> Drafts<'a> {
         for track in added {
             let fields: Value = serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))
                 .map_err(|e| e.to_string())?;
+            // Repeated rises share one automate edit per destination lane.
             cost += 1
                 + track.clips().len()
                 + track.devices().len()
+                + fields[rizz_engine::forge_node::lanes::KEY]["lanes"]
+                    .as_array()
+                    .map_or(0, Vec::len)
                 + fields[rizz_engine::modulators::KEY]["modulators"]
                     .as_array()
                     .map_or(0, Vec::len);
