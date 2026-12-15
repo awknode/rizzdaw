@@ -117,6 +117,39 @@ fn saved_controls_bind_without_a_preset_bank() {
 }
 
 #[test]
+fn catalog_binding_shares_tables_and_reproduces_saved_timbre() {
+    use rizz_engine::forge_patch::RecipeBanks;
+    let mut cache = RecipeBanks::default();
+    let saved = r#"{"version":1,"set":{"osc1.table":"Coil Jaw","osc2.table":"Coil Jaw","osc1.pos":0.5,"filter1.mode":"off"}}"#;
+    let patch = cache.bind(saved).unwrap();
+    assert!(std::ptr::eq(&*patch.tables[0], &*patch.tables[1]));
+    let next = cache.bind(saved).unwrap();
+    assert!(std::ptr::eq(&*patch.tables[0], &*next.tables[0]));
+    let missing = cache.bind(&saved.replace("Coil Jaw", "coil jaw"));
+    assert_eq!(
+        missing.err().as_deref(),
+        Some("set.osc1.table: unknown table")
+    );
+    let mut fresh = RecipeBanks::default();
+    let rebuilt = fresh.bind(saved).unwrap();
+    let basic = fresh.bind(&saved.replace("Coil Jaw", "Basic")).unwrap();
+    assert_eq!(
+        patch.tables[0].fingerprint(),
+        rebuilt.tables[0].fingerprint()
+    );
+    assert_ne!(patch.tables[0].fingerprint(), basic.tables[0].fingerprint());
+    drop(cache);
+    drop(fresh);
+    let play = |patch, block| {
+        let mut node = ForgeNode::prepare(map(120.), patch, &[note(0, 0, 10000)]).unwrap();
+        render(&mut node, 0, 4096, block)
+    };
+    let reference = play(patch, 64);
+    assert_eq!(reference, play(rebuilt, 512));
+    assert_ne!(reference, play(basic, 512));
+}
+
+#[test]
 fn bypassed_filters_do_not_color_audio_or_inherit_incompatible_state() {
     use serde_json::json;
     let bank = Patch::wobble().tables[0].clone();

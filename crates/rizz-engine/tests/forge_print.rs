@@ -442,14 +442,13 @@ fn fixture() -> (Proj, DeviceId, [Clip; 2], Inputs) {
 #[test]
 fn same_table_name_with_changed_frames_cannot_reuse_a_print() {
     use rizz_core::{MediaId, MediaRef, NativeInstrumentSlot};
-    use rizz_dsp::forge::tables::CYCLE;
-    use rizz_engine::forge_node::Bank;
+    use rizz_engine::forge_patch::RecipeBanks;
     use rizz_engine::forge_print::BoundSource;
     use std::sync::Arc;
 
     let (p, id, clips, _) = fixture();
     let inputs = Inputs {
-        patch: json!({"version":1,"set":{"osc1.table":"Seed","filter1.mode":"off"}}),
+        patch: json!({"version":1,"set":{"osc1.table":"Underpass Choir","filter1.mode":"off"}}),
         automation: json!([]),
         macros: json!({}),
         modulators: json!([]),
@@ -460,22 +459,13 @@ fn same_table_name_with_changed_frames_cannot_reuse_a_print() {
         enabled: true,
         patch_json: inputs.patch.to_string(),
     };
-    let basic = Patch::wobble().tables[0].clone();
-    let sine =
-        std::array::from_fn::<_, CYCLE, _>(|i| (std::f32::consts::TAU * i as f32 / 2048.).sin());
-    let original = Bank::build(&[sine]).unwrap();
-    let revised = Bank::build(&[sine.map(|s| -s)]).unwrap();
-    let lookup = |name: &str| match name {
-        "Basic" => Some(basic.clone()),
-        "Seed" => Some(original.clone()),
-        _ => None,
-    };
     let tmp = Temp::new();
     let path = tmp.0.join("table.wav");
-    let (plan, hash) = BoundSource::bind(&slot, inputs.clone(), lookup)
-        .unwrap()
-        .publish(&p.doc, &clips, 48000, &Default::default(), &path, &mut ())
-        .unwrap();
+    let (plan, hash) =
+        BoundSource::from_catalog(&slot, inputs.clone(), &mut RecipeBanks::default())
+            .unwrap()
+            .publish(&p.doc, &clips, 48000, &Default::default(), &path, &mut ())
+            .unwrap();
     let media = MediaId::new();
     let reference = MediaRef::new(
         media,
@@ -492,27 +482,30 @@ fn same_table_name_with_changed_frames_cannot_reuse_a_print() {
     let base = common::track(vec![wrapper]);
     let owner = base.id();
     let doc = p.doc.with_media(Arc::new(reference));
+    let mut banks = RecipeBanks::default();
     for enabled in [true, false] {
         slot.enabled = enabled;
         let track = base.clone().with_native_instrument(Some(slot.clone()));
         let doc = doc.clone().with_track(Arc::new(track));
-        let verified = BoundSource::bind(&slot, inputs.clone(), lookup)
+        let verified = BoundSource::from_catalog(&slot, inputs.clone(), &mut banks)
             .unwrap()
             .verify(&doc, owner, 48000, media, &path)
             .unwrap();
         assert_eq!(verified.is_some(), enabled);
+        // Simulate a future catalog replacing only the contents of the named
+        // bank. The saved JSON, default second table and WAV stay unchanged.
         let changed = BoundSource::bind(&slot, inputs.clone(), |id| {
-            if id == "Seed" {
-                Some(revised.clone())
+            banks.resolve(if id == "Underpass Choir" {
+                "Velvet Mouth"
             } else {
-                lookup(id)
-            }
+                id
+            })
         })
         .unwrap();
         assert!(changed.verify(&doc, owner, 48000, media, &path).is_err());
     }
     slot.patch_json = json!({"version":1,"set":{}}).to_string();
-    assert!(BoundSource::bind(&slot, inputs, lookup).is_err());
+    assert!(BoundSource::from_catalog(&slot, inputs, &mut banks).is_err());
 }
 
 #[test]

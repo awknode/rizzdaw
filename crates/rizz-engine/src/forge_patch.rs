@@ -18,6 +18,31 @@ use serde::{
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+/// Worker-owned catalog for one project load, compile or save. Only registered
+/// names enter the cache. The immutable mip levels can outlive this resolver
+/// in any number of print jobs or concurrently active plans.
+#[derive(Default)]
+pub struct RecipeBanks(BTreeMap<&'static str, Bank>);
+
+impl RecipeBanks {
+    /// Resolve an exact durable ID. Never substitute Basic for a missing ID.
+    pub fn resolve(&mut self, name: &str) -> Option<Bank> {
+        if let Some(bank) = self.0.get(name) {
+            return Some(bank.clone());
+        }
+        let recipe = rizz_dsp::forge::recipes::find(name)?;
+        let bank = Bank::build(&recipe.frames())?;
+        self.0.insert(recipe.name, bank.clone());
+        Some(bank)
+    }
+
+    /// Compile the saved controls against exactly the same table resolver as
+    /// compatibility print publication and verification.
+    pub fn bind(&mut self, raw: &str) -> Result<Patch, String> {
+        bind(raw, |name| self.resolve(name))
+    }
+}
+
 // Decode typed objects directly from the raw string: Value would discard
 // repeated keys (including equivalent JSON escapes) before validation.
 #[derive(Deserialize)]
