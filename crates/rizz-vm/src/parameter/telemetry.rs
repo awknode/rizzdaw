@@ -47,10 +47,123 @@ pub fn ring(plan: &RenderPlan, installed: u64, id: Id) -> Option<Ring<'_>> {
 }
 
 /// Linear peak of the aligned stereo key at a device, with source identity.
-/// A routed silent signal reads zero. This is not gain reduction in dB.
+/// A newly routed silent signal reads zero. Following audio, the meter
+/// decays 20 dB per 300 ms. This is not gain reduction in dB.
 pub fn key_peak(plan: &RenderPlan, installed: u64, device: DeviceId) -> Option<(TrackId, f32)> {
     if plan.generation() != installed {
         return None;
     }
     plan.device_key_peak(device)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rizz_core::{
+        BuiltinKind, DeviceKind, DeviceSlot, Document, MediaRef, ParamValues, Passthrough,
+        ProjectId, ProjectMeta, Rgb, Track,
+    };
+    use rizz_engine::{
+        DspProcessorFactory, EngineConfig, MediaBuffer, MediaProvider, NoPlugins, OfflineRenderer,
+        compile,
+        mix::v2::{DeviceKey, Patch, Tap},
+        modulators::KEY,
+    };
+    use serde_json::json;
+    use std::sync::Arc;
+
+    struct NoMedia;
+    impl MediaProvider for NoMedia {
+        fn decoded(&self, _: &MediaRef, _: u32) -> Option<Arc<dyn MediaBuffer>> {
+            None
+        }
+    }
+
+    #[test]
+    fn pending_and_replaced_plans_hide_rings_and_silent_detectors() {
+        let owner = TrackId::new();
+        let source = TrackId::new();
+        let id = Id {
+            device: DeviceId::new(),
+            key: "pan",
+        };
+        let detector = DeviceId::new();
+        let color = Rgb::new(30, 80, 120);
+        let metadata = json!({(KEY): {"version":1, "modulators":[{
+            "slot":1,"source":{"type":"lfo","shape":"square","sync":"1/64","retrigger":"transport"},
+            "targets":[{"device":id.device,"param":"pan","depth":-0.25,"polarity":"unipolar"}]
+        }]}});
+        let strip = Track::new(owner, "Lead", color)
+            .with_passthrough(Passthrough::from_json(metadata.to_string()))
+            .with_devices(vec![
+                DeviceSlot::new(id.device, DeviceKind::Builtin(BuiltinKind::GainPan)).into(),
+                DeviceSlot::new(detector, DeviceKind::Builtin(BuiltinKind::Compressor))
+                    .with_params(ParamValues::new().with("key", 1.))
+                    .into(),
+            ]);
+        let patch = Patch {
+            device_keys: vec![DeviceKey {
+                device: detector,
+                source,
+                tap: Tap::PreFader,
+            }],
+            ..Default::default()
+        };
+        let doc = Document::new(ProjectMeta::new(
+            ProjectId::new(),
+            "Test",
+            "2026-12-15T00:00:00Z",
+            "test",
+        ))
+        .with_track(Track::new(source, "Key", color).into())
+        .with_track(patch.apply(&strip).unwrap().into());
+        let build = || {
+            Arc::new(
+                compile(
+                    &doc,
+                    &NoMedia,
+                    &DspProcessorFactory::new(),
+                    &NoPlugins,
+                    EngineConfig::new(48000, 512),
+                )
+                .unwrap(),
+            )
+        };
+        let a = build();
+        let b = build();
+        let live = a.generation();
+        assert!(ring(&b, live, id).is_none());
+        assert_eq!(key_peak(&b, live, detector), None);
+        assert_eq!(ring(&a, live, id).unwrap().observed, None);
+        let mut driver = OfflineRenderer::new(a.clone(), 512).unwrap();
+        driver.render_into(&mut [0.; 100], &mut [0.; 100]);
+        let view = ring(&a, live, id).unwrap();
+        assert_eq!(
+            view.base,
+            Value {
+                plain: 0.,
+                normalized: 0.5
+            }
+        );
+        assert_eq!(view.normalized_range, [0.25, 0.5]);
+        assert_eq!(
+            view.observed,
+            Some(Value {
+                plain: -0.5,
+                normalized: 0.25
+            })
+        );
+        assert_eq!(
+            view.routes,
+            &[InsertRoute {
+                source: (owner, 1),
+                depth: -0.25,
+                bipolar: false
+            }]
+        );
+        assert_eq!(key_peak(&a, live, detector), Some((source, 0.)));
+        assert_eq!(key_peak(&a, live, id.device), None);
+        assert!(ring(&a, b.generation(), id).is_none());
+        assert_eq!(key_peak(&a, b.generation(), detector), None);
+    }
 }

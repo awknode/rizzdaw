@@ -205,9 +205,15 @@ mod tests {
     #[test]
     fn browser_unavailable_slots_are_never_new_devices() {
         let doc = document();
+        let registered = rizz_dsp::available_builtins().count();
+        assert!(matches!(registered, 21 | 24));
         for kind in BuiltinKind::ALL {
             let result = SoundKind::Device(kind).plan_insert(&doc, DeviceTarget::Master, None);
-            if rizz_dsp::available_builtins().any(|k| k == kind) {
+            let reserved = matches!(
+                kind,
+                BuiltinKind::FreqShift | BuiltinKind::Transient | BuiltinKind::Formant
+            );
+            if registered == 24 || !reserved {
                 assert!(
                     matches!(result.unwrap().as_slice(), [EditCommand::AddDevice {
                     target: DeviceTarget::Master, index: 0, kind: DeviceKind::Builtin(k), ..
