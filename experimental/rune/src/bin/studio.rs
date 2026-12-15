@@ -41,6 +41,8 @@ mod edit;
 mod fx;
 #[path = "../studio/ideas.rs"]
 mod ideas;
+#[path = "../studio/menus.rs"]
+mod menus;
 #[path = "../studio/mix.rs"]
 mod mix;
 #[path = "../studio/notes.rs"]
@@ -93,6 +95,7 @@ pub struct Studio {
     sampler: sampler::State,
     routing: routing::State,
     commands: commands::State,
+    menus: menus::State,
     target: Option<rizzdaw_rune::controller::save::SaveTarget>,
     notes: notes::State,
     drums: drums::State,
@@ -174,6 +177,7 @@ impl Studio {
             sampler: Default::default(),
             routing: Default::default(),
             commands: Default::default(),
+            menus: Default::default(),
             target: None,
             notes: Default::default(),
             drums: Default::default(),
@@ -589,6 +593,10 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
                     s.commands.close();
                     return true;
                 }
+                if s.menus.is_open() {
+                    menus::dismiss(s, tx, true);
+                    return true;
+                }
                 if s.prompt.take().is_some() {
                     return true;
                 }
@@ -599,7 +607,6 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             false
         });
     tree = tree.child(palette.header(s, w));
-    tree = tree.child(session::toolbar(s, &palette, w).absolute(0., 88. * scale));
     if matches!(s.page, Page::Arrange | Page::Edit) {
         let arrange_h = (avail - bottom).max(1.0);
         if browser_w > 0.0 {
@@ -703,6 +710,9 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     if s.commands.is_open() && s.prompt.is_none() {
         tree = tree.child(commands::view(s, &palette, w, h));
     }
+    if s.menus.is_open() && s.prompt.is_none() && !s.commands.is_open() {
+        tree = tree.child(menus::overlay(s, &palette, w, h));
+    }
     if s.prompt.is_some() {
         tree = tree.child(session::confirmation(&palette, w, h));
     }
@@ -728,7 +738,12 @@ pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) ->
             return true;
         }
     }
-    if s.prompt.is_some() || s.commands.is_open() || s.link.open || s.dock.modal() {
+    if s.prompt.is_some()
+        || s.commands.is_open()
+        || s.link.open
+        || s.dock.modal()
+        || s.menus.is_open()
+    {
         return false;
     }
     match &event.key {
@@ -771,6 +786,7 @@ pub(crate) fn studio_key_capture(s: &mut Studio, event: &rune::KeyEvent, tx: &mu
         || s.commands.is_open()
         || s.link.open
         || s.dock.modal()
+        || s.menus.is_open()
     {
         return false;
     }

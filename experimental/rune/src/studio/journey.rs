@@ -38,6 +38,18 @@ fn key(rt: &mut Runtime<Studio>, key: rune::Key, shift: bool) {
     rt.frame(0.016);
 }
 
+/// File-menu actions moved into the menu bar: open the menu, then click the item.
+fn file_menu(rt: &mut Runtime<Studio>, key: &str) {
+    rt.click("menu-file");
+    rt.click(key);
+}
+
+/// Workspace pages live in the View menu now.
+fn view_menu(rt: &mut Runtime<Studio>, key: &str) {
+    rt.click("menu-view");
+    rt.click(key);
+}
+
 #[test]
 fn wheel_accumulates_without_rebuilding_and_preserves_the_tick_under_the_pointer()
 -> anyhow::Result<()> {
@@ -111,11 +123,13 @@ fn overview_pans_without_moving_selection_or_playhead() -> anyhow::Result<()> {
     assert!(rt.state.left > 0.);
     key(&mut rt, rune::Key::End, false);
     assert_eq!(rt.state.left, rt.state.song.end / 2.);
+    // The navigator's width follows the strip layout, so drag well past the
+    // edge: clamping at the song start, not the pixel distance, decides.
     rt.pointer_down(x + 40., y);
-    rt.pointer_move(x - 200., y);
+    rt.pointer_move(x - 2000., y);
     rt.frame(0.016);
     assert_eq!(rt.state.left, 0.);
-    rt.pointer_up(x - 200., y);
+    rt.pointer_up(x - 2000., y);
     rt.frame(0.016);
     assert_eq!(rt.state.zoom, 2);
     assert_eq!(rt.state.anchor, anchor);
@@ -142,12 +156,12 @@ fn new_import_save_and_reopen_through_rune_dialogs() -> anyhow::Result<()> {
         Env::new(true, 1.),
     );
     rt.frame(0.);
-    rt.click("new-project");
+    file_menu(&mut rt, "new-project");
     rt.resolve_file_dialog(Some(song.clone())).unwrap();
     rt.frame(0.016);
     assert_eq!(rt.state.song.clips, 0, "{}", rt.state.notice);
     let original = fs::read(&song)?;
-    rt.click("import");
+    file_menu(&mut rt, "import");
     rt.resolve_file_dialog(Some(wav)).unwrap();
     rt.frame(0.016);
     assert_eq!(rt.state.song.clips, 1, "{}", rt.state.notice);
@@ -156,12 +170,12 @@ fn new_import_save_and_reopen_through_rune_dialogs() -> anyhow::Result<()> {
     assert_eq!(rt.state.song.clips, 0);
     rt.click("Redo");
     assert_eq!(rt.state.song.clips, 1);
-    rt.click("open-project");
+    file_menu(&mut rt, "open-project");
     rt.resolve_file_dialog(Some(path.clone())).unwrap();
     rt.frame(0.016);
     rt.click("cancel-discard");
     assert_eq!(rt.state.song.clips, 1);
-    rt.click("save-as");
+    file_menu(&mut rt, "save-as");
     rt.resolve_file_dialog(Some(saved.clone())).unwrap();
     rt.frame(0.016);
     assert!(
@@ -169,13 +183,13 @@ fn new_import_save_and_reopen_through_rune_dialogs() -> anyhow::Result<()> {
         "{}",
         rt.state.notice
     );
-    rt.click("open-project");
+    file_menu(&mut rt, "open-project");
     rt.resolve_file_dialog(Some(saved)).unwrap();
     rt.frame(0.016);
     assert_eq!(rt.state.song.clips, 1);
     assert_eq!(rt.state.song.doc().tracks()[0].clips()[0].name(), "beat");
     rt.poll = Some(poll);
-    rt.click("edit");
+    view_menu(&mut rt, "edit");
     rt.click("right");
     assert_eq!(
         rt.state.selected().unwrap().start().get(),
@@ -193,13 +207,13 @@ fn new_import_save_and_reopen_through_rune_dialogs() -> anyhow::Result<()> {
     rt.click("tempo-up");
     assert_eq!(rt.state.song.doc().tempo().get(), 121.);
     let channel = rt.state.song.doc().tracks()[1].id();
-    rt.click("mixer");
+    view_menu(&mut rt, "mixer");
     rt.click(&format!("mix-mute-{channel}"));
     assert!(rt.state.song.doc().tracks()[1].mute());
-    rt.click("devices");
+    view_menu(&mut rt, "devices");
     rt.click("fx-add-filter");
     assert_eq!(rt.state.song.doc().tracks()[1].devices().len(), 1);
-    rt.click("export");
+    file_menu(&mut rt, "export");
     rt.click("depth-1");
     rt.click("range-loop");
     rt.click("render");
@@ -219,7 +233,7 @@ fn new_import_save_and_reopen_through_rune_dialogs() -> anyhow::Result<()> {
     assert_eq!(&bytes[34..36], &24u16.to_le_bytes());
     assert!(bytes[100..].iter().any(|b| *b > 2 && *b < 253));
     let final_copy = folder.join("Final mix.rizz");
-    rt.click("save-as");
+    file_menu(&mut rt, "save-as");
     rt.resolve_file_dialog(Some(final_copy.clone())).unwrap();
     rt.frame(0.016);
     let reopened = Score::load(&final_copy, true)?;
@@ -291,7 +305,7 @@ fn showcase_mix_roundtrips_keep_sources_and_clip_recipes() -> anyhow::Result<()>
         let mute = !score.doc().tracks()[0].mute();
         let mut rt = Runtime::new(Studio::new(score), view, (1280., 720.), Env::new(true, 1.));
         rt.frame(0.);
-        rt.click("mixer");
+        view_menu(&mut rt, "mixer");
         rt.click(&format!("mix-mute-{id}"));
         assert_eq!(
             rt.state.song.doc().tracks()[0].mute(),
@@ -303,7 +317,7 @@ fn showcase_mix_roundtrips_keep_sources_and_clip_recipes() -> anyhow::Result<()>
         assert!(!rt.state.song.ctl.undo_stack().is_dirty());
         rt.click("Redo");
         let saved = dir.join("Mix.rizz");
-        rt.click("save-as");
+        file_menu(&mut rt, "save-as");
         rt.resolve_file_dialog(Some(saved.clone())).unwrap();
         rt.frame(0.016);
         assert!(saved.is_file(), "{example}: {}", rt.state.notice);
@@ -337,7 +351,7 @@ fn stale_file_chooser_cannot_replace_a_newer_session() -> anyhow::Result<()> {
         Env::new(true, 1.),
     );
     rt.frame(0.);
-    rt.click("save-as");
+    file_menu(&mut rt, "save-as");
     // Even reopening the very same file has to invalidate the dialog token.
     rt.state = Studio::new(Score::load(&source, true)?);
     let id = rt.state.session_id;
@@ -441,7 +455,7 @@ fn night_market_from_click_to_reopen() -> anyhow::Result<()> {
     key(&mut rt, Key::Escape, false);
     key(&mut rt, Key::Down, false);
     assert_eq!(rt.state.track, 3);
-    rt.click("save-copy");
+    file_menu(&mut rt, "save-copy");
     // Select the actual save-copy output by name. Any local autosave
     // checkpoints (`*.rune_*.rizz`) sitting in the example directory get
     // copied into the temp dir with everything else, and directory order is

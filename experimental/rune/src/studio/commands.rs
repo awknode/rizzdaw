@@ -12,6 +12,7 @@ pub struct State {
 
 pub fn open(s: &mut Studio) {
     if s.prompt.is_none() {
+        s.menus.close();
         s.commands = State {
             open: true,
             ..Default::default()
@@ -395,20 +396,20 @@ mod tests {
         );
         let original = rt.state.song.doc().clone();
         rt.frame(0.);
-        rt.click("tab-bank");
-        rt.frame(0.016);
-        assert!(rt.state.page == Page::Automation);
+        // The tool pages moved from the tools bank into the View menu.
         for (key, page) in [
+            ("automation", Page::Automation),
             ("stretch", Page::Stretch),
             ("comp", Page::Comp),
-            ("bounce", Page::Bounce),
+            ("menu-bounce-page", Page::Bounce),
             ("plugins", Page::Plugins),
             ("tracks", Page::Tracks),
             ("record", Page::Record),
-            ("relink", Page::Relink),
+            ("menu-relink-page", Page::Relink),
             ("settings", Page::Settings),
             ("ideas", Page::Ideas),
         ] {
+            rt.click("menu-view");
             rt.click(key);
             rt.frame(0.016);
             assert!(rt.state.page == page, "{key}");
@@ -425,7 +426,8 @@ mod tests {
             "{}",
             rt.state.notice
         );
-        rt.click("tab-bank");
+        rt.click("menu-view");
+        rt.click("arrange");
         rt.frame(0.016);
         rt.click("Undo");
         rt.frame(0.016);

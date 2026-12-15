@@ -124,21 +124,25 @@ impl Palette {
                 self.accent,
             );
         }
+        // Three rows in the same 124-point budget the chrome always had:
+        // the menu bar, the transport/identity header, and the contextual
+        // strip. File, edit and workspace actions live in the menus now.
         let mut head = el()
-            .size(w, 88. * u)
+            .size(w, 124. * u)
             .fill(self.bg)
+            .child(super::menus::bar(s, self, w).absolute(0., 0.))
             .child(
                 canvas(logo.view_box(30., 28.))
                     .size(30. * u, 28. * u)
-                    .absolute(16. * u, 12. * u),
+                    .absolute(16. * u, 44. * u),
             )
             .child(
                 self.label("RizzDAW", 20., 780., self.ink)
-                    .absolute(55. * u, 13. * u),
+                    .absolute(55. * u, 45. * u),
             )
             .child(
                 self.label(short(&s.song.doc().meta().title, 21), 16., 600., self.ink)
-                    .absolute(180. * u, 16. * u),
+                    .absolute(180. * u, 48. * u),
             )
             .child(
                 self.label(
@@ -147,24 +151,8 @@ impl Palette {
                     650.,
                     self.accent,
                 )
-                .absolute(390. * u, 18. * u),
+                .absolute(390. * u, 50. * u),
             );
-        let (name, next) = match s.style {
-            Style::Precision => ("Precision", Style::Instrument),
-            Style::Instrument => ("Instrument", Style::Minimal),
-            Style::Minimal => ("Minimal", Style::Precision),
-        };
-        head = head.child(
-            self.control(
-                "appearance",
-                &format!("View    {name}   ›"),
-                142.,
-                false,
-                move |s| s.style = next,
-            )
-            .label(format!("Cycle appearance, currently {name}"))
-            .absolute(w - 158. * u, 12. * u),
-        );
         head = head
             .child(
                 self.control(
@@ -174,7 +162,7 @@ impl Palette {
                     s.playing,
                     Studio::toggle,
                 )
-                .absolute(530. * u, 12. * u),
+                .absolute(530. * u, 44. * u),
             )
             .child(
                 self.control("stop", "Stop", 58., false, |s| {
@@ -183,20 +171,20 @@ impl Palette {
                         c.seek(0)
                     })
                 })
-                .absolute(601. * u, 12. * u),
+                .absolute(601. * u, 44. * u),
             )
             .child(
                 self.label("001.1    /    – dB", 12., 650., self.accent)
                     .key("transport-position")
                     .size(125. * u, 20. * u)
                     .live_text(&s.readout)
-                    .absolute(671. * u, 18. * u),
+                    .absolute(671. * u, 50. * u),
             );
         let meter_width = (w - 980. * u).clamp(0., 230. * u);
         s.meter_width.set(meter_width);
         if meter_width > 60. * u {
             for (side, level) in s.master.iter().enumerate() {
-                let y = (18. + 9. * side as f32) * u;
+                let y = (50. + 9. * side as f32) * u;
                 let mut meter = el()
                     .size(meter_width, 5. * u)
                     .absolute(800. * u, y)
@@ -220,30 +208,26 @@ impl Palette {
                 }
             }
         }
+        head = head.child(super::edit::transport(s, self).absolute(w - 158. * u, 44. * u));
         let mut strip = el()
             .size(w, 36. * u)
-            .absolute(0., 52. * u)
+            .absolute(0., 88. * u)
             .fill(self.panel)
             .child(
-                self.control(
-                    "commands",
-                    "Commands   Ctrl+K",
-                    139.,
-                    false,
-                    super::commands::open,
-                )
-                .absolute(14. * u, 4. * u),
+                self.label(super::menus::page_name(s.page), 13., 700., self.accent)
+                    .key("view-title")
+                    .absolute(16. * u, 10. * u),
             );
         let timeline = matches!(s.page, super::Page::Arrange | super::Page::Edit);
         if timeline {
             strip = strip
                 .child(
                     self.control("tracks-up", "Up", 46., false, |s| s.scroll(-1))
-                        .absolute(169. * u, 4. * u),
+                        .absolute(116. * u, 4. * u),
                 )
                 .child(
                     self.control("tracks-down", "Down", 56., false, |s| s.scroll(1))
-                        .absolute(220. * u, 4. * u),
+                        .absolute(168. * u, 4. * u),
                 )
                 .child(
                     self.label(
@@ -252,7 +236,7 @@ impl Palette {
                         550.,
                         self.dim,
                     )
-                    .absolute(302. * u, 10. * u),
+                    .absolute(252. * u, 10. * u),
                 )
                 .child(
                     self.control("zoom-out", "Zoom out", 87., false, |s| {
@@ -289,7 +273,7 @@ impl Palette {
                             600.,
                             self.ink,
                         )
-                        .absolute(170. * u, 10. * u),
+                        .absolute(116. * u, 10. * u),
                     )
                     .child(
                         self.control(
@@ -325,50 +309,10 @@ impl Palette {
                 .absolute(w - 143. * u, 4. * u),
             );
         }
-        let mut strip = strip.child(
-            self.control("save-copy", "Save copy", 88., false, Studio::save)
-                .absolute(568. * u, 4. * u),
-        );
-        if let Some(path) = s.recovery.candidate() {
-            let path = path.to_owned();
-            strip = strip.child(
-                self.control("recover", "Recover", 82., true, |_| {})
-                    .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
-                        s.request(super::Transition::Open(path.clone()), tx)
-                    })
-                    .absolute(668. * u, 4. * u),
-            );
-        }
-        for (i, (name, enabled)) in [
-            ("Undo", s.song.ctl.undo_stack().can_undo()),
-            ("Redo", s.song.ctl.undo_stack().can_redo()),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let button = if enabled {
-                self.control(name, name, 59., false, move |s| {
-                    s.run(|c| {
-                        if i == 0 {
-                            c.undo()?;
-                        } else {
-                            c.redo()?;
-                        }
-                        Ok(())
-                    })
-                })
-            } else {
-                el().key(name)
-                    .size(59. * u, 28. * u)
-                    .center()
-                    .child(self.label(name, 12., 500., self.dim))
-            };
-            strip = strip.child(button.absolute((440. + 64. * i as f32) * u, 4. * u));
-        }
-        if timeline && s.zoom > 1 && !s.settings.hide_overview && s.recovery.candidate().is_none() {
-            let width = w - 1012. * u;
+        if timeline && s.zoom > 1 && !s.settings.hide_overview {
+            let width = w - 748. * u;
             if width >= 72. * u {
-                strip = strip.child(self.navigator(s, width).absolute(674. * u, 4. * u));
+                strip = strip.child(self.navigator(s, width).absolute(420. * u, 4. * u));
             }
         }
         head.child(strip)
