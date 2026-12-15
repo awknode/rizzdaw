@@ -315,10 +315,10 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | U2 | T-269 | F → A | A | active | [Unsaved-project guard](../evidence/nl1-snapshot-host-review.md) passed twice. `e315ed4` passed both narrow browser selections plus keyboard, rack drop and project transition checks. Forge presets await V12 |
 | M5 | T-270 | A | lead | active | `95cfc01` + `a29693a` passed [built-in actions](../agent-modulation.md) and all six generators. `1cdc388` discovery and rendered audio checks pending. Macro and Forge targets await bindings |
 | M3 | T-271 | A | lead | review | [Recording and playback](../evidence/nl1-rack-lanes-host-review.md) `91f8f92`: 139 passed, one ignored. Final lane clear, 512-frame partition and monitor expiry at `aa27794` under verification. Plan/render lease released |
-| X6 | T-272 | A | lead | active | NL2 Effects queue 1/4. Frequency shift, ring modulation, measured latency and image suppression |
-| X7 | T-273 | F → A | lead | queued | NL2 Effects queue 2/4. Transient shaping and zero-latency drum and sine checks |
-| X8 | T-274 | F → A | lead | queued | NL2 Effects queue 3/4. Vowel and comb processing; V2 and X0 accepted |
-| X10 | T-275 | F → A | lead | queued | NL2 Effects queue 4/4. Actual dynamics gain changes and bypass readings; X1 accepted |
+| X6 | T-272 | A | lead | active | NL2 `655e8a8` passed 48 kHz image and latency tests. [Review](../evidence/nl2-effects-review-linux.md): improve high-rate rejection |
+| X7 | T-273 | F → A | lead | active | NL2 `c130812` passed 200 Hz and synthetic hit tests. Check steady 40–60 Hz bass |
+| X8 | T-274 | F → A | lead | active | NL2 `d33cd66` passed vowel and comb tests. Verify shifted peaks and feedback limits |
+| X10 | T-275 | F → A | lead | active | NL2 `1457fdf` tested individual gains. Partial mix and live mixer binding pending |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -726,3 +726,8 @@ automation from `5749c37` and T-250 latency and old-project comparisons.
 The historical comparison uses two release CLIs built independently from
 v0.9.0 and the candidate. `3ce308a` adds native recording, browser and
 capture checks. No advance in the acceptance count at this checkpoint.
+
+The third Astra queue delivered [four NL2 task tips](../evidence/nl2-effects-review-linux.md)
+from `5b3f25d`. All four are backed up on origin. `nl1-effects-7d71d4b1cb`
+passed 332 tests with one ignored. Returned the same four tickets for
+additional signal checks following the first independent review.
