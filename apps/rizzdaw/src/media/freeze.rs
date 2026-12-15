@@ -1,7 +1,9 @@
 //! Worker-side source rendering and atomic clip replacement. The original
 //! backing stays in the pool for other clips, clipboard and undo snapshots.
 use super::*;
-use rizz_engine::freeze::{ensure_editable, has_pattern, render_with_fx, store, thaw_with_fx};
+use rizz_engine::freeze::{
+    ensure_editable, ensure_linked_print, has_pattern, render_with_fx, store, thaw_with_fx,
+};
 use rizz_engine::midi_fx::Resolved;
 use rizz_ui::model::linked;
 pub(crate) mod forge;
@@ -32,6 +34,51 @@ fn map(doc: &Document, clip: &Clip) -> Result<ConstantTempoMap, String> {
         .get(&clip.media())
         .ok_or("Missing media reference")?;
     ConstantTempoMap::new(doc.tempo(), media.native_rate()).map_err(|e| e.to_string())
+}
+
+// Validate each group before the first file write, including when the first
+// print ends up matching the existing backing. Never split a link on thaw.
+fn check_links(
+    doc: &Document,
+    track: TrackId,
+    active: &std::collections::HashSet<ClipId>,
+    fx: &Resolved,
+) -> Result<(), String> {
+    if active.is_empty() {
+        return Ok(());
+    }
+    let mut groups = std::collections::BTreeMap::<ClipId, Vec<&Clip>>::new();
+    for clip in doc.track(track).ok_or("Missing track")?.clips() {
+        if let Some(id) = group(clip).filter(|id| active.contains(id)) {
+            groups.entry(id).or_default().push(clip);
+        }
+    }
+    for copies in groups.values().filter(|v| v.len() > 1) {
+        let first = copies[0];
+        let recipe = |clip: &Clip| -> Result<serde_json::Value, String> {
+            let mut data: serde_json::Value = serde_json::from_str(
+                clip.passthrough()
+                    .as_json()
+                    .ok_or("Missing linked recipe")?,
+            )
+            .map_err(|e| e.to_string())?;
+            data.get_mut(pattern::KEY)
+                .map(serde_json::Value::take)
+                .ok_or_else(|| {
+                    "Unlink MIDI copies from ordinary audio before freezing this track.".into()
+                })
+        };
+        let original = recipe(first)?;
+        for copy in &copies[1..] {
+            if recipe(copy)? != original {
+                return Err(
+                    "Linked MIDI patterns differ. Unlink them before freezing this track.".into(),
+                );
+            }
+        }
+        ensure_linked_print(copies, &map(doc, first)?, fx)?;
+    }
+    Ok(())
 }
 
 impl Media {
@@ -79,20 +126,15 @@ impl Media {
         let worker = thread::Builder::new()
             .name("freeze-track".into())
             .spawn(move || {
+                if let Err(message) = check_links(&snapshot, id, &groups, &fx) {
+                    return vec![Err((None, message))];
+                }
                 let mut results = Vec::with_capacity(count);
                 let mut remaining = 24_000_000;
                 let mut linked = std::collections::HashMap::new();
                 for clip in clips {
                     let mut render = || -> Result<Decoded, String> {
-                        // A new backing must still be shared after unfreezing.
-                        // Independent clips can have different instrument recipes
-                        // even when they started with the same fallback audio.
-                        let key = clip
-                            .passthrough()
-                            .as_json()
-                            .filter(|s| s.contains(rizz_ui::model::linked::KEY))
-                            .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
-                            .map(|v| (clip.media(), v[pattern::KEY].to_string()));
+                        let key = group(&clip);
                         if let Some(key) = &key
                             && let Some(file) = linked.get(key)
                         {
@@ -122,6 +164,9 @@ impl Media {
                             && &rizz_media::to_hex(&hash) == old.content_hash()
                             && rizz_media::hash_file(previous).is_ok_and(|h| h == hash)
                         {
+                            if let Some(key) = key {
+                                linked.insert(key, old.clone());
+                            }
                             return Ok(reused(old));
                         }
                         let options = ImportOptions {
