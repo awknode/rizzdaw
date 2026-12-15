@@ -499,7 +499,9 @@ fn v4_uses_resolved_pattern_phase_instead_of_current_rate() {
     }
 }
 
+// The standalone Forge harness also loads this file via #[path].
 #[cfg(test)]
+#[path = "lfo/gate_oracle.rs"]
 mod gate_oracle;
 
 #[cfg(test)]
