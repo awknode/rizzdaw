@@ -241,6 +241,15 @@ fn insert(doc: &Document, track: &Track, template: &Value, args: &Value) -> Acti
         let rizz_core::DeviceKind::Builtin(builtin) = slot.kind() else {
             return Err("expected built-in".into());
         };
+        // Solo replaces the normal EQ chain with audition bandpasses, even
+        // when the band being auditioned is the requested bell itself.
+        if *builtin == rizz_core::BuiltinKind::Equalizer
+            && rizz_dsp::equalizer::bands(|_, p| slot.params().get(p.key))
+                .iter()
+                .any(|band| band.enabled && band.solo)
+        {
+            return Err("cannot confirm a bell cut while EQ solo is active".into());
+        }
         let descriptors = rizz_dsp::builtin_params(*builtin);
         if controls.iter().all(|(key, v)| {
             let actual = slot.params().get(key).or_else(|| {

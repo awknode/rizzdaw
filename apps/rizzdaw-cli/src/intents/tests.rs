@@ -142,6 +142,29 @@ fn matching_inserts_do_not_stack_and_conflicts_do_not_overwrite() {
 }
 
 #[test]
+fn clear_mud_requires_the_normal_eq_signal_path() {
+    let check = |enabled, solo, bell_solo| {
+        let (doc, track) = fixture();
+        let params = ParamValues::new()
+            .with("band1_enabled", enabled)
+            .with("band1_solo", solo)
+            .with("band3_enabled", 1.)
+            .with("band3_mode", 0.)
+            .with("band3_freq_hz", 280.)
+            .with("band3_gain_db", -3.)
+            .with("band3_q", 1.)
+            .with("band3_solo", bell_solo);
+        let eq = DeviceSlot::new(DeviceId::new(), DeviceKind::Builtin(BuiltinKind::Equalizer))
+            .with_params(params);
+        let doc = doc.with_track(track.with_devices(vec![eq.into()]).into());
+        propose(&doc, "clear-mud", &["track=Bass"])
+    };
+    assert!(check(1., 1., 0.).unwrap_err().contains("EQ solo"));
+    assert!(check(0., 0., 1.).unwrap_err().contains("EQ solo"));
+    assert!(check(0., 1., 0.).unwrap().is_none());
+}
+
+#[test]
 fn talking_bass_recognizes_a7_formant_motion_by_destination_and_rate() {
     let (doc, track) = fixture();
     let id = DeviceId::new();
