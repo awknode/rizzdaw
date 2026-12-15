@@ -245,7 +245,7 @@ fn standalone_drop_from_blank_reopens_with_both_scores_and_all_scheduled_roles()
         &blake3::hash(&original).to_string(),
         json!([
             {"op":"tempo","bpm":140}, section(json!(["kick","snare","hats","bass"])),
-            {"op":"insert","track":null,"type":"builtin.limiter","params":{"drive_db":7,"ceiling_db":-1.6}}
+            {"op":"insert","track":null,"type":"builtin.limiter","params":{"drive_db":12.5,"ceiling_db":-1.6}}
         ]),
     );
     let song = edit(
@@ -253,7 +253,7 @@ fn standalone_drop_from_blank_reopens_with_both_scores_and_all_scheduled_roles()
         "Drop.rizz",
         first["revision"].as_str().unwrap(),
         json!([
-            section(json!(["sub"])),{"op":"route","track":"sub","duck_from":"kick","duck_db":8}
+            section(json!(["sub"])),{"op":"route","track":"sub","duck_from":"kick","duck_db":5}
         ]),
     );
     let tracks = &song["tracks"];

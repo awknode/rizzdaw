@@ -11,12 +11,15 @@ PACK = j2.load((j2.HERE / 'style.json').read_bytes())
 SOURCES = {t['role']: t['source'] for t in PACK['tracks']}
 RATES = [s['rate'] for s in SOURCES['bass']['forge']['set']['lfo1.pattern']['steps']]
 HZ = {'1/4': 140/60, '1/8': 280/60, '1/8T': 7, '1/16': 560/60}
+KICK_STEPS = [2, 6, 18, 27, 34, 38, 44, 50, 60]
+PHRASES = [['1/4']*4, ['1/8']*4, ['1/8T']*4, ['1/16']*4,
+           ['1/8T', '1/16']*2, ['1/16', '1/8T']*2]
 
 
 def reports(first=25):
     last, start, end = {25: (40, 1974857, 3291429), 57: (64, 4608000, 5266286)}[first]
     grid = [round((bar * 16 + i) * 720000 / 140) for bar in range(first-1, last, 4)
-            for i in (0, 6, 16, 27, 32, 38, 46, 48, 60)]
+            for i in KICK_STEPS]
     master = dict(version=1, tap='master', track=None, grid_bpm=140, sample_rate_hz=48000,
                   start_sample=start, end_sample=end, per_bar=[], per_beat=[],
                   summary=dict(tempo_bpm=139.5, integrated_lufs=-11, sub_correlation_ratio=.95,
@@ -25,11 +28,11 @@ def reports(first=25):
     for b in range(first, last + 1):
         # Only a uniform bar gets a usable bar reading. The opposite scope
         # deliberately disagrees, including on the first bar of Drop 2.
-        uniform = b in (27, 33, 39, 57, 63)
+        phrase = PHRASES[(b - 1) % 6]
+        uniform = len(set(phrase)) == 1
         master['per_bar'].append(dict(bar=b, snare_on_three=True,
-                                      journey=dict(division='1/8T', rate_hz=7) if uniform else None))
-        for beat in range(1, 5):
-            rate = RATES[((b - 1) % 6) * 4 + beat - 1]
+                                      journey=dict(division=phrase[0], rate_hz=HZ[phrase[0]]) if uniform else None))
+        for beat, rate in enumerate(phrase, 1):
             reading = dict(division=rate, rate_hz=HZ[rate]) if not uniform else None
             master['per_beat'].append(dict(bar=b, beat=beat, journey=reading))
     bass = deepcopy(master)
@@ -43,10 +46,11 @@ def reports(first=25):
 
 class Score(unittest.TestCase):
     def test_two_ranges_and_oracle(self):
+        self.assertEqual(RATES, [rate for phrase in PHRASES for rate in phrase])
         results = [j2.score(*reports(first)) for first in (25, 57)]
         self.assertTrue(all(r['passed'] for r in results))
         self.assertEqual([row['bar'] for r in results for row in r['journey'] if row['scope'] == 'bar'],
-                         [27, 33, 39, 57, 63])
+                         [25, 26, 27, 28, 31, 32, 33, 34, 37, 38, 39, 40, 57, 58, 61, 62, 63, 64])
         self.assertEqual([r['matched_kicks'] for r in results], [36, 18])
         self.assertEqual(j2.pooled(results)['rate_bars'], 24)
 
@@ -56,12 +60,12 @@ class Score(unittest.TestCase):
         bass['per_bar'][0]['journey']['rate_hz'] = 7.21
         self.assertTrue(j2.score(*args)['passed'])
         bass['per_bar'][0]['journey']['rate_hz'] = 7.211
-        bass['per_beat'][7].update(journey={'division':'none', 'rate_hz':None},
+        bass['per_beat'][11].update(journey={'division':'none', 'rate_hz':None},
                                    wobble={'division':'1/4', 'rate_hz':140/60})
         result = j2.score(*args)
         self.assertEqual(result['rate_bars'], 6)
         self.assertTrue(result['passed'])
-        del bass['per_beat'][8]['journey']
+        del bass['per_beat'][12]['journey']
         self.assertFalse(j2.score(*args)['checks']['rate'])
 
     def test_master_thresholds(self):
@@ -105,7 +109,7 @@ class Score(unittest.TestCase):
         self.assertEqual(result['matched_kicks'], 35)
         args = reports()
         for tap in args[2:4]:
-            tap['kicks'].insert(1, dict(at_sample=1974858, dip_db=None))
+            tap['kicks'].insert(0, dict(at_sample=1974858, dip_db=None))
         result = j2.score(*args)
         self.assertFalse(result['checks']['dip'])
         self.assertEqual(result['unmatched_detections'][0]['at_sample'], 1974858)
@@ -119,7 +123,7 @@ class Score(unittest.TestCase):
 
     def test_current_rack_and_expression_guard(self):
         rack = deepcopy(SOURCES['kick']['rack'])
-        self.assertEqual(j2.kick_steps(rack), [0, 6, 16, 27, 32, 38, 46, 48, 60])
+        self.assertEqual(j2.kick_steps(rack), KICK_STEPS)
         rack['pads'][0]['mute'] = True
         with self.assertRaises(ValueError):
             j2.kick_steps(rack)

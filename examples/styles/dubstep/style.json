@@ -8,14 +8,16 @@
   },
   "tracks": [
     {"role": "kick", "source": {"rack": {"version": 2, "length": 64, "swing": 0, "pads": [
-      {"sound": "kick", "gain_db": 0, "steps": [124,0,0,0,0,0,99,0,0,0,0,0,0,0,0,0], "extra": [
-        [124,0,0,0,0,0,0,0,0,0,0,104,0,0,0,0],
-        [124,0,0,0,0,0,108,0,0,0,0,0,0,0,93,0],
-        [124,0,0,0,0,0,0,0,0,0,0,0,108,0,0,0]]},
-      {"sound": "perc", "gain_db": -16, "cycle": 16, "steps": [92,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},
+      {"sound": "kick", "gain_db": 0, "steps": [0,0,124,0,0,0,109,0,0,0,0,0,0,0,0,0], "extra": [
+        [0,0,124,0,0,0,0,0,0,0,0,109,0,0,0,0],
+        [0,0,124,0,0,0,109,0,0,0,0,0,101,0,0,0],
+        [0,0,124,0,0,0,0,0,0,0,0,0,109,0,0,0]]},
+      {"sound": "perc", "gain_db": -16, "cycle": 16, "steps": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},
       {"sound": "snare", "gain_db": -9, "steps": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},
       {"sound": "hat", "gain_db": -12, "steps": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}
-    ]}}, "chain": [], "mix": {"gain_db": -5, "pan": 0}},
+    ]}}, "chain": [{"type": "builtin.gate", "enabled": true, "params": {
+      "threshold_db": -6, "attack_ms": 0.2, "hold_ms": 0, "release_ms": 5, "range_db": 60, "hysteresis_db": 1
+    }}], "mix": {"gain_db": -2, "pan": 0}},
     {"role": "snare", "source": {"rack": {"version": 2, "length": 64, "swing": 0, "pads": [
       {"sound": "snare", "gain_db": 0, "cycle": 16, "steps": [0,0,0,0,0,0,0,0,127,0,0,0,0,0,0,0]},
       {"sound": "clap", "gain_db": -8, "cycle": 16, "steps": [0,0,0,0,0,0,0,0,110,0,0,0,0,0,0,0]},
@@ -24,16 +26,17 @@
         [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
         [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]]},
       {"sound": "perc", "gain_db": -12, "steps": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}
-    ]}}, "chain": [], "mix": {"gain_db": -4, "pan": 0}},
+    ]}}, "chain": [{"type": "builtin.filter", "enabled": true, "params": {"mode": 1, "freq_hz": 205, "slope": 1}}],
+      "mix": {"gain_db": -2, "pan": 0}},
     {"role": "hats", "source": {"rack": {"version": 2, "length": 64, "swing": 18, "pads": [
-      {"sound": "hat", "gain_db": -2, "cycle": 16, "steps": [82,0,106,34,78,0,101,0,74,36,104,0,83,0,109,31]},
-      {"sound": "hat", "gain_db": -6, "pitch": 5, "pan": 24, "cycle": 16, "steps": [0,29,0,0,0,41,0,28,0,0,0,38,0,34,0,0]},
+      {"sound": "hat", "gain_db": -2, "cycle": 16, "steps": [124,0,78,34,118,0,71,0,0,36,80,0,120,0,79,31]},
+      {"sound": "hat", "gain_db": -6, "pitch": 5, "pan": 24, "cycle": 16, "steps": [0,29,0,0,0,41,0,0,0,0,0,38,0,34,0,0]},
       {"sound": "perc", "gain_db": -8, "pitch": 7, "pan": -24, "cycle": 16, "steps": [0,0,0,0,0,0,0,0,0,0,0,0,0,64,0,0]},
       {"sound": "hat", "gain_db": -5, "pitch": -4, "steps": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0], "extra": [
         [0,0,0,0,0,0,0,0,0,0,0,0,0,0,73,0],
         [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
         [0,0,0,0,0,0,0,0,0,0,0,0,54,62,75,88]]}
-    ]}}, "chain": [], "mix": {"gain_db": -12, "pan": 0}},
+    ]}}, "chain": [], "mix": {"gain_db": -8, "pan": 0}},
     {"role": "perc", "source": {"rack": {"version": 2, "length": 64, "swing": 0, "pads": [
       {"sound": "snare", "gain_db": -2, "steps": [58,0,0,0,60,0,0,0,65,0,0,0,69,0,0,0], "extra": [
         [70,0,57,0,74,0,60,0,78,0,63,0,81,0,67,0],
@@ -44,35 +47,39 @@
       {"sound": "hat", "gain_db": -10, "steps": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}
     ]}}, "chain": [], "mix": {"gain_db": -8, "pan": 0}},
     {"role": "sub", "source": {
-      "compose": {"style": "bass", "tone": "Hollow", "root": 41, "scale": "minor", "progression": [1,1,2,1,1,2,1,1]},
+      "compose": {"style": "chords", "tone": "Hollow", "root": 34, "scale": "minor", "progression": [1,1,2,1,1,2,1,1]},
       "forge": {"version": 1, "preset": "Floor Pillow", "set": {
         "mode": "mono", "osc1.table": "Basic", "osc1.pos": 0, "osc1.unison": 1, "osc1.level": 0.98,
-        "osc2.level": 0, "filter1.cutoff": 0.22, "filter1.resonance": 0, "env1.attack": 0.0006
+        "osc2.level": 0, "filter1.cutoff": 0.22, "filter1.resonance": 0,
+        "env1.attack": 0.002, "env1.release": 0.87, "env1.sustain": 1
       }, "route": []}
-    }, "chain": [], "mix": {"gain_db": 5, "pan": 0}},
+    }, "chain": [{"type": "builtin.delay", "enabled": true, "params": {"sync": 1, "division": 2, "feedback": 0, "mix": 100}}],
+      "mix": {"gain_db": 4, "pan": 0}},
     {"role": "bass", "source": {
       "compose": {"style": "chords", "tone": "Prism", "root": 53, "scale": "minor", "progression": [1,1,2,1,1,2,1,1]},
       "forge": {"version": 1, "preset": "Crosswalk", "set": {
         "osc1.table": "Basic", "osc1.pos": 0.54, "osc1.level": 0.72, "osc1.unison": 1,
-        "filter1.cutoff": 0.51, "filter1.resonance": 0.36, "filter1.drive": 0.08,
+        "mode": "mono", "env1.attack": 0.0003, "env1.sustain": 1, "env1.release": 0.81,
+        "filter1.cutoff": 0.5, "filter1.resonance": 0.17, "filter1.drive": 0.08, "lfo1.phase": 0.75,
         "lfo1.global": true, "lfo1.origin": "transport", "lfo1.shape": "sine", "lfo1.bipolar": true,
         "lfo1.pattern": {"mode": "reset", "steps": [
-          {"length":"1/4","rate":"1/8"}, {"length":"1/4","rate":"1/8"}, {"length":"1/4","rate":"1/8T"}, {"length":"1/4","rate":"1/16"},
-          {"length":"1/4","rate":"1/4"}, {"length":"1/4","rate":"1/4"}, {"length":"1/4","rate":"1/16"}, {"length":"1/4","rate":"1/16"},
+          {"length":"1/4","rate":"1/4"}, {"length":"1/4","rate":"1/4"}, {"length":"1/4","rate":"1/4"}, {"length":"1/4","rate":"1/4"},
+          {"length":"1/4","rate":"1/8"}, {"length":"1/4","rate":"1/8"}, {"length":"1/4","rate":"1/8"}, {"length":"1/4","rate":"1/8"},
           {"length":"1/4","rate":"1/8T"}, {"length":"1/4","rate":"1/8T"}, {"length":"1/4","rate":"1/8T"}, {"length":"1/4","rate":"1/8T"},
-          {"length":"1/4","rate":"1/16"}, {"length":"1/4","rate":"1/8T"}, {"length":"1/4","rate":"1/8"}, {"length":"1/4","rate":"1/4"},
-          {"length":"1/4","rate":"1/8"}, {"length":"1/4","rate":"1/16"}, {"length":"1/4","rate":"1/8"}, {"length":"1/4","rate":"1/16"},
-          {"length":"1/4","rate":"1/4"}, {"length":"1/4","rate":"1/8T"}, {"length":"1/4","rate":"1/4"}, {"length":"1/4","rate":"1/8"}
+          {"length":"1/4","rate":"1/16"}, {"length":"1/4","rate":"1/16"}, {"length":"1/4","rate":"1/16"}, {"length":"1/4","rate":"1/16"},
+          {"length":"1/4","rate":"1/8T"}, {"length":"1/4","rate":"1/16"}, {"length":"1/4","rate":"1/8T"}, {"length":"1/4","rate":"1/16"},
+          {"length":"1/4","rate":"1/16"}, {"length":"1/4","rate":"1/8T"}, {"length":"1/4","rate":"1/16"}, {"length":"1/4","rate":"1/8T"}
         ]}
       }, "route": [
-        {"slot": 1, "source": "lfo1", "dest": "filter1.cutoff", "depth": 0.34},
-        {"slot": 2, "source": "lfo1", "dest": "osc1.pos", "depth": 0.21},
-        {"slot": 3, "source": "lfo1", "dest": "osc1.level", "depth": 0.23}
+        {"slot": 1, "source": "lfo1", "dest": "filter1.cutoff", "depth": 0.3},
+        {"slot": 2, "source": "lfo1", "dest": "osc1.pos", "depth": 0.12},
+        {"slot": 3, "source": "lfo1", "dest": "osc1.level", "depth": 0.22}
       ]}
     }, "modulators": [{"source": {"type": "lfo", "sync": "1/1", "shape": "triangle", "retrigger": "transport"},
       "targets": [{"param": "forge:osc1.pos", "depth": 0.075}]}],
       "chain": [{"type": "builtin.squash", "enabled": true, "params": {"depth": 32}},
-                {"type": "builtin.shaper", "enabled": true, "params": {"drive_db": 9, "output_db": -5}}],
+                {"type": "builtin.shaper", "enabled": true, "params": {"drive_db": 9, "output_db": -5}},
+                {"type": "builtin.filter", "enabled": true, "params": {"mode": 1, "freq_hz": 170, "slope": 1}}],
       "mix": {"gain_db": 1, "pan": 0}},
     {"role": "fx", "source": {
       "compose": {"style": "chords", "tone": "Silk", "root": 41, "scale": "minor", "progression": [1,1,2,3,4,5,6,7]},
@@ -96,8 +103,8 @@
   ],
   "mix": {
     "buses": [], "sends": [],
-    "ducks": [{"track": "sub", "duck_from": "kick", "duck_db": 8}, {"track": "bass", "duck_from": "kick", "duck_db": 5}],
-    "master": [{"type": "builtin.limiter", "enabled": true, "params": {"drive_db": 7, "ceiling_db": -1.6}}],
+    "ducks": [{"track": "sub", "duck_from": "kick", "duck_db": 5}, {"track": "bass", "duck_from": "kick", "duck_db": 14}],
+    "master": [{"type": "builtin.limiter", "enabled": true, "params": {"drive_db": 12.5, "ceiling_db": -1.6}}],
     "targets": {"integrated_lufs": [-11,-7], "true_peak_estimate_dbtp": -1, "sub_mono_below_hz": 120,
                 "tilt_db_per_octave": [-6,-2], "sidechain_dip_db": [3,9]}
   },
