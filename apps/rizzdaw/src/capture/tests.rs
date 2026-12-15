@@ -67,52 +67,78 @@ fn wasapi_recorder_cycles() {
     }
 
     let mut recorder = Recorder::default();
-    recorder.prefs = Preferences::default();
-    let mut after_50 = 0u32;
-    for cycle in 1..=150 {
-        recorder.start(folder.clone(), 120., 0);
-        let start = Instant::now();
-        // armed precedes play; only the tap advances frames.
-        while recorder.live.frames.load(Relaxed) == 0 && recorder.active() {
-            recorder.poll();
-            assert!(
-                start.elapsed() < Duration::from_secs(10),
-                "cycle {cycle}: no input"
-            );
-            sleep(Duration::from_millis(1));
-        }
-        recorder.stop();
-        let stop = Instant::now();
-        // poll joins the writer after Playing has joined its supervisor.
-        while recorder.active() {
-            recorder.poll();
-            assert!(
-                stop.elapsed() < Duration::from_secs(10),
-                "cycle {cycle}: stop hung"
-            );
-            sleep(Duration::from_millis(1));
-        }
-        let (path, _) = recorder
-            .take_finished()
-            .expect("writer delivered a result")
-            .unwrap_or_else(|error| panic!("cycle {cycle}: {error}"));
-        assert!(!recorder.live.failed.load(Relaxed));
-        let frames = recorder.live.frames.load(Relaxed);
-        assert!(frames > 0);
-        let wav = hound::WavReader::open(path).expect("finalized take");
-        assert_eq!(u64::from(wav.duration()), frames);
-        drop(wav);
-        if cycle == 50 || cycle == 150 {
-            sleep(Duration::from_millis(300));
-            let count = handles();
-            eprintln!("Recorder cycle {cycle}: {count} handles");
-            if cycle == 50 {
-                after_50 = count;
-            } else {
+    // Measure the two lifetimes separately. A first-packet wait masks
+    // cancellation races, while immediate stops alone cannot prove input.
+    for immediate in [true, false] {
+        let mode = if immediate {
+            "after play"
+        } else {
+            "after input"
+        };
+        let mut after_50 = 0u32;
+        let mut empty = 0;
+        for cycle in 1..=150 {
+            recorder.start(folder.clone(), 120., 0);
+            let start = Instant::now();
+            while !recorder
+                .live
+                .play_ack
+                .load(std::sync::atomic::Ordering::Acquire)
+                || (!immediate && recorder.live.frames.load(Relaxed) == 0)
+            {
+                recorder.poll();
                 assert!(
-                    after_50.abs_diff(count) <= 2,
-                    "handles {after_50} -> {count}"
+                    recorder.active(),
+                    "cycle {cycle} ({mode}): stopped early: {}",
+                    recorder.notice
                 );
+                assert!(
+                    start.elapsed() < Duration::from_secs(10),
+                    "cycle {cycle} ({mode}): startup timed out"
+                );
+                sleep(Duration::from_millis(1));
+            }
+            recorder.stop();
+            let stop = Instant::now();
+            // poll joins the writer after Playing has joined its supervisor.
+            while recorder.active() {
+                recorder.poll();
+                assert!(
+                    stop.elapsed() < Duration::from_secs(10),
+                    "cycle {cycle}: stop hung"
+                );
+                sleep(Duration::from_millis(1));
+            }
+            let delivery = recorder.take_finished().expect("writer delivered a result");
+            assert!(!recorder.live.failed.load(Relaxed));
+            let frames = recorder.live.frames.load(Relaxed);
+            if immediate && frames == 0 {
+                // Only a clean cancellation may finish without a WAV.
+                let error = delivery.unwrap_err();
+                assert!(
+                    matches!(error.as_str(), "Recording cancelled" | "No frames recorded"),
+                    "cycle {cycle}: {error}"
+                );
+                empty += 1;
+            } else {
+                let (path, _) = delivery.unwrap_or_else(|error| panic!("cycle {cycle}: {error}"));
+                assert!(frames > 0);
+                let wav = hound::WavReader::open(path).expect("finalized take");
+                assert_eq!(u64::from(wav.duration()), frames);
+                drop(wav);
+            }
+            if cycle == 50 || cycle == 150 {
+                sleep(Duration::from_millis(300));
+                let count = handles();
+                eprintln!("Recorder {mode}, cycle {cycle}: {count} handles, {empty} empty stops");
+                if cycle == 50 {
+                    after_50 = count;
+                } else {
+                    assert!(
+                        after_50.abs_diff(count) <= 2,
+                        "handles {after_50} -> {count}"
+                    );
+                }
             }
         }
     }
