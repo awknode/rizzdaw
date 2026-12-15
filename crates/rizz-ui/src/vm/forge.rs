@@ -40,6 +40,8 @@ pub struct Request {
     pub body: Value,
     pub replace: bool,
     pub last_touched: Option<&'static str>,
+    /// External Shaper intent from an explicit performance Grit edit only.
+    pub grit: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -52,8 +54,22 @@ pub struct Draft {
     target: Target,
     original: Value,
     current: Value,
-    preset: Option<(String, Vec<Mapping>)>,
+    preset: Option<Preset>,
     last: Option<&'static str>,
+    grit: Option<f64>,
+}
+
+pub(crate) const WOBBLE_RATES: &[&str] = &["1/4", "1/8", "1/8T", "1/16"];
+
+impl Mapping {
+    pub(crate) fn performance_max(&self) -> Option<f32> {
+        match self.key.as_str() {
+            "matrix.1.depth" => Some(0.5),
+            "filter1.drive" => Some(18.),
+            "osc1.pos" => Some(1.),
+            _ => None,
+        }
+    }
 }
 
 fn valid(d: &Descriptor, value: &Value) -> bool {
@@ -106,13 +122,14 @@ impl Draft {
             current: patch,
             preset: None,
             last: None,
+            grit: None,
         })
     }
     pub fn target(&self) -> Target {
         self.target
     }
     pub fn dirty(&self) -> bool {
-        self.preset.is_some() || self.current != self.original
+        self.grit.is_some() || self.preset.is_some() || self.current != self.original
     }
     pub fn last_touched(&self) -> Option<&'static str> {
         self.last
@@ -123,23 +140,25 @@ impl Draft {
     pub fn name(&self) -> &str {
         self.preset
             .as_ref()
-            .map(|p| p.0.as_str())
+            .map(|p| p.name.as_str())
             .or_else(|| self.current["preset"].as_str())
             .unwrap_or("Custom patch")
     }
     pub fn mappings<'a>(&'a self, host: &'a [Mapping]) -> &'a [Mapping] {
-        self.preset.as_ref().map_or(host, |p| &p.1)
+        self.preset.as_ref().map_or(host, |p| &p.mappings)
     }
     pub fn select(&mut self, preset: &Preset) -> Result<(), String> {
         validate(&preset.patch)?;
         self.current = preset.patch.clone();
-        self.preset = Some((preset.name.clone(), preset.mappings.clone()));
+        self.preset = Some(preset.clone());
+        self.grit = None;
         self.last = None;
         Ok(())
     }
     pub fn cancel(&mut self) {
         self.current = self.original.clone();
         self.preset = None;
+        self.grit = None;
         self.last = None;
     }
     pub fn value(&self, key: &str) -> Option<Value> {
@@ -166,6 +185,35 @@ impl Draft {
             .ok_or_else(|| format!("Outside control range: {key}"))?;
         self.set(key, json!(x))
     }
+    /// Performance spans are narrower than the underlying patch descriptors.
+    pub fn performance(&mut self, mapping: &Mapping, plain: f64) -> Result<(), String> {
+        let max = mapping
+            .performance_max()
+            .map(f64::from)
+            .ok_or("Unknown performance control")?;
+        if !(0.0..=max).contains(&plain) {
+            return Err(format!("{}: expected 0–{max}", mapping.label));
+        }
+        self.set_plain(&mapping.key, plain)?;
+        if mapping.key == "filter1.drive" && mapping.label == "Grit" {
+            self.grit = Some(plain / max);
+        }
+        Ok(())
+    }
+
+    pub fn wobble_rate(&mut self, rate: &str) -> Result<(), String> {
+        if !WOBBLE_RATES.contains(&rate) {
+            return Err("Choose a Wobble Rate division".into());
+        }
+        let mut next = self.current.clone();
+        if let Some(set) = next["set"].as_object_mut() {
+            set.remove("lfo1.pattern");
+        }
+        next["set"]["lfo1.sync"] = json!(rate);
+        modulation::check(&next)?;
+        self.current = next;
+        Ok(())
+    }
     /// Scalars use the v1 wire domain. Never coerce unknown controls to a default.
     pub fn set(&mut self, key: &str, value: Value) -> Result<(), String> {
         let d = V1::get(key)
@@ -186,22 +234,25 @@ impl Draft {
         }
         let replace = self.preset.is_some();
         let mut body = json!({"version":1,"set":self.current["set"],"route":self.current.get("route").cloned().unwrap_or_else(||json!([]))});
-        // V9 treats omitted pattern keys as inherited. Explicit null clears.
-        if !replace {
-            for key in RATE_PATTERNS {
-                if self.original["set"].get(key).is_some() && self.current["set"].get(key).is_none()
-                {
-                    body["set"][key] = Value::Null;
-                }
+        // Factory selection re-expands before overrides even with no previous patch.
+        // Compare against that expansion, not the previously opened sound.
+        let baseline = if let Some(preset) = &self.preset {
+            body["preset"] = json!(preset.patch["preset"].as_str().unwrap_or(&preset.name));
+            &preset.patch
+        } else {
+            &self.original
+        };
+        for key in RATE_PATTERNS {
+            if baseline["set"].get(key).is_some() && self.current["set"].get(key).is_none() {
+                body["set"][key] = Value::Null;
             }
-        } else if self.current["preset"] == "Wobble 1/8T" {
-            body["preset"] = self.current["preset"].clone();
         }
         Some(Request {
             target: self.target,
             body,
             replace,
             last_touched: self.last,
+            grit: self.grit,
         })
     }
 }

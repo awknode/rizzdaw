@@ -1,4 +1,5 @@
 //! V10: immediate-mode projection of the local patch, with no document writes.
+use crate::vm::forge::{Mapping, WOBBLE_RATES};
 use crate::{
     theme::{
         self,
@@ -182,7 +183,7 @@ impl Editor {
             card(ui, "PERFORMANCE", |ui| {
                 ui.horizontal_wrapped(|ui| {
                     for m in macros {
-                        self.control(ui, draft, &m.key, &m.label);
+                        self.mapped_control(ui, draft, &m.key, &m.label, Some(&m));
                     }
                 });
             });
@@ -197,6 +198,17 @@ impl Editor {
     }
 
     fn control(&mut self, ui: &mut Ui, draft: &mut Draft, key: &str, caption: &str) {
+        self.mapped_control(ui, draft, key, caption, None);
+    }
+
+    fn mapped_control(
+        &mut self,
+        ui: &mut Ui,
+        draft: &mut Draft,
+        key: &str,
+        caption: &str,
+        mapping: Option<&Mapping>,
+    ) {
         let Some(d) = V1::get(key) else {
             ui.colored_label(theme::WARNING, format!("Unavailable: {key}"));
             return;
@@ -206,7 +218,17 @@ impl Editor {
             let current = draft.value(key).unwrap_or_default();
             match d.taper {
                 Taper::Linear | Taper::Log => {
-                    let mut x = draft.plain(key).unwrap_or_default() as f32;
+                    let performance = mapping.filter(|m| m.performance_max().is_some());
+                    let (min, max) = performance
+                        .and_then(Mapping::performance_max)
+                        .map_or((d.min, d.max), |max| (0., max));
+                    let Some(value) = draft.plain(key) else {
+                        ui.colored_label(theme::WARNING, format!("{caption}: no route"));
+                        return;
+                    };
+                    // Pre-clamp just the display: Knob marks a clamp as a change.
+                    // Opening a preset must never emit a Shaper gesture.
+                    let mut x = (value as f32).clamp(min, max);
                     let unit = match d.unit {
                         "Hz" => ParamUnit::Hz,
                         "dB" => ParamUnit::Db,
@@ -214,12 +236,12 @@ impl Editor {
                         _ => ParamUnit::None,
                     };
                     let response = ui.add(
-                        Knob::new(&mut x, d.min..=d.max, &label)
+                        Knob::new(&mut x, min..=max, &label)
                             .caption(caption)
-                            .diameter(68.)
+                            .diameter(if performance.is_some() { 82. } else { 68. })
                             .default_value(d.default)
                             .unit(unit)
-                            .bipolar(d.min < 0.)
+                            .bipolar(min < 0.)
                             .format(|v| match d.unit {
                                 "Hz" => format!("{v:.0} Hz"),
                                 "r" => format!("{v:.3}"),
@@ -230,7 +252,11 @@ impl Editor {
                         .ctx
                         .accesskit_node_builder(response.id, |node| node.set_description(d.help));
                     if response.on_hover_text(d.help).changed() {
-                        self.error = draft.set_plain(key, x.into()).err();
+                        self.error = match performance {
+                            Some(m) => draft.performance(m, x.into()),
+                            None => draft.set_plain(key, x.into()),
+                        }
+                        .err();
                     }
                 }
                 Taper::Integer => {
@@ -257,15 +283,27 @@ impl Editor {
                     }
                 }
                 Taper::Choice(items) => {
+                    let rate = mapping.is_some() && key == "lfo1.sync";
+                    let items = if rate { WOBBLE_RATES } else { items };
+                    let patterned = rate && draft.patch()["set"].get("lfo1.pattern").is_some();
                     ui.vertical(|ui| {
                         ui.colored_label(theme::TEXT_DIM, caption);
                         let r = egui::ComboBox::from_id_salt(key)
                             .width(134.)
-                            .selected_text(current.as_str().unwrap_or("—"))
+                            .selected_text(if patterned {
+                                "Pattern"
+                            } else {
+                                current.as_str().unwrap_or("—")
+                            })
                             .show_ui(ui, |ui| {
                                 for &item in items {
                                     if ui.selectable_label(current == item, item).clicked() {
-                                        self.error = draft.set(key, json!(item)).err();
+                                        self.error = if rate {
+                                            draft.wobble_rate(item)
+                                        } else {
+                                            draft.set(key, json!(item))
+                                        }
+                                        .err();
                                     }
                                 }
                             })
@@ -274,7 +312,11 @@ impl Editor {
                             node.set_label(label);
                             node.set_description(d.help);
                         });
-                        r.on_hover_text(d.help);
+                        r.on_hover_text(if patterned {
+                            "Choose a fixed division to clear the inherited rate pattern"
+                        } else {
+                            d.help
+                        });
                     });
                 }
             }
