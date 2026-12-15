@@ -697,3 +697,33 @@ shows the lower edge of both overview bars and all eight send rows,
 the duck controls and three inserts on Bass. The test checks both bounds,
 then scrolls the main bank while keeping the first Return and Master fixed.
 This is a kittest GPU render using simulated meter values. J8 remains native.
+
+### Guarded modulation and first-run checks · after `1d97a8c`
+
+`nl1-profile-f3fb0f3e4c` ran on `603f075` with `7ae832a` and `2810c0e`.
+161 passed and four were ignored. A borrowed fixture blocked `forge_host`
+and Clippy; `647f40c` corrected the fixture. `nl1-thaw-fe680b7da7` then
+passed both `forge_host` tests, three `new_song` tests and 59 engine tests
+(one ignored). Its desktop test for stale prepared controls failed, and an
+unsupported `RawInput` field stopped UI tests and Clippy. `d093666` uses
+the egui modifier event; the combined recheck is pending.
+
+The release-only `modulation_inserts` probe exercised two seconds of 48 kHz
+audio per case with live bindings, allocation checks and a nonzero difference
+from the same unrouted inserts. Mean callback cost as a share of the block
+period on this Linux host:
+
+| Block | Filter | 8 tracks × 8 sources × 8 targets |
+|---:|---:|---:|
+| 64 | 1.48% | 63.10% |
+| 256 | 1.36% | 64.41% |
+| 480 | 1.47% | 62.90% |
+
+These are means, not worst-case callback or device measurements.
+
+`nl1-audition-161e583c98` ran on `1ecb9a8` with `5c78e31` and `d61c1f8`.
+19 UI, 22 desktop, six startup and five CLI tests passed. A second,
+overlapping UI selection passed 15. Formatting and strict Clippy passed.
+The unsaved-dialog assertion after importing MIDI and clicking a project
+failed. The [Q2 and W2 review](nl1-audition-review.md) clears the specific
+test and layout changes, leaving the actual Windows journeys open.
