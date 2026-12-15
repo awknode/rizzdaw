@@ -1,4 +1,5 @@
 //! Native startup only. CLI, plugin helpers and headless hosts bypass this wrapper.
+use rizz_ui::model::UiModel;
 use rizz_ui::vm::welcome::{self, Page, STEPS};
 use rizzdaw::{AppOptions, RecoveryPolicy, RizzApp, capture::Audition};
 use std::{
@@ -18,7 +19,10 @@ pub struct Desktop {
 }
 impl eframe::App for Desktop {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let skip = self.app.shell.arrange.skip_welcome;
+        self.app.shell.arrange.skip_welcome |= self.welcome.choosing();
         eframe::App::ui(&mut self.app, ui, frame);
+        self.app.shell.arrange.skip_welcome = skip;
         self.welcome.show(ui.ctx(), &mut self.app);
     }
 }
@@ -47,6 +51,7 @@ impl Drop for Job {
     }
 }
 pub struct Welcome {
+    epoch: Option<u64>,
     page: Page,
     preference: PathBuf,
     root: PathBuf,
@@ -227,6 +232,7 @@ impl Welcome {
             .collect()
         };
         Self {
+            epoch: None,
             page,
             preference,
             cli,
@@ -282,6 +288,10 @@ impl Welcome {
         });
     }
 
+    fn choosing(&self) -> bool {
+        matches!(self.page, Page::Choose | Page::Styles | Page::Demos)
+    }
+
     fn show(&mut self, ctx: &egui::Context, app: &mut RizzApp) {
         self.audio.poll();
         if welcome::take_replay(ctx) {
@@ -291,10 +301,26 @@ impl Welcome {
         if self.page == Page::Closed {
             return;
         }
+        // New Project can replace an empty document with another empty one.
+        // Don't let either a queued song or a preview follow the replacement.
+        let epoch = app.session.studio_epoch();
+        if self.choosing() && (*self.epoch.get_or_insert(epoch) != epoch || app.session.is_dirty())
+        {
+            self.cancel();
+            self.page = Page::Closed;
+            return;
+        }
         if app.session.recovery_path().is_some()
             || ctx.memory(|m| m.top_modal_layer().is_some())
             || app.shell.unsaved_dialog_open()
             || app.shell.palette_open()
+            || app.shell.show_shortcuts
+            || app.shell.show_about
+            || app.shell.show_gallery
+            || !ctx.input(|i| i.focused && !i.viewport().close_requested())
+            || ctx.any_popup_open()
+            || egui::Popup::is_any_open(ctx)
+            || ctx.text_edit_focused()
         {
             self.cancel();
             return;
@@ -310,6 +336,10 @@ impl Welcome {
         }
         if self.audio.position().is_some() || self.worker.is_some() {
             ctx.request_repaint_after(Duration::from_millis(50));
+        }
+        if self.choosing() && (app.session.engine().playing || app.session.is_saving()) {
+            self.cancel();
+            return;
         }
         let mut open = true;
         let mut song = None;
