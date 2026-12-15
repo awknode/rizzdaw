@@ -91,7 +91,7 @@ impl Editor {
             });
             ui.separator();
             egui::ScrollArea::vertical()
-                .id_salt(self.page)
+                .id_salt(("forge-page", self.page))
                 .auto_shrink([false, false])
                 .show(ui, |ui| match self.page {
                     Page::Simple => self.simple(ui, draft, inputs),
