@@ -313,7 +313,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | U5 | T-267 | A → lead | A | accepted | [Relative drag review](../evidence/nl1-snapshot-review.md) and [rack controls review](../evidence/nl1-rack-controls-review.md). All 11 targeted results confirmed on `5b3f25d`, including `7b0040c` exact percentage entry and reset. V10 consumes shared controls for the Forge editor |
 | U1 | T-268 | F → A | A | accepted | [Factory chooser review](../evidence/nl1-shelf-review.md). Eight startup tests passed at `6409db5`, including Signal Hill full mix, real companion preview, creation and target protection. [First-run guide](../first-run.md) |
 | U2 | T-269 | F → A | A | active | [Keyboard preview and cancellation](../evidence/nl1-boundaries-listening.md) `edaabb0` passed Space, clean Enter, project changes and late preview checks. Forge presets await V12 |
-| M5 | T-270 | A | lead | active | [Flow project limit, discovery](../evidence/nl1-boundaries-review.md) and [rack automation](../evidence/nl1-rackcurve-review.md) `7304e93` passed with rendered LFO, follower, generator and inverted mappings. Forge targets await V9 |
+| M5 | T-270 | A | lead | accepted | [Flow project limit, discovery](../evidence/nl1-boundaries-review.md), [rack automation](../evidence/nl1-rackcurve-review.md) `7304e93` and [Forge integration](../evidence/T-276-review-linux.md) `6bfc35a` passed, including 6 generators and legacy lane bytes |
 | M3 | T-271 | A | lead | accepted | [Recording and playback](../evidence/nl1-rack-lanes-host-review.md) `91f8f92`: 139 passed, one ignored. Monitor expiry, 512-frame playback and dormant mappings passed. `546f3aa` passed stale pass rejection, fresh session epoch and final lane deletion after reopen |
 | X6 | T-272 | A | lead | review | NL2 `93f9dd7` [image rejection and latency](../evidence/nl2-effects-review-linux.md) passed through 192 kHz. Factory integration pending |
 | X7 | T-273 | F → A | lead | review | NL2 `f228bc4` passed 40–1,000 Hz steady tones and drum transients. Factory integration pending |
@@ -934,3 +934,10 @@ tip integrated in `c4ef7fc`, including the additional graph regression.
 The earlier desktop and engine corrections were unchanged. V10, V12 and
 M4 may use this reviewed interface. The integration-only ramp check and
 publication gate are separate from the task runs.
+
+### M5 · 52/64 NL1 accepted locally · 2026-12-15
+
+V9 completes the Forge targets for M5. Full CLI and MCP checks confirmed
+the assembled action catalog, automation, rack and modulation behavior.
+T-270 `7304e93` remains an ancestor of the integration and is backed up on
+origin. A7 now has all three prerequisites: M5, V9 and M7.
