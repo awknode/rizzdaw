@@ -1,6 +1,8 @@
 //! Studio roles in logical points and linear-light Rune colours.
 
-use rune::{Color, Curve, Easing, El, TextStyle, tok::radius};
+use rune::{Color, Curve, Easing, El, HelpKey, HelpLook, Shadow, TextStyle, tok::radius};
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 pub const TITLE: TextStyle = TextStyle::new(22.0, 650.0).lh(28.0);
 pub const SECTION: TextStyle = TextStyle::new(16.0, 600.0).lh(20.0);
@@ -10,12 +12,92 @@ pub const NUMBER: TextStyle = TextStyle::new(13.0, 550.0).mono().lh(16.0);
 pub const CONTROL_H: f32 = 32.0;
 pub const HAIRLINE: f32 = 1.0;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Direction {
     #[default]
     Precision,
     Instrument,
     Technical,
+}
+
+/// Curated accent hues, chosen to keep at least WCAG AA contrast on every
+/// Direction's dark surfaces. `None` means the Direction's own accent, which
+/// preserves the original per-style color authorship.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[repr(u8)]
+pub enum Accent {
+    Aqua,
+    Violet,
+    Peach,
+    Sky,
+    Rose,
+    Lime,
+}
+
+impl Accent {
+    /// The selectable swatches, in menu order. There is deliberately no
+    /// "default" swatch here: defaulting is represented by `Option::None`.
+    pub const ALL: [Self; 6] = [
+        Self::Aqua,
+        Self::Violet,
+        Self::Peach,
+        Self::Sky,
+        Self::Rose,
+        Self::Lime,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Aqua => "Aqua",
+            Self::Violet => "Violet",
+            Self::Peach => "Peach",
+            Self::Sky => "Sky",
+            Self::Rose => "Rose",
+            Self::Lime => "Lime",
+        }
+    }
+
+    pub const fn rgb(self) -> u32 {
+        match self {
+            Self::Aqua => 0x76e1da,
+            Self::Violet => 0xc3abff,
+            Self::Peach => 0xffbd8a,
+            Self::Sky => 0x9ed4ff,
+            Self::Rose => 0xff91bd,
+            Self::Lime => 0xc2e39c,
+        }
+    }
+
+    pub fn color(self) -> Color {
+        Color::srgb(self.rgb())
+    }
+}
+
+// Accent choice is process-wide chrome state rather than document state. An
+// atomic index keeps token construction allocation-free and safe to call from
+// every window's view pass; the value itself is tiny and immutable once read.
+static ACCENT_OVERRIDE: AtomicU8 = AtomicU8::new(0);
+
+/// Select the process-wide accent override. `None` restores each Direction's
+/// authored accent. Apply this once at startup from persisted preferences and
+/// again whenever the preference changes; all `Direction::tokens()` calls,
+/// including those made independently by floating/shared windows, observe it
+/// on their next frame.
+pub fn set_accent_override(accent: Option<Accent>) {
+    let value = accent.map_or(0, |accent| {
+        Accent::ALL.iter().position(|a| *a == accent).unwrap_or(0) as u8 + 1
+    });
+    ACCENT_OVERRIDE.store(value, Ordering::Relaxed);
+}
+
+/// The current process-wide accent override.
+pub fn accent_override() -> Option<Accent> {
+    match ACCENT_OVERRIDE.load(Ordering::Relaxed) {
+        0 => None,
+        value => Accent::ALL.get(usize::from(value - 1)).copied(),
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -48,6 +130,13 @@ impl Direction {
     }
 
     pub fn tokens(self) -> Tokens {
+        self.tokens_with_accent(accent_override())
+    }
+
+    /// Token construction with an explicit accent override. Kept separate
+    /// from [`Self::tokens`] so tests can verify the application rule without
+    /// mutating process-wide state.
+    fn tokens_with_accent(self, override_accent: Option<Accent>) -> Tokens {
         let (surface, accent, tracks, panel_radius, control_radius, inset) = match self {
             Self::Precision => (
                 [0x0b0d12, 0x12151c, 0x1a1e27, 0x353e50],
@@ -82,7 +171,7 @@ impl Direction {
             stroke,
             text: Color::srgb(0xe6e9ef),
             secondary: Color::srgb(0xaab4c7),
-            accent: Color::srgb(accent),
+            accent: override_accent.map_or_else(|| Color::srgb(accent), Accent::color),
             tracks: tracks.map(Color::srgb),
             ok: Color::srgb(0x3ddc97),
             warning: Color::srgb(0xffb547),
@@ -95,6 +184,37 @@ impl Direction {
 }
 
 impl Tokens {
+    /// Studio tooltip presentation: a compact floating card themed from the
+    /// active tokens. Rune's help machinery supplies the robust state machine
+    /// (600 ms rest, pointer/press/wheel/key dismissal, skip-delay while moving
+    /// across a toolbar, window-edge flipping/clamping and accessibility
+    /// exposure); the app only configures its look once per view pass with
+    /// `cx.help_look(direction.tokens().help_look())`.
+    pub fn help_look(self) -> HelpLook {
+        HelpLook::system(true)
+            .fill(self.raised)
+            .ink(self.text)
+            .ring(1.0, self.stroke)
+            .radius((self.control_radius * 0.75).max(4.0))
+            .padding(8.0, 5.0)
+            .font(CAPTION)
+            .max_width(Some(320.0))
+            .gap(7.0)
+            .margin(8.0)
+            .delay(0.6)
+            .skip_delay(0.35)
+            .fade(0.08, 0.05, 0.98)
+            .keycaps(self.accent.alpha(0.14), self.accent, CAPTION, false)
+            .shadows([Shadow {
+                x: 0.0,
+                y: 5.0,
+                blur: 18.0,
+                spread: 0.0,
+                color: self.background.alpha(0.48),
+                inset: false,
+            }])
+    }
+
     /// Keep the inside edge for hover and the outside ring for keyboard focus.
     pub fn interactive(self, element: El) -> El {
         element
@@ -112,6 +232,38 @@ impl Tokens {
                 Curve::tween(0.12, Easing::EASE_OUT),
             )
     }
+}
+
+/// Attach a concise functional tooltip to a control.
+///
+/// Usage for other Studio surfaces:
+///
+/// ```ignore
+/// use rizzdaw_rune::design::{tooltip, tooltip_keys};
+///
+/// let plain = tooltip(button, "Detach this panel");
+/// let with_shortcut = tooltip_keys(button, "Open the command palette", ["Ctrl", "K"]);
+/// ```
+///
+/// The tooltip appears after the pointer has rested for 600 ms, anchors to
+/// the control, flips/clamps inside the window, and dismisses when the
+/// pointer leaves or on press, scroll or keyboard input. Tooltips take no
+/// input themselves. Keep text short and action-oriented; use
+/// [`tooltip_keys`] when a real shortcut exists instead of spelling it into
+/// the label.
+pub fn tooltip(element: El, text: impl Into<String>) -> El {
+    element.help(text)
+}
+
+/// [`tooltip`] with keycap glyphs for an existing shortcut. Pass keys in
+/// pressing order (`["Ctrl", "Shift", "S"]`); do not invent a shortcut label
+/// for an action that has no working key binding.
+pub fn tooltip_keys<K: Into<HelpKey>>(
+    element: El,
+    text: impl Into<String>,
+    keys: impl IntoIterator<Item = K>,
+) -> El {
+    element.help(text).help_keys(keys)
 }
 
 #[cfg(test)]
@@ -136,6 +288,47 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn every_selectable_accent_stays_readable_on_every_direction() {
+        for direction in Direction::ALL {
+            for accent in Accent::ALL {
+                let t = direction.tokens_with_accent(Some(accent));
+                assert_eq!(t.accent, accent.color());
+                for paper in [t.background, t.panel, t.raised] {
+                    let ratio = (t.accent.luminance() + 0.05) / (paper.luminance() + 0.05);
+                    assert!(
+                        ratio >= 4.5,
+                        "{direction:?}/{accent:?}: {} on {}: {ratio}",
+                        t.accent.hex(),
+                        paper.hex()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn no_override_preserves_each_directions_authored_accent() {
+        let expected = [0x76e1da, 0xffbd8a, 0x9ed4ff].map(Color::srgb);
+        for (direction, accent) in Direction::ALL.into_iter().zip(expected) {
+            assert_eq!(
+                direction.tokens_with_accent(None).accent,
+                accent,
+                "{direction:?} keeps its authored accent without an override"
+            );
+        }
+    }
+
+    #[test]
+    fn accent_names_and_swatches_are_stable_for_persistence_and_menus() {
+        assert_eq!(Accent::ALL.len(), 6);
+        assert_eq!(Accent::Aqua.name(), "Aqua");
+        assert_eq!(Accent::Violet.rgb(), 0xc3abff);
+        for accent in Accent::ALL {
+            assert!(Accent::ALL.contains(&accent));
         }
     }
 }

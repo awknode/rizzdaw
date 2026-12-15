@@ -5,6 +5,7 @@
 //! left. Zones are resizable, toggleable, and persisted to `layout.json` in the
 //! app's local data directory. Panels can additionally detach into floating
 //! shared windows for dual-monitor work.
+use rizzdaw_rune::design::{Accent, Direction};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -56,6 +57,11 @@ pub struct Layout {
     /// Devices-tab bottom slot height in points at scale 1.0.
     pub bottom_height_devices: f32,
     pub bottom_tab: BottomTab,
+    /// Visual direction (theme). Missing in pre-appearance-preference files,
+    /// where the historical startup default was Precision.
+    pub theme: Direction,
+    /// User-selected accent override; `None` keeps the theme's authored accent.
+    pub accent: Option<Accent>,
     /// Detached panels reopen on launch (positions restored too, when known).
     pub float_mixer: bool,
     pub float_devices: bool,
@@ -88,6 +94,8 @@ impl Default for Layout {
             bottom_height_mixer: 300.0,
             bottom_height_devices: 300.0,
             bottom_tab: BottomTab::Editor,
+            theme: Direction::Precision,
+            accent: None,
             float_mixer: false,
             float_devices: false,
             float_editor: false,
