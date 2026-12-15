@@ -122,6 +122,7 @@ impl MixerView {
     pub(crate) fn cancel_gesture(&mut self) {
         self.gestures = GestureTracker::default();
         self.large_screen.rename = None;
+        self.large_screen.rename = None;
     }
 
     pub(crate) fn toolbar(&mut self, ui: &mut Ui, full: &mut bool) {
@@ -222,6 +223,7 @@ impl MixerView {
     /// gesture edges to the undo stack and apply every [`EditCommand`] both to
     /// the document and (for fast parameter/mix paths) to the engine adapter.
     pub fn show(&mut self, ui: &mut Ui, data: &MixerData) -> Vec<MixerAction> {
+        self.large_screen.rename = None;
         let mut out = Vec::new();
         let ids: std::collections::HashSet<_> = data.tracks.iter().map(|t| t.track_id).collect();
         self.widths.retain(|id, _| ids.contains(id));
@@ -365,7 +367,7 @@ impl MixerView {
         }
         let mut y = rect.top() + 25.;
         if let Some((size, details)) = detached {
-            self.inline_title(ui, rect, data);
+            self.inline_title(ui, rect, data, out);
             if size == crate::vm::mixer::layout::Size::Large {
                 y += self.large_controls(ui, rect, details);
             }

@@ -20,7 +20,13 @@ pub(super) struct Context<'a> {
 }
 
 impl MixerView {
-    pub(super) fn inline_title(&mut self, ui: &mut Ui, rect: Rect, data: &MixerStripData) {
+    pub(super) fn inline_title(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        data: &MixerStripData,
+        out: &mut Vec<MixerAction>,
+    ) {
         let id = data.track_id;
         let header = Rect::from_min_size(rect.min + vec2(3., 2.), vec2(rect.width() - 6., 21.));
         if self
@@ -44,11 +50,17 @@ impl MixerView {
         }
         let title = Rect::from_min_max(header.min + vec2(22., 0.), header.max);
         let editing = self.large_screen.rename.as_ref().is_some_and(|r| r.0 == id);
-        let begin = !editing
-            && ui
+        let begin = if editing {
+            false
+        } else {
+            let response = ui
                 .interact(title, ui.scope_id().with("edit-name"), Sense::click())
-                .on_hover_text("Double-click to rename")
-                .double_clicked();
+                .on_hover_text("Double-click to rename");
+            if response.clicked() && !response.double_clicked() {
+                out.push(MixerAction::SelectTrack(id));
+            }
+            response.double_clicked()
+        };
         if begin {
             self.large_screen.rename = Some((id, data.name.clone(), data.name.clone()));
         }
@@ -58,6 +70,7 @@ impl MixerView {
             let field = ui.put(
                 title,
                 egui::TextEdit::singleline(draft)
+                    .id(ui.scope_id().with("track-name"))
                     .char_limit(128)
                     .hint_text("Track name"),
             );
@@ -123,7 +136,14 @@ impl MixerView {
         details: &[TrackView],
         size: &mut Size,
     ) -> Vec<MixerAction> {
-        if data.tracks.is_empty() || data.tracks.len() != details.len() {
+        if data.tracks.is_empty()
+            || data.tracks.len() != details.len()
+            || data
+                .tracks
+                .iter()
+                .zip(details)
+                .any(|(strip, track)| strip.track_id != track.id)
+        {
             return self.show(ui, data);
         }
         ui.horizontal(|ui| {
@@ -173,6 +193,16 @@ impl MixerView {
             })
             .collect();
         let layout = Layout::arrange(&channels, &self.large_screen.folded, ui.available_width());
+        if let Some((id, _, _)) = &self.large_screen.rename
+            && !layout
+                .tracks
+                .indices
+                .iter()
+                .chain(&layout.returns.indices)
+                .any(|&i| channels[i].id == *id)
+        {
+            self.large_screen.rename = None;
+        }
         let height = (ui.available_height() - 48.).max(200.);
         let mut out = Vec::new();
         ui.horizontal_top(|ui| {
@@ -217,7 +247,7 @@ impl MixerView {
                         });
                         if bank.overflow() > 0. {
                             self.large_screen.jump[side] =
-                                minimap(ui, bank, area.state.offset().x, &channels, data);
+                                minimap(ui, bank, area.state.offset().x, &channels, data, side);
                         }
                     },
                 );
@@ -235,9 +265,21 @@ fn minimap(
     offset: f32,
     channels: &[Channel],
     data: &MixerData,
+    side: usize,
 ) -> Option<f32> {
     let (area, response) =
         ui.allocate_exact_size(vec2(bank.viewport, 20.), Sense::click_and_drag());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::ScrollBar,
+            ui.is_enabled(),
+            if side == 0 {
+                "Track overview"
+            } else {
+                "Return overview"
+            },
+        )
+    });
     let mut x = area.left();
     for &i in &bank.indices {
         let width = (channels[i].width + GRIP) * area.width() / bank.content;
