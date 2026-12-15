@@ -319,6 +319,8 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X7 | T-273 | F → A | lead | review | NL2 `f228bc4` passed 40–1,000 Hz steady tones and drum transients. Factory integration pending |
 | X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
 | X10 | T-275 | F → A | lead | active | NL2 `a0be2ca` verified separate wet and effective readings. Live mixer binding in progress |
+| V9 | T-276 | F → A | Studio | active | Audio: registry, pure patch edits and host round trips. Lead library hook `e84e5d9`; CLI dispatch and catalog follow review |
+| V13 | T-277 | A | Audio | active | Studio: baseline live Forge fixture, cost attribution and release measurements before DSP changes |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -774,3 +776,12 @@ On the separate NL2 branch the first timeline run at `3cf9c04` passed 38
 tests with one ignored. Desktop tests and Clippy were blocked by four
 E0614 errors in test fixtures. `e673e64` fixes the extra dereferences,
 verified on origin together with `546f3aa`.
+
+### Forge assignments after V8
+
+Audio and Studio reuse their existing slots from `c857268` in `T-276` and
+`T-277` respectively. Audio owns only `forge/params.rs` and its subfiles,
+the pure CLI authoring helper and tests. Studio owns only the Forge perf
+fixture under `benches/perf/src/`, with an integrator-supplied command hook.
+No production hot-path lease until measurements and registry integration.
+The existing Effects queue continues X10 on its NL2 task branch.
