@@ -88,6 +88,7 @@ impl Chain {
             },
             |plan| self.check(plan),
         )
+        .map(|(cost, _)| cost)
     }
 }
 

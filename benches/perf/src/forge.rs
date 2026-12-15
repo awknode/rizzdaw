@@ -1,5 +1,6 @@
 //! V13: measure live Forge synthesis separately from setup and print generation.
 pub(super) mod profile;
+mod tail;
 
 use anyhow::{Result, anyhow, ensure};
 use rizz_core::engine_api::{EngineCommandSink, MeterTarget};
@@ -22,6 +23,7 @@ use std::time::{Duration, Instant};
 
 const RATE: u32 = 48_000;
 const BLOCK: usize = 480;
+const RELEASE_WINDOW: (usize, usize) = (32, 600);
 const CONFIG: EngineConfig = EngineConfig::new(RATE, BLOCK);
 const BASE: u128 = 0x937c81e2_4278_4db2_9521_000000000000;
 const HELD: i64 = 30_720; // eight bars, 16 seconds at 120 BPM
@@ -261,6 +263,10 @@ fn active(left: &[f32], right: &[f32]) -> bool {
 }
 
 fn measure(case: Fixture, warm: usize, calls: usize) -> Result<Cost> {
+    Ok(window(case, warm, calls)?.0)
+}
+
+fn window(case: Fixture, warm: usize, calls: usize) -> Result<(Cost, Vec<Duration>)> {
     measure_with(case, warm, calls, || build(case), |plan| case.check(plan))
 }
 
@@ -270,7 +276,7 @@ fn measure_with(
     calls: usize,
     fresh: impl Fn() -> Result<Arc<RenderPlan>>,
     check: impl Fn(&RenderPlan) -> Result<()>,
-) -> Result<Cost> {
+) -> Result<(Cost, Vec<Duration>)> {
     let frames = calls * BLOCK;
     let end = ((warm + calls) * BLOCK) as i64;
     ensure!(calls > 0 && end < FRAMES, "outside held notes");
@@ -349,14 +355,14 @@ fn measure_with(
         }
     }
     ensure!(heard.iter().all(|v| *v), "inactive lane: {heard:?}");
-    Ok(cost(elapsed, &times))
+    Ok((cost(elapsed, &times), times))
 }
 
 pub(super) fn run() -> Result<()> {
     let (warm, calls) = if cfg!(debug_assertions) {
         (8, 12)
     } else {
-        (32, 600)
+        RELEASE_WINDOW
     };
     println!(
         "forge rate={RATE} block={BLOCK} warm={warm} calls={calls} J1 targets: offline>=40x mean<=5% core"
@@ -365,10 +371,11 @@ pub(super) fn run() -> Result<()> {
     for pass in 1..=repeats {
         println!("forge pass {pass}/{repeats}");
         for case in CASES {
-            let c = measure(case, warm, calls)?;
+            let (c, mut times) = window(case, warm, calls)?;
+            let tail = tail::summarize(&mut times, warm, calls, pass);
             let voices: usize = (0..case.tracks).map(|lane| case.voices(lane)).sum();
             println!(
-                "forge {} tracks={} voices={voices} saw_unison={} fx={} offline={:.3}x mean={:.6}ms max={:.6}ms core={:.3}%",
+                "forge {} tracks={} voices={voices} saw_unison={} fx={} offline={:.3}x mean={:.6}ms max={:.6}ms core={:.3}% {tail}",
                 case.name,
                 case.tracks,
                 case.unison,
