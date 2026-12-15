@@ -350,6 +350,7 @@ impl RizzApp {
         }
         let detached = self.shell.mixer_window_detached();
         self.inspect_workspace(ui, workspace);
+        self.library_actions(&ctx, workspace.locked || workspace.host_blocked);
         self.shell
             .finish_mixer_transition(&mut self.session, workspace.locked);
         if detached && !self.shell.mixer_window_detached() && workspace.replace_dock {
