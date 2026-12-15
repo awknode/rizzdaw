@@ -29,6 +29,10 @@ class RoutingProbe(Probe):
         return value
 
 
+class SteadyProbe(RoutingProbe):
+    steady_ghost = True
+
+
 def recipe(revision):
     actions = [dict(op='tempo', bpm=140)]
     actions.extend(dict(op='audio', name=n, file=n + '.wav', start_ticks=0) for n in STEMS)
@@ -265,16 +269,35 @@ def measure(name, full, off, take):
                 passed=leak <= 1e-6 and all(t['passed'] for t in tests.values()))
 
 
-def ghost_depth(keyed, unkeyed, rate):
-    """Six steady-state comparisons inside the 110 ms ghost bursts."""
+def sine_depth(frequency, onset, rate):
+    """Expected power ratio for a linked peak follower driven by a 100 Hz sine."""
+    # The -6 dBFS default means exactly 0.5. The 0.8-amplitude sine
+    # falls below that twice per cycle, even in the middle of a burst.
+    envelope = wet = dry = 0.
+    for i in range(round(rate * .09)):
+        target = min(1., 1.6 * abs(math.sin(math.tau * 100 * i / rate)))
+        seconds = .001 if target > envelope else .04
+        envelope = target + (envelope - target) * math.exp(-1 / (rate * seconds))
+        if i >= round(rate * .04):
+            power = math.sin(math.tau * frequency * (onset + i / rate)) ** 2
+            dry += power
+            wet += power * 10 ** (-12 * envelope / 10)
+    return 10 * math.log10(dry / wet)
+
+
+def ghost_depth(keyed, unkeyed, rate, *, sine_hz=None):
+    """Compare stereo power inside all six bursts, 40–90 ms after onset."""
     demand(len(keyed) == len(unkeyed) == 2 * round(rate * 36 / 7), 'wrong_ghost_span')
-    dips = []
+    dips, expected = [], []
     for i in range(6):
         onset = (i + .25) * 6 / 7
         start, end = (2 * round(rate * (onset + dt)) for dt in (.04, .09))
         on, off = (sum(v*v for v in signal[start:end]) for signal in (keyed, unkeyed))
         dips.append(10 * math.log10(off / on) if on > 0 and off > 0 else None)
-    return dict(dips_db=dips, passed=all(x is not None and 11.9 <= x <= 12.1 for x in dips))
+        expected.append(12. if sine_hz is None else sine_depth(sine_hz, onset, rate))
+    return dict(dips_db=dips, expected_db=expected,
+                passed=all(x is not None and target - .1 <= x <= target + .1
+                           for x, target in zip(dips, expected)))
 
 
 def ghost_controls(ws, log, project, geometry):
@@ -285,11 +308,40 @@ def ghost_controls(ws, log, project, geometry):
         ref = log['controls'][name + '-reference']
         keyed = audio(ws.root / ref['wav'], ref['render'], geometry)
         dry = capture(ws, log, project, geometry, 'no-ghost', name)
-        result[name] = ghost_depth(keyed, dry, geometry[0])
+        result[name] = ghost_depth(keyed, dry, geometry[0], sine_hz={'Bass': 320, 'Pad': 400}[name])
     ghost = capture(ws, log, project, geometry, 'ghost-only')
     result['solo_peak'] = max(map(abs, ghost))
     result['passed'] = result['solo_peak'] == 0 and all(result[n]['passed'] for n in ('Bass', 'Pad'))
     return result
+
+
+def steady_controls(cli, root, original, geometry):
+    """Build a fresh calibration project using the same ops and a flat key."""
+    root.mkdir(mode=0o700)
+    log = dict(phase='blank', commands=[], controls={}, passed=False)
+    record = dict(task='j7', assets=[], transcript=[])
+    try:
+        ws = SteadyProbe(cli, root, None, log, task='j7')
+        project = build(ws, log, record)
+        bindings(project)
+        for name in record['assets']:
+            demand((log['pins'][name] != original['pins'][name]) == (name == 'Ghost.wav'),
+                   'wrong_calibration_stem:' + name)
+        for name in ('Bass', 'Pad'):
+            keyed = capture(ws, log, project, geometry, 'reference', name)
+            dry = capture(ws, log, project, geometry, 'no-ghost', name)
+            label = name + '-no-ghost'
+            demand(log['controls'][label]['render'] == original['controls'][label]['render'],
+                   'calibration_changed_dry_audio:' + name)
+            log[name] = ghost_depth(keyed, dry, geometry[0])
+        ghost = capture(ws, log, project, geometry, 'ghost-only')
+        log['solo_peak'] = max(map(abs, ghost))
+        pins(ws, log)
+        inspect(ws, ws.current, ws.revision)
+        log.update(phase='complete', passed=log['solo_peak'] == 0 and log['Bass']['passed'] and log['Pad']['passed'])
+        return {key: log[key] for key in ('Bass', 'Pad', 'solo_peak', 'passed')}
+    finally:
+        save(root / 'receipts.json', log)
 
 
 def isolate(ws, log, project, mix, render):
@@ -343,10 +395,13 @@ def check(cli, root):
         verify(log, grade, data, render, master)
         log['phase'] = 'controls'
         isolation = isolate(ws, log, project, mix, render)
+        log['phase'] = 'steady'
+        log['steady'] = steady_controls(cli, root / 'steady', log, (render['rate'], render['frames']))
         pins(ws, log)
         inspect(ws, ws.current, ws.revision)
         demand(sha(cli) == log['cli_sha256'], 'cli_changed')
-        log.update(phase='complete', technical=True, musical=grade['passed'], isolation=isolation)
+        log.update(phase='complete', technical=True, musical=grade['passed'],
+                   isolation=isolation and log['steady']['passed'])
     except Exception as e:
         log['errors'].append(f'{type(e).__name__}: {e}')
     finally:

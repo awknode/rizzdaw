@@ -184,7 +184,7 @@ def blank():
         tracks=[], media=[], extensions={}, master=dict(volume_db=0, devices=[])))
 
 
-def routing_stems(root):
+def routing_stems(root, *, plateau=False):
     # Same B8 grid and trigger bursts. A hard start on the sustained tones
     # leaks into the 35–120 Hz onset band; use the spectral fixture's 100 ms
     # fade, complete well before the first kick at 3/14 s.
@@ -195,7 +195,8 @@ def routing_stems(root):
             if name == 'Kick':
                 x = .48 * math.sin(math.tau * 62 * age) * math.sin(math.tau * 10 * age)**2 if age < .05 else 0
             elif name == 'Ghost':
-                x = .8 * math.sin(math.tau * 100 * age) if age < .11 else 0
+                key = 1. if plateau else math.sin(math.tau * 100 * age)
+                x = .8 * key if age < .11 else 0
             else:
                 amp, hz = {'Bass': (.26, 320), 'Pad': (.15, 400), 'Drums': (.05, 3000)}[name]
                 x = amp * math.sin(math.tau * hz * i / 44100)
@@ -211,6 +212,7 @@ def routing_stems(root):
 
 class Workspace:
     style_bank = None
+    steady_ghost = False  # Only the private routing calibration overrides this.
     diagnostics = None  # Private operator checks only; never attach stderr to provider context.
 
     def __init__(self, task, cli, root, fixtures):
@@ -221,7 +223,7 @@ class Workspace:
         self.assets = set()
         song = blank()
         if task == 'j7':
-            routing_stems(root)
+            routing_stems(root, plateau=self.steady_ghost)
             self.assets = {s + '.wav' for s in STEMS}
         elif task != 'j3':
             demand(fixtures is not None, 'missing_fixture')

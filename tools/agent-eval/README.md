@@ -201,8 +201,18 @@ Drums → Parallel (−12 dB):
   treating the nonlinear output as a gain meter.
 - For Bass and Pad, compare the isolated `reference` against `no-ghost`,
   which removes only the muted Ghost clip. Both exclude the audible Kick.
-  Compare stereo power from +40 to +90 ms inside each of six trigger bursts;
-  each depth must be 12 ±0.1 dB. The `ghost-only` master must be exactly silent.
+  Compare stereo power from +40 to +90 ms inside each of six trigger bursts.
+  The 100 Hz sine crosses below the linked 0.5 threshold twice per cycle.
+  Independently predict each dip using the 1 ms attack, 40 ms release and
+  source frequency. Require agreement within 0.1 dB. The `ghost-only` master
+  must be exactly silent.
+
+For steady-state calibration, `steady/` repeats the same routing recipe on
+a fresh blank using flat 0.8-amplitude Ghost bursts. Only the trigger WAV
+changes. The five additional controls verify the identical dry waveforms,
+all twelve **12 ±0.1 dB** steady dips and a silent Ghost-only master. See
+`steady/receipts.json` for the calibration commands. They are outside the
+four-call operator transcript.
 - `merged` subtracts a copy missing just this send from the actual saved
   mix and checks the same direct waveform. Muting the isolated destination
   must leave `off` within 1e−6 peak. The three direct paths must also sum
