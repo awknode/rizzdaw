@@ -381,6 +381,24 @@ impl Welcome {
         matches!(self.page, Page::Choose | Page::Styles | Page::Demos)
     }
 
+    fn collect_style(&mut self) -> Option<PathBuf> {
+        let result = match self.worker.as_ref()?.rx.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return None,
+            result => result.unwrap_or_else(|_| Err("Preview worker stopped".into())),
+        };
+        self.worker = None;
+        match result {
+            Ok(Ready::Preview(version, frames)) if stamp(&self.cli) == Some(version) => {
+                self.cache = Some((version, frames));
+                self.request(true);
+            }
+            Ok(Ready::Preview(..)) => self.message = "Companion changed; preview again".into(),
+            Ok(Ready::Song(path)) => return Some(path),
+            Err(e) => self.message = e,
+        }
+        None
+    }
+
     fn show(&mut self, ctx: &egui::Context, app: &mut RizzApp) {
         self.audio.poll();
         if welcome::take_replay(ctx) {
@@ -432,28 +450,6 @@ impl Welcome {
         }
         let mut open = true;
         let mut song = None;
-        let requested_style = self.style;
-        if let Some(job) = &self.worker {
-            match job.rx.try_recv() {
-                Err(mpsc::TryRecvError::Empty) => {}
-                result => {
-                    self.worker = None;
-                    match result.unwrap_or_else(|_| Err("Preview worker stopped".into())) {
-                        Ok(Ready::Preview(version, frames))
-                            if stamp(&self.cli) == Some(version) =>
-                        {
-                            self.cache = Some((version, frames));
-                            self.request(true);
-                        }
-                        Ok(Ready::Preview(..)) => {
-                            self.message = "Companion changed; preview again".into()
-                        }
-                        Ok(Ready::Song(path)) => song = Some(path),
-                        Err(e) => self.message = e,
-                    }
-                }
-            }
-        }
         let tour = matches!(self.page, Page::Tour(_));
         let mut dismiss = false;
         egui::Window::new(if tour {
@@ -536,11 +532,18 @@ impl Welcome {
             if let Err(e) = self.page.dismiss(&self.preference) {
                 tracing::warn!("Welcome preference: {e}");
             }
-        } else if let Some(path) = song
-            && self.style == requested_style
-            && matches!(self.page, Page::Styles | Page::Demos)
-            && self.worker.is_none()
-        {
+            return;
+        }
+        // Keep Cancel and the starter choices clickable through the release
+        // frame, even if the worker finished while the pointer was down.
+        if self.page == Page::Styles && self.worker.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(50));
+            if ctx.input(|i| i.pointer.any_down()) {
+                return;
+            }
+            song = self.collect_style();
+        }
+        if let Some(path) = song {
             match app.session.open(path) {
                 Ok(()) => self.page = Page::Tour(0),
                 Err(e) => self.message = e,

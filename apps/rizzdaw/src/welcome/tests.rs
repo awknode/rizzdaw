@@ -153,6 +153,43 @@ fn switching_starters_expires_the_cache_and_retires_a_late_song() {
 }
 
 #[test]
+fn cancel_preparation_beats_a_song_ready_on_pointer_release() {
+    let root = Staging::new(&std::env::temp_dir()).unwrap();
+    let mut h = desktop(root.path());
+    let epoch = h.state().1.as_ref().unwrap().session.studio_epoch();
+    let demo = h
+        .state()
+        .0
+        .demos
+        .iter()
+        .find(|(name, _)| *name == "Afterglow")
+        .unwrap()
+        .1
+        .clone();
+    let (tx, rx) = mpsc::channel();
+    let w = &mut h.state_mut().0;
+    w.page = Page::Styles;
+    w.worker = Some(Job {
+        rx,
+        cancel: Arc::default(),
+    });
+    h.run_steps(5);
+    let pos = h.get_by_label("Cancel preparation").rect().center();
+    h.hover_at(pos);
+    h.drag_at(pos);
+    h.run_steps(2);
+    tx.send(Ok(Ready::Song(demo))).unwrap();
+    h.drop_at(pos);
+    h.run_steps(4);
+    let (w, app) = h.state();
+    let session = &app.as_ref().unwrap().session;
+    assert_eq!(session.studio_epoch(), epoch);
+    assert!(session.project_path().is_none());
+    assert_eq!(w.page, Page::Styles);
+    assert!(w.worker.is_none() && w.message.is_empty());
+}
+
+#[test]
 fn welcome_replaced_blank_project_discards_queued_result() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let mut h = desktop(dir.path());
