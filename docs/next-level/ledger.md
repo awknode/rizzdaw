@@ -1368,3 +1368,32 @@ histories. Single and stacked AA voices share the warped table lookup;
 the high-frequency dry fade uses a separate mip. Both new mode strings
 are opt-in. Existing mode indices and defaults are preserved. A fresh
 gate must cover this combined tree, including Prism Relay. Count: 58/64.
+
+### Parallel verification inputs · 2026-12-15
+
+The release DSP run on `9167fd1a` passed 257 tests. In a disposable
+archive of `a505d58a`, the oscillator and table differential suite passed
+24 tests including the side-by-side published source. It compared 59,046
+stereo frames exactly. All 24 stationary sync/mirror pairs had identical
+printed metrics for both implementations (16.82–55.67 dB improvement,
+at most 0.20 dB harmonic change at log precision). These are DSP checks;
+the full candidate gate and performance results are separate.
+
+The [frontend integration](frontend-consumption.md) at `3447e6de` joins
+`adf36bc4` (T-297), `de8a3059` (T-298), `35039e23` (T-299) and `87c47c73`
+(T-300). It is a separate private test input. Engine observers need the
+shared insert telemetry from `720e8c06`. Capture refuses invalid active
+frames, stale publication after a plugin checkpoint and a punch that would
+change a curved segment outside the recording. Independent review covered
+the VM migration, live capture, receipt and keyed device changes.
+
+`cargo tree --locked --offline -p rizz-vm --edges normal,build --prefix none`
+resolved 28 package names by default, 81 with `--features engine`, and 81
+with `--features engine,rizz-dsp/nl2-effects`. No egui, eframe, wgpu, winit
+or rizz-ui dependencies appeared. Both standalone lockfiles resolve with
+the GUI and performance UI features. Formatting, diff, asset and clean-room
+checks passed (2,283 files scanned); 19 Windows worksheet blocks parsed.
+`git merge-tree` joined this input and `a505d58a` cleanly. With Windows
+`a7c2bc47`, only `crates/rizz-media/src/decode.rs` conflicted. Use both
+contracts in the shared decoder, preserve Rune's selected-packet limit and
+rerun native preview, cancellation and full-import checks after integration.
