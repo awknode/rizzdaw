@@ -169,6 +169,16 @@ pub(super) fn score(
     } else if let Some(slot) = data.get("org.rizzdaw.forge") {
         serde_json::from_value(slot["id"].clone()).map_err(|_| "invalid Forge device")?
     } else {
+        // A detached print still carries padding. Never count it as ordinary audio.
+        for clip in track.clips() {
+            if let Some(raw) = clip.passthrough().as_json() {
+                let data: Value =
+                    serde_json::from_str(raw).map_err(|_| "unreadable clip extensions")?;
+                if data.get(rizz_engine::forge_score::KEY).is_some() {
+                    return Err("Forge score without an instrument owner".into());
+                }
+            }
+        }
         return Ok(None);
     };
     let [wrapper] = track.clips() else {
@@ -189,6 +199,7 @@ fn noise_rise(doc: &Document, track: &Track, start: i64, end: i64) -> Result<boo
     let slot = &data["org.rizzdaw.forge"];
     let settings = &slot["patch"]["set"];
     if slot["enabled"] != true
+        || settings["filter1.mode"] != "low"
         || settings["osc1.table"] != "White Rapids"
         || settings["osc2.level"].as_f64() != Some(0.)
         || track.clips().len() != 1

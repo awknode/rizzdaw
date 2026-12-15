@@ -183,7 +183,7 @@ fn talking_bass_recognizes_a7_formant_motion_by_destination_and_rate() {
 }
 
 // A structurally valid score with one bar of wrapper padding on either side.
-fn printed(name: &str, shape: &str, duration: i64) -> (Document, Track, MediaId) {
+fn printed(name: &str, shape: &str, duration: i64, mode: &str) -> (Document, Track, MediaId) {
     let (doc, track) = fixture();
     let media = track.clips()[0].media();
     let device = DeviceId::new();
@@ -191,7 +191,7 @@ fn printed(name: &str, shape: &str, duration: i64) -> (Document, Track, MediaId)
         json!({"target":target,"points":[
         {"tick":3840,"value":low,"shape":shape},{"tick":19199,"value":high,"shape":"linear"}]})
     };
-    let fields = json!({"org.rizzdaw.forge":{"id":device,"version":1,"enabled":true,"patch":{"version":1,"set":{"osc1.table":"White Rapids","osc2.level":0.}}},
+    let fields = json!({"org.rizzdaw.forge":{"id":device,"version":1,"enabled":true,"patch":{"version":1,"set":{"osc1.table":"White Rapids","osc2.level":0.,"filter1.mode":mode}}},
         "org.rizzdaw.forge-lanes":{"version":1,"lanes":[lane("forge.filter1.cutoff",160.,14000.),lane("forge.osc1.level",0.01,0.42),lane("forge.osc1.pos",0.1,0.95)]}});
     let pattern = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
         "version":1,"bars":4,"step":240,"root":0,"scale":"Chromatic","tone":"Silk",
@@ -233,7 +233,7 @@ fn printed(name: &str, shape: &str, duration: i64) -> (Document, Track, MediaId)
 #[test]
 fn sidechain_ignores_both_ends_of_forge_wrapper_padding() {
     for (printed_name, other) in [("Bass", "Kick"), ("Kick", "Bass")] {
-        let (doc, track, media) = printed(printed_name, "linear", 15360);
+        let (doc, track, media) = printed(printed_name, "linear", 15360, "low");
         let doc = doc.with_track(track.into());
         for start in [0, 3840, 19200] {
             let clip = Clip::new(ClipId::new(), media, Ticks(start), Ticks(3840)).unwrap();
@@ -249,13 +249,31 @@ fn sidechain_ignores_both_ends_of_forge_wrapper_padding() {
 }
 
 #[test]
+fn sidechain_refuses_ownerless_scores_on_either_track() {
+    for (name, other) in [("Bass", "Kick"), ("Kick", "Bass")] {
+        let (doc, track, media) = printed(name, "linear", 15360, "low");
+        let mut data: Value = serde_json::from_str(track.passthrough().as_json().unwrap()).unwrap();
+        data.as_object_mut().unwrap().remove("org.rizzdaw.forge");
+        let orphan = track.with_passthrough(Passthrough::from_json(data.to_string()));
+        let intro = Clip::new(ClipId::new(), media, Ticks(0), Ticks(3840)).unwrap();
+        let plain = Track::new(TrackId::new(), other, Rgb::new(0, 0, 0)).with_clip(intro.into());
+        let doc = doc.with_track(orphan.into()).with_track(plain.into());
+        assert!(
+            propose(&doc, "sidechain-bass", &[])
+                .unwrap_err()
+                .contains("without an instrument owner")
+        );
+    }
+}
+
+#[test]
 fn build_signature_requires_linear_ramps_full_note_and_drum_snapshot() {
     use rizz_engine::rack::Rack;
     let args = ["first=2", "bars=4"];
     let mut rack = Rack::preset("empty").unwrap();
     crate::rack::apply_build(&mut rack, 4).unwrap();
-    let build = |shape: &str, duration: i64| {
-        let (doc, rise, media) = printed("FX Rise 2", shape, duration);
+    let build = |shape: &str, duration: i64, mode: &str| {
+        let (doc, rise, media) = printed("FX Rise 2", shape, duration, mode);
         let doc = doc.with_track(rise.into());
         assert!(propose(&doc, "add-build", &args).is_err());
         let clip = Clip::new(ClipId::new(), media, Ticks(3840), Ticks(15360))
@@ -267,13 +285,14 @@ fn build_signature_requires_linear_ramps_full_note_and_drum_snapshot() {
             Track::new(TrackId::new(), "Snare Build 2", Rgb::new(0, 0, 0)).with_clip(clip.into());
         doc.with_track(roll.into())
     };
-    let doc = build("linear", 15360);
+    let doc = build("linear", 15360, "low");
     assert!(propose(&doc, "add-build", &args).unwrap().is_none());
     assert!(propose(&doc, "add-build", &["first=2", "bars=8"]).is_err());
     for altered in [
-        build("step", 15360),
-        build("curved", 15360),
-        build("linear", 960),
+        build("step", 15360, "low"),
+        build("curved", 15360, "low"),
+        build("linear", 960, "low"),
+        build("linear", 15360, "off"),
     ] {
         assert!(
             propose(&altered, "add-build", &args)
