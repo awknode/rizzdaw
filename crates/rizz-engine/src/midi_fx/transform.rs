@@ -212,6 +212,8 @@ impl Arp {
                         -delay
                     };
                 let gate = ((cell * i64::from(self.gate) + 50) / 100).max(1);
+                // Bound the notes sampled at each grid point, not all attacks
+                // between points. A note already released cannot join the pool.
                 active.retain(|n| n.start + n.duration > at);
                 while let Some(&n) = pending.next_if(|n| n.start <= at) {
                     if n.start + n.duration > at {

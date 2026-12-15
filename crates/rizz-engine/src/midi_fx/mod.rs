@@ -2,9 +2,11 @@
 //! Run before tick-to-frame conversion, placement, voice allocation and chase.
 //! A chain belongs to a track; its clock and seeded counters restart per clip.
 
+mod resolved;
 #[cfg(test)]
 mod tests;
 mod transform;
+pub use resolved::Resolved;
 
 use crate::music::{MAX_PATTERN_BARS, scale::ProjectKey};
 use rizz_core::{Passthrough, Track, time::TICKS_PER_BAR};
@@ -168,6 +170,11 @@ fn decode(raw: &str) -> Result<Chain, String> {
         if !row.starts_with('{') {
             return Err(rizz_score_wire::Invalid);
         }
+        for token in ["mode", "curve"] {
+            if rizz_score_wire::field(row, token)?.is_some_and(|value| !value.starts_with('"')) {
+                return Err(rizz_score_wire::Invalid);
+            }
+        }
         if let Some(intervals) = rizz_score_wire::field(row, "intervals")? {
             bounded(intervals, MAX_INTERVALS, |_| Ok(()))?;
         }
@@ -211,27 +218,14 @@ impl Chain {
         &self.0
     }
 
-    pub fn from_value(mut value: Value) -> Result<Self, String> {
-        if value["version"].as_u64() != Some(1) || value.as_object().is_none_or(|o| o.len() != 2) {
-            return Err("Expected MIDI FX v1".into());
-        }
-        let rows = value
-            .get_mut("effects")
-            .and_then(Value::as_array_mut)
-            .filter(|a| a.len() <= MAX_EFFECTS)
-            .ok_or("Expected up to eight MIDI effects")?;
-        let mut effects = Vec::with_capacity(rows.len());
-        for row in rows {
-            if !row.is_object()
-                || row["intervals"]
-                    .as_array()
-                    .is_some_and(|a| a.len() > MAX_INTERVALS)
-            {
-                return Err("Invalid MIDI effect object or too many intervals".into());
-            }
-            effects.push(serde_json::from_value(row.take()).map_err(|e| e.to_string())?);
-        }
-        Self::new(effects)
+    /// Validate the compact representation of a pre-parsed proposal. Use
+    /// `read` on saved data, where duplicate keys and raw size matter.
+    pub fn from_value(value: Value) -> Result<Self, String> {
+        let mut bytes = [0u8; MAX_BYTES];
+        let mut sink = &mut bytes[..];
+        serde_json::to_writer(&mut sink, &value).map_err(|_| "MIDI FX object exceeds 16 KiB")?;
+        let len = MAX_BYTES - sink.len();
+        decode(std::str::from_utf8(&bytes[..len]).map_err(|_| "Invalid MIDI FX text")?)
     }
 
     pub fn to_value(&self) -> Value {

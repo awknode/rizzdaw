@@ -345,6 +345,32 @@ fn wire_keeps_unrelated_bytes_and_rejects_duplicates() {
 }
 
 #[test]
+fn sampled_pool_and_wire_have_independent_limits() {
+    let chain = Chain::new(vec![arp(Mode::Up, 0)]).unwrap();
+    let mut notes = vec![note(0, 480, 60, 100); 128];
+    assert!(chain.transform(&notes, 480, None).is_ok());
+    notes.push(note(0, 1, 61, 100));
+    assert!(chain.transform(&notes, 480, None).is_err());
+    notes[128].start = 1;
+    assert!(chain.transform(&notes, 480, None).is_ok());
+
+    let short = chain.to_value().to_string();
+    let padded = short.replacen(
+        '{',
+        &format!("{{{}", " ".repeat(MAX_BYTES - short.len())),
+        1,
+    );
+    assert_eq!(decode(&padded).unwrap(), chain);
+    assert!(decode(&padded.replacen('{', "{ ", 1)).is_err());
+    let mut invalid = chain.to_value();
+    invalid["effects"][0]["mode"] = json!({"up":null});
+    assert!(Chain::from_value(invalid).is_err());
+    let mut oversized = chain.to_value();
+    oversized["effects"][0]["division"] = json!("1".repeat(MAX_BYTES));
+    assert!(Chain::from_value(oversized).unwrap_err().contains("16 KiB"));
+}
+
+#[test]
 fn reject_invalid_or_future_records_without_overwriting_them() {
     let eight = vec![Effect::Scale {}; 8];
     assert!(Chain::new(eight).is_ok());
