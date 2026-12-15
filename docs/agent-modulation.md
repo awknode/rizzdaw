@@ -59,6 +59,9 @@ followers and insert targets are excluded on these tracks.
 Repeated edits to the same track in a recipe share one print of the final
 score, even across a rename.
 Attached WAV inputs and prints share 64 MiB including tail and header reservations.
+Changing `tempo` regenerates every supported enabled Forge print at the
+final tempo. The same shared limit applies. Direct clip edits on a backing
+are rejected, since moving or trimming it would invalidate the saved score.
 To return a patterned LFO to free rate, set `"lfo1.pattern":null` and
 `"lfo1.sync":"free"` together. Other controls retain their previous values.
 Conversion rejects frozen sources, hosted plug-ins and unresolved inputs.

@@ -312,6 +312,40 @@ fn saved_forge_lane_reprint_preserves_overlapping_sources_and_rejects_stale_wrap
     assert_eq!(settings["id"], before[SLOT]["id"]);
     assert_eq!(settings["patch"]["set"]["filter1.cutoff"], 0.4);
     assert_eq!(settings["patch"]["set"]["osc1.pos"], 0.25);
+    let wrapper = &after["clips"][0];
+    let damaged=json!({"version":1,"actions":[{"op":"clip","track":"Lead","clip":wrapper["id"],"gain_db":-6}]}).to_string();
+    let error = s.call(
+        &["apply", "legacy.rizz", "-", "damage.rizz"],
+        &damaged,
+        false,
+    );
+    assert_eq!(error["error"]["index"], 0);
+    assert!(
+        error["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("backing")
+    );
+    assert!(!s.0.join("damage.rizz").exists());
+    let tempo = json!({"version":1,"actions":[{"op":"tempo","bpm":157}]}).to_string();
+    s.call(
+        &["apply", "legacy.rizz", "-", "faster.rizz.json"],
+        &tempo,
+        true,
+    );
+    let faster = s.data("faster.rizz.json");
+    let reprinted = &faster["project"]["tracks"][0]["clips"][0];
+    assert_eq!(reprinted["id"], wrapper["id"]);
+    assert_eq!(reprinted[KEY]["clips"], wrapper[KEY]["clips"]);
+    assert_ne!(reprinted[KEY]["renderKey"], wrapper[KEY]["renderKey"]);
+    let path = s.0.join("faster.rizz.json");
+    let host = rizzdaw_cli::forge::ProjectForge::new(&path, &NoCodec, &factory);
+    let verified = rizz_persist::open_project(&path, &host).unwrap();
+    assert_eq!(verified.document.tempo().get(), 157.);
+    assert_eq!(
+        verified.document.tracks()[0].native_instrument(),
+        track.native_instrument()
+    );
     for field in ["version", "moved", "stale", "disabled"] {
         let mut bad = two.clone();
         let track = &mut bad["project"]["tracks"][0];

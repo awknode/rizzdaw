@@ -139,6 +139,7 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
     let mut audio = edit::AudioInputs::new(source);
     let mut forge = forge::Drafts::new(saved, &original);
     let mut timing_change = None;
+    let mut tempo_change = None;
     let mut remaining = ACTION_LIMIT;
     for (index, action) in recipe.actions.iter().enumerate() {
         let cost = if action.value["op"] == "routing_recipe" {
@@ -194,6 +195,13 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
                 .require_owner(&doc, index, &action.value)
                 .map_err(|e| invalid_action(index, e))?;
         }
+        match action.value["op"].as_str() {
+            Some("tempo") => tempo_change = Some(index),
+            Some("clip" | "trim" | "crossfade" | "uncrossfade") => {
+                forge.protect_backing(&doc, index, &action.value)?
+            }
+            _ => {}
+        }
         doc = step(&doc, action, &mut audio, &mut extensions)
             .map_err(|message| invalid_action(index, message))?;
         // MIDI edits already validate the whole arrangement. Later moves,
@@ -218,6 +226,9 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
         crate::studio::validate_budget(&doc).map_err(|message| invalid_action(index, message))?;
     }
     let mut prints = None;
+    if let Some(index) = tempo_change {
+        forge.retime(&doc, index)?;
+    }
     if forge.changed() {
         forge.preflight(&doc, audio.remaining())?;
         if let Some(path) = output {

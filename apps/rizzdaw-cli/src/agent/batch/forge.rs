@@ -174,6 +174,63 @@ impl<'a> Drafts<'a> {
         !self.active.is_empty()
     }
 
+    /// Tempo belongs to every score's render key. Validate against the old
+    /// clock, then preflight and print just once at the final tempo. Even at
+    /// the minimum rate, seven 30-second tails exceed the recipe budget.
+    pub(super) fn retime(&mut self, doc: &Document, index: usize) -> Result<()> {
+        if doc.tempo() == self.original.tempo() {
+            return Ok(());
+        }
+        let minimum_bytes = 44_100 * 8 * 30;
+        let limit = (super::super::catalog::AUDIO_LIMIT / minimum_bytes) as usize;
+        let owners: Vec<_> = self
+            .saved
+            .iter()
+            .filter_map(|(&owner, slot)| slot.enabled.then_some(owner))
+            .take(limit + 1)
+            .collect();
+        if owners.len() > limit {
+            return Err(super::invalid_action(
+                index,
+                "bpm: Forge compatibility prints exceed 64 MiB per recipe".into(),
+            ));
+        }
+        for owner in owners {
+            self.select(owner, index).map_err(|why| {
+                super::invalid_action(
+                    index,
+                    format!("bpm: cannot reprint Forge track {owner}: {why}"),
+                )
+            })?;
+        }
+        Ok(())
+    }
+
+    /// A printed clip isn't the editable source. Even a legacy clip action
+    /// without an explicit `forge` op must not strand the embedded score.
+    pub(super) fn protect_backing(
+        &self,
+        doc: &Document,
+        index: usize,
+        action: &Value,
+    ) -> Result<()> {
+        if self.saved.is_empty() {
+            return Ok(());
+        }
+        let Some(name) = action["track"].as_str() else {
+            return Ok(());
+        };
+        let i = edit::track_index(doc, name).map_err(|why| super::invalid_action(index, why))?;
+        let id = doc.tracks()[i].id();
+        if self.saved.get(&id).is_some_and(|slot| slot.enabled) {
+            return Err(super::invalid_action(
+                index,
+                "clip: edit Forge settings instead of changing its compatibility backing".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn render(&self, doc: &Document, dir: &Path) -> Result<(Document, Prints)> {
         let mut result = doc.clone();
         let name = format!("Forge-{}", ProjectId::new());
