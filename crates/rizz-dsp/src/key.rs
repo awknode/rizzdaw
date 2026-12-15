@@ -39,7 +39,7 @@ pub fn help(key: &str) -> Option<&'static str> {
 pub fn supports_key(kind: BuiltinKind) -> bool {
     matches!(
         kind,
-        BuiltinKind::Compressor | BuiltinKind::Gate | BuiltinKind::Pump
+        BuiltinKind::Compressor | BuiltinKind::Gate | BuiltinKind::Pump | BuiltinKind::Squash
     )
 }
 
@@ -137,6 +137,21 @@ mod tests {
         BuiltinKind::{Compressor, Gate},
         processor::ParamBlock,
     };
+
+    #[test]
+    fn external_key_selectors_are_routable() {
+        for kind in crate::available_builtins() {
+            let selectable = crate::builtin_params(kind)
+                .iter()
+                .any(|d| d.key == "key" && d.choices == ["internal", "external"]);
+            // Pump is triggered by routing alone, without a selector.
+            assert_eq!(
+                super::supports_key(kind),
+                selectable || kind == rizz_core::BuiltinKind::Pump,
+                "{kind:?}"
+            );
+        }
+    }
 
     #[test]
     fn right_key_controls_both_channels() {

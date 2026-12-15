@@ -134,6 +134,62 @@ fn copy(kind: K, key: &str) -> Option<(&'static str, &'static str)> {
             "Chooses a moving filter response or a vowel resonance.",
             "Choose formant before moving Vowel.",
         ),
+        (K::FreqShift, "mode") => (
+            "Shifts the spectrum in one direction or creates two sidebands with a ring modulator.",
+            "Compare Shift and Ring on a sustained chord.",
+        ),
+        (K::FreqShift, "shift_hz") => (
+            "Adds the same frequency offset to each partial in Shift mode.",
+            "Try a small negative offset on a drum loop.",
+        ),
+        (K::FreqShift, "fine_hz") => (
+            "Adds a fine offset to the main shift in hertz.",
+            "Try half a hertz with Mix at 50% for slow beating.",
+        ),
+        (K::FreqShift, "carrier_hz") => (
+            "Sets the spacing of the two sidebands in Ring mode.",
+            "Tune the carrier to a note in the bass line.",
+        ),
+        (K::FreqShift, "feedback") => (
+            "Returns processed sound to the shifter input.",
+            "Raise slowly to build a staircase of shifted tones.",
+        ),
+        (K::Transient, "attack_db") => (
+            "Boosts or softens the front of each hit.",
+            "Reduce it to round off a sharp drum attack.",
+        ),
+        (K::Transient, "sustain_db") => (
+            "Adjusts the decaying portion of each hit.",
+            "Lower it to shorten the room sound after a snare.",
+        ),
+        (K::Formant, "mode") => (
+            "Chooses vowel resonances or a comb of regularly spaced notches.",
+            "Compare both modes on a bright sustained note.",
+        ),
+        (K::Formant, "morph") => (
+            "Moves continuously through A, E, I, O and U resonances.",
+            "Map a slow tempo-synced LFO to this control.",
+        ),
+        (K::Formant, "shift_st") => (
+            "Transposes the vowel resonances in semitones.",
+            "Lower by an octave to darken the vowel.",
+        ),
+        (K::Formant, "tuning") => (
+            "Selects a frequency in hertz or a note number for the comb.",
+            "Use Note for a pitched sound and Frequency for fine sweeps.",
+        ),
+        (K::Formant, "frequency_hz") => (
+            "Spaces the comb notches in hertz in Frequency mode.",
+            "Sweep slowly over a held chord.",
+        ),
+        (K::Formant, "note") => (
+            "Tunes the comb by note number in Note mode.",
+            "Start at 69 for a 440 Hz spacing.",
+        ),
+        (K::Formant, "feedback") => (
+            "Sets the amount and polarity of comb feedback.",
+            "Compare opposite signs at the same setting.",
+        ),
         (_, "mode") => (
             "Chooses which frequencies the filter passes or reshapes.",
             "Use high-pass to remove low rumble.",

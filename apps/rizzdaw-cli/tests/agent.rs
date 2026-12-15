@@ -1272,3 +1272,81 @@ fn never_replaces_a_file_or_relocates_media() {
     assert_eq!(fs::read_dir(&s.0).unwrap().count(), 3);
     assert_eq!(fs::read_dir(s.0.join("nested")).unwrap().count(), 0);
 }
+
+#[test]
+fn rune_effects_catalog_and_compressed_round_trip_follow_the_registry() {
+    let s = Session::new();
+    let catalog = s.call(&["actions"], "", true);
+    let enabled = rizz_dsp::available_builtins().any(|k| k == rizz_core::BuiltinKind::FreqShift);
+    let mut actions = Vec::new();
+    for (kind, params) in [
+        (
+            "builtin.freq_shift",
+            json!({"mode":"ring","shift_hz":-75.5,"fine_hz":1.25,"carrier_hz":220.,"feedback":25.,"mix":50.}),
+        ),
+        (
+            "builtin.transient",
+            json!({"attack_db":-3.,"sustain_db":2.,"output_db":-4.,"mix":75.}),
+        ),
+        (
+            "builtin.formant",
+            json!({"mode":"comb","morph":0.75,"shift_st":3.,"resonance":0.5,"tuning":"note","frequency_hz":110.,"note":57.,"feedback":-0.5}),
+        ),
+    ] {
+        let table = catalog["builtins"].get(kind);
+        assert_eq!(table.is_some(), enabled, "{kind}");
+        let action = json!({"op":"insert","track":null,"type":kind,"params":params});
+        if enabled {
+            let descs = table.unwrap().as_object().unwrap();
+            assert_eq!(descs.len(), params.as_object().unwrap().len());
+            assert!(
+                params
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .all(|k| descs.contains_key(k))
+            );
+            actions.push(action);
+        } else {
+            s.apply(json!([action]), false);
+            s.apply(json!([{"op":"insert","track":null,"type":kind}]), false);
+            assert!(!s.0.join("out.rizz").exists());
+        }
+    }
+    if enabled {
+        s.apply(json!(actions), true);
+        let view = s.call(&["inspect", "out.rizz"], "", true);
+        let chain = view["master"]["devices"].as_array().unwrap();
+        assert_eq!(chain.len(), 3);
+        // Recipes and persisted projects spell choices by token. The
+        // inspector projects the decoded plain values used by the DSP.
+        actions[0]["params"]["mode"] = json!(1.0);
+        actions[2]["params"]["mode"] = json!(1.0);
+        actions[2]["params"]["tuning"] = json!(1.0);
+        for (device, action) in chain.iter().zip(actions) {
+            assert_eq!(device["type"], action["type"]);
+            assert_eq!(device["params"], action["params"]);
+        }
+    } else {
+        let mut project = s.data("in.rizz.json");
+        let id = DeviceId::new();
+        let slot = json!({"type":"builtin.formant","id":id,"enabled":true,
+            "params":{"mode":"comb","future":{"version":4}},"vendor":"keep"});
+        project["project"]["master"]["devices"] = json!([slot]);
+        fs::write(s.0.join("in.rizz.json"), project.to_string()).unwrap();
+        s.apply(
+            json!([{"op":"device","track":null,"device":id,"enabled":false}]),
+            false,
+        );
+        assert!(!s.0.join("out.rizz").exists());
+        s.call(
+            &["apply", "in.rizz.json", "-", "copy.rizz.json"],
+            &json!({"version":1,"actions":[{"op":"master","volume_db":-3}]}).to_string(),
+            true,
+        );
+        assert_eq!(
+            s.data("copy.rizz.json")["project"]["master"]["devices"][0],
+            slot
+        );
+    }
+}

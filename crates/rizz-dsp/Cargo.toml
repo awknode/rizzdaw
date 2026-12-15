@@ -14,6 +14,9 @@ publish.workspace = true
 test-devices = []
 # Explicit red-test target for the V0 interfaces, before engine registration.
 forge-contracts = []
+# Enable the X6–X8 registry in a combined build. Both frontends consume this
+# same feature; the standard NL1 build keeps the three identities reserved.
+nl2-effects = []
 
 [[test]]
 name = "forge_contracts"

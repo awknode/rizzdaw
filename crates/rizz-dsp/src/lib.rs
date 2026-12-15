@@ -42,6 +42,10 @@ pub mod equalizer;
 mod filter;
 pub mod flanger;
 pub mod forge;
+#[cfg(feature = "nl2-effects")]
+pub mod formant;
+#[cfg(feature = "nl2-effects")]
+pub mod freq_shift;
 mod gain_pan;
 pub mod gate;
 pub mod imager;
@@ -60,6 +64,8 @@ pub mod shaper;
 mod smoother;
 pub mod squash;
 pub mod template_effect;
+#[cfg(feature = "nl2-effects")]
+pub mod transient;
 mod util;
 pub mod zdf;
 
@@ -112,6 +118,13 @@ pub fn builtin_params(kind: BuiltinKind) -> &'static [ParamDesc] {
         BuiltinKind::Crush => crush::params(),
         BuiltinKind::Squash => squash::params(),
         BuiltinKind::AutoFilter => auto_filter::params(),
+        #[cfg(feature = "nl2-effects")]
+        BuiltinKind::FreqShift => freq_shift::params(),
+        #[cfg(feature = "nl2-effects")]
+        BuiltinKind::Transient => transient::params(),
+        #[cfg(feature = "nl2-effects")]
+        BuiltinKind::Formant => formant::params(),
+        #[cfg(not(feature = "nl2-effects"))]
         BuiltinKind::FreqShift | BuiltinKind::Transient | BuiltinKind::Formant => &[],
     }
 }
@@ -148,6 +161,13 @@ pub fn create_builtin(kind: BuiltinKind) -> Result<Box<dyn Processor>, &'static 
         BuiltinKind::AutoFilter => {
             return Err("Auto Filter requires the transport-aware processor factory");
         }
+        #[cfg(feature = "nl2-effects")]
+        BuiltinKind::FreqShift => freq_shift::create(),
+        #[cfg(feature = "nl2-effects")]
+        BuiltinKind::Transient => transient::create(),
+        #[cfg(feature = "nl2-effects")]
+        BuiltinKind::Formant => formant::create(),
+        #[cfg(not(feature = "nl2-effects"))]
         BuiltinKind::FreqShift | BuiltinKind::Transient | BuiltinKind::Formant => {
             return Err("This effect is not available in this build");
         }
@@ -157,6 +177,49 @@ pub fn create_builtin(kind: BuiltinKind) -> Result<Box<dyn Processor>, &'static 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rune_pedal_keys_match_the_processing_registry() {
+        let enabled = cfg!(feature = "nl2-effects");
+        assert_eq!(available_builtins().count(), if enabled { 24 } else { 21 });
+        for (kind, keys) in [
+            (
+                BuiltinKind::FreqShift,
+                "mode shift_hz fine_hz carrier_hz feedback mix",
+            ),
+            (BuiltinKind::Transient, "attack_db sustain_db mix output_db"),
+            (
+                BuiltinKind::Formant,
+                "mode morph shift_st resonance tuning frequency_hz note feedback",
+            ),
+        ] {
+            assert_eq!(available_builtins().any(|k| k == kind), enabled);
+            if !enabled {
+                assert!(builtin_params(kind).is_empty());
+                assert!(create_builtin(kind).is_err());
+                continue;
+            }
+            let mut effect = create_builtin(kind).unwrap();
+            assert!(
+                effect
+                    .params()
+                    .iter()
+                    .map(|d| d.key)
+                    .eq(keys.split_ascii_whitespace())
+            );
+            for (rate, delay) in [(48000, 128), (192000, 256), (96000, 128)] {
+                effect.set_sample_rate(rate, 480);
+                assert_eq!(
+                    effect.latency_samples(),
+                    if kind == BuiltinKind::FreqShift {
+                        delay
+                    } else {
+                        0
+                    }
+                );
+            }
+        }
+    }
 
     #[test]
     fn all_descriptor_tables_are_valid() {
