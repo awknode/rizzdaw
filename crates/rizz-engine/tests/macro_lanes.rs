@@ -135,12 +135,16 @@ fn render(manual: f32, lane: bool, moving: bool, monitor: Option<f32>, block: us
 fn compensated_steps_match_manual_with_no_modulators() {
     let low = render(0.25, false, false, None, 256);
     let high = render(0.75, false, false, None, 256);
-    for block in [64, 71, 256, 480, 4096] {
+    for block in [64, 71, 256, 480, 512, 4096] {
         let a = render(0.5, true, false, None, block);
         // 20 ticks at 120 BPM = 500 frames plus 64 frames of PDC.
         assert_eq!(&a[64..564], &low[64..564]);
         assert_eq!(&a[564..], &high[564..]);
         assert_eq!((a[563], a[564]), (0.5, -0.5));
+        // Without M2 offsets there is no coincidental equality at expiry:
+        // 250 ms at 48 kHz, starting after 64 frames of compensation.
+        let monitored = render(0.5, true, false, Some(1.), block);
+        assert_eq!((monitored[12063], monitored[12064]), (-1., -0.5));
     }
 }
 #[test]

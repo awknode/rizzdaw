@@ -434,5 +434,23 @@ mod tests {
         for key in ["vendor", "org.rizzdaw.effect-lanes"] {
             assert_eq!(saved[key], fields[key]);
         }
+        // After reopen, the legacy extension map must not resurrect the
+        // final deleted lane when the edited track omits its field.
+        let mut cleared = written.clone();
+        cleared.points.clear();
+        let generation = s.edit_generation().unwrap();
+        commit(&mut s, id, generation, cleared).unwrap();
+        s.apply(ModelAction::Undo).unwrap();
+        assert_eq!(read(&s), written);
+        s.apply(ModelAction::Redo).unwrap();
+        s.save_as(&path).unwrap();
+        s.finish_save().unwrap();
+        s.open(&path).unwrap();
+        let track = s.document().track(id).unwrap();
+        assert!(Lanes::read(track).unwrap().lanes.is_empty());
+        let remaining: Value =
+            serde_json::from_str(track.passthrough().as_json().unwrap()).unwrap();
+        assert!(remaining.get(rizz_engine::rack::macro_lanes::KEY).is_none());
+        assert_eq!(remaining["vendor"], fields["vendor"]);
     }
 }

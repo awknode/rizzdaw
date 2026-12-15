@@ -357,6 +357,7 @@ impl Session {
             data.remove("org.rizzdaw.mix");
             data.remove(track_tone::KEY);
             data.remove(rizz_engine::mix::MusicRack::KEY);
+            data.remove(rizz_engine::rack::macro_lanes::KEY);
         }
         // Snapshot-owned removals must survive a subsequent save.
         for data in ext.clips.values_mut() {
