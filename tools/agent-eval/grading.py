@@ -137,6 +137,10 @@ def grade(task, data):
             check('detected_rates', count, 2, 32)
         elif task == 'j7':
             check('tempo', data['inspect']['tempo_bpm'], 140, 140)
+            require('distinct_ids', all(r['id'] for r in rows) and len({r['id'] for r in rows}) == len(rows))
+            require('routing_roles', route('space')['role'] == route('parallel')['role'] == 'Return'
+                    and route('drum bus')['role'] == 'Group')
+            require('source_clips', all(tracks[n]['clips'] for n in ('kick', 'ghost', 'bass', 'pad', 'drums')))
             require('ghost_muted', tracks['ghost']['mute'])
             check('drum_fader', tracks['drums']['volume_db'], -60, -60)
             require('return_order', chain('space')[:2] == ['builtin.reverb', 'builtin.equalizer'])
@@ -150,8 +154,16 @@ def grade(task, data):
             require('different_levels', levels[0] != levels[1])
             send('drums', 'parallel', 'PreFader')
             require('drum_bus', route('drums')['output'] == tracks['drum bus']['id'])
-            require('compressor_key', 'builtin.compressor' in chain('drum bus') and any(
-                k['source'] == tracks['kick']['id'] for k in route('drum bus')['device_keys']))
+            compressors = {d['id'] for d in tracks['drum bus']['devices']
+                           if d['type'] == 'builtin.compressor' and d['enabled'] is True}
+            require('compressor_key', any(k['source'] == tracks['kick']['id'] and k['device'] in compressors
+                                          for k in route('drum bus')['device_keys']))
+            kicks = data['master']['kicks']
+            check('half_time_kicks', len(kicks), 6, 6)
+            rate = data['master']['sample_rate_hz']
+            gap = rate * 120 / 140
+            check('max_kick_spacing_error', max(abs((b['at_sample'] - a['at_sample']) / gap - 1)
+                                                 for a, b in zip(kicks, kicks[1:])), 0, .05)
             for name in ('space', 'parallel'):
                 check(name + '_peak_dbfs', data[name]['sample_peak_dbfs'], -90, 6)
         elif task == 'house':
