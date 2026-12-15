@@ -313,7 +313,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | U5 | T-267 | A → lead | A | accepted | [Relative drag review](../evidence/nl1-snapshot-review.md) and [rack controls review](../evidence/nl1-rack-controls-review.md). All 11 targeted results confirmed on `5b3f25d`, including `7b0040c` exact percentage entry and reset. V10 consumes shared controls for the Forge editor |
 | U1 | T-268 | F → A | A | accepted | [Factory chooser review](../evidence/nl1-shelf-review.md). Eight startup tests passed at `6409db5`, including Signal Hill full mix, real companion preview, creation and target protection. [First-run guide](../first-run.md) |
 | U2 | T-269 | F → A | A | active | [Keyboard preview and cancellation](../evidence/nl1-boundaries-listening.md) `edaabb0` passed Space, clean Enter, project changes and late preview checks. Forge presets await V12 |
-| M5 | T-270 | A | lead | active | [Flow project limit, discovery](../evidence/nl1-boundaries-review.md) and rendered LFO, follower and generator tests passed. `5749c37` rack automation under review. Forge targets await V9 |
+| M5 | T-270 | A | lead | active | [Flow project limit, discovery](../evidence/nl1-boundaries-review.md) and [rack automation](../evidence/nl1-rackcurve-review.md) `7304e93` passed with rendered LFO, follower, generator and inverted mappings. Forge targets await V9 |
 | M3 | T-271 | A | lead | review | [Recording and playback](../evidence/nl1-rack-lanes-host-review.md) `91f8f92`: 139 passed, one ignored. Monitor expiry, 512-frame playback and dormant mappings passed. `0439715` corrects headless frame cleanup; recheck pending |
 | X6 | T-272 | A | lead | active | NL2 `655e8a8` passed 48 kHz image and latency tests. [Review](../evidence/nl2-effects-review-linux.md): improve high-rate rejection |
 | X7 | T-273 | F → A | lead | active | NL2 `c130812` passed 200 Hz and synthetic hit tests. Check steady 40–60 Hz bass |
@@ -744,3 +744,9 @@ The T5 task tip `352bcc9` is backed up in `9081c5e`, based on `4364ccc`.
 The integrator replaced the earlier arbitrary document proposal with a
 typed UI transaction restricted to timeline edits. Studio owns the time
 edit session files in T-223 for the next combined check.
+
+`76f5535` integrates origin-verified `ba9c276` and `7304e93`. The
+[rackcurve comparison](../evidence/next-level-nl1-linux.md) passed 20/20
+historical project renders against independent release builds of v0.9.0.
+The earlier modal test harness failed on that pin. `3d61fa2` and `c4a2d56`
+carry the delayed trusted-open save conflict and texture cleanup checks.

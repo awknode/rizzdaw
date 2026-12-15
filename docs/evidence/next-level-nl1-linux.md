@@ -983,3 +983,44 @@ and `modal_cancels_pending_and_late_result_cannot_replace_session`, both
 reported `Dropped TexturesDelta with 2 unapplied deltas`. The follow-up
 explicitly discards the headless frames' texture updates and retains the
 behavior assertions.
+
+### `nl1-rackcurve-44519add3a` · `7cf8af5` + `8442223` + `7304e93`
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/batch.py rackcurve` ran
+the commands below. CLI 30, engine 38, desktop 11 and the historical
+comparison passed. The desktop suite exited 101 for the known modal
+texture-delta failure at the old pin; all other commands exited zero.
+
+```sh
+cargo fmt --check
+cargo build --locked --release -p rizzdaw-cli
+cargo test --locked -p rizzdaw-cli --test modulation --test agent --test route_v2 --test forge_host --no-fail-fast
+cargo test --locked -p rizz-engine --test macro_lanes --test forge_score --test forge_print --test rt_safety --no-fail-fast
+cargo test --locked -p rizzdaw --lib -- app::trusted app::mix_tests::project_menu project::trusted session::rack prepared_playback --test-threads=1
+cargo clippy --locked -p rizz-engine -p rizz-audio-io -p rizzdaw-cli -p rizzdaw -p rizz-ui --all-targets -- -D warnings
+```
+
+The [rack automation tests](nl1-rackcurve-review.md) exercised macro 1 and
+8, explicit and generated data, inverted gain on either side of tick 480,
+replacement and final-lane deletion after a real save/reopen. On the
+[Forge test](nl1-admission-review.md) the production limiter delayed a
+parallel marker from sample 3,000 to 3,128. Both stereo channels matched
+the reference delayed by 128 frames at 64/256/480/4096. The integrated
+test at `ba9c276` adds block 512 for the workspace gate.
+
+The runner built a second release CLI in a separate target from a Git
+archive of `745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8`, using the same
+build command and `CARGO_PROFILE_RELEASE_DEBUG=0`. The set of 20 historical
+`.rizz.json` paths and all their example directories matched the old tree.
+With `RIZZDAW_V1_CLI` and `RIZZDAW_CANDIDATE_CLI` set to the separate
+absolute release paths, the following test passed in 36.88 s:
+
+```sh
+cargo test --locked -p rizz-engine --test routing_compat example_projects_render_identically_to_frozen_v1_cli -- --ignored --exact --nocapture
+```
+
+All 20 projects produced byte-identical full WAV files for `--range 4
+--block 512`. Release binary SHA-256 values:
+
+- v0.9.0: `844eb7f5257d4c65fc4b67e4e1269afadbfa62d87dd356139813a912caaf3e94`
+- candidate: `7cc66fe5bf1ccce52c2734958f2fb46e27b915c57816eaf320b0376a58dcf71f`
