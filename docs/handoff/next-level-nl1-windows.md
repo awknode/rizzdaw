@@ -62,6 +62,14 @@ the snapped tick and **+** on a new track. Press Escape during import and
 verify no new clip or Recent entry. Load a Forge preset with Enter and then
 by lane drop. Check that each reaches the intended draft before Apply.
 
+On previews containing `159aa785`, run `cargo test --locked -p rizz-media --test decode`.
+Try a complete loop and a truncated copy with a declared WAV or FLAC frame
+count. Only the complete loop should start and enter Recent. For a long
+one-shot, compare the six-second audition with a full original import.
+Test a nonfinite float WAV in a disposable folder with null audio. Confirm
+it does not produce a waveform or a successful-use receipt. See [audio
+preview limits](../inspire-browser.md#audio-preview-limits).
+
 **A9 `a39a63ca`.** Run with the matching CLI. Confirm `rizz_listen` and
 `rizz_critique` require `--allow-review` independently of write permission.
 Record NTFS junction, reparse-point and same-path replacement results,
@@ -155,6 +163,12 @@ Check these first on the combined tree. Line references use the Rune pin:
    same workflow with a Forge compatibility print and opaque score. Keep
    the verified source and its WAVs together. Never infer native activation
    consent from an ordinary project open.
+5. For a later preview including `159aa785`, reconcile **both** sets of
+   decoder changes in `crates/rizz-media/src/decode.rs`. The NL1 Files
+   browser calls `decode_preview` for capped one-shots or complete loops.
+   Retain Rune's bounded decoder contracts and rerun its importer and
+   audition tests. Check ordinary full-length imports and verified playback
+   separately from short browser previews.
 
 Run `cargo fmt`, strict Clippy, tests and a release `studio` build against
 `--manifest-path experimental/rune/Cargo.toml` (`--check` for formatting,
