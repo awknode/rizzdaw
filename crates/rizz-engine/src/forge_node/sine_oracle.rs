@@ -104,8 +104,11 @@ fn shared_sine_swaps_follow_new_fine_pattern_and_route() {
     let mut fast = make(|_| {});
     let mut scalar = make(|_| {});
     scalar.dependencies.sine_ticks.fill(0.);
-    let edits: [fn(&mut Patch); 5] = [
+    let edits: [fn(&mut Patch); 6] = [
         |_| {},
+        // Changing the base keeps voice and clock history but retargets
+        // the moving filter during the first cycle after the handover.
+        |p| p.filters[0].cutoff_hz = 1777.,
         |p| p.lfos[0].fine = 1.25,
         patterned,
         |p| {
@@ -122,14 +125,14 @@ fn shared_sine_swaps_follow_new_fine_pattern_and_route() {
         let mut next = make(edit);
         let mut reference = make(edit);
         reference.dependencies.sine_ticks.fill(0.);
-        if index == 3 {
+        if index == 4 {
             assert_eq!(next.dependencies.sine_ticks, [0., 320., 0., 0.]);
         }
         crate::alloc_guard::assert_no_alloc(|| {
             for at in (0..257).chain(7900..8113).chain(0..257) {
                 if at == 8000 {
-                    assert_eq!(next.transfer_from(&mut fast), index == 0);
-                    assert_eq!(reference.transfer_from(&mut scalar), index == 0);
+                    assert_eq!(next.transfer_from(&mut fast), index < 2);
+                    assert_eq!(reference.transfer_from(&mut scalar), index < 2);
                     std::mem::swap(&mut fast, &mut next);
                     std::mem::swap(&mut scalar, &mut reference);
                 }
