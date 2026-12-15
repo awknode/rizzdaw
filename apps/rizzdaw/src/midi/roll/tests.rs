@@ -99,6 +99,13 @@ fn stale_target_and_overdub_cannot_apply_note_commands() {
     h.get_by_label("Overdub").click();
     h.run_steps(3);
     assert!(h.state().recording());
+    h.state_mut().view.lock = true;
+    click(
+        &mut h,
+        pos2(280., 210.),
+        PointerButton::Primary,
+        Modifiers::NONE,
+    );
     click(&mut h, pos, PointerButton::Secondary, Modifiers::NONE);
     click(&mut h, pos, PointerButton::Primary, Modifiers::ALT);
     assert!(h.query_by_label("Delete note").is_none());

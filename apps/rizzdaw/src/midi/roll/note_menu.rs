@@ -85,6 +85,9 @@ impl MidiStudio {
     }
 
     fn adjacent_copy(&self, note: Note) -> Result<Note, &'static str> {
+        if self.view.lock && !self.pattern.in_scale(note.key) {
+            return Err("Fit the note to the scale before duplicating it");
+        }
         if self.pattern.notes.len() >= MAX_NOTES {
             return Err("Pattern full");
         }
