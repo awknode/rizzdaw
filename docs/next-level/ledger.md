@@ -1016,3 +1016,19 @@ The published preview remains `cd34ad1` (52/64).
 `500b861` integrates the verified automation worker, seven direct controls,
 the Flow graph and the last-touch selector. The local count includes V12,
 A7 and M4 since `cd34ad1`. The next full preview gate is still required.
+
+### Published `068d7811` · 55/64 NL1 · 2026-12-15
+
+The 23-stage Linux gate `nl1-gate-068d781190` passed on
+`068d781190f8289186d45c14f54674f9955ba09b`. The audit checked live
+ancestry, the three frozen routing test blobs, the required regressions
+and the SHA on each stage log. A fast-forward push and `git ls-remote`
+confirmed this exact preview; `main` remained `745e4ab7`.
+
+Workspace: 1,954 passed, 0 failed, 34 ignored. Also passed: 85 fault tests,
+six performance tests, 18 desktop journeys, five release Forge checks and
+one motion profile. Both MCP probes passed. All 128 presets rendered at
+C1/C3/C5 (384 stereo bars). Render parity: 80 renders, 120 comparisons.
+Afterglow matched at 64, 512 and 4,096 frames per block with PCM24 SHA-256
+`90629d6cf3f8682c27274705f4c2d896eb5d26df45f05e369c6f42494844d6af`.
+Windows device and multi-monitor acceptance is pending.
