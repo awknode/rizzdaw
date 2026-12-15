@@ -6,4 +6,5 @@ pub mod forge;
 pub mod help;
 pub mod mixer;
 pub mod parameter;
+pub mod proposal;
 pub mod welcome;

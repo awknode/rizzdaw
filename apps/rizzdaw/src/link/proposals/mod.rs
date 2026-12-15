@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use rizz_core::{ClipId, Db, Track};
 use rizz_ui::UiModel;
+use rizz_ui::vm::proposal::{Decision, GainReview, Intent, Target};
 use rizzdaw_cli::clip_gain::ClipGain;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -165,6 +166,15 @@ struct Receipt {
 }
 
 impl Receipt {
+    fn target(&self, epoch: Uuid) -> Target {
+        Target {
+            pairing: epoch.as_u128(),
+            operation: self.id.as_u128(),
+            generation: self.payload.generation,
+            clip: self.payload.target,
+        }
+    }
+
     fn reply(&self, epoch: Uuid) -> Value {
         let (state, generation, audio) = match self.state {
             State::Pending { .. } => ("pending", None, None),
@@ -186,7 +196,7 @@ pub(super) struct Review {
     selection: Option<(Uuid, u64, Vec<ClipId>)>,
     receipts: Vec<Receipt>,
     reviewing: Option<Uuid>,
-    decision: Option<(Uuid, bool)>,
+    decision: Option<Intent>,
     prepare: Option<Uuid>,
     preview: Option<preview::Preview>,
 }
@@ -310,8 +320,8 @@ impl Review {
 
     pub(super) fn show(&mut self, ui: &mut egui::Ui, session: &Session) {
         self.refresh(session);
-        let Some((id, change)) = self.receipts.iter().find_map(|r| match r.state {
-            State::Pending { change, .. } => Some((r.id, change)),
+        let Some((id, target, change)) = self.receipts.iter().find_map(|r| match r.state {
+            State::Pending { change, .. } => Some((r.id, r.target(self.epoch), change)),
             _ => None,
         }) else {
             self.reviewing = None;
@@ -319,7 +329,7 @@ impl Review {
         };
         // Bind widget identity to the exact request even when a receipt expires
         // between pointer press and release. Never render tool-supplied labels.
-        ui.push_id(id, |ui| {
+        ui.push_id(target, |ui| {
             if self.reviewing != Some(id) {
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Review gain").clicked() {
@@ -329,37 +339,28 @@ impl Review {
                 });
                 return;
             }
-            let Some(track) = track_for(session, change.clip()) else {
+            let Some(track) = session.document().track(change.track()) else {
                 return;
             };
-            let Some(clip) = track.clip(change.clip()) else {
+            let Some(card) = GainReview::project(target, track, change.before(), change.after())
+            else {
                 return;
-            };
-            let label = |name: &str| {
-                name.chars()
-                    .take(32)
-                    .filter(|c| !c.is_control())
-                    .collect::<String>()
             };
             ui.label(format!(
                 "Track: {} · Clip: {} ({}) · ticks [{}–{})",
-                label(track.name()),
-                label(clip.name()),
-                clip.id(),
-                clip.start().get(),
-                clip.end().get()
+                card.track_name,
+                card.clip_name,
+                card.target.clip,
+                card.start.get(),
+                card.end.get()
             ));
             ui.horizontal_wrapped(|ui| {
-                ui.label(format!(
-                    "{} → {} dB",
-                    change.before().get(),
-                    change.after().get()
-                ));
+                ui.label(format!("{} → {} dB", card.before.get(), card.after.get()));
                 if ui.button("Reject").clicked() {
-                    self.decision = Some((id, false));
+                    self.decision = Some(card.decide(Decision::Reject));
                 }
                 if ui.button("Accept gain").clicked() {
-                    self.decision = Some((id, true));
+                    self.decision = Some(card.decide(Decision::Accept));
                 }
             });
             self.show_preview(ui, session, id);
@@ -396,22 +397,27 @@ impl Review {
 
     // Called after local dispatch, only by the UI of a still-active pairing.
     pub(super) fn decide(&mut self, session: &mut Session, ready: bool) {
-        let Some((id, accept)) = self.decision.take() else {
+        let Some(intent) = self.decision.take() else {
+            return;
+        };
+        let Some(index) = self
+            .receipts
+            .iter()
+            .position(|r| r.target(self.epoch) == intent.target)
+        else {
             return;
         };
         self.reviewing = None;
         // Closing a device can take time. Recheck both deadlines after
         // teardown and again immediately before applying the edit.
         self.cancel_preview();
-        let Some(r) = self.receipts.iter_mut().find(|r| r.id == id) else {
-            return;
-        };
+        let r = &mut self.receipts[index];
         let State::Pending { until, change } = r.state else {
             return;
         };
         if Instant::now() >= until {
             r.state = State::Expired;
-        } else if !accept {
+        } else if intent.decision == Decision::Reject {
             r.state = State::Rejected;
         } else if !ready || session.busy() || session.edit_generation().is_none() {
             session

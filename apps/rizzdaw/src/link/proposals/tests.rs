@@ -3,6 +3,62 @@ use crate::RizzApp;
 use rizz_ui::model::ModelAction;
 use rizzdaw_cli::Staging;
 
+impl Review {
+    pub(super) fn queue_test_decision(&mut self, id: Uuid, decision: Decision) {
+        let receipt = self.receipts.iter().find(|r| r.id == id).unwrap();
+        self.decision = Some(Intent {
+            target: receipt.target(self.epoch),
+            decision,
+        });
+    }
+}
+
+#[test]
+fn decisions_from_other_pairings_or_targets_do_not_consume_the_receipt() {
+    let (_dir, mut app, payload) = fixture();
+    let s = &mut app.session;
+    let mut review = Review::new();
+    let id = Uuid::new_v4();
+    let before = s.document().clone();
+    let undo = s.undo_len();
+    assert_eq!(
+        review.execute(s, Request::Submit(review.epoch, id, payload))["state"],
+        "pending"
+    );
+    let key = review.receipts[0].target(review.epoch);
+    for target in [
+        Target {
+            pairing: key.pairing ^ 1,
+            ..key
+        },
+        Target {
+            operation: key.operation ^ 1,
+            ..key
+        },
+        Target {
+            generation: key.generation ^ 1,
+            ..key
+        },
+        Target {
+            clip: ClipId::new(),
+            ..key
+        },
+    ] {
+        review.decision = Some(Intent {
+            target,
+            decision: Decision::Accept,
+        });
+        review.decide(s, true);
+        assert_eq!(review.pending_count(), 1);
+        assert_eq!(s.undo_len(), undo);
+        assert!(std::sync::Arc::ptr_eq(&before, s.document()));
+    }
+    review.queue_test_decision(id, Decision::Reject);
+    review.decide(s, true);
+    assert!(matches!(review.receipts[0].state, State::Rejected));
+    assert_eq!(s.undo_len(), undo);
+}
+
 #[test]
 fn selection_is_paged_and_redacted() {
     use rizz_core::{Clip, Ticks, edit::EditCommand};
@@ -142,7 +198,7 @@ fn pairing_expiry_caps_worker_and_player_and_blocks_local_accept() {
     review.prepare = Some(id);
     review.poll_preview(s, true, &mut Default::default());
     assert!(review.preview.is_some());
-    review.decision = Some((id, true));
+    review.queue_test_decision(id, Decision::Accept);
     // Simulate crossing the deadline after the initial server.active check.
     if let State::Pending { until, .. } = &mut review.receipts[0].state {
         *until = Instant::now();
@@ -165,7 +221,7 @@ fn generation_not_pointer_and_busy_rechecks() {
     let baseline = session.document().clone();
     let undo = session.undo_len();
     assert_eq!(review.execute(session, submit())["state"], "pending");
-    review.decision = Some((id, true));
+    review.queue_test_decision(id, Decision::Accept);
     review.decide(session, false);
     assert_eq!(review.pending_count(), 1);
     session
@@ -175,7 +231,7 @@ fn generation_not_pointer_and_busy_rechecks() {
         review.execute(session, Request::Page(epoch, 0, None))["error"]["code"],
         "busy"
     );
-    review.decision = Some((id, true));
+    review.queue_test_decision(id, Decision::Accept);
     review.decide(session, true);
     session.apply(ModelAction::EndGesture).unwrap();
     let command = plan(session, payload).unwrap().command().unwrap();
@@ -184,7 +240,7 @@ fn generation_not_pointer_and_busy_rechecks() {
     session.tick().unwrap();
     assert!(std::sync::Arc::ptr_eq(&baseline, session.document()));
     assert_ne!(session.edit_generation(), Some(payload.generation));
-    review.decision = Some((id, true));
+    review.queue_test_decision(id, Decision::Accept);
     review.decide(session, true);
     review.refresh(session);
     assert_eq!(review.execute(session, submit())["state"], "stale");
@@ -224,11 +280,11 @@ fn expiry_and_conflicts_survive_pressure_and_first_accept_invalidates_peers() {
     if let State::Pending { until, .. } = &mut review.receipts[0].state {
         *until = Instant::now();
     }
-    review.decision = Some((Uuid::from_u128(1), true));
+    review.queue_test_decision(Uuid::from_u128(1), Decision::Accept);
     review.decide(session, true);
     assert_eq!(review.execute(session, send(1))["state"], "expired");
     assert_eq!(session.undo_len(), undo);
-    review.decision = Some((Uuid::from_u128(2), true));
+    review.queue_test_decision(Uuid::from_u128(2), Decision::Accept);
     review.decide(session, true);
     review.refresh(session);
     assert_eq!(review.execute(session, send(2))["state"], "applied");
