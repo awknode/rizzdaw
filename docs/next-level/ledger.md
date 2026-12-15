@@ -319,8 +319,12 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X7 | T-273 | F → A | lead | review | NL2 `f228bc4` passed 40–1,000 Hz steady tones and drum transients. Factory integration pending |
 | X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
 | X10 | T-275 | F → A | lead | review | NL2 `5021ff4` verified [live mixer readings](../evidence/nl2-effects-review-linux.md) for six dynamics types, including keyed and prepared playback. 336 passed, one ignored |
-| V9 | T-276 | F → A | Studio | active | Registry `3b5ad1d` passed 66 tests. Combined build `56e3a1d` blocked by colliding `Controls` names. Corrected `2d5d355` queued with desktop edit guards and stdio MCP coverage |
+| V9 | T-276 | F → A | Studio | review | Registry `3b5ad1d` passed 66 tests. [Review](../evidence/T-276-review-linux.md): desktop, engine, CLI, persistence and MCP passed at `2d5d355`. Full CLI verification of graph protections through `6bfc35a` pending |
 | V13 | T-277 | A | Audio | active | Studio: [first optimization](https://github.com/mojomast/rizzdaw/blob/886d48b15fba73145e0f0ab439e13cca03984a56/docs/evidence/T-277-forge-cost-linux.md) improves J1 from 6.342× to 17.708× offline and from 16.684% to 5.687% callback load. Both targets still open |
+| K2 | T-278 | F → A | Audio | active | NL2 scale lock, highlight, fold and degree transpose |
+| K3 | T-279 | F → A | Audio | active | NL2 chord stamps, progressions and strum. Tempo passed through the roll menu at `1eadd40` |
+| K6 | T-280 | F → A | Audio | active | NL2 step editing and round trip. Recording and drag guard `455c477`; slide waits on K4 |
+| K9 | T-281 | F → A | Audio | active | NL2 variation compare, F1–F3 and undo. Module registration `9480b95` |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -890,3 +894,22 @@ E0603). CLI, engine tests and strict Clippy were blocked. The MCP launcher
 had no binary to test. `2d5d355` aliases the registry in the insert module.
 `nl1-forgeguard-a505af1ece` covers the correction, rack safeguards, shared
 media budget, tempo-triggered reprints and both MCP probes.
+
+### Saved scores, stereo comparison and MIDI dispatch · 2026-12-15
+
+`nl1-forgeguard-a505af1ece` completed with 209 passed, zero failed and one
+ignored. Effects found a saved-owner hole after that pin. `c1b654b` guards
+the complete insert modulation graph and disabled/opaque backing clips.
+The follow-up review found no blocker; `6bfc35a` adds reverse recipe order.
+The live task branch is verified at `6bfc35add41eeb4e9f7473901eda164f7a140905`.
+
+For V13 [the independent release oracle](../evidence/T-277-review-linux.md)
+matched all 432,416 samples at `fa2ff27`. Audio reviewed the second hot-path
+pass at `5912355` for stereo filter, voice reuse, ramp and swap safety.
+
+Effects now leases the four NL2 MIDI tasks sequentially in T-278 through
+T-281, from published `b75e376`. K1, K7, U0 and G0 were accepted on that
+base. The integrator prewired the module declarations and the two roll
+entry points. Lease order: `midi/roll*`, `midi/chords*`, `midi/steps/`,
+`midi/variations*` with narrow Studio audition hooks. One `composer` batch
+checks the four committed inputs together. The queue is separate from NL1.
