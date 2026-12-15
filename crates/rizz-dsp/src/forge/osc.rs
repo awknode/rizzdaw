@@ -1,7 +1,9 @@
 use super::{
     Seed,
-    tables::{Mip, MorphCache, Tables},
+    tables::{Mip, Morph, MorphCache, Tables},
 };
+
+mod aa;
 
 #[derive(Clone, Copy)]
 pub enum Warp {
@@ -10,6 +12,8 @@ pub enum Warp {
     Sync,
     Mirror,
     PulseWidth,
+    SyncAa,
+    MirrorAa,
 }
 
 #[derive(Clone, Copy)]
@@ -114,8 +118,8 @@ fn warp(x: f64, mode: Warp, a: f64) -> (f64, f64) {
     match mode {
         Warp::None => (x, 1.),
         Warp::Bend => (x + a * x * (1. - x), 1. + a),
-        Warp::Sync => (x * (1. + 7. * a), 1. + 7. * a),
-        Warp::Mirror => (x + a * (2. * x.min(1. - x) - x), 1. + a),
+        Warp::Sync | Warp::SyncAa => (x * (1. + 7. * a), 1. + 7. * a),
+        Warp::Mirror | Warp::MirrorAa => (x + a * (2. * x.min(1. - x) - x), 1. + a),
         Warp::PulseWidth => {
             let width = 0.5 - 0.49 * a;
             let y = if x < width {
@@ -125,6 +129,27 @@ fn warp(x: f64, mode: Warp, a: f64) -> (f64, f64) {
             };
             (y, 0.5 / width)
         }
+    }
+}
+
+// Keep the same junction treatment for a single carrier and every detuned
+// lane. Only the AA modes need the second read around a phase boundary.
+#[inline]
+fn read_warped(
+    tables: &Tables,
+    phase: f64,
+    rate: f64,
+    mode: Warp,
+    amount: f64,
+    morph: Morph,
+    mip: &mut Mip,
+) -> f32 {
+    let (read, mult) = warp(phase, mode, amount);
+    match mode {
+        Warp::SyncAa | Warp::MirrorAa => {
+            aa::sample(tables, phase, rate, mode, (read, mult), morph, mip)
+        }
+        _ => tables.read(read, morph, rate * mult, mip),
     }
 }
 
@@ -181,8 +206,15 @@ impl Oscillator for Osc {
             let sample = if matches!(p.warp, Warp::None) {
                 tables.read_carrier(phase, morph, rate, &mut self.mips[0])
             } else {
-                let (read, mult) = warp(phase, p.warp, f64::from(unit(p.amount)));
-                tables.read(read, morph, rate * mult, &mut self.mips[0])
+                read_warped(
+                    tables,
+                    phase,
+                    rate,
+                    p.warp,
+                    f64::from(unit(p.amount)),
+                    morph,
+                    &mut self.mips[0],
+                )
             };
             return [sample; 2];
         }
@@ -210,8 +242,15 @@ impl Osc {
         for (i, phase) in self.phases[..n].iter_mut().enumerate() {
             let rate = (step * self.stack.ratios[i]).clamp(-0.5, 0.5);
             let sample = if WARPED {
-                let (read, mult) = warp(*phase, p.warp, amount);
-                tables.read(read, morph, rate * mult, &mut self.mips[i])
+                read_warped(
+                    tables,
+                    *phase,
+                    rate,
+                    p.warp,
+                    amount,
+                    morph,
+                    &mut self.mips[i],
+                )
             } else {
                 tables.read_carrier(*phase, morph, rate, &mut self.mips[i])
             };
@@ -445,6 +484,103 @@ mod tests {
         }
     }
 
+    // Integer master bins in a power-of-two FFT keep phase accumulation exact.
+    // Non-multiples of the master below Nyquist are inharmonic foldback.
+    #[test]
+    fn warp_alias_energy() {
+        const N: usize = 8192;
+        let mut planner = FftPlanner::<f32>::new();
+        let fft = planner.plan_fft_forward(N);
+        let saw = std::array::from_fn(|i| 2. * i as f32 / CYCLE as f32 - 1.);
+        let bank = Tables::build(&[sine(), saw]).unwrap();
+        for (label, raw, aa, amount) in [
+            ("sync", Warp::Sync, Warp::SyncAa, 0.25),
+            ("mirror", Warp::Mirror, Warp::MirrorAa, 0.75),
+        ] {
+            for bin in [19, 73, 137, 293] {
+                for pos in [0., 0.5, 1.] {
+                    let energy = |warp| {
+                        let mut osc = Osc::default();
+                        let p = OscParams {
+                            warp,
+                            amount,
+                            pos,
+                            ..P
+                        };
+                        let mut bins = (0..N)
+                            .map(|_| Complex::from(osc.next(&bank, bin as f64 / N as f64, p)[0]))
+                            .collect::<Vec<_>>();
+                        fft.process(&mut bins);
+                        let mut harmonic = 0.;
+                        let mut folded = 0.;
+                        for (i, x) in bins.iter().enumerate().take(N / 2 + 1).skip(1) {
+                            if i % bin == 0 {
+                                harmonic += f64::from(x.norm_sqr());
+                            } else {
+                                folded += f64::from(x.norm_sqr());
+                            }
+                        }
+                        (10. * (folded / harmonic).log10(), harmonic)
+                    };
+                    let (before, base) = energy(raw);
+                    let (after, kept) = energy(aa);
+                    let change = 10. * (kept / base).log10();
+                    eprintln!(
+                        "{label} bin {bin} pos {pos}: {before:.2} -> {after:.2} dB, change {change:.2} dB"
+                    );
+                    assert!(
+                        before - after >= 15.,
+                        "{label} bin {bin} pos {pos}: {before} -> {after}"
+                    );
+                    assert!(
+                        change.abs() <= 0.25,
+                        "{label} bin {bin} pos {pos}: {change}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn aa_preserves_dry_pitch_and_handles_reverse_and_stopped_phase() {
+        let bank = Tables::build(&[sine()]).unwrap();
+        for warp in [Warp::SyncAa, Warp::MirrorAa] {
+            for step in [0., 1. / 64., -1. / 64., 0.25, -0.25, 0.5] {
+                let mut dry = Osc::default();
+                let mut bypass = Osc::default();
+                let mut wet = Osc::default();
+                for _ in 0..128 {
+                    let clean = dry.next(&bank, step, P);
+                    assert_eq!(bypass.next(&bank, step, OscParams { warp, ..P }), clean);
+                    let got = wet.next(
+                        &bank,
+                        step,
+                        OscParams {
+                            warp,
+                            amount: 1.,
+                            ..P
+                        },
+                    );
+                    assert!(got[0].is_finite());
+                    if step.abs() >= 0.25 {
+                        assert_eq!(got, clean);
+                    }
+                }
+            }
+            let mut forward = Osc::default();
+            let mut reverse = Osc::default();
+            let p = OscParams {
+                warp,
+                amount: 0.25,
+                ..P
+            };
+            let cycle = std::array::from_fn::<_, 128, _>(|_| forward.next(&bank, 1. / 128., p));
+            for i in 0..128 {
+                assert_eq!(reverse.next(&bank, -1. / 128., p), cycle[(128 - i) % 128]);
+            }
+        }
+    }
+
     #[test]
     fn unison_level() {
         let bank = Tables::build(&[sine()]).unwrap();
@@ -555,14 +691,20 @@ mod tests {
                             Warp::Sync,
                             Warp::Mirror,
                             Warp::PulseWidth,
-                        ][i % 5];
+                            Warp::SyncAa,
+                            Warp::MirrorAa,
+                        ][i % 7];
                         *x = osc.next(
                             &bank,
                             -0.003,
                             OscParams {
                                 pos: i as f32 / 8192.,
                                 warp,
-                                amount: 1.,
+                                amount: if matches!(warp, Warp::SyncAa | Warp::MirrorAa) {
+                                    0.25 + (i % 256) as f32 / 512.
+                                } else {
+                                    1.
+                                },
                                 random: 1.,
                                 unison: 16,
                                 spread: 1.,
