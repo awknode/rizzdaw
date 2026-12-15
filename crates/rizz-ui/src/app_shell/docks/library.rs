@@ -93,7 +93,10 @@ impl Sample {
 }
 
 fn normalize(text: &str) -> String {
-    text.replace('\\', "/").to_lowercase()
+    text.replace('\\', "/")
+        .replace('♯', "#")
+        .replace('♭', "b")
+        .to_lowercase()
 }
 
 #[derive(Debug, Default, Clone)]
@@ -364,8 +367,8 @@ impl Results {
             let mut key=SoundKind::audition_key(ui.ctx());
             let pitch=egui::ComboBox::from_id_salt("preview note").width(48.).truncate().selected_text(notes[(key%12) as usize]).show_ui(ui,|ui|{
                 for (i,label) in notes.into_iter().enumerate(){ui.selectable_value(&mut key,60+i as u8,label);}
-            }).response.on_hover_text("Inspire and Forge audition root");
-            ui.ctx().accesskit_node_builder(pitch.id,|n|n.set_label(format!("Audition root: {}",notes[(key%12) as usize])));
+            }).response.on_hover_text("Choose the audition tonic for Inspire, Forge, effects, music racks and key-tagged tonal audio. This sets the root note only; it does not detect project harmony or change major/minor mode.");
+            ui.ctx().accesskit_node_builder(pitch.id,|n|n.set_label(format!("Audition tonic: {}",notes[(key%12) as usize])));
             ui.ctx().data_mut(|m|m.insert_temp(egui::Id::unique("audition root"),key));
             ui.small("?").on_hover_text("Combine type:forge, bank:wobble, genre:dubstep, character:growl or key:C1 with words. Recent always shows the latest items first.");
         });
@@ -480,7 +483,7 @@ impl Results {
             if ui
                 .checkbox(&mut sync, "Sync loops")
                 .on_hover_text(
-                    "Preview tagged loops at project tempo. Add and drag use the original.",
+                    "Sync changes duration only: BPM-tagged loops fit project tempo. With Sync off they keep their original duration. The audition tonic still applies. Add and drag use the original file.",
                 )
                 .changed()
             {

@@ -310,7 +310,6 @@ impl Library {
             ..Default::default()
         };
         if let Some(item) = self.view.samples.iter().find(|s| s.path == path) {
-            self.keyed_preview = matches!(item.kind, SoundKind::Audio | SoundKind::Forge(_));
             recipe.title = item.name.clone();
             if item.kind == SoundKind::Style("minimal") {
                 recipe.style = Some(self.style_preview.clone().unwrap_or_else(|| {
@@ -340,6 +339,11 @@ impl Library {
                 recipe.sync_from = item.bpm;
             }
         }
+        self.keyed_preview = recipe.preset.is_some()
+            || recipe
+                .effect
+                .is_some_and(|(kind, _)| !matches!(kind, SoundKind::DrumKit(_)))
+            || matches!(recipe.tuning, Tuning::Shift(_));
         let file = PathBuf::from(&path);
         self.decode
             .request(Box::new(move |cancel| decode(&file, cancel, recipe)));
@@ -409,6 +413,15 @@ impl Library {
         Ok(())
     }
 
+    pub(super) fn sync_tonic(&mut self, ctx: &egui::Context) {
+        let key = SoundKind::audition_key(ctx);
+        if key != self.key && self.keyed_preview {
+            self.stop();
+            self.view.wave = None;
+        }
+        self.key = key;
+    }
+
     pub fn poll(
         &mut self,
         ctx: &egui::Context,
@@ -416,12 +429,7 @@ impl Library {
         visible: bool,
     ) -> Result<(), String> {
         self.view.null_audio = null_audio;
-        let key = SoundKind::audition_key(ctx);
-        if key != self.key && self.keyed_preview {
-            self.stop();
-            self.view.wave = None;
-        }
-        self.key = key;
+        self.sync_tonic(ctx);
         if (null_audio && !self.silent) || !visible {
             self.stop();
         }

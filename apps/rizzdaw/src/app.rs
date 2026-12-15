@@ -369,6 +369,8 @@ impl RizzApp {
         }
         let detached = self.shell.mixer_window_detached();
         self.inspect_workspace(ui, workspace);
+        // The selector can change after this frame's worker poll.
+        self.files.sync_tonic(&ctx);
         self.library_actions(&ctx, workspace.locked || workspace.host_blocked);
         self.shell
             .finish_mixer_transition(&mut self.session, workspace.locked);

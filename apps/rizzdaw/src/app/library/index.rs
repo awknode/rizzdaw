@@ -151,11 +151,18 @@ fn tonic(token: &str) -> Option<i8> {
         'B' => 11,
         _ => return None,
     };
-    let (root, suffix) = match chars.clone().next() {
-        Some('#') => (root + 1, &chars.as_str()[1..]),
-        Some('b' | 'B') => (root - 1, &chars.as_str()[1..]),
-        _ => (root, chars.as_str()),
+    let root = match chars.clone().next() {
+        Some('#' | '♯') => {
+            chars.next();
+            root + 1
+        }
+        Some('b' | 'B' | '♭') => {
+            chars.next();
+            root - 1
+        }
+        _ => root,
     };
+    let suffix = chars.as_str();
     ["", "m", "min", "maj", "minor", "major"]
         .iter()
         .any(|s| suffix.trim_start().eq_ignore_ascii_case(s))
@@ -210,7 +217,10 @@ fn user_item(path: &str, relative: &str) -> Option<Sample> {
     {
         sample.kind = SoundKind::Rack;
     }
-    let parts: Vec<_> = relative
+    // Normalize before splitting: a Unicode accidental is part of the key,
+    // never a delimiter after a natural. Keep the original import path.
+    let normalized = relative.replace('♯', "#").replace('♭', "b");
+    let parts: Vec<_> = normalized
         .split(|c: char| !c.is_alphanumeric() && c != '#')
         .collect();
     let has = |tag| parts.iter().any(|p| p.eq_ignore_ascii_case(tag));
@@ -330,7 +340,11 @@ impl Index {
         sample.tags = row.tags;
         sample.category = row.category;
         sample.bpm = row.bpm.filter(|b| (20.0..=999.0).contains(b));
-        sample.key = row.key.unwrap_or_default();
+        sample.key = row
+            .key
+            .unwrap_or_default()
+            .replace('♯', "#")
+            .replace('♭', "b");
         sample.index_metadata();
         Some(sample)
     }

@@ -136,6 +136,72 @@ fn catalog_preserves_metadata_and_ignores_bad_entries() {
 }
 
 #[test]
+fn browser_unicode_keys_agree_for_user_files_and_factory_catalog() {
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let root = dir.path();
+    let mut rows = vec![];
+    for key in ["F♯", "B♭m"] {
+        let file = format!("Bell_{key}.wav");
+        fs::write(root.join(&file), []).unwrap();
+        rows.push(serde_json::json!({"path":file,"name":"Bell","category":"Samples","tags":"bright","key":key}));
+    }
+    let cancel = AtomicBool::default();
+    let user = index::scan(root, &cancel).unwrap();
+    fs::write(
+        root.join("catalog.json"),
+        serde_json::to_vec(&rows).unwrap(),
+    )
+    .unwrap();
+    let mut factory = index::Index::default();
+    factory.catalog(root, &cancel).unwrap();
+    for found in [&user, &factory] {
+        for (file, key, shift) in [("Bell_F♯.wav", "F#", -6), ("Bell_B♭m.wav", "Bbm", 2)] {
+            let item = found
+                .samples
+                .iter()
+                .find(|s| s.path.ends_with(file))
+                .unwrap();
+            assert_eq!(item.key, key);
+            assert!(matches!(index::tuning(item, 60), Tuning::Shift(n) if n == shift));
+        }
+    }
+}
+
+#[test]
+fn browser_tonic_change_discards_completed_inspire_and_queued_fx() {
+    let mut files = Library::new(None);
+    files.view.samples = Arc::new(
+        index::combined(None, &AtomicBool::default())
+            .unwrap()
+            .samples,
+    );
+    let ctx = egui::Context::default();
+    for kind in [
+        SoundKind::Inspire("Prism"),
+        SoundKind::Chain("Slate Punch"),
+        SoundKind::MusicRack("Crosswind · layered"),
+    ] {
+        let path = files
+            .view
+            .samples
+            .iter()
+            .find(|s| s.kind == kind)
+            .unwrap()
+            .path
+            .clone();
+        files.key = 67;
+        files.preview(path, true);
+        if matches!(kind, SoundKind::Inspire(_)) {
+            assert!(files.decode.poll().is_none());
+            wait(&files.decode);
+        }
+        files.poll(&ctx, true, true).unwrap();
+        assert!(files.view.preview.is_none() && files.view.wave.is_none());
+        assert!(files.decode.pending.is_none() && files.decode.running.is_none());
+    }
+}
+
+#[test]
 fn user_loop_metadata_and_preview_fit_complete_not_truncated_cycles() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let root = dir.path();
