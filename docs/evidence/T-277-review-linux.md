@@ -371,3 +371,29 @@ host control through a wrap. Neither test uses a physical device.
 The [Windows worksheet](../handoff/next-level-nl1-windows.md#forge-editing-and-live-cost--v9-and-v13-candidates)
 includes the `7bf7a39a` ordinary and 12,000-callback tail commands. Use a
 separate record for each integrated build; V13 remains open.
+
+## Prepared low-pass pair · 2026-12-15
+
+`nl1-lowpair-a9747337ef` tested `80450411fbe0b86e26eb1fef6128b02646b8e50e`
+(tree `9f6183712aeb9e9d5ababdbc8f70baf0f75e6241`) against the direct refresh
+parent. The prepared single-stage low-pass path reuses the denominator only
+for equal sanitized cutoff and rate within a frame, with separate channel
+histories and the original division. The independent scalar tests and the
+generic engine comparison passed in debug and release. The batch passed 150
+Rust test executions with 0 failures and 2 ignored. The 243 focused comparisons
+and 20 frozen stereo files were exact.
+
+| Ordinary workload | Offline ×, all passes | Median mean ms | Median core | Worst ms |
+|---|---|---:|---:|---:|
+| J1 | 33.815, 41.246, 40.756 | 0.244107 | 2.441% | 1.073101 |
+| Heavy | 1.073, 1.035, 1.030 | 9.341140 | 93.411% | 29.065524 |
+| Heavy dry | 1.946, 1.940, 1.952 | 5.150231 | 51.502% | 16.951677 |
+
+Median direct cost fell from 255.65 to 235.97 µs per block and the paired
+moving-filter difference from 99.30 to 81.30 µs. J1 exceeded 40× in two
+runs, but the first missed. Every Heavy pass exceeded the callback deadline;
+the dry case also exceeded it. The separate diagnostic full chain measured
+11.510284 ms median mean and 48.383259 ms worst. This run predates the new
+percentiles, stereo host handover tests `badc1fc0` and combined preview tree.
+Those changes joined the optimization at `90457467` and the integration
+candidate at `65353cb6`. Obtain fresh timing evidence for that combination.
