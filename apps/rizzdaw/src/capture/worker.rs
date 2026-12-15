@@ -188,7 +188,12 @@ pub(super) fn record(
             live.armed.store(true, Relaxed);
             stream.play()
         }) {
-            Ok(stream) => Some(stream),
+            Ok(stream) => {
+                #[cfg(all(test, windows))]
+                live.play_ack
+                    .store(true, std::sync::atomic::Ordering::Release);
+                Some(stream)
+            }
             Err(message) => return sink.finish(Some(message), Ok(())),
         }
     } else {
