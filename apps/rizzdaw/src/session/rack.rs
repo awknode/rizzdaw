@@ -13,6 +13,7 @@ use std::{
 
 mod controls;
 pub(crate) mod factory;
+mod lanes;
 #[cfg(test)]
 mod tests;
 
@@ -202,6 +203,9 @@ impl Session {
                 ui.small("Track clips → parallel chains → track devices. Apply to hear changes.");
             }
             if !draft.message.is_empty() { ui.label(&draft.message); }
+            if let Some(applied)=&draft.base{
+                lanes::show(self,ui,id,applied);
+            }
             controls::edit(ui, &mut draft.rack,ranges);
         });
         ui.data_mut(|data| {
