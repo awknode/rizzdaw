@@ -181,6 +181,52 @@ cargo test --locked -p rizzdaw --lib -- app::library --test-threads=1
   detection is unreliable. Compare the square's individual beat labels and
   measured rates with [Linux evidence](../evidence/next-level-nl1-linux.md).
 
+## Shared rack controls and resident seek · `5b3f25d` or later
+
+```powershell
+git merge-base --is-ancestor 5b3f25d HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Use the preview with the rack controls and verified seek' }
+cargo test --locked -p rizzdaw --lib -- session::rack app::library prepared_playback audio::forge project::forge --test-threads=1
+```
+
+- Load a factory rack from the browser. Drag a second rack to the occupied
+  lane and confirm the old assignment survives. On a fresh lane, assign
+  with Enter and undo once. Open a different project and check favourites,
+  recents, the filter and that a drag cannot target the previous session.
+- Use Ctrl-click on the first macro and type `37.5%`. Check that Home resets
+  it to zero and Shift-drag changes it at one tenth speed. A draft moves the
+  pointer; the applied modulation range stays put until **Apply rack**. For
+  a base of 75%, bipolar depth 0.375 and unipolar depth −0.125, the expected
+  range is 25–100%. Multiple mapped stages must not enlarge that range.
+- Keep the test output showing native seek versus continuous playback,
+  rejection of changed media and invalidation on project-path changes.
+  Capture any device reset or discontinuity with its audio settings.
+
+## Trusted local projects and generated automation · later candidates
+
+Use these steps only on a preview that contains **both** integrations:
+
+```powershell
+foreach ($required in @('ea93fb2', '1cdc388')) {
+    git merge-base --is-ancestor $required HEAD
+    if ($LASTEXITCODE -ne 0) { throw "This preview predates $required" }
+}
+cargo test --locked -p rizzdaw --lib -- app::trusted app::mix_tests::project_menu project::forge --test-threads=1
+cargo test --locked -p rizzdaw-cli --test modulation --test agent --test route_v2 --test forge_host --test forge_export -- --test-threads=1
+```
+
+- In an isolated profile open a known local, verified project via **Project
+  → Open trusted Forge project…**. Cancel an in-progress verification, and
+  repeat with an unsaved edit. The existing document and undo history must
+  survive both attempts. Then open successfully. Ordinary Open and Recents
+  must still use the backing WAV. A damaged copy must fail trusted open.
+- Compare `actions` with the accepted modulation recipe forms. On a copy
+  with a Filter insert on Bass, try the triangle example in
+  `docs/agent-modulation.md`. The planned 200/800/200 Hz points are at
+  ticks 0/480/960. Reopen the applied sibling and check the existing
+  volume, pan and cutoff lanes. Keep the input hash before and after a
+  rejected cycle and an over-limit generator; neither may create an output.
+
 ## Q2 / Q3 · WASAPI stream ownership
 
 Use a non-sensitive test input. These ignored tests open real hardware and
