@@ -1992,26 +1992,28 @@ impl ArrangeView {
             }
             return;
         }
-        let mut emit = |paths| {
-            // Empty space requests new tracks (R-UI-02).
-            let track = track_at(pos.y);
-            intents.action(ModelAction::ImportFiles {
-                paths,
-                track,
-                at_ticks: self.snap_tick(tick_at(pos.x).max(0.0), alt) as i64,
-            });
-        };
+        // Empty space requests new tracks (R-UI-02).
+        let track = track_at(pos.y);
+        let at_ticks = self.snap_tick(tick_at(pos.x).max(0.0), alt) as i64;
         if let Some(payload) = lanes_resp.dnd_release_payload::<FileDragPayload>() {
-            emit(vec![std::path::PathBuf::from(&payload.path)]);
-        }
-        if dropping {
-            emit(ui.input(|i| {
+            intents.action(ModelAction::ImportBrowserAudio {
+                path: payload.path.clone(),
+                track,
+                at_ticks,
+            });
+        } else if dropping {
+            let paths = ui.input(|i| {
                 i.raw
                     .dropped_files
                     .iter()
                     .map(|f| f.path().to_path_buf())
                     .collect()
-            }));
+            });
+            intents.action(ModelAction::ImportFiles {
+                paths,
+                track,
+                at_ticks,
+            });
         }
     }
 

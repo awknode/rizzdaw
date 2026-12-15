@@ -283,8 +283,8 @@ fn browser_release_over_empty_space_keeps_alt_timing() {
     });
     assert_eq!(
         intents.actions,
-        [ModelAction::ImportFiles {
-            paths: vec!["kick.wav".into()],
+        [ModelAction::ImportBrowserAudio {
+            path: "kick.wav".into(),
             track: None,
             at_ticks: 1060,
         }]

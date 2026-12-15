@@ -124,6 +124,7 @@ fn append_bins<'a>(
 /// UI-side import intent, never inferred from a file name or persisted as a recipe.
 pub(crate) enum ImportSource {
     File,
+    Browser(String),
     Beat(Box<Rack>),
     Stems(Vec<Rack>, rizz_core::TempoBpm),
     Take,
@@ -153,6 +154,7 @@ struct Batch {
 }
 
 pub(crate) struct Media {
+    pub(crate) accepted_browser_audio: Vec<String>,
     peaks: Arc<PeakCache>,
     // The UI atlas is append-only. Path and engine-rate changes do not
     // invalidate a verified native waveform for the same project media ID.
@@ -181,6 +183,7 @@ pub(crate) struct Media {
 impl Media {
     pub fn new(path: PathBuf) -> Self {
         Self {
+            accepted_browser_audio: Vec::new(),
             peaks: Arc::new(PeakCache::new(path)),
             registered: Default::default(),
             fallback_bytes: Default::default(),
@@ -625,12 +628,16 @@ impl Media {
                 }
                 if let Some(DropAt::Audio { track, at, source }) = batch.drop
                     && !ready.is_empty()
-                    && let Err(error) = insert(editor, track, at, &ready, &source)
                 {
-                    for file in ready {
-                        audio.cache.evict(file.media.id());
+                    if let Err(error) = insert(editor, track, at, &ready, &source) {
+                        for file in ready {
+                            audio.cache.evict(file.media.id());
+                        }
+                        return Err(error);
                     }
-                    return Err(error);
+                    if let ImportSource::Browser(path) = source {
+                        self.accepted_browser_audio.push(path);
+                    }
                 }
             }
             // All paths reaching here are committed. Undo and redo now own

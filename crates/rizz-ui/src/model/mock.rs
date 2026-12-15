@@ -397,7 +397,7 @@ impl UiModel for MockModel {
             | ModelAction::Paste { .. } => {
                 // The mock has no real document; editing is a no-op.
             }
-            ModelAction::ImportFiles { .. } => {
+            ModelAction::ImportFiles { .. } | ModelAction::ImportBrowserAudio { .. } => {
                 return Err("Import is not available in the mock model".to_owned());
             }
             ModelAction::Command(id) => {

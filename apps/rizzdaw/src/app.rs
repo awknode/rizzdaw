@@ -152,6 +152,9 @@ impl RizzApp {
             self.after_save = None;
         }
         self.studio.poll(&mut self.session);
+        for path in self.session.media.accepted_browser_audio.drain(..) {
+            self.files.remember(&path);
+        }
         self.shell.arrange.auditioning = self.takes.poll(
             &ctx,
             &self.session,
@@ -560,12 +563,11 @@ impl RizzApp {
                     if matches!(action, DockAction::AddMidi(_)) {
                         self.files.add_midi(&mut self.session, path, at_ticks)?;
                     } else {
-                        self.session.apply(ModelAction::ImportFiles {
-                            paths: vec![path.into()],
+                        self.session.apply(ModelAction::ImportBrowserAudio {
+                            path: path.clone(),
                             track: self.session.selection().track,
                             at_ticks,
                         })?;
-                        self.files.remember(path);
                     }
                 }
                 DockAction::Chain(cmd) => self.session.fx_chain(cmd, &mut self.fx_copy)?,

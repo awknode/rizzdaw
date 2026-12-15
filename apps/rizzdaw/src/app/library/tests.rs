@@ -307,6 +307,50 @@ fn write_a4(path: &Path, frames: u32) {
     wav.finalize().unwrap();
 }
 
+#[test]
+fn arrangement_history_requires_browser_origin_and_committed_audio() {
+    use rizz_ui::model::{ModelAction, UiModel};
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let ctx = egui::Context::default();
+    let mut app = crate::RizzApp::null_audio(&ctx, dir.path()).unwrap();
+    let path = dir.path().join("pulse.wav");
+    write_a4(&path, 8000);
+    let mut complete = |action| {
+        app.session.apply(action).unwrap();
+        assert!(app.session.settings.sound_recent.is_empty());
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while app.session.media.importing() {
+            assert!(std::time::Instant::now() < deadline);
+            ctx.run_ui(Default::default(), |ui| app.ui(ui))
+                .textures_delta
+                .clear();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        app.session.settings.sound_recent.clone()
+    };
+    assert!(
+        complete(ModelAction::ImportFiles {
+            paths: vec![path.clone()],
+            track: None,
+            at_ticks: 0
+        })
+        .is_empty()
+    );
+    let browser = |path| ModelAction::ImportBrowserAudio {
+        path,
+        track: None,
+        at_ticks: 0,
+    };
+    assert!(
+        complete(browser(
+            dir.path().join("missing.wav").display().to_string()
+        ))
+        .is_empty()
+    );
+    let key = path.display().to_string();
+    assert_eq!(complete(browser(key.clone())), [key]);
+}
+
 fn audition_file(files: &mut Library, path: &Path) -> Audio {
     files.preview(path.to_str().unwrap().into(), true);
     assert!(files.decode.poll().is_none());

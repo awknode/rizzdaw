@@ -715,6 +715,15 @@ impl UiModel for DocumentController {
             ModelAction::CopySelection => self.copy_selection().map(|()| None),
             ModelAction::CutSelection => self.cut_selection().map(|()| None),
             ModelAction::Paste { at_ticks } => self.paste(at_ticks).map(|()| None),
+            ModelAction::ImportBrowserAudio {
+                path,
+                track,
+                at_ticks,
+            } => {
+                self.import_requests
+                    .push((vec![path.into()], track, at_ticks));
+                Err("Browser audio requires application media import".into())
+            }
             ModelAction::ImportFiles {
                 paths,
                 track,
