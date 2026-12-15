@@ -43,8 +43,9 @@ pub(super) fn generator(tick: &Value) -> Value {
         "description":"Inclusive tick range, plain units, up to 1024 points. Steps are normalized fractions between min and max.",
         "required":["shape","from_tick","to_tick","period","min","max"],
         "properties":{"shape":{"enum":["sine","triangle","ramp_up","ramp_down","square","steps"]},
-            "from_tick":tick,"to_tick":tick,"period":division(),"min":{"type":"number"},"max":{"type":"number"},
+            "from_tick":tick,"to_tick":tick,"period":{"oneOf":[division(),{"const":"span","description":"One ramp across the inclusive range"}]},"min":{"type":"number"},"max":{"type":"number"},
             "steps":{"type":"array","minItems":2,"maxItems":64,"items":number(0.,1.)}},
+        "allOf":[{"if":{"properties":{"period":{"const":"span"}}},"then":{"properties":{"shape":{"enum":["ramp_up","ramp_down"]}}}}],
         "if":{"properties":{"shape":{"const":"steps"}}},
         "then":{"required":["steps"]},"else":{"not":{"required":["steps"]}}})
 }

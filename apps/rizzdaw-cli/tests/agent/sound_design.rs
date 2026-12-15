@@ -59,10 +59,58 @@ fn riser_sources_follow_the_final_tempo_and_reopen_with_a_k8_build() {
         count += 1;
     }
     assert_eq!(count, 3);
+    // Live FX must work without either the roll or compatibility media.
+    let solo = (*live).clone().with_tracks(vec![fx.clone()]);
+    let cache = MediaCacheProvider::from(rizz_media::MediaCache::new());
+    let plan = compile(
+        &solo,
+        &cache,
+        &host,
+        &NoPlugins,
+        EngineConfig::new(48000, 480),
+    )
+    .unwrap();
+    assert_eq!(
+        plan.device_available(fx.native_instrument().unwrap().id),
+        Some(true)
+    );
+    let mut player = OfflineRenderer::new(plan.into(), 480).unwrap();
+    let (l, r) = player.render(5 * 76800);
+    for channel in [l, r] {
+        assert!(channel[..76800].iter().all(|&x| x == 0.));
+        assert!(
+            channel[76800..]
+                .iter()
+                .all(|x| x.is_finite() && x.abs() < 1.)
+        );
+        assert!(channel[4 * 76800..].iter().any(|x| x.abs() > 0.001));
+    }
     assert_eq!(fs::read(input).unwrap(), before);
     let files = fs::read_dir(&s.0).unwrap().count();
     s.call(&["apply", "in.rizz.json", "-", "rise.rizz"], &recipe, false);
     assert_eq!(fs::read_dir(&s.0).unwrap().count(), files);
+}
+
+#[test]
+fn two_roll_chunks_share_the_absolute_rounded_drop_grid() {
+    let s = Session::new();
+    let rise = json!({"op":"riser","style":"noise","at_bar":3,"bars":8,"snare_roll":true});
+    s.apply(json!([rise,{"op":"tempo","bpm":140}]), true);
+    let path = s.0.join("out.rizz");
+    let dsp = DspProcessorFactory::new();
+    let host = ProjectForge::new(&path, &NoCodec, &dsp);
+    let doc = rizz_persist::open_project(&path, &host).unwrap().document;
+    assert!(doc.tracks()[3].native_instrument().is_some());
+    let clips = doc.tracks()[4].clips();
+    assert_eq!(clips.len(), 2);
+    let edge = |bar: u64| (bar as f64 * 240. * 48000. / 140.).round() as u64;
+    for (clip, bar) in clips.iter().zip([2, 6]) {
+        assert_eq!(clip.start(), Ticks(bar as i64 * 3840));
+        let media = &doc.media()[&clip.media()];
+        assert_eq!(media.length_frames(), edge(bar + 4) - edge(bar));
+        let wav = hound::WavReader::open(s.0.join(media.path_relative().unwrap())).unwrap();
+        assert_eq!(u64::from(wav.duration()), media.length_frames());
+    }
 }
 
 #[test]
@@ -80,6 +128,8 @@ fn riser_rejects_bad_ranges_rolls_and_budget_without_any_print() {
     }
     for (key, value) in [
         ("at_bar", json!(0)),
+        ("at_bar", json!(1.5)),
+        ("at_bar", json!(i64::MAX)),
         ("at_bar", json!(260416)),
         ("bars", json!(0)),
         ("bars", json!(65)),
@@ -93,6 +143,10 @@ fn riser_rejects_bad_ranges_rolls_and_budget_without_any_print() {
         s.apply(json!([rise]), false);
     }
     s.apply(json!([a, a]), false);
+    s.apply(
+        json!([a,{"op":"wobble","track":"FX Rise 2","pattern":["1/3"]}]),
+        false,
+    );
     s.apply(
         json!([{"op":"riser","style":"pitch","at_bar":100,"bars":4}]),
         false,

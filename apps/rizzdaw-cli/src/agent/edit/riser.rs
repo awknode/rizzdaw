@@ -20,10 +20,26 @@ pub(in crate::agent) struct Asset {
 impl Asset {
     fn frames(&self, doc: &Document) -> Result<u64, String> {
         let map = ConstantTempoMap::new(doc.tempo(), RATE).map_err(message)?;
-        Ok(map.ticks_to_samples(self.clip.length()).get() as u64)
+        // Round both project edges, not each four-bar chunk in isolation.
+        let at = |t| map.ticks_to_samples(t).get();
+        Ok((at(self.clip.end()) - at(self.clip.start())) as u64)
     }
 
     pub(in crate::agent) fn cost(&self, doc: &Document) -> Result<u64, String> {
+        // Preflight both plan and apply against the final document. A move
+        // or trim would desynchronize the staged audio and absolute curves.
+        let clip = doc
+            .track(self.owner)
+            .and_then(|t| t.clips().iter().find(|c| c.id() == self.clip.id()))
+            .ok_or("Missing riser source")?;
+        if clip.media() != self.clip.media()
+            || clip.start() != self.clip.start()
+            || clip.length() != self.clip.length()
+            || clip.source_offset().get() != 0
+            || (self.rack.is_some() && clip.passthrough() != self.clip.passthrough())
+        {
+            return Err("Cannot move, trim or replace a staged riser or snare build".into());
+        }
         Ok(4096 + self.frames(doc)? * 8)
     }
 
@@ -75,12 +91,6 @@ impl Asset {
                 .track(self.owner)
                 .and_then(|t| t.clips().iter().find(|c| c.id() == self.clip.id()))
                 .ok_or("Missing riser score")?;
-            if clip.media() != self.clip.media()
-                || clip.length() != self.clip.length()
-                || clip.source_offset().get() != 0
-            {
-                return Err("Cannot trim a new riser before printing".into());
-            }
             let dry = (**clip).clone().with_start(Ticks::ZERO).map_err(message)?;
             let track = Track::new(self.owner, "Rise", Rgb::new(90, 170, 220))
                 .with_pan(-1.)
@@ -114,8 +124,17 @@ pub(in crate::agent) struct Rise {
 }
 
 pub(in crate::agent) fn prepare(doc: &Document, a: &Value) -> Result<Rise, String> {
-    let first = a["at_bar"].as_i64().ok_or("at_bar: expected start bar")?;
-    let bars = a["bars"].as_i64().ok_or("bars: expected length")?;
+    let first = a["at_bar"]
+        .as_i64()
+        .filter(|n| (1..=catalog::LAST_TICK / BAR).contains(n))
+        .ok_or("at_bar: expected a positive project bar")?;
+    let bars = a["bars"]
+        .as_i64()
+        .filter(|n| (1..=64).contains(n))
+        .ok_or("bars: expected 1–64 whole bars")?;
+    if a["snare_roll"] == true && !matches!(bars, 4 | 8) {
+        return Err("snare_roll: expected 4 or 8 bars".into());
+    }
     let start = (first - 1) * BAR;
     let end = start + bars * BAR;
     if end > catalog::LAST_TICK {
