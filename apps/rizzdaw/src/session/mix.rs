@@ -204,16 +204,22 @@ impl Session {
         Ok(())
     }
 
-    pub(crate) fn apply_routing_recipe(&mut self, name: &str) -> Result<(), String> {
+    pub(crate) fn apply_routing_recipe(
+        &mut self,
+        name: &str,
+        selected: TrackId,
+        revision: u64,
+    ) -> Result<(), String> {
         let recipe = rizz_engine::mix::recipes::ALL
             .iter()
             .find(|r| r.name == name)
             .ok_or("Unknown routing recipe")?;
-        let selected = self
-            .selection()
-            .track
-            .ok_or("Select a source track first")?;
         self.prepare_mix_edit()?;
+        if self.selection().track != Some(selected) || self.edit_generation() != Some(revision) {
+            return Err(
+                "Selection or routing changed. Reopen the recipe to review its targets.".into(),
+            );
+        }
         let ids = rizz_ui::vm::mixer::recipe_targets(
             name,
             selected,

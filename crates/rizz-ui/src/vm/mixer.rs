@@ -44,12 +44,12 @@ pub const RECIPES: &[(&str, &str, &str)] = &[
     (
         "ghost_kick_pump",
         "Ghost kick pump",
-        "Mute the selected dedicated kick. Duck every Bass and Pad track from its pre-fader signal.",
+        "Mute the selected dedicated kick. Duck Bass, Sub, Pad and Pads tracks from its pre-fader signal.",
     ),
     (
         "kick_bass_duck",
         "Kick / bass duck",
-        "Use the selected kick to duck every Bass track after the kick fader.",
+        "Use the selected kick to duck Bass and Sub tracks after the kick fader.",
     ),
 ];
 

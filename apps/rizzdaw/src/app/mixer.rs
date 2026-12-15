@@ -158,6 +158,72 @@ fn mixer_parallel_recipe_is_one_undoable_transaction() {
 }
 
 #[test]
+fn mixer_ghost_preview_includes_sub_excludes_bus_and_rejects_changed_targets() {
+    use super::{EditCommand, ModelAction, Rgb, RizzApp, Selection, TrackId, UiModel, Workspace};
+    use egui_kittest::{Harness, kittest::Queryable};
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1440., 900.))
+        .build_ui_state(
+            |ui, state: &mut Option<RizzApp>| {
+                let app =
+                    state.get_or_insert_with(|| RizzApp::null_audio(ui.ctx(), dir.path()).unwrap());
+                app.arrangement(ui, Workspace::default());
+            },
+            None,
+        );
+    let session = &mut h.state_mut().as_mut().unwrap().session;
+    let add = |id, name: &str| {
+        ModelAction::Edit(EditCommand::AddTrack {
+            id,
+            name: name.into(),
+            color: Rgb::new(120, 160, 150),
+            index: None,
+        })
+    };
+    let kick = TrackId::new();
+    let sub = TrackId::new();
+    session.apply(add(kick, "Ghost")).unwrap();
+    session.apply(add(sub, "Deep Sub")).unwrap();
+    session.apply(add(TrackId::new(), "Ambassador")).unwrap();
+    session.apply(add(TrackId::new(), "Pads")).unwrap();
+    let bus = session.add_return(ReturnKind::Group).unwrap();
+    session.rename_mix_track(bus, "Bass group").unwrap();
+    session
+        .apply(ModelAction::Select(Selection {
+            track: Some(kick),
+            clips: vec![],
+        }))
+        .unwrap();
+    let revision = session.edit_generation().unwrap();
+    let before = session.undo_len();
+    h.run_steps(4);
+    for label in ["Full mixer", "+ Return", "Ghost kick pump"] {
+        h.get_by_label(label).click();
+        h.run_steps(4);
+    }
+    for label in [
+        "Trigger · 1. Ghost",
+        "Duck 2 tracks",
+        "2. Deep Sub",
+        "4. Pads",
+        "Mute trigger and apply",
+    ] {
+        assert!(h.query_by_label(label).is_some(), "missing {label}");
+    }
+    let session = &mut h.state_mut().as_mut().unwrap().session;
+    assert_eq!(session.undo_len(), before);
+    assert!(!session.document().track(kick).unwrap().mute());
+    session.rename_mix_track(sub, "Keys").unwrap();
+    let error = session
+        .apply_routing_recipe("ghost_kick_pump", kick, revision)
+        .unwrap_err();
+    assert!(error.contains("Reopen the recipe"), "{error}");
+    assert_eq!(session.undo_len(), before + 1);
+    assert!(!session.document().track(kick).unwrap().mute());
+}
+
+#[test]
 fn mixer_pre_send_and_ghost_trigger_use_one_undo_each() {
     use super::{EditCommand, ModelAction, Rgb, RizzApp, TrackId, UiModel, Workspace};
     use egui_kittest::{Harness, kittest::Queryable};
@@ -223,7 +289,11 @@ pub(super) fn read(track: &rizz_core::Track) -> Option<Route> {
 
 pub(super) fn apply(session: &mut Session, edit: RoutingEdit) -> Result<(), String> {
     match edit {
-        RoutingEdit::Recipe(name) => session.apply_routing_recipe(name),
+        RoutingEdit::Recipe {
+            name,
+            source,
+            revision,
+        } => session.apply_routing_recipe(name, source, revision),
         RoutingEdit::Intent(intent) => session.apply_mixer_intent(intent),
         RoutingEdit::Add(bus) => session
             .add_return(match bus {

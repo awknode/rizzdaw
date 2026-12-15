@@ -8,7 +8,11 @@ send, duck and device controls as a hand-built mix.
 For the two duck recipes, select the kick. The mixer looks for whole words
 in source track names, ignoring case: **Bass** or **Sub** for either recipe,
 plus **Pad** or **Pads** for Ghost kick pump. For other names, or to target
-only some tracks, list them explicitly in a CLI recipe.
+only some tracks, list them explicitly in a CLI recipe. The mixer previews
+the trigger and each matching target before applying either duck. Check
+the numbered list, especially for repeated track names. **Mute trigger and
+apply** also silences the trigger's post-fader sends. Use a separate kick
+track for that recipe.
 
 ## Drum bus · `drum_bus`
 
