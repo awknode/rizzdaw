@@ -1,6 +1,66 @@
 use super::*;
 
 #[test]
+fn inherited_pattern_requires_explicit_removal_and_preserves_steps() {
+    let steps = json!({"steps":[{"length":"1/2","rate":"1/8T"},{"length":"1/4","rate":"hold"}]});
+    let patch = json!({"version":1,"set":{"lfo1.sync":"1/4","lfo1.pattern":steps,"lfo1.global":true,"lfo1.step.32.value":0.125}});
+    let mut d = Draft::new(target(), patch.clone()).unwrap();
+    assert!(d.set("lfo1.origin", json!("note")).is_err());
+    assert!(d.set("lfo1.sync", json!("free")).is_err());
+    assert!(
+        d.pattern("lfo1.pattern", Some(json!({"steps":[]})))
+            .is_err()
+    );
+    assert!(!d.dirty());
+    d.set("lfo1.shape", json!("steps")).unwrap();
+    d.set_plain("lfo1.step.1.value", -0.5).unwrap();
+    d.set_plain("env1.attack", 0.5).unwrap();
+    let r = d.request().unwrap();
+    assert_eq!(r.body["set"]["env1.attack"], 0.05);
+    assert_eq!(r.body["set"]["lfo1.pattern"], steps);
+    assert_eq!(r.body["set"]["lfo1.step.1.value"], 0.25);
+    assert_eq!(r.body["set"]["lfo1.step.32.value"], 0.125);
+    d.pattern("lfo1.pattern", None).unwrap();
+    d.set("lfo1.sync", json!("free")).unwrap();
+    assert_eq!(
+        d.request().unwrap().body["set"].get("lfo1.pattern"),
+        Some(&Value::Null)
+    );
+    d.cancel();
+    assert_eq!(d.patch(), &patch);
+}
+
+#[test]
+fn matrix_overrides_are_normalized_but_routes_are_signed() {
+    let a = json!({"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":-0.5});
+    let b = json!({"slot":8,"source":"macro8","via":"env3","dest":"osc2.pos","depth":0.2});
+    let mut d = Draft::new(
+        target(),
+        json!({"version":1,"set":{"matrix.8.depth":0.125},"route":[a,b]}),
+    )
+    .unwrap();
+    assert_eq!(d.plain("matrix.1.depth"), Some(-0.5));
+    assert_eq!(d.plain("matrix.8.depth"), Some(-0.75));
+    assert!(d.set_plain("matrix.2.depth", 1.).is_err());
+    assert!(d.route(1, Some(b.clone())).is_err());
+    d.set_plain("matrix.1.depth", 0.5).unwrap();
+    let mut edit = a.clone();
+    edit["via"] = json!("velocity");
+    d.route(1, Some(edit)).unwrap();
+    let r = d.request().unwrap();
+    assert_eq!(r.body["set"]["matrix.1.depth"], 0.75);
+    assert_eq!(r.body["route"][0]["depth"], -0.5);
+    assert_eq!(r.body["route"][1], b);
+    d.route(1, None).unwrap();
+    let request = d.request().unwrap();
+    assert!(request.body["set"].get("matrix.1.depth").is_none());
+    assert_eq!(request.body["set"]["matrix.8.depth"], 0.125);
+    let mut stale = d.target();
+    stale.revision += 1;
+    assert_ne!(stale, request.target);
+}
+
+#[test]
 fn oscillator_frames_bounds_and_inactive_warp() {
     let mut d = Draft::new(
         target(),

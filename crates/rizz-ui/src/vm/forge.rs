@@ -4,6 +4,7 @@ use rizz_core::{DeviceId, TrackId};
 use rizz_dsp::forge::params::{Descriptor, RATE_PATTERNS, Taper, V1};
 use serde_json::{Value, json};
 pub mod analysis;
+pub mod modulation;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Target {
@@ -93,12 +94,7 @@ fn validate(p: &Value) -> Result<(), String> {
             return Err(format!("Unsupported Forge value: {k}"));
         }
     }
-    if let Some(routes) = p.get("route")
-        && !routes.is_array()
-    {
-        return Err("Invalid Forge matrix".into());
-    }
-    Ok(())
+    modulation::check(p)
 }
 
 impl Draft {
@@ -148,6 +144,12 @@ impl Draft {
     }
     pub fn value(&self, key: &str) -> Option<Value> {
         let d = V1::get(key)?;
+        if let Some(slot) = modulation::depth_slot(key) {
+            let route = self.routes().iter().find(|r| r["slot"] == slot)?;
+            if self.current["set"].get(key).is_none() {
+                return Some(json!((route["depth"].as_f64()? + 1.) / 2.));
+            }
+        }
         Some(
             self.current["set"]
                 .get(key)
@@ -169,7 +171,10 @@ impl Draft {
         let d = V1::get(key)
             .filter(|d| valid(d, &value))
             .ok_or_else(|| format!("Invalid value: {key}"))?;
-        self.current["set"][key] = value;
+        let mut next = self.current.clone();
+        next["set"][key] = value;
+        modulation::check(&next)?;
+        self.current = next;
         if V1::destination(key).is_some() {
             self.last = Some(d.key);
         }
