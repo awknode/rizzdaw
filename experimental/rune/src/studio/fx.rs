@@ -206,7 +206,10 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             text(hint)
                 .font(CAPTION)
                 .color(if locked { t.warning } else { t.secondary })
-                .absolute((w - LIBRARY).max(382.), 20.),
+                // The hint lives in the full-width chrome row; LIBRARY only
+                // bounds the lower inspector column, so do not use it as the
+                // x origin. Reserve roughly the hint's own width instead.
+                .absolute((w - 520.).max(382.), 20.),
         );
     }
     // The pedalboard replaces the chain list. On the tall Devices page it is a
