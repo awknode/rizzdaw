@@ -118,7 +118,7 @@ after the ready wobble critical path. Bases are pinned at assignment.
 | B3 | T-228 | A | A | accepted | Detectors `843582e`, plan/render `e128b29`, atomic unbinding `8da8e0a`; stale HP fix `b33dc68` [approved](../evidence/T-228-review-linux.md) `bfea3b1` → `276b729`. Guarded replay and session tests passed |
 | B4 | T-229 | A | A | blocked | B3; NL2 plugin keys and Windows verification |
 | B5 | T-230 | F | A | accepted | [Approved](../evidence/nl1-queue-review.md) `712e143` → `204e18f`; 11 agent + 5 route tests passed, including sibling preservation, exact bounds and v1 send/duck. Full NightDrive v1 recipe applied and reopened at `08087d9` |
-| B6 | T-231 | F → A | A | active | Shared controls, canvas, inspector, picker and native undo through `4367321` → `bbc60eb`. 67 passed, one ignored, ambiguous Key selector corrected; rerun queued with B8. Lead owns per-device key level |
+| B6 | T-231 | F → A | A | active | Shared controls through `4367321` → `bbc60eb`. [Review](../evidence/nl1-critique-mixer-review.md) → `e7cbb0e` collapsed rows and native drag regression. Verify with aligned key level when the M2 lease returns |
 | B7 | T-232 | F | F | blocked | B5 + B6 |
 | B8 | T-233 | F → A | A | active | B2, B3, B5 accepted. J7 engine and CLI journeys from `bbc60eb`. Studio is using local checkout alias `T-262` for this reservation; one assignment only |
 | W0 | T-234 | A | A | accepted | `1420981` → `0c13c46`; [review](../evidence/T-234-review-linux.md) `5df0396`; merged `ff15c9a` |
@@ -305,7 +305,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | K1 | T-257 | F | F | accepted | `395bb16` preserves unknown keys and normalizes finite histograms, eight tests and strict Clippy passed; [approval](../evidence/T-257-review-linux.md) `eea60d7` → `21ff222` |
 | A5 | T-258 | F → A | F + A | accepted | Review `722b094` → `20bada3`: bass-only wobble and measured route safety. 42 tests, fmt and strict CLI Clippy passed. [Re-review](../evidence/nl1-critique-mixer-review.md) `4c5f3b4` |
 | K7 | T-259 | A | A | accepted | Seven seeded styles `86ac9ff`; [reader and pickup approval](../evidence/nl1-bass-host-review.md), [64-bar boundary approval](../evidence/nl1-bank-review.md) `dbf568f`. `cffe964` passed integrated Linux gate `3c0ff06` |
-| V11 | T-261 | lead | A | active | V1 accepted. Original periodic wave recipes and release build-time checks from `3c0ff06`. T-260 remains unallocated. |
+| V11 | T-261 | lead | A | accepted | [Review](../evidence/nl1-bank-review.md) `dbf568f`. `10752b9` → `cc59768`. All 48 recipes under 5.6 ms each in release, with mip levels. T-260 remains unallocated. |
 | G6 | T-263 | A | A | active | Style list, new-song, section insert and CLI tests; Studio queue from `bbc60eb`. Lead owns MCP |
 | G8 | T-264 | A | A | active | Original procedural drums and transitions; Audio queue from `d971ce0` |
 
@@ -551,3 +551,15 @@ T-220–222, T-226–228, T-230, T-235, T-238–245, T-247, T-253 and T-257.
 Each passed the individual retirement dry run against the new live preview.
 Keep T-219 with its ignored listening evidence. The current Audio and Studio
 leases cover T-251/T-264 and T-262/T-263 respectively.
+
+Each of those 24 released checkouts was retired using its exact approved
+SHA after the live-origin, history, ignored-file and process checks. Local
+and remote branch tips rechecked afterwards: all 24 matched and were in
+`3c0ff06`. Dry-run sizes totaled 999,892 KiB. T-219 retained.
+
+### V11 · 36/64 NL1 accepted locally
+
+The two release recipe tests passed, including all eight families, 48
+distinct nine-frame banks and the 50 ms individual budget. [Linux results](../evidence/next-level-nl1-linux.md).
+The separate V8 malformed test JSON was still present in the frozen batch;
+the corrected `0ef0bc4` is in the follow-up with `9f2977b`.

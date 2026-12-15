@@ -502,3 +502,19 @@ passed. Afterglow matched the original PCM24 SHA-256 `90629d6cf3f8682c27274705f4
 at 64/512/4096. Verified the three protected routing blobs, preview ancestry,
 `git diff --check 8761ae8..3c0ff06`, and the live preview tip after push.
 Native Windows, device soak, milestone journeys and Forge performance remain open.
+
+### V11 · `10752b9` and V8 worker inputs `3d54b7e`
+
+`two-astra/nl1-waves-03f5aebea2.log` pinned to `3c0ff06` with both task
+overlays. `cargo fmt --check` and `cargo clippy --locked -p rizz-dsp -p
+rizz-persist -p rizz-engine --all-targets -- -D warnings` passed.
+
+* `cargo test --locked -p rizz-dsp --release --lib -- forge::recipes:: --test-threads=1 --nocapture`:
+  two passed. Building each recipe from spectrum through mip levels took
+  1.149662–5.595216 ms across 48 tables. Basic harmonic ratios, unique
+  shapes, DC, peak and finite checks passed. This times worker builds only.
+* `cargo test --locked -p rizz-persist --features fault-injection --no-fail-fast`:
+  84 passed, including preservation of rejected raw instrument slots.
+* `cargo test --locked -p rizz-engine --test forge_print --test forge_wobble --test forge_score --no-fail-fast`:
+  26 passed, one failed before DSP in the previously identified malformed
+  bypass test fixture (`forge_wobble.rs:124`). The corrected input was not in this pin.
