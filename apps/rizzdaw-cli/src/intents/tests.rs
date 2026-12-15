@@ -1,0 +1,161 @@
+use super::*;
+use rizz_core::{
+    BuiltinKind, Clip, ClipId, DeviceId, DeviceKind, DeviceSlot, MediaId, MediaRef, ParamValues,
+    Passthrough, ProjectId, ProjectMeta, Rgb, Ticks, TrackId, document::Blake3Hex,
+};
+
+fn fixture() -> (Document, Track) {
+    let media = MediaId::new();
+    let source = MediaRef::new(
+        media,
+        "stereo.wav",
+        Blake3Hex::new("01".repeat(32)).unwrap(),
+        2,
+        48000,
+        192000,
+    )
+    .unwrap();
+    let doc = Document::new(ProjectMeta::new(
+        ProjectId::new(),
+        "Test",
+        "2026-12-12T00:00:00Z",
+        "0.9.0",
+    ))
+    .with_media(source.into());
+    let track = Track::new(TrackId::new(), "Bass", Rgb::new(1, 2, 3)).with_clip(
+        Clip::new(ClipId::new(), media, Ticks(0), Ticks(3840))
+            .unwrap()
+            .into(),
+    );
+    (doc, track)
+}
+
+fn view(doc: &Document) -> Value {
+    json!({"project_id":doc.meta().id,"ppq":960,"revision":"ab".repeat(32)})
+}
+
+fn propose(doc: &Document, id: &str, args: &[&str]) -> Result<Option<Value>, String> {
+    let params: Vec<_> = args.iter().map(|s| s.to_string()).collect();
+    bind(id, &params, &"ab".repeat(32), doc, &view(doc))
+}
+
+#[test]
+fn stale_inspection_ambiguous_selector_and_partial_drop_fail_closed() {
+    let (doc, track) = fixture();
+    let selector = format!("track={}", track.id());
+    let doc = doc
+        .with_track(track.into())
+        .with_track(Track::new(TrackId::new(), "Bass", Rgb::new(0, 0, 0)).into());
+    assert!(
+        bind(
+            "clear-mud",
+            std::slice::from_ref(&selector),
+            &"cd".repeat(32),
+            &doc,
+            &view(&doc)
+        )
+        .is_err()
+    );
+    assert!(propose(&doc, "clear-mud", &[]).is_err());
+    let plan = propose(&doc, "clear-mud", &[&selector]).unwrap().unwrap();
+    assert_eq!(
+        plan["actions"][0]["track"],
+        doc.tracks()[0].id().to_string()
+    );
+    let (doc, track) = fixture();
+    let clip = Clip::new(
+        ClipId::new(),
+        track.clips()[0].media(),
+        Ticks(90000),
+        Ticks(3840),
+    )
+    .unwrap();
+    let doc = doc.with_track(track.with_clip(clip.into()).into());
+    assert!(
+        propose(&doc, "harder-drop", &["track=Bass"])
+            .unwrap_err()
+            .contains("boundary")
+    );
+}
+
+#[test]
+fn matching_inserts_do_not_stack_and_conflicts_do_not_overwrite() {
+    for (id, kind, params, conflict) in [
+        (
+            "clear-mud",
+            BuiltinKind::Equalizer,
+            ParamValues::new()
+                .with("band3_mode", 0.)
+                .with("band3_freq_hz", 280.)
+                .with("band3_gain_db", -3.)
+                .with("band3_q", 1.),
+            "hz=290",
+        ),
+        (
+            "widen-chorus",
+            BuiltinKind::Imager,
+            ParamValues::new()
+                .with("width", 120.)
+                .with("mono_bass_hz", 120.),
+            "width=125",
+        ),
+    ] {
+        let (doc, track) = fixture();
+        let slot = DeviceSlot::new(DeviceId::new(), DeviceKind::Builtin(kind)).with_params(params);
+        let doc = doc.with_track(track.with_devices(vec![slot.into()]).into());
+        assert!(propose(&doc, id, &["track=Bass"]).unwrap().is_none());
+        assert!(propose(&doc, id, &["track=Bass", conflict]).is_err());
+    }
+}
+
+#[test]
+fn talking_bass_recognizes_a7_formant_motion_by_destination_and_rate() {
+    let (doc, track) = fixture();
+    let id = DeviceId::new();
+    let slot = DeviceSlot::new(id, DeviceKind::Builtin(BuiltinKind::AutoFilter))
+        .with_params(ParamValues::new().with("mode", 4.));
+    let motion = json!({"org.rizzdaw.modulators":{"version":1,"modulators":[{"slot":0,
+        "source":{"type":"lfo","shape":"sine","sync":"1/4","phase_deg":90.,"retrigger":"transport",
+            "pattern":{"mode":"reset","steps":[{"length":"1/4","rate":"1/8"},{"length":"1/4","rate":"1/8T"},
+                {"length":"1/4","rate":"1/16"},{"length":"1/4","rate":"1/8T"}]}},
+        "targets":[{"device":id,"param":"cutoff_hz","depth":0.6,"polarity":"bipolar"},
+                   {"device":id,"param":"vowel","depth":0.6,"polarity":"unipolar"}]}]}});
+    let track = track
+        .with_devices(vec![slot.into()])
+        .with_passthrough(Passthrough::from_json(motion.to_string()));
+    let doc = doc.with_track(track.into());
+    assert!(propose(&doc, "talking-bass", &[]).unwrap().is_none());
+    assert!(propose(&doc, "talking-bass", &["depth=61"]).is_err());
+}
+
+#[test]
+fn build_signature_requires_both_the_score_and_the_drum_snapshot() {
+    use rizz_engine::rack::Rack;
+    let (doc, track) = fixture();
+    let media = track.clips()[0].media();
+    let device = DeviceId::new();
+    let lane = |target: &str, low: f64, high: f64| {
+        json!({"target":target,"points":[
+        {"tick":3840,"value":low,"shape":"linear"},{"tick":19199,"value":high,"shape":"linear"}]})
+    };
+    let fields = json!({"org.rizzdaw.forge":{"id":device,"version":1,"enabled":true,"patch":{"version":1,"set":{"osc1.table":"White Rapids","osc2.level":0.}}},
+        "org.rizzdaw.forge-lanes":{"version":1,"lanes":[lane("forge.filter1.cutoff",160.,14000.),lane("forge.osc1.level",0.01,0.42),lane("forge.osc1.pos",0.1,0.95)]}});
+    let score = json!({"org.rizzdaw.forge-score":{"version":1,"device":device,"clips":[{"start":3840,"length":15360}]}});
+    let make = |name: &str, data: Value| {
+        let clip = Clip::new(ClipId::new(), media, Ticks(3840), Ticks(15360))
+            .unwrap()
+            .with_passthrough(Passthrough::from_json(data.to_string()));
+        Track::new(TrackId::new(), name, Rgb::new(0, 0, 0)).with_clip(clip.into())
+    };
+    let rise =
+        make("FX Rise 2", score).with_passthrough(Passthrough::from_json(fields.to_string()));
+    let doc = doc.with_track(rise.into());
+    let args = ["first=2", "bars=4"];
+    assert!(propose(&doc, "add-build", &args).is_err());
+    let mut rack = Rack::preset("empty").unwrap();
+    crate::rack::apply_build(&mut rack, 4).unwrap();
+    let roll = make("Snare Build 2", json!({"org.rizzdaw.rack":rack}));
+    let doc = doc.with_track(roll.into());
+    assert!(propose(&doc, "add-build", &args).unwrap().is_none());
+    assert!(propose(&doc, "add-build", &["first=2", "bars=8"]).is_err());
+}

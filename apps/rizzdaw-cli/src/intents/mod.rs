@@ -2,6 +2,8 @@
 //! validate a proposal through the ordinary dry-run planner.
 mod catalog;
 mod motion;
+#[cfg(test)]
+mod tests;
 
 pub(crate) use catalog::catalog;
 use rizz_core::{Document, Track};
