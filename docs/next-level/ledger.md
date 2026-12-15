@@ -297,7 +297,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | V7 | T-249 | F | A | review | NL2; post-voice slots approved `6641594` → `380d76b`; CR-016 migration `c115927`. 11 tests passed at `060d30a` |
 | V8 | T-250 | A | A | active | [Node](../evidence/T-250-review-linux.md), [local modulation and export](../evidence/nl1-export-review.md) and [snapshot/freeze](../evidence/nl1-snapshot-host-review.md) reviews. `13dff73` desktop playback under verification. External sources remain gated |
 | M2 | T-251 | A | A | active | [Prepared engine](../evidence/T-251-prepared-review.md), [rack](../evidence/nl1-welcome-preflight-review.md) and [bridge](../evidence/nl1-snapshot-review.md) approvals. Both prepared playback regressions and guarded release profile passed. Native Forge seek review pending |
-| M7 | T-252 | F → A | A | review | Pattern binding `7a579a7` reviewed. `69c0714` passed all eight beats at 140/150 BPM on the square patch; the wide saw passed sustained J1 only. [Results](../evidence/next-level-nl1-linux.md). A7 integration follows separately |
+| M7 | T-252 | F → A | A | accepted | Structural binding `7a579a7` and [C1 probe review](../evidence/nl1-shelf-review.md). `69c0714` passed all eight beats at 140/150 BPM on the square patch; the wide saw passed sustained J1 only. [Results](../evidence/next-level-nl1-linux.md). A7 owns the agent operation |
 | A4 | T-253 | F | F + A | accepted | [Re-review](../evidence/T-253-review-linux.md) `206c659`; blended-peak rule and flat chroma fix `36ecfe4` → `597dd65`. All nine cases passed in `060d30a`, including exact flat chroma. Listening CLI `9bc24e3` |
 | X1 | T-254 | A | A | accepted | [DSP approval](../evidence/T-254-review-linux.md) `6c27a5b`; [host approval](../evidence/nl1-insert-host-review.md) `79bdfff`. Curves, crest and telemetry passed, including production dispatch `8bcbfda` with corrected source span |
 | X2 | T-255 | F → A | A | accepted | `9fd27ee` DSP approved. Shaper through `33bfeb7`. [Host review](../evidence/nl1-bass-host-review.md) `c01a0cb`; 120-frame PDC, bypass and partitions passed `c8b90d5` |
@@ -311,8 +311,8 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X9 | T-265 | A | A | accepted | [Identity finding](../evidence/nl1-clocked-identity-review.md) → `177583e` stable slot observers. [Re-review](../evidence/nl1-continuity-review.md) and fresh/carried reversal regression. Prepared observer handover `3ee7678` and [host approval](../evidence/nl1-playback-host-review.md) |
 | U3 | T-266 | A | A | accepted | `71a4fa9` registry help and offline guide packaging. Hover, F1 and registry coverage passed. 16 offline anchors checked; [review](../evidence/nl1-playback-host-review.md) `ea09167` |
 | U5 | T-267 | A → lead | A | active | `234e339` device controls passed. [EQ finding](../evidence/nl1-profile-review.md) corrected in `ed47484` + `d093666`. [Relative drag review](../evidence/nl1-snapshot-review.md) and EQ range, reset, exact entry and Shift tests passed. Rack/Forge range coverage pending |
-| U1 | T-268 | F → A | A | active | Six startup tests passed. `2dcaa80` adds three installed factory full mixes. [First-run guide](../first-run.md). Verifying real companion CLI and factory launch |
-| U2 | T-269 | F → A | A | active | `8664e6c` desktop dispatch and `d61c1f8` native audition. [Unsaved-project guard](../evidence/nl1-snapshot-host-review.md) passed twice. `c194350` filtered-row UI recheck and preset work pending |
+| U1 | T-268 | F → A | A | accepted | [Factory chooser review](../evidence/nl1-shelf-review.md). Eight startup tests passed at `6409db5`, including Signal Hill full mix, real companion preview, creation and target protection. [First-run guide](../first-run.md) |
+| U2 | T-269 | F → A | A | active | [Unsaved-project guard](../evidence/nl1-snapshot-host-review.md) passed twice. `e3ac4ff` adds rack and kit sources. `d07f902` narrows controls after a three-point overflow; recheck pending. Forge presets await V12 |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -652,3 +652,12 @@ mixer's Linux scope is accepted. Keep J8 multi-monitor, DPI, restore and
 input checks open. The same review cleared the Q2 test design; its two
 handle slopes still need a real Windows recording device. The public preview
 at `1d97a8c` predates these changes. See [batch results](../evidence/next-level-nl1-linux.md).
+
+### M7 and U1 · 46/64 NL1 accepted locally
+
+`1df2ca5` approves the factory mix selection and M7 square-patch fixture.
+The first-run path created an eight-bar song using the actual CLI and opened
+the factory full mix. Per-beat detector results after regeneration and reopen
+passed at both tempos; retain the wider saw's single-beat limitation in V12.
+U2's desktop rack and kit checks passed but the narrow browser still needs
+the corrected layout test. The native hardware worksheet remains open.

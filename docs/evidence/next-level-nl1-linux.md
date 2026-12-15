@@ -791,3 +791,17 @@ omitted `tools/check-cpal.py`. On the actual checkout `python3 -B tools/check-cp
 passed (74 pristine and nine pinned), as did `python3 -B tools/check-assets.py --base origin/main`.
 The workspace gate must run the Rust hygiene test with the full checkout.
 See [host review](nl1-snapshot-host-review.md) and [bridge and EQ review](nl1-snapshot-review.md).
+
+### Real first-run and preset shelf · `nl1-shelf-3eceeb364f`
+
+At `4fa5dc6` plus `6409db5` and `e3ac4ff`, the runner built the companion
+with `cargo build --locked -p rizzdaw-cli` and exported its absolute path in
+`RIZZ_TEST_CLI` before `cargo test --locked -p rizzdaw --bin rizzdaw -- welcome tour start_dialog --test-threads=1`.
+Eight passed, including the Signal Hill full mix, actual 480,000-frame
+stereo preview, cache invalidation, 114 BPM song creation, and refusal to
+overwrite an existing project. The desktop selection passed 26 cases, the
+CLI five and the additional rack and dirty-project selection five. Formatting
+and strict Clippy passed. The two overlapping UI selections passed 19 and
+15 respectively, each failing the same 200-point browser test at x=203.
+`d07f902` bounds rows by the original viewport. Recheck that assertion and
+the stale-key guard together. [Independent review](nl1-shelf-review.md).
