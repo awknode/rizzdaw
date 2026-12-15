@@ -94,6 +94,24 @@ impl Draft {
     }
 }
 
+// A Forge print includes the rack's manual bases and recorded curves. This
+// editor cannot atomically reprint that instrument as part of an undo step.
+// Guard opaque slots too: the backing must survive compatibility saves.
+fn editable_rack(track: &rizz_core::Track) -> Result<(), String> {
+    let fields: serde_json::Value =
+        serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))
+            .map_err(|e| e.to_string())?;
+    if track.native_instrument().is_some()
+        || fields.get("org.rizzdaw.forge").is_some()
+        || fields
+            .get(rizz_engine::forge_node::lanes::RACK_KEY)
+            .is_some()
+    {
+        return Err("Forge rack · Edit macros and automation with a Forge recipe to regenerate the backing audio.".into());
+    }
+    Ok(())
+}
+
 impl Session {
     pub(crate) fn rack_draft_pending(&self, ctx: &egui::Context, id: TrackId) -> bool {
         ctx.data(|d| {
@@ -108,6 +126,7 @@ impl Session {
         rack: Option<&MusicRack>,
     ) -> Result<(), String> {
         let track = self.document().track(id).ok_or("Missing track")?;
+        editable_rack(track)?;
         let previous = MusicRack::read(track)?;
         if let Some(rack) = rack {
             rack.validate()?;
@@ -150,6 +169,10 @@ impl Session {
             ui.label("Select a track in Arrange to edit its Rizz Rack.");
             return;
         };
+        if let Err(reason) = editable_rack(&track) {
+            ui.label(reason);
+            return;
+        }
         let stored = match MusicRack::read(&track) {
             Ok(rack) => rack,
             Err(e) => {

@@ -95,6 +95,8 @@ Clear a direct Forge lane before mapping the same destination. The seven
 supported controls are marked with `target` in `actions.forge`. The track
 stores the mapping under `org.rizzdaw.forge-rack` v1 and uses the regular
 Rizz Rack values and lanes. Apply regenerates the print after any mapped edit.
+Use recipes for these edits. The desktop Rizz Rack editor is read-only for
+Forge tracks, including projects opened for compatibility playback.
 
 ### Rack automation
 
