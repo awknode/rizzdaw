@@ -1,6 +1,6 @@
 use super::{
     Seed,
-    tables::{Mip, Tables, wrap},
+    tables::{Mip, Tables},
 };
 
 #[derive(Clone, Copy)]
@@ -92,6 +92,20 @@ fn unit(x: f32) -> f32 {
     if x.is_finite() { x.clamp(0., 1.) } else { 0. }
 }
 
+// The stored phase is in [0,1], the lane rate in [-0.5,0.5]. On this
+// interval rem_euclid(1.) needs at most one adjustment. Leave -0 untouched.
+#[inline]
+fn advance_phase(phase: f64, rate: f64) -> f64 {
+    let next = phase + rate;
+    if next >= 1. {
+        next - 1.
+    } else if next < 0. {
+        next + 1.
+    } else {
+        next
+    }
+}
+
 // Return read phase and worst local rate multiplier for mip selection.
 // Mips don't band-limit hard resets or a warped fundamental above Nyquist;
 // the saw alias guarantee applies to unwarped playback.
@@ -132,7 +146,7 @@ impl Osc {
             self.next(tables, step, p);
         } else if step.is_finite() {
             self.scatter(p.random);
-            self.phases[0] = wrap(self.phases[0] + step.clamp(-0.5, 0.5));
+            self.phases[0] = advance_phase(self.phases[0], step.clamp(-0.5, 0.5));
         }
     }
 }
@@ -158,35 +172,49 @@ impl Oscillator for Osc {
         }
         self.scatter(p.random);
         let n = p.unison.clamp(1, 16) as usize;
-        let amount = f64::from(unit(p.amount));
         if n == 1 {
             let rate = step.clamp(-0.5, 0.5);
-            let (read, mult) = warp(self.phases[0], p.warp, amount);
-            self.phases[0] = wrap(self.phases[0] + rate);
-            return [tables.read(read, tables.morph(p.pos), rate * mult, &mut self.mips[0]); 2];
+            let phase = self.phases[0];
+            self.phases[0] = advance_phase(phase, rate);
+            let morph = tables.morph(p.pos);
+            let sample = if matches!(p.warp, Warp::None) {
+                tables.read_carrier(phase, morph, rate, &mut self.mips[0])
+            } else {
+                let (read, mult) = warp(phase, p.warp, f64::from(unit(p.amount)));
+                tables.read(read, morph, rate * mult, &mut self.mips[0])
+            };
+            return [sample; 2];
         }
-        self.unison(tables, step, p, n, amount)
+        if matches!(p.warp, Warp::None) {
+            self.unison::<false>(tables, step, p, n)
+        } else {
+            self.unison::<true>(tables, step, p, n)
+        }
     }
 }
 
 impl Osc {
-    fn unison(
+    fn unison<const WARPED: bool>(
         &mut self,
         tables: &Tables,
         step: f64,
         p: OscParams,
         n: usize,
-        amount: f64,
     ) -> [f32; 2] {
+        let amount = f64::from(unit(p.amount));
         self.stack.update(p, n);
         let morph = tables.morph(p.pos);
         let mut out = [0.; 2];
         let mut separate = 0.;
         for (i, phase) in self.phases[..n].iter_mut().enumerate() {
             let rate = (step * self.stack.ratios[i]).clamp(-0.5, 0.5);
-            let (read, mult) = warp(*phase, p.warp, amount);
-            let sample = tables.read(read, morph, rate * mult, &mut self.mips[i]);
-            *phase = wrap(*phase + rate);
+            let sample = if WARPED {
+                let (read, mult) = warp(*phase, p.warp, amount);
+                tables.read(read, morph, rate * mult, &mut self.mips[i])
+            } else {
+                tables.read_carrier(*phase, morph, rate, &mut self.mips[i])
+            };
+            *phase = advance_phase(*phase, rate);
             let gain = self.stack.gains[i];
             out[0] += self.stack.left[i] * sample;
             out[1] += self.stack.right[i] * sample;

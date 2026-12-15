@@ -185,6 +185,19 @@ impl Tables {
         if !phase.is_finite() || !cycles_per_sample.is_finite() {
             return 0.;
         }
+        self.read_carrier(wrap(phase), morph, cycles_per_sample, mip)
+    }
+
+    // Oscillator carriers already maintain finite [0,1] phase and a bounded
+    // rate. A rounded phase of 1 maps to cell zero with zero fraction below.
+    #[inline]
+    pub(super) fn read_carrier(
+        &self,
+        phase: f64,
+        morph: Morph,
+        cycles_per_sample: f64,
+        mip: &mut Mip,
+    ) -> f32 {
         // One-sample control quantum: both levels are always Nyquist-safe.
         // Fade the richer one out before its highest partial crosses Nyquist.
         if !mip.valid || mip.rate != cycles_per_sample {
@@ -201,7 +214,7 @@ impl Tables {
         }
         let level = mip.level;
         let mix = mip.mix;
-        let x = wrap(phase) * CYCLE as f64;
+        let x = phase * CYCLE as f64;
         // Both coordinates are nonnegative and bounded by CYCLE or MAX_FRAMES.
         // Their integer parts round-trip exactly. abs makes -0.fract() = +0.
         let index = x as u32;
