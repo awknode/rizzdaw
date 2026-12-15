@@ -45,7 +45,7 @@ enum Gesture {
 }
 
 pub(super) struct View {
-    lock: bool,
+    pub(super) lock: bool,
     fold: bool,
     low: u8,
     rows: u8,
@@ -159,6 +159,10 @@ impl Grid {
 }
 
 impl MidiStudio {
+    pub(super) fn input_pitch(&self, key: u8) -> u8 {
+        scale::place(&self.pattern, key, self.view.lock)
+    }
+
     pub(super) fn keys_ready(&self) -> bool {
         self.generator.is_none() && self.groove.is_none() && self.view.drag.is_none()
     }
