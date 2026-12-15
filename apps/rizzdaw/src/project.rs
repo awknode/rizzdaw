@@ -21,6 +21,10 @@ use rizz_persist::{
 use rizz_ui::LayoutState;
 use serde::{Deserialize, Serialize};
 mod forge;
+// The shell's explicit trusted-open command and Session::reset handoff are
+// integration-owned. Keep this opt-in out of load() and recovery.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod trusted;
 
 #[derive(Clone, Debug)]
 pub struct AppPaths {
