@@ -1133,3 +1133,74 @@ the exact tested commit on `preview/next-level-nl1` and `745e4ab` on main.
 This publication adds [V9 and M5](T-276-review-linux.md). Desktop Forge
 editing, V13 optimizations and A7 sound design have separate task builds.
 Native tests use the [Windows worksheet](../handoff/next-level-nl1-windows.md).
+
+## Published `800e9fbf` · 2026-12-15 · 58/64 NL1
+
+`nl1-gate-800e9fbf20` ran on `800e9fbf20a73d8aadee2c6e47810e0ecf88c982`
+after `068d781190f8289186d45c14f54674f9955ba09b`. All 33 stages passed:
+2,039 workspace tests passed, zero failed, 36 ignored. Separate invocations
+passed 85 persistence fault tests, 6 perf tests, 18 GUI journeys, 5 release
+Forge tests, 1 motion profile, 12 saved-copy tests, 11 Welcome checks and
+6 style guards. Counts overlap. Both MCP probes, 24 workshop tests, the site
+tour and packed sessions, 384 preset bars, showcase, factory and render
+parity (80 renders, 120 comparisons) passed. J2 passed both drops. J3/J7
+ran scripted controls only (`model_gate: null`).
+
+### Release performance and Linux null soak
+
+The separate `nl1-milestone-800e9fbf20` job captured the [60-minute
+report](soak/linux-null-800e9fbf.json). **The timing gate failed.** The
+report command itself exited 0. The batch exited 1 because its Take example
+put `--out` last (exit 64). The [documented command](../next-level/ledger.md#follow-up-checks--2026-12-15)
+succeeded with the same release CLI. Neither the successful retry nor the
+average callback load establishes real-time stability.
+
+Reproduce in a fresh directory on the pinned checkout (the original runner
+used absolute paths and retained copies of the three binaries):
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+export CARGO_TARGET_DIR="$PWD/target" CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_BUILD_JOBS=2
+cargo build --release --locked -p rizzdaw -p rizzdaw-cli
+cargo build --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf
+target/release/rizz-perf generate perf01
+target/release/rizz-perf render perf01 "$CARGO_TARGET_DIR/release/rizzdaw-cli"
+target/release/rizzdaw --soak perf01/perf.rizz --minutes 60 --rate 48000 --buffer 256 --null-audio --report-to null60.json
+```
+
+R-PERF-01: 9.280×, 9.303× and 8.947× (median 9.280×, target ≥8×).
+All three renders had BLAKE3 `4baa4602e3357264c1a3e102813f6dbe608ee04a4877cc0739376fd37a8297b8`.
+The soak used this 32-track project, not the V13 Forge fixture.
+
+| Measurement | Observed |
+|---|---|
+| Wall / rendered duration | 3,600.002726 / 3,364.581333 s (235.421392 s short) |
+| Format | 630,859 calls × 256 frames = 161,499,904 frames, stereo 48 kHz; no skipped callbacks or histogram overflow |
+| Bridge service | Mean 0.924561 ms (17.3355% of the period); p50 0.628, p95 2.135, p99 5.001, p99.9 17.240, max 121.856701 ms |
+| Strictly over 256/48,000 s | 5,515 calls (0.8742%); 1,711 reached 10 ms |
+| Counters | Backend 21,625; engine 5,490; missed plans 0; master clips 0 |
+| RSS bytes (first / min / max / last) | 42,831,872 / 37,769,216 / 43,638,784 / 38,055,936; least-squares slope −2.8492 MiB/h |
+| Open FDs | 3 at every sample; 361 samples, gaps 9,982–10,023 ms |
+
+The 22,643 nonempty counter rows sum to 27,115 increments (backend +
+engine). They can overlap. Bridge misses are measured separately. In
+successive ten-minute wall intervals the combined deltas were 13,372,
+4,173, 802, 1,655, 4,666 and 2,447.
+
+Independent review reconciled the histogram with the totals. Percentiles
+use nearest rank on whole microseconds rounded down. For each bin, bound
+the excess service over one period using its lower edge and the next edge
+minus 1 ns. Bound the 11 calls in the capped 100 ms bin by the recorded
+maximum, which occurred at least once. Summed excess was 31.033–31.258 s.
+This alone cannot account for the wall/audio gap. The [null driver](../../crates/rizz-audio-io/src/null.rs)
+resets the next deadline to the actual start when more than a period late.
+One such reset can discard several periods. There is no per-reset lateness
+or thread CPU trace here to attribute the difference to a specific cause.
+
+`python3 -B tools/check-soak.py docs/evidence/soak/linux-null-800e9fbf.json`
+exited 1: physical device required, backend and engine xruns, bridge misses
+and nonzero aggregate. Q5 collection worked. R-PERF-04 requires zero xruns
+and physical verification. The committed JSON shortens the absolute project
+path to `perf01/perf.rizz` and folds numeric pairs onto single lines. All
+other fields compare equal to the retained original, SHA-256
+`c985a421defe0143ef7493b2627331c532900046ee5143422feed88edb4b74f4`.
