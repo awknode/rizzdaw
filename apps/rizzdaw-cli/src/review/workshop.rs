@@ -37,10 +37,10 @@ fn parse(args: &[OsString]) -> Option<Job> {
             }
             "--style" if pack.is_none() => pack = Some(crate::style::bundled_pack(value).ok()?),
             "--range" if value.bytes().all(|c| c.is_ascii_digit() || c == b':') => {
-                words.extend(["--range".into(), value.into()]);
+                words.extend(["--range".to_owned(), value.to_owned()]);
             }
             "--track" if !value.chars().any(char::is_control) => {
-                words.extend(["--track".into(), value.into()]);
+                words.extend(["--track".to_owned(), value.to_owned()]);
             }
             _ => return None,
         }
@@ -195,17 +195,13 @@ impl Job {
         }
         verify_media(&self.request.path, &doc)?;
         let report = self.report()?;
-        let mut output = serde_json::to_vec(&Envelope {
+        let output = Envelope {
             ok: true,
             version: 1,
             revision: self.revision.to_string(),
             report,
-        })
-        .ok()?;
-        output.push(b'\n');
-        if output.len() > OUTPUT_BYTES {
-            return None;
         }
+        .encode()?;
         verify_media(&self.request.path, &doc)?;
         self.project()?;
         Some(output)
@@ -220,6 +216,20 @@ struct Envelope {
     report: Value,
 }
 
+impl Envelope {
+    fn encode(&self) -> Option<Vec<u8>> {
+        // Serialize privately into a fixed slice. An overrun, including the
+        // final line delimiter, must never publish even a prefix on stdout.
+        let mut output = vec![0; OUTPUT_BYTES];
+        let mut free = output.as_mut_slice();
+        serde_json::to_writer(&mut free, self).ok()?;
+        free.write_all(b"\n").ok()?;
+        let used = OUTPUT_BYTES - free.len();
+        output.truncate(used);
+        Some(output)
+    }
+}
+
 pub(crate) fn run(args: &[OsString]) -> u8 {
     let Some(job) = parse(args) else {
         return crate::EXIT_USAGE;
@@ -232,4 +242,22 @@ pub(crate) fn run(args: &[OsString]) -> u8 {
     } else {
         crate::EXIT_IO_ERROR
     }
+}
+
+#[test]
+fn workshop_line_budget_includes_envelope_and_delimiter() {
+    let encode = |n| {
+        Envelope {
+            ok: true,
+            version: 1,
+            revision: "a".repeat(64),
+            report: serde_json::json!({"track": "x".repeat(n)}),
+        }
+        .encode()
+    };
+    let capacity = 400 * 1024 - encode(0).unwrap().len();
+    let exact = encode(capacity).unwrap();
+    assert_eq!(exact.len(), 409600);
+    assert_eq!(exact.last(), Some(&b'\n'));
+    assert!(encode(capacity + 1).is_none());
 }
