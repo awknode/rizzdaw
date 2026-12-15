@@ -309,7 +309,8 @@ class Workspace:
             local = self.root / 'bank'
             local.mkdir(exist_ok=True)
             (local / 'style.json').write_bytes(sibling(bank, 'style.json', 256 << 10))
-            return self.invoke(['critique', song, '--style', './bank', '--range', f'1:{self.spec.bars}'])
+            section = ['--section', 'Drop'] if self.task == 'j3' else []
+            return self.invoke(['critique', song, '--style', './bank', '--range', f'1:{self.spec.bars}', *section])
         demand(name == 'listen')
         first, last = args.get('bars', [1, self.spec.bars])
         cmd = ['listen', song, '--range', f'{first}:{last}']
@@ -343,6 +344,8 @@ class Workspace:
         names = {r['name'].lower(): r for r in state.get('tracks', [])}
         if self.task == 'j3':
             data['critique'] = capture('critique', 'critique')
+            if data['critique'].get('revision') != revision:
+                data['errors'].append('critique_revision_mismatch')
             # Inspect omits the M2 graph and padded wrapper's original clip lengths.
             try:
                 self.project_motion(state)
@@ -363,7 +366,7 @@ class Workspace:
         if self.task == 'rise':
             for key, bar in [('first', 1), ('last', 8)]:
                 data[key] = capture(key, 'listen', {'bars': [bar, bar]}).get('summary', {})
-        for key in ('master', 'render', 'critique', 'first', 'last', *(s.lower() for s in stems)):
+        for key in ('master', 'render', 'first', 'last', *(s.lower() for s in stems)):
             if key in data:
                 data[key]['revision'] = revision
         data['final'] = capture('verify', 'inspect').get('revision')

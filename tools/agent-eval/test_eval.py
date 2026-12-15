@@ -52,7 +52,8 @@ def drop():
     bass = d['inspect']['tracks'][2]
     bass.update(forge={'patch': {'set': {}, 'route': []}}, score_ends=[122880], motion=[dict(
         source=dict(type='lfo', pattern={'steps': steps}), targets=[dict(param='forge.filter1.cutoff', depth=.2)])])
-    d['bass'] = {'per_beat': [dict(bar=i // 4 + 1, beat=i % 4 + 1, journey=dict(
+    d['bass'] = {'kicks': deepcopy(d['master']['kicks']), 'per_bar': [dict(bar=i+1) for i in range(32)],
+                 'per_beat': [dict(bar=i // 4 + 1, beat=i % 4 + 1, journey=dict(
         rate_hz=(140 / 30 if i % 2 == 0 else 7) if i < 96 else None,
         division='1/8' if i % 2 == 0 else '1/8T')) for i in range(128)]}
     evidence(record, [dict(op='riser', at_bar=1, bars=4, style='noise'),
@@ -134,6 +135,7 @@ class Replay(unittest.TestCase):
     def test_drop_evidence_and_window(self):
         for failure, change in [
                 ('kick_bars', lambda d: d['master'].update(kicks=d['master']['kicks'][:1])),
+                ('bass_kick_clock', lambda d: d['bass']['kicks'].pop()),
                 ('kick_unmuted', lambda d: d['inspect']['tracks'][0].update(mute=True)),
                 ('critique_complete', lambda d: d['critique']['findings'].pop()),
                 ('bass_capture', lambda d: d['bass'].update(tap='master')),
@@ -204,7 +206,7 @@ class Replay(unittest.TestCase):
         self.assertEqual(calls[1][-2:], ['--range', '32'])
         master = ['listen', ws.current, '--range', '1:32']
         self.assertEqual(calls[2], master)
-        self.assertEqual(calls[3], ['critique', ws.current, '--style', './bank', '--range', '1:32'])
+        self.assertEqual(calls[3], ['critique', ws.current, '--style', './bank', '--range', '1:32', '--section', 'Drop'])
         self.assertEqual(calls[4:-1], [master + ['--track', t] for t in ('Bass','Sub','Kick')])
 
     def test_failed_selection_preserves_revision(self):
@@ -258,15 +260,27 @@ class Replay(unittest.TestCase):
         self.assertTrue(score(r)['passed'])
         d = r['observations']
         d['bass']['per_beat'][1]['journey']['rate_hz'] = 7.22
+        self.assertIn('wobble_bar_ratio', score(r)['failures'])
         d['bass']['per_beat'][3]['journey']['rate_hz'] = 6.78
         self.assertIn('wobble_bar_ratio', score(r)['failures'])
         d['inspect']['tracks'][2]['motion'][0]['source']['pattern']['steps'].reverse()
         self.assertIn('detected_rates', score(r)['failures'])
         d['master']['per_bar'][0]['snare_on_three'] = False
-        d['master']['kicks'][4]['dip_db'] = None
+        d['bass']['kicks'][4]['dip_db'] = None
         d['critique']['findings'][0]['severity'] = 'missing'
         self.assertTrue({'beat_three_ratio', 'weakest_kick_dip_db_60ms', 'critique_complete'}
                         <= set(score(r)['failures']))
+
+    def test_uniform_drop_requires_bar_journey(self):
+        r = drop()
+        d = r['observations']
+        d['inspect']['tracks'][2]['motion'][0]['source']['pattern']['steps'] = [
+            {'length': '1/4', 'rate': rate} for rate in ('1/8', '1/8T') for _ in range(4)]
+        for i, bar in enumerate(d['bass']['per_bar'][:24]):
+            bar['journey'] = dict(division='1/8T' if i % 2 else '1/8', rate_hz=7 if i % 2 else 140 / 30)
+        self.assertTrue(score(r)['passed'])
+        d['bass']['per_bar'][0]['journey'] = None
+        self.assertIn('wobble_bar_ratio', score(r)['failures'])
 
     def test_padded_listen_does_not_prove_duration_or_hide_a_cli_error(self):
         r = drop()

@@ -73,30 +73,31 @@ inspection and master/track listens. It expects unique Kick, Bass and Sub
 names (case-insensitive), arrangement end at 122880 ticks using the original
 score clips inside Forge wrappers, 140 BPM,
 ≥90% beat-three snares, centered sub, −11…−7 LUFS, kick-keyed ducking and
-at least 3 dB per detected kick using A2's 60 ms post-onset window. A null
+at least 3 dB on the processed Bass tap per detected master kick using
+A2's 60 ms post-onset window. A mismatched onset list, a null
 dip, muted or silent key, or absent critique fails. As a guard against a
 single qualifying transient, require kicks in ≥29 bars (1% bar jitter
 allowance). The critique must cover bars 1–32, include the core mix,
 half-time and wobble findings and contain only measured `ok`, `low` or
 `high` findings.
 
-The bass stem's per-beat `journey` division and measured Hz must match the
-programmed division within 3%. Three matching beats qualify a bar, 24 bars
+The bass stem's `journey` division and measured Hz must match the
+programmed division within 3%. Use the bar reading for uniform bars and
+require every programmed beat for changing bars. At least 24 bars
 qualify the drop, and at least two distinct rates must match. Expected
 rates come from the final routed transport Forge LFO or saved track LFO
-targeting Forge or an enabled Auto Filter. Sample at beat centers relative
-to window start. Beats without exactly one full-beat pattern source do not
-earn credit. Inspect `matching_beats` for the 32 per-bar counts.
+targeting Forge or an enabled Auto Filter. A beat must be covered by one
+unambiguous pattern step for its entire duration. `matching_beats` reports
+four credits for a passing uniform bar, zero for a failed uniform bar, or
+the individual beat count for changing bars.
 
-**J3 is blocked on this checkout.** The bank has only `minimal`, so dubstep
-critique is unavailable. The empty project has no sibling assets or synth
-clips: `audio` needs an asset, `compose` edits a clip, `rack` only edits a
-draft, and section insertion needs existing media. A riser/roll is a
-special-purpose print. A separate `new-song` entry point is outside the
-five J3 tools. Before evaluating an agent, demonstrate a real empty-project
-plan/apply path for the drop and compatible critique of bars 1–32. A bank
-listing alone doesn't establish either. Synthetic tests exercise scoring
-boundaries and don't demonstrate that the CLI can construct the drop.
+**J3 requires the G1 section writer.** Use a CLI supporting the `roles`
+field of the `style` action and `critique --section Drop`. That comparison
+requires every Drop role over the full 32 bars instead of comparing bars
+1–16 to the intro. The harness checks the returned revision. Before live
+trials, demonstrate bootstrap with `plan` and `apply` on a blank workspace.
+The `new-song` command is outside the five permitted tools. Synthetic tests
+exercise scoring boundaries and do not prove musical acceptance.
 
 For a 32-bar drop, `render --range 32` takes a length. The final master,
 Bass, Sub and Kick listens and the critique use inclusive `--range 1:32`.

@@ -63,9 +63,10 @@ def programs(bass):
             yield window['start_tick'], window['end_tick'], src['pattern']['steps']
 
 
-def wobble(beats, bass):
-    """Require three matching beats per bar, and two distinct correct rates."""
-    if len(beats) != 128:
+def wobble(report, bass):
+    """Uniform bars use bar evidence; changing bars need every programmed beat."""
+    bars, beats = report['per_bar'], report['per_beat']
+    if len(beats) != 128 or [b['bar'] for b in bars] != list(range(1, 33)):
         raise ValueError('incomplete grid')
     windows = []
     for start, end, steps in programs(bass):
@@ -73,7 +74,7 @@ def wobble(beats, bass):
             raise ValueError('invalid pattern')
         periods = [(ticks(s['length']), s['rate']) for s in steps]
         windows.append((start, end, periods, sum(length for length, _ in periods)))
-    hits, detected = [0] * 32, set()
+    expected = [None] * 128
     for i, row in enumerate(beats):
         if (row['bar'], row['beat']) != (i // 4 + 1, i % 4 + 1):
             raise ValueError('wrong grid')
@@ -82,21 +83,32 @@ def wobble(beats, bass):
         if len(active) != 1:
             continue
         start, periods, loop = active[0]
-        offset = (960 * i + 480 - start) % loop
+        offset = (960 * i - start) % loop
         for length, rate in periods:
             if offset < length:
                 break
             offset -= length
-        if rate == 'hold':
-            continue
+        if rate != 'hold' and offset + 960 <= length:
+            expected[i] = rate
+
+    def matches(row, rate):
+        measured = row.get('journey') or {}
+        value = measured.get('rate_hz')
         hz = 140 * 960 / (60 * ticks(rate))
-        measured = row['journey']
-        value = measured['rate_hz']
-        if (number(value) and measured['division'] == rate
-                and hz * .97 <= value <= hz * 1.03):
-            hits[i // 4] += 1
-            detected.add(rate)
-    return sum(n >= 3 for n in hits) / 32, len(detected), hits
+        return number(value) and measured.get('division') == rate and hz * .97 <= value <= hz * 1.03
+
+    hits, detected = [0] * 32, set()
+    for i, bar in enumerate(bars):
+        rates = expected[4*i:4*i+4]
+        if None in rates:
+            continue
+        if len(set(rates)) == 1:
+            hits[i] = 4 if matches(bar, rates[0]) else 0
+        else:
+            hits[i] = sum(matches(beats[4*i+j], rate) for j, rate in enumerate(rates))
+        if hits[i] == 4:
+            detected.update(rates)
+    return hits.count(4) / 32, len(detected), hits
 
 
 def grade(task, data):
@@ -186,8 +198,9 @@ def grade(task, data):
             require('32_bars', [b['bar'] for b in bars] == list(range(1, spec.bars + 1)))
             require('snare_grid', all(type(b['snare_on_three']) is bool for b in bars))
             check('beat_three_ratio', sum(b['snare_on_three'] is True for b in bars) / 32, .9, 1)
-            dips = [k['dip_db'] for k in master['kicks']]
+            dips = [k['dip_db'] for k in data['bass']['kicks']]
             positions = [k['at_sample'] for k in master['kicks']]
+            require('bass_kick_clock', [k['at_sample'] for k in data['bass']['kicks']] == positions)
             require('ordered_kicks', all(type(t) is int and 0 <= t < master['end_sample'] for t in positions)
                     and positions == sorted(set(positions)))
             # Count occupied bars, not just the number of onsets. Allow small detector jitter.
@@ -210,7 +223,7 @@ def grade(task, data):
                         bool(tracks['kick']['id']))
                 amount = mix['duck']['amount_db'] if 'duck' in mix else mix['duck_db']
                 check(role + '_duck_db', amount, 3, 24)
-            ratio, count, hits = wobble(data['bass']['per_beat'], tracks['bass'])
+            ratio, count, hits = wobble(data['bass'], tracks['bass'])
             check('wobble_bar_ratio', ratio, .75, 1)
             checks['wobble_bar_ratio']['matching_beats'] = hits
             check('detected_rates', count, 2, 32)
