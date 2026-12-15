@@ -102,13 +102,17 @@ impl RecipeScore {
         slot: &NativeInstrumentSlot,
     ) -> io::Result<Document> {
         let track = self.edited(doc, slot)?;
-        host.publish(
+        let (next, pending) = host.publish(
             doc,
             &track,
             slot.clone(),
             self.rate,
             &self.clips,
             Some(&self.wrapper),
-        )
+        )?;
+        // The CLI owns the private staging directory until the project is
+        // published. Its rollback guard now owns this verified WAV too.
+        pending.keep();
+        Ok(next)
     }
 }

@@ -16,7 +16,9 @@ use rizz_persist::{ParamCodec, paths::MediaLocation};
 use serde_json::{Value, json};
 use std::{cell::RefCell, io, path::Path, sync::Arc};
 
+mod receipt;
 mod reprint;
+pub use receipt::PendingPrint;
 pub use reprint::RecipeScore;
 
 /// One worker's resolver, shared by open, save verification and plan compile.
@@ -141,7 +143,9 @@ impl<'a> ProjectForge<'a> {
     ) -> io::Result<Document> {
         let track = Self::conversion_track(doc, owner)?;
         let clips: Vec<_> = track.clips().iter().map(|clip| (**clip).clone()).collect();
-        self.publish(doc, track, slot, rate, &clips, None)
+        let (next, receipt) = self.publish(doc, track, slot, rate, &clips, None)?;
+        receipt.keep();
+        Ok(next)
     }
 
     /// Edit one verified snapshot off-thread. The callback receives all original
@@ -154,6 +158,34 @@ impl<'a> ProjectForge<'a> {
         owner: TrackId,
         edit: impl FnOnce(&mut NativeInstrumentSlot, &mut Vec<Clip>) -> io::Result<()>,
     ) -> io::Result<Document> {
+        let (next, receipt) = self.reprint(doc, owner, None, edit)?;
+        receipt.keep();
+        Ok(next)
+    }
+
+    /// Desktop automation is an edit of a trusted live source. Verify the
+    /// original binding before replacing any of its render-key inputs.
+    pub fn automate(
+        &self,
+        doc: &Document,
+        owner: TrackId,
+        lanes: &lanes::Lanes,
+    ) -> io::Result<(Document, PendingPrint)> {
+        self.reprint(doc, owner, Some(lanes), |slot, _| {
+            if !slot.enabled {
+                return Err(invalid("Enable Forge before editing automation"));
+            }
+            Ok(())
+        })
+    }
+
+    fn reprint(
+        &self,
+        doc: &Document,
+        owner: TrackId,
+        lanes: Option<&lanes::Lanes>,
+        edit: impl FnOnce(&mut NativeInstrumentSlot, &mut Vec<Clip>) -> io::Result<()>,
+    ) -> io::Result<(Document, PendingPrint)> {
         let track = doc
             .track(owner)
             .ok_or_else(|| invalid("Missing Forge owner"))?;
@@ -164,11 +196,11 @@ impl<'a> ProjectForge<'a> {
         let [wrapper] = track.clips() else {
             return Err(invalid("Expected a single backing"));
         };
-        let rate = doc
+        let original = doc
             .media()
             .get(&wrapper.media())
-            .ok_or_else(|| invalid("Missing backing"))?
-            .native_rate();
+            .ok_or_else(|| invalid("Missing backing"))?;
+        let rate = original.native_rate();
         let map = rizz_core::ConstantTempoMap::new(doc.tempo(), rate)
             .map_err(|_| invalid("Invalid print rate"))?;
         let mut score =
@@ -184,7 +216,18 @@ impl<'a> ProjectForge<'a> {
         {
             return Err(invalid("Cannot replace the slot or nest its print"));
         }
-        self.publish(doc, track, slot, rate, &score.clips, Some(wrapper))
+        let edited;
+        let inputs = if let Some(lanes) = lanes {
+            let data = lanes.apply(track).map_err(io::Error::other)?;
+            edited = (**track).clone().with_passthrough(data);
+            &edited
+        } else {
+            track.as_ref()
+        };
+        let (next, mut receipt) =
+            self.publish(doc, inputs, slot, rate, &score.clips, Some(wrapper))?;
+        receipt.check_input(original, self.project)?;
+        Ok((next, receipt))
     }
 
     fn print_shadow(
@@ -237,7 +280,7 @@ impl<'a> ProjectForge<'a> {
         rate: u32,
         clips: &[Clip],
         previous: Option<&Clip>,
-    ) -> io::Result<Document> {
+    ) -> io::Result<(Document, PendingPrint)> {
         let owner = track.id();
         let (shadow, index) = Self::print_shadow(doc, track, &slot, clips)?;
         let source = self.bind(track, &slot)?;
@@ -253,6 +296,7 @@ impl<'a> ProjectForge<'a> {
             .ok_or_else(|| invalid("Expected a UTF-8 project path"))?;
         let (plan, hash) =
             source.publish(&shadow, clips, rate, &Default::default(), &path, &mut ())?;
+        let pending = PendingPrint::new(path.clone(), hash.as_str())?;
         let reference = MediaRef::new(media, absolute, hash, 2, rate, plan.span().frames as u64)
             .map_err(|_| invalid("Invalid Forge backing"))?
             .with_path_relative(Some(name));
@@ -289,7 +333,7 @@ impl<'a> ProjectForge<'a> {
             .track(owner)
             .ok_or_else(|| invalid("Missing converted track"))?;
         self.verify(&candidate, result, &slot)?;
-        Ok(candidate)
+        Ok((candidate, pending))
     }
 
     /// Resolve relocated media by content, then check the exact wrapper and
