@@ -325,6 +325,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | K3 | T-279 | F → A | Audio | active | NL2 chord stamps, progressions and strum. Tempo passed through the roll menu at `1eadd40` |
 | K6 | T-280 | F → A | Audio | active | NL2 step editing and round trip. Recording and drag guard `455c477`; slide waits on K4 |
 | K9 | T-281 | F → A | Audio | active | NL2 variation compare, F1–F3 and undo. Module registration `9480b95` |
+| V12 | T-282 | F → A | lead | active | Audio: 128 original presets in eight banks, macro assignments and listening tests. Module registration `7cfc6d4` on `cd34ad1` |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -941,3 +942,12 @@ V9 completes the Forge targets for M5. Full CLI and MCP checks confirmed
 the assembled action catalog, automation, rack and modulation behavior.
 T-270 `7304e93` remains an ancestor of the integration and is backed up on
 origin. A7 now has all three prerequisites: M5, V9 and M7.
+
+### 52-card verification and preset dispatch · 2026-12-15
+
+The 23-stage Linux gate was submitted for `cd34ad1` after preflight. It
+includes the two release MCP probes. The published baseline is `b75e376`.
+V13 is still on its task branch: the [second comparison](../evidence/T-277-review-linux.md)
+matched all 432,416 samples. Audio now owns V12 on `cd34ad1`, which
+includes accepted V9 and V11. The V12 lease covers `forge/presets/` and
+the CLI `forge_presets` listening test.

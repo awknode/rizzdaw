@@ -58,3 +58,12 @@ of external and internal offsets, two 300 Hz jumps, a transfer just before
 sample 240 of the first ramp, a base change on the next transfer, then a
 loop to the same target. The test checks both channels against continuous
 playback and cutoff against a 1.25 Hz-per-sample calculation.
+
+## Second stereo comparison · `5912355`
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/compare_forge.py 5912355b835e9b9730761d1d749a61a1cf051a0a`
+completed in `nl1-forgeab-38bf959ee5`. The release probe checked the
+archived `b75e376` reference and the probe hashes above, then compiled
+the second optimization in isolation. All 20 outputs matched: **216,208
+stereo frames, 0 of 432,416 samples different**. A second SHA-256 check
+of the concatenated candidate files reproduced the reference digest.
