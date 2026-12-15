@@ -19,20 +19,7 @@ const DRAG_HINT: &str = "Drag to Arrange or Sampler";
 const NO_AUDIO: &str = "Preview disabled under null audio";
 const ADD_HINT: &str = "Add at playhead on selected track";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SoundKind {
-    Device(rizz_core::BuiltinKind),
-    Chain(&'static str),
-    Inspire(&'static str),
-    Forge(&'static str),
-    MusicRack(&'static str),
-    DrumKit(&'static str),
-    Style(&'static str),
-    Audio,
-    Midi,
-    Rack,
-    Project,
-}
+pub use crate::vm::browser::SoundKind;
 
 #[derive(Debug)]
 pub struct Sample {
