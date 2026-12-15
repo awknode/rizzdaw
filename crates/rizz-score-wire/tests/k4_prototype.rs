@@ -129,3 +129,289 @@ fn future_versions_are_not_v2_numbers_or_editable_bodies() {
         );
     }
 }
+
+#[test]
+fn reject_decoded_collisions_before_dispatch_or_tone_lookup() {
+    let body = midi(NOTE, r#""X""#);
+    for bad in [
+        r#"{"version":2,"v\u0065rsion":3}"#.to_owned(),
+        r#"{"version":3,"more":[{"x":1,"\u0078":2}]}"#.to_owned(),
+        r#"{"version":3,"bad":"\ud800"}"#.to_owned(),
+        r#"{"version":3}{}"#.to_owned(),
+        r#"{"version":3,"bad":[0,]}"#.to_owned(),
+        wrap(&body).replace(r#""midi":"#, r#""midi":{},"m\u0069di":"#),
+        wrap(&body.replace(r#""root":0"#, r#""root":0,"roo\u0074":0"#)),
+        wrap(&body.replace(r#""key":0"#, r#""key":0,"k\u0065y":1"#)),
+        wrap(&midi(
+            &with(r#""pressure":[{"tick":0,"value":1,"v\u0061lue":2}]"#),
+            r#""X""#,
+        )),
+        wrap(&midi(
+            "",
+            r#"{"preset":"X","patch":{"sub":1,"\u0073ub":2}}"#,
+        )),
+    ] {
+        assert_eq!(
+            outer(bad.as_bytes(), |_| unreachable!()),
+            Err(Invalid),
+            "{bad}"
+        );
+    }
+    assert_eq!(
+        outer(b"{\"version\":3,\"x\":\"\xff\"}", |_| unreachable!()),
+        Err(Invalid)
+    );
+    let escaped = wrap(&body).replace("version", r#"v\u0065rsion"#);
+    assert!(matches!(
+        outer(escaped.as_bytes(), |_| Ok(Tone::Validated)),
+        Ok(Status::Checked {
+            downgrade: true,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn closed_v2_requires_paired_versions_and_plain_integers() {
+    let body = midi(NOTE, r#""X""#);
+    let recipe = wrap(&body);
+    for (from, to) in [
+        (r#""version":2"#, r#""version":1"#),
+        (r#""version":2"#, r#""version":2.0"#),
+        ("synth", "other"),
+        ("Minor", "minor"),
+        ("240", "241"),
+        (r#""bars":1"#, r#""bars":0"#),
+        (r#""bars":1"#, r#""bars":65"#),
+        (r#""root":0"#, r#""root":12"#),
+        (r#""root":0"#, r#""root":0,"x":0"#),
+        (r#""velocity":127"#, r#""velocity":0"#),
+        (r#""key":0"#, r#""key":128"#),
+    ] {
+        let bad = recipe.replacen(from, to, 1);
+        assert_ne!(bad, recipe);
+        assert_eq!(
+            outer(bad.as_bytes(), |_| unreachable!()),
+            Err(Invalid),
+            "{bad}"
+        );
+    }
+    let mixed = wrap(&body.replace(r#""version":2"#, r#""version":1"#));
+    assert_eq!(outer(mixed.as_bytes(), |_| unreachable!()), Err(Invalid));
+    for value in [
+        "-0",
+        "0.0",
+        "1e0",
+        "01",
+        "+1",
+        "1000000",
+        "18446744073709551616",
+        "false",
+        "null",
+        r#""1""#,
+    ] {
+        let bad = body.replace(r#""start":0"#, &format!(r#""start":{value}"#));
+        assert_eq!(
+            inner(bad.as_bytes(), |_| unreachable!()),
+            Err(Invalid),
+            "{value}"
+        );
+    }
+    for bad in [
+        "[0,16,0,127]",
+        &with(r#""extra":true"#),
+        &with(r#""slide":null"#),
+    ] {
+        assert_eq!(decision(bad), Err(Invalid));
+    }
+}
+
+#[test]
+fn raw_bytes_and_container_depth_are_inclusive_even_for_opaque_tokens() {
+    let nested = |n| {
+        format!(
+            r#"{{"version":3,"x":{}"[\"{{"{}}}"#,
+            "[".repeat(n),
+            "]".repeat(n)
+        )
+    };
+    let valid = nested(15);
+    assert_eq!(
+        outer(valid.as_bytes(), |_| unreachable!()),
+        Ok(Status::Opaque(&valid))
+    );
+    assert_eq!(
+        outer(nested(16).as_bytes(), |_| unreachable!()),
+        Err(Invalid)
+    );
+    let mut exact = wrap(&midi("", r#""X""#));
+    exact.insert_str(1, &" ".repeat(1_048_576 - exact.len()));
+    assert!(matches!(
+        outer(exact.as_bytes(), |_| Ok(Tone::Validated)),
+        Ok(Status::Checked {
+            downgrade: true,
+            ..
+        })
+    ));
+    exact.insert(1, ' ');
+    assert_eq!(outer(exact.as_bytes(), |_| unreachable!()), Err(Invalid));
+    let future = exact.replacen(r#""version":2"#, r#""version":3"#, 1);
+    assert_eq!(outer(future.as_bytes(), |_| unreachable!()), Err(Invalid));
+}
+
+fn pitch(n: usize) -> String {
+    (0..n)
+        .map(|tick| format!(r#"{{"tick":{tick},"cents":0}}"#))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+#[test]
+fn standalone_charges_the_virtual_wrapper_and_preserves_escape_bytes() {
+    // Fill with legal notes, then vary encoded name length without exceeding
+    // 128 decoded characters. Both inner tokens fit; only one wrapper fits.
+    let note = with(&format!(r#""pitch":[{}]"#, pitch(16)));
+    let available = 1_048_576 - wrap(&midi("", r#""""#)).len();
+    let notes = vec![note.as_str(); available / (note.len() + 1)].join(",");
+    let room = available - notes.len();
+    let name = format!("{}{}", r#"\u0061"#.repeat(room / 6), "a".repeat(room % 6));
+    let exact = midi(&notes, &format!(r#""{name}""#));
+    assert_eq!(wrap(&exact).len(), 1_048_576);
+    assert!(matches!(
+        inner(exact.as_bytes(), |_| Ok(Tone::Validated)),
+        Ok(Status::Checked {
+            downgrade: false,
+            ..
+        })
+    ));
+    let over = midi(&notes, &format!(r#""{name}a""#));
+    assert!(over.len() < 1_048_576);
+    assert_eq!(inner(over.as_bytes(), |_| unreachable!()), Err(Invalid));
+}
+
+#[test]
+fn source_and_note_limits_include_the_last_legal_tick() {
+    assert_eq!(decision(&vec![NOTE; 4096].join(",")), Ok(true));
+    assert_eq!(decision(&vec![NOTE; 4097].join(",")), Err(Invalid));
+    for (start, duration, valid) in [
+        (0, 245760, true),
+        (245759, 1, true),
+        (245760, 1, false),
+        (245759, 2, false),
+        (0, 0, false),
+    ] {
+        let note = format!(r#"{{"start":{start},"duration":{duration},"key":127,"velocity":1}}"#);
+        let body = midi(&note, r#""X""#).replace(r#""bars":1"#, r#""bars":64"#);
+        assert_eq!(
+            inner(body.as_bytes(), |_| Ok(Tone::Validated)).is_ok(),
+            valid,
+            "{note}"
+        );
+    }
+}
+
+#[test]
+fn each_curve_has_its_own_strict_clock_and_count() {
+    let both = with(&format!(
+        r#""pitch":[{}],"pressure":[{}]"#,
+        pitch(16),
+        pitch(16).replace("cents", "value")
+    ));
+    assert_eq!(decision(&both), Ok(false));
+    assert_eq!(
+        decision(&with(&format!(r#""pitch":[{}]"#, pitch(17)))),
+        Err(Invalid)
+    );
+    let edges = with(
+        r#""pitch":[{"tick":0,"cents":-2400},{"tick":16,"cents":2400}],"pressure":[{"tick":16,"value":127}]"#,
+    );
+    assert_eq!(decision(&edges), Ok(false));
+    for (from, to) in [
+        ("-2400", "-2401"),
+        (":2400", ":2401"),
+        (":127}]", ":128}]"),
+        (":16,\"cents", ":17,\"cents"),
+        (":16,\"cents", ":0,\"cents"),
+        ("-2400", "-0"),
+    ] {
+        let bad = edges.replace(from, to);
+        assert_ne!(bad, edges);
+        assert_eq!(decision(&bad), Err(Invalid), "{bad}");
+    }
+    for bad in [
+        r#""pitch":[]"#,
+        r#""pressure":null"#,
+        r#""pitch":[[0,1]]"#,
+        r#""pitch":[{"tick":2,"cents":0},{"tick":1,"cents":0}]"#,
+        r#""pressure":[{"tick":1,"value":false}]"#,
+    ] {
+        assert_eq!(decision(&with(bad)), Err(Invalid));
+    }
+}
+
+#[test]
+fn slide_requires_two_unique_adjacent_overlapping_onsets_in_time_order() {
+    let a = with(r#""slide":{"time_ms":1}"#);
+    let at = |note: &str, tick| note.replace(r#""start":0"#, &format!(r#""start":{tick}"#));
+    let b = at(NOTE, 15);
+    let chain = format!("{},{a},{}", at(NOTE, 30), at(&a, 15));
+    assert_eq!(decision(&chain), Ok(false));
+    assert_eq!(decision(&format!("{b},{a}")), Ok(false));
+    assert_eq!(
+        decision(&format!("{b},{}", a.replace(":1}", ":2000}"))),
+        Ok(false)
+    );
+    for bad in [
+        a.clone(),
+        format!("{a},{NOTE},{b}"),
+        format!("{NOTE},{a},{b}"),
+        format!("{a},{b},{b}"),
+        format!("{a},{}", at(NOTE, 16)),
+        format!("{a},{}", at(NOTE, 17)),
+        format!("{a},{b},{0},{0}", at(NOTE, 1)),
+        format!("{b},{}", a.replace(":1}", ":0}")),
+        format!("{b},{}", a.replace(":1}", ":2001}")),
+    ] {
+        assert_eq!(decision(&bad), Err(Invalid), "{bad}");
+    }
+}
+
+#[test]
+fn malformed_patch_cannot_hide_as_an_unknown_preset() {
+    let route = r#"{"source":"Key","target":"Level","depth":-100}"#;
+    let matrix = [route; 4].join(",");
+    let candidate = |patch: &str| {
+        wrap(&midi(
+            "",
+            &format!(r#"{{"preset":"X","patch":{{{patch}}}}}"#),
+        ))
+    };
+    let valid = candidate(&format!(r#""matrix":[{matrix}]"#));
+    assert_eq!(
+        outer(valid.as_bytes(), |_| Ok(Tone::Unknown)),
+        Ok(Status::Opaque(&valid))
+    );
+    for bad in [
+        valid.replace("-100", "-101"),
+        valid.replace("Key", "Other"),
+        candidate(&format!(r#""matrix":[{matrix},{route}]"#)),
+        candidate(r#""cutoff":1.0"#),
+        candidate(r#""attack":0"#),
+        candidate(r#""unknown":0"#),
+        candidate(r#""filter":"low"#),
+        candidate(r#""division":5"#),
+    ] {
+        assert_eq!(
+            outer(bad.as_bytes(), |_| unreachable!()),
+            Err(Invalid),
+            "{bad}"
+        );
+    }
+    for n in [0, 128, 129] {
+        let body = midi("", &format!(r#""{}""#, "音".repeat(n)));
+        assert_eq!(
+            inner(body.as_bytes(), |_| Ok(Tone::Validated)).is_ok(),
+            n == 128
+        );
+    }
+}
