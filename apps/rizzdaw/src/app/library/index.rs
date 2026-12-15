@@ -73,6 +73,10 @@ fn add_native(items: &mut Vec<Sample>) {
         s.category = category.into();
         s.tags = tags.into();
         s.factory = true;
+        if matches!(kind, SoundKind::Style(_)) {
+            s.key = "Dm Am".into();
+            s.bpm = Some(114.);
+        }
         s.index_metadata();
         items.push(s);
     };

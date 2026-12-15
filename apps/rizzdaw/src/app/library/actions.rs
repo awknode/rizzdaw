@@ -56,7 +56,24 @@ impl RizzApp {
     /// and postpones opening generated projects until the next safe frame.
     pub fn library_actions(&mut self, ctx: &egui::Context, blocked: bool) {
         let action = LibraryAction::take(ctx);
+        let epoch = self.session.studio_epoch();
+        if self
+            .files
+            .epoch
+            .replace(epoch)
+            .is_some_and(|previous| previous != epoch)
+        {
+            self.files.stop();
+            self.files.view.wave = None;
+            if egui::DragAndDrop::payload::<SoundKind>(ctx).is_some() {
+                egui::DragAndDrop::clear_payload(ctx);
+            }
+            return;
+        }
         if blocked
+            || !ctx.input(|i| i.focused)
+            || self.shell.show_shortcuts
+            || self.shell.show_about
             || ctx.text_edit_focused()
             || ctx.any_popup_open()
             || ctx.memory(|m| m.top_modal_layer().is_some())
@@ -86,7 +103,9 @@ impl RizzApp {
                         path.display()
                     ));
                 }
-                return self.session.open(path);
+                self.session.open(path)?;
+                self.remember_native(SoundKind::Style("minimal"));
+                return Ok(());
             }
         }
         let Some(LibraryAction { kind, target }) = action else {
@@ -134,6 +153,11 @@ impl RizzApp {
                 .set_track_tone(id, Some(Tone::named(name).ok_or("Unknown Inspire preset")?))?,
             _ => self.session.apply_browser_insert(kind, target, slot)?,
         }
+        self.remember_native(kind);
+        Ok(())
+    }
+
+    fn remember_native(&mut self, kind: SoundKind) {
         if let Some(item) = self.files.view.samples.iter().find(|s| s.kind == kind) {
             let path = item.path.clone();
             self.files.remember(&path);
@@ -142,7 +166,6 @@ impl RizzApp {
                 .sound_recent
                 .clone_from(&self.files.view.recent);
         }
-        Ok(())
     }
 }
 

@@ -1,5 +1,6 @@
 //! Folder indexing and preview decoding run independently of UI and engine.
 mod actions;
+mod audition;
 mod index;
 #[cfg(test)]
 mod tests;
@@ -117,6 +118,7 @@ impl Audio {
 
 #[derive(Default)]
 struct Recipe {
+    effect: Option<(SoundKind, u8)>,
     preset: Option<(&'static str, u8)>,
     title: String,
     midi: bool,
@@ -127,6 +129,9 @@ struct Recipe {
 }
 
 fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, String> {
+    if let Some((kind, key)) = recipe.effect {
+        return audition::effect(kind, key, recipe.tempo, recipe.title, cancel);
+    }
     if let Some((name, key)) = recipe.preset {
         let tone = crate::midi::Tone::named(name).ok_or("Unknown Inspire preset")?;
         let frames = crate::midi::synth::audition(tone, key, 100, 24000, recipe.tempo);
@@ -188,6 +193,7 @@ fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, Str
 }
 
 pub(super) struct Library {
+    epoch: Option<u64>,
     style: Option<actions::PendingStyle>,
     key: u8,
     pub view: LibraryView,
@@ -201,6 +207,7 @@ pub(super) struct Library {
 impl Library {
     pub fn new(root: Option<&Path>) -> Self {
         let mut library = Self {
+            epoch: None,
             style: None,
             key: 60,
             view: LibraryView {
@@ -242,6 +249,9 @@ impl Library {
             recipe.title = item.name.clone();
             if let SoundKind::Inspire(name) = item.kind {
                 recipe.preset = Some((name, self.key));
+            }
+            if matches!(item.kind, SoundKind::Device(_) | SoundKind::Chain(_)) {
+                recipe.effect = Some((item.kind, self.key));
             }
             recipe.midi = item.kind == SoundKind::Midi;
             recipe.rack = item.kind == SoundKind::Rack;
@@ -311,9 +321,6 @@ impl Library {
     ) -> Result<(), String> {
         self.view.null_audio = null_audio;
         self.key = SoundKind::audition_key(ctx);
-        if let Some(path) = SoundKind::take_recent(ctx) {
-            self.remember(&path);
-        }
         if (null_audio && !self.silent) || !visible {
             self.stop();
         }

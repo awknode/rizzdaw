@@ -43,7 +43,6 @@ fn browser_enter_assigns_inspire_to_selected_track_in_one_undo() {
                     (app, id)
                 });
                 app.arrangement(ui, Workspace::default());
-                app.library_actions(ui.ctx(), false);
             },
             None,
         );
@@ -60,8 +59,84 @@ fn browser_enter_assigns_inspire_to_selected_track_in_one_undo() {
         Some(Tone::PRISM)
     );
     assert_eq!(app.session.undo_len(), depth + 1);
+    assert_eq!(
+        app.session.settings.sound_recent.as_slice(),
+        ["rizz://Inspire/Prism"]
+    );
     app.session.apply(ModelAction::Undo).unwrap();
     assert_eq!(app.session.document(), &before);
+}
+
+#[test]
+fn browser_actual_chain_drag_to_slot_and_favorite_survive_native_undo() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1440., 900.))
+        .build_ui_state(
+            move |ui, app: &mut Option<(RizzApp, TrackId)>| {
+                let (app, _) = app.get_or_insert_with(|| {
+                    let (mut app, id) = setup(ui.ctx(), dir.path());
+                    let mut item = Sample::new("rizz://Chains/Slate Punch".into(), "Slate Punch");
+                    item.kind = SoundKind::Chain("Slate Punch");
+                    item.category = "Chains".into();
+                    item.index_metadata();
+                    app.files.view.samples = Arc::new(vec![item]);
+                    app.shell.layout.browser_open = true;
+                    app.shell.layout.browser_tab = rizz_ui::app_shell::layout::BrowserTab::Files;
+                    app.shell.layout.dock_open = true;
+                    app.shell.layout.dock_tab = rizz_ui::app_shell::layout::DockTab::Devices;
+                    (app, id)
+                });
+                app.arrangement(ui, Workspace::default());
+            },
+            None,
+        );
+    h.run_steps(4);
+    h.get_by_label("Favorite Slate Punch").click();
+    h.run_steps(3);
+    let before = h.state().as_ref().unwrap().0.session.document().clone();
+    h.get_by_label("Slate Punch").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Space);
+    h.run_steps(3);
+    let app = &h.state().as_ref().unwrap().0;
+    assert_eq!(
+        app.files.view.preview.as_deref(),
+        Some("rizz://Chains/Slate Punch")
+    );
+    assert_eq!(app.session.document(), &before);
+    let start = h.get_by_label("Slate Punch").rect().center();
+    let end = h
+        .get_by_label("Insert device at position 1")
+        .rect()
+        .center();
+    h.drag_at(start);
+    h.run_steps(2);
+    h.event(egui::Event::PointerMoved(start + egui::vec2(14., 0.)));
+    h.run_steps(2);
+    assert_eq!(
+        egui::DragAndDrop::payload::<SoundKind>(&h.ctx).as_deref(),
+        Some(&SoundKind::Chain("Slate Punch"))
+    );
+    h.event(egui::Event::PointerMoved(end));
+    h.run_steps(2);
+    h.drop_at(end);
+    h.run_steps(3);
+    let (app, id) = h.state_mut().as_mut().unwrap();
+    assert_eq!(
+        app.session.document().track(*id).unwrap().devices().len(),
+        2
+    );
+    app.session.apply(ModelAction::Undo).unwrap();
+    assert_eq!(app.session.document(), &before);
+    assert_eq!(
+        app.session.settings.sound_favorites.as_slice(),
+        ["rizz://Chains/Slate Punch"]
+    );
+    assert_eq!(
+        app.session.settings.sound_recent.as_slice(),
+        ["rizz://Chains/Slate Punch"]
+    );
 }
 
 #[test]
