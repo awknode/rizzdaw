@@ -427,11 +427,16 @@ pub(crate) struct InsertKey {
     pub(crate) main_delay: StereoDelay,
 }
 
+/// Only live instruments need storage for a compensated input clock.
+pub(crate) struct ForgeRt {
+    pub(crate) node: crate::forge_node::ForgeNode,
+    pub(crate) clock: Vec<i64>,
+}
+
 /// Mutable per-track state.
 pub(crate) struct TrackRt {
-    pub(crate) forge_clock: Vec<i64>,
     pub(crate) modulation: Option<Box<crate::modulators::Plan>>,
-    pub(crate) forge: Option<Box<crate::forge_node::ForgeNode>>,
+    pub(crate) forge: Option<Box<ForgeRt>>,
     pub(crate) devices: Vec<DeviceRt>,
     pub(crate) l: Box<[f32]>,
     pub(crate) r: Box<[f32]>,
@@ -1004,7 +1009,10 @@ impl Compiler<'_> {
                             latency,
                             nonfinite,
                         });
-                        forge = Some(Box::new(node));
+                        forge = Some(Box::new(ForgeRt {
+                            node,
+                            clock: Vec::new(),
+                        }));
                         note_budget = left;
                         has_score = true;
                     }
@@ -1081,7 +1089,6 @@ impl Compiler<'_> {
             let sr = cfg.sample_rate;
             track_rts.push(TrackRt {
                 modulation: None,
-                forge_clock: Vec::new(),
                 forge,
                 devices: device_rts,
                 l: vec![0.0; cfg.max_block].into_boxed_slice(),
@@ -1375,11 +1382,11 @@ impl Compiler<'_> {
         }
         let mut departures = vec![0; n];
         for (i, route) in routes.iter().enumerate() {
-            if let Some(node) = &mut tracks[i].forge {
+            if let (Some(node), Some(state)) = (&mut tracks[i].forge, &mut states[i].forge) {
                 let wait = sources[i].arrival(None, &departures);
                 if wait > 0 {
                     self.reserve_delay(self.config.max_block as u64)?;
-                    states[i].forge_clock = vec![-1; self.config.max_block];
+                    state.clock = vec![-1; self.config.max_block];
                     node.input_delay = wait as usize;
                     sources[i].forge_delay = node.input_delay;
                     arrivals[i] = arrivals[i].max(wait + node.latency);

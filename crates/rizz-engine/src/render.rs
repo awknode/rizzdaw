@@ -318,14 +318,15 @@ pub(crate) fn process_graph(
         if let Some(modulation) = &mut t.modulation {
             crate::modulators::inserts::advance(modulation, positions, &rt.history, done);
         }
-        if let (Some(node), Some(source)) = (&mut t.forge, &info.forge) {
+        if let (Some(state), Some(source)) = (&mut t.forge, &info.forge) {
+            let node = &mut state.node;
             let before = node.invalid_samples();
             if let Some(plan) = t.modulation.as_deref() {
                 let delay = source.input_delay;
                 let clock = if delay == 0 {
                     positions
                 } else {
-                    let clock = &mut t.forge_clock[..n];
+                    let clock = &mut state.clock[..n];
                     for (dst, at) in clock.iter_mut().zip(rt.history.delayed(delay, positions)) {
                         *dst = *at;
                     }
@@ -515,7 +516,7 @@ pub(crate) fn hand_over(
             && current.id == previous.id
             && current.input_delay == previous.input_delay
         {
-            new.transfer_from(old);
+            new.node.transfer_from(&mut old.node);
         }
         if info.pre && old_info.pre && new_plan.config.max_block == old_plan.config.max_block {
             std::mem::swap(&mut nt.l, &mut o.l);
