@@ -9,6 +9,16 @@ use rizz_core::edit::{DeviceTarget, EditCommand};
 use rizz_core::ids::{DeviceId, PluginInstanceId};
 use rizz_core::params::ParamDesc;
 
+/// One UI snapshot for a device. Absence means no host reading. Traces
+/// contain simultaneous (bipolar LFO, cutoff Hz) pairs, oldest first.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BassReading {
+    SquashDb([f32; 3]),
+    PumpTick(f64),
+    AutoFilter(std::sync::Arc<[(f32, f32)]>),
+    CrushWet(f32),
+}
+
 /// One live parameter: its immutable descriptor plus its current plain value.
 ///
 /// `value` must be the same value the audio thread is moving towards (normally

@@ -5,6 +5,7 @@
 //! applied here. This keeps the panel independent of the parallel Wave-2 model
 //! redesign and lets T-22 route edits through document/undo/ParamBlock paths.
 
+mod bass;
 mod data;
 mod equalizer;
 mod param_knob;
@@ -19,8 +20,8 @@ use rizz_core::edit::EditCommand;
 use rizz_core::ids::DeviceId;
 
 pub use data::{
-    CompressorLiveData, DeviceCardData, DeviceChainData, DeviceParamData, DevicePickerEntry,
-    DevicePickerKind, FakeDeviceData, apply_command_to_data,
+    BassReading, CompressorLiveData, DeviceCardData, DeviceChainData, DeviceParamData,
+    DevicePickerEntry, DevicePickerKind, FakeDeviceData, apply_command_to_data,
 };
 pub use param_knob::{ParamKnob, format_param_value};
 pub use visuals::{
@@ -105,6 +106,7 @@ struct ReorderDrag {
 /// the chain itself is always supplied as input data.
 #[derive(Debug, Default)]
 pub struct DeviceChainView {
+    bass_readings: std::collections::HashMap<DeviceId, BassReading>,
     key_strip: Option<crate::vm::mixer::Strip>,
     key_edit: Option<crate::vm::mixer::Intent>,
     gestures: GestureTracker,
@@ -113,6 +115,14 @@ pub struct DeviceChainView {
 }
 
 impl DeviceChainView {
+    /// Replace the entire frame so lost and disconnected meters cannot stick.
+    pub fn project_bass_readings(
+        &mut self,
+        values: impl IntoIterator<Item = (DeviceId, BassReading)>,
+    ) {
+        self.bass_readings.clear();
+        self.bass_readings.extend(values);
+    }
     /// Share the mixer's revision and source choices without coupling the
     /// device view to the host's patch format.
     pub fn show_routed(
@@ -361,7 +371,8 @@ impl DeviceChainView {
                         });
                     }
                     Some(k) if k != BuiltinKind::GainPan => {
-                        let page = sound::panel(ui, device, k, width - 26.);
+                        let reading=self.bass_readings.get(&device.id).filter(|_|device.enabled);
+                        let page = bass::panel(ui,device,k,width-26.,reading).unwrap_or_else(||sound::panel(ui, device, k, width - 26.));
                         let mut controls = device.clone();
                         controls.params = page
                             .into_iter()
@@ -621,6 +632,7 @@ impl DeviceChainView {
 
 fn card_width(device: &DeviceCardData) -> f32 {
     match BuiltinKind::from_type_str(&device.type_id) {
+        Some(BuiltinKind::Pump | BuiltinKind::AutoFilter | BuiltinKind::Squash) => 580.,
         Some(BuiltinKind::Filter) => 350.0,
         Some(BuiltinKind::Compressor) => 420.0,
         Some(BuiltinKind::GainPan) => 330.0,
