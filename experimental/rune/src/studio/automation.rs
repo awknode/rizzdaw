@@ -10,17 +10,19 @@ use std::sync::Arc;
 #[derive(Default)]
 pub struct State {
     master: bool,
+    pub(super) rack: bool,
     selected: Option<Control>,
     tick: Option<i64>,
     start: i64,
     zoom: u32,
     drag: Option<Drag>,
     pass: Option<Pass>,
+    pub(super) macro_lanes: super::macro_lanes::State,
 }
 
 impl State {
     pub fn active(&self) -> bool {
-        self.pass.is_some()
+        self.pass.is_some() || self.macro_lanes.active()
     }
 }
 
@@ -82,6 +84,7 @@ pub fn cancel(s: &mut Studio) {
     if let Some(pass) = s.automation.pass.take() {
         s.song.ctl.monitor_automation(&pass.written, None);
     }
+    super::macro_lanes::cancel(s);
 }
 
 fn finish(s: &mut Studio) {
@@ -100,6 +103,14 @@ fn finish(s: &mut Studio) {
 }
 
 pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
+    let mut changed = false;
+    if s.automation.pass.is_some() {
+        changed |= poll_effect(s, tx);
+    }
+    changed | super::macro_lanes::poll(s, tx)
+}
+
+fn poll_effect(s: &mut Studio, tx: &mut Tx) -> bool {
     let Some(pass) = &mut s.automation.pass else {
         return false;
     };
@@ -180,7 +191,52 @@ impl Control {
     }
 }
 
+/// Surface switch shared by the effect-lane and rack-macro editors. The rack
+/// state is deliberately preserved while switching effect owners; passes disable
+/// all three buttons before a selection change can invalidate their snapshot.
+pub(super) fn surface_buttons(s: &Studio, p: &Palette) -> Vec<El> {
+    let state = &s.automation;
+    let track_exists = s.song.doc().tracks().get(s.track).is_some();
+    let mut out = Vec::new();
+    for (key, title, x, surface) in [
+        ("auto-track", "Track FX", 24., 0),
+        ("auto-master", "Master FX", 102., 1),
+        ("auto-rack", "Rack", 180., 2),
+    ] {
+        let selected = match surface {
+            0 => !state.master && !state.rack,
+            1 => state.master && !state.rack,
+            _ => state.rack,
+        };
+        out.push(
+            p.control(key, title, 72., selected, move |s| match surface {
+                0 | 1 => {
+                    let lanes = std::mem::take(&mut s.automation.macro_lanes);
+                    s.automation = State {
+                        master: surface == 1,
+                        rack: false,
+                        macro_lanes: lanes,
+                        ..Default::default()
+                    };
+                }
+                _ => {
+                    s.automation.rack = true;
+                    s.automation.selected = None;
+                    s.automation.tick = None;
+                    s.automation.drag = None;
+                }
+            })
+            .disabled(state.active() || surface != 1 && !track_exists)
+            .absolute(x * p.scale, 24. * p.scale),
+        );
+    }
+    out
+}
+
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+    if s.automation.rack {
+        return super::macro_lanes::view(s, p, w, h);
+    }
     let u = p.scale;
     let doc = s.song.doc();
     let state = &s.automation;
@@ -224,7 +280,6 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             "Master output",
         ),
     };
-    let master = target == DeviceTarget::Master;
     let mut panel = el()
         .key("automation-panel")
         .size(w, h)
@@ -244,20 +299,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             )
             .absolute(24. * u, 65. * u),
         );
-    for (key, title, x, is_master) in [
-        ("auto-track", "Track", 24., false),
-        ("auto-master", "Master", 142., true),
-    ] {
-        panel = panel.child(
-            p.control(key, title, 112., master == is_master, move |s| {
-                s.automation = State {
-                    master: is_master,
-                    ..Default::default()
-                };
-            })
-            .disabled(state.active() || !is_master && track.is_none())
-            .absolute(x * u, 24. * u),
-        );
+    for button in surface_buttons(s, p) {
+        panel = panel.child(button);
     }
     for (key, title, x, i) in [
         ("auto-prev-track", "‹ Track", 24., s.track.checked_sub(1)),

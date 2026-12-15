@@ -41,6 +41,8 @@ mod edit;
 mod fx;
 #[path = "../studio/ideas.rs"]
 mod ideas;
+#[path = "../studio/macro_lanes.rs"]
+mod macro_lanes;
 #[path = "../studio/menus.rs"]
 mod menus;
 #[path = "../studio/mix.rs"]
@@ -886,6 +888,10 @@ fn main() -> anyhow::Result<()> {
             ("sampler", |s| s.switch(Page::Sampler)),
             ("export", |s| s.switch(Page::Output)),
             ("automation", |s| s.switch(Page::Automation)),
+            ("macro-automation", |s| {
+                s.switch(Page::Automation);
+                s.automation.rack = true;
+            }),
             ("bounce", |s| s.switch(Page::Bounce)),
             ("comp", |s| s.switch(Page::Comp)),
             ("stretch", |s| s.switch(Page::Stretch)),

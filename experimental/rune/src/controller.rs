@@ -16,6 +16,7 @@ mod freeze;
 mod fx;
 pub mod ideas;
 mod ingest;
+mod macro_lanes;
 mod mix;
 mod notes;
 pub mod plugins;
