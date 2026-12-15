@@ -14,11 +14,12 @@ impl Editor {
     pub(super) fn sound_page(&mut self, ui: &mut Ui, d: &mut Draft) {
         let osc = self.page == Page::Oscillators;
         let mut section = |ui: &mut Ui, i: usize| {
+            let number = i + 1;
             let prefix = if osc { "osc" } else { "filter" };
-            let key = |suffix: &str| format!("{prefix}{}.{suffix}", i + 1);
+            let key = |suffix: &str| format!("{prefix}{number}.{suffix}");
             let color = if i == 0 { AQUA } else { LILAC };
             let title = if osc { "OSCILLATOR" } else { "FILTER" };
-            card(ui, &format!("{title}  0{}", i + 1), |ui| {
+            card(ui, &format!("{title}  0{number}"), |ui| {
                 if osc {
                     ui.horizontal_wrapped(|ui| {
                         self.control(ui, d, &key("table"), "Wavetable");
@@ -51,7 +52,7 @@ impl Editor {
                         self.control(ui, d, &key("cascade"), "Cascade");
                         self.control(ui, d, &key("negative"), "Negative feedback");
                     });
-                    let settings = Response::read(d, i);
+                    let settings = Response::read(d, number);
                     let cache = &mut self.sound.filters[i];
                     if cache
                         .as_ref()
@@ -120,4 +121,46 @@ impl Editor {
                 .request_repaint_after(std::time::Duration::from_millis(16));
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn filter_panels_follow_their_own_mode_and_cutoff() {
+    use crate::vm::forge::Target;
+    use rizz_core::{DeviceId, TrackId};
+
+    let draft = Draft::new(
+        Target {
+            track: TrackId::new(),
+            slot: DeviceId::new(),
+            revision: 1,
+        },
+        json!({"version":1,"set":{"filter1.mode":"low","filter1.cutoff":0.5,
+                                  "filter2.mode":"high","filter2.cutoff":0.25}}),
+    )
+    .unwrap();
+    let editor = Editor {
+        page: Page::Filter,
+        ..Editor::default()
+    };
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(vec2(1280., 720.))
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| e.sound_page(ui, d),
+            (editor, draft),
+        );
+    let curve = |e: &Editor, i: usize| e.sound.filters[i].as_ref().unwrap().1.clone();
+    h.run_steps(2);
+    let low = curve(&h.state().0, 0);
+    let high = curve(&h.state().0, 1);
+    assert!(low[0] > low[127] && high[0] < high[127]);
+    h.state_mut().1.set_plain("filter1.cutoff", 4000.).unwrap();
+    h.run_steps(2);
+    let moved = curve(&h.state().0, 0);
+    assert_ne!(moved, low);
+    assert_eq!(curve(&h.state().0, 1), high);
+    h.state_mut().1.set_plain("filter2.cutoff", 900.).unwrap();
+    h.run_steps(2);
+    assert_eq!(curve(&h.state().0, 0), moved);
+    assert_ne!(curve(&h.state().0, 1), high);
 }
