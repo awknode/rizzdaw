@@ -9,6 +9,7 @@ use rizz_dsp::forge::{
     lfo::{Origin, Rate, Shape},
     matrix::{Route, Source},
     osc::Warp,
+    params::RATE_PATTERNS,
     voice,
 };
 use serde::{
@@ -72,6 +73,38 @@ fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> 
     String::deserialize(d).map(Some)
 }
 
+// Map-only decoding also excludes positional arrays accepted by serde structs.
+struct Object<T>(T);
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Map<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Map<T> {
+            type Value = Object<T>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a pattern object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, a: A) -> Result<Self::Value, A::Error> {
+                T::deserialize(serde::de::value::MapAccessDeserializer::new(a)).map(Object)
+            }
+        }
+        d.deserialize_map(Map(std::marker::PhantomData))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pattern {
+    #[serde(default, deserialize_with = "present")]
+    mode: Option<String>,
+    steps: Vec<Object<Step>>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Step {
+    length: String,
+    rate: String,
+}
+
 fn controls<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Value>, D::Error> {
     struct Controls;
     impl<'de> Visitor<'de> for Controls {
@@ -87,6 +120,16 @@ fn controls<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Value>, 
                 }
                 if out.len() >= 512 {
                     return Err(A::Error::custom("set: more than 512 controls"));
+                }
+                if RATE_PATTERNS.contains(&key.as_str()) {
+                    let Object(pattern) = input.next_value::<Object<Pattern>>()?;
+                    let steps: Vec<_> = pattern
+                        .steps
+                        .into_iter()
+                        .map(|Object(s)| serde_json::json!({"length":s.length,"rate":s.rate}))
+                        .collect();
+                    out.insert(key,serde_json::json!({"mode":pattern.mode.as_deref().unwrap_or("reset"),"steps":steps}));
+                    continue;
                 }
                 let value: Value = input.next_value()?;
                 if matches!(value, Value::Object(_) | Value::Array(_) | Value::Null) {
@@ -193,12 +236,22 @@ pub fn bind(raw: &str, mut bank: impl FnMut(&str) -> Option<Bank>) -> Result<Pat
         });
     }
     for (key, value) in &saved.set {
+        if let Some(i) = RATE_PATTERNS.iter().position(|&k| k == key) {
+            p.patterns[i] = Some(Box::new(crate::modulators::rate_pattern(
+                value,
+                &format!("set.{key}"),
+            )?));
+            continue;
+        }
         apply(&mut p, key, value)
             .ok_or_else(|| format!("set.{key}: unsupported parameter or value"))?;
     }
     for (i, lfo) in p.lfos.iter_mut().enumerate() {
         let name = format!("lfo{}", i + 1);
         if let Rate::FreeHz(hz) = &mut lfo.rate {
+            if p.patterns[i].is_some() {
+                return Err(format!("set.{name}.pattern: requires synced rate"));
+            }
             if let Some(rate) = saved.set.get(&format!("{name}.rate")) {
                 *hz = 0.01
                     * 4000f64.powf(normalized(rate).ok_or_else(|| format!("set.{name}.rate"))?);

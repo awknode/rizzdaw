@@ -75,6 +75,48 @@ fn render(n: &mut ForgeNode, start: i64, len: usize, block: usize) -> Vec<[f32; 
 }
 
 #[test]
+fn saved_patterns_bind_strictly_and_render_on_the_absolute_grid() {
+    use serde_json::json;
+    let bank = Patch::wobble().tables[0].clone();
+    let bind = |raw: &str| rizz_engine::forge_patch::bind(raw, |_| Some(bank.clone()));
+    let steps = ["1/4", "1/8", "1/8T", "1/16"].map(|rate| json!({"length":"1/4","rate":rate}));
+    let mut wire = json!({"version":1,"set":{"lfo1.pattern":{"steps":steps,"mode":"continuous"},"lfo1.fine":0.5,"lfo1.phase":0.25,"lfo1.global":true,"lfo1.shape":"sine"},"route":[{"slot":1,"source":"lfo1","dest":"osc1.level","depth":0.4}]});
+    let patch = bind(&wire.to_string()).unwrap();
+    assert_eq!(patch.lfos[0].fine, 1.);
+    assert_eq!(patch.lfos[0].phase_deg, 90.);
+    let play = |p, block| {
+        render(
+            &mut ForgeNode::prepare(map(140.), p, &[note(0, 0, 60000)]).unwrap(),
+            0,
+            46000,
+            block,
+        )
+    };
+    let pcm = play(patch, 64);
+    assert_eq!(pcm, play(bind(&wire.to_string()).unwrap(), 4096));
+    wire["set"].as_object_mut().unwrap().remove("lfo1.pattern");
+    assert_ne!(pcm, play(bind(&wire.to_string()).unwrap(), 480));
+    for bad in [
+        r#"{"steps":[{"length":"1/4","rate":"hold","r\u0061te":"1/8"}]}"#,
+        r#"{"mode":"continuous","mode":"reset","steps":[{"length":"1/4","rate":"hold"}]}"#,
+        r#"{"mode":null,"steps":[{"length":"1/4","rate":"hold"}]}"#,
+        r#"{"steps":[["1/4","1/8"]]}"#,
+        r#"{"steps":[{"length":"1/4","rate":"free"}]}"#,
+    ] {
+        assert!(
+            bind(&format!(
+                r#"{{"version":1,"set":{{"lfo1.pattern":{bad}}}}}"#
+            ))
+            .is_err()
+        );
+    }
+    for key in ["sync", "origin", "phase", "fine"] {
+        let set = json!({"lfo4.pattern":{"steps":steps},(format!("lfo4.{key}")):"free"});
+        assert!(bind(&json!({"version":1,"set":set}).to_string()).is_err());
+    }
+}
+
+#[test]
 fn saved_controls_bind_without_a_preset_bank() {
     use rizz_dsp::forge::lfo::Rate;
     let bank = Patch::wobble().tables[0].clone();

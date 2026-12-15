@@ -2,6 +2,14 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParamId(pub u16);
 
+/// Structural controls are never matrix destinations or smoothed parameters.
+pub const RATE_PATTERNS: [&str; 4] = [
+    "lfo1.pattern",
+    "lfo2.pattern",
+    "lfo3.pattern",
+    "lfo4.pattern",
+];
+
 pub enum Taper {
     Linear,
     Log,
