@@ -148,7 +148,10 @@ fn forge_plan_is_read_only_and_apply_publishes_one_relocatable_print() {
         "forge:filter1.cutoff"
     );
     assert_eq!(parameters["lfo1.bipolar"]["type"], "boolean");
-    assert_eq!(parameters["lfo1.pattern"]["type"], "object");
+    assert_eq!(
+        parameters["lfo1.pattern"]["type"],
+        json!(["object", "null"])
+    );
     let spec = actions["actions"]
         .as_array()
         .unwrap()
@@ -329,6 +332,103 @@ fn saved_forge_lane_reprint_preserves_overlapping_sources_and_rejects_stale_wrap
     }
     assert_eq!(s.data("one.rizz.json"), one);
     assert_eq!(s.data("two.rizz.json"), two);
+}
+
+#[test]
+fn forge_rack_macro_uses_log_range_before_motion_and_reprints_saved_automation() {
+    use rizz_core::{ConstantTempoMap, TimeMap};
+    use rizz_dsp::forge::matrix::TrackInput;
+    use rizz_engine::{
+        forge_node::{CONTROLS, ForgeNode, Hooks},
+        forge_score,
+    };
+    struct CheckBases(i64);
+    impl Hooks for CheckBases {
+        fn controls(&mut self, inputs: &mut [TrackInput; CONTROLS]) {
+            // Endpoints are physical Hz. Halfway down two decades = 1 kHz.
+            let at = inputs[0].sample;
+            if at == 0 {
+                assert_eq!(inputs[0].base_plain, 10_000.);
+            }
+            if at == self.0 / 2 {
+                assert!((inputs[0].base_plain - 1000.).abs() < 0.01);
+            }
+            if at >= self.0 {
+                assert_eq!(inputs[0].base_plain, 100.);
+            }
+            assert_eq!(inputs[4].base_plain, 0.75);
+        }
+    }
+    let s = Session::new();
+    let mut input = s.data("in.rizz.json");
+    input["project"]["tracks"][0]["devices"] = json!([]);
+    fs::write(s.0.join("in.rizz.json"), input.to_string()).unwrap();
+    let forge = json!({"op":"forge","track":"Lead","set":{"filter1.cutoff":0.4}});
+    let map = json!({"op":"forge_rack","track":"Lead","values":[0,0,0,0,0,0,0,0.75],
+        "mappings":[{"macro":1,"target":"forge.filter1.cutoff","start":10000,"end":100},
+                    {"macro":8,"target":"forge.osc1.level","start":0,"end":1}]});
+    for bad in [
+        json!({"macro":9,"target":"forge.osc1.pos","start":0,"end":1}),
+        json!({"macro":1,"target":"forge.filter1.cutoff","start":20,"end":20001}),
+        json!({"macro":1,"target":"forge.osc1.unison","start":1,"end":4}),
+        map["mappings"][0].clone(),
+    ] {
+        let mut edit = map.clone();
+        edit["mappings"].as_array_mut().unwrap().push(bad);
+        let denied = s.apply(json!([forge, edit]), false);
+        assert_eq!(denied["error"]["index"], 1);
+    }
+    let lane = json!({"op":"automate","track":"Lead","target":"rack:macro.1","points":[{"tick":0,"value":0},{"tick":96,"value":1}]});
+    let recipe = json!({"version":1,"actions":[forge,map,lane]}).to_string();
+    let plan = s.call(&["plan", "in.rizz.json", "-"], &recipe, true);
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1);
+    let action = s.call(
+        &["apply", "in.rizz.json", "-", "mapped.rizz.json"],
+        &recipe,
+        true,
+    );
+    assert_eq!(
+        action["state"]["tracks"][0]["forge_rack"],
+        plan["state"]["tracks"][0]["forge_rack"]
+    );
+    let path = s.0.join("mapped.rizz.json");
+    let factory = rizz_engine::DspProcessorFactory::new();
+    let worker = rizzdaw_cli::forge::ProjectForge::new(&path, &NoCodec, &factory);
+    let live = rizz_persist::open_project(&path, &worker).unwrap();
+    let doc = &live.document;
+    let track = &doc.tracks()[0];
+    let slot = track.native_instrument().unwrap();
+    let patch = worker.verify(doc, track, slot).unwrap().unwrap();
+    let media = &doc.media()[&track.clips()[0].media()];
+    let clock = ConstantTempoMap::new(doc.tempo(), media.native_rate()).unwrap();
+    let score = forge_score::read(doc, track, slot.id, &clock, &mut Default::default()).unwrap();
+    let mut node = ForgeNode::prepare(clock, patch, &score.notes).unwrap();
+    let end = clock.ticks_to_samples(Ticks(96)).get();
+    let positions: Vec<i64> = (0..end + 128).collect();
+    let mut l = vec![0.; positions.len()];
+    let mut r = l.clone();
+    node.render_with(&positions, &mut l, &mut r, &mut CheckBases(end));
+    let mut wav = hound::WavReader::open(s.0.join(media.path_relative().unwrap())).unwrap();
+    let mut pcm = wav.samples::<f32>();
+    assert!(l.iter().any(|s| s.abs() > 0.001));
+    for x in l.into_iter().zip(r).flat_map(|(a, b)| [a, b]) {
+        assert_eq!(x.to_bits(), pcm.next().unwrap().unwrap().to_bits());
+    }
+    let clear=json!({"version":1,"actions":[{"op":"automate","track":"Lead","target":"rack:macro.1","points":[]}]}).to_string();
+    s.call(
+        &["apply", "mapped.rizz.json", "-", "cleared.rizz.json"],
+        &clear,
+        true,
+    );
+    let before = s.data("mapped.rizz.json");
+    let after = s.data("cleared.rizz.json");
+    let key =
+        |v: &Value| v["project"]["tracks"][0]["clips"][0][forge_score::KEY]["renderKey"].clone();
+    assert_ne!(key(&before), key(&after));
+    assert_eq!(
+        after["project"]["tracks"][0]["org.rizzdaw.music-rack"]["macros"][7],
+        0.75
+    );
 }
 
 #[test]

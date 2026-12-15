@@ -239,7 +239,9 @@ pub(super) fn rack(t: &Track, a: &Value, suffix: &str) -> Result<Track, String> 
                             )
                     })
             });
-        if rack.bypass || !mapped {
+        let mapped_forge =
+            rizz_engine::forge_node::lanes::Mappings::read(t)?.is_some_and(|m| m.uses(index));
+        if rack.bypass || !(mapped || mapped_forge) {
             return Err(format!(
                 "target: {target} needs an enabled continuous mapping"
             ));

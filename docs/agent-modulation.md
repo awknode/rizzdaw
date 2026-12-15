@@ -58,7 +58,9 @@ parameter. The compatibility print requires a self-contained graph, so
 followers and insert targets are excluded on these tracks.
 Repeated edits to the same track in a recipe share one print of the final
 score, even across a rename.
-The total print allowance is 64 MiB including tail and header reservations.
+Attached WAV inputs and prints share 64 MiB including tail and header reservations.
+To return a patterned LFO to free rate, set `"lfo1.pattern":null` and
+`"lfo1.sync":"free"` together. Other controls retain their previous values.
 Conversion rejects frozen sources, hosted plug-ins and unresolved inputs.
 
 Continuous patch `set` values are normalized. In contrast, automation drives
@@ -67,6 +69,32 @@ the plain base before modulation: `forge:filter1.cutoff` and
 `forge:osc1.level` and `forge:osc2.level` take 0–1; `forge:glide.time` takes
 0–2 seconds. Supply `points` or a generator. An empty points array clears
 the selected curve. Each change participates in the compatibility print key.
+
+### Map a rack macro to Forge
+
+Run `forge_rack` after `forge`, or on a supported saved Forge track. This
+creates a dedicated synth-layer Rizz Rack. The compatibility WAV skips the
+synth layer, so an older reader still plays the sound once. Existing Clip FX
+and unrelated synth layers cannot be replaced by this action.
+
+```json
+{"version":1,"actions":[
+  {"op":"forge","track":"Bass","preset":"Wobble 1/8T"},
+  {"op":"forge_rack","track":"Bass","values":[0.5,0,0,0,0,0,0,0],"mappings":[
+    {"macro":1,"target":"forge.filter1.cutoff","start":8000,"end":200},
+    {"macro":1,"target":"forge.osc1.pos","start":0.2,"end":0.9}]},
+  {"op":"automate","track":"Bass","target":"rack:macro.1","points":[{"tick":0,"value":0},{"tick":960,"value":1}]}
+]}
+```
+
+`values` sets all eight manual bases (0–1). `mappings` replaces the whole
+mapping list; `[]` clears it. Endpoints are in plain units and may be
+reversed. At half travel the cutoff above is about 1,265 Hz: the rack uses
+the destination's logarithmic taper. A rack lane overrides the manual base.
+Clear a direct Forge lane before mapping the same destination. The seven
+supported controls are marked with `target` in `actions.forge`. The track
+stores the mapping under `org.rizzdaw.forge-rack` v1 and uses the regular
+Rizz Rack values and lanes. Apply regenerates the print after any mapped edit.
 
 ### Rack automation
 

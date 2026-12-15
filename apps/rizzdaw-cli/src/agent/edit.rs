@@ -15,6 +15,7 @@ use super::catalog;
 mod arrangement;
 mod audio;
 mod automate;
+mod forge_rack;
 mod modulate;
 
 pub(super) use arrangement::inspect_crossfade;
@@ -203,6 +204,7 @@ fn change_track(doc: &Document, a: &Value, op: &str) -> Result<Document, String>
         "mix" => mix(doc, (**t).clone(), a)?,
         "route" => route::patch(doc, t, a)?,
         "modulate" => modulate::append(doc, t, a)?,
+        "forge_rack" => forge_rack::edit(t, a)?,
         "automate" if a.get("target").is_some() => {
             let target = text(a, "target")?;
             if let Some(suffix) = target.strip_prefix("rack:") {

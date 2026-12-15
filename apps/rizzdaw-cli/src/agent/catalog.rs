@@ -116,6 +116,13 @@ fn definitions() -> Vec<Value> {
             json!({"op":"forge","track":"Bass","preset":"Wobble 1/8T"}),
         ),
         action(
+            "Map Rizz Rack macros to Forge controls on a converted track. Use plain endpoints. A macro and a direct lane cannot own the same control.",
+            &["track"],
+            json!({"track":track,"values":{"type":"array","minItems":8,"maxItems":8,"items":number(0.,1.)},
+                "mappings":{"type":"array","maxItems":7,"description":"Replace all mappings. Each has macro (1–8), target (forge.<key>), start and end. [] clears."}}),
+            json!({"op":"forge_rack","track":"Bass","mappings":[{"macro":1,"target":"forge.filter1.cutoff","start":200,"end":8000}]}),
+        ),
+        action(
             "Insert a named section from a bundled style as new editable parts. Requires existing synth media. at_bar is one-based.",
             &["style", "section", "bars", "at_bar"],
             json!({"style":name,"section":name,"bars":{"type":"integer","minimum":1,"maximum":64},"at_bar":{"type":"integer","minimum":1,"maximum":LAST_TICK/3840},"seed":{"type":"integer","minimum":0},"key":name}),
@@ -283,7 +290,7 @@ fn forge_parameters() -> Value {
         controls[d.key] = entry;
     }
     for pattern in RATE_PATTERNS {
-        controls[pattern] = json!({"type":"object","description":"Synced LFO rate pattern; steps select length and rate."});
+        controls[pattern] = json!({"type":["object","null"],"description":"Synced LFO rate pattern; steps select length and rate. Use null to remove an inherited pattern."});
     }
     controls
 }

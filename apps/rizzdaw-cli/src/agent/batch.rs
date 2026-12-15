@@ -174,7 +174,22 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
                         .is_some_and(|key| key.starts_with("forge:"))
                 })
             });
-        if forge_lane || forge_motion {
+        let mapped_rack = if action.value["op"] == "automate"
+            && action.value["target"]
+                .as_str()
+                .is_some_and(|key| key.starts_with("rack:"))
+        {
+            let track = action.value["track"]
+                .as_str()
+                .and_then(|s| edit::track_index(&doc, s).ok());
+            track.is_some_and(|i| {
+                rizz_engine::forge_node::lanes::Mappings::read(&doc.tracks()[i])
+                    .is_ok_and(|m| m.is_some())
+            })
+        } else {
+            false
+        };
+        if forge_lane || forge_motion || mapped_rack || action.value["op"] == "forge_rack" {
             forge
                 .require_owner(&doc, index, &action.value)
                 .map_err(|e| invalid_action(index, e))?;
