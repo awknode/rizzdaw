@@ -9,6 +9,7 @@ use std::path::Path;
 use rizzdaw_cli::chains::Chain;
 use serde_json::{Value, json};
 
+mod instrument;
 mod song;
 pub(crate) use song::{arrange, section};
 
@@ -420,6 +421,10 @@ pub(crate) fn generate(pack: &Value, seed: u64) -> Result<Value> {
         return Err("sections.active: every track must play at least once".into());
     }
     routing(pack, &roles, &mut actions)?;
+    // Complete all source clip edits before the instrument takes ownership.
+    for track in tracks {
+        instrument::actions(track, &mut actions)?;
+    }
     let recipe = json!({"version":1,"actions":actions});
     if actions.len() > 128 || recipe.to_string().len() > 1 << 20 {
         return Err("recipe exceeds 128 actions or 1 MiB".into());

@@ -15,8 +15,8 @@ from generate import build, canonical, run
 HERE = Path(__file__).resolve().parent
 PACK = HERE / 'minimal'
 CLI = sys.argv.pop() if len(sys.argv) == 2 else None
-RESERVED = [(('tracks', 0, 'modulators'), {}),
-            (('tracks', 0, 'source', 'forge'), dict(version=1, preset='Probe', set={}))]
+INVALID_VOICES = [(('tracks', 0, 'modulators'), {}),
+                  (('tracks', 0, 'source', 'forge'), dict(version=2, preset='Probe', set={}))]
 
 
 def rack_track(role, sound):
@@ -87,15 +87,29 @@ class StyleTests(unittest.TestCase):
                 self.assertEqual(sum(c['length_ticks'] for c in clips), 64 * 3840)
 
     @unittest.skipUnless(CLI, 'pass a wired rizzdaw-cli path')
-    def test_reserved(self):
+    def test_instrument_inputs(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for path, value in RESERVED:
+            for path, value in INVALID_VOICES:
                 pack = json.loads((PACK / 'style.json').read_bytes())
                 obj = pack
                 for k in path[:-1]:
                     obj = obj[k]
                 obj[path[-1]] = value
-                self.assertRejected(Path(tmp), pack, path[-1] + ': unavailable')
+                self.assertRejected(Path(tmp), pack, path[-1])
+            pack = json.loads((PACK / 'style.json').read_bytes())
+            row = pack['tracks'][0]
+            row['source']['forge'] = dict(version=1, preset='Probe', set={})
+            self.assertRejected(Path(tmp), pack, 'unknown Forge preset')
+            row['source']['forge']['preset'] = 'Crosswalk'
+            row['modulators'] = [dict(source=dict(type='lfo', sync='1/8T'),
+                                      targets=[dict(param='forge:osc1.pos', depth=0.125)])]
+            (Path(tmp) / 'style.json').write_text(json.dumps(pack))
+            for args in [('--check', tmp), ('--generate', tmp, '--seed', '7')]:
+                result = subprocess.run([CLI, 'style', *args], capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stdout)
+            actions = json.loads(result.stdout)['recipe']['actions']
+            self.assertEqual([a['op'] for a in actions[-2:]], ['forge', 'modulate'])
+            self.assertEqual(actions[-2]['preset'], 'Crosswalk')
 
     def test_schema(self):
         schema = json.loads((HERE.parents[1] / 'docs/schema/style.schema.json').read_bytes())
@@ -105,7 +119,7 @@ class StyleTests(unittest.TestCase):
         validator.validate(pack)
         validator.validate(dict(pack, tracks=[rack_track('kick', 'kick')]))
         for path, bad in [
-            *RESERVED,
+            *INVALID_VOICES,
             (('tracks', 0), rack_track('kick', 'slice:1')),
             (('tracks', 0, 'source'), {'sample': '../other.wav'}),
             (('tracks', 0, 'source', 'compose', 'root'), 85),

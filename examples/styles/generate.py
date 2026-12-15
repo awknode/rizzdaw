@@ -142,12 +142,28 @@ def build(cli, pack_dir, seed, folder):
     draft['project']['extensions']['org.rizzdaw.sections'] = dict(version=1, cues=cues)
     source = write('draft', draft)
     edited = folder / 'edited.rizz.json'
-    run(cli, 'apply', source, '-', edited, data=recipe)
+    # Canonicalize only before the first instrument print. A saved render
+    # key binds the source identities, so re-keying afterwards invalidates it.
+    actions = recipe['actions']
+    cut = next((i for i, a in enumerate(actions) if a['op'] == 'forge'), len(actions))
+    run(cli, 'apply', source, '-', edited, data=dict(recipe, actions=actions[:cut]))
     stable = write('stable', canonical(json.loads(edited.read_bytes()), seed))
     song = folder / 'Song.rizz.json'
-    # Have rizz-persist validate and publish the re-keyed document as well.
-    run(cli, 'apply', stable, '-', song, data=dict(version=1, actions=[dict(op='master', volume_db=0)]))
-    for path in (blank, source, edited, stable):
+    # A full 64-bar stereo print can occupy most of a single recipe's
+    # budget. Apply each owner and all its motion in one checked transaction.
+    groups = []
+    for action in actions[cut:]:
+        if action['op'] == 'forge':
+            groups.append([])
+        groups[-1].append(action)
+    if not groups:
+        groups.append([dict(op='master', volume_db=0)])
+    drafts = [blank, source, edited, stable]
+    for i, edits in enumerate(groups):
+        output = song if i + 1 == len(groups) else folder / f'voice-{i}.rizz.json'
+        run(cli, 'apply', drafts[-1], '-', output, data=dict(version=1, actions=edits))
+        drafts.append(output)
+    for path in drafts[:-1]:
         path.unlink()
     return song
 
