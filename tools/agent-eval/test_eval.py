@@ -178,7 +178,7 @@ class Replay(unittest.TestCase):
     def test_working_extension_and_range_argv(self):
         # Exercise staging without touching files or starting a CLI.
         with patch('workspace.sibling', return_value=b'{"project":{"tracks":[],"master":{"devices":[]},"media":[]}}'), \
-             patch.object(Path, 'is_symlink', return_value=False), patch.object(Path, 'write_text'), \
+             patch.object(Path, 'is_symlink', return_value=False), patch.object(Path, 'open'), \
              patch.object(Workspace, 'invoke', return_value={'revision': 'a'*64, 'summary': {}}) as run:
             ws = Workspace('mud', None, Path('temp'), Path('fixtures'))
             self.assertEqual(run.call_args_list[1].args[0], ['render','Song.rizz','mix-2.wav','--range','8'])

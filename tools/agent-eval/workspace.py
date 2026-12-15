@@ -231,24 +231,32 @@ class Workspace:
                     (root / filename).write_bytes(payload)
                     self.assets.add(filename)
                 ref['abs_path'] = str(root / filename)
-        (root / self.current).write_text(encode(song), encoding='utf-8')
+        with (root / self.current).open('xb') as out:
+            out.write(encode(song).encode('utf-8'))
         self.initial = self.run('inspect', {})['revision']
+        self.revision = self.initial
         self.baseline = self.run('render', {}) if task not in ('j3', 'j7') else None
         self.before = self.run('listen', {})['summary'] if task in ('mud', 'g7') else None
 
     def invoke(self, argv, body=None):
         env = {k: os.environ[k] for k in ('SystemRoot', 'WINDIR') if k in os.environ}
         env.update({k: str(self.root) for k in ('HOME', 'TMPDIR', 'TEMP', 'TMP', 'LOCALAPPDATA')})
-        with tempfile.TemporaryFile(dir=self.root) as output:
+        with tempfile.TemporaryFile(dir=self.root) as output, tempfile.TemporaryFile(dir=self.root) as errors:
             proc = subprocess.run([str(self.cli), *argv], cwd=self.root, shell=False, env=env,
                                   input=encode(body).encode() if body else b'', stdout=output,
-                                  stderr=subprocess.DEVNULL, timeout=180, check=False)
+                                  stderr=errors, timeout=180, check=False)
             demand(output.tell() <= 32 << 20, 'output_limit')
             output.seek(0)
             if argv[0] == 'render':
                 demand(proc.returncode == 0, 'render_failed')
                 return rendered_wav(self.root / argv[2])
             raw = output.read()
+            # Recipe diagnostics are JSON on stderr. Do not forward arbitrary
+            # stderr from other commands (which can include filesystem paths).
+            if proc.returncode and not raw and argv[0] in ('inspect', 'plan', 'apply'):
+                demand(errors.tell() <= 16384, 'error_limit')
+                errors.seek(0)
+                raw = errors.read()
             if not raw:
                 raise ValueError(argv[0] + '_failed')
             result = decode(raw)
@@ -258,6 +266,25 @@ class Workspace:
                 return {'ok': False, 'code': error.get('code', 'cli_failed'),
                         'index': error.get('index'), 'message': error.get('message', '')[:300]}
             return result
+
+    def select(self, output, receipt):
+        # Apply chooses the encoding by suffix. Listen needs .rizz but opens
+        # by magic, so copy the JSON bytes verbatim (including final whitespace).
+        path = self.root / output
+        local(path)
+        demand(path.is_file() and path.stat().st_size <= 32 << 20, 'bad_apply_output')
+        raw = path.read_bytes()
+        demand(raw.lstrip().startswith(b'{'), 'expected_json_project')
+        demand(receipt.get('dry_run') is False and receipt.get('source_revision') == self.revision,
+               'apply_source_mismatch')
+        alias = path.with_suffix('')
+        with alias.open('xb') as out:
+            out.write(raw)
+        state = self.invoke(['inspect', alias.name])
+        demand(state.get('ok') is True and state.get('revision') == receipt['revision'],
+               'apply_revision_mismatch')
+        self.current = alias.name
+        self.revision = state['revision']
 
     def run(self, name, args):
         self.serial += 1
@@ -269,11 +296,10 @@ class Workspace:
         if name == 'inspect':
             return self.invoke(['inspect', song])
         if name in ('plan', 'apply'):
-            out = f'edit-{self.serial}.rizz'
+            out = f'edit-{self.serial}.rizz.json'
             value = self.invoke([name, song, '-'] + ([out] if name == 'apply' else []), args)
             if name == 'apply' and value.get('ok') is True:
-                demand((self.root / out).is_file() and not (self.root / out).is_symlink(), 'apply_failed')
-                self.current = out
+                self.select(out, value)
             return value
         if name == 'render':
             return self.invoke(['render', song, f'mix-{self.serial}.wav', '--range', str(self.spec.bars)])
@@ -318,14 +344,10 @@ class Workspace:
         if self.task == 'j3':
             data['critique'] = capture('critique', 'critique')
             # Inspect omits the M2 graph and padded wrapper's original clip lengths.
-            raw = decode((self.root / self.current).read_bytes())['project']['tracks']
-            saved = {t['id']: t for t in raw}
-            for t in names.values():
-                owner = saved[t['id']]
-                t['motion'] = owner.get('org.rizzdaw.modulators', {}).get('modulators', [])
-                if 'forge' in t:
-                    t['score_ends'] = [c['start'] + c['length'] for wrapper in owner['clips']
-                                       for c in wrapper.get('org.rizzdaw.forge-score', {}).get('clips', [])]
+            try:
+                self.project_motion(state)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                data['errors'].append('invalid_motion_projection')
             stems = ('Bass', 'Sub', 'Kick')
         elif self.task == 'j7':
             data['sources'] = {m['id']: m['path_relative'] for m in state.get('media', [])}
@@ -346,3 +368,19 @@ class Workspace:
                 data[key]['revision'] = revision
         data['final'] = capture('verify', 'inspect').get('revision')
         return data
+
+    def project_motion(self, state):
+        demand(state['revision'] == self.revision, 'stale_motion')
+        path = self.root / self.current
+        local(path)
+        demand(path.stat().st_size <= 32 << 20, 'project_limit')
+        raw = decode(path.read_bytes())['project']['tracks']
+        saved = {t['id']: t for t in raw}
+        demand(len(saved) == len(raw) == len(state['tracks']), 'track_count')
+        for t in state['tracks']:
+            owner = saved[t['id']]
+            demand(owner['name'] == t['name'], 'track_identity')
+            t['motion'] = owner.get('org.rizzdaw.modulators', {}).get('modulators', [])
+            if 'forge' in t:
+                t['score_ends'] = [c['start'] + c['length'] for wrapper in owner['clips']
+                                   for c in wrapper['org.rizzdaw.forge-score']['clips']]
