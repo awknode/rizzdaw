@@ -105,27 +105,59 @@ impl Editor {
     fn simple(&mut self, ui: &mut Ui, draft: &mut Draft, inputs: Inputs<'_>) {
         card(ui, "PRESETS", |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.add(
+                let narrow = ui.available_width() < 540.;
+                let search = ui.add(
                     egui::TextEdit::singleline(&mut self.query)
-                        .desired_width(165.)
+                        .desired_width(if narrow { 112. } else { 192. })
                         .hint_text("Find preset"),
                 );
-                let query = self.query.to_lowercase();
-                for preset in inputs
+                search
+                    .ctx
+                    .accesskit_node_builder(search.id, |node| node.set_label("Find preset"));
+                let query = self.query.trim().to_lowercase();
+                let matches: Vec<_> = inputs
                     .presets
                     .iter()
                     .filter(|p| p.name.to_lowercase().contains(&query))
-                {
-                    if ui
-                        .selectable_label(preset.name == draft.name(), &preset.name)
-                        .on_hover_text("Replace the local draft with this preset")
-                        .clicked()
-                    {
-                        self.error = draft.select(preset).err();
-                    }
-                }
-                if inputs.presets.is_empty() {
-                    ui.label("No presets supplied");
+                    .collect();
+                if matches.is_empty() {
+                    ui.label(if inputs.presets.is_empty() {
+                        "No presets supplied"
+                    } else {
+                        "No matches"
+                    });
+                } else {
+                    let title = if query.is_empty() {
+                        draft.name()
+                    } else {
+                        "Select match"
+                    };
+                    let picker = egui::ComboBox::from_id_salt(("preset picker", &query))
+                        .width(if narrow { 166. } else { 270. })
+                        .height(240.)
+                        .selected_text(title)
+                        .show_ui(ui, |ui| {
+                            for preset in &matches {
+                                if ui
+                                    .selectable_label(preset.name == draft.name(), &preset.name)
+                                    .clicked()
+                                {
+                                    self.error = draft.select(preset).err();
+                                    if self.error.is_none() {
+                                        self.query.clear();
+                                    }
+                                }
+                            }
+                        })
+                        .response;
+                    picker
+                        .ctx
+                        .accesskit_node_builder(picker.id, |node| node.set_label("Choose preset"));
+                    picker.on_hover_text("Replace the local draft with a preset");
+                    ui.colored_label(
+                        theme::TEXT_DIM,
+                        format!("{} / {}", matches.len(), inputs.presets.len()),
+                    );
                 }
             });
         });
@@ -133,7 +165,16 @@ impl Editor {
             if inputs.waveform.is_empty() {
                 ui.label("Play a note to inspect the waveform");
             } else {
-                plot(ui, inputs.waveform, 126., AQUA);
+                plot(
+                    ui,
+                    inputs.waveform,
+                    if ui.available_width() < 650. {
+                        62.
+                    } else {
+                        110.
+                    },
+                    AQUA,
+                );
             }
         });
         let macros = draft.mappings(inputs.mappings).to_vec();
