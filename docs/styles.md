@@ -15,8 +15,9 @@ focus a row without activating it. Both starters need the matching
 | **Glass Orchard** | `minimal` | 8 bars, D minor, 114 BPM, seed 7 |
 | **Dubstep · Pressure Lock** | `dubstep` | 64 bars, F minor, 140 BPM, seed 7 |
 
-Press **Space** to audition in the starter's own key and tempo. Press it
-again to stop. **Click** or **Enter** requests a new song in a fresh folder
+Press **Space** to hear up to ten seconds in the starter's own key and
+tempo. Glass Orchard starts at bar 1 and Pressure Lock at bar 25. Press
+**Space** again to stop. **Click** or **Enter** creates a song in a fresh folder
 under **Style songs**. Wait for creation to finish before editing. If the
 current project changed, follow the reported path to open the result.
 See [Files](inspire-browser.md) for the other browser actions.
@@ -58,8 +59,10 @@ pack on disk from this checkout, run `rizzdaw-cli style --check examples/styles/
 or `rizzdaw-cli style --generate examples/styles/dubstep --seed 7`. The
 latter reports a plan. Neither command installs the directory.
 
-For a section edit, run `rizzdaw-cli actions`. Find the entry in `actions[]`
-with `op` equal to `style` and read `fields.roles`. Put `roles` directly on
-the recipe action alongside `style`, `section`, `at_bar` and `bars`. See the
+For a Dubstep section edit, run `rizzdaw-cli actions`. Find the entry in
+`actions[]` with `op` equal to `style` and read `fields.roles`. To include
+only certain parts, put `roles` on the action alongside `style`, `section`,
+`at_bar` and `bars`. The `minimal` style requires existing synth media and
+doesn't accept `roles`. See the
 [agent guide](agent-guide.md) for planning and applying edits. Then
 [measure the same bars](listen.md) before comparing takes.

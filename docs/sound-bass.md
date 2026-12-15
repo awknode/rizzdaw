@@ -5,9 +5,11 @@
 the chain on and off at matched loudness; use the track fader for the final
 balance. The factory settings below are starting points.
 
-For a quick comparison, search **Files** for **Canal Teeth**. Click to
-audition the chain, then try **Cross Hatch** at the same project tempo.
-Count two sweeps per beat, then three. If your instrument already has a
+For a quick comparison, search **Files** for **Canal Teeth**. Focus the
+chain with **Tab** and press **Space** to hear it on a generated Prism note
+at the project tempo. Repeat with **Cross Hatch**. Count two sweeps per
+beat, then three. **Click** or **Enter** inserts the chain on the selected
+track. If your instrument already has a
 [rate pattern](modulation.md), try the filter on a steady note first so
 you can tell which rhythm comes from the insert.
 

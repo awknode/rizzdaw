@@ -105,7 +105,10 @@ to you. For a proposed recipe, check the source revision, plan one change,
 apply to a fresh path and measure the same tap and range again.
 
 See the [report schema](schema/listen.schema.json), [measurement details](listen-design.md),
-[agent workflow](agent-guide.md) and [Workshop tools](mcp.md). Workshop
+[agent workflow](agent-guide.md) and [Workshop tools](mcp.md). Start the
+Workshop bridge with `--allow-review` to enable saved-song review.
 `rizz_listen` takes a saved `song`, optional `range` and optional `track`.
 `rizz_critique` takes `song`, a built-in `style` ID and optional `range`.
+Keep the range within the style's first arrangement. For `minimal`, use
+bars `1:4` even when the desktop starter repeats them over eight bars.
 The CLI's `--section` selector is not a Workshop argument.
