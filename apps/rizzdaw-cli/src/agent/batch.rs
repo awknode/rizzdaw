@@ -54,10 +54,17 @@ fn recipe(path: &Path) -> Result<Recipe> {
     } else {
         read_file(path, RECIPE_LIMIT)?
     };
+    parse_recipe(&bytes)
+}
+
+fn parse_recipe(bytes: &[u8]) -> Result<Recipe> {
+    if bytes.len() as u64 > RECIPE_LIMIT {
+        return Err(invalid("recipe exceeds 1 MiB"));
+    }
     if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
         return Err(invalid("expected a JSON recipe object"));
     }
-    let recipe: Recipe = serde_json::from_slice(&bytes).map_err(invalid)?;
+    let recipe: Recipe = serde_json::from_slice(bytes).map_err(invalid)?;
     if recipe.version != 1 {
         return Err(invalid("expected recipe version 1"));
     }
@@ -111,7 +118,22 @@ pub(crate) fn route_is_valid(doc: &Arc<Document>, proposal: &Value) -> bool {
 
 pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Result<Value> {
     // Read stdin first so a slow producer cannot hold a stale source snapshot.
-    let recipe = recipe(input)?;
+    execute_recipe(source, recipe(input)?, output)
+}
+
+/// Reopen through the ordinary recipe validator, including its revision
+/// comparison. Intent callers have no way to request publication.
+pub(super) fn plan_intent(source: &Path, proposal: Value) -> Result<Value> {
+    let recipe = parse_recipe(&serde_json::to_vec(&proposal).map_err(invalid)?)?;
+    if recipe.revision.is_none() {
+        return Err(invalid("an intent requires a source revision"));
+    }
+    let mut result = execute_recipe(source, recipe, None)?;
+    result["recipe"] = proposal;
+    Ok(result)
+}
+
+fn execute_recipe(source: &Path, recipe: Recipe, output: Option<&Path>) -> Result<Value> {
     let saved = forge::Saved::default();
     let (revision, loaded) = super::load_with(source, &saved)?;
     if loaded.read_only {

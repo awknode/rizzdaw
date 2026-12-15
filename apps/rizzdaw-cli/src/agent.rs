@@ -4,6 +4,7 @@
 mod batch;
 mod catalog;
 mod edit;
+mod intent;
 mod overview;
 mod rack;
 
@@ -203,6 +204,8 @@ pub(super) fn run(args: &[OsString]) -> Option<u8> {
         ("inspect", [source]) => inspect(Path::new(source)),
         ("overview", [source]) => inspect(Path::new(source)).map(overview::compact),
         ("actions", []) => Ok(catalog::describe()),
+        ("intents", []) => Ok(crate::intents::catalog()),
+        ("intents", args) => intent::plan(args),
         ("plan", [source, recipe]) => batch::execute(Path::new(source), Path::new(recipe), None),
         ("apply", [source, recipe, target]) => batch::execute(
             Path::new(source),

@@ -9,6 +9,7 @@ mod alignment;
 mod analyze;
 mod args;
 mod critique;
+mod intents;
 mod new_song;
 mod project;
 mod rack;
@@ -57,6 +58,8 @@ USAGE:
     rizzdaw-cli inspect <project.rizz>
     rizzdaw-cli overview <project.rizz>
     rizzdaw-cli actions
+    rizzdaw-cli intents
+    rizzdaw-cli intents apply <id> <project.rizz> [--revision HASH] [--param NAME=VALUE]...
     rizzdaw-cli plan <project.rizz> <recipe.json|->
     rizzdaw-cli apply <project.rizz> <recipe.json|-> <new-project.rizz>
     rizzdaw-cli scan-plugins [--one <plugin.clap> --out <report.json>]
@@ -121,6 +124,8 @@ INFO:
 
 RECIPES (v1 JSON on stdout, errors on stderr; no media or plugin access):
     actions   List operations, fields, limits and examples.
+    intents   List musician phrases. The apply subcommand returns a dry-run
+              plan and a revision-bound recipe for separate review.
     inspect   Show revision, IDs, routing, automation, clips and MIDI.
     overview  Show arrangement, note ranges and drum hits without event lists.
     plan      Preview a batch without writing. Use - to read stdin.
