@@ -1,5 +1,7 @@
 # Sound · mixing with native effects
 
+For rhythmic filtering, parallel grit and bass dynamics see [Bass motion](sound-bass.md).
+
 Development preview for 0.6. Open a [factory song](../examples/factory/README.md)
 and select a track. In the bottom **Devices** dock, check the target name.
 Choose **Master** to process the whole mix. Start at a comfortable level.
