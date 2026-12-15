@@ -102,6 +102,7 @@ fn patterned_rate_retains_registry_help_and_warns_before_replacement() {
     .unwrap();
     let mut h = Harness::builder()
         .with_size(vec2(1040., 644.))
+        .with_context_setup(theme::install)
         .build_ui_state(
             |ui, (e, d): &mut (Editor, Draft)| {
                 e.show(
@@ -143,6 +144,7 @@ fn keyboard_distinguishes_pattern_steps_and_matrix_slots() {
     .unwrap();
     let mut h = Harness::builder()
         .with_size(vec2(1280., 1100.))
+        .with_context_setup(theme::install)
         .build_ui_state(
             |ui, (e, d): &mut (Editor, Draft)| {
                 e.show(ui, d, Inputs::default());
@@ -156,9 +158,10 @@ fn keyboard_distinguishes_pattern_steps_and_matrix_slots() {
             ),
         );
     h.run_steps(3);
-    h.get_by_label("lfo1.pattern · Rate pattern · 2 steps")
-        .focus();
+    let header = "lfo1.pattern · Rate pattern · 2 steps";
+    h.get_by_label(header).focus();
     h.run_steps(2);
+    assert!(h.get_by_label(header).is_focused(), "{header}");
     h.key_press(egui::Key::Enter);
     h.run_steps(16);
     for owner in ["lfo1.pattern · Step 1", "lfo1.pattern · Step 2"] {
@@ -224,6 +227,7 @@ fn unlink_grit_keeps_patch_edits_on_apply() {
     d.set_plain("macro1", 0.25).unwrap();
     let mut h = Harness::builder()
         .with_size(vec2(1040., 644.))
+        .with_context_setup(theme::install)
         .build_ui_state(
             |ui, (e, d, action): &mut (Editor, Draft, Option<Action>)| {
                 if let Some(a) = e.show(ui, d, Inputs::default()) {
@@ -233,8 +237,10 @@ fn unlink_grit_keeps_patch_edits_on_apply() {
             (Editor::default(), d, None),
         );
     h.run_steps(3);
-    h.get_by_label("Unlink Grit from Shaper").focus();
+    let unlink = "Unlink Grit from Shaper";
+    h.get_by_label(unlink).focus();
     h.run_steps(2);
+    assert!(h.get_by_label(unlink).is_focused(), "{unlink}");
     h.key_press(egui::Key::Enter);
     h.run_steps(3);
     assert!(h.state().2.is_none());

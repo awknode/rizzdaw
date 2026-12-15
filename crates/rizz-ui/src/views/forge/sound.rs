@@ -145,6 +145,7 @@ fn filter_panels_follow_their_own_mode_and_cutoff() {
     };
     let mut h = egui_kittest::Harness::builder()
         .with_size(vec2(1280., 720.))
+        .with_context_setup(theme::install)
         .build_ui_state(
             |ui, (e, d): &mut (Editor, Draft)| e.sound_page(ui, d),
             (editor, draft),
