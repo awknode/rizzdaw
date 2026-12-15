@@ -137,6 +137,70 @@ fn kind(relative: &str) -> Option<SoundKind> {
     }
 }
 
+/// Accept a whole tonic token only. In particular, never guess a root from
+/// the first letter of a word or from the first of several catalog keys.
+fn tonic(token: &str) -> Option<i8> {
+    let mut chars = token.trim().chars();
+    let root: i8 = match chars.next()?.to_ascii_uppercase() {
+        'C' => 0,
+        'D' => 2,
+        'E' => 4,
+        'F' => 5,
+        'G' => 7,
+        'A' => 9,
+        'B' => 11,
+        _ => return None,
+    };
+    let (root, suffix) = match chars.clone().next() {
+        Some('#') => (root + 1, &chars.as_str()[1..]),
+        Some('b' | 'B') => (root - 1, &chars.as_str()[1..]),
+        _ => (root, chars.as_str()),
+    };
+    ["", "m", "min", "maj", "minor", "major"]
+        .iter()
+        .any(|s| suffix.trim_start().eq_ignore_ascii_case(s))
+        .then_some(root.rem_euclid(12))
+}
+
+pub(super) fn tuning(item: &Sample, key: u8) -> super::Tuning {
+    use super::Tuning;
+    const UNPITCHED: &[&str] = &[
+        "unpitched",
+        "atonal",
+        "noise",
+        "drum",
+        "drums",
+        "kick",
+        "snare",
+        "clap",
+        "hat",
+        "hats",
+        "hihat",
+        "shaker",
+        "rim",
+        "cymbal",
+        "crash",
+        "perc",
+        "percussion",
+    ];
+    // Percussive files sometimes carry the key of the surrounding pack.
+    if item.category == "Kits"
+        || [&item.name, &item.tags, &item.directory]
+            .into_iter()
+            .any(|field| {
+                field
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|word| UNPITCHED.iter().any(|tag| word.eq_ignore_ascii_case(tag)))
+            })
+    {
+        return Tuning::Unpitched;
+    }
+    let Some(root) = tonic(&item.key) else {
+        return Tuning::Unknown;
+    };
+    Tuning::Shift(((key % 12) as i8 - root + 6).rem_euclid(12) - 6)
+}
+
 fn user_item(path: &str, relative: &str) -> Option<Sample> {
     let mut sample = Sample::new(path.to_owned(), relative);
     sample.kind = kind(relative)?;
@@ -166,6 +230,7 @@ fn user_item(path: &str, relative: &str) -> Option<Sample> {
         _ => return None,
     }
     .into();
+    let mut ambiguous = false;
     for token in parts {
         let lower = token.to_lowercase();
         if let Ok(bpm) = lower.trim_end_matches("bpm").parse::<u16>()
@@ -173,14 +238,13 @@ fn user_item(path: &str, relative: &str) -> Option<Sample> {
         {
             sample.bpm = Some(f64::from(bpm));
         }
-        if matches!(lower.as_bytes().first(), Some(b'a'..=b'g'))
-            && matches!(
-                &lower[1..],
-                "" | "m" | "#" | "#m" | "b" | "bm" | "min" | "maj"
-            )
-        {
+        if tonic(token).is_some() {
+            ambiguous |= !sample.key.is_empty() && !sample.key.eq_ignore_ascii_case(token);
             sample.key = token.into();
         }
+    }
+    if ambiguous && sample.kind == SoundKind::Audio {
+        sample.key.clear();
     }
     sample.index_metadata();
     Some(sample)

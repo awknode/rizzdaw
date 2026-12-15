@@ -176,7 +176,7 @@ fn user_loop_metadata_and_preview_fit_complete_not_truncated_cycles() {
     assert_eq!(audio.frames.len(), 48000);
     assert_eq!(audio.wave.seconds, 6.);
     assert_eq!(audio.wave.peaks[0], 0.125);
-    assert!(crate::sampler::fit_loop(vec![[0.; 2]; 8000], 8000, 5.).is_err());
+    assert!(crate::sampler::fit_loop(vec![[0.; 2]; 8000], 8000, 5., 0, &cancel).is_err());
 }
 
 #[test]

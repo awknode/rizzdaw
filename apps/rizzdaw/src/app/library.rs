@@ -129,6 +129,14 @@ impl Audio {
     }
 }
 
+#[derive(Default, Clone, Copy)]
+enum Tuning {
+    #[default]
+    Unknown,
+    Unpitched,
+    Shift(i8),
+}
+
 #[derive(Default)]
 struct Recipe {
     style: Option<StylePreview>,
@@ -139,6 +147,7 @@ struct Recipe {
     rack: bool,
     looped: bool,
     sync_from: Option<f64>,
+    tuning: Tuning,
     tempo: f64,
 }
 
@@ -201,17 +210,38 @@ fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, Str
     if recipe.looped && left.len() > rate as usize * 24 {
         return Err("Use loops up to 24 seconds for preview".into());
     }
-    let mut frames = left
+    let frames: Vec<_> = left
         .iter()
         .zip(right)
         .take(rate as usize * if recipe.looped { 24 } else { MAX_SECONDS })
         .map(|(&l, &r)| [l * 0.5, r * 0.5])
         .collect();
-    let mut title = recipe.title;
-    if let Some(source) = recipe.sync_from {
-        frames = crate::sampler::fit_loop(frames, rate, source / recipe.tempo)?;
-        title = format!("{} BPM · {title}", recipe.tempo);
+    drop(audio);
+    if cancel.load(Relaxed) {
+        return Err("Preview cancelled".into());
     }
+    let tuning = match recipe.tuning {
+        Tuning::Shift(_) if !crate::sampler::tonal(&frames, rate) => Tuning::Unpitched,
+        other => other,
+    };
+    let shift = match tuning {
+        Tuning::Shift(n) => n,
+        _ => 0,
+    };
+    let ratio = recipe.sync_from.map_or(1., |source| source / recipe.tempo);
+    let (frames, applied) = crate::sampler::fit_loop(frames, rate, ratio, shift, cancel)?;
+    let pitch = match tuning {
+        Tuning::Unknown => "Original pitch · key unclear".into(),
+        Tuning::Unpitched => "Original pitch · unpitched".into(),
+        Tuning::Shift(0) => "Original pitch · in key".into(),
+        Tuning::Shift(_) if applied == 0 => "Original pitch · fit limit".into(),
+        Tuning::Shift(_) => format!("{applied:+} st"),
+    };
+    let title = if recipe.sync_from.is_some() {
+        format!("{pitch} · {} BPM · {}", recipe.tempo, recipe.title)
+    } else {
+        format!("{pitch} · {}", recipe.title)
+    };
     Ok(Audio::new(frames, rate, recipe.looped, title))
 }
 
@@ -221,6 +251,7 @@ pub(super) struct Library {
     style_preview: Option<StylePreview>,
     style: Option<actions::PendingStyle>,
     key: u8,
+    keyed_preview: bool,
     pub view: LibraryView,
     scan: Latest<index::Index>,
     decode: Latest<Audio>,
@@ -241,6 +272,7 @@ impl Library {
             style_preview: None,
             style: None,
             key: 60,
+            keyed_preview: false,
             view: LibraryView {
                 sync: true,
                 tempo: 120.,
@@ -278,6 +310,7 @@ impl Library {
             ..Default::default()
         };
         if let Some(item) = self.view.samples.iter().find(|s| s.path == path) {
+            self.keyed_preview = matches!(item.kind, SoundKind::Audio | SoundKind::Forge(_));
             recipe.title = item.name.clone();
             if item.kind == SoundKind::Style("minimal") {
                 recipe.style = Some(self.style_preview.clone().unwrap_or_else(|| {
@@ -300,6 +333,9 @@ impl Library {
             recipe.midi = item.kind == SoundKind::Midi;
             recipe.rack = item.kind == SoundKind::Rack;
             recipe.looped = item.category == "Loops";
+            if item.kind == SoundKind::Audio {
+                recipe.tuning = index::tuning(item, self.key);
+            }
             if self.view.sync && recipe.looped {
                 recipe.sync_from = item.bpm;
             }
@@ -312,6 +348,7 @@ impl Library {
     }
 
     pub fn stop(&mut self) {
+        self.keyed_preview = false;
         self.decode.cancel();
         self.player.stop();
         self.view.preview = None;
@@ -365,13 +402,7 @@ impl Library {
     ) -> Result<(), String> {
         self.view.null_audio = null_audio;
         let key = SoundKind::audition_key(ctx);
-        if key != self.key
-            && self
-                .view
-                .preview
-                .as_deref()
-                .is_some_and(|path| path.starts_with("rizz://Forge/"))
-        {
+        if key != self.key && self.keyed_preview {
             self.stop();
             self.view.wave = None;
         }

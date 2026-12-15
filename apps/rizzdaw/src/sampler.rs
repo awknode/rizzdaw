@@ -3,7 +3,7 @@
 
 mod fit;
 mod layers;
-pub(crate) use fit::fit_loop;
+pub(crate) use fit::{fit_loop, tonal};
 mod panel;
 mod render;
 mod source;
