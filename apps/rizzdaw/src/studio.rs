@@ -128,7 +128,7 @@ struct Preview {
     silent: Option<(Instant, usize, bool)>,
 }
 
-fn cursor(session: &Session) -> i64 {
+pub(crate) fn cursor(session: &Session) -> i64 {
     let engine = session.engine();
     ConstantTempoMap::new(session.document().tempo(), engine.sample_rate).map_or(0, |map| {
         map.samples_to_ticks(Samples(engine.position_samples))

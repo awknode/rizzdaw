@@ -106,6 +106,7 @@ pub struct Wave {
 
 #[derive(Debug, Default, Clone)]
 pub struct LibraryView {
+    pub midi_context: Option<(u64, u64, Option<rizz_core::TrackId>)>,
     pub folder: Option<Arc<str>>,
     pub samples: Arc<Vec<Sample>>,
     pub status: String,
@@ -637,13 +638,35 @@ impl Sample {
             });
         }
         let activation = activation(ui, &response, popup);
+        if self.kind == SoundKind::Midi
+            && !popup
+            && response.enabled()
+            && let Some((epoch, generation, track)) = view.midi_context
+        {
+            let source = || super::MidiSource {
+                path: self.path.clone(),
+                epoch,
+                generation,
+            };
+            if response.drag_started_by(egui::PointerButton::Primary) {
+                response.dnd_set_drag_payload(source());
+            } else if activation == Some(Activation::Apply) {
+                super::MidiPlacement {
+                    source: source(),
+                    track,
+                    tick: None,
+                }
+                .send(ui.ctx());
+            }
+        }
         if activation == Some(Activation::Apply) {
-            actions.push(match self.kind {
-                SoundKind::Audio => DockAction::AddSample(self.path.clone()),
-                SoundKind::Midi => DockAction::AddMidi(self.path.clone()),
-                SoundKind::Rack => DockAction::LoadKit(self.path.clone()),
-                _ => DockAction::OpenSong(self.path.clone()),
-            });
+            if self.kind != SoundKind::Midi {
+                actions.push(match self.kind {
+                    SoundKind::Audio => DockAction::AddSample(self.path.clone()),
+                    SoundKind::Rack => DockAction::LoadKit(self.path.clone()),
+                    _ => DockAction::OpenSong(self.path.clone()),
+                });
+            }
         } else if activation.is_some() {
             actions.push(if self.kind == SoundKind::Project {
                 DockAction::OpenSong(self.path.clone())
@@ -732,6 +755,8 @@ impl Sample {
         }
         let hint = if self.kind == SoundKind::Project {
             "Open project"
+        } else if self.kind == SoundKind::Midi {
+            "Enter on selected track · Drag to a lane · + for new track"
         } else if view.null_audio {
             "Show waveform · null audio"
         } else {

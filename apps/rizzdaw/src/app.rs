@@ -338,6 +338,13 @@ impl RizzApp {
             Tab::Record => CommandId::Record,
         });
         self.files.view.null_audio = self.session.audio.null;
+        self.files.view.midi_context = self.session.edit_generation().map(|generation| {
+            (
+                self.session.studio_epoch(),
+                generation,
+                self.session.selection().track,
+            )
+        });
         let tempo = self.session.document().tempo().get();
         if self.files.view.tempo != tempo {
             self.files.stop();

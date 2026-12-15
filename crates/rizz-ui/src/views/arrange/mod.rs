@@ -1931,9 +1931,12 @@ impl ArrangeView {
         lanes_resp: &egui::Response,
         alt: bool,
     ) {
-        use crate::app_shell::docks::{LibraryAction, LibraryTarget, SoundKind};
+        use crate::app_shell::docks::{
+            LibraryAction, LibraryTarget, MidiPlacement, MidiSource, SoundKind,
+        };
         let native = lanes_resp.dnd_hover_payload::<SoundKind>().is_some();
-        let browser = native || lanes_resp.dnd_hover_payload::<FileDragPayload>().is_some();
+        let midi = lanes_resp.dnd_hover_payload::<MidiSource>().is_some();
+        let browser = native || midi || lanes_resp.dnd_hover_payload::<FileDragPayload>().is_some();
         let (hovering, dropping) = ui.input(|i| {
             (
                 !i.raw.hovered_files.is_empty(),
@@ -1966,6 +1969,20 @@ impl ArrangeView {
                 Stroke::new(1.5, ACCENT_A.gamma_multiply(0.6)),
                 StrokeKind::Inside,
             );
+        }
+        if midi {
+            if !dropping
+                && let Some(track) = track_at(pos.y)
+                && let Some(source) = lanes_resp.dnd_release_payload::<MidiSource>()
+            {
+                MidiPlacement {
+                    source: (*source).clone(),
+                    track: Some(track),
+                    tick: Some(self.snap_tick(tick_at(pos.x).max(0.0), alt) as i64),
+                }
+                .send(ui.ctx());
+            }
+            return;
         }
         if native {
             if let Some(track) = track_at(pos.y)

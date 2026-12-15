@@ -36,6 +36,47 @@ use crate::widgets::tabs::segmented;
 mod library;
 pub use library::{LibraryView, Sample, SoundKind, Wave};
 
+/// MIDI stays separate from audio file imports. Capture the document at
+/// drag start, but resolve the lane and its grid only at release.
+#[derive(Clone)]
+pub struct MidiSource {
+    pub path: String,
+    pub epoch: u64,
+    pub generation: u64,
+}
+
+#[derive(Clone)]
+pub struct MidiPlacement {
+    pub source: MidiSource,
+    pub track: Option<rizz_core::TrackId>,
+    /// None means Enter on the selected track at the playhead.
+    pub tick: Option<i64>,
+}
+
+impl MidiPlacement {
+    fn id(ctx: &egui::Context) -> egui::Id {
+        egui::Id::unique((ctx.viewport_id(), "browser MIDI placement"))
+    }
+
+    pub(crate) fn send(self, ctx: &egui::Context) {
+        let id = Self::id(ctx);
+        let pass = ctx.cumulative_pass_nr();
+        ctx.data_mut(|m| m.insert_temp(id, (pass, self)));
+    }
+
+    pub fn take(ctx: &egui::Context) -> Option<Self> {
+        let id = Self::id(ctx);
+        let pass = ctx.cumulative_pass_nr();
+        ctx.data_mut(|m| {
+            let pending = m.get_temp::<(u64, Self)>(id);
+            m.remove::<(u64, Self)>(id);
+            pending
+                .filter(|(p, _)| *p == pass)
+                .map(|(_, action)| action)
+        })
+    }
+}
+
 /// A single browser activation for the current UI pass. Device slots carry
 /// both adjacent identity and index so a reordered target can be rejected.
 #[derive(Debug, Clone, Copy)]
