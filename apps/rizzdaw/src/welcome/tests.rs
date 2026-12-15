@@ -67,6 +67,68 @@ fn desktop(path: &Path) -> Harness<'static, (Welcome, Option<RizzApp>)> {
 }
 
 #[test]
+fn welcome_desktop_keyboard_and_modal_cancel_pending_work() {
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let path = dir.path().to_owned();
+    let welcome = Welcome::new(&profile(&path), false);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1440., 900.))
+        .build_ui_state(
+            move |ui, (w, app): &mut (Welcome, Option<RizzApp>)| {
+                let app = app.get_or_insert_with(|| RizzApp::null_audio(ui.ctx(), &path).unwrap());
+                app.shell.arrange.skip_welcome = w.choosing();
+                app.ui(ui);
+                w.show(ui.ctx(), app);
+            },
+            (welcome, None),
+        );
+    h.run_steps(5);
+    h.get_by_label("Start from a style").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state().0.page, Page::Styles);
+    let (tx, rx) = mpsc::channel();
+    let cancel = Arc::<AtomicBool>::default();
+    h.state_mut().0.worker = Some(Job {
+        rx,
+        cancel: cancel.clone(),
+    });
+    h.state_mut().1.as_mut().unwrap().shell.show_shortcuts = true;
+    h.run_steps(2);
+    assert!(cancel.load(Ordering::Acquire));
+    assert!(tx.send(Ok(Ready::Song("late.rizz".into()))).is_err());
+    assert!(
+        h.state()
+            .1
+            .as_ref()
+            .unwrap()
+            .session
+            .project_path()
+            .is_none()
+    );
+}
+
+#[test]
+fn welcome_replaced_blank_project_discards_queued_result() {
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let mut h = desktop(dir.path());
+    let (tx, rx) = mpsc::channel();
+    tx.send(Ok(Ready::Song("stale.rizz".into()))).unwrap();
+    let w = &mut h.state_mut().0;
+    w.page = Page::Styles;
+    w.epoch = Some(0);
+    w.worker = Some(Job {
+        rx,
+        cancel: Arc::default(),
+    });
+    h.run_steps(2);
+    assert_eq!(h.state().0.page, Page::Closed);
+    assert!(h.state().0.message.is_empty());
+    assert!(!h.state().0.preference.exists());
+}
+
+#[test]
 fn missing_cli_and_tour_navigation_persist_only_when_finished() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let mut h = desktop(dir.path());
