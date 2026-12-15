@@ -103,3 +103,26 @@ all four on origin after an atomic fast-forward push.
 The initial signal findings are closed. X6–X8 still need the NL2 registry,
 persistence and host checks, including synced morph. X10's live observer
 and mixer binding is a separate check on the same task branch.
+
+## Live mixer review · `nl1-gainreaders-be0e58a189`
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/batch.py gainreaders`
+tested `5021ff4eff0ad85e389ac3624e8d7abbc983e0ab` on `14c9aa3`.
+336 passed, zero failed and one ignored. Formatting and strict all-target
+Clippy passed for DSP, engine, UI and desktop. Verified that origin holds
+the exact task tip. The four `audio::bass::dynamics::tests::x10_*` cases
+passed, including the ±0.1 dB comparison and guarded keyed calls.
+
+Reviewed processor creation, prepared-plan and compatible reader transfer,
+publication and strip projection. The wrapper forwards both process calls
+and publishes a release sequence after the DSP writes; reset invalidates it.
+The UI samples by device ID and kind across tracks and master, discards
+stopped, disabled and removed readers and expires held values after 150 ms.
+Compressor reduction is negated once. Band minima and the strip's largest
+cut prevent a boost masking another device's reduction. The Squash wet
+reader and notification flag are independent of this poll. Only the UI
+builds the display vector. Prepared prefix notifications are discarded.
+
+No blocking finding for the tested paths. Repeat live visual checks on
+Windows, including simultaneous detached and embedded mixer views. No
+forbidden sources accessed (§0.2).

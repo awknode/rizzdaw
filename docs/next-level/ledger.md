@@ -97,7 +97,7 @@ scheduled separately, at most four jobs across the host.
 | G0 | T-220 | A | A | accepted | Validation and budget fixes `25491f5`, [re-review](../evidence/T-220-review-linux.md) `e6f1b8d`, staged `a24c68f` + [CR-017](../changes/CR-017.md) |
 | U0 | T-221 | A | A | accepted | Hidden Filter gesture `4adba94`, 24 unit and 11 view tests; [25 ranked findings](../evidence/T-221-ux-audit.md) and [re-review](../evidence/T-221-review-linux.md) `fcad558`; `291875b` → `06f889c` |
 | K8 | T-222 | F | F | accepted | Corrected split builds, cycles and CLI tests `470cbed`, [approval](../evidence/T-222-review-linux.md) `01a65eb`, merged `5d3248c`; 7 Studio generator tests passed at `fa8e817` |
-| T5 | T-223 | F → A | lead | review | NL2 `9081c5e` stages one undo across clips, loops, lanes and cue sheets. `e673e64` includes M2/M3 timing and source protection; desktop rerun pending |
+| T5 | T-223 | F → A | lead | review | NL2 `9081c5e` stages one undo across clips, loops, lanes and cue sheets. `e673e64` passed 20 desktop tests and strict Clippy on rerun. Later `56936ae` Forge automation guard awaits execution |
 | D2 | T-224 | I | A | active | [Windows worksheet](../handoff/next-level-nl1-windows.md) and [sidechain and mixer captures](../evidence/nl1-visuals). Eight J1 projects verified at `9d52486`. All 12 PowerShell blocks parsed at `3ce308a`. Native execution still required |
 
 ### Routing and windows · 2026-12-14
@@ -318,7 +318,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X6 | T-272 | A | lead | review | NL2 `93f9dd7` [image rejection and latency](../evidence/nl2-effects-review-linux.md) passed through 192 kHz. Factory integration pending |
 | X7 | T-273 | F → A | lead | review | NL2 `f228bc4` passed 40–1,000 Hz steady tones and drum transients. Factory integration pending |
 | X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
-| X10 | T-275 | F → A | lead | active | NL2 `a0be2ca` verified separate wet and effective readings. Live mixer binding in progress |
+| X10 | T-275 | F → A | lead | review | NL2 `5021ff4` verified [live mixer readings](../evidence/nl2-effects-review-linux.md) for six dynamics types, including keyed and prepared playback. 336 passed, one ignored |
 | V9 | T-276 | F → A | Studio | active | Audio: registry, pure patch edits and host round trips. Lead library hook `e84e5d9`; CLI dispatch and catalog follow review |
 | V13 | T-277 | A | Audio | active | Studio: baseline live Forge fixture, cost attribution and release measurements before DSP changes |
 
@@ -799,3 +799,16 @@ the staged NL2 branch is verified on origin, with that test still to run.
 formatting and strict desktop Clippy. The change relative to `14c9aa3` is
 confined to the test and documentation. The corrected candidate requires
 the full preview gate before publication.
+
+### NL2 follow-up checks · 2026-12-15
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/batch.py timefix` ran
+on `4364ccc` + `e673e64` (`nl1-timefix-bbcbd6e56a`): formatting, 20
+desktop arrange/live parameter tests and strict desktop/UI Clippy passed.
+The exercised cases include multi-cue undo, invalid final sheet rollback,
+transport-relative graphs versus absolute macro points, linked splits and
+protection of a second track. The additional guard `56936ae` postdates it.
+
+Effects' live meter run passed. `5021ff4` is backed up on origin and staged
+for NL2. Effects is reviewing frozen inputs for the registry, CLI, benchmark
+and timeline work. The NL1 verification checkout stays on `b75e376`.
