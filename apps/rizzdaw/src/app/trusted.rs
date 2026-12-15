@@ -50,7 +50,7 @@ impl RizzApp {
             self.trusted.draining = Some(request.retire());
             return;
         }
-        let modal = egui::Modal::new(egui::Id::new("trusted-forge-check")).show(ctx, |ui| {
+        let modal = egui::Modal::new(egui::Id::unique("trusted-forge-check")).show(ctx, |ui| {
             ui.heading("Checking Forge instruments and audio…");
             ui.button("Cancel").clicked()
         });
