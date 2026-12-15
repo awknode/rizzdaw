@@ -90,6 +90,38 @@ fn mappings() -> Vec<Mapping> {
 }
 
 #[test]
+fn unlink_grit_keeps_patch_edits_on_apply() {
+    let mut d = fixture();
+    d.performance(&mappings()[2], 9.).unwrap();
+    d.set_plain("macro1", 0.25).unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(1040., 644.))
+        .build_ui_state(
+            |ui, (e, d, action): &mut (Editor, Draft, Option<Action>)| {
+                if let Some(a) = e.show(ui, d, Inputs::default()) {
+                    *action = Some(a);
+                }
+            },
+            (Editor::default(), d, None),
+        );
+    h.run_steps(3);
+    h.get_by_label("Unlink Grit from Shaper").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(h.state().2.is_none());
+    assert!(!h.state().1.shaper_requested());
+    h.get_by_label("Apply").click();
+    h.run_steps(3);
+    let Some(Action::Apply(req)) = &h.state().2 else {
+        panic!("expected Apply")
+    };
+    assert_eq!(req.grit, None);
+    assert_eq!(req.body["set"]["filter1.drive"], 0.25);
+    assert_eq!(req.body["set"]["macro1"], 0.25);
+}
+
+#[test]
 fn narrow_editor_accessible_controls_and_cancel() {
     let mut d = fixture();
     let before = d.patch().clone();

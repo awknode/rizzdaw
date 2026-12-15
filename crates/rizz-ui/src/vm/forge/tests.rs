@@ -77,6 +77,33 @@ fn performance_ranges_are_distinct_from_registry_and_grit_is_explicit() {
 }
 
 #[test]
+fn filter_drive_can_recover_without_discarding_the_draft() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{"filter1.drive":0.25}})).unwrap();
+    let grit = Mapping {
+        label: "Grit".into(),
+        key: "filter1.drive".into(),
+    };
+    d.performance(&grit, 9.).unwrap();
+    assert_eq!(d.request().unwrap().grit, Some(0.5));
+    d.unlink_shaper();
+    assert!(d.request().is_none());
+
+    d.performance(&grit, 18.).unwrap();
+    d.set_plain("filter2.drive", 9.).unwrap();
+    assert!(d.set("filter1.drive", json!(-1.)).is_err());
+    assert_eq!(d.request().unwrap().grit, Some(1.));
+    d.set_plain("filter1.drive", 27.).unwrap();
+    let req = d.request().unwrap();
+    assert_eq!(req.grit, None);
+    assert_eq!(req.body["set"]["filter1.drive"], 0.75);
+    assert_eq!(req.body["set"]["filter2.drive"], 0.25);
+    d.performance(&grit, 0.).unwrap();
+    assert_eq!(d.request().unwrap().grit, Some(0.));
+    d.set("filter1.drive", json!(0.)).unwrap();
+    assert_eq!(d.request().unwrap().grit, None);
+}
+
+#[test]
 fn inherited_pattern_requires_explicit_removal_and_preserves_steps() {
     let steps = json!({"steps":[{"length":"1/2","rate":"1/8T"},{"length":"1/4","rate":"hold"}]});
     let patch = json!({"version":1,"set":{"lfo1.sync":"1/4","lfo1.pattern":steps,"lfo1.global":true,"lfo1.step.32.value":0.125}});

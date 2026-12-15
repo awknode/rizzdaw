@@ -131,6 +131,13 @@ impl Draft {
     pub fn dirty(&self) -> bool {
         self.grit.is_some() || self.preset.is_some() || self.current != self.original
     }
+    pub(crate) fn shaper_requested(&self) -> bool {
+        self.grit.is_some()
+    }
+    /// Keep the edited filter drive, even when the host cannot choose a Shaper.
+    pub(crate) fn unlink_shaper(&mut self) {
+        self.grit = None;
+    }
     pub fn last_touched(&self) -> Option<&'static str> {
         self.last
     }
@@ -223,6 +230,10 @@ impl Draft {
         next["set"][key] = value;
         modulation::check(&next)?;
         self.current = next;
+        // Only a successful Grit gesture in performance() re-arms the insert.
+        if key == "filter1.drive" {
+            self.unlink_shaper();
+        }
         if V1::destination(key).is_some() {
             self.last = Some(d.key);
         }

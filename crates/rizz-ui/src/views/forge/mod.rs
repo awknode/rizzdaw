@@ -86,6 +86,14 @@ impl Editor {
                 if let Some(key) = draft.last_touched() {
                     ui.colored_label(LILAC, format!("Automation · {key}"));
                 }
+                if draft.shaper_requested() {
+                    let help = "Keep filter 1 drive and leave all Shaper inserts unchanged. Use this if multiple Shapers are enabled.";
+                    let unlink = ui.button("Unlink Grit from Shaper");
+                    unlink.ctx.accesskit_node_builder(unlink.id, |n| n.set_description(help));
+                    if unlink.on_hover_text(help).clicked() {
+                        draft.unlink_shaper();
+                    }
+                }
                 if let Some(error) = &self.error {
                     ui.colored_label(theme::WARNING, error);
                 }
@@ -164,7 +172,7 @@ impl Editor {
         });
         card(ui, "WAVEFORM  /  PREVIEW", |ui| {
             if inputs.waveform.is_empty() {
-                ui.label("Play a note to inspect the waveform");
+                ui.label("Preparing waveform preview…");
             } else {
                 plot(
                     ui,
