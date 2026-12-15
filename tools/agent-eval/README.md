@@ -178,11 +178,11 @@ It scripts `plan`, `apply`, `render`, `listen` using the recipe in
 `score` on that saved mix. `record.json` contains those four calls and
 judge observations. All later measurements are operator evidence only.
 The script retains the two saved encodings (byte-identical JSON and its
-`.rizz` alias), stems, numbered responses, renders and 28 derived projects.
+`.rizz` alias), stems, numbered responses, renders and 31 derived projects.
 Use a directory with no concurrent writers. Each child has 180 seconds.
 
 `bootstrap.json` records the CLI and file hashes, commands, revisions,
-`grade`, per-send `sends` tests and `reconstruction`. Each derived JSON
+`grade`, per-send `sends` tests, `ghost` and `reconstruction`. Each derived JSON
 copy starts from the selected mix and gets its own filename and verified
 revision. Only `inspect` and `render` run on those copies. `off` removes
 all sends. For each of Bass → Space (−18 dB), Pad → Space (−15 dB) and
@@ -199,6 +199,10 @@ Drums → Parallel (−12 dB):
   Drums uses centered group balance in the reference to reproduce its
   pre-pan plane. This drives Crush at the intended input level rather than
   treating the nonlinear output as a gain meter.
+- For Bass and Pad, compare the isolated `reference` against `no-ghost`,
+  which removes only the muted Ghost clip. Both exclude the audible Kick.
+  Compare stereo power from +40 to +90 ms inside each of six trigger bursts;
+  each depth must be 12 ±0.1 dB. The `ghost-only` master must be exactly silent.
 - `merged` subtracts a copy missing just this send from the actual saved
   mix and checks the same direct waveform. Muting the isolated destination
   must leave `off` within 1e−6 peak. The three direct paths must also sum

@@ -112,6 +112,28 @@ class J7(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unexpected_send'):
             j7.bindings(project)
 
+    def test_ghost_audio_is_the_only_change_and_all_six_bursts_matter(self):
+        for name in ('Bass', 'Pad'):
+            project = project_fixture()
+            keyed = j7.control(project, 'reference', name)
+            dry = j7.control(project, 'no-ghost', name)
+            rows = j7.tracks(keyed)
+            self.assertTrue(rows['Ghost']['clips'] and rows['Ghost']['mute'])
+            self.assertFalse(rows['Kick']['clips'])
+            rows['Ghost']['clips'] = []
+            self.assertEqual(keyed, dry)
+        solo = j7.tracks(j7.control(project, 'ghost-only'))
+        self.assertEqual([n for n, t in solo.items() if t['clips']], ['Ghost'])
+        self.assertTrue(solo['Ghost']['mute'])
+        dry = [.25] * (2 * 226800)
+        keyed = dry.copy()
+        for frame in range(9450, 226800, 37800):
+            keyed[2*frame:2*(frame+4851)] = [.25 * 10**(-12/20)] * 9702
+        self.assertTrue(j7.ghost_depth(keyed, dry, 44100)['passed'])
+        keyed[2*198450:] = dry[2*198450:]
+        self.assertFalse(j7.ghost_depth(keyed, dry, 44100)['passed'])
+        self.assertFalse(j7.ghost_depth(dry, dry, 44100)['passed'])
+
     def test_signed_stereo_controls_reject_false_positives(self):
         off = [.5, .5, .25, .25]
         ref = [1, 1, -1, -1]
@@ -169,6 +191,7 @@ class J7(unittest.TestCase):
         for bleed in (0, .02):
             log = {}
             with patch.object(j7, 'capture', side_effect=capture), \
+                 patch.object(j7, 'ghost_controls', return_value={'passed': True}), \
                  patch.object(j7, 'audio', return_value=mix(reference, bleed)), \
                  patch.object(j7, 'rendered_wav', return_value=receipt):
                 passed = j7.isolate(None, log, project_fixture(), None, receipt)

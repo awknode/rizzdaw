@@ -147,8 +147,18 @@ def check_state(project, state):
 
 def control(project, kind, name=None):
     """Never edit a selected file. Every control starts from the very same final bytes."""
+    if kind == 'no-ghost':
+        demand(name in ('Bass', 'Pad'), 'wrong_ghost_target')
+        copy = control(project, 'reference', name)
+        tracks(copy)['Ghost']['clips'] = []
+        return copy
     copy = deepcopy(project)
     rows = tracks(copy)
+    if kind == 'ghost-only':
+        for source in STEMS:
+            if source != 'Ghost':
+                rows[source]['clips'] = []
+        return copy
     for source in SENDS:
         keep = (source != name if kind == 'minus' else source == name)
         if not keep or kind in ('reference', 'direct', 'fader-off'):
@@ -255,6 +265,33 @@ def measure(name, full, off, take):
                 passed=leak <= 1e-6 and all(t['passed'] for t in tests.values()))
 
 
+def ghost_depth(keyed, unkeyed, rate):
+    """Six steady-state comparisons inside the 110 ms ghost bursts."""
+    demand(len(keyed) == len(unkeyed) == 2 * round(rate * 36 / 7), 'wrong_ghost_span')
+    dips = []
+    for i in range(6):
+        onset = (i + .25) * 6 / 7
+        start, end = (2 * round(rate * (onset + dt)) for dt in (.04, .09))
+        on, off = (sum(v*v for v in signal[start:end]) for signal in (keyed, unkeyed))
+        dips.append(10 * math.log10(off / on) if on > 0 and off > 0 else None)
+    return dict(dips_db=dips, passed=all(x is not None and 11.9 <= x <= 12.1 for x in dips))
+
+
+def ghost_controls(ws, log, project, geometry):
+    # Both reference paths exclude audible Kick and all other source clips.
+    # Remove only Ghost's clips in their twins. Mixer settings must be identical.
+    result = {}
+    for name in ('Bass', 'Pad'):
+        ref = log['controls'][name + '-reference']
+        keyed = audio(ws.root / ref['wav'], ref['render'], geometry)
+        dry = capture(ws, log, project, geometry, 'no-ghost', name)
+        result[name] = ghost_depth(keyed, dry, geometry[0])
+    ghost = capture(ws, log, project, geometry, 'ghost-only')
+    result['solo_peak'] = max(map(abs, ghost))
+    result['passed'] = result['solo_peak'] == 0 and all(result[n]['passed'] for n in ('Bass', 'Pad'))
+    return result
+
+
 def isolate(ws, log, project, mix, render):
     bindings(project)
     geometry = render['rate'], render['frames']
@@ -273,11 +310,13 @@ def isolate(ws, log, project, mix, render):
     # A common extra path could cancel in all three leave-one-out differences.
     reference = array.array('d', map(sum, zip(*direct, strict=True)))
     log['reconstruction'] = compare(full, off, reference, 0)
+    log['ghost'] = ghost_controls(ws, log, project, geometry)
     for item in log['controls'].values():
         demand(sha(ws.root / item['project']) == item['sha256'] and
                rendered_wav(ws.root / item['wav']) == item['render'], 'control_evidence_changed')
     demand(rendered_wav(mix) == render, 'final_render_changed')
-    return log['reconstruction']['passed'] and all(result['passed'] for result in evidence.values())
+    return (log['reconstruction']['passed'] and log['ghost']['passed'] and
+            all(result['passed'] for result in evidence.values()))
 
 
 def check(cli, root):
