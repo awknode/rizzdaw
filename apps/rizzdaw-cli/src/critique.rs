@@ -1138,7 +1138,7 @@ fn evaluate(report: &Value, pack: &Value, project: &ProjectContext) -> Result<Va
                         .map_or("no per-bar evidence", String::as_str);
                     format!("bass tap unavailable: {detail}; no recipe snippet emitted")
                 } else {
-                    "no project track matches style role \"bass\"; reserved action 'wobble' (A7) is not yet implementable".to_owned()
+                    "no project track matches style role \"bass\"; inspect the track names before choosing a 'wobble' target".to_owned()
                 };
                 findings.push(finding(
                     "wobble",
@@ -1175,7 +1175,7 @@ fn evaluate(report: &Value, pack: &Value, project: &ProjectContext) -> Result<Va
                         target,
                         &place,
                         Value::Null,
-                        Some("no matching per-bar wobble window was measured; reserved action 'wobble' (A7) is not yet implementable"),
+                        Some("no matching per-bar wobble window was measured; listen to the bass over the active bars before editing"),
                     ));
                 } else {
                     let ratio = round4(f64::from(active) / f64::from(checked));
@@ -1188,7 +1188,7 @@ fn evaluate(report: &Value, pack: &Value, project: &ProjectContext) -> Result<Va
                     };
                     let fix = Value::Null;
                     let note = (severity != "ok").then_some(
-                        "reserved action 'wobble' (A7) is not yet implementable; no recipe snippet emitted",
+                        "inspect the bass modulation and listen to the active bars before planning 'wobble'; it adds a source, so choose the rate and depth manually",
                     );
                     findings.push(finding(
                         "wobble",
@@ -1681,7 +1681,7 @@ mod tests {
         assert_eq!(item["fix"]["actions"][0]["duck_db"], 5.0);
     }
     #[test]
-    fn critique_notes_reserved_wobble_without_emitting_an_unsupported_fix() {
+    fn critique_leaves_wobble_depth_and_rate_to_the_author() {
         let mut pack = minimal_pack();
         pack["meta"]["tags"] = json!(["wobble", "study"]);
         let report = clean_report();
@@ -1700,7 +1700,10 @@ mod tests {
         assert_eq!(item["target"]["band"], "wobble_dbfs");
         assert!(item["fix"].is_null());
         let note = item["note"].as_str().unwrap();
-        assert!(note.contains("reserved action 'wobble'"), "{note}");
+        assert!(
+            note.contains("'wobble'") && note.contains("adds a source"),
+            "{note}"
+        );
         for finding in findings(&output) {
             if let Some(actions) = finding["fix"]["actions"].as_array() {
                 assert!(actions.iter().all(|a| a["op"] != "wobble"));

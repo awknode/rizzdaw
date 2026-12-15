@@ -733,7 +733,7 @@ fn critique_cli_real_fixture_matches_complete_golden_and_plans_all_fixes() {
 }
 
 #[test]
-fn critique_cli_notes_reserved_wobble_and_skips_ranges_without_bass() {
+fn critique_cli_advises_manual_wobble_and_skips_ranges_without_bass() {
     let temp = Temp::new();
     let project = steady_project(&temp.0);
     let project_text = project.to_str().unwrap();
@@ -759,7 +759,10 @@ fn critique_cli_notes_reserved_wobble_and_skips_ranges_without_bass() {
     assert_eq!(wobble["measured"]["bars_with_modulation"], 0);
     assert!(wobble["fix"].is_null());
     let note = wobble["note"].as_str().unwrap();
-    assert!(note.contains("reserved action 'wobble'"), "{note}");
+    assert!(
+        note.contains("'wobble'") && note.contains("adds a source"),
+        "{note}"
+    );
     for item in report["findings"].as_array().unwrap() {
         if let Some(actions) = item["fix"]["actions"].as_array() {
             assert!(actions.iter().all(|action| action["op"] != "wobble"));
