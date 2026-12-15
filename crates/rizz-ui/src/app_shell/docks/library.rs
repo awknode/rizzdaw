@@ -277,14 +277,16 @@ impl Results {
         ui.horizontal(|ui|{
             ui.add_space(6.);
             let order=["Source order","Name","Type","Key"];
-            egui::ComboBox::from_id_salt("browser sort").width(102.).selected_text(order[self.sort]).show_ui(ui,|ui|{
+            let sort=egui::ComboBox::from_id_salt("browser sort").width(102.).selected_text(order[self.sort]).show_ui(ui,|ui|{
                 for (i,label) in order.into_iter().enumerate(){ui.selectable_value(&mut self.sort,i,label);}
-            });
+            }).response;
+            ui.ctx().accesskit_node_builder(sort.id,|n|n.set_label(format!("Sort by: {}",order[self.sort])));
             let notes=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
             let mut key=SoundKind::audition_key(ui.ctx());
-            egui::ComboBox::from_id_salt("preview note").width(48.).selected_text(notes[(key%12) as usize]).show_ui(ui,|ui|{
+            let pitch=egui::ComboBox::from_id_salt("preview note").width(48.).selected_text(notes[(key%12) as usize]).show_ui(ui,|ui|{
                 for (i,label) in notes.into_iter().enumerate(){ui.selectable_value(&mut key,60+i as u8,label);}
             }).response.on_hover_text("Inspire audition note");
+            ui.ctx().accesskit_node_builder(pitch.id,|n|n.set_label(format!("Inspire audition note: {}",notes[(key%12) as usize])));
             ui.ctx().data_mut(|m|m.insert_temp(egui::Id::unique("audition root"),key));
             ui.small("?").on_hover_text("Combine type:inspire, genre:house, character:dusty or key:Am with words. Recent always shows the latest items first.");
         });
