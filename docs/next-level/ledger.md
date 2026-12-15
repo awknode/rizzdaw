@@ -332,6 +332,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | G1 | T-286 | Studio + lead | A | active | `ba57369b` → `58ca3a32`. [Both J2 drops](../evidence/T-286-pressure-linux.md) passed, repeated masters identical. Desktop verification and human genre listening pending |
 | A6 | T-287 | Studio → Effects | lead | active | `d16fb0d8` → `cde7f81d`. 33 offline tests; scripted [J3](../evidence/T-286-pressure-linux.md) and [J7](../evidence/T-287-routing-linux.md) passed. Actual model trials outstanding |
 | A9 | T-288 | F → A | lead | accepted | [CR-018](../changes/CR-018.md) `a39a63ca` → `9ce1b459`. [Saved-copy review](../evidence/T-288-review-linux.md): 24 Python tests, 7 release workshop tests, both real stdio probes and stale suggestion checks passed |
+| A8 | T-289 | Effects | A | active | NL2 only, `task/T-289-nl-a8` from `068d7811` with A7. Deterministic intent plans; lead owns CLI wiring |
 
 ### Effects and styles design, routing graph · local acceptance
 
