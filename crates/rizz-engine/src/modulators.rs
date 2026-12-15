@@ -356,8 +356,10 @@ pub struct InsertRoute {
 }
 
 /// One plan's bounded observation of a directly modulated built-in parameter.
-/// Read on the control thread. Match generation and device before presenting;
-/// the last observation can remain available after playback stops.
+/// Read on the control thread. Match generation, device and descriptor key.
+/// The most recent nonnegative span end may be from prepared replay, before
+/// installation, or before a stop or same-plan seek. This does not establish
+/// transport position or audible playback. Discard cached views on transitions.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InsertReading<'a> {
     pub generation: u64,
@@ -365,11 +367,13 @@ pub struct InsertReading<'a> {
     pub desc: &'static ParamDesc,
     pub base_plain: f32,
     /// Last target supplied to the processor, before its internal smoothing.
-    /// Absent until a live write for this base. Not a measured DSP output.
+    /// Absent without an observed write at matching base bits. An A→B→A
+    /// knob edit between spans can expose A's last observation again.
     pub target_plain: Option<f32>,
     /// Possible low, base, high. Not the extrema of the last block.
     pub normalized_span: [f32; 3],
-    /// At most eight routes, ordered by source slot. Dormant routes are absent.
+    /// Up to eight compiled routes, ordered by slot. A windowed route is
+    /// included even when the last sample was outside its active interval.
     pub routes: &'a [InsertRoute],
 }
 

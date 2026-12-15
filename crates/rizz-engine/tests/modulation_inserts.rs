@@ -654,6 +654,9 @@ fn modulation_ring_uses_resolved_routes_and_follows_fast_writes() {
     plan.device_params(id).unwrap().set(1, 0.875);
     assert_eq!(plan.modulation_range(id, "pan"), Some([0.5625, 0.9375, 1.]));
     assert_eq!(observed().target_plain, None);
+    plan.device_params(id).unwrap().set(1, 0.);
+    assert_eq!(observed().target_plain, Some(-0.25));
+    plan.device_params(id).unwrap().set(1, 0.875);
     guarded(&mut driver, 100);
     assert_eq!(observed().target_plain, Some(0.625));
     p.replace_track(original);
@@ -682,6 +685,44 @@ fn windowed_reading_expires_even_if_the_last_target_was_clipped() {
         assert_eq!(guarded(&mut driver, 1), [0.]);
         assert_eq!(target(), None);
     }
+}
+
+#[test]
+fn last_target_during_seek_padding_is_distinct_from_a_new_write() {
+    use rizz_core::{Ticks, engine_api::TransportCmd};
+    let mut p = Proj::new();
+    let pan = builtin(BuiltinKind::GainPan);
+    let id = pan.id();
+    let factory = TestFactory::default().with(id, || Box::new(ReadPan));
+    let t = hard_left(track(vec![]))
+        .with_devices(vec![builtin(BuiltinKind::Compressor).into(), pan.into()]);
+    let mut window = slot(7, &[id], "pan", 0.25);
+    window["source"]["depth_window"] = json!({"start_tick":0,"end_tick":2});
+    let mut missing = follower(rizz_core::TrackId::new(), id);
+    missing["slot"] = json!(0);
+    let continuous = slot(4, &[id], "pan", 0.125);
+    p.add_track(modulated(t, vec![window, missing, continuous]));
+    let plan = Arc::new(p.compile_with(&factory, 64));
+    let mut driver = OfflineRenderer::new(plan.clone(), 64).unwrap();
+    let read = || plan.modulation_reading(id, "pan").unwrap();
+    let slots = || read().routes.iter().map(|r| r.source.1).collect::<Vec<_>>();
+    assert_eq!(slots(), [4, 7]);
+    assert_eq!(guarded(&mut driver, 64), [0.; 64]);
+    assert_eq!(read().target_plain, None);
+    assert_eq!(guarded(&mut driver, 16), [0.75; 16]);
+    assert_eq!(read().target_plain, Some(0.75));
+    // A seek to sample 100 skips the window. During compensation the old
+    // observation remains, while PCM is zero. The first aligned span ends
+    // with just slot 4 contributing. Both routes remain in the plan.
+    driver
+        .handle_mut()
+        .transport(TransportCmd::Seek(Ticks(4)))
+        .unwrap();
+    assert_eq!(guarded(&mut driver, 64), [0.; 64]);
+    assert_eq!(read().target_plain, Some(0.75));
+    assert_eq!(guarded(&mut driver, 16), [0.25; 16]);
+    assert_eq!(read().target_plain, Some(0.25));
+    assert_eq!(slots(), [4, 7]);
 }
 
 #[test]
