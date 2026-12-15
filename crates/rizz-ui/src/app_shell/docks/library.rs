@@ -105,6 +105,8 @@ pub struct Wave {
 
 #[derive(Debug, Default, Clone)]
 pub struct LibraryView {
+    /// Pre-paint project epoch, stable edit generation and selection. Also
+    /// binds device drops to the chain projected for this pass.
     pub midi_context: Option<(u64, u64, Option<rizz_core::TrackId>)>,
     pub folder: Option<Arc<str>>,
     pub samples: Arc<Vec<Sample>>,
@@ -118,6 +120,18 @@ pub struct LibraryView {
     pub tempo: f64,
     pub wave: Option<Arc<Wave>>,
     pub progress: f32,
+}
+
+impl LibraryView {
+    pub fn queue_activation(
+        &self,
+        action: super::LibraryAction,
+    ) -> Option<crate::vm::browser::QueuedActivation> {
+        let (epoch, generation, _) = self.midi_context?;
+        Some(crate::vm::browser::QueuedActivation::new(
+            epoch, generation, action,
+        ))
+    }
 }
 
 #[derive(Debug, Default)]

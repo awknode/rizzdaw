@@ -36,6 +36,34 @@ pub struct LibraryAction {
     pub target: LibraryTarget,
 }
 
+/// Bind the action to the projection that supplied the drop target. A new
+/// project may start at the same generation, and Undo can restore the same
+/// slot neighbors. Neither permits a queued drop to cross revisions.
+#[derive(Debug)]
+pub struct QueuedActivation {
+    epoch: u64,
+    generation: u64,
+    action: LibraryAction,
+}
+
+impl QueuedActivation {
+    pub fn new(epoch: u64, generation: u64, action: LibraryAction) -> Self {
+        Self {
+            epoch,
+            generation,
+            action,
+        }
+    }
+
+    /// Consume once, just before dispatch. An open edit gesture has no
+    /// stable generation. A successful check still requires `plan_insert`
+    /// for device and chain actions and the usual session edit guards.
+    #[must_use]
+    pub fn resolve(self, epoch: u64, generation: Option<u64>) -> Option<LibraryAction> {
+        (self.epoch == epoch && Some(self.generation) == generation).then_some(self.action)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InsertError {
     TrackRemoved,
@@ -160,14 +188,33 @@ mod tests {
     }
 
     #[test]
+    fn queued_drop_rejects_reopen_edit_undo_and_open_gesture_even_at_the_same_slot() {
+        let drop = LibraryAction {
+            kind: SoundKind::Chain("Slate Punch"),
+            target: LibraryTarget::Slot(DeviceTarget::Master, 0, None),
+        };
+        let queued = || QueuedActivation::new(3, 9, drop);
+        assert_eq!(queued().resolve(4, Some(9)), None);
+        assert_eq!(queued().resolve(3, Some(11)), None);
+        assert_eq!(queued().resolve(3, None), None);
+        assert_eq!(queued().resolve(3, Some(9)), Some(drop));
+    }
+
+    #[test]
     fn browser_unavailable_slots_are_never_new_devices() {
         let doc = document();
         for kind in BuiltinKind::ALL {
             let result = SoundKind::Device(kind).plan_insert(&doc, DeviceTarget::Master, None);
-            assert_eq!(
-                result.is_ok(),
-                rizz_dsp::available_builtins().any(|k| k == kind)
-            );
+            match kind {
+                BuiltinKind::FreqShift | BuiltinKind::Transient | BuiltinKind::Formant => {
+                    assert_eq!(result.unwrap_err(), InsertError::Unsupported);
+                }
+                _ => assert!(
+                    matches!(result.unwrap().as_slice(), [EditCommand::AddDevice {
+                    target: DeviceTarget::Master, index: 0, kind: DeviceKind::Builtin(k), ..
+                }] if *k == kind)
+                ),
+            }
         }
         for item in [
             SoundKind::Forge("Crosswalk"),
