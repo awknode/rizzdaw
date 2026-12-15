@@ -27,6 +27,61 @@ fn setup(ctx: &egui::Context, path: &std::path::Path) -> (RizzApp, TrackId) {
 }
 
 #[test]
+fn browser_style_space_previews_without_creating_a_song_or_losing_edits() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280., 850.))
+        .build_ui_state(
+            move |ui, app: &mut Option<(RizzApp, TrackId)>| {
+                let (app, _) = app.get_or_insert_with(|| {
+                    let (mut app, id) = setup(ui.ctx(), dir.path());
+                    let index = super::super::index::combined(None, &Default::default()).unwrap();
+                    app.files.view.samples = Arc::new(
+                        index
+                            .samples
+                            .into_iter()
+                            .filter(|s| matches!(s.kind, SoundKind::Style(_)))
+                            .collect(),
+                    );
+                    app.shell.layout.browser_open = true;
+                    app.shell.layout.browser_tab = rizz_ui::app_shell::layout::BrowserTab::Files;
+                    app.set_style_preview(|_| Ok(vec![[0.25, -0.25]; 48000]));
+                    (app, id)
+                });
+                app.arrangement(ui, Workspace::default());
+            },
+            None,
+        );
+    h.run_steps(4);
+    let app = &h.state().as_ref().unwrap().0;
+    let before = app.session.document().clone();
+    let depth = app.session.undo_len();
+    h.get_by_label("Glass Orchard").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Space);
+    h.run_steps(3);
+    let (app, _) = h.state_mut().as_mut().unwrap();
+    assert_eq!(
+        app.files.view.preview.as_deref(),
+        Some("rizz://Styles/Glass Orchard")
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let audio = loop {
+        if let Some(result) = app.files.decode.poll() {
+            break result.unwrap();
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    };
+    assert_eq!(audio.rate, 48000);
+    assert_eq!(audio.frames[0], [0.25, -0.25]);
+    assert!(app.files.style.is_none());
+    assert!(Arc::ptr_eq(&before, app.session.document()));
+    assert_eq!(app.session.undo_len(), depth);
+    assert!(app.session.is_dirty());
+}
+
+#[test]
 fn browser_enter_assigns_inspire_to_selected_track_in_one_undo() {
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let mut h = Harness::builder()

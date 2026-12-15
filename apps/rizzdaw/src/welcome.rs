@@ -195,6 +195,17 @@ fn read_preview(wav: &Path, version: Stamp) -> Result<Ready, String> {
 }
 
 impl Welcome {
+    pub fn connect_browser(&self, app: &mut RizzApp) {
+        let cli = self.cli.clone();
+        app.set_style_preview(move |cancel| {
+            let Ready::Preview(_, frames) = generate(&cli, &std::env::temp_dir(), true, cancel)?
+            else {
+                return Err("Expected a style preview".into());
+            };
+            Ok(frames)
+        });
+    }
+
     pub fn new(options: &AppOptions, mix_map: bool) -> Self {
         let paths = options
             .paths
