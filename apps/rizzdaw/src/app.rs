@@ -337,8 +337,14 @@ impl RizzApp {
             });
         self.shell
             .project_mixer_routes(self.session.document(), mixer::read);
+        let input = dock_input(&self.session, self.files.view.clone());
+        let audio = &mut self.session.audio;
+        let status = audio.status();
+        let playing =
+            status.playing && !status.fault_reset && audio.plan.is_some() && !audio.rebuild;
         self.shell
-            .project_docks(dock_input(&self.session, self.files.view.clone()));
+            .project_bass_readings(audio.bass.poll(&input.chain.devices, playing));
+        self.shell.project_docks(input);
         if !workspace.locked {
             self.windows.audio_banner(ui, &mut self.session);
         }

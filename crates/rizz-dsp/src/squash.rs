@@ -23,6 +23,10 @@ use rizz_core::params::{
 };
 use rizz_core::processor::{ParamBlock, Processor};
 use std::f64::consts::SQRT_2;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 #[derive(Default)]
 struct Split(Svf, Svf);
@@ -145,6 +149,7 @@ struct Squash {
     controls: [Smoother; KEY],
     active: Smoother,
     meters: [MeterWriter; 3],
+    fresh: Option<Arc<AtomicBool>>,
 }
 
 /// Non-RT factory, zero latency.
@@ -156,7 +161,17 @@ pub fn create() -> Box<dyn Processor> {
 /// Signed wet gain changes in dB, low to high, before solo and global trims.
 #[must_use]
 pub fn create_with_meter() -> (Box<dyn Processor>, [Meter; 3]) {
+    build(None)
+}
+
+/// Publish freshness after all three existing applied meters have been updated.
+pub fn create_observed(fresh: Arc<AtomicBool>) -> (Box<dyn Processor>, [Meter; 3]) {
+    build(Some(fresh))
+}
+
+fn build(fresh: Option<Arc<AtomicBool>>) -> (Box<dyn Processor>, [Meter; 3]) {
     let mut p = Squash {
+        fresh,
         sr: DEFAULT_SAMPLE_RATE,
         state: State::default(),
         controls: [Smoother::new(0., 0); KEY],
@@ -192,6 +207,9 @@ impl Processor for Squash {
         }
         for m in &mut self.meters {
             m.publish(0.);
+        }
+        if let Some(fresh) = &self.fresh {
+            fresh.store(false, Ordering::Release);
         }
     }
     fn process(&mut self, l: &mut [f32], r: &mut [f32], frames: usize, b: &ParamBlock) {
@@ -254,6 +272,9 @@ impl KeyedProcessor for Squash {
         }
         for (meter, db) in self.meters.iter_mut().zip(self.state.applied) {
             meter.publish(db);
+        }
+        if let Some(fresh) = &self.fresh {
+            fresh.store(true, Ordering::Release);
         }
     }
 }

@@ -23,6 +23,7 @@ use rizz_plugin_clap::host_service::PluginHostService;
 use rizz_ui::model::{Banner, EngineStatusSnapshot, MeterReading, TransportCmd};
 
 const MAX_BLOCK: usize = 4096;
+mod bass;
 mod pages;
 pub mod soak;
 const RESET_TIMEOUT: Duration = Duration::from_secs(2);
@@ -98,6 +99,8 @@ pub(crate) struct Audio {
     pub io: AudioIo,
     handle: EngineHandle,
     pub plan: Option<Arc<RenderPlan>>,
+    pub(crate) bass: bass::Readings,
+    draft_bass: bass::Readings,
     collector: Collector,
     replacements: mpsc::Receiver<Result<Replacement, String>>,
     pub pages: pages::Pages,
@@ -173,6 +176,8 @@ impl Audio {
             io,
             handle,
             plan: None,
+            bass: Default::default(),
+            draft_bass: Default::default(),
             collector,
             replacements,
             pages: pages::Pages::new(),
@@ -467,7 +472,7 @@ impl Audio {
                 pages: &self.pages,
                 resident: MediaCacheProvider::new(self.cache.clone()),
             };
-            let dsp = DspProcessorFactory::new();
+            let dsp = bass::Factory::default();
             let plugins = ClapPluginProvider::new(host);
             let draft = match &self.plan {
                 Some(prev) => recompile(doc, &provider, &dsp, &plugins, self.config, prev),
@@ -501,6 +506,7 @@ impl Audio {
             }) {
                 return Err(self.block("a live plugin could not be reactivated"));
             }
+            self.draft_bass = dsp.bind(doc, &plan, self.plan.as_deref(), &self.bass);
             if plan.has_paged_media() {
                 let map =
                     ConstantTempoMap::new(doc.tempo(), self.rate()).map_err(|e| e.to_string())?;
@@ -527,6 +533,7 @@ impl Audio {
             match self.handle.submit_plan(plan.clone()) {
                 Ok(()) => {
                     self.pages.submitted();
+                    self.bass = std::mem::take(&mut self.draft_bass);
                     self.plan = Some(plan);
                     self.rebuild = false;
                     self.submissions += 1;

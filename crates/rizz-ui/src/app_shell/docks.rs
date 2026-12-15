@@ -116,6 +116,13 @@ impl super::RizzUi {
     pub fn project_docks(&mut self, input: DockInput) {
         self.docks.live = Some(input);
     }
+    /// Replace the live device telemetry alongside the current dock input.
+    pub fn project_bass_readings(
+        &mut self,
+        readings: impl IntoIterator<Item = (DeviceId, crate::views::devices::BassReading)>,
+    ) {
+        self.docks.device_view.project_bass_readings(readings);
+    }
     /// Hosts using the shell's DocView projection supply per-device meters
     /// separately. Native DockInput already includes these on the cards.
     pub fn project_compressor_readings(

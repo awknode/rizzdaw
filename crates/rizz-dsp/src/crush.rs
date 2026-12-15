@@ -15,6 +15,10 @@ use crate::util::{BOOL_CHOICES, DEFAULT_SAMPLE_RATE, read_param};
 use crate::{LogSmoother, Smoother};
 use rizz_core::params::{ParamDesc, ParamScale, ParamUnit};
 use rizz_core::processor::{ParamBlock, Processor};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 const BITS: usize = 0;
 const RATE: usize = 1;
@@ -135,6 +139,7 @@ pub struct Crush {
     jitter: Smoother,
     mix: Smoother,
     meter: MeterWriter,
+    fresh: Option<Arc<AtomicBool>>,
 }
 
 impl Crush {
@@ -154,6 +159,7 @@ impl Crush {
             jitter: Smoother::new(PARAMS[JITTER].default, 0),
             mix: Smoother::new(1.0, 0),
             meter: MeterWriter::new(1.0),
+            fresh: None,
         };
         effect.set_sample_rate(DEFAULT_SAMPLE_RATE, 0);
         effect
@@ -194,6 +200,26 @@ pub fn create_with_meter_and_seed(seed: u64) -> (Box<dyn Processor>, Meter) {
     (Box::new(effect), reader)
 }
 
+/// Same track seed law as the native engine factory, with a wet-mix reader.
+pub fn create_observed(
+    owner: Option<rizz_core::TrackId>,
+    fresh: Arc<AtomicBool>,
+) -> (Box<dyn Processor>, Meter) {
+    let seed = owner.map_or(0, |id| {
+        id.as_uuid()
+            .as_bytes()
+            .iter()
+            .fold(0xcbf29ce484222325_u64, |h, &byte| {
+                (h ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+            })
+            .max(1)
+    });
+    let mut effect = Crush::new(seed);
+    effect.fresh = Some(fresh);
+    let reader = effect.meter.reader();
+    (Box::new(effect), reader)
+}
+
 impl Processor for Crush {
     fn params(&self) -> &'static [ParamDesc] {
         params()
@@ -223,6 +249,9 @@ impl Processor for Crush {
         self.jitter.reset();
         self.mix.reset();
         self.meter.publish(1.0);
+        if let Some(fresh) = &self.fresh {
+            fresh.store(false, Ordering::Release);
+        }
     }
 
     fn latency_samples(&self) -> u32 {
@@ -297,6 +326,9 @@ impl Processor for Crush {
             };
         }
         self.meter.publish(self.mix.current() / 100.0);
+        if let Some(fresh) = &self.fresh {
+            fresh.store(true, Ordering::Release);
+        }
     }
 }
 

@@ -10,6 +10,10 @@
 
 use rizz_core::params::{ParamDesc, ParamScale, ParamUnit};
 use rizz_core::processor::{ParamBlock, Processor};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 use crate::delay::Controls;
 use crate::forge::Seed;
@@ -404,6 +408,21 @@ impl Follower {
     }
 }
 
+/// Single UI consumer. Both values come from the same final sample.
+#[derive(Clone, Default)]
+pub struct Trace(Arc<AtomicU64>);
+impl Trace {
+    pub fn take(&self) -> Option<(f32, f32)> {
+        let bits = self.0.swap(0, Ordering::Relaxed);
+        (bits != 0).then(|| {
+            (
+                f32::from_bits((bits >> 32) as u32),
+                f32::from_bits(bits as u32),
+            )
+        })
+    }
+}
+
 /// Auto Filter processor. Also implements [`Processor`] for host-less use.
 pub struct AutoFilter {
     sample_rate: u32,
@@ -412,6 +431,8 @@ pub struct AutoFilter {
     follower: Follower,
     meter: MeterWriter,
     last_cutoff: f32,
+    last_lfo: f32,
+    trace: Option<Trace>,
     fallback_frame: i64,
     free_phase: f64, // accumulated Hz-frames (one cycle = sample_rate)
     free_last_frame: Option<i64>,
@@ -441,6 +462,8 @@ impl AutoFilter {
             follower: Follower::new(sample_rate),
             meter: MeterWriter::new(PARAMS[CUTOFF].default),
             last_cutoff: PARAMS[CUTOFF].default,
+            last_lfo: 0.,
+            trace: None,
             fallback_frame: 0,
             free_phase: 0.0,
             free_last_frame: None,
@@ -454,6 +477,11 @@ impl AutoFilter {
     #[must_use]
     pub fn meter(&self) -> Meter {
         self.meter.reader()
+    }
+
+    /// Attach during plan construction, never in the render callback.
+    pub fn trace(&mut self) -> Trace {
+        self.trace.get_or_insert_with(Trace::default).clone()
     }
 
     /// Transport-aware processing. Calls `clock` once per frame with
@@ -485,6 +513,12 @@ impl AutoFilter {
             self.last_cutoff = cutoff;
         }
         self.meter.publish(self.last_cutoff);
+        if let Some(trace) = &self.trace {
+            trace.0.store(
+                (u64::from(self.last_lfo.to_bits()) << 32) | u64::from(self.last_cutoff.to_bits()),
+                Ordering::Relaxed,
+            );
+        }
     }
 
     fn render_frame(
@@ -524,6 +558,7 @@ impl AutoFilter {
                 0.0
             }
         };
+        self.last_lfo = lfo;
         let lfo_octaves = lfo * (MAX_OCTAVES * values[DEPTH] * 0.01);
         let envelope = self
             .follower
@@ -582,6 +617,9 @@ impl Processor for AutoFilter {
         self.free_phase = 0.0;
         self.free_last_frame = None;
         self.last_cutoff = PARAMS[CUTOFF].default;
+        if let Some(trace) = &self.trace {
+            trace.0.store(0, Ordering::Relaxed);
+        }
         self.meter.publish(self.last_cutoff);
     }
 

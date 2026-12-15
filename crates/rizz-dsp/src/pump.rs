@@ -15,6 +15,10 @@
 
 use rizz_core::params::{ParamDesc, ParamScale, ParamUnit};
 use rizz_core::processor::{ParamBlock, Processor};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 use crate::Smoother;
 use crate::motion::lfo::{Clock, Frame};
@@ -175,6 +179,16 @@ pub fn params() -> &'static [ParamDesc] {
     &PARAMS
 }
 
+/// Last compensated clock tick, consumed once by the desktop.
+#[derive(Clone)]
+pub struct Playhead(Arc<AtomicU64>);
+impl Playhead {
+    pub fn take(&self) -> Option<f64> {
+        let tick = f64::from_bits(self.0.swap(f64::NAN.to_bits(), Ordering::Relaxed));
+        tick.is_finite().then_some(tick)
+    }
+}
+
 /// Pump volume shaper with its own meter. Use [`Pump::process_at`] for the
 /// tempo-synced path.
 pub struct Pump {
@@ -186,6 +200,7 @@ pub struct Pump {
     key_release: f32,
     sample_rate: u32,
     meter: MeterWriter,
+    playhead: Option<Playhead>,
 }
 
 impl Default for Pump {
@@ -207,9 +222,17 @@ impl Pump {
             key_release: 0.0,
             sample_rate: DEFAULT_SAMPLE_RATE,
             meter: MeterWriter::new(1.0),
+            playhead: None,
         };
         pump.set_sample_rate(DEFAULT_SAMPLE_RATE, 0);
         pump
+    }
+
+    /// Attach during plan construction.
+    pub fn playhead(&mut self) -> Playhead {
+        self.playhead
+            .get_or_insert_with(|| Playhead(Arc::new(AtomicU64::new(f64::NAN.to_bits()))))
+            .clone()
     }
 
     /// Creates a pump and its gain telemetry reader (non-RT).
@@ -264,7 +287,18 @@ impl Pump {
             let frame = start_frame.wrapping_add(i as i64);
             let depth = f64::from(self.depth.next_value().clamp(0.0, 1.0));
             let offset = f64::from(self.offset.next_value().clamp(0.0, 100.0)) / 100.0;
-            let raw = curve_value(curve, period, offset, clock_at(frame), &points, &tensions);
+            let clock = clock_at(frame);
+            if i + 1 == frames
+                && let Some(reader) = &self.playhead
+            {
+                let tick = if phase_at(clock, period, offset).is_some() {
+                    clock.tick
+                } else {
+                    f64::NAN
+                };
+                reader.0.store(tick.to_bits(), Ordering::Relaxed);
+            }
+            let raw = curve_value(curve, period, offset, clock, &points, &tensions);
             let target = (1.0 - depth * (1.0 - raw)).clamp(0.0, 1.0) as f32;
             let gain = self.apply_gain(target, alpha);
             if let Some(l) = left.get_mut(i) {
@@ -386,6 +420,9 @@ impl Processor for Pump {
         self.gain = 1.0;
         self.primed = false;
         self.key_env = 0.0;
+        if let Some(reader) = &self.playhead {
+            reader.0.store(f64::NAN.to_bits(), Ordering::Relaxed);
+        }
         self.meter.publish(1.0);
     }
 
