@@ -18,6 +18,28 @@ def roughness(x):
 
 
 class Pack(unittest.TestCase):
+    def test_existing_pack_is_untouched_even_when_last_file_collides(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            original = root / 'noise.wav'
+            original.write_bytes(b'original')
+            with self.assertRaises(FileExistsError):
+                sound.generate(root)
+            self.assertEqual(list(root.iterdir()), [original])
+            self.assertEqual(original.read_bytes(), b'original')
+
+    def test_output_directory_link_does_not_redirect_writes(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            link = root / 'pack'
+            try:
+                link.symlink_to(root, target_is_directory=True)
+            except (NotImplementedError, OSError) as exc:
+                self.skipTest(f'Creating directory symlinks requires permission: {exc}')
+            with self.assertRaises(FileExistsError):
+                sound.generate(link)
+            self.assertEqual(list(root.iterdir()), [link])
+
     def test_render(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

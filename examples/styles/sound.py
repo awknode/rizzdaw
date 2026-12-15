@@ -1,4 +1,4 @@
-"""Original mono style-pack sources. Run sound.py DIRECTORY [--seed N]."""
+"""Original mono style-pack sources. Run sound.py NEW_DIRECTORY [--seed N]."""
 import argparse
 import math
 from pathlib import Path
@@ -53,9 +53,11 @@ def samples(kind, seed):
 
 def generate(directory, seed=0):
     directory = Path(directory)
-    directory.mkdir(parents=True, exist_ok=True)
+    # Reserve a new pack before rendering anything. Never merge into an
+    # existing folder, and do not follow a symlink or overwrite a late file.
+    directory.mkdir(parents=True)
     for kind in SECONDS:
-        with wave.open(str(directory / f'{kind}.wav'), 'wb') as dest:
+        with (directory / f'{kind}.wav').open('xb') as file, wave.open(file, 'wb') as dest:
             dest.setparams((1, 2, RATE, 0, 'NONE', 'not compressed'))
             dest.writeframes(b''.join(struct.pack('<h', v) for v in samples(kind, seed)))
 
@@ -65,4 +67,7 @@ if __name__ == '__main__':
     parser.add_argument('directory', type=Path)
     parser.add_argument('--seed', type=int, default=0)
     args = parser.parse_args()
-    generate(args.directory, args.seed)
+    try:
+        generate(args.directory, args.seed)
+    except FileExistsError as exc:
+        parser.error(f'{exc.filename} already exists. Choose a new pack directory.')
