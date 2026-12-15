@@ -1,22 +1,98 @@
 //! Track-local insert bindings. Resolve identities against the document, then
 //! bind to the processor's actual descriptor table after compensation is known.
 use super::{Destination, Owner, Plan, Resolved, Sample, Source, Write};
+use crate::forge_node::{CONTROLS, Hooks, control_id};
 use crate::mix::Route;
 use crate::plan::{DeviceInfo, DeviceRt, TrackInfo, TrackRt};
 use crate::rt::{PositionHistory, StereoDelay};
 use rizz_core::{DeviceId, Document, TrackId, processor::ParamBlock};
+use rizz_dsp::forge::{
+    matrix::TrackInput,
+    params::{Descriptor, ParamId, Registry, Taper},
+};
 use std::collections::{BTreeMap, BTreeSet};
+
+// Only continuous controls consumed by the prepared node. Resolve by name
+// through its own mapping; an incompatible ordinal fails the Owner key check.
+struct Global;
+impl Registry for Global {
+    fn resolve(&self, key: &str) -> Option<ParamId> {
+        control_id(key.strip_prefix("forge.")?)
+    }
+    fn descriptors(&self) -> &[Descriptor] {
+        const fn linear(key: &'static str, max: f32) -> Descriptor {
+            Descriptor {
+                key,
+                min: 0.,
+                max,
+                default: 0.,
+                unit: "",
+                help: "",
+                smoothing_ms: 5.,
+                taper: Taper::Linear,
+            }
+        }
+        const fn cutoff(key: &'static str) -> Descriptor {
+            Descriptor {
+                key,
+                min: 20.,
+                max: 20000.,
+                default: 20000.,
+                unit: "Hz",
+                help: "",
+                smoothing_ms: 5.,
+                taper: Taper::Log,
+            }
+        }
+        static GLOBAL: [Descriptor; CONTROLS] = [
+            cutoff("forge.filter1.cutoff"),
+            cutoff("forge.filter2.cutoff"),
+            linear("forge.osc1.pos", 1.),
+            linear("forge.osc2.pos", 1.),
+            linear("forge.osc1.level", 1.),
+            linear("forge.osc2.level", 1.),
+            linear("forge.glide.time", 2.),
+        ];
+        &GLOBAL
+    }
+}
+
+pub(crate) struct GlobalInputs<'a> {
+    pub plan: &'a Plan,
+    pub positions: std::slice::Iter<'a, i64>,
+    pub delay: usize,
+}
+impl Hooks for GlobalInputs<'_> {
+    fn controls(&mut self, inputs: &mut [TrackInput; CONTROLS]) {
+        // Forge skips stopped/unprimed frames. Consume the actual clock in
+        // order, even across repeated loop positions within the same block.
+        let Some(&at) = self.positions.find(|&&at| at >= 0) else {
+            return;
+        };
+        let lag = self.delay + self.positions.len();
+        for &(output, index) in &self.plan.globals {
+            if let Some(input) = inputs.get_mut(index)
+                && input.sample == at
+                && let Some(Write::Forge { offset, .. }) =
+                    self.plan.write(output, lag, at, input.base_plain as f32)
+            {
+                input.offset = offset;
+            }
+        }
+    }
+}
 
 pub(crate) struct Sources {
     resolved: Resolved,
     pub taps: Vec<(TrackId, usize)>,
     pub delays: Vec<(DeviceId, StereoDelay)>,
     pub path: blake3::Hash,
+    pub forge_delay: usize,
 }
 
 impl Sources {
     /// Only align the actual consumers, not earlier inserts on this strip.
-    pub fn arrival(&self, id: DeviceId, departures: &[u32]) -> u32 {
+    pub fn arrival(&self, id: Option<DeviceId>, departures: &[u32]) -> u32 {
         self.resolved
             .live
             .iter()
@@ -24,11 +100,11 @@ impl Sources {
                 let Source::Follower(from, ..) = s.source else {
                     return None;
                 };
-                if !s
-                    .links
-                    .iter()
-                    .any(|l| matches!(l.dest, Destination::Device {device,..} if device == id))
-                {
+                if !s.links.iter().any(|l| match l.dest {
+                    Destination::Device { device, .. } => Some(device) == id,
+                    Destination::Forge { .. } => id.is_none(),
+                    _ => false,
+                }) {
                     return None;
                 }
                 self.taps
@@ -57,10 +133,21 @@ pub(crate) fn schedule(
         let mut resolved = Owner {
             track,
             keys: &keys,
-            forge: None,
+            forge: info
+                .forge
+                .as_ref()
+                .and_then(|node| {
+                    track
+                        .native_instrument()
+                        .filter(|s| s.enabled && s.id == node.id)
+                })
+                .map(|_| &Global as &dyn Registry),
         }
         .resolve();
         followers.extend(resolved.expand(|dest| {
+            if matches!(dest, Destination::Forge { .. }) {
+                return vec![info.id];
+            }
             if let Destination::Device {
                 device,
                 index,
@@ -79,6 +166,7 @@ pub(crate) fn schedule(
             }
         }));
         sources.push(Sources {
+            forge_delay: 0,
             resolved,
             taps: vec![],
             delays: vec![],
@@ -196,6 +284,9 @@ fn fingerprint(routes: &[Route], tracks: &[TrackInfo], sources: &mut [Sources]) 
     for (i, r) in routes.iter().enumerate() {
         let mut hash = paths[i].clone();
         hash.update(tracks[i].id.as_uuid().as_bytes());
+        if let Some(node) = &tracks[i].forge {
+            hash.update(node.id.as_uuid().as_bytes());
+        }
         hash.update(&[r.patch.role as u8, r.through as u8, r.needed as u8]);
         for d in &tracks[i].devices {
             hash.update(d.id.as_uuid().as_bytes());
@@ -246,6 +337,7 @@ pub(crate) fn prepare(
 ) -> Result<Option<Box<Plan>>, String> {
     let Sources {
         resolved,
+        forge_delay,
         taps,
         delays,
         ..
@@ -264,7 +356,8 @@ pub(crate) fn prepare(
             devices.iter().find(|d| d.id == device).map(|d| d.arrival)
         })
         .max()
-        .unwrap_or(0);
+        .unwrap_or(0)
+        .max(forge_delay);
     let history = arrival
         .checked_add(block)
         .filter(|&n| (1..=super::MAX_LAG + 1).contains(&n))
@@ -276,6 +369,14 @@ pub(crate) fn prepare(
     let keys: Vec<_> = taps.iter().map(|&(id, i)| (id, paths[i].0)).collect();
     let mut plan = resolved.compile(rate, tempo, history - 1, &keys)?;
     plan.delays = delays;
+    plan.globals = plan
+        .destinations()
+        .enumerate()
+        .filter_map(|(output, d)| match d {
+            Destination::Forge { id, .. } => Some((output, usize::from(id.0))),
+            _ => None,
+        })
+        .collect();
     for s in &mut plan.states {
         if let Some((index, lag)) = s.tap {
             let source = taps[index].1;

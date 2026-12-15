@@ -21,6 +21,115 @@ fn moving_filter() -> Proj {
     p
 }
 
+struct LivePatch;
+impl rizz_engine::adapters::ProcessorFactory for LivePatch {
+    fn create(
+        &self,
+        kind: BuiltinKind,
+        _: &rizz_core::DeviceSlot,
+    ) -> Result<Box<dyn Processor>, String> {
+        if kind == BuiltinKind::Compressor {
+            return Ok(Box::new(LatencyProc::new(64)));
+        }
+        rizz_dsp::create_builtin(kind).map_err(str::to_owned)
+    }
+    fn forge_patch(
+        &self,
+        _: &rizz_core::Document,
+        t: &Track,
+        _: &rizz_engine::forge_score::Prepared,
+    ) -> Result<rizz_engine::forge_node::Patch, &'static str> {
+        let slot = t.native_instrument().ok_or("missing slot")?;
+        rizz_engine::forge_patch::RecipeBanks::default()
+            .bind(&slot.patch_json)
+            .map_err(|_| "bad patch")
+    }
+}
+
+fn instrument(p: &mut Proj, depth: f64) -> Track {
+    use rizz_engine::forge_score;
+    let id = DeviceId::new();
+    let media = p.mono(dc(0., 96000));
+    let backing = p.add_media(vec![dc(0.25, 96000), dc(0., 96000)]);
+    let pattern = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
+        "version":1,"tone":"Silk","bars":1,"step":240,"root":0,"scale":"Chromatic",
+        "notes":[{"start":0,"duration":1920,"key":48,"velocity":100}]}}});
+    let original =
+        clip(media, 0, BAR).with_passthrough(Passthrough::from_json(pattern.to_string()));
+    let score = forge_score::extension(
+        &p.doc,
+        id,
+        &[original],
+        rizz_core::document::Blake3Hex::new("cd".repeat(32)).unwrap(),
+    )
+    .unwrap();
+    let wrapper = clip(backing, 0, BAR).with_passthrough(Passthrough::from_json(
+        json!({(forge_score::KEY):score}).to_string(),
+    ));
+    let patch = json!({"version":1,"set":{"osc1.level":0.25},"route":[{"source":"constant","dest":"osc1.level","slot":1,"depth":depth}]});
+    hard_left(track(vec![wrapper]))
+        .with_solo(true)
+        .with_native_instrument(Some(rizz_core::NativeInstrumentSlot {
+            id,
+            enabled: true,
+            patch_json: patch.to_string(),
+        }))
+}
+
+fn voice_pcm(p: &Proj, block: usize, delay: usize) -> Vec<f32> {
+    let plan = compile(&p.doc, &p.media, &LivePatch, &NoPlugins, cfg(block)).unwrap();
+    assert!(
+        plan.report().warnings.is_empty(),
+        "{:?}",
+        plan.report().warnings
+    );
+    assert_eq!(plan.output_latency(), delay);
+    let mut player = OfflineRenderer::new(Arc::new(plan), block).unwrap();
+    let pcm = guarded(&mut player, 5000 + delay);
+    assert!(pcm[..delay].iter().all(|&x| x == 0.));
+    pcm[delay..].to_vec()
+}
+
+#[test]
+fn forge_combines_unclamped_track_and_voice_offsets_before_smoothing() {
+    // 0.25 + (0.75 + 0.75) - 1 = 0.75. A premature clamp gives silence.
+    let mut reference = Proj::new();
+    let voice = instrument(&mut reference, 0.5);
+    reference.add_track(voice);
+    let expected = voice_pcm(&reference, 256, 0);
+    assert!(expected.iter().any(|x| x.abs() > 0.01));
+    let mut p = Proj::new();
+    let voice = instrument(&mut p, -1.);
+    let step = json!({"value":1,"glide":0,"probability":1});
+    let routes=[7,1].map(|slot|json!({"slot":slot,"source":{"type":"steps","sync":"1/4","swing":0,"steps":[step,step]},"targets":[{"param":"forge.osc1.level","polarity":"bipolar","depth":0.75}]}));
+    p.add_track(modulated(voice, routes.into()));
+    for block in [64, 480, 4096] {
+        assert_eq!(voice_pcm(&p, block, 0), expected);
+    }
+}
+
+#[test]
+fn forge_follower_delays_the_voice_clock_and_ignores_unavailable_controls() {
+    let mut p = Proj::new();
+    let voice = instrument(&mut p, 0.);
+    let media = p.mono((0..24000).map(|i| if i < 731 { 0. } else { 0.5 }).collect());
+    let key = hard_left(track(vec![clip(media, 0, BEAT)]));
+    let mut route = follower(key.id(), DeviceId::new());
+    route["targets"][0] = json!({"param":"forge.osc1.level","polarity":"unipolar","depth":1});
+    p.add_track(modulated(voice.clone(), vec![route.clone()]));
+    p.add_track(key.clone());
+    let expected = voice_pcm(&p, 256, 0);
+    p.replace_track(key.with_devices(vec![builtin(BuiltinKind::Compressor).into()]));
+    for block in [64, 480, 4096] {
+        assert_eq!(voice_pcm(&p, block, 64), expected);
+    }
+    route["targets"][0]["param"] = json!("forge.osc1.unison");
+    p.replace_track(modulated(voice, vec![route]));
+    let dry = voice_pcm(&p, 256, 64);
+    assert_eq!(&dry[..731], &expected[..731]);
+    assert_ne!(&dry[1000..], &expected[1000..]);
+}
+
 fn fresh(p: &Proj, block: usize) -> Arc<rizz_engine::RenderPlan> {
     Arc::new(
         compile(

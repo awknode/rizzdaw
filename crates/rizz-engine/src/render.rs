@@ -320,7 +320,39 @@ pub(crate) fn process_graph(
         }
         if let (Some(node), Some(source)) = (&mut t.forge, &info.forge) {
             let before = node.invalid_samples();
-            node.render(positions, l, r);
+            if let Some(plan) = t.modulation.as_deref() {
+                let delay = source.input_delay;
+                let clock = if delay == 0 {
+                    positions
+                } else {
+                    let clock = &mut t.forge_clock[..n];
+                    for (dst, at) in clock.iter_mut().zip(rt.history.delayed(delay, positions)) {
+                        *dst = *at;
+                    }
+                    &*clock
+                };
+                // Unprimed PDC frames aren't a transport stop. Keep the
+                // initial voice state untouched until its first real sample.
+                let skip = if delay > 0 && positions.first().is_some_and(|&p| p >= 0) {
+                    clock.iter().take_while(|&&p| p < 0).count()
+                } else {
+                    0
+                };
+                l[..skip].fill(0.);
+                r[..skip].fill(0.);
+                node.render_with(
+                    &clock[skip..],
+                    &mut l[skip..],
+                    &mut r[skip..],
+                    &mut crate::modulators::inserts::GlobalInputs {
+                        plan,
+                        positions: clock.iter(),
+                        delay,
+                    },
+                );
+            } else {
+                node.render(positions, l, r);
+            }
             let invalid = node.invalid_samples().saturating_sub(before);
             if invalid != 0 {
                 source
@@ -481,6 +513,7 @@ pub(crate) fn hand_over(
         if let (Some(current), Some(previous), Some(new), Some(old)) =
             (&info.forge, &old_info.forge, &mut nt.forge, &mut o.forge)
             && current.id == previous.id
+            && current.input_delay == previous.input_delay
         {
             new.transfer_from(old);
         }

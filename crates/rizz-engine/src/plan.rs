@@ -385,6 +385,7 @@ impl ClipSched {
 /// Worker-resolved native source. The counter is shared across edits; the
 /// mutable node itself is exclusively owned by the engine that claimed it.
 pub(crate) struct ForgeInfo {
+    pub(crate) input_delay: usize,
     pub(crate) id: DeviceId,
     pub(crate) latency: u32,
     pub(crate) nonfinite: Arc<AtomicU64>,
@@ -428,6 +429,7 @@ pub(crate) struct InsertKey {
 
 /// Mutable per-track state.
 pub(crate) struct TrackRt {
+    pub(crate) forge_clock: Vec<i64>,
     pub(crate) modulation: Option<Box<crate::modulators::Plan>>,
     pub(crate) forge: Option<Box<crate::forge_node::ForgeNode>>,
     pub(crate) devices: Vec<DeviceRt>,
@@ -997,6 +999,7 @@ impl Compiler<'_> {
                             .map(|old| old.nonfinite.clone())
                             .unwrap_or_default();
                         forge_info = Some(ForgeInfo {
+                            input_delay: 0,
                             id: slot.id,
                             latency,
                             nonfinite,
@@ -1078,6 +1081,7 @@ impl Compiler<'_> {
             let sr = cfg.sample_rate;
             track_rts.push(TrackRt {
                 modulation: None,
+                forge_clock: Vec::new(),
                 forge,
                 devices: device_rts,
                 l: vec![0.0; cfg.max_block].into_boxed_slice(),
@@ -1371,6 +1375,16 @@ impl Compiler<'_> {
         }
         let mut departures = vec![0; n];
         for (i, route) in routes.iter().enumerate() {
+            if let Some(node) = &mut tracks[i].forge {
+                let wait = sources[i].arrival(None, &departures);
+                if wait > 0 {
+                    self.reserve_delay(self.config.max_block as u64)?;
+                    states[i].forge_clock = vec![-1; self.config.max_block];
+                    node.input_delay = wait as usize;
+                    sources[i].forge_delay = node.input_delay;
+                    arrivals[i] = arrivals[i].max(wait + node.latency);
+                }
+            }
             let mut signal = arrivals[i];
             nodes[i].deps.extend(sources[i].taps.iter().map(|t| t.1));
             for &(source, key) in &route.keys {
@@ -1378,7 +1392,7 @@ impl Compiler<'_> {
                 tracks[source].pre |= key.tap == Tap::PreFader;
             }
             for (d, rt) in tracks[i].devices.iter_mut().zip(&mut states[i].devices) {
-                let follower = sources[i].arrival(d.id, &departures);
+                let follower = sources[i].arrival(Some(d.id), &departures);
                 if follower > signal {
                     sources[i]
                         .delays
@@ -1411,7 +1425,10 @@ impl Compiler<'_> {
             departures[i] = signal.max(key);
             tracks[i].departure = departures[i] as usize;
             if !tracks[i].clips.is_empty() || tracks[i].forge.is_some() {
-                let intrinsic = tracks[i].forge.as_ref().map_or(0, |f| f.latency);
+                let intrinsic = tracks[i]
+                    .forge
+                    .as_ref()
+                    .map_or(0, |f| f.latency + f.input_delay as u32);
                 states[i].clip_delay = self.delay(arrivals[i] - intrinsic)?;
             }
             if let Some(j) = route.side {
