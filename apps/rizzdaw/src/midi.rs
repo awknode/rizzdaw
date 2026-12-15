@@ -13,6 +13,7 @@ mod smf;
 pub(crate) mod synth;
 #[cfg(test)]
 mod tests;
+mod variations;
 
 const BAR: u32 = rizz_core::time::TICKS_PER_BAR as u32;
 const MAX_NOTES: usize = 4096;
