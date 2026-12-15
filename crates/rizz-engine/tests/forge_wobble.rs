@@ -330,6 +330,77 @@ fn forge_plain_lane_precedes_modulation_and_matches_manual_bases_across_wrap() {
 }
 
 #[test]
+fn automated_cutoff_keeps_the_last_ramp_sample_and_retargets_on_swap() {
+    use rizz_engine::{
+        automation::{Point, Shape as Segment},
+        forge_node::lanes::Lane,
+    };
+    struct Cancel;
+    impl Hooks for Cancel {
+        fn controls(&mut self, inputs: &mut [TrackInput; CONTROLS]) {
+            inputs[0].offset = 0.25;
+        }
+    }
+    let make = |return_step: bool| {
+        let mut p = Patch::wobble();
+        let route = p.routes[0].as_mut().unwrap();
+        route.source = Source::Constant;
+        route.depth = -0.25;
+        let step = |tick, value| Point {
+            tick,
+            value,
+            shape: Segment::Step,
+        };
+        let mut points = vec![step(0, 600.), step(20, 900.)];
+        if return_step {
+            points.push(step(40, 600.));
+        }
+        p.automation.lanes.push(Lane {
+            target: "forge.filter1.cutoff".into(),
+            points,
+        });
+        ForgeNode::prepare(map(120.), p, &[note(0, 0, 5000)]).unwrap()
+    };
+    // 25 frames/tick. The two offsets cancel exactly, so each 300 Hz
+    // step takes 240 samples of 1.25 Hz. The second wrap starts on the
+    // preceding target, even though the new voice must initialize afresh.
+    let times: Vec<i64> = (0..1500).chain(0..1250).collect();
+    let mut uninterrupted = make(true);
+    let mut first = make(false);
+    let mut second = make(false);
+    let mut edited = make(true);
+    let mut left = vec![0.; times.len()];
+    let mut right = left.clone();
+    alloc_guard::assert_no_alloc(|| {
+        uninterrupted.render_with(&times, &mut left, &mut right, &mut Cancel);
+        for (i, &at) in times.iter().enumerate() {
+            if i == 739 {
+                assert!(second.transfer_from(&mut first));
+            } else if i == 1000 {
+                assert!(edited.transfer_from(&mut second));
+            }
+            let node = match i {
+                0..739 => &mut first,
+                739..1000 => &mut second,
+                _ => &mut edited,
+            };
+            let (mut l, mut r) = ([0.], [0.]);
+            node.render_with(&[at], &mut l, &mut r, &mut Cancel);
+            let expected = match at {
+                500..=739 => 600. + (at - 499) as f32 * 1.25,
+                740..=999 => 900.,
+                1000..=1239 => 900. - (at - 999) as f32 * 1.25,
+                _ => 600.,
+            };
+            assert!((node.cutoff_hz(0) - expected).abs() < 0.0001);
+            assert_eq!(l[0].to_bits(), left[i].to_bits());
+            assert_eq!(r[0].to_bits(), right[i].to_bits());
+        }
+    });
+    assert!(left.iter().zip(right).any(|(l, r)| (l - r).abs() > 0.001));
+}
+
+#[test]
 fn exact_prefix_and_swap() {
     assert!(alloc_guard::is_installed());
     let full = render(&mut node(120.), 0, 34000, 64);
