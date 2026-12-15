@@ -150,6 +150,9 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
         return Err("unknown or ambiguous section".into());
     }
     let mut rows: BTreeMap<&str, Vec<Arc<Clip>>> = BTreeMap::new();
+    // A rack is fixed per role. Its dry print is independent of placement,
+    // clip gain and section; only a truncated final occurrence needs new PCM.
+    let mut drum_media = BTreeMap::new();
     let mut at = 0;
     let mut cues = Vec::new();
     let mut count = 0;
@@ -193,11 +196,13 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
                     if count > 128 {
                         return Err("style exceeds 128 clips".into());
                     }
+                    let span = stride.min(len - start);
+                    let media = *drum_media.entry((role, span)).or_insert_with(MediaId::new);
                     let clip = Clip::new(
                         ClipId::new(),
-                        MediaId::new(),
+                        media,
                         Ticks((offset + at + start) * TICKS_PER_BAR),
-                        Ticks(stride.min(len - start) * TICKS_PER_BAR),
+                        Ticks(span * TICKS_PER_BAR),
                     )
                     .map_err(message)?
                     .with_name(format!(

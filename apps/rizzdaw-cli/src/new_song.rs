@@ -205,6 +205,9 @@ fn write_song(
     for (index, track) in draft.tracks().iter().enumerate() {
         for (part, clip) in track.clips().iter().enumerate() {
             end = end.max(clip.start().get() + clip.length().get());
+            if doc.media().contains_key(&clip.media()) {
+                continue; // Repeated drum placement, already printed and hashed.
+            }
             let frames = map.ticks_to_samples(clip.length()).get() as usize;
             let name = if PARTS.iter().any(|p| p.0 == track.name()) && track.clips().len() == 1 {
                 format!("{}.wav", track.name())

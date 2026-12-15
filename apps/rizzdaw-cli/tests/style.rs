@@ -93,7 +93,9 @@ fn dubstep_plan_is_seeded_and_keeps_real_sources_and_the_drop_grid() {
     assert!(steps.iter().all(|s| s["length"] == "1/4"));
     assert_eq!(
         steps
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|bar| serde_json::to_string(bar).unwrap())
             .collect::<std::collections::BTreeSet<_>>()
             .len(),

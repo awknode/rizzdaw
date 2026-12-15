@@ -1869,7 +1869,7 @@ mod tests {
     fn critique_pack_path_rejects_unsafe_and_unavailable_names() {
         assert!(pack_path("../minimal").is_err());
         assert!(pack_path("minimal/../../minimal").is_err());
-        assert!(pack_path("dubstep").is_err());
+        assert!(pack_path("missing-style").is_err());
         assert!(pack_path("bad name").is_err());
         assert_eq!(
             load_pack("minimal").unwrap()["meta"]["name"],
