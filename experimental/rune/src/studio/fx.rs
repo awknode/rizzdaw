@@ -2626,6 +2626,14 @@ mod tests {
                 let edited = &rt.state.song.doc().tracks()[1].devices()[0];
                 assert_eq!(edited.params().get("low_solo"), Some(0.0));
             }
+            if kind == BuiltinKind::Pump {
+                rt.focus_by_role("slider", "Depth");
+                let before = value(&rt, "depth");
+                key_press(&mut rt, Key::Right, false);
+                assert!(value(&rt, "depth") > before);
+                key_press(&mut rt, Key::Left, false);
+                assert!((value(&rt, "depth") - before).abs() < 0.001);
+            }
             rt.click("fx-remove");
         }
         assert!(rt.state.song.doc().tracks()[1].devices().is_empty());
