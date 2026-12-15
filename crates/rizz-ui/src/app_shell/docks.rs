@@ -36,6 +36,42 @@ use crate::widgets::tabs::segmented;
 mod library;
 pub use library::{LibraryView, Sample, SoundKind, Wave};
 
+/// A single browser activation for the current UI pass. Device slots carry
+/// both adjacent identity and index so a reordered target can be rejected.
+#[derive(Debug, Clone, Copy)]
+pub enum LibraryTarget {
+    Selected,
+    Track(rizz_core::TrackId),
+    Slot(DeviceTarget, usize, Option<DeviceId>),
+    NewSong,
+}
+#[derive(Clone, Copy)]
+pub struct LibraryAction {
+    pub kind: SoundKind,
+    pub target: LibraryTarget,
+}
+impl LibraryAction {
+    fn id(ctx: &egui::Context) -> egui::Id {
+        egui::Id::unique((ctx.viewport_id(), "library activation"))
+    }
+    pub(crate) fn send(ctx: &egui::Context, kind: SoundKind, target: LibraryTarget) {
+        let id = Self::id(ctx);
+        let pass = ctx.cumulative_pass_nr();
+        ctx.data_mut(|m| m.insert_temp(id, (pass, Self { kind, target })));
+    }
+    pub fn take(ctx: &egui::Context) -> Option<Self> {
+        let id = Self::id(ctx);
+        let pass = ctx.cumulative_pass_nr();
+        ctx.data_mut(|m| {
+            let pending = m.get_temp::<(u64, Self)>(id);
+            m.remove::<(u64, Self)>(id);
+            pending
+                .filter(|(p, _)| *p == pass)
+                .map(|(_, action)| action)
+        })
+    }
+}
+
 /// Non-document information supplied by the host application each frame.
 #[derive(Debug)]
 pub struct DockInput {

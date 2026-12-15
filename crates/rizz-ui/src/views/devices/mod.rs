@@ -223,6 +223,31 @@ impl DeviceChainView {
                             .kind(ButtonKind::Secondary)
                             .min_size(Vec2::new(34.0, 34.0)),
                         );
+                        use crate::app_shell::docks::{LibraryAction, LibraryTarget, SoundKind};
+                        if r.enabled()
+                            && !ui.ctx().any_popup_open()
+                            && ui.memory(|m| m.top_modal_layer().is_none())
+                            && let Some(kind) = r.dnd_hover_payload::<SoundKind>()
+                            && matches!(*kind, SoundKind::Device(_) | SoundKind::Chain(_))
+                        {
+                            ui.painter().rect_stroke(
+                                r.rect,
+                                4.,
+                                Stroke::new(2., ACCENT_A),
+                                StrokeKind::Inside,
+                            );
+                            if r.dnd_release_payload::<SoundKind>().is_some() {
+                                LibraryAction::send(
+                                    ui.ctx(),
+                                    *kind,
+                                    LibraryTarget::Slot(
+                                        data.target,
+                                        index,
+                                        data.devices.get(index).map(|d| d.id),
+                                    ),
+                                );
+                            }
+                        }
                         egui::Popup::menu(&r).show(|ui| {
                             ui.set_min_width(170.0);
                             egui::ScrollArea::vertical()

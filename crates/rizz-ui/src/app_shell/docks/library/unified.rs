@@ -1,3 +1,4 @@
+use super::super::{LibraryAction, LibraryTarget};
 use super::*;
 use rizz_core::{
     DeviceId, DeviceKind,
@@ -136,11 +137,17 @@ impl Sample {
         if popup || !r.enabled() || ui.ctx().text_edit_focused() {
             return;
         }
-        if r.drag_started() {
+        if r.drag_started() && !matches!(self.kind, SoundKind::Style(_)) {
             r.dnd_set_drag_payload(self.kind);
         }
-        if r.clicked() {
+        let enter =
+            r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.is_none());
+        if enter || r.clicked() {
             match self.kind {
+                SoundKind::Style(_) => {
+                    LibraryAction::send(ui.ctx(), self.kind, LibraryTarget::NewSong)
+                }
+                _ if enter => LibraryAction::send(ui.ctx(), self.kind, LibraryTarget::Selected),
                 SoundKind::Device(k) => actions.push(DockAction::Insert(k.label().into())),
                 SoundKind::Chain(name) => {
                     actions.push(DockAction::Chain(super::super::ChainAction::Factory(name)))
@@ -150,17 +157,14 @@ impl Sample {
                 } else {
                     self.preview_action(view.preview.as_deref() == Some(&self.path))
                 }),
-                SoundKind::Style(id) => ui
-                    .ctx()
-                    .copy_text(format!("rizzdaw-cli new-song --style {id} --out Song")),
                 _ => return,
             }
             ui.ctx()
                 .data_mut(|m| m.insert_temp(egui::Id::unique("browser recent"), self.path.clone()));
         }
         r.on_hover_text(match self.kind {
-            SoundKind::Style(_) => "Copy the New from style CLI command",
-            SoundKind::Inspire(_) => "Audition at the selected root and project tempo",
+            SoundKind::Style(_) => "Create and open a fresh song with the companion CLI",
+            SoundKind::Inspire(_) => "Click to audition · Enter to assign · Drag to a track",
             _ => "Click or Enter to insert on the selected track",
         });
     }
@@ -169,6 +173,50 @@ impl Sample {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn browser_drop_on_empty_device_slot_emits_exact_owner_and_index() {
+        use crate::views::devices::{DeviceChainData, DeviceChainView};
+        use egui_kittest::{Harness, kittest::Queryable};
+        let target = DeviceTarget::Track(rizz_core::TrackId::new());
+        let data = DeviceChainData {
+            target,
+            owner_name: None,
+            sample_rate: 48000,
+            devices: vec![],
+            available_devices: vec![],
+        };
+        let mut view = DeviceChainView::new();
+        let mut h = Harness::builder()
+            .with_size(vec2(700., 300.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                move |ui, received| {
+                    view.show(ui, &data);
+                    if let Some(action) = LibraryAction::take(ui.ctx()) {
+                        *received = Some(action);
+                    }
+                },
+                None,
+            );
+        h.run_steps(3);
+        let pos = h
+            .get_by_label("Insert device at position 1")
+            .rect()
+            .center();
+        h.event(egui::Event::PointerMoved(pos));
+        h.run_steps(2);
+        egui::DragAndDrop::set_payload(&h.ctx, SoundKind::Chain("Slate Punch"));
+        h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        });
+        h.run_steps(2);
+        assert!(
+            matches!(*h.state(),Some(LibraryAction{kind:SoundKind::Chain("Slate Punch"),target:LibraryTarget::Slot(t,0,None)}) if t==target)
+        );
+    }
     #[test]
     fn browser_slot_commands_target_exact_track_and_bind_each_stage() {
         let track = rizz_core::TrackId::new();

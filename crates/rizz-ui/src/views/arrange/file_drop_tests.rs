@@ -33,6 +33,53 @@ fn draw(ctx: &Context, mut input: RawInput, show: impl FnMut(&mut Ui)) -> egui::
 }
 
 #[test]
+fn browser_chain_drop_resolves_actual_lane_without_importing_files() {
+    use crate::app_shell::docks::{LibraryAction, LibraryTarget, SoundKind};
+    let ctx = Context::default();
+    crate::theme::install(&ctx);
+    let mut view = ArrangeView::default();
+    let mut model = DocumentController::empty();
+    let track = TrackId::new();
+    model
+        .edit(EditCommand::AddTrack {
+            id: track,
+            name: "Bass".into(),
+            color: Rgb::new(100, 120, 130),
+            index: None,
+        })
+        .unwrap();
+    let mut intents = Intents::default();
+    let mut received = None;
+    let mut frame = |input| {
+        draw(&ctx, input, |ui| {
+            view.show(ui, ui.max_rect(), &model, &mut intents);
+            if let Some(action) = LibraryAction::take(&ctx) {
+                received = Some(action);
+            }
+        });
+    };
+    frame(RawInput::default());
+    egui::DragAndDrop::set_payload(&ctx, SoundKind::Chain("Slate Punch"));
+    let pos = pos2(HEADER_WIDTH + 53., RULER_HEIGHT + 20.);
+    frame(RawInput {
+        events: vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            },
+        ],
+        ..Default::default()
+    });
+    assert!(
+        matches!(received,Some(LibraryAction{kind:SoundKind::Chain("Slate Punch"),target:LibraryTarget::Track(id)}) if id==track)
+    );
+    assert!(intents.actions.is_empty());
+}
+
+#[test]
 fn shell_dialogs_block_os_drops_until_dismissed() {
     for unsaved in [false, true] {
         let ctx = Context::default();
