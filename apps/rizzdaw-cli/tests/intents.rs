@@ -221,6 +221,51 @@ fn satisfied_and_refused_have_distinct_outcomes() {
 }
 
 #[test]
+#[ignore = "release CLI: apply real A7 prints, reload compressed projects and rebind every intent"]
+fn published_copies_rebind_as_no_ops_without_creating_more_files() {
+    for id in [
+        "harder-drop",
+        "add-fill",
+        "sidechain-bass",
+        "talking-bass",
+        "clear-mud",
+        "widen-chorus",
+        "half-time",
+        "add-build",
+    ] {
+        let song = Song::new(false);
+        let dir = song.root.path();
+        let proposal = song.request(id, &[], true);
+        let run = |args: &[&str]| {
+            let result = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
+                .current_dir(dir)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{id}: {args:?}: {result:?}");
+            serde_json::from_slice::<Value>(&result.stdout).unwrap()
+        };
+        // Only the ordinary apply command gets the recipe and a destination.
+        fs::write(dir.join("plan.json"), proposal["recipe"].to_string()).unwrap();
+        let applied = run(&["apply", "source.rizz.json", "plan.json", "copy.rizz"]);
+        assert_eq!(applied["dry_run"], false);
+        assert_eq!(applied["source_revision"], proposal["source_revision"]);
+        let saved = fs::read(dir.join("copy.rizz")).unwrap();
+        let pin = blake3::hash(&saved).to_string();
+        let entries = fs::read_dir(dir).unwrap().count();
+        let again = run(&["intents", "apply", id, "copy.rizz", "--revision", &pin]);
+        assert_eq!(again["source_revision"], pin);
+        assert_eq!(again["dry_run"], true);
+        assert_eq!(again["changed"], false, "{id}");
+        assert_eq!(again["actions"], 0);
+        assert_eq!(again.get("recipe"), Some(&Value::Null));
+        assert_eq!(fs::read_dir(dir).unwrap().count(), entries);
+        assert_eq!(fs::read(dir.join("copy.rizz")).unwrap(), saved);
+        assert_eq!(fs::read(dir.join("source.rizz.json")).unwrap(), song.bytes);
+    }
+}
+
+#[test]
 fn catalog_and_revision_checks_apply_to_changes_and_no_ops() {
     let song = Song::new(true);
     let invoke = |args: &[&str]| {
