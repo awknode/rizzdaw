@@ -164,8 +164,8 @@ impl Strip {
         self.intent(intent.action) == Some(intent)
     }
 }
-#[cfg(test)]
-pub(crate) fn fixture() -> Strip {
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn fixture() -> Strip {
     let source = TrackId::from_u128(2);
     Strip {
         revision: 4,

@@ -77,7 +77,7 @@ pub struct Snapshot {
     pub follower: Option<Depth>,
 }
 
-pub(crate) fn valid_span(desc: &ParamDesc, [low, base, high]: [f32; 3]) -> bool {
+pub fn valid_span(desc: &ParamDesc, [low, base, high]: [f32; 3]) -> bool {
     !desc.is_discrete() && 0. <= low && low <= base && base <= high && high <= 1.
 }
 

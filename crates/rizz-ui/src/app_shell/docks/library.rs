@@ -12,88 +12,13 @@ use super::{
 
 const AQUA: Color32 = theme::TRACK_COLORS[8];
 const ROW_HEIGHT: f32 = 40.;
-const ROOTS: [&str; 12] = [
-    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-];
 const DRAG_HINT: &str = "Drag to Arrange or Sampler";
 const NO_AUDIO: &str = "Preview disabled under null audio";
 const ADD_HINT: &str = "Add at playhead on selected track";
 
-pub use crate::vm::browser::SoundKind;
-
-#[derive(Debug)]
-pub struct Sample {
-    pub path: String,
-    pub name: String,
-    pub kind: SoundKind,
-    pub category: String,
-    pub factory: bool,
-    pub bpm: Option<f64>,
-    pub key: String,
-    pub tags: String,
-    pub genre: String,
-    pub character: String,
-    pub directory: String,
-    forge: Option<&'static rizz_dsp::forge::presets::Preset>,
-    search: String,
-}
-
-impl Sample {
-    /// Constructed on the index worker. Keep the exact path for import.
-    pub fn new(path: String, relative: &str) -> Self {
-        let (directory, name) = relative.rsplit_once(['/', '\\']).unwrap_or(("", relative));
-        Self {
-            path,
-            name: name.into(),
-            directory: directory.into(),
-            search: normalize(relative),
-            kind: SoundKind::Audio,
-            forge: None,
-            category: "Samples".into(),
-            factory: false,
-            bpm: None,
-            key: String::new(),
-            tags: String::new(),
-            genre: String::new(),
-            character: String::new(),
-        }
-    }
-
-    pub fn index_metadata(&mut self) {
-        if self.forge.is_none() {
-            self.index_facets();
-        }
-        self.search.push_str(&normalize(&format!(
-            " {} {} {} {} {} {}",
-            self.name,
-            self.category,
-            self.genre,
-            self.character,
-            self.summary(),
-            if self.factory { "factory" } else { "user" }
-        )));
-    }
-
-    fn summary(&self) -> String {
-        let mut parts = vec![];
-        if let Some(bpm) = self.bpm {
-            parts.push(format!("{bpm} BPM"));
-        }
-        for field in [&self.key, &self.tags, &self.directory] {
-            if !field.is_empty() {
-                parts.push(field.clone());
-            }
-        }
-        parts.join(" · ")
-    }
-}
-
-fn normalize(text: &str) -> String {
-    text.replace('\\', "/")
-        .replace('♯', "#")
-        .replace('♭', "b")
-        .to_lowercase()
-}
+use crate::vm::browser::catalog::ROOTS;
+pub use crate::vm::browser::{SoundKind, catalog::Sample};
+use unified::NativeRow;
 
 #[derive(Debug, Default, Clone)]
 pub struct Wave {
@@ -187,51 +112,28 @@ impl Results {
         }
         self.index = Arc::downgrade(samples);
         query.clone_into(&mut self.query);
-        let normalized = normalize(query);
-        let terms: Vec<_> = normalized.split_whitespace().collect();
-        self.rows.clear();
-        self.rows
-            .extend(samples.iter().enumerate().filter_map(|(i, sample)| {
-                let shelf = match self.shelf {
-                    1 => sample.factory,
-                    2 => !sample.factory,
-                    3 => self
-                        .favorites
-                        .upgrade()
-                        .is_some_and(|v| v.contains(&sample.path)),
-                    4 => self
-                        .recent
-                        .upgrade()
-                        .is_some_and(|v| v.contains(&sample.path)),
-                    _ => true,
-                };
-                (shelf
-                    && (self.category == 0
-                        || sample.category == CATEGORIES[self.category]
-                        || sample
-                            .sound_type()
-                            .eq_ignore_ascii_case(CATEGORIES[self.category].trim_end_matches('s')))
-                    && terms.iter().all(|&t| sample.matches_term(t)))
-                .then_some(i)
-            }));
-        if self.shelf == 4
-            && let Some(recent) = self.recent.upgrade()
-        {
-            self.rows
-                .sort_by_key(|&i| recent.iter().position(|p| p == &samples[i].path));
-        } else if self.sort != 0 {
-            self.rows.sort_by_cached_key(|&i| {
-                let item = &samples[i];
-                let group = match self.sort {
-                    2 => normalize(item.sound_type()),
-                    3 => normalize(&item.key),
-                    4 => normalize(item.forge.map_or(item.genre.as_str(), |p| p.genre)),
-                    5 => normalize(item.forge.map_or(item.character.as_str(), |p| p.character)),
-                    _ => String::new(),
-                };
-                (group, normalize(&item.name), i)
-            });
+        use crate::vm::browser::catalog::{Filter, Shelf, Sort};
+        let favorites = self.favorites.upgrade();
+        let recent = self.recent.upgrade();
+        Filter {
+            category: (self.category != 0).then(|| CATEGORIES[self.category]),
+            shelf: match self.shelf {
+                1 => Shelf::Factory,
+                2 => Shelf::User,
+                3 => Shelf::Favorites(favorites.as_deref().map_or(&[], Vec::as_slice)),
+                4 => Shelf::Recent(recent.as_deref().map_or(&[], Vec::as_slice)),
+                _ => Shelf::All,
+            },
+            sort: match self.sort {
+                0 => Sort::Original,
+                2 => Sort::Type,
+                3 => Sort::Key,
+                4 => Sort::Genre,
+                5 => Sort::Character,
+                _ => Sort::Name,
+            },
         }
+        .search(samples, query, &mut self.rows);
         true
     }
 
@@ -378,7 +280,7 @@ impl Results {
             }).response;
             ui.ctx().accesskit_node_builder(sort.id,|n|n.set_label(format!("Sort by: {}",order[self.sort])));
             let notes=ROOTS;
-            let mut key=SoundKind::audition_key(ui.ctx());
+            let mut key=LibraryView::audition_key(ui.ctx());
             let pitch=egui::ComboBox::from_id_salt("preview note").width(48.).truncate().selected_text(notes[(key%12) as usize]).show_ui(ui,|ui|{
                 for (i,label) in notes.into_iter().enumerate(){ui.selectable_value(&mut key,60+i as u8,label);}
             }).response.on_hover_text("Choose the audition tonic for Inspire, Forge, effects, music racks and key-tagged tonal audio. This sets the root note only; it does not detect project harmony or change major/minor mode.");
@@ -555,7 +457,19 @@ fn activation(ui: &Ui, r: &egui::Response, blocked: bool) -> Option<Activation> 
     r.clicked().then_some(Activation::Click)
 }
 
-impl Sample {
+trait SampleRow {
+    fn preview_action(&self, active: bool) -> DockAction;
+    fn menu(&self, ui: &mut Ui, active: bool, null_audio: bool, actions: &mut Vec<DockAction>);
+    fn row(
+        &self,
+        ui: &mut Ui,
+        view: &LibraryView,
+        popup: bool,
+        actions: &mut Vec<DockAction>,
+        width: f32,
+    );
+}
+impl SampleRow for Sample {
     fn preview_action(&self, active: bool) -> DockAction {
         if active {
             DockAction::StopPreview
@@ -962,7 +876,7 @@ mod tests {
         h.run_steps(3);
         assert!(h.query_by_label("Prism").is_none());
         assert!(h.state().actions.is_empty());
-        assert!(super::super::LibraryAction::take(&h.ctx).is_none());
+        assert!(super::super::LibraryMailbox::take(&h.ctx).is_none());
         h.get_by_label("Start.rizz").focus();
         h.run_steps(2);
         h.key_press(egui::Key::Enter);

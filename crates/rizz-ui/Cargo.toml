@@ -14,6 +14,7 @@ workspace = true
 [dependencies]
 rizz-core = { workspace = true }
 rizz-dsp = { workspace = true }
+rizz-vm.workspace = true
 rustfft = { workspace = true }
 egui = { workspace = true }
 egui-wgpu = { workspace = true }
@@ -23,5 +24,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+rizz-vm = { workspace = true, features = ["test-fixtures"] }
 eframe = { workspace = true, features = ["wgpu", "accesskit"] }
 egui_kittest = { workspace = true, features = ["wgpu", "snapshot"] }

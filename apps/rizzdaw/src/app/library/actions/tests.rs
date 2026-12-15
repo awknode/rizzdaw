@@ -158,7 +158,7 @@ fn browser_clean_style_enter_emits_one_new_song_request_without_launching_cli() 
                 app.shell
                     .ui_in_workspace(ui, &mut app.session, Workspace::default());
                 // Capture immediately before production dispatch, never run create().
-                requests.extend(LibraryAction::take(ui.ctx()));
+                requests.extend(LibraryMailbox::take(ui.ctx()));
             },
             (None, vec![]),
         );

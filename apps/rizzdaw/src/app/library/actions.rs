@@ -3,7 +3,8 @@ use crate::{RizzApp, Session, midi::Tone};
 use rizz_core::{Document, edit::DeviceTarget};
 use rizz_ui::{
     app_shell::docks::{
-        LibraryAction, LibraryTarget, MidiDestination, MidiPlacement, MidiSource, SoundKind,
+        LibraryAction, LibraryMailbox, LibraryTarget, MidiDestination, MidiPlacement, MidiSource,
+        SoundKind,
     },
     model::UiModel,
     toasts::Kind,
@@ -94,7 +95,7 @@ impl RizzApp {
     /// Drain once after the workspace paints. A locked frame discards input
     /// and postpones opening generated projects until the next safe frame.
     pub fn library_actions(&mut self, ctx: &egui::Context, blocked: bool) {
-        let action = LibraryAction::take(ctx);
+        let action = LibraryMailbox::take(ctx);
         let midi = MidiPlacement::take(ctx);
         let escape = self.files.escape_pressed(ctx);
         let cancel_drag = || {

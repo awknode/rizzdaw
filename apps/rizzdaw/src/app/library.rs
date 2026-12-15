@@ -475,7 +475,7 @@ impl Library {
     }
 
     pub(super) fn sync_tonic(&mut self, ctx: &egui::Context) {
-        let key = SoundKind::audition_key(ctx);
+        let key = LibraryView::audition_key(ctx);
         if key != self.key && self.keyed_preview {
             self.stop();
             self.view.wave = None;
