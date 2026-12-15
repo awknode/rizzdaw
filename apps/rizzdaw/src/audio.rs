@@ -1013,7 +1013,9 @@ mod tests {
         }
         let out = render();
         assert!(
-            out.chunks_exact(2)
+            out.as_chunks::<2>()
+                .0
+                .iter()
                 .all(|s| s[0].abs() > 0.1 && s[1].abs() < 1e-5)
         );
         assert!(!audio.pending());
