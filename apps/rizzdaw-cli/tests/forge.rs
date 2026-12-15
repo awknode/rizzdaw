@@ -153,6 +153,61 @@ mod dispatcher {
         assert_eq!(slot["patch"], expected);
         let reopened = call(&dir, &["inspect", "all.rizz"], "", true);
         assert_eq!(&reopened["tracks"][0]["forge"], slot);
+
+        // Re-edit the actual saved score. Only one inherited pattern goes
+        // away, and the slot, routes and every other override survive.
+        let switch = json!({"version":1,"actions":[{"op":"forge","track":"Bass",
+            "set":{"lfo3.pattern":null,"lfo3.sync":"free","lfo3.rate":0.5}}]})
+        .to_string();
+        let mut free = slot.clone();
+        let settings = &mut free["patch"]["set"];
+        settings.as_object_mut().unwrap().remove("lfo3.pattern");
+        settings["lfo3.sync"] = json!("free");
+        settings["lfo3.rate"] = json!(0.5);
+        let plan = call(&dir, &["plan", "all.rizz", "-"], &switch, true);
+        assert_eq!(plan["state"]["tracks"][0]["forge"], free);
+        let apply = call(
+            &dir,
+            &["apply", "all.rizz", "-", "free.rizz"],
+            &switch,
+            true,
+        );
+        assert_eq!(apply["state"]["tracks"][0]["forge"], free);
+        let inspect = call(&dir, &["inspect", "free.rizz"], "", true);
+        assert_eq!(inspect["tracks"][0]["forge"], free);
+    }
+
+    #[test]
+    fn invalid_pattern_edits_report_action_and_field_without_publication() {
+        let dir = source();
+        let input = dir.path().join("in.rizz");
+        let before = fs::read(&input).unwrap();
+        let first = json!({"op":"forge","track":"Bass","set":{
+            "lfo1.pattern":{"steps":[{"length":"1/4","rate":"1/8T"}]}}});
+        for (set, path) in [
+            (json!({"lfo1.sync":"free"}), "set.lfo1.pattern"),
+            (json!({"lfo1.pattern":false}), "set.lfo1.pattern"),
+            (
+                json!({"lfo1.pattern":null,"lfo1.rate":null}),
+                "set.lfo1.rate",
+            ),
+            (json!({"lfo01.pattern":null}), "set.lfo01.pattern"),
+            (json!({"lfo1.pattern":null,"osc2.pos":null}), "set.osc2.pos"),
+            (
+                json!({"lfo1.pattern":{"steps":[{"length":"1/4","rate":null}]}}),
+                "set.lfo1.pattern.steps[0].rate",
+            ),
+        ] {
+            let recipe = json!({"version":1,"actions":[first,
+                {"op":"forge","track":"Bass","set":set}]})
+            .to_string();
+            let reply = call(&dir, &["apply", "in.rizz", "-", "bad.rizz"], &recipe, false);
+            let error = &reply["error"];
+            assert_eq!(error["index"], 1, "{error}");
+            assert!(error["message"].as_str().unwrap().contains(path), "{error}");
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
+        assert_eq!(fs::read(input).unwrap(), before);
     }
 }
 
