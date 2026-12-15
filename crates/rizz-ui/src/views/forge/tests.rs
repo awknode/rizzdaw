@@ -1,11 +1,11 @@
 use super::*;
-use crate::vm::forge::{Mapping, Target};
+use crate::vm::forge::{Preset, Target};
 use egui_kittest::{Harness, kittest::Queryable};
 use rizz_core::{DeviceId, TrackId};
 
 #[test]
 fn forge_editor_pages_1280x720() {
-    use crate::vm::forge::{Preset, analysis::Frames};
+    use crate::vm::forge::analysis::Frames;
     use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
     use rizz_dsp::forge::recipes;
     let Some(path) = std::env::var_os("RIZZ_FORGE_CAPTURE") else {
@@ -17,11 +17,7 @@ fn forge_editor_pages_1280x720() {
     let mut editor = Editor::default();
     let mut draft = fixture();
     let maps = mappings();
-    let presets = [Preset {
-        name: draft.name().into(),
-        patch: draft.patch().clone(),
-        mappings: maps.clone(),
-    }];
+    let presets = bank(&draft);
     let basic = recipes::find("Basic").unwrap();
     let first = Frames::build(basic);
     let waveform = first.samples(0.5);
@@ -81,9 +77,9 @@ fn fixture() -> Draft {
 fn mappings() -> Vec<Mapping> {
     [
         ("Wobble Rate", "lfo1.sync"),
-        ("Depth", "matrix.1.depth"),
+        ("Wobble Depth", "matrix.1.depth"),
         ("Grit", "filter1.drive"),
-        ("Vowel", "filter1.vowel"),
+        ("Vowel/Table", "osc1.pos"),
     ]
     .into_iter()
     .map(|(label, key)| Mapping {
@@ -117,7 +113,7 @@ fn narrow_editor_accessible_controls_and_cancel() {
             (Editor::default(), d, None),
         );
     h.run_steps(3);
-    h.get_by_label("Depth · matrix.1.depth");
+    h.get_by_label("Wobble Depth · matrix.1.depth");
     h.get_by_label("Filter").click();
     h.run_steps(3);
     assert!(h.get_by_label("Cutoff · filter1.cutoff").rect().right() <= 440.);
@@ -125,4 +121,81 @@ fn narrow_editor_accessible_controls_and_cancel() {
     h.run_steps(3);
     assert_eq!(h.state().2, Some(Action::Cancel));
     assert_eq!(h.state().1.patch(), &before);
+}
+
+fn bank(d: &Draft) -> Vec<Preset> {
+    (1..=128)
+        .map(|n| {
+            let name = if n == 1 {
+                d.name().to_owned()
+            } else {
+                format!("Study {n:03}")
+            };
+            let mut patch = d.patch().clone();
+            patch["preset"] = json!(name);
+            Preset {
+                name,
+                patch,
+                mappings: mappings(),
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn full_bank_search_and_page_switches_keep_controls_reachable() {
+    for width in [440., 1280.] {
+        let mut draft = fixture();
+        draft.set_plain("filter1.drive", 27.).unwrap();
+        draft.set_plain("matrix.1.depth", -0.75).unwrap();
+        let original = draft.patch().clone();
+        let presets = bank(&draft);
+        let maps = mappings();
+        let mut h = Harness::builder()
+            .with_size(vec2(width, 720.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                move |ui, (e, d): &mut (Editor, Draft)| {
+                    e.show(
+                        ui,
+                        d,
+                        Inputs {
+                            presets: &presets,
+                            mappings: &maps,
+                            waveform: &[0., 1., -1., 0.],
+                        },
+                    );
+                },
+                (Editor::default(), draft),
+            );
+        h.run_steps(3);
+        assert_eq!(h.state().1.patch(), &original);
+        assert_eq!(h.state().1.request().unwrap().grit, None);
+        for label in [
+            "Grit · filter1.drive",
+            "Vowel/Table · osc1.pos",
+            "Macro 8 · macro8",
+        ] {
+            let rect = h.get_by_label(label).rect();
+            assert!(rect.right() <= width, "{label}: {rect:?}");
+            if width == 1280. {
+                assert!(rect.bottom() < 720., "{label}: {rect:?}");
+            }
+        }
+        h.get_by_label("Find preset").click();
+        h.run_steps(2);
+        h.event(egui::Event::Text("study 128".into()));
+        h.run_steps(2);
+        h.get_by_label("Choose preset").click();
+        h.run_steps(3);
+        h.get_by_label("Study 128").click();
+        h.run_steps(3);
+        assert_eq!(h.state().1.name(), "Study 128");
+        for page in ["Oscillators", "Filter", "Mod", "Simple"] {
+            h.get_by_label(page).click();
+            h.run_steps(3);
+            assert_eq!(h.state().1.patch()["set"], original["set"]);
+            assert_eq!(h.state().1.request().unwrap().grit, None);
+        }
+    }
 }

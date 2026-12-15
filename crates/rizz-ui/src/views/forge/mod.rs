@@ -238,7 +238,7 @@ impl Editor {
                     let response = ui.add(
                         Knob::new(&mut x, min..=max, &label)
                             .caption(caption)
-                            .diameter(if performance.is_some() { 82. } else { 68. })
+                            .diameter(if performance.is_some() { 78. } else { 68. })
                             .default_value(d.default)
                             .unit(unit)
                             .bipolar(min < 0.)
@@ -289,7 +289,7 @@ impl Editor {
                     ui.vertical(|ui| {
                         ui.colored_label(theme::TEXT_DIM, caption);
                         let r = egui::ComboBox::from_id_salt(key)
-                            .width(134.)
+                            .width(if rate { 112. } else { 134. })
                             .selected_text(if patterned {
                                 "Pattern"
                             } else {

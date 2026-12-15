@@ -1,6 +1,82 @@
 use super::*;
 
 #[test]
+fn factory_pattern_removal_survives_reexpansion() {
+    let mut draft = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let pattern = json!({"steps":[{"length":"1/2","rate":"1/4"}]});
+    let preset = Preset {
+        name: "Bass · Orbit".into(),
+        patch: json!({"version":1,"preset":"Orbit","set":{"lfo1.pattern":pattern,"lfo2.pattern":pattern,"lfo1.sync":"1/8"}}),
+        mappings: vec![],
+    };
+    for rate in ["1/4", "1/8", "1/8T", "1/16"] {
+        draft.select(&preset).unwrap();
+        assert!(draft.wobble_rate("1/32").is_err());
+        assert_eq!(draft.patch(), &preset.patch);
+        draft.wobble_rate(rate).unwrap();
+        let req = draft.request().unwrap();
+        assert!(req.replace);
+        assert_eq!(req.body["preset"], "Orbit");
+        assert_eq!(req.body["set"]["lfo1.sync"], rate);
+        assert_eq!(req.body["set"].get("lfo1.pattern"), Some(&Value::Null));
+        assert_eq!(req.body["set"]["lfo2.pattern"], pattern);
+        assert_eq!(req.grit, None);
+    }
+    draft.select(&preset).unwrap();
+    draft.pattern("lfo2.pattern", None).unwrap();
+    let body = draft.request().unwrap().body;
+    assert_eq!(body["set"].get("lfo2.pattern"), Some(&Value::Null));
+    assert_eq!(body["set"]["lfo1.pattern"], pattern);
+}
+
+#[test]
+fn performance_ranges_are_distinct_from_registry_and_grit_is_explicit() {
+    let map = |label: &str, key: &str| Mapping {
+        label: label.into(),
+        key: key.into(),
+    };
+    let grit = map("Grit", "filter1.drive");
+    let depth = map("Wobble Depth", "matrix.1.depth");
+    let vowel = map("Vowel/Table", "osc1.pos");
+    let patch = json!({"version":1,"preset":"Orbit","set":{"filter1.drive":0.75},"route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.4}]});
+    let mut d = Draft::new(target(), patch.clone()).unwrap();
+    assert!(d.request().is_none());
+    d.set_plain("filter1.drive", 36.).unwrap();
+    d.set_plain("matrix.1.depth", -1.).unwrap();
+    assert_eq!(d.request().unwrap().grit, None);
+    for (m, max) in [(&grit, 18.), (&depth, 0.5), (&vowel, 1.)] {
+        assert!(d.performance(m, max + 0.01).is_err());
+        assert!(d.performance(m, -0.01).is_err());
+    }
+    assert_eq!(d.request().unwrap().grit, None);
+    d.performance(&depth, 0.5).unwrap();
+    d.performance(&vowel, 0.875).unwrap();
+    let req = d.request().unwrap();
+    assert_eq!(req.body["set"]["matrix.1.depth"], 0.75);
+    assert_eq!(req.last_touched, Some("osc1.pos"));
+    assert_eq!(req.body["set"]["osc1.pos"], 0.875);
+    assert_eq!(req.grit, None);
+    assert!(req.body.get("preset").is_none());
+    for (db, normalized) in [(0., 0.), (9., 0.5), (18., 1.)] {
+        d.performance(&grit, db).unwrap();
+        d.set_plain("macro1", 0.125).unwrap();
+        let req = d.request().unwrap();
+        assert_eq!(req.grit, Some(normalized));
+        assert_eq!(req.body["set"]["filter1.drive"], normalized / 2.);
+    }
+    d.select(&Preset {
+        name: "Orbit".into(),
+        patch,
+        mappings: vec![],
+    })
+    .unwrap();
+    assert_eq!(d.request().unwrap().grit, None);
+    d.performance(&grit, 9.).unwrap();
+    d.cancel();
+    assert!(d.request().is_none());
+}
+
+#[test]
 fn inherited_pattern_requires_explicit_removal_and_preserves_steps() {
     let steps = json!({"steps":[{"length":"1/2","rate":"1/8T"},{"length":"1/4","rate":"hold"}]});
     let patch = json!({"version":1,"set":{"lfo1.sync":"1/4","lfo1.pattern":steps,"lfo1.global":true,"lfo1.step.32.value":0.125}});
