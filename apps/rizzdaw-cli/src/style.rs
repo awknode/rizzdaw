@@ -327,12 +327,31 @@ fn routing(pack: &Value, roles: &BTreeSet<&str>, actions: &mut Vec<Value>) -> Re
     insert(&mix["master"], None, actions).map_err(|e| format!("mix.master: {e}"))
 }
 
+fn roll(mut rack: rizz_engine::rack::Rack) -> Result<Vec<Value>> {
+    if rack.length != 64 {
+        return Err("snare_roll requires a four-bar rack".into());
+    }
+    let mut halves = crate::rack::apply_build(&mut rack, 8)?;
+    // Leave three silent sixteenths after the last double stroke.
+    let last = halves.last_mut().ok_or("missing build ending")?;
+    let snare = last
+        .pads
+        .iter_mut()
+        .find(|p| p.sound == "snare")
+        .ok_or("missing build snare")?;
+    snare.page_mut(3)[13..].fill(0);
+    snare.expression[3].ratchets[13..].fill(1);
+    last.validate()?;
+    Ok(halves.into_iter().map(|r| json!(r)).collect())
+}
+
 pub(crate) fn generate(pack: &Value, seed: u64) -> Result<Value> {
     let schema: Value = serde_json::from_str(SCHEMA).map_err(|e| e.to_string())?;
     shape(&schema, &schema, pack, "style")?;
     let swing = metadata(pack)?;
     let tracks = array(&pack["tracks"]);
     let mut roles = BTreeSet::new();
+    let mut rolls = BTreeMap::new();
     let mut actions = Vec::new();
     for t in tracks {
         let role = text(&t["role"]);
@@ -357,7 +376,15 @@ pub(crate) fn generate(pack: &Value, seed: u64) -> Result<Value> {
             if drum.pads.iter().any(|p| p.sound.starts_with("slice:")) {
                 return Err(format!("{role}.source.rack: slice pads require a sample"));
             }
-            actions.push(json!({"op":"rack","rack":rack}));
+            if t["build"] == "snare_roll" {
+                let halves = roll(drum)?;
+                actions.push(json!({"op":"rack","rack":halves[0]}));
+                rolls.insert(role, halves);
+            } else {
+                actions.push(json!({"op":"rack","rack":rack}));
+            }
+        } else if t["build"] == "snare_roll" {
+            return Err(format!("{role}: snare_roll requires a rack"));
         }
     }
     for hint in array(&pack["agent"]) {
@@ -382,6 +409,9 @@ pub(crate) fn generate(pack: &Value, seed: u64) -> Result<Value> {
                 .find(|t| t["role"] == role)
                 .ok_or_else(|| format!("sections[{index}].active: unknown role {role}"))?;
             used.insert(role);
+            if rolls.contains_key(role) && count != 8 {
+                return Err(format!("{role}: snare_roll requires eight bars"));
+            }
             let name = format!("Part {}", index + 1);
             let mut clip =
                 json!({"track":role,"name":name,"start_ticks":bars*3840,"length_ticks":count*3840});
@@ -411,6 +441,9 @@ pub(crate) fn generate(pack: &Value, seed: u64) -> Result<Value> {
             };
             for offset in (0..count).step_by(stride as usize) {
                 let mut item = clip.clone();
+                if let Some(halves) = rolls.get(role) {
+                    item["rack"] = halves[(offset / stride) as usize].clone();
+                }
                 if offset != 0 {
                     item["name"] = json!(format!("{name} +{offset}"));
                 }

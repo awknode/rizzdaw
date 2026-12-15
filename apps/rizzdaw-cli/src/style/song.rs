@@ -164,8 +164,7 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
         }
     }
     let mut rows: BTreeMap<&str, Vec<Arc<Clip>>> = BTreeMap::new();
-    // A rack is fixed per role. Its dry print is independent of placement,
-    // clip gain and section; only a truncated final occurrence needs new PCM.
+    // Share dry prints only across identical rack snapshots and spans.
     let mut drum_media = BTreeMap::new();
     let mut at = 0;
     let mut cues = Vec::new();
@@ -202,16 +201,27 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
                     .filter(|n| matches!(*n, 16 | 32 | 64))
                     .ok_or("Invalid rack length")?
                     / 16;
-                let mut data = json!({"org.rizzdaw.rack":rack});
-                data.sort_all_objects();
-                let ext = Passthrough::from_json(data.to_string());
                 for start in (0..len).step_by(stride as usize) {
                     count += 1;
                     if count > 128 {
                         return Err("style exceeds 128 clips".into());
                     }
                     let span = stride.min(len - start);
-                    let media = *drum_media.entry((role, span)).or_insert_with(MediaId::new);
+                    let placement = if start == 0 {
+                        name.clone()
+                    } else {
+                        format!("{name} +{start}")
+                    };
+                    let row = array(&plan["clips"])
+                        .iter()
+                        .find(|c| c["track"] == role && c["name"] == placement)
+                        .ok_or("Missing rack placement")?;
+                    let mut data = json!({"org.rizzdaw.rack":row.get("rack").unwrap_or(rack)});
+                    data.sort_all_objects();
+                    let key = data.to_string();
+                    let media = *drum_media
+                        .entry((role, span, key.clone()))
+                        .or_insert_with(MediaId::new);
                     let clip = Clip::new(
                         ClipId::new(),
                         media,
@@ -226,7 +236,7 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
                     ))
                     .with_gain_db(gain)
                     .map_err(message)?
-                    .with_passthrough(ext.clone());
+                    .with_passthrough(Passthrough::from_json(key));
                     rows.entry(role).or_default().push(Arc::new(clip));
                 }
                 continue;

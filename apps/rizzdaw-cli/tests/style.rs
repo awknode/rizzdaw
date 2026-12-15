@@ -48,6 +48,41 @@ fn dubstep_plan_is_seeded_and_keeps_real_sources_and_the_drop_grid() {
     let plan = cli(root, &args, None, true);
     assert_eq!(plan, cli(root, &args, None, true));
     assert_eq!(plan["bars"], 64);
+    let clips = plan["clips"].as_array().unwrap();
+    assert_eq!(clips.len(), 47);
+    let rolls: Vec<_> = clips.iter().filter(|c| c["track"] == "perc").collect();
+    assert_eq!(rolls.len(), 4);
+    for (clip, bar) in rolls.iter().zip([16, 20, 48, 52]) {
+        assert_eq!(clip["start_ticks"], bar * 3840);
+        assert_eq!(clip["length_ticks"], 4 * 3840);
+    }
+    assert_eq!(rolls[0]["rack"], rolls[2]["rack"]);
+    assert_eq!(rolls[1]["rack"], rolls[3]["rack"]);
+    let first = &rolls[0]["rack"]["pads"][0];
+    let last = &rolls[1]["rack"]["pads"][0];
+    assert_eq!(
+        first["steps"],
+        json!([48, 0, 0, 0, 0, 0, 0, 0, 48, 0, 0, 0, 0, 0, 0, 0])
+    );
+    assert_eq!(
+        last["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|v| **v != 0)
+            .count(),
+        8
+    );
+    assert_eq!(
+        last["extra"][2],
+        json!([
+            124, 124, 124, 124, 124, 124, 124, 124, 124, 124, 124, 124, 124, 0, 0, 0
+        ])
+    );
+    assert_eq!(
+        last["expression"][3]["ratchets"],
+        json!([2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1])
+    );
     assert_eq!(plan["pack"]["meta"]["bpm"]["default"], 140);
     let sections = plan["pack"]["sections"].as_array().unwrap();
     assert_eq!(

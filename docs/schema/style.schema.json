@@ -20,6 +20,7 @@
       "type":"object","additionalProperties":false,"required":["role","source","chain","mix"],
       "properties":{
         "role":{"$ref":"#/$defs/role"},"chain":{"$ref":"#/$defs/chain"},
+        "build":{"enum":["snare_roll"],"description":"Generate each eight-bar appearance from the four-bar rack template; use the rack on each scaffold clip."},
         "modulators":{"type":"array","minItems":1,"maxItems":8,"items":{"$ref":"#/$defs/motion"}},
         "source":{"oneOf":[
           {"type":"object","additionalProperties":false,"required":["compose"],"properties":{
