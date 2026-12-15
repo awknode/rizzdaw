@@ -132,6 +132,50 @@ fn render(manual: f32, lane: bool, moving: bool, monitor: Option<f32>, block: us
 }
 
 #[test]
+fn disappearing_mappings_leave_the_lane_dormant_until_restored() {
+    let (mut p, id) = setup(0.5, true, true);
+    let original = p.track(id);
+    let lanes = Lanes::read(&original).unwrap();
+    let mut data: serde_json::Value =
+        serde_json::from_str(original.passthrough().as_json().unwrap()).unwrap();
+    let mut rack = MusicRack::read(&original).unwrap().unwrap();
+    for chain in &mut rack.chains {
+        let pan = chain
+            .stages
+            .last_mut()
+            .unwrap()
+            .params
+            .get_mut("pan")
+            .unwrap();
+        pan.mapping = None;
+        pan.value = 0.125;
+    }
+    data[MusicRack::KEY] = json!(rack);
+    p.replace_track(
+        original
+            .clone()
+            .with_passthrough(Passthrough::from_json(data.to_string())),
+    );
+    let dormant = Arc::new(compile(&p.doc, &p.media, &Meter, &NoPlugins, cfg(512)).unwrap());
+    assert_eq!(dormant.rack_macro_ranges(id), [None; 8]);
+    dormant.preview_macro(id, "rack.macro.8", Some(1.));
+    let mut driver = OfflineRenderer::new(dormant, 512).unwrap();
+    let (mut l, mut r) = ([0.; 1024], [0.; 1024]);
+    assert_no_alloc(|| driver.render_into(&mut l, &mut r));
+    assert!(l[64..].iter().all(|&v| v == 0.25));
+    assert_eq!(Lanes::read(&p.track(id)).unwrap(), lanes);
+    p.replace_track(original);
+    let restored = Arc::new(compile(&p.doc, &p.media, &Meter, &NoPlugins, cfg(512)).unwrap());
+    let mut driver = OfflineRenderer::new(restored.clone(), 512).unwrap();
+    assert_no_alloc(|| driver.render_into(&mut l, &mut r));
+    assert_eq!((l[563], l[564], l[814]), (0.25, -0.75, -0.25));
+    assert_eq!(
+        restored.rack_macro_ranges(id)[7],
+        Some([0.625, 0.75, 0.875])
+    );
+}
+
+#[test]
 fn compensated_steps_match_manual_with_no_modulators() {
     let low = render(0.25, false, false, None, 256);
     let high = render(0.75, false, false, None, 256);
