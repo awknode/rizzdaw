@@ -30,15 +30,38 @@ pub struct Tables {
 #[derive(Clone, Copy, Default)]
 pub(super) struct Mip {
     rate: f64,
-    level: usize,
+    // 0..LEVELS (11 for a 2048-sample cycle). Keep each lane's key and
+    // interpolation coordinates together in 16 bytes on 64-bit hosts.
+    level: u8,
     mix: f32,
     valid: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct Morph {
     base: usize,
     mix: f32,
+}
+
+// One coordinate per oscillator, shared by all its lanes. The default key
+// (position +0, last frame 0) really does map to base 0 and mix +0. No
+// sample data or references survive a change of bank.
+#[derive(Default)]
+pub(super) struct MorphCache {
+    key: [u32; 2],
+    value: Morph,
+}
+
+impl MorphCache {
+    #[inline]
+    pub(super) fn resolve(&mut self, tables: &Tables, pos: f32) -> Morph {
+        let key = [pos.to_bits(), tables.last_frame.to_bits()];
+        if self.key != key {
+            self.value = tables.morph(pos);
+            self.key = key;
+        }
+        self.value
+    }
 }
 
 // Periodic Catmull-Rom: four taps suppress resampling images at fractional
@@ -219,7 +242,7 @@ impl Tables {
     }
 
     #[inline]
-    pub(super) fn morph(&self, pos: f32) -> Morph {
+    fn morph(&self, pos: f32) -> Morph {
         let frame = if pos.is_nan() { 0. } else { pos.clamp(0., 1.) } * self.last_frame;
         let index = frame as u32;
         Morph {
@@ -261,12 +284,12 @@ impl Tables {
                 - 1.;
             *mip = Mip {
                 rate: cycles_per_sample,
-                level: octave as usize,
+                level: octave as u8,
                 mix: octave.fract() as f32,
                 valid: true,
             };
         }
-        let level = mip.level;
+        let level = usize::from(mip.level);
         let mix = mip.mix;
         let x = phase * CYCLE as f64;
         // Both coordinates are nonnegative and bounded by CYCLE or MAX_FRAMES.

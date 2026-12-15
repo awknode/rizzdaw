@@ -1,6 +1,6 @@
 use super::{
     Seed,
-    tables::{Mip, Tables},
+    tables::{Mip, MorphCache, Tables},
 };
 
 #[derive(Clone, Copy)]
@@ -32,6 +32,7 @@ pub trait Oscillator: Send {
 
 #[derive(Default)]
 pub struct Osc {
+    morph: MorphCache,
     phases: [f64; 16],
     mips: [Mip; 16],
     stack: Stack,
@@ -176,7 +177,7 @@ impl Oscillator for Osc {
             let rate = step.clamp(-0.5, 0.5);
             let phase = self.phases[0];
             self.phases[0] = advance_phase(phase, rate);
-            let morph = tables.morph(p.pos);
+            let morph = self.morph.resolve(tables, p.pos);
             let sample = if matches!(p.warp, Warp::None) {
                 tables.read_carrier(phase, morph, rate, &mut self.mips[0])
             } else {
@@ -203,7 +204,7 @@ impl Osc {
     ) -> [f32; 2] {
         let amount = f64::from(unit(p.amount));
         self.stack.update(p, n);
-        let morph = tables.morph(p.pos);
+        let morph = self.morph.resolve(tables, p.pos);
         let mut out = [0.; 2];
         let mut separate = 0.;
         for (i, phase) in self.phases[..n].iter_mut().enumerate() {
@@ -335,6 +336,52 @@ mod tests {
     }
 
     #[test]
+    fn held_morph_follows_bank_geometry_and_reads_current_samples() {
+        let wave = sine();
+        let inverted = wave.map(|x| -x);
+        let banks = [
+            Tables::build(&[wave]).unwrap(),
+            Tables::build(&[wave, inverted, wave]).unwrap(),
+            Tables::build(&[inverted, wave, inverted]).unwrap(),
+            Tables::build(&[wave, inverted]).unwrap(),
+        ];
+        let mut osc = Osc::default();
+        let mut reference = Osc::default();
+        crate::alloc_guard::assert_no_alloc(|| {
+            for i in 0..4096 {
+                let bank = &banks[(i / 43) % banks.len()];
+                let p = OscParams {
+                    pos: [0., 0.5, 1., -0., 0.3125, f32::NAN, 1.1, -0.1][(i / 131) % 8],
+                    unison: if i % 211 < 117 { 1 } else { 5 },
+                    warp: if i % 97 < 70 { Warp::None } else { Warp::Bend },
+                    amount: 0.4,
+                    random: 0.75,
+                    ..P
+                };
+                if i % 953 == 0 {
+                    let seed = Seed {
+                        note_tick: i as i64,
+                        key: 42,
+                    };
+                    osc.reset(seed);
+                    reference.reset(seed);
+                }
+                let rate = if i % 53 < 11 { -0.008 } else { 0.002 };
+                reference.morph = MorphCache::default();
+                let expected = reference.next(bank, rate, p);
+                if i % 79 < 15 {
+                    osc.advance_silent(bank, rate, p);
+                } else {
+                    assert_eq!(
+                        osc.next(bank, rate, p).map(f32::to_bits),
+                        expected.map(f32::to_bits)
+                    );
+                }
+            }
+        });
+    }
+
+    #[test]
     fn silent_motion_and_cached_stacks_match_continuously_rendered_uncached_lanes() {
         let bank = Tables::build(&[sine(), sine().map(|x| -x)]).unwrap();
         let mut fast = Osc::default();
@@ -362,6 +409,7 @@ mod tests {
                     spread: if i < 1664 { 0.2 } else { 0.9 },
                 };
                 reference.stack.key = None;
+                reference.morph = MorphCache::default();
                 reference.mips.fill(Mip::default());
                 let expected = reference.next(&bank, step, p);
                 if i % 137 < 71 {
