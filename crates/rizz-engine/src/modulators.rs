@@ -1286,6 +1286,51 @@ mod tests {
     }
 
     #[test]
+    fn bounded_sine_tracks_first_bar_and_repeats_exactly_on_transport_wrap() {
+        let mut v = payload();
+        let steps = ["1/4", "1/8", "1/8T", "1/16"].map(|rate| json!({"length":"1/4","rate":rate}));
+        v["modulators"][0]["source"] = json!({"type":"lfo","shape":"sine","sync":"1/4","retrigger":"transport","phase_deg":90.,
+            "depth_window":{"start_tick":3840,"end_tick":15360},"pattern":{"mode":"reset","steps":steps}});
+        for bpm in [140., 150.] {
+            let mut plan = resolve(&track(), v.clone(), &[])
+                .compile(48000, bpm, 8, &[])
+                .unwrap();
+            let frames = 48000. * 60. / bpm;
+            let edge = |beat: usize| (beat as f64 * frames).round() as i64;
+            let mut first = vec![0; (edge(8) - edge(4)) as usize];
+            crate::alloc_guard::assert_no_alloc(|| {
+                for pass in 0..2 {
+                    for at in [edge(4) - 1, edge(16), edge(16) + 1] {
+                        plan.push(at, &[]);
+                        assert!(plan.write(0, 0, at, 800.).is_none());
+                    }
+                    for i in 0..4 {
+                        for at in edge(4 + i)..edge(5 + i) {
+                            plan.push(at, &[]);
+                            let x = plan.states[0].get(0).unwrap();
+                            assert_eq!(x.at, at);
+                            // Sine at +90 degrees; 1, 2, 3, 4 cycles per quarter.
+                            let beats = (at as f64 / frames - (4 + i) as f64).max(0.);
+                            let expected = (std::f64::consts::TAU * beats * (i + 1) as f64).cos();
+                            assert!(
+                                (f64::from(x.value) - expected).abs() < 1e-6,
+                                "{bpm} {at} {} vs {expected}",
+                                x.value
+                            );
+                            let saved = &mut first[(at - edge(4)) as usize];
+                            if pass == 0 {
+                                *saved = x.value.to_bits();
+                            } else {
+                                assert_eq!(*saved, x.value.to_bits());
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    #[test]
     fn square_absolute_edges() {
         // At 140 BPM half a cycle takes 6857+1/7 frames. At 150 BPM
         // a one-degree advance moves 6400 to 6364+4/9. Both round down.

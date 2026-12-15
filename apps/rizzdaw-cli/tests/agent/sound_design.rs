@@ -186,26 +186,35 @@ fn wobble_rejects_malformed_clocks_ranges_and_ambiguous_owners_before_writing() 
 
 #[test]
 fn wobble_beat_detector_hears_the_requested_bar_after_saved_forge_reprint() {
+    for bpm in [140., 150.] {
+        check_sustained_c1(bpm);
+    }
+}
+
+fn check_sustained_c1(bpm: f64) {
     use rizz_engine::analysis::{spectral, wobble};
+    let edge = |beat: usize| (beat as f64 * 60. * 48000. / bpm).round() as usize;
     let s = Session::new();
     let mut source = s.data("in.rizz.json");
     let track = &mut source["project"]["tracks"][0];
     track["devices"] = json!([]);
     let clip = &mut track["clips"][0];
-    clip["length_ticks"] = json!(7680);
+    clip["length_ticks"] = json!(19200);
     let midi = &mut clip["org.rizzdaw.pattern"]["midi"];
-    midi["bars"] = json!(2);
-    midi["notes"] = json!([{"start":0,"duration":7680,"key":24,"velocity":100}]);
+    midi["bars"] = json!(5);
+    midi["notes"] = json!([{"start":0,"duration":19200,"key":24,"velocity":100}]);
     fs::write(s.0.join("in.rizz.json"), source.to_string()).unwrap();
     let synth = json!({"op":"forge","track":"Lead","set":{
         "osc1.table":"Basic","osc1.pos":1.,"osc1.level":0.45,"filter1.mode":"low",
         "filter1.cutoff":0.2,"filter1.resonance":0.35}});
-    let tempo = json!({"op":"tempo","bpm":150});
-    let draft = json!({"version":1,"actions":[tempo,synth,action()]});
+    let tempo = json!({"op":"tempo","bpm":bpm});
+    let mut motion = action();
+    motion["bars"] = json!([2, 4]);
+    let draft = json!({"version":1,"actions":[tempo,synth,motion]});
     s.call(&["plan", "in.rizz.json", "-"], &draft.to_string(), true);
     assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1);
     s.apply(json!([tempo, synth]), true);
-    let recipe = json!({"version":1,"actions":[action()]}).to_string();
+    let recipe = json!({"version":1,"actions":[motion]}).to_string();
     let old = fs::read(s.0.join("out.rizz")).unwrap();
     s.call(&["plan", "out.rizz", "-"], &recipe, true);
     s.call(&["apply", "out.rizz", "-", "edit.rizz"], &recipe, true);
@@ -226,33 +235,56 @@ fn wobble_beat_detector_hears_the_requested_bar_after_saved_forge_reprint() {
         let plan = compile(&loaded.document, &cache, &host, &NoPlugins, cfg).unwrap();
         assert_eq!(plan.device_available(id), Some(true));
         let mut player = OfflineRenderer::new(plan.into(), 480).unwrap();
-        let (l, r) = player.render(9 * 19200);
-        l.into_iter()
-            .zip(r)
-            .map(|(a, b)| (f64::from(a) + f64::from(b)) * 0.5)
-            .collect::<Vec<_>>()
+        player.render(edge(20))
     };
     let before = render("out.rizz");
     let after = render("edit.rizz");
-    assert_eq!(before[..76800], after[..76800]);
-    assert!(
-        before[76800..]
-            .iter()
-            .zip(&after[76800..])
-            .any(|(a, b)| (a - b).abs() > 0.001)
-    );
-    let report = spectral::analyze(&after, 48000, 0..after.len(), Some(150.)).unwrap();
-    for (i, label) in ["1/4", "1/8", "1/8T", "1/16"].iter().enumerate() {
-        let beat = (4 + i) * 19200..(5 + i) * 19200;
+    for (dry, wet) in [(&before.0, &after.0), (&before.1, &after.1)] {
+        assert!(
+            dry[..edge(4)]
+                .iter()
+                .zip(wet)
+                .all(|(x, y)| x.to_bits() == y.to_bits())
+        );
+        assert!(
+            dry[edge(4)..edge(8)]
+                .iter()
+                .zip(&wet[edge(4)..])
+                .any(|(x, y)| (x - y).abs() > 0.001)
+        );
+        // The depth ends exactly at beat 16; a stateful filter and its
+        // destination ramp still ring out. Compare after one settling beat.
+        assert!(
+            dry[edge(17)..]
+                .iter()
+                .zip(&wet[edge(17)..])
+                .all(|(x, y)| x.to_bits() == y.to_bits())
+        );
+    }
+    let mono: Vec<_> = after
+        .0
+        .iter()
+        .zip(&after.1)
+        .map(|(&l, &r)| (f64::from(l) + f64::from(r)) * 0.5)
+        .collect();
+    let report = spectral::analyze(&mono, 48000, 0..mono.len(), Some(bpm)).unwrap();
+    let detect = |n| {
+        let beat = edge(n)..edge(n + 1);
         let envelope: Vec<_> = report
             .frames
             .iter()
             .filter(|f| beat.contains(&(f.at_sample as usize)))
             .map(|f| f.wobble_dbfs)
             .collect();
-        let detected = wobble::detect(&envelope, 150.);
-        println!("A7 {label}: {detected:?}");
+        wobble::detect(&envelope, bpm)
+    };
+    // The first centered spectra include the preceding unmodulated C1.
+    // Keep that diagnostic, but measure a complete interior bar as in M7.
+    println!("A7 {bpm} BPM activation 1/4: {:?}", detect(4));
+    for (i, label) in ["1/4", "1/8", "1/8T", "1/16"].iter().enumerate() {
+        let detected = detect(8 + i);
+        println!("A7 {bpm} BPM interior {label}: {detected:?}");
         assert_eq!(detected.division, *label);
-        assert!((detected.rate_hz.unwrap() / ((i + 1) as f64 * 2.5) - 1.).abs() <= 0.03);
+        assert!((detected.rate_hz.unwrap() / ((i + 1) as f64 * bpm / 60.) - 1.).abs() <= 0.03);
     }
 }
