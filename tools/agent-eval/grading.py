@@ -354,10 +354,11 @@ def grade(task, data):
             check('half_time_kicks', len(kicks), 6, 6)
             rate = data['master']['sample_rate_hz']
             gap = rate * 120 / 140
-            check('kick_grid_error_seconds', max(abs(k['at_sample'] - (i + .25) * gap)
-                                                  for i, k in enumerate(kicks)) / rate, 0, .05)
-            check('max_kick_spacing_error', max(abs((b['at_sample'] - a['at_sample']) / gap - 1)
-                                                 for a, b in zip(kicks, kicks[1:])), 0, .05)
+            grid_errors = (abs(k['at_sample'] - (i + .25) * gap) / rate for i, k in enumerate(kicks))
+            spacing_errors = (abs((b['at_sample'] - a['at_sample']) / gap - 1)
+                              for a, b in zip(kicks, kicks[1:]))
+            check('kick_grid_error_seconds', max(grid_errors, default=None), 0, .05)
+            check('max_kick_spacing_error', max(spacing_errors, default=None), 0, .05)
         elif task == 'house':
             require('pump_source', route('bass')['duck_from'] == tracks['kick']['id'])
             check('kick_count', len(data['master']['kicks']), 32, 32)

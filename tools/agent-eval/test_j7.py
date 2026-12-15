@@ -75,6 +75,15 @@ class J7(unittest.TestCase):
             grade = score(record)
             self.assertEqual(grade['passed'], passed, grade['failures'])
             j7.verify(log, grade, data, data['render'], data['master'])
+        data['master']['summary']['sidechain_dip_db'] = 3
+        for count in (1, 0):
+            data['master']['kicks'] = data['master']['kicks'][:count]
+            grade = score(record)
+            expected = {'half_time_kicks', 'max_kick_spacing_error'}
+            if count == 0:
+                expected.add('kick_grid_error_seconds')
+            self.assertEqual(set(grade['failures']), expected)
+            j7.verify(log, grade, data, data['render'], data['master'])
         for invalid in [dict(data, final='d'*64), dict(data, errors=['timeout'])]:
             with self.assertRaises(ValueError):
                 j7.verify(log, grade, invalid, data['render'], data['master'])
