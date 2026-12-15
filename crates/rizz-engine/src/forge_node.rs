@@ -28,6 +28,7 @@ pub type Stereo = [f32; 2];
 const SLOTS: usize = 32;
 
 pub use crate::forge_score::CompiledNote;
+pub mod lanes;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -107,6 +108,8 @@ pub struct Patch {
     pub lfos: [LfoParams; 4],
     /// Off-thread compiled structural timing. Each voice supplies its own note anchor.
     pub patterns: [Option<Box<RatePattern>>; 4],
+    /// Worker-owned plain base curves, in ticks until node preparation.
+    pub automation: lanes::Lanes,
     pub global: [bool; 4],
     pub macros: [f32; 8],
     pub routes: [Option<Route>; 16],
@@ -209,6 +212,7 @@ impl Patch {
                 count: 2,
             }),
             patterns: array::from_fn(|_| None),
+            automation: lanes::Lanes::default(),
             global: [false; 4],
             macros: [0.; 8],
             routes: [None; 16],
@@ -416,6 +420,7 @@ struct Edge {
 
 pub struct ForgeNode {
     patch: Patch,
+    automation: Vec<lanes::Curve>,
     map: ConstantTempoMap,
     targets: [Destination; CONTROLS],
     lanes: [Vec<CompiledNote>; SLOTS],
@@ -428,7 +433,7 @@ impl ForgeNode {
     /// Compile once off the audio thread. On error use the whole-track backing.
     pub fn prepare(
         map: ConstantTempoMap,
-        patch: Patch,
+        mut patch: Patch,
         notes: &[CompiledNote],
     ) -> Result<Self, Error> {
         if notes.len() > 4096 {
@@ -471,6 +476,9 @@ impl ForgeNode {
         {
             return Err(Error::InvalidPatch);
         }
+        let automation = std::mem::take(&mut patch.automation)
+            .compile(map)
+            .ok_or(Error::InvalidPatch)?;
         let mut lanes: [Vec<CompiledNote>; SLOTS] = array::from_fn(|_| Vec::new());
         let mut edges = Vec::with_capacity(notes.len() * 2);
         for &note in notes {
@@ -535,6 +543,7 @@ impl ForgeNode {
         });
         Ok(Self {
             patch,
+            automation,
             map,
             targets,
             lanes,
@@ -731,7 +740,12 @@ impl ForgeNode {
                 0.
             }
         });
-        let bases = self.patch.bases();
+        let mut bases = self.patch.bases();
+        // Absolute sample lookup also covers loop wraps and chase. Leave
+        // offsets, taper and smoothing to the existing M2 / voice path.
+        for curve in &self.automation {
+            curve.apply(sample, &mut bases);
+        }
         let mut inputs = bases.map(|base_plain| TrackInput {
             sample,
             base_plain,

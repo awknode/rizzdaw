@@ -97,6 +97,18 @@ impl<'a> BoundSource<'a> {
         })
     }
 
+    /// Derive the saved key and the live base curves from the same validated
+    /// bank. An absent or cleared bank keeps the v1 no-automation key.
+    pub fn with_automation(mut self, track: &Track) -> Result<Self> {
+        let bank = crate::forge_node::lanes::Lanes::read(track)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        if !bank.lanes.is_empty() {
+            self.inputs.automation = serde_json::to_value(&bank)?;
+        }
+        self.patch.automation = bank;
+        Ok(self)
+    }
+
     /// Bind the original owner (including its random seed) and complete graph.
     /// Local M2 replaces caller hooks: no unkeyed external input can participate.
     pub fn with_local_modulation(mut self, track: &Track) -> Result<Self> {

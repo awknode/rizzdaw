@@ -7,7 +7,7 @@ use rizz_core::{
 };
 use rizz_engine::{
     ProcessorFactory,
-    forge_node::Patch,
+    forge_node::{Patch, lanes},
     forge_patch::RecipeBanks,
     forge_print::{BoundSource, Inputs},
     forge_score::Prepared,
@@ -60,7 +60,9 @@ impl<'a> ProjectForge<'a> {
             .as_object()
             .ok_or_else(|| invalid("Invalid track extensions"))?;
         if fields.contains_key("org.rizzdaw.music-rack")
-            || fields.keys().any(|k| k.starts_with("org.rizzdaw.forge-"))
+            || fields
+                .keys()
+                .any(|k| k.starts_with("org.rizzdaw.forge-") && k != lanes::KEY)
             || track
                 .devices()
                 .iter()
@@ -90,7 +92,7 @@ impl<'a> ProjectForge<'a> {
             .banks
             .try_borrow_mut()
             .map_err(|_| invalid("Recursive Forge binding"))?;
-        let source = BoundSource::from_catalog(slot, inputs, &mut banks)?;
+        let source = BoundSource::from_catalog(slot, inputs, &mut banks)?.with_automation(track)?;
         if fields.contains_key(rizz_engine::modulators::KEY) {
             source.with_local_modulation(track)
         } else {
