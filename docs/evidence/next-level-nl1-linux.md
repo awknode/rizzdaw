@@ -806,6 +806,25 @@ and strict Clippy passed. The two overlapping UI selections passed 19 and
 `d07f902` bounds rows by the original viewport. Recheck that assertion and
 the stale-key guard together. [Independent review](nl1-shelf-review.md).
 
+### Rack controls and narrow results · `nl1-travel-b3e5237f0b`
+
+`ebcc276` plus `2a57f7e` and `e315ed4`: the browser regression passed in
+both overlapping UI selections (20 and 16 passed). The row now uses the
+visible width minus the expanded floating scrollbar before it allocates
+the button. The stale Enter guard still binds activation to the original
+path. All 27 desktop library and 35 device/help checks passed. The rack
+drop check covers duplicates, selection and shelf state across projects.
+
+Compiled rack ranges are derived once per macro from bound M2 routes,
+independent of downstream inversion or fan-out. The base remains the
+applied value while the pointer follows an uncommitted draft. The new
+metadata is computed at bind time and inspected by the UI. Engine checks:
+49 passed, one ignored. The desktop rack selection passed ten; the exact
+entry/reset harness failed before interaction because its theme lacked
+`inter-medium`. `7b0040c` installs the production theme for that fixture.
+Formatting and strict Clippy passed in the original batch. The full gate
+must exercise the corrected fixture. [Rack behavior](nl1-rack-travel.md).
+
 ### Desktop playback · `nl1-nativeplay-04a2c8a03d`
 
 `b303d6c` plus `51f5a69` and `aecb222`: 105 passed, seven ignored. All
