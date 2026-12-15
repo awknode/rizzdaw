@@ -85,7 +85,7 @@ scheduled separately, at most four jobs across the host.
 | Card | Task | Builder | Review | State | Scope / evidence |
 |---|---|---|---|---|---|
 | Q1 | T-210 | I | A | accepted | [Independent review](../evidence/T-210-review-linux.md) `a94ba05` → `b4f9aca` + locks `f7741f7`; both locked gates check the separate manifests; 6 perf tests and 16 standalone journeys passed |
-| Q2 | T-211 | F → A | A | review | [Re-review](../evidence/T-211-review-linux.md) `87b2454` → `b204ff3` separate post-play and first-packet recorder slopes. [Probe review](../evidence/nl1-audition-review.md) passed. Both 150-cycle runs require WASAPI evidence |
+| Q2 | T-211 | F → A | A | review | [Re-review](../evidence/T-211-review-linux.md) `b204ff3` separate post-play and first-packet recorder slopes. Shared Windows process probes `a5f84cdf` → `829c5dbd`. Both 150-cycle runs require WASAPI evidence |
 | Q3 | T-212 | F | A | accepted | Linux: `28743e5`, pins `bf13256`, [approval](../evidence/T-212-review-linux.md) `215cd3a`; 74 pristine, 9 pinned at `fa8e817`. Native WASAPI priority checks remain open |
 | Q4 | T-213 | A | A | blocked | Math policy proposed; awaiting owner decision |
 | Q5 | T-214 | F | F | accepted | Instrumentation: `41eb63e`, help `20c6107`, [real report](../evidence/T-214-linux.md) `a507d16`, [re-review](../evidence/T-214-review-linux.md) `88bf824` → `f0fe11f`. Null run correctly rejected. Physical WASAPI gate open |
@@ -320,7 +320,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
 | X10 | T-275 | F → A | lead | review | NL2 `5021ff4` verified [live mixer readings](../evidence/nl2-effects-review-linux.md) for six dynamics types, including keyed and prepared playback. 336 passed, one ignored |
 | V9 | T-276 | F → A | Effects + Audio | accepted | [Review](../evidence/T-276-review-linux.md): 66 registry tests, 209 combined passes at `2d5d355`, 170 CLI passes and both MCP probes at `6bfc35a`. Saved edits and reprints, all controls, rack mappings and graph guards |
-| V13 | T-277 | A | Audio + Studio | active | [Prepared sine](../evidence/T-277-review-linux.md) `fd884752`: 35.883× offline vs 40×, 2.714% core. 20 stereo files and 243 hashes identical. Direct mask `31161dde` and Low pair `80450411` in separate verification |
+| V13 | T-277 | A | Audio + Studio | active | [Direct refresh](../evidence/T-277-review-linux.md) `31161dde`: 37.964× offline vs 40×, 2.627% core. 20 stereo files and 243 hashes identical. Joined automation guard `06372d26` and rack test `2c94f3c8`. Tail metrics `7bf7a39a` await measurement |
 | K2 | T-278 | F → A | Studio | review | NL2 `8021bdc` scale lock, raw releases, fold, degree transpose and medium-width Generate access |
 | K3 | T-279 | F → A | Studio | review | NL2 `90bfdf7` chord stamps, pentatonic triads, progressions and strum |
 | K6 | T-280 | F → A | Studio | review | NL2 `167700d` step editing, project-scoped drafts and round trip. Slide waits on K4 |
@@ -335,11 +335,11 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | A8 | T-289 | Effects + lead | Audio + Studio | review | NL2 only, `95f6477a` from `068d7811`. Eight dry-run plans matched the fixture; all eight compressed copies reopened as no-ops on `1825da79` |
 | G2 | T-290 | Audio + lead | Effects | review | NL2 only, `54944bd5` from `ba57369b`. Glass Viaduct: compiled registration, Roller insertion, repeated seed 7 masters and Reese movement passed on `1825da79` |
 | D1 | T-291 | Studio | Audio | review | `0f2b4f39` → `b2767967`. Five guides and the Make it wobble tour. Site build and keyboard checks passed. G7 showcase and Windows captures outstanding |
-| G3 | T-292 | Studio + lead | Audio | active | NL2 `3cfc64a9` from `800e9fbf`. House, techno and UK garage packs. Includes K7 variations in both generation paths |
-| G4 | T-293 | Effects + lead | Audio | active | NL2 `a65a2d7c` from `800e9fbf`. Trap and future bass packs, pitch steps before K4 |
-| K5 | T-294 | Audio + lead | Studio + Effects | active | NL2 `3751c994` from `800e9fbf`. Compile-time MIDI transforms, wire guards, linked freeze and saved Forge rebind. Verification pin `b19b1684` predates the linked media reference fix |
-| K4 | T-295 | Studio | Audio | review | NL2 `eba8d695` from `800e9fbf`. Pattern v2 draft, schema and fixture only. Playback and editing pending |
-| G5 | T-296 | Effects | A | active | NL2 `cd981cf6` from `800e9fbf`. Lo-fi, synthwave and ambient studies. Keys bus, stochastic noise and K5 Arp support pending |
+| G3 | T-292 | Studio + lead | Audio | review | NL2 `3cfc64a9` from `800e9fbf`. House, techno and UK garage. K7 schedules, generation, blank inserts and repeated renders passed at `ac5f9ca7` |
+| G4 | T-293 | Effects + lead | Audio | review | NL2 `a65a2d7c` from `800e9fbf`. Trap and future bass, pitch steps before K4. Generation, blank inserts and repeated renders passed at `ac5f9ca7` |
+| K5 | T-294 | Audio + lead | Studio + Effects | active | NL2 `b19b1684` passed 86 persistence and 29 CLI agent tests. Desktop and engine test compilation failed. Linked media reference fix `3751c994` and test lifetime fix `70027cf4` in verification |
+| K4 | T-295 | Studio | Audio | review | NL2 `89531c3b` from `800e9fbf`. Pattern v2 draft, schema and fixture. 16 offline cases. Revised transition timing, ownership, downgrade and event budgets await review. Playback and editing pending |
+| G5 | T-296 | Effects | Audio | active | NL2 `cd981cf6` from `800e9fbf`. Lo-fi, synthwave and ambient studies reviewed. Keys bus, stochastic noise and K5 Arp support pending |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -1203,3 +1203,27 @@ additional checks passed.
   BPM (half time). Reese contrast was 8.92–9.87 dB versus less than 0.035 dB
   absolute in the zero-depth control. Existing-folder creation returned
   `File exists`; both project inventories were preserved.
+
+### NL2 · G3 and G4 joint verification · 2026-12-15
+
+`nl2-starters-ac5f9ca775` on isolated `ac5f9ca77581c0cb4ca6d81aec328ff54281cc95`
+passed formatting, CLI Clippy, 11 filtered style tests, 7 section tests
+(1 ignored), pack checks and 286 additional checks. Release CLI SHA-256
+`924f989a2e3f8cf0112ec64bf524f1bea911aa27d316946e3b40a600ffcfa7c8`.
+For each style, both native seed-7 masters and both directory masters had the
+same SHA-256. The first native and directory trusted renders also matched
+their compatibility prints. The checks cover source notes, racks, section
+insertion, existing-output refusal, edit and reopen. Listening review and
+budget scope for complete songs are still open.
+
+| Style | Full mix LUFS | Peak dBTP | Native WAV bytes | Four-bar section | Section WAV bytes |
+|---|---:|---:|---:|---|---:|
+| House | −23.43 | −6.69 | 70,523,520 | Courtyard | 37,821,320 |
+| Techno | −24.22 | −7.47 | 45,280,388 | Motor | 22,767,732 |
+| UK garage | −25.57 | −8.49 | 67,647,048 | Skip | 36,926,776 |
+| Trap | −15.27 | −1.59 | 47,992,680 | Drop | 19,832,408 |
+| Future bass | −18.56 | −1.70 | 66,694,280 | Drop | 18,374,808 |
+
+Trap Porch also inserted at 2,560,136 bytes. All tested four-bar insertions
+were below 64 MiB. House and UK garage exceed that figure across the full
+native folder; a passing section test does not certify every placement.

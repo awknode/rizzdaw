@@ -4,6 +4,11 @@ The integrated SHA, final task list, [Linux evidence](../evidence/next-level-nl1
 and completed acceptance runs must accompany the eventual handoff. This
 worksheet collects native checks while the preview is still being built.
 
+For a later candidate, use the exact SHA in its handoff, and record the
+last verified baseline separately. The [frontend consumption matrix](../next-level/frontend-consumption.md)
+lists shared entry points and the capture and score-wire constraints for Rune.
+Run the standalone preview before combining histories in the Windows worktree.
+
 ## Published Linux checkpoint · `800e9fbf` · 58/64
 
 Use [this exact preview](https://github.com/mojomast/rizzdaw/commit/800e9fbf20a73d8aadee2c6e47810e0ecf88c982)
@@ -195,16 +200,34 @@ same SHA for the app, scanner, CLI, test plugin and fixture generator.
 
 ```powershell
 git rev-parse HEAD
+rustc -vV
+$env:CARGO_TARGET_DIR = Join-Path (Get-Location).Path 'target'
+cargo check --locked --workspace --all-targets
+if ($LASTEXITCODE -ne 0) { throw 'Native production/test compilation failed' }
+cargo test --locked -p rizz-audio-io --lib windows_process:: -- --nocapture
+if ($LASTEXITCODE -ne 0) { throw 'Win32 diagnostics failed' }
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1
 cargo test --locked -p rizz-persist --features fault-injection
 cargo test --locked --manifest-path benches/perf/Cargo.toml
-cargo test --locked --manifest-path tests/journeys/Cargo.toml --features gui
+cargo build --locked -p rizzdaw-cli -p rizz-test-plugin
+if ($LASTEXITCODE -ne 0) { throw 'Build the debug scanner and test plugin before journeys' }
+cargo test --locked --manifest-path tests/journeys/Cargo.toml --features gui -- --nocapture
+if ($LASTEXITCODE -ne 0) { throw 'Inspect the journey fixture, registry and scan cache' }
 cargo build --release --locked -p rizzdaw -p rizzdaw-cli -p rizz-test-plugin
 python -B examples/styles/check.py target/release/rizzdaw-cli.exe
 python tools/check-cpal.py
 ```
 
-Stop on any failed command and retain its logs. The standalone regression
+Stop on any failed command and retain its logs. Follow the [journeys README](../../tests/journeys/README.md):
+the runner loads **debug** artifacts, including `rizzdaw-cli.exe` and
+`rizz_test_plugin.dll`. Use a dedicated checkout and a single absolute target
+directory for the entire run. On builds containing `a5f84cdf`, confirm the
+process probe actually ran one test. If an ICE recurs, retain the full
+compiler output, `rustc-ice-*.txt`, flags, toolchain, failing crate and exact
+command. Repeat only that command in a fresh target with `CARGO_INCREMENTAL=0`
+and `-j 1` to investigate the ICE independently of the extern fix.
+
+The standalone regression
 suite does not substitute for [NL1 journeys](../next-level/acceptance.md)
 J1, J2, J3, J7 (built-ins) and J8. Listen to J1/J2 on real speakers. Measure
 Forge CPU at the actual device period; record callback time, overruns and
@@ -523,8 +546,10 @@ sample rate, compiler and commit. One release invocation measures all five
 workloads three times. Retain all 15 rows, including maxima.
 
 ```powershell
-git merge-base --is-ancestor 886d48b HEAD
-if ($LASTEXITCODE -ne 0) { throw 'V13 live fixture required' }
+git merge-base --is-ancestor 7bf7a39abef988e65567d14f7cb309b649037cb8 HEAD
+if ($LASTEXITCODE -ne 0) { throw 'V13 live fixture with tail metrics required' }
+cargo test --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf nearest_rank -- --test-threads=1
+if ($LASTEXITCODE -ne 0) { throw 'Callback rank tests failed' }
 $log = Join-Path $env:TEMP ('rizz-forge-' + [guid]::NewGuid() + '.txt')
 cargo run --locked --release --manifest-path benches/perf/Cargo.toml -- forge | Tee-Object -FilePath $log
 if ($LASTEXITCODE -ne 0) { throw 'Forge measurement failed' }
@@ -534,6 +559,18 @@ if ($cases.Count -ne 5 -or @($cases | Where-Object Count -ne 3).Count -gt 0) {
     throw 'Expected three passes for each of five workloads'
 }
 Get-FileHash -LiteralPath $log -Algorithm SHA256
+if (@($rows | Where-Object { $_ -notmatch 'p95=.*p99=.*p99\.9=.*ge10ms=\d+ samples=600 ' }).Count) {
+    throw 'Missing per-window statistics'
+}
+$tail = "$log.tail.txt"
+cargo test --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf forge_callback_tail -- --ignored --nocapture --test-threads=1 | Tee-Object -FilePath $tail
+if ($LASTEXITCODE -ne 0) { throw 'Callback tail diagnostic failed' }
+foreach ($fixture in 'J1','heavy','dry') {
+    if (@(Select-String -LiteralPath $tail -Pattern "^forge-tail case=$fixture .*samples=12000 ").Count -ne 1) {
+        throw "Missing pooled result: $fixture"
+    }
+}
+Get-FileHash -LiteralPath $tail -Algorithm SHA256
 ```
 
 The J1 workload holds four notes at 48 kHz / 480 frames. Compare offline
@@ -541,6 +578,12 @@ throughput with **≥40×** and mean callback time with **≤0.5 ms** (5% of
 the 10 ms period). The command can exit successfully even when these
 targets fail. Report the eight-track workload separately, including any
 10 ms deadline misses. Also record real WASAPI callback and dropout evidence.
+
+Report p95, p99, p99.9, maximum, number at or above 10 ms and worst pass,
+block and frame. At 600 samples nearest-rank p99.9 equals the maximum.
+The separate diagnostic pools 20 fresh windows per fixture (12,000 callback
+times each). Compare Heavy against dry and inspect repeated worst-frame
+locations. An offline speed or low mean alone cannot establish deadline safety.
 
 ## Q2 / Q3 · WASAPI stream ownership
 
@@ -565,6 +608,15 @@ play** and **after input** runs. Retain the two 50/150 slopes, plus the
 number of stops before the first packet. A zero-frame cancellation is valid
 only for the immediate stop after successful play. The second run requires
 nonempty input and checks each finalized WAV against the captured frame count.
+
+Record endpoint availability and permissions before each probe. An unavailable
+device blocks that hardware check. After a successful open, distinguish no
+callback (timeout) from a callback delivering silent PCM (frames present,
+signal unverified). Use a known non-sensitive signal for the audible test.
+Report stream faults, invalid WAVs, failed joins and slopes above ±2 as
+failures. Retain the raw counts even on failure. Record alternate settling
+times or longer runs as diagnostics; any proposed threshold change requires
+separate approval.
 
 For input and output independently, test MMCSS success, fallback success
 and forced denial of both. Only the last should report one `RealtimeDenied`

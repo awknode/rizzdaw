@@ -333,3 +333,41 @@ median from 33.75 to 19.70 µs. Heavy's median mean rose slightly from
 9.787447 ms. The separate `forge-profile` chain measured 9.864799 ms median
 mean and 28.328784 ms worst. Keep the J1 improvement for comparison. J1
 remains below 40× and Heavy continues to miss the 10 ms callback deadline.
+
+## Direct refresh and the automation join · 2026-12-15
+
+`nl1-directmask-2489db69ee` tested `31161dde1c5c5e33efea38cbcea13196b7978c2c`
+(tree `d44ceee4e492c8ad19dd185c3085129b2a2b208b`). The direct path refreshes
+all targets on the first running frame and routed destinations thereafter.
+Host hooks still refresh every target. Individual voice ramps advance even
+without another target evaluation. The four direct tests and three transport
+sine tests passed in debug and release. The batch passed formatting, strict
+engine and perf Clippy, RT guards, motion, transport, print, score and timing
+checks: 126 test executions passed, 0 failed, 2 ignored. Three explicit
+release focus diagnostics matched all 243 reference hashes and cutoff
+readings. All 20 frozen stereo files matched exactly.
+
+| Ordinary `forge`, three repetitions | Median offline | Median mean ms | Worst ms | Median core |
+|---|---:|---:|---:|---:|
+| J1 | 37.964× | 0.262696 | 0.657184 | 2.627% |
+| Heavy | 1.011× | 9.507796 | 22.833214 | 95.078% |
+| Heavy dry | 1.867× | 5.284636 | 11.372510 | 52.846% |
+
+J1 ran at 38.200×, 37.556× and 37.964×; direct synthesis measured 255.65 µs
+per block. All three Heavy passes crossed 10 ms at least once. The separate
+`forge-profile` full chain had a median mean of 9.527187 ms and a 25.972125 ms
+maximum. These measurements predate percentile reporting and the M4 join.
+
+Joining the task to `800e9fbf` at `e4e5ba1e` exposed a regression: unmodulated
+targets can still have plain automation or a mapped rack curve. `06372d26`
+keeps per-frame refresh for both. `nl1-automation-2c94f3c8c2` ran
+`cargo test --locked -p rizz-engine --lib -- forge_node::direct_oracle:: --test-threads=1`
+at `2c94f3c8c2d28e9d92ab53ddb3e8566dcca839ec`: 6 passed, 0 failed. Replacing
+only the renderer with `e4e5ba1e` in a private copy failed **both** new
+regressions: an unrouted level step and a mapped cutoff interrupted by a
+compatible bypass swap. The latter compares both channels against continuous
+host control through a wrap. Neither test uses a physical device.
+
+The [Windows worksheet](../handoff/next-level-nl1-windows.md#forge-editing-and-live-cost--v9-and-v13-candidates)
+includes the `7bf7a39a` ordinary and 12,000-callback tail commands. Use a
+separate record for each integrated build; V13 remains open.
