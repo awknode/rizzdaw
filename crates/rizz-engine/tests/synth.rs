@@ -32,6 +32,65 @@ fn project(data: Value, start: i64) -> Proj {
 }
 
 #[test]
+fn midi_fx_keeps_original_pattern_and_matches_baked_audio_freeze_and_seek() {
+    use rizz_engine::midi_fx::{Chain, Effect, Resolved};
+    let mut p = project(pattern("Silk", vec![note(0, BEAT, 60, 90)]), 0);
+    let dry = render(p.compile(512), 512, 30000).0;
+    let original = p.doc.tracks()[0].clone();
+    let chain = Chain::new(vec![Effect::Ratchet {
+        division: "1/16".into(),
+        count: 4,
+        ramp: 30,
+    }])
+    .unwrap();
+    p.replace_track(chain.apply(&original).unwrap());
+    let baked = project(
+        pattern(
+            "Silk",
+            vec![
+                note(0, 240, 60, 90),
+                note(240, 240, 60, 100),
+                note(480, 240, 60, 110),
+                note(720, 240, 60, 120),
+            ],
+        ),
+        0,
+    );
+    let expected = render(baked.compile(512), 512, 30000).0;
+    assert_ne!(expected, dry);
+    assert_eq!(render(p.compile(71), 71, 30000).0, expected);
+    let track = &p.doc.tracks()[0];
+    let source = &track.clips()[0];
+    assert_eq!(
+        source.passthrough().as_json(),
+        original.clips()[0].passthrough().as_json()
+    );
+    let map = rizz_core::ConstantTempoMap::new(p.doc.tempo(), SR).unwrap();
+    let fx = Resolved::read(&p.doc, track).unwrap();
+    let frozen = rizz_engine::freeze::render_with_fx(source, &map, 96000, &fx).unwrap();
+    assert!(expected.iter().zip(&frozen).all(|(&v, f)| f == &[v, v]));
+    let stored = rizz_engine::freeze::store(source, source.media()).unwrap();
+    let restored = rizz_engine::freeze::thaw_with_fx(&stored, &map, &fx)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        restored.passthrough().as_json(),
+        source.passthrough().as_json()
+    );
+    let mut parts = Engine::create(cfg(512)).unwrap();
+    parts.handle.submit_plan(Arc::new(p.compile(512))).unwrap();
+    parts.handle.transport(TransportCmd::Play).unwrap();
+    callback(&mut parts.engine, 512);
+    parts
+        .handle
+        .transport(TransportCmd::Seek(Ticks(723)))
+        .unwrap();
+    assert_eq!(callback(&mut parts.engine, 512), expected[18075..18587]);
+    p.replace_track(Chain::default().apply(track).unwrap());
+    assert_eq!(render(p.compile(127), 127, 30000).0, dry);
+}
+
+#[test]
 fn long_patterns_reach_the_last_bar_under_a_front_trim() {
     // The backing is silent. Only a valid live pattern can make sound.
     for bars in [17, 64, 65] {

@@ -345,6 +345,58 @@ fn wire_keeps_unrelated_bytes_and_rejects_duplicates() {
 }
 
 #[test]
+fn hosted_edges_apply_repeat_before_sub_tick_trim_and_charge_even_hidden_notes() {
+    use crate::instrument::Score;
+    use rizz_core::{
+        Clip, ClipId, ConstantTempoMap, Document, MediaId, ProjectId, ProjectMeta, Samples,
+        TempoBpm, Ticks,
+    };
+    let doc = Document::new(ProjectMeta::new(
+        ProjectId::new(),
+        "Steps",
+        "2026-12-15T00:00:00Z",
+        "0.9.0",
+    ));
+    let fx = Chain::new(vec![Effect::Ratchet {
+        division: "1/16".into(),
+        count: 4,
+        ramp: -30,
+    }])
+    .unwrap();
+    let t = fx.apply(&track(json!({}))).unwrap();
+    let motion = Resolved::read(&doc, &t).unwrap();
+    let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+    let data = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
+        "version":1,"tone":"Silk","bars":1,"step":240,"root":0,"scale":"Chromatic",
+        "notes":[{"start":0,"duration":960,"key":60,"velocity":100}]
+    }}});
+    let c = Clip::new(ClipId::new(), MediaId::new(), Ticks(480), Ticks(960))
+        .unwrap()
+        .with_source_offset(Samples(6001))
+        .unwrap()
+        .with_passthrough(Passthrough::from_json(data.to_string()));
+    let mut score = Score::default();
+    let mut budget = 3;
+    assert!(score.pattern(&c, &map, 6001, &mut budget, &motion).is_err());
+    assert!(score.onsets().next().is_none());
+    let mut budget = 4;
+    assert!(score.pattern(&c, &map, 6001, &mut budget, &motion).unwrap());
+    assert_eq!(budget, 0);
+    score.finish();
+    assert_eq!(
+        score
+            .onsets()
+            .map(|(lane, n)| (lane, n.start, n.off, n.note_tick, n.velocity))
+            .collect::<Vec<_>>(),
+        vec![
+            (0, 12000, 17999, 480, 90),
+            (0, 17999, 23999, 720, 80),
+            (0, 23999, 29999, 960, 70)
+        ]
+    );
+}
+
+#[test]
 fn sampled_pool_and_wire_have_independent_limits() {
     let chain = Chain::new(vec![arp(Mode::Up, 0)]).unwrap();
     let mut notes = vec![note(0, 480, 60, 100); 128];

@@ -440,6 +440,83 @@ fn fixture() -> (Proj, DeviceId, [Clip; 2], Inputs) {
 }
 
 #[test]
+fn forge_print_keys_midi_fx_and_project_scale_but_keeps_original_score() {
+    use rizz_core::{MediaId, MediaRef, NativeInstrumentSlot};
+    use rizz_engine::midi_fx::{Chain, Effect};
+    use rizz_engine::music::scale::{ProjectKey, Scale};
+    use std::sync::Arc;
+    let (mut p, id, clips, mut inputs) = fixture();
+    inputs.patch = json!({"version":1,"set":{}});
+    let slot = NativeInstrumentSlot {
+        id,
+        enabled: true,
+        patch_json: inputs.patch.to_string(),
+    };
+    let owner = common::track(vec![]).with_native_instrument(Some(slot.clone()));
+    p.add_track(owner.clone());
+    let prepare =
+        |doc| PrintPlan::prepare(doc, id, &clips, 48000, &inputs, &Default::default()).unwrap();
+    let dry = prepare(&p.doc);
+    p.replace_track(Chain::default().apply(&owner).unwrap());
+    assert_eq!(prepare(&p.doc).render_key(), dry.render_key());
+    let chord = Chain::new(vec![Effect::Chord { intervals: vec![2] }]).unwrap();
+    let lane = chord.apply(&owner).unwrap();
+    p.replace_track(lane.clone());
+    let chromatic = prepare(&p.doc);
+    assert_ne!(chromatic.render_key(), dry.render_key());
+    let major = ProjectKey::new(0, Scale::Major)
+        .unwrap()
+        .apply(&p.doc)
+        .unwrap();
+    let plan = prepare(&major);
+    assert_ne!(plan.render_key(), chromatic.render_key());
+    assert_eq!(plan.score()["clips"], dry.score()["clips"]);
+    // Two source clips, both front-trimmed by half a beat at 48 kHz.
+    assert_eq!(
+        plan.notes()
+            .iter()
+            .map(|n| (n.start, n.off, n.key))
+            .collect::<Vec<_>>(),
+        vec![
+            (6000, 12000, 48),
+            (6000, 12000, 52),
+            (6000, 12000, 48),
+            (6000, 12000, 52)
+        ]
+    );
+    let temp = Temp::new();
+    let path = temp.0.join("chord.wav");
+    let hash = plan.publish(&path, Patch::wobble(), &mut ()).unwrap();
+    let media = MediaId::new();
+    let reference = MediaRef::new(
+        media,
+        path.to_str().unwrap(),
+        hash,
+        2,
+        48000,
+        plan.span().frames as u64,
+    )
+    .unwrap();
+    let wrapper = clip(media, 0, plan.span().ticks.get()).with_passthrough(Passthrough::from_json(
+        json!({(rizz_engine::forge_score::KEY):plan.score()}).to_string(),
+    ));
+    let live = lane.with_clips(vec![Arc::new(wrapper)]);
+    let reopened = major
+        .with_media(Arc::new(reference))
+        .with_tracks(vec![Arc::new(live.clone())]);
+    let verify =
+        |doc| PrintPlan::verify_track(doc, owner.id(), &slot, 48000, &inputs, media, &path);
+    assert_eq!(verify(&reopened).unwrap().notes(), plan.notes());
+    let changed = ProjectKey::new(0, Scale::NaturalMinor)
+        .unwrap()
+        .apply(&reopened)
+        .unwrap();
+    assert!(verify(&changed).is_err());
+    let cleared = Chain::default().apply(&live).unwrap();
+    assert!(verify(&reopened.with_tracks(vec![Arc::new(cleared)])).is_err());
+}
+
+#[test]
 fn same_table_name_with_changed_frames_cannot_reuse_a_print() {
     use rizz_core::{MediaId, MediaRef, NativeInstrumentSlot};
     use rizz_engine::forge_patch::RecipeBanks;
