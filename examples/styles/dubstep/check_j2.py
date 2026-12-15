@@ -90,8 +90,8 @@ def validate_song(pack, plan, song, state):
                 stride = 4 if 'rack' in source else bars
                 placements.extend((i * BAR, stride * BAR) for i in range(at, at + bars, stride))
             at += bars
-        require([(c['start_ticks'], c['length_ticks']) for c in plan['clips'] if c['track'] == role]
-                == placements, f'{role}: plan placements')
+        rows = [c for c in plan['clips'] if c['track'] == role]
+        require([(c['start_ticks'], c['length_ticks']) for c in rows] == placements, f'{role}: plan placements')
         if 'forge' in source:
             # Inspect exposes a padded compatibility wrapper, not source clip ends.
             slot = track['forge']
@@ -106,9 +106,19 @@ def validate_song(pack, plan, song, state):
         else:
             require([(c['start_ticks'], c['length_ticks']) for c in track['clips']] == placements,
                     f'{role}: saved placements')
-            for clip in track['clips']:
+            for clip, row in zip(track['clips'], rows):
                 require(clip['source_offset_frames'] == 0 and clip['end_ticks'] == clip['start_ticks'] + clip['length_ticks']
-                        and clip.get('rack') == source.get('rack'), f'{role}: offset, end or rack')
+                        and clip.get('rack') == row.get('rack', source.get('rack')), f'{role}: offset, end or rack')
+    rolls = [clip['rack'] for clip in tracks['perc']['clips']]
+    require(rolls[:2] == rolls[2:] and rolls[0] != rolls[1], 'repeated build halves')
+    ending = rolls[1]['pads'][0]
+    require(ending['extra'][2] == [124] * 13 + [0] * 3
+            and ending['expression'][3]['ratchets'] == [2] * 13 + [1] * 3, 'build strokes or rest')
+    lane, = tracks['fx']['forge_lanes']['lanes']
+    require(lane['target'] == 'forge.filter1.cutoff' and
+            [(p['tick'], p['value'], p['shape']) for p in lane['points']] ==
+            [(61440, 160, 'linear'), (92159, 14000, 'linear'),
+             (184320, 160, 'linear'), (215039, 14000, 'linear')], 'missing build automation')
     for role in ('bass', 'sub'):
         mix = tracks[role]['mix']
         depth = mix['duck']['amount_db'] if 'duck' in mix else mix['duck_db']

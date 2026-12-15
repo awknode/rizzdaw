@@ -112,17 +112,27 @@ def build(cli, pack_dir, seed, folder):
         clips = []
         tracks.append(track(role, clips))
         file = folder / f'{role}.wav'
-        if 'rack' in src:
-            run(cli, 'beat', '-', file, '--bpm', str(bpm), data=src['rack'])
+        prints = {}
         if 'sample' in src:
             shutil.copyfile(pack_dir / src['sample'], file)
-        if 'compose' not in src:
             item, length = probe(file)
             media.append(item)
         for i, row in enumerate(plan['clips']):
             if row['track'] != role:
                 continue
-            if 'midi' in row:
+            if 'rack' in src:
+                # A generated build can have two different four-bar halves.
+                # Reuse a print only for the same editable rack snapshot.
+                rack = row.get('rack', src['rack'])
+                key = json.dumps(rack, sort_keys=True)
+                if key not in prints:
+                    if prints:
+                        file = folder / f'{role}-{i}.wav'
+                    run(cli, 'beat', '-', file, '--bpm', str(bpm), data=rack)
+                    prints[key] = probe(file)
+                    media.append(prints[key][0])
+                item, length = prints[key]
+            elif 'midi' in row:
                 file = folder / f'{role}-{i}.wav'
                 backing(row, file)
                 item, _ = probe(file)
@@ -130,7 +140,7 @@ def build(cli, pack_dir, seed, folder):
                 length = row['length_ticks']
             c = clip(row, item, min(length, row['length_ticks']), row['start_ticks'])
             if 'rack' in src:
-                c['org.rizzdaw.rack'] = src['rack']
+                c['org.rizzdaw.rack'] = rack
             clips.append(c)
 
     draft = project(tracks, media)

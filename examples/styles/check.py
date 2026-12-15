@@ -55,6 +55,28 @@ class StyleTests(unittest.TestCase):
             self.assertAudible(song, root / 'rack.wav')
 
     @unittest.skipUnless(CLI, 'pass a wired rizzdaw-cli path')
+    def test_snare_roll_replays_two_editable_halves_and_reuses_only_matching_prints(self):
+        pack = json.loads((HERE / 'dubstep/style.json').read_bytes())
+        pack['tracks'] = [t for t in pack['tracks'] if t['role'] == 'perc']
+        pack['sections'] = [dict(s, active=['perc']) for s in pack['sections'] if 'perc' in s['active']]
+        pack['mix'].update(ducks=[], master=[])
+        pack['agent'] = [dict(request='Soften roll', actions=[dict(op='mix', track='perc', volume_db=-9)])]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'style.json').write_text(json.dumps(pack))
+            song = build(CLI, root, 7, root / 'roll')
+            project = json.loads(song.read_bytes())['project']
+            clips = project['tracks'][0]['clips']
+            self.assertEqual(len(clips), 4)
+            self.assertEqual(len(project['media']), 2)
+            self.assertNotEqual(clips[0]['media'], clips[1]['media'])
+            self.assertEqual([c['media'] for c in clips[:2]], [c['media'] for c in clips[2:]])
+            for clip in clips[1::2]:
+                last = clip['org.rizzdaw.rack']['pads'][0]
+                self.assertEqual(last['extra'][2], [124] * 13 + [0] * 3)
+                self.assertEqual(last['expression'][3]['ratchets'], [2] * 13 + [1] * 3)
+
+    @unittest.skipUnless(CLI, 'pass a wired rizzdaw-cli path')
     def test_arrangement_budget(self):
         pack = json.loads((PACK / 'style.json').read_bytes())
         pack['tracks'].append(dict(copy.deepcopy(pack['tracks'][1]), role='sub'))
