@@ -384,6 +384,8 @@ impl Patch {
 }
 
 struct Slot {
+    pitch: f32,
+    cycles: f64,
     id: Option<VoiceId>,
     seed: Seed,
     sources: Sources,
@@ -398,6 +400,9 @@ struct Slot {
 }
 
 struct State {
+    // Include every slot gated since the last chase, even after release:
+    // a steal residual may still be audible.
+    used: usize,
     slots: Box<[Slot]>,
     voices: Voices,
     next: Option<i64>,
@@ -414,7 +419,45 @@ struct Edge {
     on: bool,
 }
 
+#[derive(Default)]
+struct Dependencies {
+    lfo: [bool; 4],
+    env: [bool; 3],
+    routed: [bool; CONTROLS],
+    local: [bool; CONTROLS],
+}
+
+impl Dependencies {
+    // Called only after source and destination validation. A local via
+    // makes the entire sum local: never regroup routes across a clamp.
+    fn compile(patch: &Patch) -> Self {
+        let mut used = Self::default();
+        used.env[0] = true;
+        for route in patch.routes.iter().flatten() {
+            let dest = usize::from(route.dest.0);
+            used.routed[dest] = true;
+            for source in std::iter::once(route.source).chain(route.via) {
+                used.local[dest] |= match source {
+                    Source::Lfo(n) => {
+                        let i = usize::from(n - 1);
+                        used.lfo[i] = true;
+                        !patch.global[i]
+                    }
+                    Source::Env(n) => {
+                        used.env[usize::from(n - 1)] = true;
+                        true
+                    }
+                    Source::Macro(_) | Source::Constant => false,
+                    _ => true,
+                };
+            }
+        }
+        used
+    }
+}
+
 pub struct ForgeNode {
+    dependencies: Dependencies,
     patch: Patch,
     map: ConstantTempoMap,
     targets: [Destination; CONTROLS],
@@ -508,6 +551,8 @@ impl ForgeNode {
         edges.sort_unstable_by_key(|e| (e.at, e.on, e.note.lane));
         let slots = (0..patch.voices.polyphony)
             .map(|_| Slot {
+                pitch: f32::NAN,
+                cycles: 0.,
                 id: None,
                 seed: Seed {
                     note_tick: 0,
@@ -525,6 +570,7 @@ impl ForgeNode {
             })
             .collect();
         let state = Box::new(State {
+            used: 0,
             slots,
             voices: Voices::prepare(rate, patch.voices),
             next: None,
@@ -534,6 +580,7 @@ impl ForgeNode {
             invalid: 0,
         });
         Ok(Self {
+            dependencies: Dependencies::compile(&patch),
             patch,
             map,
             targets,
@@ -634,7 +681,14 @@ impl Slot {
         }
     }
 
-    fn modulate(&mut self, patch: &Patch, targets: &[Destination; CONTROLS], frame: &ControlFrame) {
+    fn modulate(
+        &mut self,
+        patch: &Patch,
+        targets: &[Destination; CONTROLS],
+        frame: &ControlFrame,
+        used: &Dependencies,
+        shared: &[Option<f64>; CONTROLS],
+    ) {
         let clock = Clock {
             seed: self.seed,
             voice_start: self.seed.note_tick,
@@ -642,14 +696,23 @@ impl Slot {
         };
         self.sources.macros = patch.macros;
         self.sources.lfo = array::from_fn(|i| {
-            if patch.global[i] {
+            if patch.global[i] || !used.lfo[i] {
                 frame.shared[i]
             } else {
                 patch.lfo(i, clock)
             }
         });
-        self.sources.env = array::from_fn(|i| self.env[i].next(patch.envelopes[i], frame.rate));
+        self.sources.env = array::from_fn(|i| {
+            if used.env[i] {
+                self.env[i].next(patch.envelopes[i], frame.rate)
+            } else {
+                0.
+            }
+        });
         self.values = array::from_fn(|i| {
+            if let Some(value) = shared[i] {
+                return self.matrix[i].smooth(&targets[i], value) as f32;
+            }
             self.matrix[i].evaluate(&targets[i], frame.inputs[i], &patch.routes, |s| {
                 self.sources.read(s)
             }) as f32
@@ -703,7 +766,9 @@ impl ForgeNode {
             Gate::Start { id, .. } | Gate::Retarget { id, .. } | Gate::Release(id) => id,
             Gate::None => return,
         };
-        self.state.slots[usize::from(id.slot)].gate(event, &self.patch, self.map.sample_rate());
+        let index = usize::from(id.slot);
+        self.state.used = self.state.used.max(index + 1);
+        self.state.slots[index].gate(event, &self.patch, self.map.sample_rate());
         hooks.gate(event);
     }
 
@@ -725,7 +790,7 @@ impl ForgeNode {
             },
         };
         let shared = array::from_fn(|i| {
-            if self.patch.global[i] {
+            if self.dependencies.lfo[i] && self.patch.global[i] {
                 self.patch.lfo(i, clock)
             } else {
                 0.
@@ -764,10 +829,32 @@ impl ForgeNode {
             self.state.cursor += 1;
         }
         let frame = self.controls(at, hooks);
+        // Only the instantaneous targets are shared. A newly gated voice
+        // starts at the current value, while older voices continue ramping.
+        let shared = array::from_fn(|i| {
+            let input = frame.inputs[i];
+            if self.dependencies.local[i] {
+                return None;
+            }
+            if !self.dependencies.routed[i] && input.offset == 0. {
+                return Some(input.base_plain);
+            }
+            Matrix::target_value(&self.targets[i], input, &self.patch.routes, |s| match s {
+                Source::Lfo(n) => frame.shared[usize::from(n - 1)],
+                Source::Macro(n) => self.patch.macros[usize::from(n - 1)],
+                _ => 1.,
+            })
+        });
         let state = &mut *self.state;
-        for slot in &mut state.slots {
+        for slot in &mut state.slots[..state.used] {
             if let Some(id) = slot.id {
-                slot.modulate(&self.patch, &self.targets, &frame);
+                slot.modulate(
+                    &self.patch,
+                    &self.targets,
+                    &frame,
+                    &self.dependencies,
+                    &shared,
+                );
                 state.voices.glide(id, slot.values[6]);
             }
         }
@@ -775,10 +862,14 @@ impl ForgeNode {
         state.voices.advance(|id, pitch, gain| {
             let j = usize::from(id.slot);
             let slot = &mut state.slots[j];
-            let cycles = 440. * 2f64.powf((f64::from(pitch) - 69.) / 12.) / f64::from(frame.rate);
+            if slot.pitch != pitch {
+                slot.pitch = pitch;
+                slot.cycles =
+                    440. * 2f64.powf((f64::from(pitch) - 69.) / 12.) / f64::from(frame.rate);
+            }
             let raw = hooks.oscillators(VoiceFrame {
                 id,
-                cycles,
+                cycles: slot.cycles,
                 patch: &self.patch,
                 values: &slot.values,
                 osc: &mut slot.osc,
@@ -793,7 +884,7 @@ impl ForgeNode {
         // Feedback is a second pass. Residuals survive ENV1 finish and even
         // immediate reuse of a freed slot, until the last fade sample.
         let mut sum = [0.; 2];
-        for (slot, audio) in state.slots.iter_mut().zip(dry) {
+        for (slot, audio) in state.slots[..state.used].iter_mut().zip(dry) {
             if let Some(id) = slot.id {
                 let level = slot.sources.env[0];
                 let finished = slot.released && level == 0.;
@@ -852,6 +943,7 @@ impl ForgeNode {
         let state = &mut *self.state;
         state.transition.replace(state.last, rate);
         state.voices = Voices::prepare(rate, self.patch.voices);
+        state.used = 0;
         for slot in &mut state.slots {
             slot.id = None;
             slot.fade = Fade::default();
@@ -939,6 +1031,82 @@ fn clean(frame: Stereo, count: &mut u64) -> Stereo {
 mod tests {
     use super::*;
     use rizz_core::{TempoBpm, Ticks};
+
+    #[test]
+    fn shared_targets_match_individual_ramps_across_chase_and_local_via() {
+        struct Motion;
+        impl Hooks for Motion {
+            fn controls(&mut self, inputs: &mut [TrackInput; CONTROLS]) {
+                let at = inputs[0].sample;
+                inputs[0].offset = if at < 90 { 0.12 } else { -0.08 };
+                inputs[5].base_plain = if at < 140 { 0. } else { 0.6 };
+                inputs[2].offset = if at % 70 < 30 { 0.1 } else { 0. };
+            }
+        }
+        let make = || {
+            let mut p = Patch::wobble();
+            p.global[2] = false;
+            p.lfos[2].origin = Origin::Note;
+            p.routes[1] = Some(Route {
+                source: Source::Lfo(3),
+                via: Some(Source::Env(3)),
+                dest: ParamId(4),
+                depth: 0.2,
+            });
+            p.routes[2] = Some(Route {
+                source: Source::Constant,
+                via: Some(Source::Velocity),
+                dest: ParamId(4),
+                depth: -0.1,
+            });
+            p.routes[3] = Some(Route {
+                source: Source::Macro(1),
+                via: Some(Source::Lfo(1)),
+                dest: ParamId(0),
+                depth: 0.3,
+            });
+            p.macros[0] = 0.4;
+            let a = CompiledNote {
+                start: 0,
+                off: 900,
+                lane: 0,
+                key: 48,
+                velocity: 90,
+                note_tick: 0,
+            };
+            ForgeNode::prepare(
+                ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap(),
+                p,
+                &[
+                    a,
+                    CompiledNote {
+                        start: 112,
+                        lane: 1,
+                        key: 52,
+                        velocity: 60,
+                        note_tick: 4,
+                        ..a
+                    },
+                ],
+            )
+            .unwrap()
+        };
+        let mut fast = make();
+        let mut reference = make();
+        reference.dependencies.local.fill(true);
+        reference.dependencies.env.fill(true);
+        reference.dependencies.lfo.fill(true);
+        let times: Vec<_> = (0..450).chain(190..1050).collect();
+        let mut expected = vec![0.; times.len()];
+        let mut actual = expected.clone();
+        let mut right = actual.clone();
+        crate::alloc_guard::assert_no_alloc(|| {
+            reference.render_with(&times, &mut expected, &mut right, &mut Motion);
+            fast.render_with(&times, &mut actual, &mut right, &mut Motion);
+        });
+        assert!(expected.iter().any(|x| x.abs() > 0.001));
+        assert_eq!(actual, expected);
+    }
 
     #[test]
     fn patterned_oscillator_restarts_on_notes_and_invalidates_changed_topology() {

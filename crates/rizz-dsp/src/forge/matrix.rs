@@ -260,6 +260,26 @@ impl ModMatrix for Matrix {
         slots: &[Option<Route>; 16],
         read: impl Fn(Source) -> f32,
     ) -> f64 {
+        let Some(target) = Self::target_value(dest, input, slots, read) else {
+            return if input.base_plain.is_finite() {
+                input.base_plain
+            } else {
+                dest.min
+            };
+        };
+        self.smooth(dest, target)
+    }
+}
+
+impl Matrix {
+    /// Resolve the unsmoothed target once when all sources are shared.
+    #[inline]
+    pub fn target_value(
+        dest: &Destination,
+        input: TrackInput,
+        slots: &[Option<Route>; 16],
+        read: impl Fn(Source) -> f32,
+    ) -> Option<f64> {
         // Renderer supplies a snapshot (including slot depths), never a live
         // read of another destination currently being updated.
         let mut sum = input.offset;
@@ -292,9 +312,15 @@ impl ModMatrix for Matrix {
                         lo * ratio.powf(x.max(0.))
                     }
                 }
-                _ => return base,
+                _ => return None,
             }
         };
+        Some(target)
+    }
+
+    /// Smoothing is always voice-local, including for shared targets.
+    #[inline]
+    pub fn smooth(&mut self, dest: &Destination, target: f64) -> f64 {
         let n = dest.ramp_samples;
         if self.target.map(f64::to_bits) != Some(target.to_bits()) {
             self.start = self.output;
