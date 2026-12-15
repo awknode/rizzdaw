@@ -1,4 +1,7 @@
 //! V2: topology-preserving filters shared by instruments and effects.
+mod low_pair;
+pub use low_pair::{LowFrame, PreparedLow};
+
 #[derive(Clone, Copy)]
 pub enum Mode {
     Low,
@@ -287,6 +290,9 @@ mod tests;
 
 #[cfg(test)]
 mod prewarp_oracle;
+
+#[cfg(test)]
+mod low_oracle;
 
 #[test]
 fn v2_butterworth_cutoff() {

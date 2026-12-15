@@ -1,6 +1,90 @@
-//! Direct rendering must match a host which supplies no external motion.
+//! Compare direct and hosted paths, including controls across state transfers.
 use super::*;
 use rizz_core::TempoBpm;
+
+#[test]
+fn driven_stereo_low_matches_generic_across_hosted_cutoff_swap() {
+    struct Steps {
+        next: i64,
+    }
+    impl Hooks for Steps {
+        fn controls(&mut self, inputs: &mut [TrackInput; CONTROLS]) {
+            assert_eq!(inputs[0].sample, self.next);
+            inputs[0].offset = [0., 0.09, -0.12, 0.04][(self.next / 48) as usize % 4];
+            self.next += 1;
+        }
+    }
+
+    assert!(crate::alloc_guard::is_installed());
+    let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+    let notes = [(0, 36, 115), (100, 43, 61)].map(|(start, key, velocity)| CompiledNote {
+        start,
+        off: 900,
+        lane: u8::from(start != 0),
+        key,
+        velocity,
+        note_tick: start / 25,
+    });
+    for via in [None, Some(Source::Velocity)] {
+        let node = |cutoff| {
+            let mut patch = Patch::wobble();
+            patch.filter_enabled = [true, false];
+            patch.filters[0].cutoff_hz = cutoff;
+            patch.filters[0].drive_db = 12.;
+            patch.oscillators[0].unison = 5;
+            patch.oscillators[0].spread = 1.;
+            patch.routes[0] = Some(Route {
+                source: Source::Constant,
+                via,
+                dest: ParamId(0),
+                depth: 0.13,
+            });
+            ForgeNode::prepare(map, patch, &notes).unwrap()
+        };
+        let make = |cutoff| {
+            let fast = node(cutoff);
+            let mut generic = node(cutoff);
+            assert_eq!(fast.dependencies.local[0], via.is_some());
+            assert!(fast.dependencies.low.is_some());
+            assert!(generic.dependencies.low.take().is_some());
+            [fast, generic]
+        };
+        let mut old = make(700.);
+        let mut edited = make(2400.);
+        let mut hooks = [Steps { next: 0 }, Steps { next: 0 }];
+        crate::alloc_guard::assert_no_alloc(|| {
+            for block in 0..2 {
+                if block == 1 {
+                    for (dst, src) in edited.iter_mut().zip(&mut old) {
+                        assert!(dst.transfer_from(src));
+                    }
+                }
+                let [fast, generic] = if block == 0 { &mut old } else { &mut edited };
+                let at = array::from_fn::<_, 192, _>(|i| block * 192 + i as i64);
+                let (mut l, mut r, mut a, mut b) = ([0.; 192], [0.; 192], [0.; 192], [0.; 192]);
+                fast.render_with(&at, &mut l, &mut r, &mut hooks[0]);
+                generic.render_with(&at, &mut a, &mut b, &mut hooks[1]);
+                assert_eq!(l.map(f32::to_bits), a.map(f32::to_bits));
+                assert_eq!(r.map(f32::to_bits), b.map(f32::to_bits));
+                assert!(l.iter().zip(r).any(|(&x, y)| (x - y).abs() > 0.0001));
+                assert!(l.iter().any(|x| x.abs() > 0.0001));
+                assert!(r.iter().any(|x| x.abs() > 0.0001));
+                assert_eq!((fast.invalid_samples(), generic.invalid_samples()), (0, 0));
+                // Even without a local via the second gate snapped to a new
+                // target mid-ramp. Shared targets cannot stand in for actual Hz.
+                assert_ne!(fast.state.slots[0].values[0], fast.state.slots[1].values[0]);
+                for j in 0..2 {
+                    assert_eq!(
+                        fast.state.slots[j].values[0].to_bits(),
+                        generic.state.slots[j].values[0].to_bits()
+                    );
+                    assert!(!fast.state.slots[j].matrix[0].settled(&fast.targets[0]));
+                }
+            }
+            assert_eq!(hooks.map(|h| h.next), [384; 2]);
+        });
+    }
+}
 
 struct Override;
 
