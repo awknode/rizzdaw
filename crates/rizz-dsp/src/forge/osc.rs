@@ -1,6 +1,6 @@
 use super::{
     Seed,
-    tables::{TableBank, Tables},
+    tables::{Mip, Tables, wrap},
 };
 
 #[derive(Clone, Copy)]
@@ -33,9 +33,59 @@ pub trait Oscillator: Send {
 #[derive(Default)]
 pub struct Osc {
     phases: [f64; 16],
+    mips: [Mip; 16],
+    stack: Stack,
     starting: bool,
     separate_energy: f64,
     mixed_energy: f64,
+}
+
+// Coefficients only. Phase, carrier step, scatter and normalization history
+// stay live. The arrays keep independent lane arithmetic contiguous without
+// reordering the floating-point stereo or power sums.
+#[derive(Default)]
+struct Stack {
+    key: Option<[u32; 5]>,
+    ratios: [f64; 16],
+    gains: [f32; 16],
+    left: [f32; 16],
+    right: [f32; 16],
+    norm: f32,
+}
+
+impl Stack {
+    #[inline]
+    fn update(&mut self, p: OscParams, n: usize) {
+        let key = [
+            n as u32,
+            p.detune_cents.to_bits(),
+            p.curve.to_bits(),
+            p.blend.to_bits(),
+            p.spread.to_bits(),
+        ];
+        if self.key == Some(key) {
+            return;
+        }
+        self.key = Some(key);
+        let cents = 100. * unit(p.detune_cents / 100.);
+        let curve = p.curve.max(0.25).clamp(0.25, 4.);
+        let blend = unit(p.blend);
+        let mut power = 0.;
+        for i in 0..n {
+            let offset = 2 * i as i32 + 1 - n as i32;
+            let x = offset as f32 / (n - 1).max(1) as f32;
+            let tune = x.signum() * x.abs().powf(curve) * cents;
+            self.ratios[i] = (f64::from(tune) / 1200.).exp2();
+            let centre = if n == 2 { i == 0 } else { offset.abs() <= 1 };
+            let gain = if centre { 1. - blend } else { blend };
+            let pan = x * unit(p.spread);
+            self.gains[i] = gain;
+            self.left[i] = gain * (1. - pan).sqrt();
+            self.right[i] = gain * (1. + pan).sqrt();
+            power += gain * gain;
+        }
+        self.norm = power.sqrt();
+    }
 }
 
 fn unit(x: f32) -> f32 {
@@ -63,6 +113,30 @@ fn warp(x: f64, mode: Warp, a: f64) -> (f64, f64) {
     }
 }
 
+impl Osc {
+    #[inline]
+    fn scatter(&mut self, random: f32) {
+        if self.starting {
+            for phase in &mut self.phases {
+                *phase *= f64::from(unit(random));
+            }
+            self.starting = false;
+        }
+    }
+
+    /// A single lane maintains only phase. Stacks must still sample the
+    /// bank to update their coherence history, even at zero output level.
+    #[inline]
+    pub fn advance_silent(&mut self, tables: &Tables, step: f64, p: OscParams) {
+        if p.unison > 1 {
+            self.next(tables, step, p);
+        } else if step.is_finite() {
+            self.scatter(p.random);
+            self.phases[0] = wrap(self.phases[0] + step.clamp(-0.5, 0.5));
+        }
+    }
+}
+
 impl Oscillator for Osc {
     fn reset(&mut self, seed: Seed) {
         let mut state =
@@ -81,51 +155,34 @@ impl Oscillator for Osc {
         if !step.is_finite() {
             return [0.; 2];
         }
-        if self.starting {
-            for phase in &mut self.phases {
-                *phase *= f64::from(unit(p.random));
-            }
-            self.starting = false;
-        }
+        self.scatter(p.random);
         let n = p.unison.clamp(1, 16) as usize;
-        let cents = 100. * unit(p.detune_cents / 100.);
-        let curve = p.curve.max(0.25).clamp(0.25, 4.);
-        let blend = unit(p.blend);
+        let amount = f64::from(unit(p.amount));
+        if n == 1 {
+            let rate = step.clamp(-0.5, 0.5);
+            let (read, mult) = warp(self.phases[0], p.warp, amount);
+            self.phases[0] = wrap(self.phases[0] + rate);
+            return [tables.read(read, p.pos, rate * mult, &mut self.mips[0]); 2];
+        }
+        self.stack.update(p, n);
         let mut out = [0.; 2];
-        let mut power = 0.;
         let mut separate = 0.;
         for (i, phase) in self.phases[..n].iter_mut().enumerate() {
-            // Symmetric grid; the innermost pair shares the centre role
-            // for even stacks. A duet blends directly between its two voices.
-            let offset = 2 * i as i32 + 1 - n as i32;
-            let x = offset as f32 / (n - 1).max(1) as f32;
-            let tune = x.signum() * x.abs().powf(curve) * cents;
-            let rate = (step * (f64::from(tune) / 1200.).exp2()).clamp(-0.5, 0.5);
-            let (read, mult) = warp(*phase, p.warp, unit(p.amount).into());
-            let sample = tables.sample(read, p.pos, rate * mult);
-            *phase = (*phase + rate).rem_euclid(1.);
-            let centre = if n == 2 { i == 0 } else { offset.abs() <= 1 };
-            let gain = if n == 1 {
-                1.
-            } else if centre {
-                1. - blend
-            } else {
-                blend
-            };
-            let pan = x * unit(p.spread);
-            let l = gain * (1. - pan).sqrt();
-            let r = gain * (1. + pan).sqrt();
-            out[0] += l * sample;
-            out[1] += r * sample;
-            power += gain * gain;
+            let rate = (step * self.stack.ratios[i]).clamp(-0.5, 0.5);
+            let (read, mult) = warp(*phase, p.warp, amount);
+            let sample = tables.read(read, p.pos, rate * mult, &mut self.mips[i]);
+            *phase = wrap(*phase + rate);
+            let gain = self.stack.gains[i];
+            out[0] += self.stack.left[i] * sample;
+            out[1] += self.stack.right[i] * sample;
             separate += (f64::from(gain) * f64::from(sample)).powi(2);
         }
         // Compare the actual stereo sum with the same voices in isolation.
         // Three carrier cycles average the waveform but follow slow beating.
         // Phase scatter is already latched in phases: neither changing random
         // nor crossing zero detune implies any change in coherence.
-        let mut norm = power.sqrt();
-        if n > 1 {
+        let mut norm = self.stack.norm;
+        {
             let [l, r] = out.map(f64::from);
             let mixed = (l * l + r * r) * 0.5;
             let alpha = (step.abs() / 3.).clamp(1e-6, 0.125);
@@ -194,6 +251,47 @@ mod tests {
     };
     fn sine() -> [f32; CYCLE] {
         std::array::from_fn(|i| (std::f32::consts::TAU * i as f32 / CYCLE as f32).sin())
+    }
+
+    #[test]
+    fn silent_motion_and_cached_stacks_match_continuously_rendered_uncached_lanes() {
+        let bank = Tables::build(&[sine(), sine().map(|x| -x)]).unwrap();
+        let mut fast = Osc::default();
+        let mut reference = Osc::default();
+        crate::alloc_guard::assert_no_alloc(|| {
+            for i in 0..4096 {
+                if i == 0 || i == 1827 {
+                    let seed = Seed {
+                        note_tick: i,
+                        key: 55,
+                    };
+                    fast.reset(seed);
+                    reference.reset(seed);
+                }
+                let step = if i < 2000 { 0.0025 } else { -0.003 };
+                let p = OscParams {
+                    unison: [1, 7, 16, 2][(i / 119 % 4) as usize],
+                    random: 0.8,
+                    warp: Warp::Sync,
+                    amount: (i % 17) as f32 / 16.,
+                    pos: (i % 131) as f32 / 130.,
+                    detune_cents: (i / 31 % 80) as f32,
+                    curve: if i < 938 { 0.5 } else { 1.5 },
+                    blend: if i < 2751 { 0.7 } else { 0.3 },
+                    spread: if i < 1664 { 0.2 } else { 0.9 },
+                };
+                reference.stack.key = None;
+                reference.mips.fill(Mip::default());
+                let expected = reference.next(&bank, step, p);
+                if i % 137 < 71 {
+                    fast.advance_silent(&bank, step, p);
+                } else {
+                    assert_eq!(fast.next(&bank, step, p), expected);
+                }
+                assert_eq!(fast.phases, reference.phases);
+                assert_eq!(fast.mixed_energy, reference.mixed_energy);
+            }
+        });
     }
 
     #[test]

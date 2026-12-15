@@ -619,6 +619,10 @@ pub trait Hooks {
         for (i, osc) in frame.osc.iter_mut().enumerate() {
             let mut params = frame.patch.oscillators[i];
             params.pos = frame.values[i + 2];
+            if frame.values[i + 4] == 0. {
+                osc.advance_silent(&frame.patch.tables[i], frame.cycles, params);
+                continue;
+            }
             let raw = osc.next(&frame.patch.tables[i], frame.cycles, params);
             for (sum, x) in mix.iter_mut().zip(raw) {
                 *sum += frame.values[i + 4] * x;

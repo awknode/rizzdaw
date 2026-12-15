@@ -15,6 +15,16 @@ pub struct Tables {
     cycles: Vec<[f32; CYCLE]>,
 }
 
+/// One cached Nyquist-safe level pair per oscillator lane. Independent of
+/// table identity and morph position; invalidate on any effective rate change.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Mip {
+    rate: f64,
+    level: usize,
+    mix: f32,
+    valid: bool,
+}
+
 // Periodic Catmull-Rom: four taps suppress resampling images at fractional
 // phases, especially on the brightest low-note mips.
 fn cubic(cycle: &[f32; CYCLE], x: f64) -> f32 {
@@ -65,18 +75,33 @@ impl TableBank for Tables {
         Some(Arc::new(Self { cycles }))
     }
     fn sample(&self, phase: f64, pos: f32, cycles_per_sample: f64) -> f32 {
+        self.read(phase, pos, cycles_per_sample, &mut Mip::default())
+    }
+}
+
+impl Tables {
+    #[inline]
+    pub(super) fn read(&self, phase: f64, pos: f32, cycles_per_sample: f64, mip: &mut Mip) -> f32 {
         if !phase.is_finite() || !cycles_per_sample.is_finite() {
             return 0.;
         }
         // One-sample control quantum: both levels are always Nyquist-safe.
         // Fade the richer one out before its highest partial crosses Nyquist.
-        let octave = (0.5 / cycles_per_sample.abs())
-            .log2()
-            .clamp(1., LEVELS as f64)
-            - 1.;
-        let level = octave as usize;
-        let mix = octave.fract() as f32;
-        let x = phase.rem_euclid(1.) * CYCLE as f64;
+        if !mip.valid || mip.rate != cycles_per_sample {
+            let octave = (0.5 / cycles_per_sample.abs())
+                .log2()
+                .clamp(1., LEVELS as f64)
+                - 1.;
+            *mip = Mip {
+                rate: cycles_per_sample,
+                level: octave as usize,
+                mix: octave.fract() as f32,
+                valid: true,
+            };
+        }
+        let level = mip.level;
+        let mix = mip.mix;
+        let x = wrap(phase) * CYCLE as f64;
         let frame = if pos.is_nan() { 0. } else { pos.clamp(0., 1.) }
             * (self.cycles.len() / LEVELS - 1) as f32;
         let read = |i: usize| {
@@ -95,5 +120,14 @@ impl TableBank for Tables {
             a + frame.fract() * (read(frame as usize + 1) - a)
         };
         if y.is_normal() { y } else { 0. }
+    }
+}
+
+#[inline]
+pub(super) fn wrap(phase: f64) -> f64 {
+    if (0.0..1.0).contains(&phase) {
+        phase
+    } else {
+        phase.rem_euclid(1.)
     }
 }
