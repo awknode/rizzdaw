@@ -39,6 +39,41 @@ rejects a stale edit and recovers saved modulation from a 32-bar silent fixture.
 That fixture supplies its own WAV solely for this test. Range checks intercept
 argv before execution. The check produces no musical or model score.
 
+### Operator-only J3 bootstrap with a matching G1 CLI
+
+Use a trusted absolute executable path and a fresh absolute output path under
+a private parent. The directory is created exclusively (0700 on Unix). On the
+split A6 branch, supply the frozen style bytes from Git:
+
+```sh
+git show f0b82dd5:examples/styles/dubstep/style.json | python3 -B tools/agent-eval/check_j3.py ABS_CLI ABS_NEW_DIRECTORY --style-stdin
+```
+
+On a combined checkout with that exact pack, omit the pipe and `--style-stdin`.
+The check validates the style SHA-256. It starts with empty tracks and no WAVs.
+Seven scripted calls exercise `plan`, `apply` twice as pairs (drums/Bass +
+limiter, then Sub + explicit duck), `render`, `listen` and `critique`.
+Harness-only inspection checks the three revisions, byte-identical aliases,
+score sources and generated media. `Workspace.observe()` then independently
+renders, listens to master/Bass/Sub/Kick, critiques `1:32 --section Drop`
+and verifies the final revision. The 72-hit assertion is specific to this
+fixed seed-7 probe. General grading derives the schedule from the project.
+
+Exit 0 = technical proof and musical grade passed; 1 = technical proof
+complete but musical grade failed; 2 = incomplete proof or configuration
+error. `model_gate` is always null. This is a scripted integration check;
+it cannot count toward the five fresh model trials.
+
+Keep the private folder: `bootstrap.json` records command phases, timings,
+sizes, bounded stderr, hashes and individual grade failures. `record.json`
+contains the operator transcript and judge observations. Numbered responses
+retain full listen data before compaction. These files can contain local
+paths. The saved projects, backing media and renders remain for diagnosis.
+Allow several hundred MiB. Workspace limits each child to 180 s and 32 MiB
+stdout. G1 caps each recipe at 64 MiB generated/input audio, review and
+critique projects at 2 MiB, and each listen at 120 s and 4.8M selected frames
+(2,633,143 here). Critique measures six taps under one child timeout.
+
 ## Prompts and grading
 
 The exact prompts live in `grading.py`. All tasks require a successful
