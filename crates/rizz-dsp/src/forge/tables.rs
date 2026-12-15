@@ -25,11 +25,16 @@ pub(super) struct Mip {
     valid: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Morph {
+    base: usize,
+    mix: f32,
+}
+
 // Periodic Catmull-Rom: four taps suppress resampling images at fractional
 // phases, especially on the brightest low-note mips.
-fn cubic(cycle: &[f32; CYCLE], x: f64) -> f32 {
-    let i = x as usize;
-    let t = x.fract() as f32;
+#[inline]
+fn cubic(cycle: &[f32; CYCLE], i: usize, t: f32) -> f32 {
     let at = |offset| cycle[(i + offset) % CYCLE];
     let (a, b, c, d) = (at(CYCLE - 1), at(0), at(1), at(2));
     b + 0.5 * t * (c - a + t * (2. * a - 5. * b + 4. * c - d + t * (3. * (b - c) + d - a)))
@@ -75,13 +80,35 @@ impl TableBank for Tables {
         Some(Arc::new(Self { cycles }))
     }
     fn sample(&self, phase: f64, pos: f32, cycles_per_sample: f64) -> f32 {
-        self.read(phase, pos, cycles_per_sample, &mut Mip::default())
+        self.read(
+            phase,
+            self.morph(pos),
+            cycles_per_sample,
+            &mut Mip::default(),
+        )
     }
 }
 
 impl Tables {
     #[inline]
-    pub(super) fn read(&self, phase: f64, pos: f32, cycles_per_sample: f64, mip: &mut Mip) -> f32 {
+    pub(super) fn morph(&self, pos: f32) -> Morph {
+        let frame = if pos.is_nan() { 0. } else { pos.clamp(0., 1.) }
+            * (self.cycles.len() / LEVELS - 1) as f32;
+        let index = frame as u32;
+        Morph {
+            base: index as usize * LEVELS,
+            mix: frame.abs() - index as f32,
+        }
+    }
+
+    #[inline]
+    pub(super) fn read(
+        &self,
+        phase: f64,
+        morph: Morph,
+        cycles_per_sample: f64,
+        mip: &mut Mip,
+    ) -> f32 {
         if !phase.is_finite() || !cycles_per_sample.is_finite() {
             return 0.;
         }
@@ -102,22 +129,25 @@ impl Tables {
         let level = mip.level;
         let mix = mip.mix;
         let x = wrap(phase) * CYCLE as f64;
-        let frame = if pos.is_nan() { 0. } else { pos.clamp(0., 1.) }
-            * (self.cycles.len() / LEVELS - 1) as f32;
-        let read = |i: usize| {
-            let base = i * LEVELS + level;
-            let a = cubic(&self.cycles[base], x);
+        // Both coordinates are nonnegative and bounded by CYCLE or MAX_FRAMES.
+        // Their integer parts round-trip exactly. abs makes -0.fract() = +0.
+        let index = x as u32;
+        let t = (x.abs() - f64::from(index)) as f32;
+        let tap = |base| cubic(&self.cycles[base], index as usize, t);
+        let read = |base: usize| {
+            let a = tap(base);
             if mix == 0. {
                 a
             } else {
-                a + mix * (cubic(&self.cycles[base + 1], x) - a)
+                a + mix * (tap(base + 1) - a)
             }
         };
-        let a = read(frame as usize);
-        let y = if frame.fract() == 0. {
+        let base = morph.base + level;
+        let a = read(base);
+        let y = if morph.mix == 0. {
             a
         } else {
-            a + frame.fract() * (read(frame as usize + 1) - a)
+            a + morph.mix * (read(base + LEVELS) - a)
         };
         if y.is_normal() { y } else { 0. }
     }

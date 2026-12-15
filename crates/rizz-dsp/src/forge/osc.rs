@@ -163,7 +163,7 @@ impl Oscillator for Osc {
             let rate = step.clamp(-0.5, 0.5);
             let (read, mult) = warp(self.phases[0], p.warp, amount);
             self.phases[0] = wrap(self.phases[0] + rate);
-            return [tables.read(read, p.pos, rate * mult, &mut self.mips[0]); 2];
+            return [tables.read(read, tables.morph(p.pos), rate * mult, &mut self.mips[0]); 2];
         }
         self.unison(tables, step, p, n, amount)
     }
@@ -179,12 +179,13 @@ impl Osc {
         amount: f64,
     ) -> [f32; 2] {
         self.stack.update(p, n);
+        let morph = tables.morph(p.pos);
         let mut out = [0.; 2];
         let mut separate = 0.;
         for (i, phase) in self.phases[..n].iter_mut().enumerate() {
             let rate = (step * self.stack.ratios[i]).clamp(-0.5, 0.5);
             let (read, mult) = warp(*phase, p.warp, amount);
-            let sample = tables.read(read, p.pos, rate * mult, &mut self.mips[i]);
+            let sample = tables.read(read, morph, rate * mult, &mut self.mips[i]);
             *phase = wrap(*phase + rate);
             let gain = self.stack.gains[i];
             out[0] += self.stack.left[i] * sample;
