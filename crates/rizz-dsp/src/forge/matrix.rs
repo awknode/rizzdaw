@@ -291,8 +291,14 @@ impl Matrix {
                 sum += delta;
             }
         }
-        let base = if input.base_plain.is_finite() {
-            input.base_plain
+        Self::resolve(dest, input.base_plain, sum)
+    }
+
+    /// Apply the destination taper once to a complete ordered offset sum.
+    #[inline]
+    pub fn resolve(dest: &Destination, base_plain: f64, sum: f64) -> Option<f64> {
+        let base = if base_plain.is_finite() {
+            base_plain
         } else {
             dest.min
         };
@@ -334,6 +340,12 @@ impl Matrix {
             self.start + (target - self.start) * (f64::from(self.elapsed) / f64::from(n))
         };
         self.output
+    }
+
+    /// Once settled, repeating this target at the same ramp duration is a no-op.
+    #[inline]
+    pub fn settled(&self, dest: &Destination) -> bool {
+        self.elapsed >= dest.ramp_samples
     }
 }
 

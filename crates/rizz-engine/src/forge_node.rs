@@ -384,6 +384,7 @@ impl Patch {
 }
 
 struct Slot {
+    pending: u32,
     pitch: f32,
     cycles: f64,
     id: Option<VoiceId>,
@@ -400,6 +401,7 @@ struct Slot {
 }
 
 struct State {
+    last_targets: [Option<u64>; CONTROLS],
     // Include every slot gated since the last chase, even after release:
     // a steal residual may still be audible.
     used: usize,
@@ -423,7 +425,7 @@ struct Edge {
 struct Dependencies {
     lfo: [bool; 4],
     env: [bool; 3],
-    routed: [bool; CONTROLS],
+    routes: [u16; CONTROLS],
     local: [bool; CONTROLS],
 }
 
@@ -433,9 +435,10 @@ impl Dependencies {
     fn compile(patch: &Patch) -> Self {
         let mut used = Self::default();
         used.env[0] = true;
-        for route in patch.routes.iter().flatten() {
+        for (index, slot) in patch.routes.iter().enumerate() {
+            let Some(route) = slot else { continue };
             let dest = usize::from(route.dest.0);
-            used.routed[dest] = true;
+            used.routes[dest] |= 1 << index;
             for source in std::iter::once(route.source).chain(route.via) {
                 used.local[dest] |= match source {
                     Source::Lfo(n) => {
@@ -551,6 +554,7 @@ impl ForgeNode {
         edges.sort_unstable_by_key(|e| (e.at, e.on, e.note.lane));
         let slots = (0..patch.voices.polyphony)
             .map(|_| Slot {
+                pending: 0,
                 pitch: f32::NAN,
                 cycles: 0.,
                 id: None,
@@ -570,6 +574,7 @@ impl ForgeNode {
             })
             .collect();
         let state = Box::new(State {
+            last_targets: [None; CONTROLS],
             used: 0,
             slots,
             voices: Voices::prepare(rate, patch.voices),
@@ -655,6 +660,7 @@ impl Slot {
                 self.id = Some(id);
                 self.released = false;
                 self.matrix = array::from_fn(|_| Matrix::default());
+                self.pending = (1 << CONTROLS) - 1;
                 self.env = [Env::default(); 3];
                 for filter in self.filters.iter_mut().flatten() {
                     filter.reset();
@@ -692,6 +698,7 @@ impl Slot {
         frame: &ControlFrame,
         used: &Dependencies,
         shared: &[Option<f64>; CONTROLS],
+        changed: u32,
     ) {
         let clock = Clock {
             seed: self.seed,
@@ -713,14 +720,25 @@ impl Slot {
                 0.
             }
         });
-        self.values = array::from_fn(|i| {
-            if let Some(value) = shared[i] {
-                return self.matrix[i].smooth(&targets[i], value) as f32;
-            }
-            self.matrix[i].evaluate(&targets[i], frame.inputs[i], &patch.routes, |s| {
-                self.sources.read(s)
-            }) as f32
-        });
+        // Each gate starts with all destinations pending. Keep ticking every
+        // interrupted ramp through step N, even on a constant input plateau.
+        let mut work = changed | self.pending;
+        self.pending = 0;
+        while work != 0 {
+            let i = work.trailing_zeros() as usize;
+            work &= work - 1;
+            self.values[i] = if let Some(value) = shared[i] {
+                let plain = self.matrix[i].smooth(&targets[i], value);
+                if !self.matrix[i].settled(&targets[i]) {
+                    self.pending |= 1 << i;
+                }
+                plain as f32
+            } else {
+                self.matrix[i].evaluate(&targets[i], frame.inputs[i], &patch.routes, |s| {
+                    self.sources.read(s)
+                }) as f32
+            };
+        }
     }
 
     fn filter(&mut self, patch: &Patch, raw: Stereo) -> Stereo {
@@ -840,16 +858,37 @@ impl ForgeNode {
             if self.dependencies.local[i] {
                 return None;
             }
-            if !self.dependencies.routed[i] && input.offset == 0. {
-                return Some(input.base_plain);
-            }
-            Matrix::target_value(&self.targets[i], input, &self.patch.routes, |s| match s {
+            let read = |s| match s {
                 Source::Lfo(n) => frame.shared[usize::from(n - 1)],
                 Source::Macro(n) => self.patch.macros[usize::from(n - 1)],
                 _ => 1.,
-            })
+            };
+            // Low bits first preserves slot order, including cancellation.
+            let mut sum = input.offset;
+            let mut mask = self.dependencies.routes[i];
+            while mask != 0 {
+                let index = mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+                if let Some(r) = self.patch.routes[index] {
+                    let delta = f64::from(read(r.source))
+                        * f64::from(r.depth)
+                        * f64::from(r.via.map_or(1., read));
+                    if delta.is_finite() {
+                        sum += delta;
+                    }
+                }
+            }
+            Matrix::resolve(&self.targets[i], input.base_plain, sum)
         });
         let state = &mut *self.state;
+        let mut changed = 0;
+        for (i, (last, value)) in state.last_targets.iter_mut().zip(shared).enumerate() {
+            let bits = value.map(f64::to_bits);
+            if bits.is_none() || bits != *last {
+                changed |= 1 << i;
+                *last = bits;
+            }
+        }
         for slot in &mut state.slots[..state.used] {
             if let Some(id) = slot.id {
                 slot.modulate(
@@ -858,6 +897,7 @@ impl ForgeNode {
                     &frame,
                     &self.dependencies,
                     &shared,
+                    changed,
                 );
                 state.voices.glide(id, slot.values[6]);
             }

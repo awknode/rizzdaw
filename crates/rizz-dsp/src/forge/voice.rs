@@ -85,6 +85,7 @@ impl Voice {
 }
 
 pub struct Voices {
+    occupied_end: usize,
     params: VoiceParams,
     rate: f64,
     serial: u64,
@@ -110,6 +111,7 @@ impl VoiceManager for Voices {
             1
         };
         Self {
+            occupied_end: 0,
             params,
             rate: f64::from(sample_rate.max(1)),
             serial: 0,
@@ -160,6 +162,7 @@ impl VoiceManager for Voices {
         else {
             return Gate::None;
         };
+        self.occupied_end = self.occupied_end.max(slot + 1);
         let id = VoiceId {
             slot: slot as u8,
             generation: self.serial,
@@ -226,11 +229,14 @@ impl VoiceManager for Voices {
             v.level = level.abs().min(1.);
             if finished && v.released.is_some() {
                 self.slots[usize::from(id.slot)] = None;
+                while self.occupied_end > 0 && self.slots[self.occupied_end - 1].is_none() {
+                    self.occupied_end -= 1;
+                }
             }
         }
     }
     fn advance(&mut self, mut visit: impl FnMut(VoiceId, f32, f32)) {
-        for v in self.slots.iter_mut().flatten() {
+        for v in self.slots[..self.occupied_end].iter_mut().flatten() {
             if v.progress < 1. {
                 let units = if self.params.constant_rate {
                     (f64::from(v.note.seed.key) - v.start).abs() / 12.
@@ -451,6 +457,51 @@ fn fade_survives_early_completion_and_recapture() {
             assert!(l > 0. && r == -l);
         }
         assert_eq!(fade.mix([0.; 2]), [0.; 2]);
+    });
+}
+
+#[test]
+fn occupied_extent_tracks_holes_release_steal_and_reuse() {
+    let mut v = Voices::prepare(
+        48000,
+        VoiceParams {
+            mode: Mode::Poly,
+            polyphony: 32,
+            glide_s: 0.,
+            legato_only: false,
+            constant_rate: false,
+        },
+    );
+    let seed = Seed {
+        note_tick: 0,
+        key: 60,
+    };
+    crate::alloc_guard::assert_no_alloc(|| {
+        for lane in 0..32 {
+            v.on(lane, seed, 1.);
+        }
+        let Gate::Release(old) = v.off(31) else {
+            panic!()
+        };
+        let Gate::Start { id, stolen, .. } = v.on(31, seed, 1.) else {
+            panic!()
+        };
+        assert_eq!(stolen, Some(old));
+        v.feedback(old, 0., true);
+        for lane in 1..31 {
+            let Gate::Release(mid) = v.off(lane) else {
+                panic!()
+            };
+            v.feedback(mid, 0., true);
+        }
+        let mut seen = 0u32;
+        v.advance(|voice, _, _| seen |= 1 << voice.slot);
+        assert_eq!(seen, 0x80000001);
+        v.off(31);
+        v.feedback(id, 0., true);
+        assert_eq!(v.occupied_end, 1);
+        v.on(7, seed, 1.);
+        assert_eq!(v.occupied_end, 2);
     });
 }
 
