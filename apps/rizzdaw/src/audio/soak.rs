@@ -42,44 +42,10 @@ fn process_snapshot() -> ResultOf<Sample> {
 
 #[cfg(windows)]
 fn process_snapshot() -> ResultOf<Sample> {
-    // PROCESS_MEMORY_COUNTERS_EX (psapi.h): cb, PageFaultCount, then nine SIZE_Ts.
-    #[repr(C)]
-    struct Counters {
-        size: u32,
-        faults: u32,
-        peak: usize,
-        working: usize,
-        rest: [usize; 7],
-    }
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetCurrentProcess() -> *mut std::ffi::c_void;
-        fn K32GetProcessMemoryInfo(
-            process: *mut std::ffi::c_void,
-            out: *mut Counters,
-            size: u32,
-        ) -> i32;
-        fn GetProcessHandleCount(process: *mut std::ffi::c_void, count: *mut u32) -> i32;
-    }
-    let size = std::mem::size_of::<Counters>() as u32;
-    let mut c = Counters {
-        size,
-        faults: 0,
-        peak: 0,
-        working: 0,
-        rest: [0; 7],
-    };
-    let mut handles = 0u32;
-    // SAFETY: the pseudo-handle is valid for these calls; c has the documented
-    // C layout, matching size, and exclusive access until the function returns.
-    if unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, size) } == 0
-        || unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut handles) } == 0
-    {
-        return Err(std::io::Error::last_os_error().into());
-    }
+    use rizz_audio_io::windows_process;
     Ok(Sample {
-        memory_bytes: c.rest[6] as u64,
-        handles: u64::from(handles),
+        memory_bytes: windows_process::private_bytes()?,
+        handles: u64::from(windows_process::handle_count()?),
     })
 }
 

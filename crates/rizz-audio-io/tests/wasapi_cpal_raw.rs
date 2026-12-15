@@ -19,21 +19,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{InputCallbackInfo, SampleFormat, SizedSample, Stream, StreamConfig};
 
 fn handle_count() -> u32 {
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetProcessHandleCount(process: isize, count: *mut u32) -> i32;
-        fn GetCurrentProcess() -> isize;
-    }
-    let mut count = 0;
-    // SAFETY: the current-process pseudo-handle is valid and count is writable.
-    let ok = unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) };
-    assert_ne!(
-        ok,
-        0,
-        "GetProcessHandleCount: {}",
-        std::io::Error::last_os_error()
-    );
-    count
+    rizz_audio_io::windows_process::handle_count().expect("GetProcessHandleCount")
 }
 
 fn assert_two_phase_slope(label: &str, after_50: u32, after_150: u32) {
