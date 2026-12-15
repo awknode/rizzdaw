@@ -785,3 +785,10 @@ the pure CLI authoring helper and tests. Studio owns only the Forge perf
 fixture under `benches/perf/src/`, with an integrator-supplied command hook.
 No production hot-path lease until measurements and registry integration.
 The existing Effects queue continues X10 on its NL2 task branch.
+
+### Candidate `14c9aa3` held · 49/64 accepted locally
+
+[20/21 passed](../evidence/next-level-nl1-linux.md). Only the pre-correction
+M3 generation assertion failed. V8's additional 512-frame limiter case
+passed. T5 `56936ae` protects automation points beyond the last Forge clip;
+the staged NL2 branch is verified on origin, with that test still to run.

@@ -1046,3 +1046,23 @@ generation. `DocumentController::new` instead takes a new process-wide stamp
 stale pass and inspects the reopened editor for clean Read state. It also
 retains the final clear, undo, redo, save and reopen assertions. The pinned
 candidate `14c9aa3` predates this correction.
+
+### Held candidate `14c9aa33a4e1e555d0fa93b468eec0af402b1dc5`
+
+`python3 -B /tmp/opencode/nl1-8894eaf/submit_gate.py 14c9aa33a4e1e555d0fa93b468eec0af402b1dc5 --start`
+ran all 21 stages in `nl1-gate-14c9aa33a4`. The service exited 1 after
+33 min 12 s including shared slot wait. Twenty stages passed. The sole
+failed stage, `cargo test --locked --workspace --no-fail-fast`, exited 101:
+1,911 passed, one failed, 32 ignored. The rack regression at `lanes.rs:460`
+expected 707 after the new controller issued 708. This is the same assumption
+as in the focused run. The correction in `546f3aa` requires a new gate.
+
+Both trusted-open cases and the 512-frame limiter check passed. Formatting,
+performance and journey checks, strict Clippy, CLI and release builds,
+85 fault tests, deny, clean-room, cpal, assets, six performance tests,
+18 GUI journeys, both release Forge tests and the motion profile passed.
+Showcase, factory and style checks passed. Audio parity passed 80 renders
+and 120 comparisons. Afterglow produced 384,000 stereo PCM24 frames at
+48 kHz, identical at 64/512/4096, SHA-256
+`90629d6cf3f8682c27274705f4c2d896eb5d26df45f05e369c6f42494844d6af`.
+The live preview remains `5b3f25d`.
