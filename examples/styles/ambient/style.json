@@ -1,0 +1,43 @@
+{
+  "version":1,
+  "meta":{
+    "name":"Tidal Glass","description":"Ten bars of breathing chords with a brief upper reflection and no drums.",
+    "bpm":{"min":60,"default":72,"max":80},"feel":"straight",
+    "keys":["F","G","Eb"],"tags":["ambient","slow steps","pads"]
+  },
+  "tracks":[
+    {"role":"pad","source":{
+      "compose":{"style":"chords","tone":"Silk","root":53,"scale":"major","progression":[1,6,4,2,3,5,4,1]},
+      "forge":{"version":1,"preset":"Dusk Loom","route":[],"set":{
+        "osc1.pos":0.54,"osc1.level":0.4,"osc1.unison":3,"osc1.detune":0.08,"filter1.cutoff":0.59,
+        "env1.attack":0.13,"env1.sustain":0.95,"env1.release":0.79}}
+    },"modulators":[{
+      "source":{"type":"steps","sync":"1/1","steps":[
+        {"value":-0.6,"glide":0.85},{"value":0.12,"glide":0.94},{"value":0.84,"glide":0.9},
+        {"value":0.28,"glide":0.76},{"value":-0.25,"glide":0.96}]},
+      "targets":[{"param":"forge:filter1.cutoff","depth":0.19},{"param":"forge:osc1.pos","depth":-0.27}]
+    }],"chain":[{"type":"builtin.reverb","enabled":true,"params":{"mode":1,"decay_ms":4800,"predelay_ms":28,"damping":61,"mix":31}}],
+    "mix":{"gain_db":-6,"pan":-0.08}},
+    {"role":"chords","source":{
+      "compose":{"style":"chords","tone":"Prism","root":65,"scale":"major","progression":[1,6,4,2,3,5,4,1]},
+      "forge":{"version":1,"preset":"High Window","route":[],"set":{
+        "osc1.pos":0.43,"osc1.level":0.32,"filter1.cutoff":0.72,"env1.attack":0.084,"env1.sustain":0.83,"env1.release":0.81}}
+    },"modulators":[{
+      "source":{"type":"steps","sync":"1/2","steps":[
+        {"value":0.65,"glide":0.78},{"value":-0.5,"glide":0.95},{"value":0.07,"glide":0.81}]},
+      "targets":[{"param":"forge:osc1.pos","depth":0.32}]
+    }],"chain":[],"mix":{"gain_db":-11,"pan":0.19}}
+  ],
+  "sections":[
+    {"name":"Shelf","bars":4,"energy":0.6,"active":["pad"],"variations":[1,0]},
+    {"name":"Reflection","bars":2,"energy":0.94,"active":["pad","chords"],"variations":[4,2]},
+    {"name":"Ebb","bars":4,"energy":0.42,"active":["pad"],"variations":[2,4]}
+  ],
+  "mix":{
+    "buses":[],"sends":[],"ducks":[],
+    "master":[{"type":"builtin.limiter","enabled":true,"params":{"ceiling_db":-2}}],
+    "targets":{"integrated_lufs":[-28,-16],"true_peak_estimate_dbtp":-1,"sub_mono_below_hz":90,
+               "tilt_db_per_octave":[-8,-1],"sidechain_dip_db":[0,1]}
+  },
+  "agent":[{"request":"Push the reflection into the distance","actions":[{"op":"mix","track":"chords","volume_db":-17}]}]
+}
