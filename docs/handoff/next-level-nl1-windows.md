@@ -55,7 +55,7 @@ Leave a new edit unapplied. Try a second preset, switching projects and
 closing the app. Resolve the draft, make another change and verify a fresh
 close prompt. Record focus, narration, keyboard traversal and live audio.
 
-**U2 `0b11c936`.** Use Files to audition a tagged tonal loop with a changed
+**U2 `159aa785`.** Use Files to audition a tagged tonal loop with a changed
 tonic and **Sync loops**. Compare its duration and pitch with the original
 import. On a regular track, check MIDI Enter at the playhead, lane drop at
 the snapped tick and **+** on a new track. Press Escape during import and
@@ -68,7 +68,15 @@ count. Only the complete loop should start and enter Recent. For a long
 one-shot, compare the six-second audition with a full original import.
 Test a nonfinite float WAV in a disposable folder with null audio. Confirm
 it does not produce a waveform or a successful-use receipt. See [audio
-preview limits](../inspire-browser.md#audio-preview-limits).
+preview limits](../inspire-browser.md#audio-preview-limits) and the
+[Linux browser results](../evidence/T-269-review-linux.md).
+
+**D1 `0f2b4f39`.** Follow the [Forge](../forge.md) and [bass](../sound-bass.md)
+guides. Capture the Simple and Mod pages, Files with the Wobble bank, and
+the Pressure Lock arrangement at the drop on the same preview. Include the
+commit, monitor scale and pixel dimensions. Verify Space auditions a focused
+chain and Enter inserts it in one undo step. These captures are for the
+development tour. The G7 showcase remains separate.
 
 **A9 `a39a63ca`.** Run with the matching CLI. Confirm `rizz_listen` and
 `rizz_critique` require `--allow-review` independently of write permission.

@@ -100,6 +100,25 @@ Its p95 values were 44.63, 54.32 and **135.34 ms**: the third run failed.
 The 100 ms ceiling is unchanged. A single passing host rerun cannot
 establish a stable timing margin or attribute the variance to a code change.
 
+### Alternating comparison with the published preview
+
+`nl1-arrangepair-068d781190` used the same benchmark blob `f4c42f69` on
+both sides. `cargo test --locked -p rizzdaw -p rizz-ui --test arrange_perf
+--no-run --message-format=json` produced the published debug test (SHA-256
+`acd5c0f0abac8acfa296499684c162296d7a9d62ded9fde4d56aecc2856223eb`).
+The candidate was the retained `0609c773` binary above. Each pair ran
+`arrange_build_times_32_tracks --exact --nocapture --test-threads=1` once
+per binary on the same host under Xvfb, alternating which went first.
+
+| Debug p95 (ms) | Pair 1 | Pair 2 | Pair 3 | Pair 4 | Median p95 |
+|---|---:|---:|---:|---:|---:|
+| Published `068d7811` | 47.92 | 60.54 | 44.50 | 46.23 | 47.075 |
+| Candidate `0609c773` | 46.76 | 47.31 | 47.41 | 52.36 | 47.360 |
+
+All eight passed the original limit. The medians differ by 0.285 ms;
+the four pairs do not show a consistent slowdown. The prior two failures
+remain recorded. Keep checking the integrated tree at the same threshold.
+
 ## Scope
 
 This covers the four editor pages and their Linux host. U2's sample and

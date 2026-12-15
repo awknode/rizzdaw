@@ -274,3 +274,32 @@ separate `forge-profile` diagnostic, the full-chain worst block was
 65.45 ms. The J1 median improved over paired Shaper alone. These noisy
 measurements do not establish a Heavy improvement. V13 remains open for
 40× J1 throughput and dependable Heavy deadlines.
+
+## Zero-tick gate · `e7d9585c` · 2026-12-15
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/batch.py zerogate` ran
+`nl1-zerogate-85a588b362` on tree `61a9fa8d606999c19c74e631bc354174d284bc05`.
+**Batch failed:** `cargo fmt --check` could not resolve `gate_oracle` via
+the standalone Forge harness. `e0714565` adds an explicit test-only path;
+`cargo fmt --all -- --check` and `git diff --check` passed there. The
+following runtime results are from `e7d9585c`, before the path correction.
+
+123 Rust executions passed, zero failed, two ignored. Both gate oracle
+tests passed in debug and release. Strict Clippy passed on DSP and perf.
+The release `forge_wobble`, `rt_safety`, `rate_pattern_listen` and
+`modulation_inserts` tests passed. The manual focus test ran separately;
+the live modulation cost probe remained ignored. All 243 focus hashes
+and final cutoff readings matched the prewarp run. The 20 frozen stereo
+files still had zero differing samples.
+
+| Ordinary `forge` | Median offline | Median mean ms | Worst ms | Median core |
+|---|---:|---:|---:|---:|
+| J1 | 33.545× | 0.298315 | 4.322097 | 2.983% |
+| Heavy | 1.012× | 9.787447 | 34.284218 | 97.874% |
+
+Direct J1 medians were 281.24, 281.34 and 280.25 µs/block. Median paired
+`zero − fixed` cost fell from 54.33 to 33.75 µs across 27 pairs. This
+isolates the shared clock and route traversal without filter work. The
+separate `forge-profile` full chain measured 15.19 ms median mean and
+113.34 ms worst. Heavy still misses deadlines; even direct synthesis
+exceeds the 250 µs budget for the whole J1 block at 40×.

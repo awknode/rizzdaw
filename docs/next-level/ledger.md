@@ -312,7 +312,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | U3 | T-266 | A | A | accepted | `71a4fa9` registry help and offline guide packaging. Hover, F1 and registry coverage passed. 16 offline anchors checked; [review](../evidence/nl1-playback-host-review.md) `ea09167` |
 | U5 | T-267 | A → lead | A | accepted | [Relative drag review](../evidence/nl1-snapshot-review.md) and [rack controls review](../evidence/nl1-rack-controls-review.md). All 11 targeted results confirmed on `5b3f25d`, including `7b0040c` exact percentage entry and reset. V10 consumes shared controls for the Forge editor |
 | U1 | T-268 | F → A | A | accepted | [Factory chooser review](../evidence/nl1-shelf-review.md). Eight startup tests passed at `6409db5`, including Signal Hill full mix, real companion preview, creation and target protection. [First-run guide](../first-run.md) |
-| U2 | T-269 | F → A | A | active | `159aa785` → `6439973b`. MIDI Escape, catalog checks, keyed previews and [Forge handoff](../evidence/T-284-review-linux.md) passed. Specialist actions and [bounded decode](../inspire-browser.md#audio-preview-limits) under review |
+| U2 | T-269 | F → A | A | accepted | `159aa785` → `6439973b`. [Browser and bounded decode](../evidence/T-269-review-linux.md) passed: 51 media and 46 desktop tests, plus the integrated UI and [Forge handoff](../evidence/T-284-review-linux.md) |
 | M5 | T-270 | A | lead | accepted | [Flow project limit, discovery](../evidence/nl1-boundaries-review.md), [rack automation](../evidence/nl1-rackcurve-review.md) `7304e93` and [Forge integration](../evidence/T-276-review-linux.md) `6bfc35a` passed, including 6 generators and legacy lane bytes |
 | M3 | T-271 | A | lead | accepted | [Recording and playback](../evidence/nl1-rack-lanes-host-review.md) `91f8f92`: 139 passed, one ignored. Monitor expiry, 512-frame playback and dormant mappings passed. `546f3aa` passed stale pass rejection, fresh session epoch and final lane deletion after reopen |
 | X6 | T-272 | A | lead | review | NL2 `93f9dd7` [image rejection and latency](../evidence/nl2-effects-review-linux.md) passed through 192 kHz. Factory integration pending |
@@ -320,7 +320,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
 | X10 | T-275 | F → A | lead | review | NL2 `5021ff4` verified [live mixer readings](../evidence/nl2-effects-review-linux.md) for six dynamics types, including keyed and prepared playback. 336 passed, one ignored |
 | V9 | T-276 | F → A | Effects + Audio | accepted | [Review](../evidence/T-276-review-linux.md): 66 registry tests, 209 combined passes at `2d5d355`, 170 CLI passes and both MCP probes at `6bfc35a`. Saved edits and reprints, all controls, rack mappings and graph guards |
-| V13 | T-277 | A | Audio | active | [Exact filter prewarp reuse](../evidence/T-277-review-linux.md): `6fa090c8` J1 31.553× offline vs 40×, Heavy 10.119 ms. `e7d9585c` LFO clock shortcut under test |
+| V13 | T-277 | A | Audio | active | [Zero-tick gate](../evidence/T-277-review-linux.md): `e7d9585c` J1 33.545× offline vs 40×. 20 stereo files identical. `e0714565` fixes the formatter path; next candidate targets the shared sine |
 | K2 | T-278 | F → A | Studio | review | NL2 `8021bdc` scale lock, raw releases, fold, degree transpose and medium-width Generate access |
 | K3 | T-279 | F → A | Studio | review | NL2 `90bfdf7` chord stamps, pentatonic triads, progressions and strum |
 | K6 | T-280 | F → A | Studio | review | NL2 `167700d` step editing, project-scoped drafts and round trip. Slide waits on K4 |
@@ -332,9 +332,9 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | G1 | T-286 | Studio + lead | A | active | `ba57369b` → `58ca3a32`. [Both J2 drops](../evidence/T-286-pressure-linux.md) passed, repeated masters identical. Welcome preview and cancellation passed on `901a40a5`. Human genre listening pending |
 | A6 | T-287 | Studio → Effects | lead | active | `d16fb0d8` → `cde7f81d`. 33 offline tests; scripted [J3](../evidence/T-286-pressure-linux.md) and [J7](../evidence/T-287-routing-linux.md) passed. Actual model trials outstanding |
 | A9 | T-288 | F → A | lead | accepted | [CR-018](../changes/CR-018.md) `a39a63ca` → `9ce1b459`. [Saved-copy review](../evidence/T-288-review-linux.md): 24 Python tests, 7 release workshop tests, both real stdio probes and stale suggestion checks passed |
-| A8 | T-289 | Effects + lead | Audio | active | NL2 only, `387a035c` from `068d7811`. Eight intent templates and a revision-bound dry-run CLI under review |
-| G2 | T-290 | Audio | Effects | active | NL2 only, `7b1f8b35` from `ba57369b`. Glass Viaduct, an original 174 BPM two-step starter. Seed and movement checks pending |
-| D1 | T-291 | Studio | A | active | `task/T-291-nl-d1` from `8aa4925f` with A9, G6 and V10. Guides and tour; G7 showcase and Windows captures outstanding |
+| A8 | T-289 | Effects + lead | Audio + Studio | active | NL2 only, `1e137c04` from `068d7811`. Eight revision-bound dry-run templates. Saved-state and overlap corrections pending runtime verification |
+| G2 | T-290 | Audio | Effects | active | NL2 only, `7b1f8b35` from `ba57369b`. Glass Viaduct: repeated seed 7 masters identical, −10.41 LUFS overall, −8.86 in the drop. Reese contrast 8.92–9.87 dB against ≤0.035 dB absolute at zero depth. Compiled registration pending |
+| D1 | T-291 | Studio | Audio | review | `0f2b4f39` → `b2767967`. Five guides and the Make it wobble tour. Site build and keyboard checks passed. G7 showcase and Windows captures outstanding |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -1115,3 +1115,20 @@ debug arrangement timing varied above and below the limit. Retain the full
 gate and compare with the published revision before attributing the cause.
 J1 live gestures and native Windows checks remain open. The published
 Linux checkpoint is `068d7811` (55 cards).
+
+### U2 · 58/64 NL1 accepted locally · 2026-12-15
+
+`nl1-browserbounds-b0b0121089` passed all four stages, including 97 tests.
+The frozen tree matches `2bfe9c07` outside documentation. The separate
+[host checks](../evidence/T-284-review-linux.md) cover the UI, gestures and
+draft guards. See [U2 evidence](../evidence/T-269-review-linux.md) for the
+successful-use rule, decoder limits and reproduction commands.
+
+`b2767967` stages D1. `python3 -B website/build.py` passed on `23a4fcde`.
+Local Chromium checks at widths 320, 390, 1024 and 1440 px verified four
+equal beat cells, the 1:2:3:4 curve lengths, in-page navigation, keyboard
+disclosures and the existing release dialog. All 22 local tour references
+resolved. After review, `0f2b4f39` corrected the audition action and clarified
+starter excerpts, Dubstep roles and Workshop review. All 23 guide links
+resolved. The diagram and Pressure Lock exercise introduce the preview;
+the G7 showcase and native screenshots remain open.
