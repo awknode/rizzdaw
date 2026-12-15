@@ -279,6 +279,79 @@ if ($LASTEXITCODE -ne 0) { throw 'Rack or browser checks failed' }
   clean session, try Enter and click separately to start a new song. Include
   one run at 1024 pixels wide and repeat with the mixer detached.
 
+## Forge editing and live cost · V9 and V13 candidates
+
+Run the first block once the preview includes `56e3a1d`. Use `$capture`
+from the trusted-project checks above and the release CLI built from the
+same revision. This exercises a saved instrument, an inverted macro range,
+and an automation edit without replacing the original project.
+
+```powershell
+git merge-base --is-ancestor 56e3a1d HEAD
+if ($LASTEXITCODE -ne 0) { throw 'V9 recipe integration required' }
+cargo test --locked -p rizzdaw-cli --test forge --test agent --test modulation -- --test-threads=1
+if ($LASTEXITCODE -ne 0) { throw 'Forge recipe tests failed' }
+$cli = (Get-Item -ErrorAction Stop target/release/rizzdaw-cli.exe).FullName
+$folder = Join-Path $capture 'J1-140'
+$source = Join-Path $folder 'C1-1.rizz'
+$edited = Join-Path $folder ('Mapped-' + [guid]::NewGuid() + '.rizz')
+$original = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+$before = & $cli inspect $source | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$before.ok -or !$before.revision) { throw 'Inspect failed' }
+$recipe = @{
+    version = 1; revision = $before.revision
+    actions = @(
+        @{op='forge_rack';track='Bass';mappings=@(
+            @{macro=1;target='forge.filter1.cutoff';start=8000;end=200}
+        )},
+        @{op='automate';track='Bass';target='rack:macro.1';points=@(
+            @{tick=0;value=0},@{tick=3840;value=1}
+        )}
+    )
+} | ConvertTo-Json -Depth 8 -Compress
+$names = @(Get-ChildItem -LiteralPath $folder -Force | Sort-Object Name | ForEach-Object Name)
+$plan = $recipe | & $cli plan $source - | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$plan.ok -or !$plan.changed) { throw 'Plan failed' }
+$now = @(Get-ChildItem -LiteralPath $folder -Force | Sort-Object Name | ForEach-Object Name)
+if (Compare-Object $names $now) { throw 'Plan changed directory contents' }
+$result = $recipe | & $cli apply $source - $edited | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$result.ok) { throw 'Apply failed' }
+$after = & $cli inspect $edited | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$after.ok) { throw 'Reopen failed' }
+$bass = $after.tracks[0]
+if (!$bass.forge.id -or $bass.forge.id -ne $before.tracks[0].forge.id -or
+    $bass.clips.Count -ne 1 -or $bass.clips[0].id -ne $before.tracks[0].clips[0].id -or
+    $bass.forge_rack.automation.lanes[0].points[1].tick -ne 3840) { throw 'Mapped score changed identity or lost its lane' }
+if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ne $original) { throw 'Source changed' }
+Get-FileHash -LiteralPath $edited -Algorithm SHA256
+```
+
+Open `$edited` normally, then via **Open trusted Forge project…**. Check
+for one audible Bass and a downward sweep over bar one. Retain the generated
+`Forge-…` directory and both project files. Move the complete capture tree
+and repeat with the old absolute path unavailable.
+
+Run the second block on a preview containing the V13 fixture. Keep the
+machine plugged in, close other workloads and record CPU, power plan,
+sample rate, compiler and commit. Retain all three runs, including maxima.
+
+```powershell
+git merge-base --is-ancestor f0538fc HEAD
+if ($LASTEXITCODE -ne 0) { throw 'V13 live fixture required' }
+foreach ($run in 1..3) {
+    $log = Join-Path $env:TEMP ("rizz-forge-$run-" + [guid]::NewGuid() + '.txt')
+    cargo run --locked --release --manifest-path benches/perf/Cargo.toml -- forge | Tee-Object -FilePath $log
+    if ($LASTEXITCODE -ne 0) { throw "Forge measurement $run failed" }
+    Get-FileHash -LiteralPath $log -Algorithm SHA256
+}
+```
+
+The J1 workload holds four notes at 48 kHz / 480 frames. Compare offline
+throughput with **≥40×** and mean callback time with **≤0.5 ms** (5% of
+the 10 ms period). The command can exit successfully even when these
+targets fail. Report the eight-track workload separately, including any
+10 ms deadline misses. Also record real WASAPI callback and dropout evidence.
+
 ## Q2 / Q3 · WASAPI stream ownership
 
 Use a non-sensitive test input. These ignored tests open real hardware and
