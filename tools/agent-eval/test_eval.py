@@ -16,8 +16,9 @@ def drop():
     record = trace()
     record['task'] = 'j3'
     d = record['observations']
-    d['inspect']['tracks'] = [dict(name='Kick', id='k')] + [
-        dict(name=role, clips=[{}], mute=False, mix={'duck_from': 'k'}) for role in ('Sub', 'Bass')]
+    d['inspect']['tracks'] = [dict(name='Kick', id='k', clips=[dict(end_ticks=122880)])] + [
+        dict(name=role, clips=[dict(end_ticks=122880)], mute=False,
+             mix={'duck_from': 'k', 'duck_db': 6}) for role in ('Sub', 'Bass')]
     d['master'].update(summary=dict(tempo_bpm=140.5, sub_correlation_ratio=.95,
                                    integrated_lufs=-11, true_peak_estimate_dbtp=-1, clipped_samples=0),
                        per_bar=[dict(bar=i + 1, snare_on_three=i < 29) for i in range(32)],
@@ -107,6 +108,14 @@ class Replay(unittest.TestCase):
         d['critique']['findings'][0]['severity'] = 'missing'
         self.assertTrue({'beat_three_ratio', 'weakest_kick_dip_db_60ms', 'critique_complete'}
                         <= set(score(r)['failures']))
+
+    def test_padded_listen_does_not_prove_duration_or_hide_a_cli_error(self):
+        r = drop()
+        r['observations']['inspect']['tracks'][0]['clips'][0]['end_ticks'] *= 2
+        r['transcript'][0]['calls'][0]['result'] = dict(ok=False, code='invalid_action', index=0)
+        result = score(r)
+        self.assertIn('arrangement_end_ticks', result['failures'])
+        self.assertEqual(result['tool_errors'], [dict(tool='plan', op='master', index=0, code='invalid_action')])
 
     def test_j7_wrong_key_and_silent_return(self):
         r, tracks = routing()

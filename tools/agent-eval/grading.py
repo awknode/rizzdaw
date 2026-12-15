@@ -117,11 +117,18 @@ def grade(task, data):
                   *{'house': (4, 9), 'garage': (2, 5), 'j7': (3, 120)}[task])
         if task == 'j3':
             master = data['master']
+            # A bounded listen alone would also accept the first half of a
+            # longer song. Exclude padded Forge compatibility wrappers.
+            ends = [c['end_ticks'] for t in rows if 'forge' not in t for c in t['clips']]
+            check('arrangement_end_ticks', max(ends), 32 * 3840, 32 * 3840)
             bars = master['per_bar']
             require('32_bars', [b['bar'] for b in bars] == list(range(1, spec.bars + 1)))
             require('snare_grid', all(type(b['snare_on_three']) is bool for b in bars))
             check('beat_three_ratio', sum(b['snare_on_three'] is True for b in bars) / 32, .9, 1)
             dips = [k['dip_db'] for k in master['kicks']]
+            positions = [k['at_sample'] for k in master['kicks']]
+            require('ordered_kicks', all(type(t) is int and t >= 0 for t in positions)
+                    and positions == sorted(set(positions)))
             check('weakest_kick_dip_db_60ms', min(dips) if dips and all(map(number, dips)) else None, 3, 200)
             findings = data['critique']['findings']
             require('critique_complete', bool(findings) and all(
@@ -132,6 +139,8 @@ def grade(task, data):
                 mix = route(role)
                 require(role + '_duck', mix.get('duck_from') == tracks['kick']['id'] and
                         bool(tracks['kick']['id']))
+                amount = mix['duck']['amount_db'] if 'duck' in mix else mix['duck_db']
+                check(role + '_duck_db', amount, 3, 24)
             ratio, count = wobble(data['bass']['per_beat'], data['program'])
             check('wobble_bar_ratio', ratio, .75, 1)
             check('detected_rates', count, 2, 32)

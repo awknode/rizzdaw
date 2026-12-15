@@ -146,6 +146,7 @@ def score(record):
     transcript = record['transcript']
     cap = TASKS[task].cap
     usage, calls, edited, failures, operations = {}, 0, False, [], []
+    tool_errors = []
     demand(type(transcript) is list and len(transcript) <= cap + 1, 'bad_trace')
     for turn in transcript:
         for k in USAGE:
@@ -159,6 +160,15 @@ def score(record):
             failures.append('call_limit')
         for call in turn['calls']:
             result = call['result']
+            if result.get('ok') is False:
+                index = result.get('index')
+                args = call.get('args')
+                actions = args.get('actions') if isinstance(args, dict) else None
+                op = None
+                if (type(index) is int and isinstance(actions, list) and 0 <= index < len(actions)
+                        and isinstance(actions[index], dict)):
+                    op = actions[index].get('op')
+                tool_errors.append(dict(tool=call['name'], index=index, op=op, code=result.get('code')))
             if call['name'] == 'apply' and result.get('ok') is True:
                 validate(task, 'apply', call['args'], record.get('assets', []))
                 edited = True
@@ -178,7 +188,8 @@ def score(record):
     wall = record['wall_seconds']
     demand(number(wall) and wall >= 0)
     return dict(task=task, passed=not failures, calls=calls, cap=cap, wall_seconds=wall,
-                usage=usage or None, failures=list(dict.fromkeys(failures)), checks=checks)
+                usage=usage or None, failures=list(dict.fromkeys(failures)), checks=checks,
+                tool_errors=tool_errors)
 
 
 def attempt(task, cli, fixtures, config):
