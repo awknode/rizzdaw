@@ -436,6 +436,35 @@ mod tests {
         }
         // After reopen, the legacy extension map must not resurrect the
         // final deleted lane when the edited track omits its field.
+        // Reopening the same bytes can reproduce the owner, lane and edit
+        // generation. Only the session epoch distinguishes this pending pass.
+        let ctx = egui::Context::default();
+        rizz_ui::theme::install(&ctx);
+        let epoch = s.studio_epoch();
+        let mut pending = Editor {
+            mode: Mode::Write,
+            ..Default::default()
+        };
+        pending
+            .record(&mut s, id, &written, point(40, 0.125), true, false)
+            .unwrap();
+        assert!(pending.pass.is_some());
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let key = ui.make_persistent_id(("rack automation", id, epoch));
+            ui.data_mut(|d| d.insert_temp(key, pending.clone()));
+        });
+        let generation = s.edit_generation();
+        s.open(&path).unwrap();
+        assert_ne!(s.studio_epoch(), epoch);
+        assert_eq!(s.edit_generation(), generation);
+        let rack = MusicRack::read(s.document().track(id).unwrap())
+            .unwrap()
+            .unwrap();
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            show(&mut s, ui, id, &rack);
+        });
+        assert_eq!(s.undo_len(), 0);
+        assert_eq!(read(&s), written);
         let mut cleared = written.clone();
         cleared.points.clear();
         let generation = s.edit_generation().unwrap();
