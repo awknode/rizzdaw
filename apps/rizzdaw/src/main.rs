@@ -39,16 +39,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     result.inspect_err(|error| {
         tracing::error!(%error, "RizzDAW could not start");
         #[cfg(windows)]
-        if !std::env::args_os()
-            .skip(1)
-            .any(|arg| arg == "--no-start-dialog")
-        {
+        if startup_dialog_allowed(std::env::args_os().skip(1)) {
             rfd::MessageDialog::new()
                 .set_level(rfd::MessageLevel::Error)
                 .set_title("RizzDAW could not start")
                 .set_description(error.to_string())
                 .show();
         }
+    })
+}
+
+// Check the complete argument list: option parsing may have failed before
+// reaching the automation flag. This policy affects only the error dialog.
+#[cfg(any(windows, test))]
+fn startup_dialog_allowed(mut args: impl Iterator<Item = std::ffi::OsString>) -> bool {
+    !args.any(|arg| {
+        matches!(
+            arg.to_str(),
+            Some("--no-start-dialog" | "--recovery=defer" | "--null-audio")
+        )
     })
 }
 
@@ -172,6 +181,23 @@ fn launch(mut options: AppOptions, mix_map: bool) -> Result<(), Box<dyn std::err
 mod startup_tests {
     use super::*;
     use rizz_ui::model::UiModel;
+
+    #[test]
+    fn startup_errors_respect_automation_even_after_option_failure() {
+        for flag in ["--no-start-dialog", "--recovery=defer", "--null-audio"] {
+            for args in [[flag, "--bad"], ["--bad", flag]] {
+                let args = args.map(std::ffi::OsString::from);
+                assert!(desktop_options(args.clone().into_iter()).is_err());
+                assert!(!startup_dialog_allowed(args.into_iter()));
+            }
+            let args = [flag, "Missing Project.rizz.json"].map(Into::into);
+            assert!(desktop_options(args.clone().into_iter()).unwrap().is_some());
+            assert!(!startup_dialog_allowed(args.into_iter()));
+        }
+        for arg in ["Missing Project.rizz.json", "--bad", "--recovery=ask"] {
+            assert!(startup_dialog_allowed(std::iter::once(arg.into())));
+        }
+    }
 
     #[test]
     fn split_project_path_is_an_error_instead_of_opening_the_first_word() {

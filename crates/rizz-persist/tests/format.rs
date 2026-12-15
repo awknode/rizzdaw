@@ -68,8 +68,20 @@ fn project_sniff_accepts_one_utf8_marker_before_json_whitespace() {
     for prefix in ["\u{feff}\r\n", "\u{feff}\t ", " \n\u{feff}\r\n"] {
         assert_eq!(*marked(prefix.as_bytes()).unwrap().document, doc);
     }
-    for invalid in ["\u{feff}\u{feff}", "\u{feff}\x0c", "\u{feff}[]"] {
+    for invalid in ["\u{feff}\u{feff}", "\u{feff}\x0c"] {
         assert!(marked(invalid.as_bytes()).is_err());
+    }
+    assert!(matches!(
+        decode_any("\u{feff}\r\n{broken".as_bytes(), &TestCodec),
+        Err(PersistError::Json(_))
+    ));
+    let binary = encode_rizz(&doc, &Extensions::default(), &TestCodec).unwrap();
+    for payload in [b"[]".as_slice(), binary.as_slice()] {
+        let bytes = ["\u{feff}".as_bytes(), payload].concat();
+        assert!(matches!(
+            decode_any(&bytes, &TestCodec),
+            Err(PersistError::Container(ContainerError::BadMagic))
+        ));
     }
 }
 
