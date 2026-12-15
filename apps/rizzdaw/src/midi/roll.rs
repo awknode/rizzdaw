@@ -246,12 +246,17 @@ impl MidiStudio {
                     ui.horizontal_wrapped(|ui| {
                         self.input_bar(ui, bpm, playhead);
                         ui.menu_button("MIDI", |ui| {
+                            if width < 1100. {
+                                self.generate_button(ui);
+                            }
                             ui.horizontal(|ui| self.devices(ui));
                             ui.horizontal(|ui| self.voice_and_files(ui, bpm));
                         })
                         .response
-                        .on_hover_text("Device, synth voice, import and export");
-                        self.generate_button(ui);
+                        .on_hover_text("Generation, steps, device, synth voice, import and export");
+                        if width >= 1100. {
+                            self.generate_button(ui);
+                        }
                         if width < 560. {
                             ui.end_row();
                         } else {
@@ -510,10 +515,10 @@ impl MidiStudio {
                 );
             }
             for delta in [-1, 1] {
-                if ui.button(format!("{delta:+} degree")).clicked() {
-                    if let Err(e) = scale::transpose(p, delta) {
-                        self.message = e.into();
-                    }
+                if ui.button(format!("{delta:+} degree")).clicked()
+                    && let Err(e) = scale::transpose(p, delta)
+                {
+                    self.message = e.into();
                 }
             }
         });
