@@ -216,6 +216,7 @@ fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, Str
 }
 
 pub(super) struct Library {
+    forge: Option<actions::PendingForge>,
     epoch: Option<u64>,
     style_preview: Option<StylePreview>,
     style: Option<actions::PendingStyle>,
@@ -235,6 +236,7 @@ impl Library {
 
     pub fn new(root: Option<&Path>) -> Self {
         let mut library = Self {
+            forge: None,
             epoch: None,
             style_preview: None,
             style: None,
@@ -255,6 +257,7 @@ impl Library {
     }
 
     pub fn refresh(&mut self, root: Option<&Path>) {
+        self.forge = None;
         self.stop();
         self.view.wave = None;
         self.view.folder = root.map(|p| p.to_string_lossy().into_owned().into());

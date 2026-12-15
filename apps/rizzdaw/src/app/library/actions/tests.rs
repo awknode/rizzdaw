@@ -184,6 +184,111 @@ fn browser_clean_style_enter_emits_one_new_song_request_without_launching_cli() 
 }
 
 #[test]
+fn browser_forge_enter_and_track_drop_queue_one_draft_without_editing() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1440., 900.))
+        .build_ui_state(
+            move |ui, state: &mut Option<(RizzApp, TrackId)>| {
+                let (app, _) = state.get_or_insert_with(|| {
+                    let (mut app, id) = setup(ui.ctx(), dir.path());
+                    app.files.view.samples = Arc::new(vec![Sample::forge(
+                        rizz_dsp::forge::presets::find("Wobble 1/8T").unwrap(),
+                    )]);
+                    app.shell.layout.browser_open = true;
+                    app.shell.layout.browser_tab = rizz_ui::app_shell::layout::BrowserTab::Files;
+                    (app, id)
+                });
+                app.arrangement(ui, Workspace::default());
+            },
+            None,
+        );
+    h.run_steps(5);
+    let (app, id) = h.state().as_ref().unwrap();
+    let before = app.session.document().clone();
+    let depth = app.session.undo_len();
+    let expected = Some((*id, "Wobble 1/8T"));
+    h.get_by_label("Favorite Wobble 1/8T").click();
+    h.run_steps(2);
+    h.get_by_label("Wobble 1/8T").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    let app = &mut h.state_mut().as_mut().unwrap().0;
+    assert_eq!(app.take_forge_preset(), expected);
+    assert_eq!(app.take_forge_preset(), None);
+    app.session
+        .apply(ModelAction::Select(Selection {
+            track: None,
+            clips: vec![],
+        }))
+        .unwrap();
+    let start = h.get_by_label("Wobble 1/8T").rect().center();
+    let end = egui::pos2(740., h.get_by_label("Mute track Voice").rect().center().y);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.event(egui::Event::PointerMoved(start + egui::vec2(14., 0.)));
+    h.run_steps(2);
+    assert_eq!(
+        egui::DragAndDrop::payload::<SoundKind>(&h.ctx).as_deref(),
+        Some(&SoundKind::Forge("Wobble 1/8T"))
+    );
+    h.event(egui::Event::PointerMoved(end));
+    h.run_steps(2);
+    h.drop_at(end);
+    h.run_steps(3);
+    let app = &mut h.state_mut().as_mut().unwrap().0;
+    assert_eq!(app.take_forge_preset(), expected);
+    assert!(Arc::ptr_eq(&before, app.session.document()));
+    assert_eq!(app.session.undo_len(), depth);
+    assert_eq!(
+        app.files.view.favorites.as_slice(),
+        ["rizz://Forge/Wobble 1/8T"]
+    );
+    assert_eq!(
+        app.session.settings.sound_recent.as_slice(),
+        ["rizz://Forge/Wobble 1/8T"]
+    );
+}
+
+#[test]
+fn browser_forge_latest_only_rejects_stale_generation_path_and_replacement() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let ctx = egui::Context::default();
+    let (mut app, id) = setup(&ctx, dir.path());
+    app.files.view.samples = Arc::new(
+        super::super::index::combined(None, &Default::default())
+            .unwrap()
+            .samples,
+    );
+    let request = |app: &mut RizzApp, name| {
+        app.dispatch_library(Some(LibraryAction {
+            kind: SoundKind::Forge(name),
+            target: LibraryTarget::Track(id),
+        }))
+    };
+    request(&mut app, "Floor Pillow").unwrap();
+    request(&mut app, "Wobble 1/8T").unwrap();
+    assert_eq!(app.take_forge_preset(), Some((id, "Wobble 1/8T")));
+    request(&mut app, "Floor Pillow").unwrap();
+    app.files.forge.as_mut().unwrap().path = Some(dir.path().join("elsewhere.rizz"));
+    assert_eq!(app.take_forge_preset(), None);
+    request(&mut app, "Floor Pillow").unwrap();
+    app.files.forge.as_mut().unwrap().generation += 1;
+    assert_eq!(app.take_forge_preset(), None);
+    request(&mut app, "Floor Pillow").unwrap();
+    app.library_actions(&ctx, true);
+    assert_eq!(app.take_forge_preset(), None);
+    request(&mut app, "Floor Pillow").unwrap();
+    assert!(request(&mut app, "Missing preset").is_err());
+    assert_eq!(app.take_forge_preset(), None);
+    request(&mut app, "Floor Pillow").unwrap();
+    app.session.new_confirmed().unwrap();
+    assert_eq!(app.take_forge_preset(), None);
+    assert!(request(&mut app, "Floor Pillow").is_err());
+}
+
+#[test]
 fn browser_enter_assigns_inspire_to_selected_track_in_one_undo() {
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let mut h = Harness::builder()
