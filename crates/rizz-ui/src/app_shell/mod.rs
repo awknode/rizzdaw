@@ -784,6 +784,10 @@ fn menus(
                 .color(TEXT_DIM),
             |ui| {
                 ui.set_min_width(240.0);
+                if native && g == Group::Help && ui.button("Guided tour").clicked() {
+                    crate::vm::welcome::replay(ui.ctx());
+                    ui.close();
+                }
                 for c in COMMANDS.iter().filter(|c| c.group == g) {
                     if !native
                         && matches!(

@@ -2,6 +2,7 @@
 
 use rizz_ui::keymap::CommandId;
 use rizzdaw::{AppOptions, AppPaths, RizzApp};
+mod welcome;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args_os().nth(1).as_deref()
@@ -121,11 +122,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 rizz_ui::widgets::waveform::install(rs);
                 rizz_ui::views::visualizer::install(rs);
             }
+            let welcome = welcome::Welcome::new(&options, mix_map);
             let mut app = RizzApp::new(&cc.egui_ctx, options)?;
             if mix_map {
                 app.command(CommandId::MixMap);
             }
-            Ok(Box::new(app))
+            Ok(Box::new(welcome::Desktop { app, welcome }))
         }),
     )?;
     Ok(())
