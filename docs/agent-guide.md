@@ -200,8 +200,9 @@ Shapers are ambiguous. Leave M3 out to preserve that insert.
 
 ## A standalone 32-bar drop
 
-Check `actions` for `style.roles` and `style list` for `dubstep`. In the
-desktop, choose **New Project** and **Save As…** `Blank.rizz` in a new
+In `rizzdaw-cli actions`, find the entry in `actions` whose `op` is `style`
+and check `fields.roles`. Confirm `rizzdaw-cli style list` includes `dubstep`.
+In the desktop, choose **New Project** and **Save As…** `Blank.rizz` in a new
 folder. Run `rizzdaw-cli inspect Blank.rizz` there and check that `tracks`
 and `media` are empty and `sample_rate_hint` is 48000. Plan and apply the
 recipes separately to keep each batch of generated audio below 64 MiB.
@@ -228,7 +229,11 @@ and apply against `Beat.rizz`, saving as `Drop.rizz` in the same folder.
 
 The first recipe connects bass to the kick. The second explicitly connects
 the new sub to that same kick. Inspect the planned roles before applying.
-For a final copy named `Drop.rizz`, check both the master and processed bass:
+For a final copy named `Drop.rizz`, check both the master and processed bass.
+`style list` reports the built-in packs, but CLI `critique` reads the pack
+from disk. If the executable has moved, replace `--style dubstep` below
+with `--style` followed by the absolute path to `examples/styles/dubstep/style.json`
+from the same revision as the CLI. Workshop critique accepts only built-in IDs.
 
 ```sh
 rizzdaw-cli render Drop.rizz Drop.wav --range 32 --rate 48000 --pcm24
