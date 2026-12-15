@@ -108,7 +108,8 @@ fn modal_cancels_pending_and_late_result_cannot_replace_session() {
     assert!(app.trusted.busy());
     assert!(!app.link_available());
     app.shell.show_about = true;
-    let _ = ctx.run_ui(Default::default(), |_| app.poll_trusted_picker(&ctx));
+    let mut output = ctx.run_ui(Default::default(), |_| app.poll_trusted_picker(&ctx));
+    output.textures_delta.clear();
     assert!(!app.trusted.pending());
     app.shell.show_about = false;
     assert!(
@@ -121,7 +122,8 @@ fn modal_cancels_pending_and_late_result_cannot_replace_session() {
         assert!(std::time::Instant::now() < deadline);
         std::thread::yield_now();
     }
-    let _ = ctx.run_ui(Default::default(), |_| app.poll_trusted_picker(&ctx));
+    let mut output = ctx.run_ui(Default::default(), |_| app.poll_trusted_picker(&ctx));
+    output.textures_delta.clear();
     assert_eq!(app.session.studio_epoch(), epoch);
     assert!(std::sync::Arc::ptr_eq(&before, app.session.document()));
     assert!(app.session.project_path().is_none());
