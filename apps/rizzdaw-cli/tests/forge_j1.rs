@@ -9,7 +9,7 @@ use rizz_engine::{
 use rizz_persist::{NoCodec, SaveOptions, open_project, save_atomic};
 use rizzdaw_cli::{Staging, forge::ProjectForge};
 use serde_json::{Value, json};
-use std::{process::Command, sync::Arc};
+use std::{path::Path, process::Command, sync::Arc};
 
 #[global_allocator]
 static ALLOC: alloc_guard::CountingAllocator = alloc_guard::CountingAllocator;
@@ -49,19 +49,56 @@ fn pcm(
     [l, r]
 }
 
+// A retained run must own its root. In particular, never save_atomic over
+// an existing project when a capture path is reused by accident.
+fn reserve_capture(root: &Path) -> std::io::Result<()> {
+    if !root.is_absolute() {
+        return Err(std::io::Error::other("RIZZ_J1_CAPTURE must be absolute"));
+    }
+    std::fs::create_dir(root)
+}
+
+#[test]
+fn capture_requires_a_new_absolute_directory() {
+    let temp = Staging::new(&std::env::temp_dir()).unwrap();
+    let root = temp.path().join("capture");
+    assert!(reserve_capture(Path::new(".")).is_err());
+    reserve_capture(&root).unwrap();
+    let project = root.join("C1-1.rizz");
+    std::fs::write(&project, b"existing").unwrap();
+    assert_eq!(
+        reserve_capture(&root).unwrap_err().kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(std::fs::read(&project).unwrap(), b"existing");
+}
+
 #[test]
 #[ignore = "eight-bar release journey, including 16-copy unison"]
 fn verified_c1_wobble() {
+    let capture = std::env::var_os("RIZZ_J1_CAPTURE").map(std::path::PathBuf::from);
+    if let Some(root) = &capture {
+        reserve_capture(root).expect("Choose a new absolute RIZZ_J1_CAPTURE folder");
+    }
     let mut mismatches = Vec::new();
     for (bpm, expected) in [(140, 7.), (150, 7.5)] {
         let temp = Staging::new(&std::env::temp_dir()).unwrap();
+        let parent = capture.as_deref().unwrap_or(temp.path());
+        let folder = format!("J1-{bpm}");
         let starter = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
-            .current_dir(temp.path())
-            .args(["new-song", "J1", "--bars", "8", "--bpm", &bpm.to_string()])
+            .current_dir(parent)
+            .args([
+                "new-song",
+                &folder,
+                "--bars",
+                "8",
+                "--bpm",
+                &bpm.to_string(),
+            ])
             .output()
             .unwrap();
         assert!(starter.status.success(), "{starter:?}");
-        let path = temp.path().join("J1/Song.rizz");
+        let path = parent.join(folder).join("Song.rizz");
         let original = open_project(&path, &NoCodec).unwrap().document;
         let tempo = f64::from(bpm);
         assert_eq!(original.tempo().get(), tempo);
@@ -181,6 +218,9 @@ fn verified_c1_wobble() {
         }
     }
     assert!(mismatches.is_empty(), "M7: {mismatches:#?}");
+    if let Some(root) = capture {
+        println!("Verified J1 projects: {}", root.display());
+    }
 }
 
 /// Change the clock on the saved, sustained C1 patch, then listen to the

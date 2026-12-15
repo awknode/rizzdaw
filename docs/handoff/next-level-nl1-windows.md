@@ -204,7 +204,9 @@ cargo test --locked -p rizzdaw --lib -- session::rack app::library prepared_play
 
 ## Trusted local projects and generated automation · later candidates
 
-Use these steps only on a preview that contains **both** integrations:
+Use a preview with both integrations and the J1 capture helper. The release
+probe can retain the projects it actually verifies. Choose a new absolute
+folder for each run. Keep the project and its generated media together.
 
 ```powershell
 foreach ($required in @('ea93fb2', '1cdc388')) {
@@ -213,9 +215,23 @@ foreach ($required in @('ea93fb2', '1cdc388')) {
 }
 cargo test --locked -p rizzdaw --lib -- app::trusted app::mix_tests::project_menu project::forge --test-threads=1
 cargo test --locked -p rizzdaw-cli --test modulation --test agent --test route_v2 --test forge_host --test forge_export -- --test-threads=1
+$previousCapture = $env:RIZZ_J1_CAPTURE
+try {
+    $capture = Join-Path $env:TEMP ("rizz-j1-" + [guid]::NewGuid())
+    $env:RIZZ_J1_CAPTURE = $capture
+    cargo test --release --locked -p rizzdaw-cli --test forge_j1 -- --include-ignored --nocapture --test-threads=1
+    if ($LASTEXITCODE -ne 0) { throw 'J1 capture failed' }
+    foreach ($tempo in 140,150) {
+        foreach ($project in 'C1-1.rizz','C1-16.rizz','C1-square.rizz','Rate-pattern.rizz') {
+            (Resolve-Path -ErrorAction Stop (Join-Path $capture "J1-$tempo/$project")).Path
+        }
+    }
+} finally {
+    $env:RIZZ_J1_CAPTURE = $previousCapture
+}
 ```
 
-- In an isolated profile open a known local, verified project via **Project
+- In an isolated profile open the captured `J1-140/Rate-pattern.rizz` via **Project
   → Open trusted Forge project…**. Cancel an in-progress verification, and
   repeat with an unsaved edit. The existing document and undo history must
   survive both attempts. Then open successfully. Ordinary Open and Recents
