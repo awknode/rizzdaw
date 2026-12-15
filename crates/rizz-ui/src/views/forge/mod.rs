@@ -16,7 +16,7 @@ mod sound;
 #[cfg(test)]
 mod tests;
 
-#[derive(Default, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Page {
     #[default]
     Simple,
