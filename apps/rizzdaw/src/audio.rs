@@ -94,11 +94,44 @@ impl AudioRenderer for Renderer {
     }
 }
 
+// AudioIo skips Renderer::prepare for an unchanged rate and buffer size.
+// Invalidate before close_stream can hand the engine to the null driver.
+pub(crate) struct DesktopIo {
+    inner: AudioIo,
+    invalidate: Box<dyn Fn() + Send + Sync>,
+}
+impl std::ops::Deref for DesktopIo {
+    type Target = AudioIo;
+    fn deref(&self) -> &AudioIo {
+        &self.inner
+    }
+}
+impl std::ops::DerefMut for DesktopIo {
+    fn deref_mut(&mut self) -> &mut AudioIo {
+        &mut self.inner
+    }
+}
+impl DesktopIo {
+    pub(crate) fn open(
+        &mut self,
+        settings: AudioSettings,
+    ) -> Result<rizz_audio_io::StreamFormat, rizz_audio_io::AudioIoError> {
+        (self.invalidate)();
+        self.inner.open(settings)
+    }
+    pub(crate) fn reconnect(
+        &mut self,
+    ) -> Result<rizz_audio_io::StreamFormat, rizz_audio_io::AudioIoError> {
+        (self.invalidate)();
+        self.inner.reconnect()
+    }
+}
+
 /// Drop in declaration order: close stream / join null driver (drops Engine),
 /// release the queued and last-submitted plans, then stop and drain collector.
 /// The UI host in `Session` outlives this entire object.
 pub(crate) struct Audio {
-    pub io: AudioIo,
+    pub io: DesktopIo,
     handle: EngineHandle,
     pub plan: Option<Arc<RenderPlan>>,
     pub(crate) bass: bass::Readings,
@@ -176,7 +209,10 @@ impl Audio {
             tracing::warn!("Opening output failed: {e}");
         }
         Ok(Self {
-            io,
+            io: DesktopIo {
+                inner: io,
+                invalidate: Box::new(handle.playback_invalidator()),
+            },
             handle,
             plan: None,
             bass: Default::default(),
@@ -273,6 +309,7 @@ impl Audio {
         // Renderer::prepare has already destroyed the old consumer. Drop
         // the producer (queued plans), UI pin and finally drain the collector.
         self.handle = next.handle;
+        self.io.invalidate = Box::new(self.handle.playback_invalidator());
         self.pages.cancel();
         self.checkout = Checkout::Ready;
         self.plan = None;
@@ -1141,7 +1178,8 @@ mod tests {
         alloc_guard::assert_no_alloc(|| replacement.render(&mut [0f32; 512], 2));
         audio.poll(&doc).unwrap();
         assert!(Arc::ptr_eq(&pin, audio.plan.as_ref().unwrap()));
-        assert_eq!(audio.status().position_samples, 5668);
+        // The temporary null driver can advance the same loop during open.
+        assert!((5000..6100).contains(&audio.status().position_samples));
     }
 
     #[test]
