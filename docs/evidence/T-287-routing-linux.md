@@ -47,3 +47,11 @@ positions matched. No detection is dropped by the scorer. Empty and
 single-hit reports now fail timing explicitly. `python3 -B -m unittest
 discover -s tools/agent-eval` passed 33 tests. Private receipts are in
 `j7-bdff9dff-5149c903/{bootstrap.json,record.json,steady/receipts.json}`.
+
+The follow-up `d16fb0d8` checks that attenuation actually releases. A
+constant 12 dB cut fails even when it matches the steady depths. The 33
+offline tests passed. Rechecking the eight hashed `reference` and
+`no-ghost` renders from the run above with `audio` and `ghost_depth`
+preserved every original dip reading. Across all 24 stereo windows from
++510 to +560 ms after onset, the largest deviation from dry was 0.000314 dB
+(rounded up; limit 0.01 dB). This was a reanalysis of the saved audio.

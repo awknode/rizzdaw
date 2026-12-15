@@ -193,3 +193,56 @@ direct nodes, 5.858504 ms for Heavy dry and a paired +4.633526 ms for
 Shaper. Diagnostic J1 pass two reached 6.995% core and a 28.896 ms maximum.
 Keep both the missed deadlines and offline target open. The subsequent
 Shaper interpolation experiments are outside this build.
+
+## Shaper interpolation and stereo decimation · 2026-12-15
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/batch.py shaperpair`
+ran `94970e9e` and `da17ff52` in separate targets. `nl1-shaperpair-b9df2d550b`
+passed **67 executions**, zero failed or ignored. These comprise the release
+Shaper tests on both revisions, debug Shaper on the second, and its release
+engine `rt_safety` and `bass_effects` tests. The scalar bit and filter-history
+oracle, quality transitions, latency and alias tests passed, as did formatting
+and strict DSP Clippy. Both kernels retain ordered sums.
+
+| Diagnostic `forge-profile` | Paired Shaper − dry, ms/block | Full chain, ms/block |
+|---|---:|---:|
+| `03c09ed7` | 4.633526 | 11.354600 |
+| Interleaved interpolation `94970e9e` | 3.674581 | 10.584491 |
+| Plus paired decimation `da17ff52` | 3.042746 | 10.350009 |
+
+The isolated median Shaper cost fell by 34.3%. The full-chain measurement
+is noisier: its final diagnostic maximum was 98.014126 ms. In the ordinary
+`forge` workload on `da17ff52`, J1 medians were 27.555× offline, 0.349419 ms
+and 3.494% of one core. Heavy medians were 1.013×, 10.050373 ms and 100.504%;
+its maximum was 25.550674 ms. Neither the offline J1 target nor reliable
+Heavy deadlines have been demonstrated.
+
+## Direct synthesis attribution · `7dd1a3c7`
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/focus_batch.py` ran the
+release `forge-profile` and three invocations of the ignored `j1_focus`
+test on CPU 3. `nl1-j1focus-7dd1a3c7c1` passed all three invocations,
+formatting and strict Clippy for the perf manifest. All 243 measurements
+were retained. The direct J1 stereo hash matched `forge-profile`:
+`d66df5a80fa88aa87121f6d364e9a32a2c8fb6a7c89a38e8a1a09bffe2478813`.
+
+Reproduce the diagnostic from the T-277 checkout:
+
+```sh
+cargo test --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf j1_focus -- --ignored --nocapture --test-threads=1
+```
+
+| Median µs per 480-frame block | Run 1 | Run 2 | Run 3 |
+|---|---:|---:|---:|
+| Direct J1 | 325.00 | 322.32 | 325.64 |
+| Moving filter vs bypass | 126.27 | 124.99 | 127.03 |
+| Fixed filter vs bypass | 83.01 | 85.15 | 81.39 |
+| Modulation with filter bypassed | 89.58 | 88.61 | 87.37 |
+| LFO and zero-depth route | 54.51 | 53.09 | 54.49 |
+| Moving targets and ramps | 33.67 | 33.20 | 33.47 |
+
+These are paired differences with overlapping work. The filter motion
+interaction alone was about 44 µs. The whole 40× offline budget is 250 µs,
+so even eliminating that interaction would leave direct synthesis above
+budget. The variants are diagnostic only; all acceptance renders retain
+the actual four held notes, filter, motion and original workload.
