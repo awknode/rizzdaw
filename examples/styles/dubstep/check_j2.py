@@ -291,7 +291,7 @@ def load(raw):
 def run(cli, folder, metrics):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith('RIZZ_')}
 
-    def call(label, *args):
+    def call(label, *args, expect_refusal=False):
         argv = list(map(str, args))
         metrics['commands'].append(argv)
         print(label, *argv, flush=True)
@@ -299,6 +299,9 @@ def run(cli, folder, metrics):
                                 capture_output=True, timeout=600, check=False)
         if result.stderr:
             (folder / (label + '.stderr')).write_bytes(result.stderr)
+        if expect_refusal:
+            require(result.returncode > 0, f'{label}: existing song folder must be refused')
+            return
         require(result.returncode == 0, f'{label}: CLI exit {result.returncode}: {result.stdout[:400]!r}')
         if args[0] != 'render':
             (folder / (label + '.json')).write_bytes(result.stdout)
@@ -310,7 +313,10 @@ def run(cli, folder, metrics):
     generate = ('style', '--generate', HERE, '--seed', '7')
     plan = call('plan', *generate)
     require(plan == call('repeat', *generate), 'seeded plan changed')
-    song = call('song', 'style', 'dubstep', '--out', folder / 'song', '--seed', '7')
+    def create(label, name, **kwargs):
+        return call(label, 'style', 'dubstep', '--out', folder / name, '--seed', '7', **kwargs)
+
+    song = create('song', 'song')
     project = folder / 'song' / 'Song.rizz'
     require(Path(song['project']) == project and project.is_file() and not project.is_symlink(), 'project path')
     state = call('inspect', 'inspect', project)
@@ -318,7 +324,8 @@ def run(cli, folder, metrics):
     metrics.update(revision=song['revision'], project_sha256=digest(project), pattern=rates,
                    track_ids={t['name']: t['id'] for t in state['tracks']})
     full = folder / 'master.wav'
-    call('render', 'render', project, full, '--range', '64', '--rate', '48000', '--block', '512', '--pcm24')
+    render = ('--range', '64', '--rate', '48000', '--block', '512', '--pcm24')
+    call('render', 'render', project, full, *render)
     metrics['master_pcm24_sha256'] = digest(full)
     for first, last in DROPS:
         span = f'{first}:{last}'
@@ -334,6 +341,24 @@ def run(cli, folder, metrics):
         except (OSError, ValueError, KeyError, TypeError, struct.error, subprocess.SubprocessError) as e:
             result['error'] = str(e)
             metrics['errors'].append(f'{span}: {e}')
+    # Compare the actual reopened renders. Freshly created identities and
+    # relative media paths make project bytes unsuitable for seed parity.
+    copy = create('second-song', 'second')
+    sibling = folder / 'second' / 'Song.rizz'
+    require(Path(copy['project']) == sibling and sibling.is_file() and not sibling.is_symlink(), 'repeat path')
+    validate_song(pack, plan, copy, call('second-inspect', 'inspect', sibling))
+    repeated = folder / 'second.wav'
+    call('second-render', 'render', sibling, repeated, *render)
+    metrics['repeat_pcm24_sha256'] = digest(repeated)
+    require(metrics['repeat_pcm24_sha256'] == metrics['master_pcm24_sha256'], 'seeded render changed')
+
+    def published_files():
+        return {p.relative_to(project.parent): digest(p) for p in project.parent.rglob('*') if p.is_file()}
+
+    before = published_files()
+    create('existing', 'song', expect_refusal=True)
+    require(before == published_files(), 'existing song contents changed')
+    metrics['existing_song_preserved'] = True
     final = call('final', 'inspect', project)
     metrics['final_revision'] = final['revision']
     require(final['revision'] == song['revision'] and digest(project) == metrics['project_sha256'],
