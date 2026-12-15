@@ -136,6 +136,40 @@ fn snapshot_native_round_trips_and_rejects_stale_print_before_replace() {
     assert!(session.poll_trusted_open(&old).is_err());
     assert_eq!(session.studio_epoch(), epoch);
     assert!(session.project_path().is_none());
+    // Use a real verified receipt, but replace its on-disk source between
+    // the worker's last hash and the UI consuming the result. The session
+    // must open only the captured document and preserve the newer file.
+    let replaced = dest.path().join("replaced.rizz");
+    fs::copy(&saved, &replaced).unwrap();
+    let pending = trusted::Pending::start(&session, replaced.clone()).unwrap();
+    let receipt = receive(&pending, &session).unwrap().unwrap();
+    let captured = Arc::clone(&receipt.loaded.document);
+    let replacement = b"newer external revision";
+    fs::write(&replaced, replacement).unwrap();
+    let delayed = trusted::Pending::start_with(&session, move || Ok(receipt)).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while !session.poll_trusted_open(&delayed).unwrap() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert_eq!(session.document().track(id), captured.track(id));
+    assert_eq!(
+        session.save_target(),
+        Some(canonical_path(&replaced).unwrap().as_path())
+    );
+    session.save_as(&replaced).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    let refusal = loop {
+        assert!(session.is_saving());
+        assert!(std::time::Instant::now() < deadline);
+        if let Err(message) = session.tick() {
+            break message;
+        }
+        std::thread::yield_now();
+    };
+    assert!(refusal.contains("original project changed"), "{refusal}");
+    assert_eq!(fs::read(&replaced).unwrap(), replacement);
+    let epoch = session.studio_epoch();
     let request = trusted::Pending::start(&session, saved.clone()).unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(15);
     while !session.poll_trusted_open(&request).unwrap() {
