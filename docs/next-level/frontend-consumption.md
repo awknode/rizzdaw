@@ -1,6 +1,7 @@
 # Frontend consumption: projections, edits and worker boundaries
 
-Static inventory at `800e9fbf`. **Reuse the edit rules before sharing widgets.**
+Baseline inventory at `800e9fbf`, with the parameter projection from
+`f3341eb8`. **Reuse the edit rules before sharing widgets.**
 The [VM modules](../../crates/rizz-ui/src/vm/mod.rs) live in `rizz-ui`; even
 widget-free types currently require that crate. The entry points below include
 private desktop methods to trace, not a public API or evidence of adoption by
@@ -40,6 +41,19 @@ another frontend. Proposed extraction is marked separately.
 
 ## What can be displayed today
 
+- [parameter::project](../../crates/rizz-ui/src/vm/parameter.rs) resolves
+  `(DeviceId, descriptor key)` within a device frame. `Snapshot` separates
+  the editable value, plan base and optional observed effective value, with
+  normalized and plain units. `normalized_range` is travel, not a reading.
+  Auto Filter exposes signed depths for its bipolar LFO and unipolar follower.
+  Only supply live data from that device and active plan, never for bypass.
+  A missing or invalid cutoff trace leaves `effective` absent. Knobs, EQ and
+  Auto Filter share the span or bounded trace validation. Existing desktop
+  imports of `DeviceParamData` and `BassReading` remain re-exported.
+  `nl1-vm-f7d3d84a2e` tested `parameter.rs` unchanged as an isolated
+  `rizz-dsp` integration test in a disposable source archive. All three
+  behavioral tests and strict Clippy passed with no frontend dependency.
+  In the workspace, run `cargo test --locked -p rizz-ui --lib -- vm::parameter::`.
 - Track-level modulation authoring has a separate recipe path:
   [modulate::append](../../apps/rizzdaw-cli/src/agent/edit/modulate.rs) resolves
   targets and validates the graph. A shared editor would need typed source,

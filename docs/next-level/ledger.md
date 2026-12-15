@@ -134,6 +134,27 @@ against `745e4ab` before every routing merge. B cards only add tests.
 
 ### Storage and restart policy
 
+The [frontend consumption matrix](frontend-consumption.md) identifies shared
+models, controller calls and adapters. Use it for the Linux and Rune handoff.
+
+For the Linux gate install both Windows Rust targets for the pinned compiler
+(`rustup target add x86_64-pc-windows-msvc x86_64-pc-windows-gnu`) and a
+MinGW-w64 x86-64 C compiler, assembler, headers and archiver. On Debian use
+`gcc-mingw-w64-x86-64-posix`, `binutils-mingw-w64-x86-64` and
+`mingw-w64-x86-64-dev`. Fetch locked dependencies for the workspace,
+`benches/perf` and `tests/journeys` before running offline.
+`bash scripts/check-windows-targets.sh` runs the cross-target stage of
+`scripts/check-linux.sh`. `msvc` and `gnu` select individual diagnostics.
+Keep all four checks for a full pass. `--all-targets` typechecks tests,
+including ignored `cfg(windows)` cases. Conflicting externs are errors.
+
+`nl1-win-msvc-cabbce6317` passed the seven-package MSVC metadata subset at
+`cabbce63171f446a3b57c97339059ca143aa56dd`. The GNU workspace, perf and GUI
+journey checks cover packages requiring target C or assembly via `zstd-sys`
+and `blake3`. Native MSVC linking, execution, plugin windows, actual device
+lifecycle, driver errors, display scaling and the physical soak still require
+the [Windows worksheet](../handoff/next-level-nl1-windows.md).
+
 Use [task_tree.py](task_tree.py) for new checkouts. The first 15 task trees
 occupied 478 MiB together; a complete checkout measured 188 MiB. Shared Git
 objects and registry downloads are reused. Each working file stays private.
