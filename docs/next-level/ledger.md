@@ -320,12 +320,15 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
 | X10 | T-275 | F → A | lead | review | NL2 `5021ff4` verified [live mixer readings](../evidence/nl2-effects-review-linux.md) for six dynamics types, including keyed and prepared playback. 336 passed, one ignored |
 | V9 | T-276 | F → A | Effects + Audio | accepted | [Review](../evidence/T-276-review-linux.md): 66 registry tests, 209 combined passes at `2d5d355`, 170 CLI passes and both MCP probes at `6bfc35a`. Saved edits and reprints, all controls, rack mappings and graph guards |
-| V13 | T-277 | A | Audio | active | Studio: [second optimization](../evidence/T-277-review-linux.md) reaches 4.211% J1 callback load. 23.142× offline remains short of 40×. Heavy averages 14.061 ms |
+| V13 | T-277 | A | Audio | active | Studio: [third optimization](../evidence/T-277-review-linux.md) reaches 3.915% J1 callback load. 25.403× offline remains short of 40×. Heavy averages 13.653 ms |
 | K2 | T-278 | F → A | Audio | active | NL2 scale lock, highlight, fold and degree transpose |
 | K3 | T-279 | F → A | Audio | active | NL2 chord stamps, progressions and strum. Tempo passed through the roll menu at `1eadd40` |
 | K6 | T-280 | F → A | Audio | active | NL2 step editing and round trip. Recording and drag guard `455c477`; slide waits on K4 |
 | K9 | T-281 | F → A | Audio | active | NL2 variation compare, F1–F3 and undo. Module registration `9480b95` |
 | V12 | T-282 | F → A | lead | active | Audio: 128 original presets in eight banks, macro assignments and listening tests. Module registration `7cfc6d4` on `cd34ad1` |
+| M4 | T-283 | lead | Studio | active | Direct Forge lanes and last-touch selection, worker-side print and one undo transaction. `0045061` submitted for review and testing |
+| V10 | T-284 | F → A | lead | active | Effects: Simple, Oscillators, Filter and Mod pages with visual captures. Registration `ab0faac` on `cd34ad1` |
+| A7 | T-285 | lead | A | active | Wobble and riser recipes on `cd34ad1`, following acceptance of V9, M5 and M7 |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -951,3 +954,18 @@ V13 is still on its task branch: the [second comparison](../evidence/T-277-revie
 matched all 432,416 samples. Audio now owns V12 on `cd34ad1`, which
 includes accepted V9 and V11. The V12 lease covers `forge/presets/` and
 the CLI `forge_presets` listening test.
+
+### Automation, MIDI and sound design · 2026-12-15
+
+M4 uses the existing Flow graph and the seven live registry destinations.
+The edit is a generation-bound transaction on a trusted track; the new
+wrapper, edited lane bank and WAV enter history together. The host lease
+covers `session/lanes*`, media publication, the controller, and worker-side
+Forge automation. V10 owns the separate Forge VM and view directories.
+
+The NL2 MIDI branches are backed up at `9725fc8`, `4127123`, `c6e616f` and
+`47f54a6`. The first combined run reported three failures in compact layout
+and variation activation plus two Clippy findings. The corrected pins are
+in `nl1-composer-df46c181f7` for recheck. Studio has the frozen M4 and MIDI
+reviews. The third V13 optimization is backed up at `6a24588`; combined
+testing with V9 uses a new merged tree, separate from the first 66 passes.
