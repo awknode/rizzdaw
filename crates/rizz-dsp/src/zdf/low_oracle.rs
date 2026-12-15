@@ -58,6 +58,49 @@ fn prepared_low_excludes_cascade_and_other_modes() {
 }
 
 #[test]
+fn shared_low_hit_refreshes_local_cache_for_same_hz_generic_calls() {
+    let rate = 48000;
+    let mut donor = [Zdf::prepare(rate), Zdf::prepare(rate)];
+    let mut pair = [Zdf::prepare(rate), Zdf::prepare(rate)];
+    let mut history = [[0.; 2]; 2];
+    let driven = FilterParams {
+        drive_db: 12.,
+        ..params()
+    };
+    let stage = PreparedLow::prepare(driven).unwrap();
+    crate::alloc_guard::assert_no_alloc(|| {
+        for hz in [800., 3100., 210., 800.] {
+            let p = FilterParams {
+                cutoff_hz: hz,
+                ..driven
+            };
+            let mut frame = stage.frame();
+            frame.process(&mut donor, [0.7; 2], hz);
+            // Same frame and rate, but the recipient has neither local key.
+            assert_ne!(pair[0].pair_hz, hz);
+            assert_ne!(pair[0].pair_db, driven.drive_db);
+            let input = [0.13, -0.31];
+            let shared = frame.process(&mut pair, input, hz);
+            assert_eq!(pair[0].pair_hz, hz);
+            assert_eq!(pair[0].pair_db, driven.drive_db);
+            assert_eq!(pair[0].pair_g.to_bits(), donor[0].pair_g.to_bits());
+            assert_eq!(pair[0].pair_gain.to_bits(), donor[0].pair_gain.to_bits());
+            // First reuse both local coefficients; then change only drive.
+            let changed = FilterParams { drive_db: 3., ..p };
+            let same = Zdf::process_pair(&mut pair, input, p);
+            let next = Zdf::process_pair(&mut pair, input, changed);
+            for (actual, controls) in [(shared, p), (same, p), (next, changed)] {
+                for (ch, state) in history.iter_mut().enumerate() {
+                    let expected = scalar(state, rate, input[ch], controls);
+                    assert_eq!(actual[ch].to_bits(), expected.to_bits());
+                }
+                assert!(actual.iter().any(|v| v.abs() > 0.0001));
+            }
+        }
+    });
+}
+
+#[test]
 fn prepared_low_matches_frozen_scalar_through_divergence_and_swaps() {
     let rates = [
         [48000; 2],
