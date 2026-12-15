@@ -41,3 +41,24 @@ I did not access forbidden sources (§0.2).
   not a historical corpus comparison. Full old-project golden renders and
   nonzero oversampling latency need separate fixtures. External rack, hosted
   and upstream inputs remain outside the self-contained verification path.
+
+## V8 latency follow-up at 7cf8af5
+
+The supported live node runs its oscillators, envelopes and filters at the
+transport sample rate. `ForgeNode::latency_frames` returns zero for this
+path. The plan records that value on the instrument and includes it in
+track arrival accounting. A patch's attack or filter response is not a
+fixed pipeline delay.
+
+`forge_limiter_lookahead_aligns_with_a_parallel_audio_marker` places the
+production Limiter after a live instrument. Only the detector interpolates
+at 4×; a 128-frame FIFO delays the audio. At 48 kHz and 120 BPM the parallel
+marker at tick 120 must move from sample 3000 to 3128. The note begins at
+tick 240. Both channels must match the unprocessed reference shifted by
+128 frames below threshold, under the callback guard at 64/256/480/4096.
+
+This checks downstream compensation. A future internal oversampler or
+V7 insert host must report its own delay through the node and keep print,
+seek and live clocks aligned. The separate V7 rack's latency accessor alone
+does not connect it to the V8 signal path. Historical full-WAV comparison
+is a separate batch check, scoped to the pinned projects and four bars.
