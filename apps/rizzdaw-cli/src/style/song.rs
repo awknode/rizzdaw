@@ -115,9 +115,13 @@ pub(crate) fn section(doc: &Document, a: &Value) -> Result<Arrangement> {
     arrange(doc.clone(), a)
 }
 
-pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
+pub(crate) fn arrange(doc: Document, a: &Value) -> Result<Arrangement> {
     let seed = a["seed"].as_u64().unwrap_or(0);
     let plan = load(text(&a["style"]), seed)?;
+    arrange_plan(doc, a, &plan)
+}
+
+fn arrange_plan(mut doc: Document, a: &Value, plan: &Value) -> Result<Arrangement> {
     let pack = &plan["pack"];
     let meta = &pack["meta"];
     let requested = a["section"].as_str();
@@ -416,6 +420,66 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
         }
     }
     Ok(Arrangement { doc, instruments })
+}
+
+#[test]
+fn techno_hook_notes_match_scaffold_and_native_clips() {
+    use rizz_core::{ProjectId, ProjectMeta};
+    let pack = parse(include_bytes!(
+        "../../../../examples/styles/techno/style.json"
+    ))
+    .unwrap();
+    for (seed, roots) in [
+        (7, [[62, 62, 64, 62], [74, 76, 74, 74], [64, 62, 62, 62]]),
+        (8, [[62, 62, 62, 64], [74, 74, 74, 76], [62, 62, 64, 62]]),
+    ] {
+        let plan = generate(&pack, seed).unwrap();
+        let doc = Document::new(ProjectMeta::new(
+            ProjectId::new(),
+            "Hook",
+            "2026-01-01T00:00:00Z",
+            env!("CARGO_PKG_VERSION"),
+        ));
+        let song = arrange_plan(doc, &json!({"style":"techno","seed":seed}), &plan).unwrap();
+        let lead = song
+            .doc
+            .tracks()
+            .iter()
+            .find(|t| t.name() == "lead")
+            .unwrap();
+        let scaffold: Vec<_> = array(&plan["clips"])
+            .iter()
+            .filter(|c| c["track"] == "lead")
+            .collect();
+        assert_eq!(lead.clips().len(), 3);
+        assert_eq!(scaffold.len(), 3);
+        for (i, clip) in lead.clips().iter().enumerate() {
+            let data: Value = serde_json::from_str(clip.passthrough().as_json().unwrap()).unwrap();
+            let midi = &data["org.rizzdaw.pattern"]["midi"];
+            assert_eq!(midi, &scaffold[i]["midi"]);
+            let notes = array(&midi["notes"]);
+            let attacks = [6, 3, 6][i];
+            assert_eq!(notes.len(), 4 * attacks);
+            assert_eq!(notes[0]["velocity"], [106, 110, 103][i]);
+            for (bar, phrase) in notes.chunks_exact(attacks).enumerate() {
+                let root = roots[i][bar];
+                // D minor: degree II has a diminished fifth and a semitone to III.
+                let intervals = if root % 12 == 4 {
+                    [0, 3, 6, 3, 1, 0]
+                } else {
+                    [0, 3, 7, 3, 2, 0]
+                };
+                for (j, note) in phrase.iter().enumerate() {
+                    assert_eq!(note["key"], root + intervals[j]);
+                    assert_eq!(
+                        note["start"],
+                        bar * 3840 + [0, 480, 960, 1920, 2400, 2880][j]
+                    );
+                    assert_eq!(note["duration"], [432, 432, 864, 432, 432, 864][j]);
+                }
+            }
+        }
+    }
 }
 
 #[test]

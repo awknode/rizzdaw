@@ -1,8 +1,0 @@
-{
-  "version":1,
-  "actions":[
-    {"op":"compose","track":"lead","clip":"Part 2","spec":{"style":"hook","bars":4,"root":62,"scale":"minor","tone":"Prism","progression":[1,1,2,1],"seed":7}},
-    {"op":"compose","track":"lead","clip":"Part 3","spec":{"style":"hook","bars":4,"root":62,"scale":"minor","tone":"Prism","progression":[1,2,1,1],"seed":19,"section":"intro"}},
-    {"op":"compose","track":"lead","clip":"Part 4","spec":{"style":"hook","bars":4,"root":62,"scale":"minor","tone":"Prism","progression":[2,1,1,1],"seed":31}}
-  ]
-}

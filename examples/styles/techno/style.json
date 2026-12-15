@@ -33,14 +33,14 @@
       "forge":{"version":1,"preset":"Counterweight","set":{"mode":"mono","osc1.level":0.78,"filter1.cutoff":0.32,"env1.decay":0.49,"env1.sustain":0.28,"env1.release":0.35}}
     },"modulators":[{"source":{"type":"lfo","shape":"triangle","sync":"1/1D","retrigger":"transport"},
       "targets":[{"param":"forge:osc1.pos","depth":0.19}]}],"chain":[],"mix":{"gain_db":-2,"pan":0}},
-    {"role":"lead","source":{"compose":{"style":"arp","tone":"Prism","root":62,"scale":"minor","progression":[1,1,2,1]}},
+    {"role":"lead","source":{"compose":{"style":"hook","tone":"Prism","root":62,"scale":"minor","progression":[1,1,2,1]}},
       "chain":[{"type":"builtin.delay","enabled":true,"params":{"sync":1,"division":2,"feedback":21,"mix":17}}],"mix":{"gain_db":-15,"pan":0.12}}
   ],
   "sections":[
     {"name":"Rotor","bars":4,"energy":0.58,"active":["kick","fx","hats"],"variations":[0]},
-    {"name":"Motor","bars":4,"energy":0.92,"active":["kick","fx","bass","lead"],"variations":[0,3]},
-    {"name":"Air Gap","bars":4,"energy":0.38,"active":["hats","lead"],"variations":[3,1]},
-    {"name":"Return","bars":4,"energy":1,"active":["kick","fx","hats","bass","lead"],"variations":[2,0]}
+    {"name":"Motor","bars":4,"energy":0.92,"active":["kick","fx","bass","lead"],"variations":[0,3],"hook":{"seed":7}},
+    {"name":"Air Gap","bars":4,"energy":0.38,"active":["hats","lead"],"variations":[3,1],"hook":{"seed":19,"section":"intro"}},
+    {"name":"Return","bars":4,"energy":1,"active":["kick","fx","hats","bass","lead"],"variations":[2,0],"hook":{"seed":31}}
   ],
   "mix":{
     "buses":[],"sends":[],"ducks":[{"track":"fx","duck_from":"kick","duck_db":10},{"track":"bass","duck_from":"kick","duck_db":4}],

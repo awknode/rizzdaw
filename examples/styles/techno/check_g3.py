@@ -2,6 +2,7 @@
 import json
 import math
 from pathlib import Path
+import sys
 
 import jsonschema
 
@@ -112,18 +113,11 @@ def main():
     assert [d['type'] for d in chain if d['enabled']][:2] == ['builtin.reverb', 'builtin.squash']
     assert chain[0]['params']['mix'] == 100
     assert any(d['track'] == 'fx' and d['duck_db'] > 0 for d in pack['mix']['ducks'])
-    hook = json.loads((STYLES / 'techno/hook.json').read_bytes(), object_pairs_hook=unique)
-    parts = {f'Part {i+1}': (i, s) for i, s in enumerate(pack['sections']) if 'lead' in s['active']}
-    assert hook['version'] == 1 and len(hook['actions']) == len(parts)
-    line = techno['lead']['source']['compose']['progression']
-    for action in hook['actions']:
-        i, section = parts.pop(action['clip'])
-        rotations = section['variations']
-        k = rotations[(7 + i) % len(rotations)]
-        spec = action['spec']
-        assert action['op'] == 'compose' and action['track'] == 'lead'
-        assert spec['style'] == 'hook' and spec['bars'] == section['bars']
-        assert spec['progression'] == line[k:] + line[:k]
+    lead = techno['lead']['source']['compose']
+    assert lead['style'] == 'hook'
+    assert lead['progression'] == techno['bass']['source']['compose']['progression']
+    assert [s['hook'] for s in pack['sections'] if 'lead' in s['active']] == [
+        {'seed': 7}, {'seed': 19, 'section': 'intro'}, {'seed': 31}]
 
     pack, ukg = check('ukg', 130, 134)
     assert pack['meta']['feel'] == 'swing:58'
@@ -134,5 +128,23 @@ def main():
     assert ukg['sub']['source']['forge']['set']['mode'] == 'mono'
 
 
+def saved_hook(path):
+    """Optional seed-7 D minor full-song JSON from either generator."""
+    tracks = json.loads(path.read_bytes(), object_pairs_hook=unique)['project']['tracks']
+    lead, = [t for t in tracks if t['name'] == 'lead']
+    clips = sorted(lead['clips'], key=lambda c: c['start_ticks'])
+    assert [c['start_ticks'] for c in clips] == [15360, 30720, 46080]
+    for clip, attacks, velocity, roots in zip(clips, [6, 3, 6], [106, 110, 103],
+                                            [[62, 62, 64, 62], [74, 76, 74, 74], [64, 62, 62, 62]]):
+        notes = clip['org.rizzdaw.pattern']['midi']['notes']
+        assert len(notes) == 4 * attacks and notes[0]['velocity'] == velocity
+        assert [n['key'] for n in notes[::attacks]] == roots
+        assert [n['start'] for n in notes] == [
+            bar * 3840 + tick for bar in range(4) for tick in (0, 480, 960, 1920, 2400, 2880)[:attacks]]
+    print(path, 'saved hook OK')
+
+
 if __name__ == '__main__':
     main()
+    for filename in sys.argv[1:]:
+        saved_hook(Path(filename))
