@@ -1,5 +1,55 @@
 # Pressure Lock · native drop and offline operator evidence
 
+## Revised sub and generated builds · 2026-12-15
+
+`nl1-pressure-b5569fcea2` tested [G1 `a2388d9f`](https://github.com/mojomast/rizzdaw/tree/a2388d9fd70a18d9c0aedaaf2def73870d913d11/examples/styles/dubstep)
+and [A6 `fca3150b`](https://github.com/mojomast/rizzdaw/tree/fca3150b0b648f0ed38778081297ea2f20025734/tools/agent-eval)
+on Git tree `7b9e96f12a2d918073994585cdb544ce3530b840`. `batch.py pressure`
+passed: 72 Rust executions, zero failures, three ignored entries; seven
+style, seven J2 and 25 offline harness tests. Formatting and strict Clippy
+passed. Reproduction commands follow in the first-run section below.
+
+### J2 · both complete drops passed
+
+| Bars | BPM | Snares | Rate bars | Kicks with dips | Minimum dip | LUFS | Estimated dBTP |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 25–40 | 139.54 | 16/16 | 14/16 | 36/36 | 5.875 dB | −9.844 | −1.578 |
+| 57–64 | 139.54 | 8/8 | 7/8 | 18/18 | 5.905 dB | −9.770 | −1.577 |
+
+Each drop passed all nine checks independently. Zero extra onsets, zero
+clipped samples and sub correlation above 0.999999998 in each range. The
+second 64-bar song produced the same PCM24 WAV. Creating a third song in
+the original folder was refused without changing the files or revision.
+
+After the run, `validate_song` and `measure_sub` from `8c35eb27` checked
+both retained `inspect` responses against the plan and their own WAVs.
+Both passed: distinct four-bar halves of each K8 roll, final three-step
+rest, both 160–14,000 Hz A7 sweeps on one lane, 14/5 dB duck settings and
+mono last-note priority in the F minor plan. All 24 dry sub windows per
+song measured **65.4064–69.2957 Hz** with identical stereo channels. The
+E and G minor regressions check scheduled notes, not rendered frequencies.
+This additional audit postdates the archived `metrics.json`. Nine synthetic
+tests passed with the expanded scorer. The subsequent `6628edd9` budget
+boundary regression needs a separate build.
+
+### J3 · revised standalone Drop
+
+The seven-call offline bootstrap passed technical and musical checks from
+an empty project: all 72 kicks, minimum dip 5.890 dB, 32/32 beat-three
+snares, 27/32 rate bars, four divisions, 139.54 BPM, −9.839 LUFS and
+estimated −1.578 dBTP. `model_gate` is null. Native desktop audition and
+authorized model trials remain open.
+
+| `pressure-a2388d9fd70a-fca3150b0b64` artifact | SHA-256 |
+|---|---|
+| Style | `e2eb1c033f44a5fdc9e399de8faabcf4db9260e7ca041f9859531a30481cca4c` |
+| Release CLI | `5149c9032c809adf61f01ac3ed1c179f772755e1e1134d73a38614856bd34c23` |
+| `j2/master.wav` and `j2/second.wav` | `2912c7679eb3d5efaad7c4b30a65bd4d2930f0299a90b432d4a37568b2749f4e` |
+| `j2/drop-25.wav` | `eff2e3bd7f1f36a65fd466ad64ee7804605d2bf53f7665989eb41f663632864d` |
+| `j2/drop-57.wav` | `b4bb709778df4a81360e9288e0b75adec6a54da2e6f9976c35605710ddb0f830` |
+| `j2/metrics.json` | `adb413dcb20f68214725721f9abb354e4a2ffc1d08cdae1185b70771d2617cc5` |
+| `j3/bootstrap.json` | `fcbda2782acade89693c70e883686b29f01d57e76193f6eadf4b33d5554eb66b` |
+
 ## Seed 7 · first passing native mix · 2026-12-15
 
 This measures the [G1 song at `602643d6`](https://github.com/mojomast/rizzdaw/tree/602643d6ec2ba382f27d1a00813c30ff1b31047c/examples/styles/dubstep)
