@@ -385,6 +385,32 @@ fn standalone_drop_from_blank_reopens_with_both_scores_and_all_scheduled_roles()
 }
 
 #[test]
+fn trap_and_future_bass_fit_a_standalone_drop_with_all_five_roles() {
+    let temp = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let root = temp.path();
+    let original = save_blank(root);
+    for (id, bpm, amount) in [("trap", 144, 4.), ("future-bass", 160, 3.)] {
+        let mut recipe = json!({"version":1,"actions":[
+            {"op":"tempo","bpm":bpm},
+            {"op":"style","style":id,"section":"Drop","bars":4,"at_bar":1,"seed":7}
+        ]});
+        let preview = cli(root, &["plan", "Blank.rizz", "-"], Some(&recipe), true);
+        let tracks = preview["state"]["tracks"].as_array().unwrap();
+        let part = |role: &str| tracks.iter().find(|t| t["name"] == role).unwrap();
+        assert_eq!(tracks.len(), 5);
+        for role in ["kick", "snare", "hats", "bass", "chords"] {
+            assert!(!part(role)["clips"].as_array().unwrap().is_empty());
+        }
+        assert_eq!(part("bass")["mix"]["duck_from"], part("kick")["id"]);
+        assert_eq!(part("bass")["mix"]["duck_db"].as_f64(), Some(amount));
+        recipe["actions"][1]["roles"] = json!(["kick"]);
+        cli(root, &["plan", "Blank.rizz", "-"], Some(&recipe), false);
+    }
+    assert_eq!(fs::read(root.join("Blank.rizz")).unwrap(), original);
+    assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+}
+
+#[test]
 fn bundled_style_through_new_song_section_plan_apply_and_reopen() {
     let temp = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let root = temp.path();

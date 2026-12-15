@@ -17,6 +17,14 @@ const BANK: &[(&str, &[u8])] = &[
         "dubstep",
         include_bytes!("../../../../examples/styles/dubstep/style.json"),
     ),
+    (
+        "trap",
+        include_bytes!("../../../../examples/styles/trap/style.json"),
+    ),
+    (
+        "future-bass",
+        include_bytes!("../../../../examples/styles/future-bass/style.json"),
+    ),
 ];
 
 /// Exact compiled-in IDs only. Workshop requests never resolve a pack path.
@@ -150,13 +158,14 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
     if indices.is_empty() || requested.is_some() && indices.len() != 1 {
         return Err("unknown or ambiguous section".into());
     }
-    let generated = a["style"] == "dubstep";
+    // Only the original minimal section reuses an existing synth backing.
+    let generated = a["style"] != "minimal";
     // A long drop can exceed the per-recipe print limit. A role subset
     // uses the same seeded plan; it never substitutes a cheaper voice.
     let subset = a.get("roles").map(array);
     if let Some(roles) = subset {
         let active = array(&sections[indices[0]]["active"]);
-        if !generated
+        if a["style"] != "dubstep"
             || requested.is_none()
             || roles.is_empty()
             || roles.len() > active.len()
