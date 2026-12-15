@@ -16,7 +16,7 @@ use std::sync::Arc;
 use rizz_core::edit::DeviceTarget;
 use rizz_core::{BuiltinKind, DeviceId, DeviceKind, DeviceSlot};
 use rizzdaw_rune::design::{CAPTION, LABEL, Tokens};
-use rune::{Anim, Color, El, LineCap, Shape, TextStyle, canvas, el, text};
+use rune::{Anim, Color, El, Key, LineCap, Shape, TextStyle, canvas, el, text};
 
 use super::Studio;
 use super::fx::{PedalColors, dark, light, pedal_colors};
@@ -31,49 +31,149 @@ pub struct LibraryDrag {
     pub kind: BuiltinKind,
 }
 
-/// Node width in points. Consistent sizing is what makes the strip read as
-/// signal flow rather than a pile of boxes.
+/// Open pedal-node context menu. `anchor` is in board-local points, not window
+/// points: `fx::view` adds the board's rack position when it mounts the menu
+/// layer above the inspector and library.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct NodeMenu {
+    pub device: DeviceId,
+    pub target: DeviceTarget,
+    pub anchor: [f32; 2],
+    pub hot: usize,
+}
+
+/// Node width in points at the comfortable, unscaled board size. Consistent
+/// sizing is what makes the strip read as signal flow rather than a pile of
+/// boxes.
 pub const NODE_W: f32 = 96.0;
 pub const NODE_H: f32 = 62.0;
-/// Horizontal cable run between two neighboring nodes.
+/// Horizontal cable run between two neighboring nodes at scale 1.
 pub const GAP: f32 = 36.0;
+#[cfg(test)]
 pub const STRIDE: f32 = NODE_W + GAP;
-/// Left padding inside the scrolled content.
+/// Left padding inside the scrolled content at scale 1.
 const PAD: f32 = 20.0;
-/// Cable run from the input jack to the first node's input.
+/// Cable run from the input jack to the first node's input at scale 1.
 const RUN_IN: f32 = 44.0;
-/// Cable run from the last node's output to the output jack.
+/// Cable run from the last node's output to the output jack at scale 1.
 const RUN_OUT: f32 = 46.0;
-/// Cable run across an empty board.
+/// Cable run across an empty board at scale 1.
 const EMPTY_RUN: f32 = 240.0;
-/// X of the first node's left edge in content coordinates.
+/// X of the first node's left edge in content coordinates at scale 1.
+#[cfg(test)]
 const X0: f32 = PAD + RUN_IN;
+/// Smallest board scale: the mini-pedal is about 56 pt wide here and its
+/// label, LED and footswitch still survive as readable hardware details.
+const MIN_SCALE: f32 = 0.58;
 
-const MICRO: TextStyle = TextStyle::new(10.0, 650.0).lh(12.0);
+fn micro(scale: f32) -> TextStyle {
+    let size = (10.0 * scale).clamp(7.2, 10.0);
+    TextStyle::new(size, 650.0).lh(size + 2.0)
+}
 
-/// Content width for a chain of `len` devices.
+/// Scale the node and its cable runs to the strip's height. The nominal pedal
+/// needs roughly 76 pt of vertical room once its inset margins are included;
+/// below that the whole miniature shrinks uniformly instead of clipping its
+/// footswitch into the strip floor.
+pub fn scale_for_strip(strip_h: f32) -> f32 {
+    if !strip_h.is_finite() || strip_h <= 0.0 {
+        return MIN_SCALE;
+    }
+    ((strip_h - 8.0).max(0.0) / (NODE_H + 14.0)).clamp(MIN_SCALE, 1.0)
+}
+
+/// Board geometry at one adaptive scale. Horizontal geometry scales with the
+/// node: shrinking only the boxes would leave oversized empty cable spans,
+/// while shrinking everything preserves the signal-flow rhythm.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Metrics {
+    pub scale: f32,
+    pub node_w: f32,
+    pub node_h: f32,
+    pub gap: f32,
+    pub pad: f32,
+    pub run_in: f32,
+    pub run_out: f32,
+}
+
+impl Metrics {
+    fn new(scale: f32) -> Self {
+        Self {
+            scale,
+            node_w: NODE_W * scale,
+            node_h: NODE_H * scale,
+            gap: GAP * scale,
+            pad: PAD * scale,
+            run_in: RUN_IN * scale,
+            run_out: RUN_OUT * scale,
+        }
+    }
+
+    #[cfg(test)]
+    fn standard() -> Self {
+        Self::new(1.0)
+    }
+
+    pub fn for_strip(strip_h: f32) -> Self {
+        Self::new(scale_for_strip(strip_h))
+    }
+
+    fn stride(self) -> f32 {
+        self.node_w + self.gap
+    }
+
+    fn x0(self) -> f32 {
+        self.pad + self.run_in
+    }
+
+    fn empty_run(self) -> f32 {
+        EMPTY_RUN * self.scale
+    }
+
+    /// Content width for a chain of `len` devices.
+    pub fn content_width(self, len: usize) -> f32 {
+        if len == 0 {
+            return self.pad + self.empty_run() + self.pad;
+        }
+        self.x0() + (len - 1) as f32 * self.stride() + self.node_w + self.run_out + self.pad
+    }
+
+    /// Insertion gap under content-space `x` for a chain of `len` devices.
+    /// Gap `j` inserts before the node currently at index `j`; `j == len`
+    /// appends before the output jack. Gap centers sit halfway across each
+    /// cable run.
+    pub fn insertion_at(self, x: f32, len: usize) -> usize {
+        if len == 0 {
+            return 0;
+        }
+        ((x - (self.x0() - self.gap / 2.0)) / self.stride())
+            .round()
+            .clamp(0.0, len as f32) as usize
+    }
+
+    /// Content-space x of insertion gap `j`'s center line.
+    pub fn gap_x(self, j: usize) -> f32 {
+        self.x0() - self.gap / 2.0 + j as f32 * self.stride()
+    }
+}
+
+/// Content width at the legacy unscaled board size, retained for layout tests
+/// and for callers reasoning about the nominal geometry.
+#[cfg(test)]
 pub fn content_width(len: usize) -> f32 {
-    if len == 0 {
-        return PAD + EMPTY_RUN + PAD;
-    }
-    X0 + (len - 1) as f32 * STRIDE + NODE_W + RUN_OUT + PAD
+    Metrics::standard().content_width(len)
 }
 
-/// Insertion gap under content-space `x` for a chain of `len` devices.
-/// Gap `j` inserts before the node currently at index `j`; `j == len` appends
-/// before the output jack. Gap centers sit halfway across each cable run.
+/// Insertion gap at the legacy unscaled board size.
+#[cfg(test)]
 pub fn insertion_at(x: f32, len: usize) -> usize {
-    if len == 0 {
-        return 0;
-    }
-    ((x - (X0 - GAP / 2.0)) / STRIDE)
-        .round()
-        .clamp(0.0, len as f32) as usize
+    Metrics::standard().insertion_at(x, len)
 }
 
-/// Content-space x of insertion gap `j`'s center line.
+/// Content-space x of insertion gap `j` at the legacy unscaled board size.
+#[cfg(test)]
 pub fn gap_x(j: usize) -> f32 {
-    X0 - GAP / 2.0 + j as f32 * STRIDE
+    Metrics::standard().gap_x(j)
 }
 
 fn chain(s: &Studio, target: DeviceTarget) -> Option<&[Arc<DeviceSlot>]> {
@@ -88,6 +188,395 @@ fn chain(s: &Studio, target: DeviceTarget) -> Option<&[Arc<DeviceSlot>]> {
                 .devices(),
         ),
     }
+}
+
+const MENU_W: f32 = 176.0;
+const MENU_ROW: f32 = 28.0;
+const MENU_SEP: f32 = 9.0;
+const MENU_PAD: f32 = 6.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MenuAction {
+    ToggleEnabled,
+    MoveLeft,
+    MoveRight,
+    Remove,
+}
+
+#[derive(Clone, Debug)]
+struct MenuItem {
+    key: &'static str,
+    label: String,
+    enabled: bool,
+    action: MenuAction,
+}
+
+#[derive(Clone, Debug)]
+enum MenuEntry {
+    Item(MenuItem),
+    Separator,
+}
+
+fn menu_entries(s: &Studio, menu: NodeMenu, locked: bool) -> Vec<MenuEntry> {
+    let Some(slots) = chain(s, menu.target) else {
+        return Vec::new();
+    };
+    let Some((index, slot)) = slots
+        .iter()
+        .enumerate()
+        .find(|(_, slot)| slot.id() == menu.device)
+    else {
+        return Vec::new();
+    };
+    let editable = !locked;
+    vec![
+        MenuEntry::Item(MenuItem {
+            key: "board-menu-bypass",
+            label: if slot.enabled() { "Bypass" } else { "Enable" }.to_owned(),
+            enabled: editable,
+            action: MenuAction::ToggleEnabled,
+        }),
+        MenuEntry::Item(MenuItem {
+            key: "board-menu-left",
+            label: "Move left".to_owned(),
+            enabled: editable && index > 0,
+            action: MenuAction::MoveLeft,
+        }),
+        MenuEntry::Item(MenuItem {
+            key: "board-menu-right",
+            label: "Move right".to_owned(),
+            enabled: editable && index + 1 < slots.len(),
+            action: MenuAction::MoveRight,
+        }),
+        MenuEntry::Separator,
+        MenuEntry::Item(MenuItem {
+            key: "board-menu-remove",
+            label: "Remove".to_owned(),
+            enabled: editable,
+            action: MenuAction::Remove,
+        }),
+    ]
+}
+
+fn menu_item_at(entries: &[MenuEntry], item_index: usize) -> Option<&MenuItem> {
+    entries
+        .iter()
+        .filter_map(|entry| match entry {
+            MenuEntry::Item(item) => Some(item),
+            MenuEntry::Separator => None,
+        })
+        .nth(item_index)
+}
+
+fn enabled_menu_items(entries: &[MenuEntry]) -> Vec<usize> {
+    let mut item_index = 0;
+    let mut out = Vec::new();
+    for entry in entries {
+        match entry {
+            MenuEntry::Item(item) => {
+                if item.enabled {
+                    out.push(item_index);
+                }
+                item_index += 1;
+            }
+            MenuEntry::Separator => {}
+        }
+    }
+    out
+}
+
+fn focus_menu_item(s: &mut Studio, tx: &mut rune::Tx, item_index: usize) {
+    let Some(menu) = s.fx.board_menu else {
+        return;
+    };
+    let entries = menu_entries(s, menu, false);
+    let Some(item) = menu_item_at(&entries, item_index) else {
+        return;
+    };
+    let key = item.key;
+    if let Some(menu) = s.fx.board_menu.as_mut() {
+        menu.hot = item_index;
+    }
+    tx.focus(key, true);
+    tx.instant();
+}
+
+fn step_menu_focus(s: &mut Studio, tx: &mut rune::Tx, delta: isize, locked: bool) {
+    let Some(menu) = s.fx.board_menu else {
+        return;
+    };
+    let entries = menu_entries(s, menu, locked);
+    let enabled = enabled_menu_items(&entries);
+    if enabled.is_empty() {
+        return;
+    }
+    let pos = enabled
+        .iter()
+        .position(|index| *index == menu.hot)
+        .unwrap_or(0) as isize;
+    let len = enabled.len() as isize;
+    let next = enabled[(pos + delta).rem_euclid(len) as usize];
+    focus_menu_item(s, tx, next);
+}
+
+fn focus_node_if_present(s: &Studio, tx: &mut rune::Tx, target: DeviceTarget, device: DeviceId) {
+    if chain(s, target).is_some_and(|slots| slots.iter().any(|slot| slot.id() == device)) {
+        tx.focus(format!("board-node-{device}"), true);
+    }
+}
+
+fn dismiss_board_menu(s: &mut Studio, tx: &mut rune::Tx) {
+    if let Some(menu) = s.fx.board_menu.take() {
+        focus_node_if_present(s, tx, menu.target, menu.device);
+        tx.instant();
+    }
+}
+
+fn execute_menu_action(s: &mut Studio, tx: &mut rune::Tx, action: MenuAction) {
+    let Some(menu) = s.fx.board_menu.take() else {
+        return;
+    };
+    match action {
+        MenuAction::ToggleEnabled => {
+            let next = chain(s, menu.target)
+                .and_then(|slots| slots.iter().find(|slot| slot.id() == menu.device))
+                .map(|slot| !slot.enabled());
+            if let Some(enabled) = next {
+                s.run(|c| c.set_builtin_enabled(menu.target, menu.device, enabled));
+            }
+            focus_node_if_present(s, tx, menu.target, menu.device);
+        }
+        MenuAction::MoveLeft | MenuAction::MoveRight => {
+            let index = chain(s, menu.target)
+                .and_then(|slots| slots.iter().position(|slot| slot.id() == menu.device));
+            if let Some(index) = index {
+                let next = if action == MenuAction::MoveLeft {
+                    index.saturating_sub(1)
+                } else {
+                    index + 1
+                };
+                if next != index {
+                    s.run(|c| c.move_builtin(menu.target, menu.device, next));
+                }
+            }
+            focus_node_if_present(s, tx, menu.target, menu.device);
+        }
+        MenuAction::Remove => {
+            // Removing the invoking row destroys the menu's focus return
+            // target. Choose the neighboring pedal before the edit so keyboard
+            // focus lands on the device that slides into the removed slot.
+            let fallback = chain(s, menu.target).and_then(|slots| {
+                slots
+                    .iter()
+                    .position(|slot| slot.id() == menu.device)
+                    .and_then(|index| {
+                        slots
+                            .get(index + 1)
+                            .or_else(|| index.checked_sub(1).and_then(|i| slots.get(i)))
+                            .map(|slot| slot.id())
+                    })
+            });
+            s.run(|c| c.remove_builtin(menu.target, menu.device));
+            if chain(s, menu.target)
+                .is_some_and(|slots| slots.iter().all(|slot| slot.id() != menu.device))
+            {
+                s.fx.select(fallback);
+            }
+            if let Some(fallback) = fallback {
+                focus_node_if_present(s, tx, menu.target, fallback);
+            }
+        }
+    }
+    tx.instant();
+}
+
+fn activate_menu_item(s: &mut Studio, tx: &mut rune::Tx, locked: bool) {
+    let Some(menu) = s.fx.board_menu else {
+        return;
+    };
+    let entries = menu_entries(s, menu, locked);
+    let action = menu_item_at(&entries, menu.hot)
+        .filter(|item| item.enabled)
+        .map(|item| item.action);
+    if let Some(action) = action {
+        execute_menu_action(s, tx, action);
+    }
+}
+
+fn menu_row(t: Tokens, item: &MenuItem, y: f32, hot: bool) -> El {
+    let label = item.label.clone();
+    let action = item.action;
+    let mut row = el()
+        .key(item.key)
+        .role("menuitem")
+        .label(label.clone())
+        .size(MENU_W - 2.0 * MENU_PAD, MENU_ROW)
+        .absolute(MENU_PAD, y)
+        .radius(6.0)
+        .fill(if hot {
+            t.stroke
+        } else {
+            Color::BLACK.alpha(0.0)
+        })
+        .hover_fill(t.stroke)
+        .child(
+            text(label)
+                .font(CAPTION)
+                .color(if item.enabled { t.text } else { t.secondary })
+                .absolute(10.0, 7.0),
+        );
+    if item.enabled {
+        row = row.focusable(true).focus_ring(2.0, 1.0, t.text).on_press(
+            move |s: &mut Studio, tx: &mut rune::Tx| {
+                execute_menu_action(s, tx, action);
+            },
+        );
+    } else {
+        row = row.disabled(true);
+    }
+    row
+}
+
+fn menu_height(entries: &[MenuEntry]) -> f32 {
+    MENU_PAD
+        + entries
+            .iter()
+            .map(|entry| match entry {
+                MenuEntry::Item(_) => MENU_ROW,
+                MenuEntry::Separator => MENU_SEP,
+            })
+            .sum::<f32>()
+        + MENU_PAD
+}
+
+/// Menu layer for the rack. The scrim light-dismisses presses inside the rack;
+/// the popup itself carries roving arrow/Enter keyboard interaction in the same
+/// shape as the application menus, but is intentionally small enough not to
+/// need scrolling.
+pub(super) fn menu_overlay(
+    s: &Studio,
+    t: Tokens,
+    board_origin: [f32; 2],
+    w: f32,
+    h: f32,
+    locked: bool,
+) -> El {
+    let Some(menu) = s.fx.board_menu else {
+        return el();
+    };
+    let entries = menu_entries(s, menu, locked);
+    if entries.is_empty() {
+        return el();
+    }
+    let height = menu_height(&entries);
+    let x = (board_origin[0] + menu.anchor[0]).clamp(4.0, (w - MENU_W - 4.0).max(4.0));
+    let y = (board_origin[1] + menu.anchor[1] + 5.0).clamp(4.0, (h - height - 4.0).max(4.0));
+
+    let scrim = el()
+        .key("board-menu-scrim")
+        .role("none")
+        .absolute(0.0, 0.0)
+        .size(w, h)
+        .hover_passes_below()
+        .press_on_down()
+        .on_press(|s: &mut Studio, tx: &mut rune::Tx| {
+            dismiss_board_menu(s, tx);
+        })
+        .on_secondary_press(|s: &mut Studio, _, tx: &mut rune::Tx| {
+            dismiss_board_menu(s, tx);
+        })
+        .on_wheel(|s: &mut Studio, _, tx: &mut rune::Tx| {
+            dismiss_board_menu(s, tx);
+            true
+        });
+
+    let mut popup = el()
+        .key("board-menu-popup")
+        .role("menu")
+        .label("Pedal menu")
+        .absolute(x, y)
+        .size(MENU_W, height)
+        .fill(t.panel)
+        .radius(8.0)
+        .border(1.0, t.stroke)
+        .clip_rounded(8.0)
+        .shadow(7.0, 20.0, Color::BLACK.alpha(0.48))
+        .on_press(|_: &mut Studio, _: &mut rune::Tx| {})
+        .on_secondary_press(|_: &mut Studio, _, _: &mut rune::Tx| {})
+        .on_escape(|s: &mut Studio, tx: &mut rune::Tx| {
+            dismiss_board_menu(s, tx);
+        })
+        .key_layer(move |s: &mut Studio, ev, tx: &mut rune::Tx| {
+            if ev.mods.cmd || ev.mods.alt {
+                return false;
+            }
+            match ev.key {
+                Key::Down => {
+                    step_menu_focus(s, tx, 1, locked);
+                    true
+                }
+                Key::Up => {
+                    step_menu_focus(s, tx, -1, locked);
+                    true
+                }
+                Key::Home => {
+                    let Some(menu) = s.fx.board_menu else {
+                        return true;
+                    };
+                    let entries = menu_entries(s, menu, false);
+                    if let Some(first) = enabled_menu_items(&entries).first().copied() {
+                        focus_menu_item(s, tx, first);
+                    }
+                    true
+                }
+                Key::End => {
+                    let Some(menu) = s.fx.board_menu else {
+                        return true;
+                    };
+                    let entries = menu_entries(s, menu, false);
+                    if let Some(last) = enabled_menu_items(&entries).last().copied() {
+                        focus_menu_item(s, tx, last);
+                    }
+                    true
+                }
+                Key::Enter => {
+                    activate_menu_item(s, tx, locked);
+                    true
+                }
+                Key::Text(ref key) if key == " " => {
+                    activate_menu_item(s, tx, locked);
+                    true
+                }
+                _ => false,
+            }
+        });
+
+    let mut row_y = MENU_PAD;
+    let mut item_index = 0;
+    for entry in &entries {
+        match entry {
+            MenuEntry::Item(item) => {
+                popup = popup.child(menu_row(t, item, row_y, item_index == menu.hot));
+                row_y += MENU_ROW;
+                item_index += 1;
+            }
+            MenuEntry::Separator => {
+                popup = popup.child(
+                    el().size(MENU_W - 18.0, 1.0)
+                        .absolute(9.0, row_y + 4.0)
+                        .fill(t.stroke)
+                        .a11y_hidden(),
+                );
+                row_y += MENU_SEP;
+            }
+        }
+    }
+
+    el().key("board-menu-layer")
+        .absolute(0.0, 0.0)
+        .size(w, h)
+        .child(scrim)
+        .child(popup)
 }
 
 /// Cubic bezier patch cable from `(x1, y)` to `(x2, y)`, sampled as a point
@@ -109,41 +598,81 @@ fn cable_points(x1: f32, x2: f32, y: f32, sag: f32) -> Vec<[f32; 2]> {
     points
 }
 
-/// One cable span: a dark outer casing pass under a colored jacket pass, with
-/// metal plug collars at both ends drawn over the jack rings.
-fn cable(shape: Shape, x1: f32, x2: f32, y: f32, jacket: Color) -> Shape {
-    let sag = ((x2 - x1) * 0.55).clamp(9.0, 24.0);
+fn shifted(points: &[[f32; 2]], dx: f32, dy: f32) -> Vec<[f32; 2]> {
+    points.iter().map(|[x, y]| [x + dx, y + dy]).collect()
+}
+
+/// One cable span. Four narrow vector passes give the jacket physical weight:
+/// a cast shadow below, a dark casing edge, the colored rubber core, and a
+/// restrained top highlight. The plugs are short horizontal metal barrels
+/// rather than abstract dots, so the cable reads as hardware at window scale.
+fn cable(shape: Shape, x1: f32, x2: f32, y: f32, jacket: Color, scale: f32) -> Shape {
+    let k = scale.sqrt();
+    let sag = ((x2 - x1) * 0.55).clamp(9.0 * scale, 24.0 * scale);
     let points = cable_points(x1, x2, y, sag);
+    let casing = dark(jacket, 0.62);
     let shape = shape
         .stroke_with(
-            points.clone(),
+            shifted(&points, 0.9 * k, 2.4 * k),
             false,
-            5.4,
+            7.2 * k,
             LineCap::Round,
-            Color::BLACK.alpha(0.52),
+            Color::BLACK.alpha(0.30),
         )
-        .stroke_with(points, false, 3.0, LineCap::Round, jacket);
+        .stroke_with(points.clone(), false, 6.3 * k, LineCap::Round, casing)
+        .stroke_with(points.clone(), false, 3.9 * k, LineCap::Round, jacket)
+        .stroke_with(
+            shifted(&points, 0.0, -1.05 * k),
+            false,
+            1.05 * k,
+            LineCap::Round,
+            light(jacket, 0.38).alpha(0.36),
+        );
     let mut out = shape;
     for cx in [x1, x2] {
+        let (w, h) = (11.0 * k, 7.8 * k);
         out = out
-            .rounded_rect([cx - 3.4, y - 3.4, 6.8, 6.8], 3.4, Color::srgb(0x8d9299))
-            .rounded_rect([cx - 3.4, y - 3.4, 6.8, 2.6], 1.3, Color::WHITE.alpha(0.14));
+            .rounded_rect(
+                [cx - w / 2.0 + 0.6 * k, y - h / 2.0 + 1.0 * k, w, h],
+                h / 2.0,
+                Color::BLACK.alpha(0.34),
+            )
+            .rounded_rect(
+                [cx - w / 2.0, y - h / 2.0, w, h],
+                h / 2.0,
+                dark(Color::srgb(0x8d9299), 0.20),
+            )
+            .rounded_rect(
+                [cx - 3.8 * k, y - 2.7 * k, 7.6 * k, 5.4 * k],
+                2.7 * k,
+                Color::srgb(0x9aa0a6),
+            )
+            .rounded_rect(
+                [cx - 3.4 * k, y - 2.3 * k, 6.8 * k, 1.5 * k],
+                0.75 * k,
+                Color::WHITE.alpha(0.18),
+            );
     }
     out
 }
 
 /// A panel jack: metal ring with a dark center hole.
-fn jack(shape: Shape, cx: f32, cy: f32) -> Shape {
+fn jack(shape: Shape, cx: f32, cy: f32, scale: f32) -> Shape {
+    let k = scale.sqrt();
     shape
-        .rounded_rect([cx - 5.2, cy - 5.2, 10.4, 10.4], 5.2, Color::srgb(0x565b63))
         .rounded_rect(
-            [cx - 5.2, cy - 5.2, 10.4, 4.0],
-            2.0,
+            [cx - 5.2 * k, cy - 5.2 * k, 10.4 * k, 10.4 * k],
+            5.2 * k,
+            Color::srgb(0x565b63),
+        )
+        .rounded_rect(
+            [cx - 5.2 * k, cy - 5.2 * k, 10.4 * k, 4.0 * k],
+            2.0 * k,
             Color::WHITE.alpha(0.10),
         )
         .rounded_rect(
-            [cx - 2.4, cy - 2.4, 4.8, 4.8],
-            2.4,
+            [cx - 2.4 * k, cy - 2.4 * k, 4.8 * k, 4.8 * k],
+            2.4 * k,
             Color::BLACK.alpha(0.85),
         )
 }
@@ -161,45 +690,48 @@ pub fn view(
     h: f32,
 ) -> El {
     let len = slots.len();
-    let caption_h = 24.0;
-    let strip_h = (h - caption_h).max(40.0);
-    let content_w = content_width(len).max(w - 2.0);
+    // Very short compact strips cannot afford the full caption row. The
+    // caption compresses first; the node scale below handles the rest.
+    let caption_h = if h < 88.0 { 17.0 } else { 24.0 };
+    let strip_h = (h - caption_h).max(34.0);
+    let m = Metrics::for_strip(strip_h);
+    let content_w = m.content_width(len).max(w - 2.0);
     // Node row vertically centered, nudged up so the sagging cables have room
     // to droop below the jack line without touching the strip floor.
-    let node_y = ((strip_h - NODE_H) / 2.0 - 5.0).max(6.0);
-    let jack_y = node_y + NODE_H / 2.0;
+    let node_y = ((strip_h - m.node_h) / 2.0 - 5.0 * m.scale).max(3.0);
+    let jack_y = node_y + m.node_h / 2.0;
 
     // ── Cables and jacks, one vector pass behind the nodes ────────────────
     let mut wires = Shape::new();
     // Pedalboard rails: two dark strips the pedals sit on.
-    let rail_y = node_y + NODE_H + 7.0;
+    let rail_y = node_y + m.node_h + 7.0 * m.scale;
     wires = wires
         .rounded_rect(
-            [4.0, node_y - 4.0, content_w - 8.0, 3.0],
-            1.5,
+            [4.0, node_y - 4.0 * m.scale, content_w - 8.0, 3.0 * m.scale],
+            1.5 * m.scale,
             Color::BLACK.alpha(0.30),
         )
         .rounded_rect(
-            [4.0, rail_y, content_w - 8.0, 3.0],
-            1.5,
+            [4.0, rail_y, content_w - 8.0, 3.0 * m.scale],
+            1.5 * m.scale,
             Color::BLACK.alpha(0.30),
         );
-    let in_x = PAD;
-    wires = jack(wires, in_x, jack_y);
+    let in_x = m.pad;
+    wires = jack(wires, in_x, jack_y, m.scale);
     let out_x = if len == 0 {
-        PAD + EMPTY_RUN
+        m.pad + m.empty_run()
     } else {
-        X0 + (len - 1) as f32 * STRIDE + NODE_W + RUN_OUT
+        m.x0() + (len - 1) as f32 * m.stride() + m.node_w + m.run_out
     };
-    wires = jack(wires, out_x, jack_y);
+    wires = jack(wires, out_x, jack_y, m.scale);
     if len == 0 {
-        wires = cable(wires, in_x, out_x, jack_y, Color::srgb(0x3a3f47));
+        wires = cable(wires, in_x, out_x, jack_y, Color::srgb(0x3a3f47), m.scale);
     } else {
-        wires = cable(wires, in_x, X0, jack_y, Color::srgb(0x3a3f47));
+        wires = cable(wires, in_x, m.x0(), jack_y, Color::srgb(0x3a3f47), m.scale);
         for (i, slot) in slots.iter().enumerate() {
-            let x = X0 + i as f32 * STRIDE;
-            wires = jack(wires, x, jack_y);
-            wires = jack(wires, x + NODE_W, jack_y);
+            let x = m.x0() + i as f32 * m.stride();
+            wires = jack(wires, x, jack_y, m.scale);
+            wires = jack(wires, x + m.node_w, jack_y, m.scale);
             let jacket = match slot.kind() {
                 DeviceKind::Builtin(kind) => {
                     let c = pedal_colors(*kind);
@@ -210,9 +742,9 @@ pub fn view(
             let dimmed = !slot.enabled();
             let jacket = if dimmed { dark(jacket, 0.45) } else { jacket };
             if i + 1 < len {
-                wires = cable(wires, x + NODE_W, x + STRIDE, jack_y, jacket);
+                wires = cable(wires, x + m.node_w, x + m.stride(), jack_y, jacket, m.scale);
             } else {
-                wires = cable(wires, x + NODE_W, out_x, jack_y, jacket);
+                wires = cable(wires, x + m.node_w, out_x, jack_y, jacket, m.scale);
             }
         }
     }
@@ -226,11 +758,25 @@ pub fn view(
     // Terminator labels.
     for (cx, name) in [(in_x, "IN"), (out_x, "OUT")] {
         content = content.child(
-            el().size(28.0, 12.0)
-                .absolute(cx - 14.0, jack_y + 12.0)
+            el().size(28.0 * m.scale, 12.0 * m.scale)
+                .absolute(cx - 14.0 * m.scale, jack_y + 10.0 * m.scale)
                 .center()
                 .a11y_hidden()
-                .child(text(name).font(MICRO).color(t.secondary)),
+                .child(text(name).font(micro(m.scale)).color(t.secondary)),
+        );
+    }
+
+    // Revealing the last pedal by its own right edge leaves the whole output
+    // cable and jack outside the viewport: they occupy the content's trailing
+    // run. This invisible end marker gives that reveal a target at the end of
+    // the signal path, so appending a pedal lands at the chain end rather than
+    // with the pedal flush against the clip.
+    if let Some(last) = slots.last() {
+        content = content.child(
+            el().key(format!("board-chain-end-{}", last.id()))
+                .size(1.0, strip_h)
+                .absolute(content_w - 1.0, 0.0)
+                .a11y_hidden(),
         );
     }
 
@@ -253,17 +799,19 @@ pub fn view(
 
     // ── Nodes ─────────────────────────────────────────────────────────────
     for (i, slot) in slots.iter().enumerate() {
-        let x = X0 + i as f32 * STRIDE;
-        content = content.child(node(s, t, slot, i, len, locked, x, node_y));
+        let x = m.x0() + i as f32 * m.stride();
+        content = content.child(node(
+            s, t, target, slot, i, len, locked, x, node_y, caption_h, m,
+        ));
     }
 
     // ── Live insertion feedback ───────────────────────────────────────────
     if let Some(j) = s.fx.insertion.filter(|j| *j <= len) {
-        let bx = gap_x(j);
+        let bx = m.gap_x(j);
         content = content.child(
             el().key("board-insert")
-                .absolute(bx - 2.0, node_y - 6.0)
-                .size(4.0, NODE_H + 12.0)
+                .absolute(bx - 2.0, node_y - 6.0 * m.scale)
+                .size(4.0, m.node_h + 12.0 * m.scale)
                 .radius(2.0)
                 .fill(t.accent)
                 .shadow(0.0, 7.0, t.accent.alpha(0.65))
@@ -294,7 +842,7 @@ pub fn view(
                 return;
             };
             let len = chain(s, target).map_or(0, <[_]>::len);
-            let j = insertion_at(point.x + s.fx.board_scroll.get(), len);
+            let j = m.insertion_at(point.x + s.fx.board_scroll.get(), len);
             if s.fx.insertion != Some(j) {
                 s.fx.insertion = Some(j);
                 tx.instant();
@@ -310,7 +858,7 @@ pub fn view(
                     return;
                 };
                 let len = slots.len();
-                let j = insertion_at(point.x + s.fx.board_scroll.get(), len);
+                let j = m.insertion_at(point.x + s.fx.board_scroll.get(), len);
                 let Some(i) = slots.iter().position(|d| d.id() == drag.device) else {
                     return;
                 };
@@ -330,7 +878,7 @@ pub fn view(
                   tx: &mut rune::Tx| {
                 s.fx.insertion = None;
                 let len = chain(s, target).map_or(0, <[_]>::len);
-                let j = insertion_at(point.x + s.fx.board_scroll.get(), len);
+                let j = m.insertion_at(point.x + s.fx.board_scroll.get(), len);
                 let kind = drag.kind;
                 let mut added = None;
                 s.run(|c| {
@@ -364,13 +912,17 @@ pub fn view(
 fn node(
     s: &Studio,
     t: Tokens,
+    target: DeviceTarget,
     slot: &Arc<DeviceSlot>,
     i: usize,
     len: usize,
     locked: bool,
     x: f32,
     y: f32,
+    strip_y: f32,
+    m: Metrics,
 ) -> El {
+    let k = m.scale;
     let id = slot.id();
     let enabled = slot.enabled();
     let selected = s.fx.device == Some(id);
@@ -417,7 +969,7 @@ fn node(
     } else {
         dark(colors.edge, 0.30)
     };
-    let short: String = name.chars().take(13).collect();
+    let short: String = name.chars().take(if k < 0.75 { 8 } else { 13 }).collect();
     let mut face = el()
         .key(format!("board-node-{id}"))
         .role("button")
@@ -426,49 +978,49 @@ fn node(
             i + 1,
             if bypassed { ", bypassed" } else { "" }
         ))
-        .size(NODE_W, NODE_H)
+        .size(m.node_w, m.node_h)
         .absolute(x, y)
-        .radius(8.0)
+        .radius(8.0 * k)
         .fill(enclosure)
         .gradient(top, bottom)
         .border(
             if selected { 1.6 } else { 1.1 },
             if selected { t.accent } else { colors.edge },
         )
-        .shadow(2.0, 7.0, Color::BLACK.alpha(0.40))
+        .shadow(2.0 * k, 7.0 * k, Color::BLACK.alpha(0.40))
         // Position badge.
         .child(
             text(format!("{:02}", i + 1))
-                .font(MICRO)
+                .font(micro(k))
                 .color(ink.alpha(0.55))
-                .absolute(6.0, 4.0),
+                .absolute(6.0 * k, 4.0 * k),
         )
         // LED.
         .child(
-            el().size(7.0, 7.0)
-                .absolute(NODE_W - 14.0, 6.0)
-                .radius(3.5)
+            el().size(7.0 * k, 7.0 * k)
+                .absolute(m.node_w - 14.0 * k, 6.0 * k)
+                .radius(3.5 * k)
                 .fill(led_color)
                 .shadow(
                     0.0,
-                    if enabled { 8.0 } else { 0.0 },
+                    if enabled { 8.0 * k } else { 0.0 },
                     colors.accent.alpha(if enabled { 0.8 } else { 0.0 }),
                 )
                 .a11y_hidden(),
         )
         // Name centered across the enclosure's waist.
         .child(
-            el().size(NODE_W, 14.0)
-                .absolute(0.0, 24.0)
+            el().size(m.node_w, 14.0 * k)
+                .absolute(0.0, 24.0 * k)
                 .center()
                 .a11y_hidden()
-                .child(text(short).font(MICRO).color(ink).max_lines(1)),
+                .child(text(short).font(micro(k)).color(ink).max_lines(1)),
         )
         // Footswitch dot.
         .child(
-            el().size(10.0, 10.0)
-                .absolute(NODE_W / 2.0 - 5.0, NODE_H - 16.0)
-                .radius(5.0)
+            el().size(10.0 * k, 10.0 * k)
+                .absolute(m.node_w / 2.0 - 5.0 * k, m.node_h - 16.0 * k)
+                .radius(5.0 * k)
                 .fill(if bypassed {
                     dark(colors.metal, 0.30)
                 } else {
@@ -479,24 +1031,24 @@ fn node(
         );
     if external {
         face = face.child(
-            el().size(26.0, 9.0)
-                .absolute(NODE_W - 32.0, NODE_H - 15.0)
-                .radius(2.5)
+            el().size(26.0 * k, 9.0 * k)
+                .absolute(m.node_w - 32.0 * k, m.node_h - 15.0 * k)
+                .radius(2.5 * k)
                 .fill(Color::BLACK.alpha(0.35))
                 .center()
                 .a11y_hidden()
                 .child(
                     text("CLAP")
-                        .font(TextStyle::new(7.0, 700.0).lh(9.0))
+                        .font(TextStyle::new((7.0 * k).max(5.2), 700.0).lh((9.0 * k).max(6.2)))
                         .color(colors.ink.alpha(0.7)),
                 ),
         );
     }
     if dragging {
         face = face.child(
-            el().size(NODE_W, NODE_H)
+            el().size(m.node_w, m.node_h)
                 .absolute(0.0, 0.0)
-                .radius(8.0)
+                .radius(8.0 * k)
                 .fill(Color::BLACK.alpha(0.45))
                 .a11y_hidden(),
         );
@@ -506,17 +1058,47 @@ fn node(
         .focus_ring(2.0, 1.0, t.text)
         .hover_border(if selected { t.accent } else { colors.ink })
         .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+            s.fx.board_menu = None;
             s.fx.select(Some(id));
             tx.instant();
         });
+    if !locked && !external {
+        face = face.on_secondary_press_local(move |s: &mut Studio, point, tx: &mut rune::Tx| {
+            s.fx.select(Some(id));
+            // `point` is local to the node, while the node itself is in the
+            // scrolled content. Convert through content space into board-local
+            // space; fx::view adds the rack-level board origin when it mounts
+            // the menu above all rack panels.
+            let anchor = [
+                1.0 + x + point.x - s.fx.board_scroll.get(),
+                strip_y + y + point.y,
+            ];
+            s.fx.board_menu = Some(NodeMenu {
+                device: id,
+                target,
+                anchor,
+                hot: 0,
+            });
+            tx.focus("board-menu-bypass", true);
+            tx.instant();
+        });
+    }
     if s.fx.reveal == Some(id) {
         // A freshly inserted or freshly clicked node is revealed once it has a
         // measured rect: mount-time scroll requests fire before layout knows
         // where the node is, so the reveal waits for the first layout pass.
+        // At the chain end, reveal the invisible end marker instead of the
+        // pedal itself; otherwise framework-minimal horizontal reveal stops
+        // with the pedal flush right and hides the output cable and jack.
+        let reveal_key = if i + 1 == len {
+            format!("board-chain-end-{id}")
+        } else {
+            format!("board-node-{id}")
+        };
         face = face.on_layout_tx(move |s: &mut Studio, _, tx: &mut rune::Tx| {
             if s.fx.reveal == Some(id) {
                 s.fx.reveal = None;
-                tx.scroll_into_view_in("fx-board-strip", format!("board-node-{id}"));
+                tx.scroll_into_view_in("fx-board-strip", reveal_key.clone());
             }
         });
     }
@@ -598,6 +1180,79 @@ mod tests {
         assert!((center - (gap_x(0) + gap_x(1)) / 2.0).abs() < 0.01);
         assert_eq!(insertion_at(9999.0, 0), 0);
         assert_eq!(insertion_at(-50.0, 2), 0);
+        assert_eq!(Metrics::standard().stride(), STRIDE);
+        assert!(content_width(3) > content_width(2));
+    }
+
+    #[test]
+    fn compact_metrics_scale_the_whole_pedal_miniature() {
+        assert_eq!(scale_for_strip(120.0), 1.0);
+        let m = Metrics::for_strip(52.0);
+        assert_eq!(m.scale, MIN_SCALE);
+        assert!(m.node_w >= 55.0 && m.node_w < 56.5, "width {}", m.node_w);
+        assert!(m.node_h < 37.0, "height {}", m.node_h);
+        assert!(m.content_width(3) < content_width(3));
+        // Drop targeting uses the same scaled coordinate system: every gap
+        // still resolves exactly at its own cable-run center.
+        for j in 0..=3 {
+            assert_eq!(m.insertion_at(m.gap_x(j), 3), j);
+        }
+    }
+
+    #[test]
+    fn minimum_height_compact_board_contains_the_node_vertically() -> anyhow::Result<()> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let score = Score::load(&path, true)?;
+        let mut rt = Runtime::new(
+            Studio::new(score),
+            |s, _: &mut Cx<Studio>| crate::fx::view(s, 1100., 114.),
+            (1100., 114.),
+            Env::new(true, 1.),
+        );
+        rt.click("fx-next-track");
+        // At this extreme height even the first library rows are necessarily
+        // clipped by the compact rack; insert through the same document edit
+        // the tile would run so this test isolates the board's own layout.
+        let target = DeviceTarget::Track(rt.state.song.doc().tracks()[1].id());
+        rt.state.run(|c| {
+            c.insert_builtin(target, 0, BuiltinKind::Chorus)?;
+            Ok(())
+        });
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        let id = ids(&rt)[0];
+        let elements = rt.elements();
+        let strip = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("fx-board-strip"))
+            .map(|e| e.rect)
+            .unwrap();
+        let node_key = format!("board-node-{id}");
+        let node = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some(node_key.as_str()))
+            .map(|e| e.rect)
+            .unwrap_or_else(|| {
+                panic!(
+                    "missing {node_key}; keys {:?}",
+                    elements
+                        .iter()
+                        .filter_map(|e| e.key.as_deref().map(str::to_owned))
+                        .collect::<Vec<_>>()
+                )
+            });
+        assert!(
+            node[1] >= strip[1] - 0.5,
+            "node top {} strip top {strip:?}",
+            node[1]
+        );
+        assert!(
+            node[1] + node[3] <= strip[1] + strip[3] + 0.5,
+            "node {node:?} strip {strip:?}"
+        );
+        assert!(node[3] < 42.0, "compact node height {}", node[3]);
+        Ok(())
     }
 
     #[test]
@@ -723,6 +1378,147 @@ mod tests {
         Ok(())
     }
 
+    fn right_click(rt: &mut Runtime<Studio>, key: &str) {
+        let (x, y) = rt.find(key).expect("board node is visible");
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn menu_label(rt: &Runtime<Studio>, key: &str) -> Option<String> {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .and_then(|e| e.label.clone())
+    }
+
+    fn menu_disabled(rt: &Runtime<Studio>, key: &str) -> bool {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .is_some_and(|e| e.disabled)
+    }
+
+    fn key_tap(rt: &mut Runtime<Studio>, key: Key) {
+        let ev = KeyEvent {
+            key,
+            mods: Mods::default(),
+        };
+        rt.key(ev.clone());
+        rt.key_up(ev);
+        rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn board_context_menu_bypasses_reflects_state_and_light_dismisses() -> anyhow::Result<()> {
+        let mut rt = page_runtime()?;
+        rt.click("fx-next-track");
+        rt.click("fx-add-saturation");
+        let id = ids(&rt)[0];
+        let node = format!("board-node-{id}");
+
+        right_click(&mut rt, &node);
+        assert!(rt.find("board-menu-popup").is_some(), "pedal menu opens");
+        assert_eq!(
+            menu_label(&rt, "board-menu-bypass").as_deref(),
+            Some("Bypass")
+        );
+        assert!(
+            menu_disabled(&rt, "board-menu-left"),
+            "only node cannot move left"
+        );
+        assert!(
+            menu_disabled(&rt, "board-menu-right"),
+            "only node cannot move right"
+        );
+        rt.click("board-menu-bypass");
+        rt.frame(1.0 / 60.0);
+        assert!(
+            rt.find("board-menu-popup").is_none(),
+            "action closes the menu"
+        );
+        assert!(
+            !rt.state.song.doc().tracks()[1].devices()[0].enabled(),
+            "Bypass toggles the device off"
+        );
+
+        right_click(&mut rt, &node);
+        assert_eq!(
+            menu_label(&rt, "board-menu-bypass").as_deref(),
+            Some("Enable")
+        );
+        // A press elsewhere in the rack is swallowed by the light-dismiss scrim:
+        // the menu closes without selecting or editing anything underneath.
+        rt.pointer_down(1050.0, 740.0);
+        rt.pointer_up(1050.0, 740.0);
+        rt.frame(1.0 / 60.0);
+        assert!(
+            rt.find("board-menu-popup").is_none(),
+            "outside press dismisses"
+        );
+        assert!(
+            !rt.state.song.doc().tracks()[1].devices()[0].enabled(),
+            "dismissal does not alter the bypassed device"
+        );
+        assert!(
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(node.as_str()))
+                .is_some_and(|e| e.focused),
+            "light dismissal returns focus to the invoking pedal"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn board_context_menu_moves_removes_and_keyboard_activates() -> anyhow::Result<()> {
+        let mut rt = page_runtime()?;
+        rt.click("fx-next-track");
+        rt.click("fx-add-saturation");
+        rt.click("fx-add-delay");
+        rt.click("fx-add-filter");
+        let original = ids(&rt);
+        let (a, b, c) = (original[0], original[1], original[2]);
+
+        right_click(&mut rt, &format!("board-node-{a}"));
+        rt.click("board-menu-right");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(ids(&rt), vec![b, a, c], "Move right reorders once");
+
+        right_click(&mut rt, &format!("board-node-{a}"));
+        rt.click("board-menu-left");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(ids(&rt), original, "Move left restores the order");
+
+        // Keyboard navigation skips the disabled Move-left edge item: Down
+        // lands on Move right and Enter activates it.
+        right_click(&mut rt, &format!("board-node-{a}"));
+        key_tap(&mut rt, Key::Down);
+        key_tap(&mut rt, Key::Enter);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(ids(&rt), vec![b, a, c], "Enter activates the roving item");
+
+        right_click(&mut rt, &format!("board-node-{a}"));
+        rt.click("board-menu-remove");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(ids(&rt), vec![b, c], "Remove deletes exactly that pedal");
+        assert!(rt.find("board-menu-popup").is_none());
+        assert_eq!(
+            rt.state.fx.device,
+            Some(c),
+            "selection moves to the pedal sliding into the removed slot"
+        );
+        let fallback_key = format!("board-node-{c}");
+        assert!(
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(fallback_key.as_str()))
+                .is_some_and(|e| e.focused),
+            "remove returns keyboard focus to that neighboring pedal"
+        );
+        Ok(())
+    }
+
     #[test]
     fn bypassed_nodes_are_labeled_and_the_empty_chain_renders() -> anyhow::Result<()> {
         let mut rt = compact_runtime()?;
@@ -753,6 +1549,27 @@ mod tests {
         assert!(
             rt.state.fx.board_scroll.get() > 0.0,
             "compact strip scrolls to the selected node, offset {}",
+            rt.state.fx.board_scroll.get()
+        );
+        // Because the appended node is last, the reveal targets the end of the
+        // signal path rather than the node's own right edge. That lands at the
+        // horizontal scroll maximum, exposing the output cable and jack instead
+        // of leaving the pedal flush against the clip.
+        let elements = rt.elements();
+        let strip_w = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("fx-board-strip"))
+            .map(|e| e.rect[2])
+            .expect("board strip is measured");
+        let content_w = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("fx-board-content"))
+            .map(|e| e.rect[2])
+            .expect("board content is measured");
+        let max = (content_w - strip_w).max(0.0);
+        assert!(
+            (rt.state.fx.board_scroll.get() - max).abs() < 1.5,
+            "end reveal lands at max {max}, got {}",
             rt.state.fx.board_scroll.get()
         );
         Ok(())
