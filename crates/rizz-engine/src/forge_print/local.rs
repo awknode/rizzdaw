@@ -12,7 +12,8 @@ use rizz_dsp::forge::{
 
 // Owner requires dense descriptors even for raw offsets. Forge itself applies
 // the taper after adding the internal matrix, just as in live playback.
-struct Controls;
+/// Dense, qualified destinations supported by the live node and local prints.
+pub struct Controls;
 impl Registry for Controls {
     fn resolve(&self, key: &str) -> Option<ParamId> {
         control_id(key.strip_prefix("forge.")?)

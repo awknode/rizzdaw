@@ -142,6 +142,8 @@ fn forge_plan_is_read_only_and_apply_publishes_one_relocatable_print() {
         example,
         {"op":"mix","track":"Lead","name":"Low"},
         {"op":"forge","track":"Low","set":{"filter1.cutoff":0.375}},
+        {"op":"modulate","track":"Low","source":{"type":"lfo","sync":"1/8T"},
+         "targets":[{"param":"forge:osc1.pos","depth":0.15}]},
         {"op":"automate","track":"Low","target":"forge:filter1.cutoff","points":[{"tick":0,"value":400},{"tick":480,"value":1600}]}
     ]})
     .to_string();
@@ -176,6 +178,10 @@ fn forge_plan_is_read_only_and_apply_publishes_one_relocatable_print() {
     let loaded = rizz_persist::open_project(&output, &host).unwrap();
     let low = &loaded.document.tracks()[0];
     let slot = low.native_instrument().unwrap();
+    let fields: Value = serde_json::from_str(low.passthrough().as_json().unwrap()).unwrap();
+    let motion = &fields[rizz_engine::modulators::KEY]["modulators"][0]["targets"][0];
+    assert_eq!(motion["param"], "forge.osc1.pos");
+    assert!(motion.get("device").is_none());
     let mut bank = rizz_engine::forge_node::lanes::Lanes::read(low).unwrap();
     assert_eq!(bank.lanes[0].target, "forge.filter1.cutoff");
     assert_eq!(bank.lanes[0].points[1].value, 1600.);

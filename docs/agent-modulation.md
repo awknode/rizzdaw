@@ -31,6 +31,8 @@ save this as `bass.json` beside a song containing a track named `Bass`:
 ```json
 {"version":1,"actions":[
   {"op":"forge","track":"Bass","preset":"Wobble 1/8T"},
+  {"op":"modulate","track":"Bass","source":{"type":"lfo","sync":"1/8T"},
+   "targets":[{"param":"forge:osc1.pos","depth":0.15}]},
   {"op":"automate","track":"Bass","target":"forge:filter1.cutoff",
    "points":[{"tick":0,"value":400},{"tick":480,"value":1600}]}
 ]}
@@ -45,7 +47,11 @@ the WAV. **Project → Open trusted Forge project…** checks the source and
 backing before enabling live synthesis. `inspect` reports saved settings
 without checking media.
 
-Use `forge` before automation on that track. Repeated edits to the same
+Use `forge` before automation or modulation on that track. Local LFO and
+step sources can target Forge directly. Omit `device` and use a `forge:`
+parameter. The compatibility print requires a self-contained graph, so
+followers and insert targets are excluded on these tracks.
+Repeated edits to the same
 track in a recipe share one print of the final score, even across a rename.
 The total print allowance is 64 MiB including tail and header reservations.
 Conversion rejects existing instruments, frozen sources, hosted plug-ins

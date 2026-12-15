@@ -161,11 +161,19 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
                 .map_err(|message| invalid_action(index, message))?;
             continue;
         }
-        if action.value["op"] == "automate"
+        let forge_lane = action.value["op"] == "automate"
             && action.value["target"]
                 .as_str()
-                .is_some_and(|key| key.starts_with("forge:"))
-        {
+                .is_some_and(|key| key.starts_with("forge:"));
+        let forge_motion = action.value["op"] == "modulate"
+            && action.value["targets"].as_array().is_some_and(|targets| {
+                targets.iter().any(|t| {
+                    t["param"]
+                        .as_str()
+                        .is_some_and(|key| key.starts_with("forge:"))
+                })
+            });
+        if forge_lane || forge_motion {
             forge
                 .require_owner(&doc, &action.value)
                 .map_err(|e| invalid_action(index, e))?;

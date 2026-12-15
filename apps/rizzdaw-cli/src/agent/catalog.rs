@@ -161,12 +161,14 @@ fn definitions() -> Vec<Value> {
             json!({"op":"routing_recipe","name":"kick_bass_duck","tracks":["Kick","Bass"]}),
         ),
         action(
-            "Append a track modulator to continuous built-in controls. Use a local insert UUID or unique name.",
+            "Append a track modulator. Use a local insert UUID or unique name. For a Forge draft use local LFO or steps with forge: parameters and omit device.",
             &["track", "source", "targets"],
             json!({"track":track,
                 "source":motion::source(&track),
                 "targets":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","additionalProperties":false,
-                    "required":["device","param","depth"],"properties":{"device":{"type":"string"},"param":{"type":"string"},"depth":number(-1.,1.),"polarity":{"enum":["unipolar","bipolar"]}}}}}),
+                    "required":["param","depth"],"properties":{"device":{"type":"string"},"param":{"type":"string"},"depth":number(-1.,1.),"polarity":{"enum":["unipolar","bipolar"]}},
+                    "oneOf":[{"required":["device"],"properties":{"param":{"not":{"pattern":"^forge:"}}}},
+                        {"properties":{"device":false,"param":{"enum":["forge:filter1.cutoff","forge:filter2.cutoff","forge:osc1.pos","forge:osc2.pos","forge:osc1.level","forge:osc2.level","forge:glide.time"]}}}]}}}),
             json!({"op":"modulate","track":"Bass","source":{"type":"lfo","shape":"sine","sync":"1/8T","retrigger":"transport"},"targets":[{"device":"Filter","param":"freq_hz","depth":0.7}]}),
         ),
         motion::alternatives(action(

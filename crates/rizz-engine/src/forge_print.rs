@@ -3,6 +3,7 @@
 use crate::forge_node::{Bank, ForgeNode, Hooks, Patch};
 use crate::forge_score::{self, CompiledNote};
 mod local;
+pub use local::Controls;
 use rizz_core::{
     Clip, ClipId, ConstantTempoMap, DeviceId, Document, MediaId, MediaRef, Passthrough, Rgb,
     Samples, Ticks, TimeMap, Track, TrackId, document::Blake3Hex,
