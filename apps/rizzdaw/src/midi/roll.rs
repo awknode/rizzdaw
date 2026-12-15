@@ -292,6 +292,9 @@ impl MidiStudio {
         {
             self.generator = Some(super::generate::Generator::new(&self.pattern));
         }
+        ui.add_enabled_ui(!self.recording() && self.view.drag.is_none(), |ui| {
+            self.steps_menu(ui);
+        });
     }
 
     fn voice_and_files(&mut self, ui: &mut Ui, bpm: f64) {

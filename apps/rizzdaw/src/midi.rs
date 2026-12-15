@@ -10,6 +10,7 @@ mod generate;
 mod input;
 mod roll;
 mod smf;
+mod steps;
 pub(crate) mod synth;
 #[cfg(test)]
 mod tests;
