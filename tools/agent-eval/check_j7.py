@@ -286,18 +286,25 @@ def sine_depth(frequency, onset, rate):
 
 
 def ghost_depth(keyed, unkeyed, rate, *, sine_hz=None):
-    """Compare stereo power inside all six bursts, 40–90 ms after onset."""
+    """Require both attenuation and release for each of the six bursts."""
     demand(len(keyed) == len(unkeyed) == 2 * round(rate * 36 / 7), 'wrong_ghost_span')
-    dips, expected = [], []
+
+    def attenuation(start, end):
+        a, b = 2 * round(rate * start), 2 * round(rate * end)
+        on, off = (sum(v*v for v in signal[a:b]) for signal in (keyed, unkeyed))
+        return 10 * math.log10(off / on) if on > 0 and off > 0 else None
+
+    dips, expected, recovery = [], [], []
     for i in range(6):
         onset = (i + .25) * 6 / 7
-        start, end = (2 * round(rate * (onset + dt)) for dt in (.04, .09))
-        on, off = (sum(v*v for v in signal[start:end]) for signal in (keyed, unkeyed))
-        dips.append(10 * math.log10(off / on) if on > 0 and off > 0 else None)
+        dips.append(attenuation(onset + .04, onset + .09))
+        # Ten release time constants after the 110 ms trigger. This window
+        # also fits after the final hit, with over 80 ms before render end.
+        recovery.append(attenuation(onset + .51, onset + .56))
         expected.append(12. if sine_hz is None else sine_depth(sine_hz, onset, rate))
-    return dict(dips_db=dips, expected_db=expected,
-                passed=all(x is not None and target - .1 <= x <= target + .1
-                           for x, target in zip(dips, expected)))
+    depth_ok = all(x is not None and target - .1 <= x <= target + .1 for x, target in zip(dips, expected))
+    recovered = all(x is not None and abs(x) <= .01 for x in recovery)
+    return dict(dips_db=dips, expected_db=expected, recovery_db=recovery, passed=depth_ok and recovered)
 
 
 def ghost_controls(ws, log, project, geometry):

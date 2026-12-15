@@ -204,8 +204,9 @@ Drums → Parallel (−12 dB):
   Compare stereo power from +40 to +90 ms inside each of six trigger bursts.
   The 100 Hz sine crosses below the linked 0.5 threshold twice per cycle.
   Independently predict each dip using the 1 ms attack, 40 ms release and
-  source frequency. Require agreement within 0.1 dB. The `ghost-only` master
-  must be exactly silent.
+  source frequency. Require agreement within 0.1 dB. Both the sine and flat
+  controls must also recover to within 0.01 dB of the dry signal 510–560 ms
+  after every onset. The `ghost-only` master must be exactly silent.
 
 For steady-state calibration, `steady/` repeats the same routing recipe on
 a fresh blank using flat 0.8-amplitude Ghost bursts. Only the trigger WAV

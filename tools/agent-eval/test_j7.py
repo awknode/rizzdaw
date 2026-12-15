@@ -133,9 +133,14 @@ class J7(unittest.TestCase):
         # A continuous full-depth gate cannot stand in for the alternating
         # release/attack of a sine. Conversely the sine is not a DC reference.
         self.assertFalse(j7.ghost_depth(keyed, dry, 44100, sine_hz=320)['passed'])
-        burst = [.25 * 10**(-11.867/20)] * len(dry)
+        self.assertFalse(j7.ghost_depth([.25 * 10**(-12/20)] * len(dry), dry, 44100)['passed'])
+        burst = dry.copy()
+        for frame in range(9450, 226800, 37800):
+            burst[2*frame:2*(frame+4851)] = [.25 * 10**(-11.867/20)] * 9702
         self.assertFalse(j7.ghost_depth(burst, dry, 44100)['passed'])
         self.assertTrue(j7.ghost_depth(burst, dry, 44100, sine_hz=400)['passed'])
+        burst[2*220500:] = [.125] * (2 * 6300)
+        self.assertFalse(j7.ghost_depth(burst, dry, 44100, sine_hz=400)['passed'])
         keyed[2*198450:] = dry[2*198450:]
         self.assertFalse(j7.ghost_depth(keyed, dry, 44100)['passed'])
         self.assertFalse(j7.ghost_depth(dry, dry, 44100)['passed'])
