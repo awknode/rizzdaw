@@ -133,6 +133,10 @@ impl RizzApp {
             self.stop_for_comparison();
         }
         let was_available = self.link_available();
+        // begin_frame can commit an already completed pattern render.
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.files.cancel_midi();
+        }
         if let Err(e) = self.session.begin_frame() {
             self.windows.error = Some(e);
             self.after_save = None;

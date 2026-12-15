@@ -257,7 +257,7 @@ pub(super) struct Library {
     decode: Latest<Audio>,
     player: Audition,
     silent: bool,
-    midi: Option<pattern::Pending>,
+    midi: Option<(pattern::Pending, Arc<()>)>,
 }
 
 impl Library {
@@ -378,18 +378,33 @@ impl Library {
         path: &str,
         at: i64,
     ) -> Result<(), String> {
-        if self.midi.is_some() || session.media.importing() || session.is_saving() {
+        self.place_midi(session, path, at, None)
+    }
+
+    pub(super) fn cancel_midi(&mut self) {
+        self.midi = None;
+    }
+
+    fn place_midi(
+        &mut self,
+        session: &mut crate::Session,
+        path: &str,
+        at: i64,
+        target: Option<rizz_core::TrackId>,
+    ) -> Result<(), String> {
+        if self.midi.is_some()
+            || self.style.is_some()
+            || session.media.importing()
+            || session.is_saving()
+            || session.recovery_path().is_some()
+        {
             return Err("Finish saving or importing first".into());
         }
         let mut roll = MidiStudio::default();
         roll.import_path(Path::new(path))?;
-        let edit = pattern::Edit::recorded(
-            session,
-            rizz_core::Ticks(at),
-            roll.save(),
-            roll.length_ticks(),
-        );
-        self.midi = Some(session.import_pattern(edit)?);
+        let permit = Arc::new(());
+        let edit = pattern::Edit::browser(session, rizz_core::Ticks(at), &roll, target, &permit)?;
+        self.midi = Some((session.import_pattern(edit)?, permit));
         self.remember(path);
         Ok(())
     }
@@ -410,11 +425,11 @@ impl Library {
         if (null_audio && !self.silent) || !visible {
             self.stop();
         }
-        if let Some(reply) = self.midi.take() {
+        if let Some((reply, permit)) = self.midi.take() {
             match reply.try_recv() {
                 Ok(Ok(_)) => ctx.request_repaint(),
                 Ok(Err(e)) => return Err(e),
-                Err(std::sync::mpsc::TryRecvError::Empty) => self.midi = Some(reply),
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.midi = Some((reply, permit)),
                 Err(_) => return Err("MIDI import interrupted".into()),
             }
         }

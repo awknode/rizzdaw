@@ -203,6 +203,7 @@ impl Studio {
             midi["tone"] = json!(tone);
         }
         let edit = Edit {
+            browser: None,
             source,
             target,
             voice,
@@ -248,6 +249,7 @@ impl Studio {
         let (source, rate) = self.drum_target(session)?;
         let rack = self.drums.rack.clone();
         let edit = Edit {
+            browser: None,
             source: Some(source.clone()),
             target: None,
             voice: None,
@@ -308,6 +310,8 @@ impl Source {
 
 #[derive(Clone)]
 pub(crate) struct Edit {
+    // Only browser imports have a revocable session-local publication permit.
+    browser: Option<(u64, std::sync::Weak<()>)>,
     source: Option<Source>,
     recipe: Recipe,
     target: Option<TrackId>,
@@ -332,6 +336,7 @@ enum Recipe {
 impl Edit {
     pub(crate) fn recorded(session: &Session, at: Ticks, midi: Value, length: u32) -> Self {
         Self {
+            browser: None,
             source: None,
             target: None,
             voice: None,
@@ -343,6 +348,60 @@ impl Edit {
             tempo: session.document().tempo(),
             rate: session.engine().sample_rate,
         }
+    }
+
+    pub(crate) fn browser(
+        session: &Session,
+        at: Ticks,
+        roll: &MidiStudio,
+        target: Option<TrackId>,
+        permit: &Arc<()>,
+    ) -> Result<Self, String> {
+        let generation = session
+            .edit_generation()
+            .ok_or("Finish the current edit first")?;
+        let mut edit = Self::recorded(session, at, roll.save(), roll.length_ticks());
+        edit.browser = Some((generation, Arc::downgrade(permit)));
+        if let Some(id) = target {
+            use rizz_engine::mix::{MusicRack, v2};
+            let track = session
+                .document()
+                .track(id)
+                .ok_or("MIDI destination was removed")?;
+            ensure_editable(track)?;
+            let metadata: Value =
+                serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))
+                    .map_err(|_| "Unreadable MIDI destination metadata")?;
+            if track.native_instrument().is_some()
+                || metadata.get("org.rizzdaw.forge").is_some()
+                || MusicRack::read(track)?.is_some()
+                || v2::Patch::read(track)?.role != v2::Role::Track
+            {
+                return Err(
+                    "Choose a regular MIDI destination without a rack or Forge instrument".into(),
+                );
+            }
+            let end = at
+                .get()
+                .checked_add(i64::from(roll.length_ticks()))
+                .ok_or("Invalid MIDI position")?;
+            if at.get() < 0
+                || track
+                    .clips()
+                    .iter()
+                    .any(|c| c.start().get() < end && c.end() > at)
+            {
+                return Err("Choose an unoccupied MIDI range".into());
+            }
+            edit.target = Some(id);
+            edit.voice = assigned(session.document(), id)?;
+            if let Some(tone) = edit.voice
+                && let Recipe::Midi { midi, .. } = &mut edit.recipe
+            {
+                midi["tone"] = json!(tone);
+            }
+        }
+        Ok(edit)
     }
 
     pub fn label(&self) -> &'static str {
@@ -382,6 +441,11 @@ impl Edit {
         editor: &mut DocumentController,
         media: &MediaRef,
     ) -> Result<Option<(TrackId, ClipId)>, String> {
+        if let Some((generation, permit)) = &self.browser
+            && (permit.upgrade().is_none() || editor.edit_generation() != Some(*generation))
+        {
+            return Err("MIDI import cancelled or project changed. Try again.".into());
+        }
         let doc = editor.document();
         if self.tempo != doc.tempo() {
             return Err("Tempo changed while rendering. Try again.".into());
