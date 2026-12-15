@@ -5,7 +5,7 @@ use super::common::{Cancel, Error, INVALID, Result};
 use super::{PROJECT_BYTES, STALE, check, limit, linear_document, media, render};
 use crate::{EXIT_IO_ERROR, EXIT_OK, EXIT_USAGE};
 use rizz_core::{ConstantTempoMap, TempoBpm, Ticks, TimeMap, time::TICKS_PER_BAR};
-use rizz_engine::{OfflineRenderer, analysis::review::MAX_FRAMES};
+use rizz_engine::{OfflineRenderer, PagedRenderer, analysis::review::MAX_FRAMES};
 use rizzdaw_cli::listen::{Request, Source, parse};
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -92,9 +92,8 @@ fn project(request: &Request, name: Option<&str>, cancel: &mut Cancel<'_>) -> Re
     let end = extent(&range, selection.rate, frame(grid, last)?)?;
     let planes = if track.is_some() { 3 } else { 2 };
     selection.reserved_bytes += end as u64 * 8 * planes;
-    let snapshot = media::Snapshot::capture(&request.path, hash, &doc, &selection, cancel)?;
-    let plan = selection.prepare(&doc, &snapshot.provider, cancel)?;
-    let mut driver = OfflineRenderer::new(plan.clone(), render::BLOCK).map_err(|_| INVALID)?;
+    let snapshot = media::Snapshot::listen(&request.path, hash, &doc, &selection, cancel)?;
+    let plan = selection.prepare(&doc, &snapshot, cancel)?;
     let mut left = Vec::with_capacity(end);
     let mut right = Vec::with_capacity(end);
     // The post-fader tap precedes parent and master compensation. Match the
@@ -105,6 +104,20 @@ fn project(request: &Request, name: Option<&str>, cancel: &mut Cancel<'_>) -> Re
         right.resize(delay, 0.);
     }
     let mut master = track.map(|_| Vec::with_capacity(end));
+    enum Driver {
+        Resident(Box<OfflineRenderer>),
+        Paged(Box<PagedRenderer>),
+    }
+    let mut driver = if plan.has_paged_media() {
+        let plan = std::sync::Arc::try_unwrap(plan).map_err(|_| INVALID)?;
+        Driver::Paged(Box::new(
+            PagedRenderer::new(plan, render::BLOCK, media::LISTEN_PAGES).map_err(|_| INVALID)?,
+        ))
+    } else {
+        Driver::Resident(Box::new(
+            OfflineRenderer::new(plan, render::BLOCK).map_err(|_| INVALID)?,
+        ))
+    };
     let mut a = [0.; render::BLOCK];
     let mut b = [0.; render::BLOCK];
     let mut post = [[0.; 2]; render::BLOCK];
@@ -112,10 +125,31 @@ fn project(request: &Request, name: Option<&str>, cancel: &mut Cancel<'_>) -> Re
         check(cancel)?;
         let n = render::BLOCK.min(end - pos);
         let (l, r) = (&mut a[..n], &mut b[..n]);
-        if let (Some(id), Some(mix)) = (track, &mut master) {
-            driver
-                .render_with_track_into(id, l, r, &mut post[..n])
-                .map_err(|_| Error("tap", "--track: post-fader capture failed"))?;
+        let fault = Error("render_fault", "listen: incomplete offline render");
+        match &mut driver {
+            Driver::Resident(renderer) => {
+                if let Some(id) = track {
+                    renderer
+                        .render_with_track_into(id, l, r, &mut post[..n])
+                        .map_err(|_| Error("tap", "--track: post-fader capture failed"))?;
+                } else {
+                    renderer.render_into(l, r);
+                }
+                let engine = renderer.engine_mut();
+                if engine.is_faulted() || engine.position_samples() != (pos + n) as i64 {
+                    return Err(fault);
+                }
+            }
+            Driver::Paged(renderer) => {
+                if let Some(id) = track {
+                    renderer.render_with_track_into(id, l, r, &mut post[..n])
+                } else {
+                    renderer.render_into(l, r)
+                }
+                .map_err(|_| fault)?;
+            }
+        }
+        if let Some(mix) = &mut master {
             mix.extend(
                 l.iter()
                     .zip(r.iter())
@@ -125,16 +159,18 @@ fn project(request: &Request, name: Option<&str>, cancel: &mut Cancel<'_>) -> Re
             left.extend(aligned.iter().map(|p| f64::from(p[0])));
             right.extend(aligned.iter().map(|p| f64::from(p[1])));
         } else {
-            driver.render_into(l, r);
             left.extend(l.iter().copied().map(f64::from));
             right.extend(r.iter().copied().map(f64::from));
         }
-        let engine = driver.engine_mut();
-        if engine.is_faulted() || engine.position_samples() != (pos + n) as i64 {
-            return Err(Error("render_fault", "listen: incomplete offline render"));
-        }
     }
-    render::check_devices(&doc, &plan)?;
+    let plan = match &mut driver {
+        Driver::Resident(renderer) => renderer
+            .engine_mut()
+            .active_plan()
+            .map(std::sync::Arc::as_ref),
+        Driver::Paged(renderer) => renderer.active_plan(),
+    };
+    render::check_devices(&doc, plan.ok_or(INVALID)?)?;
     snapshot.verify(cancel)?;
     if blake3::hash(&media::read(&request.path, PROJECT_BYTES, cancel)?) != hash {
         return Err(STALE);

@@ -22,6 +22,68 @@ fn read(path: &Path, args: &[&str]) -> Value {
 }
 
 #[test]
+fn opaque_score_pages_keep_wav_audio_and_reject_changes_outside_the_tap() {
+    use rizz_core::Passthrough;
+    let root = Staging::new(&std::env::temp_dir()).unwrap();
+    let dir = root.path().join("pages");
+    let cli = env!("CARGO_BIN_EXE_rizzdaw-cli");
+    let created = Command::new(cli)
+        .arg("new-song")
+        .arg(&dir)
+        .args(["--bars", "2", "--bpm", "120"])
+        .output()
+        .unwrap();
+    assert!(created.status.success());
+    let loaded = open_project(&dir.join("Song.rizz"), &NoCodec).unwrap();
+    let bake = |name: &str, metadata: Passthrough| {
+        let tracks = loaded
+            .document
+            .tracks()
+            .iter()
+            .map(|track| {
+                let clip = (*track.clips()[0])
+                    .clone()
+                    .with_passthrough(metadata.clone());
+                Arc::new((**track).clone().with_clips(vec![Arc::new(clip)]))
+            })
+            .collect();
+        let doc = (*loaded.document).clone().with_tracks(tracks);
+        let path = dir.join(name);
+        fs::write(
+            &path,
+            encode_rizz(&doc, &loaded.extensions, &NoCodec).unwrap(),
+        )
+        .unwrap();
+        path
+    };
+    let plain = bake("plain.rizz", Passthrough::from_json("{}".to_owned()));
+    let printed = bake(
+        "printed.rizz",
+        Passthrough::from_json(r#"{"org.rizzdaw.forge-score":{}}"#.to_owned()),
+    );
+    for args in [
+        &["--range", "2:2"][..],
+        &["--track", "Bass", "--range", "2:2"],
+    ] {
+        let expected = read(&plain, args);
+        assert!(expected["summary"]["sample_peak_dbfs"].as_f64().unwrap() > -80.);
+        assert_eq!(read(&printed, args), expected);
+    }
+    let lead = dir.join("Lead.wav");
+    let mut data = fs::read(&lead).unwrap();
+    *data.last_mut().unwrap() ^= 1;
+    fs::write(&lead, data).unwrap();
+    let rejected = Command::new(cli)
+        .arg("listen")
+        .arg(printed)
+        .args(["--track", "Bass", "--range", "1:1"])
+        .output()
+        .unwrap();
+    assert!(!rejected.status.success() && rejected.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("snapshot"));
+}
+
+#[test]
 fn project_track_follows_live_fader_and_keeps_absolute_bar_numbers() {
     let root = Staging::new(&std::env::temp_dir()).unwrap();
     let dir = root.path().join("fixture");

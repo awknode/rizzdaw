@@ -1,12 +1,14 @@
 //! Capture before decode: the bytes checked against the project are the only
 //! bytes the decoder sees. A second pass checks for persistent replacement.
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use rizz_core::{Document, MediaRef};
-use rizz_engine::MediaCacheProvider;
+use rizz_core::{Document, MediaId, MediaRef};
+use rizz_engine::{MediaBuffer, MediaCacheProvider, MediaProvider};
+use rizz_media::stream::{self, Source};
 use rizz_media::{DecodedBuffer, MediaCache, resample_planar_with_progress};
 use rizz_persist::paths::project_dir;
 
@@ -192,8 +194,24 @@ fn relative(project: &Path, media: &MediaRef) -> Result<PathBuf> {
 pub(super) struct Snapshot {
     pub id: String,
     pub provider: MediaCacheProvider,
+    pages: BTreeMap<MediaId, Source>,
     sources: Vec<(PathBuf, blake3::Hash, u64)>,
 }
+
+impl MediaProvider for Snapshot {
+    fn decoded(&self, media: &MediaRef, rate: u32) -> Option<Arc<dyn MediaBuffer>> {
+        self.provider.decoded(media, rate)
+    }
+
+    fn paged(&self, media: &MediaRef, rate: u32) -> Option<Source> {
+        self.pages
+            .get(&media.id())
+            .filter(|s| s.rate() == rate)
+            .cloned()
+    }
+}
+
+pub(super) const LISTEN_PAGES: usize = 32;
 
 impl Snapshot {
     pub fn capture(
@@ -203,12 +221,50 @@ impl Snapshot {
         selection: &Selection<'_>,
         cancel: &mut Cancel<'_>,
     ) -> Result<Self> {
+        Self::collect(project, revision, doc, selection, false, cancel)
+    }
+
+    pub fn listen(
+        project: &Path,
+        revision: blake3::Hash,
+        doc: &Document,
+        selection: &Selection<'_>,
+        cancel: &mut Cancel<'_>,
+    ) -> Result<Self> {
+        // A score is just a hint to page same-rate WAVs. No native instrument
+        // activation or additional file authority follows from its presence.
+        let prints = doc.tracks().iter().flat_map(|t| t.clips()).any(|clip| {
+            clip.passthrough()
+                .as_json()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+                .is_some_and(|v| v["org.rizzdaw.forge-score"].is_object())
+        });
+        Self::collect(project, revision, doc, selection, prints, cancel)
+    }
+
+    fn collect(
+        project: &Path,
+        revision: blake3::Hash,
+        doc: &Document,
+        selection: &Selection<'_>,
+        stream_prints: bool,
+        cancel: &mut Cancel<'_>,
+    ) -> Result<Self> {
         let mut identity = blake3::Hasher::new_derive_key("org.rizzdaw.review.snapshot.v1");
         identity.update(revision.as_bytes());
         let mut sources = Vec::new();
         let mut inputs = Vec::new();
         let mut remaining = SOURCE_BYTES;
         let mut memory = selection.reserved_bytes;
+        let mut pages = BTreeMap::new();
+        let mut scan_bytes = 256_u64 << 20;
+        let mut scan_frames = 32_000_000_u64;
+        let mut largest = 0;
+        if stream_prints {
+            // Shared stereo pool and conservative scratch for the scan and
+            // peak pyramid, in addition to the largest single-file read.
+            memory += (LISTEN_PAGES * stream::PAGE_FRAMES * 8) as u64 + (8 << 20);
+        }
         if memory > MEMORY {
             return Err(limit("Exceeded 256 MiB buffer budget"));
         }
@@ -216,7 +272,18 @@ impl Snapshot {
         for id in rizzdaw_cli::export_media_ids(doc) {
             let media = doc.media().get(&id).ok_or(INVALID)?;
             let path = relative(project, media)?;
-            let bytes = read(&path, remaining, cancel)?;
+            let paged = stream_prints
+                && media.native_rate() == selection.rate
+                && media.length_frames() > stream::PAGE_FRAMES as u64;
+            let budget = if paged {
+                scan_frames = scan_frames
+                    .checked_sub(media.length_frames())
+                    .ok_or(limit("Exceeded 32M verified page frames"))?;
+                SOURCE_BYTES.min(scan_bytes).min(MEMORY - memory)
+            } else {
+                remaining.min(MEMORY - memory - largest)
+            };
+            let bytes = read(&path, budget, cancel)?;
             let hash = blake3::hash(&bytes);
             if hash.to_hex().as_str() != media.content_hash().as_str() {
                 return Err(CHANGED);
@@ -225,20 +292,47 @@ impl Snapshot {
                 .update(id.as_uuid().as_bytes())
                 .update(hash.as_bytes());
             let size = bytes.len() as u64;
-            remaining -= size;
             let wav = header(&bytes, media)?;
+            sources.push((path.clone(), hash, size));
+            if paged {
+                scan_bytes -= size;
+                largest = largest.max(size);
+                drop(bytes);
+                // Require the same complete canonical WAV and expected digest
+                // on scan. Individual pages are also checked on consumption.
+                let scanned = stream::scan(&path, selection.rate, Some(hash), |_| !cancel())
+                    .map_err(|e| match e {
+                        stream::Error::Cancelled => CANCEL,
+                        stream::Error::Changed => CHANGED,
+                        _ => WAV,
+                    })?;
+                let stream::Selection::Paged { source, .. } = scanned else {
+                    return Err(WAV);
+                };
+                if source.frames() != media.length_frames()
+                    || source.channels() != usize::from(media.channels())
+                {
+                    return Err(WAV);
+                }
+                memory += source.index_bytes() as u64;
+                if memory + largest > MEMORY {
+                    return Err(limit("Exceeded 256 MiB page buffer budget"));
+                }
+                pages.insert(id, source);
+                continue;
+            }
+            remaining -= size;
             let frames = media.length_frames();
             let output =
                 (frames * u64::from(selection.rate)).div_ceil(u64::from(media.native_rate()));
             native += frames;
             converted += output;
             memory += size + 4 * u64::from(media.channels()) * (frames + output);
-            if native > MAX_FRAMES || converted > MAX_FRAMES || memory > MEMORY {
+            if native > MAX_FRAMES || converted > MAX_FRAMES || memory + largest > MEMORY {
                 return Err(limit(
                     "Exceeded 16M native/converted frames or 256 MiB buffer budget",
                 ));
             }
-            sources.push((path, hash, size));
             inputs.push((media, bytes, wav));
         }
         let cache = MediaCache::new();
@@ -249,6 +343,7 @@ impl Snapshot {
         Ok(Self {
             id: identity.finalize().to_string(),
             provider: cache.into(),
+            pages,
             sources,
         })
     }
