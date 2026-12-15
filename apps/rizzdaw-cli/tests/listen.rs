@@ -21,6 +21,26 @@ fn read(path: &Path, args: &[&str]) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
+fn save_audio_fixture(path: &Path, doc: &rizz_core::Document, printed: bool) {
+    // Replacing the clip metadata is the point of these fixtures. Passing the
+    // original song's legacy side map would merge its live patterns back in.
+    fs::write(
+        path,
+        encode_rizz(doc, &Default::default(), &NoCodec).unwrap(),
+    )
+    .unwrap();
+    let saved = open_project(path, &NoCodec).unwrap();
+    let mut scores = 0;
+    for clip in saved.document.tracks().iter().flat_map(|t| t.clips()) {
+        assert!(!rizz_engine::freeze::has_pattern(clip));
+        if let Some(fields) = clip.passthrough().as_json() {
+            let data: Value = serde_json::from_str(fields).unwrap();
+            scores += usize::from(data["org.rizzdaw.forge-score"].is_object());
+        }
+    }
+    assert_eq!(scores > 0, printed);
+}
+
 #[test]
 fn opaque_score_preserves_resident_audio_and_rejects_changes_outside_the_tap() {
     use rizz_core::Passthrough;
@@ -49,14 +69,10 @@ fn opaque_score_preserves_resident_audio_and_rejects_changes_outside_the_tap() {
             .collect();
         let doc = (*loaded.document).clone().with_tracks(tracks);
         let path = dir.join(name);
-        fs::write(
-            &path,
-            encode_rizz(&doc, &loaded.extensions, &NoCodec).unwrap(),
-        )
-        .unwrap();
+        save_audio_fixture(&path, &doc, !metadata.is_empty());
         path
     };
-    let plain = bake("plain.rizz", Passthrough::from_json("{}".to_owned()));
+    let plain = bake("plain.rizz", Passthrough::default());
     let printed = bake(
         "printed.rizz",
         Passthrough::from_json(r#"{"org.rizzdaw.forge-score":{}}"#.to_owned()),
@@ -162,11 +178,7 @@ fn large_score_pages_mix_with_unpadded_odd_pcm24_without_changing_the_tap() {
             tracks.push(Arc::new((**track).clone().with_clips(vec![Arc::new(clip)])));
         }
         let path = dir.join(format!("{name}.rizz"));
-        fs::write(
-            &path,
-            encode_rizz(&doc.with_tracks(tracks), &loaded.extensions, &NoCodec).unwrap(),
-        )
-        .unwrap();
+        save_audio_fixture(&path, &doc.with_tracks(tracks), long);
         path
     };
     let plain = bake("resident", false);
