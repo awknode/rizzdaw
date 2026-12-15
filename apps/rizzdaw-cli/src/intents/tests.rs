@@ -102,9 +102,42 @@ fn matching_inserts_do_not_stack_and_conflicts_do_not_overwrite() {
     ] {
         let (doc, track) = fixture();
         let slot = DeviceSlot::new(DeviceId::new(), DeviceKind::Builtin(kind)).with_params(params);
-        let doc = doc.with_track(track.with_devices(vec![slot.into()]).into());
-        assert!(propose(&doc, id, &["track=Bass"]).unwrap().is_none());
-        assert!(propose(&doc, id, &["track=Bass", conflict]).is_err());
+        let other = DeviceSlot::new(
+            DeviceId::new(),
+            DeviceKind::Builtin(BuiltinKind::AutoFilter),
+        );
+        let target = slot.id();
+        let unrelated = other.id();
+        let track = track.with_devices(vec![slot.into(), other.into()]);
+        let plain = doc.clone().with_track(track.clone().into());
+        assert!(propose(&plain, id, &["track=Bass"]).unwrap().is_none());
+        assert!(propose(&plain, id, &["track=Bass", conflict]).is_err());
+        let modulate = |device: DeviceId, param: &str| {
+            let data = json!({"org.rizzdaw.modulators":{"version":1,"modulators":[{"slot":0,
+                "source":{"type":"lfo","shape":"sine","sync":"1/4","retrigger":"transport"},
+                "targets":[{"device":device,"param":param,"depth":0.4,"polarity":"bipolar"}]}]}});
+            doc.clone().with_track(
+                track
+                    .clone()
+                    .with_passthrough(Passthrough::from_json(data.to_string()))
+                    .into(),
+            )
+        };
+        assert!(
+            propose(&modulate(unrelated, "cutoff_hz"), id, &["track=Bass"])
+                .unwrap()
+                .is_none()
+        );
+        let param = if id == "clear-mud" {
+            "band3_gain_db"
+        } else {
+            "width"
+        };
+        assert!(
+            propose(&modulate(target, param), id, &["track=Bass"])
+                .unwrap_err()
+                .contains("modulation")
+        );
     }
 }
 
@@ -123,9 +156,30 @@ fn talking_bass_recognizes_a7_formant_motion_by_destination_and_rate() {
     let track = track
         .with_devices(vec![slot.into()])
         .with_passthrough(Passthrough::from_json(motion.to_string()));
-    let doc = doc.with_track(track.into());
-    assert!(propose(&doc, "talking-bass", &[]).unwrap().is_none());
-    assert!(propose(&doc, "talking-bass", &["depth=61"]).is_err());
+    let plain = doc.clone().with_track(track.clone().into());
+    assert!(propose(&plain, "talking-bass", &[]).unwrap().is_none());
+    assert!(propose(&plain, "talking-bass", &["depth=61"]).is_err());
+    use rizz_engine::automation::{Lane, Lanes, Parameter, Point, Shape};
+    let mut bank = Lanes::default();
+    bank.lanes.push(Lane {
+        device: id,
+        parameter: Parameter::Builtin {
+            kind: BuiltinKind::AutoFilter,
+            key: "mix".into(),
+        },
+        points: vec![Point {
+            tick: 0,
+            value: 0.,
+            shape: Shape::Step,
+        }],
+    });
+    let data = bank.apply(&track).unwrap();
+    let dry = doc.with_track(track.with_passthrough(data).into());
+    assert!(
+        propose(&dry, "talking-bass", &[])
+            .unwrap_err()
+            .contains("mix")
+    );
 }
 
 #[test]

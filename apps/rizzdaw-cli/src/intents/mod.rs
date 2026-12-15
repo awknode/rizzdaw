@@ -232,7 +232,7 @@ fn insert(doc: &Document, track: &Track, template: &Value, args: &Value) -> Acti
             .lanes
             .iter()
             .any(|lane| lane.device == slot.id())
-            || rizz_engine::modulators::read(track)?.is_some()
+            || motion::modulated(track, slot.id(), None)?
         {
             return Err("cannot infer static settings under automation or modulation".into());
         }

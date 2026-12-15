@@ -1,12 +1,34 @@
 //! Musical generators and the saved-state signatures of their results.
 use super::{Actions, BAR, span};
-use rizz_core::{BuiltinKind, DeviceKind, Document, Track};
-use rizz_engine::{forge_node::lanes::Lanes, modulators, rack::Rack};
+use rizz_core::{BuiltinKind, DeviceId, DeviceKind, Document, Track};
+use rizz_engine::{automation, forge_node::lanes::Lanes, modulators, rack::Rack};
 use serde_json::{Value, json};
 
 fn fields(track: &Track) -> Result<Value, String> {
     serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))
         .map_err(|_| "unreadable track extensions".into())
+}
+
+// Extension's targets are private. Inspect the wire addresses only after
+// validating the complete bank, including sources and device identities.
+pub(super) fn modulated(
+    track: &Track,
+    device: DeviceId,
+    param: Option<&str>,
+) -> Result<bool, String> {
+    if modulators::read(track)?.is_none() {
+        return Ok(false);
+    }
+    let data = fields(track)?;
+    Ok(data[modulators::KEY]["modulators"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|m| m["targets"].as_array().into_iter().flatten())
+        .any(|t| {
+            serde_json::from_value::<DeviceId>(t["device"].clone()).ok() == Some(device)
+                && param.is_none_or(|key| t["param"] == key)
+        }))
 }
 
 pub(super) fn half_time(state: &Value) -> Actions {
@@ -70,12 +92,21 @@ pub(super) fn vowel(track: &Track, template: &Value, args: &Value) -> Actions {
                 {"param":"forge.osc1.pos","depth":depth,"polarity":"bipolar"}])
         } else {
             let slot = filter.ok_or("existing modulation; refusing to layer another wobble")?;
-            if filters.next().is_some()
-                || !slot.enabled()
-                || slot.params().get("mode") != Some(4.)
-                || slot.params().get("mix").unwrap_or(100.) <= 0.
+            if filters.next().is_some() || !slot.enabled() || slot.params().get("mode") != Some(4.)
             {
                 return Err("expected one active formant Auto Filter".into());
+            }
+            let bank = automation::Lanes::read(track)?;
+            let mix = bank.lanes.iter().find(|lane| lane.device == slot.id()
+                && matches!(&lane.parameter, automation::Parameter::Builtin {kind:BuiltinKind::AutoFilter,key} if key == "mix")
+                && !lane.points.is_empty());
+            // A whole-track request cannot certify a gated or modulated mix.
+            let wet = match mix {
+                Some(lane) => lane.points.iter().all(|p| p.value > 0.),
+                None => slot.params().get("mix").unwrap_or(100.) > 0.,
+            };
+            if !wet || modulated(track, slot.id(), Some("mix"))? {
+                return Err("expected a wet Auto Filter mix throughout".into());
             }
             json!([{"device":slot.id(),"param":"cutoff_hz","depth":depth,"polarity":"bipolar"},
                 {"device":slot.id(),"param":"vowel","depth":depth,"polarity":"unipolar"}])
