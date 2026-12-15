@@ -16,6 +16,16 @@ Replay cannot award a model gate. Exit codes: 0 all attempts passed, 1 at
 least one failed, 2 invalid configuration or unreadable input. Read the
 separate five-attempt gate even if a single attempt failed.
 
+Each successful apply must have a non-dry receipt, matching recipe digest
+and action count, and continue the revision chain from initial inspect to
+final inspect. At least one changed revision must include a musical edit.
+Judge captures carry the selected revision and a second inspect checks it
+after measurement. The judge checks stereo float WAV geometry and hashes
+the audio payload; fixture tasks must change that hash from the input render.
+Replay checks consistency, not authenticity: someone able to replace a whole
+archive could fabricate all fields. Old traces without receipts or capture
+metadata cannot establish a pass.
+
 ## Prompts and grading
 
 The exact prompts live in `grading.py`. All tasks require a successful
@@ -47,27 +57,42 @@ expression. The mud and G7 tasks compare with a fresh listen of the input.
 `docs/agent-guide.md`, the exact journey prompt and the five function schemas
 for plan, apply, render, listen and critique. The judge uses a fresh final
 inspection and master/track listens. It expects unique Kick, Bass and Sub
-names (case-insensitive), non-Forge arrangement end at 122880 ticks, 140 BPM,
+names (case-insensitive), arrangement end at 122880 ticks using the original
+score clips inside Forge wrappers, 140 BPM,
 ≥90% beat-three snares, centered sub, −11…−7 LUFS, kick-keyed ducking and
 at least 3 dB per detected kick using A2's 60 ms post-onset window. A null
-dip, empty kick list or absent critique fails. All critique findings need
-a measured severity (`ok`, `low`, `high`).
+dip, muted or silent key, or absent critique fails. As a guard against a
+single qualifying transient, require kicks in ≥29 bars (1% bar jitter
+allowance). The critique must cover bars 1–32, include the core mix,
+half-time and wobble findings and contain only measured `ok`, `low` or
+`high` findings.
 
 The bass stem's per-beat `journey` division and measured Hz must match the
 programmed division within 3%. Three matching beats qualify a bar, 24 bars
 qualify the drop, and at least two distinct rates must match. Expected
-rates follow the latest successful Bass `wobble` action, otherwise inspected
-`lfo1.pattern`, sampled at beat centers on the transport grid. This proxy
-does not reconstruct overlapping modulation windows or infer rates from
-the assistant's prose. At `c1ad7c3a` the built-in bank has only `minimal`.
-Without the dubstep pack, critique is unavailable and J3 cannot pass.
+rates come from the final routed transport Forge LFO or saved track LFO
+targeting Forge or an enabled Auto Filter. Sample at beat centers relative
+to window start. Beats without exactly one full-beat pattern source do not
+earn credit. Inspect `matching_beats` for the 32 per-bar counts.
+
+**J3 is blocked on this checkout.** The bank has only `minimal`, so dubstep
+critique is unavailable. The empty project has no sibling assets or synth
+clips: `audio` needs an asset, `compose` edits a clip, `rack` only edits a
+draft, and section insertion needs existing media. A riser/roll is a
+special-purpose print. A separate `new-song` entry point is outside the
+five J3 tools. Before evaluating an agent, demonstrate a real empty-project
+plan/apply path for the drop and compatible critique of bars 1–32. A bank
+listing alone doesn't establish either. Synthetic tests exercise scoring
+boundaries and don't demonstrate that the CLI can construct the drop.
 
 **J7.** Starts empty with five synthesized sibling WAVs matching the B8
 three-bar routing probe. The judge checks source clips, muted Ghost, two
 pre-fader ghost keys at 12 ±0.1 dB configured depth, distinct send levels,
 return roles and insert order, pre-fader parallel crush with Drums at −60 dB,
-compressor device identity and key, audible returns, six half-time kicks and
-≥3 dB measured median dip. Independent sample-level nulls, compressor gain,
+compressor device identity and external key mode, source WAV bindings,
+non-silent source and return taps, six half-time kicks aligned to the fixture
+lead-in and ≥3 dB median dips on the master, Bass and Pad. Return peaks alone
+don't isolate individual sends. Independent sample-level nulls, compressor gain,
 latency alignment, legacy compatibility and plugin acceptance remain B8/B4
 engine and CLI tests. A harness pass scores only the agent journey.
 
@@ -99,6 +124,7 @@ Prepare the G7 drop starting at bar 1. Include editable synth clips on Bass
 or Chords where requested. Missing fixtures are recorded as blocked attempts.
 
 Each attempt has an independent temporary directory and message history.
+The private working copy is `Song.rizz` so pre-edit listens accept its suffix.
 Only referenced regular WAVs are copied (16 MiB each, 64 MiB total), and
 absolute media paths are rebound locally. Tool arguments cannot supply project,
 executable, output, plugin or style filesystem paths. `style` lists compiled
