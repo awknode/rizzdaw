@@ -477,7 +477,7 @@ fn empty_effect_lane_is_removed_but_other_data_is_kept() {
     let updated = (**track)
         .clone()
         .with_passthrough(Passthrough::from_json(data.to_string()));
-    let next = (**doc).clone().with_tracks(vec![Arc::new(updated)]);
+    let next = (*doc).clone().with_tracks(vec![Arc::new(updated)]);
     editor = DocumentController::new(Arc::new(next));
     time::apply(
         &mut editor,
@@ -676,7 +676,7 @@ fn unsupported_or_unavailable_formats_block_without_changing_the_document() {
 
     let mut audio = json_of(track.passthrough().as_json());
     audio["org.rizzdaw.effect-lanes"] = json!({"version": 2, "master": false, "lanes": []});
-    let bad = (**doc).clone().with_tracks(vec![Arc::new(
+    let bad = (*doc).clone().with_tracks(vec![Arc::new(
         (**track)
             .clone()
             .with_passthrough(Passthrough::from_json(audio.to_string())),
@@ -689,7 +689,7 @@ fn unsupported_or_unavailable_formats_block_without_changing_the_document() {
 
     let mut mods = json_of(track.passthrough().as_json());
     mods["org.rizzdaw.modulators"] = json!({"version": 1, "items": []});
-    let bad = (**doc).clone().with_tracks(vec![Arc::new(
+    let bad = (*doc).clone().with_tracks(vec![Arc::new(
         (**track)
             .clone()
             .with_passthrough(Passthrough::from_json(mods.to_string())),
@@ -701,7 +701,7 @@ fn unsupported_or_unavailable_formats_block_without_changing_the_document() {
     assert!(Arc::ptr_eq(&before, editor.document()));
     assert_eq!(editor.undo_len(), 0);
 
-    let bad = (**doc).clone().with_passthrough(Passthrough::from_json(
+    let bad = (*doc).clone().with_passthrough(Passthrough::from_json(
         json!({"extensions": {"org.rizzdaw.sections": {"version": 2, "cues": []}}}).to_string(),
     ));
     let mut editor = DocumentController::new(Arc::new(bad));
