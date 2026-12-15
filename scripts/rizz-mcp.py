@@ -158,7 +158,7 @@ def tools(write, live, transport, review=False):
     ]
     if review:
         saved = {'type': 'string', 'description': 'Saved .rizz in the workshop, e.g. Idea/Song.rizz'}
-        bars = {'type': 'string', 'pattern': '^[1-9][0-9]*:[1-9][0-9]*$',
+        bars = {'type': 'string', 'pattern': '^[1-9][0-9]{0,8}:[1-9][0-9]{0,8}$',
                 'description': 'Inclusive first:last bar, e.g. 1:4'}
         catalog.extend([
             tool('rizz_listen', 'Measure the saved mix or a unique post-fader track.',
@@ -166,7 +166,7 @@ def tools(write, live, transport, review=False):
                  track={'type': 'string', 'minLength': 1, 'maxLength': 128}),
             tool('rizz_critique', 'Compare a saved mix with an installed style from rizz_style.',
                  optional=('range',), song=saved, range=bars,
-                 style={'type': 'string', 'pattern': '^[a-z0-9_-]{1,32}$'}),
+                 style={'type': 'string', 'pattern': '^[a-z0-9][a-z0-9_-]{0,31}$'}),
         ])
     if live:
         catalog.append(tool('rizz_live_status', 'Read the paired desktop transport snapshot (960 ticks per quarter).'))
@@ -382,7 +382,8 @@ def review(config, name, args):
                 raise ValueError('review refused')
             output.seek(0)
             obj = json.loads(output.read().decode('utf-8'), object_pairs_hook=unique_object)
-        if not isinstance(obj, dict) or obj.get('ok') is not True or obj.get('version') != 1:
+        if (not isinstance(obj, dict) or obj.get('ok') is not True
+                or type(obj.get('version')) is not int or obj['version'] != 1):
             raise ValueError('invalid review receipt')
         return obj
 
@@ -424,7 +425,9 @@ def review(config, name, args):
             for source, identity in reversed(sources):
                 if review_input(source, identity[0], deadline) != identity:
                     raise ValueError('stale source')
-            return result
+        if time.monotonic() >= deadline:
+            raise subprocess.TimeoutExpired('review', TIMEOUT)
+        return result
     except (KeyError, OSError, TypeError, ValueError, RecursionError):
         return failure('review_refused', 'Check the saved revision, local media, style and range.')
 
@@ -668,7 +671,9 @@ def serve(server):
         if reply is not None:
             wire = json.dumps(reply, separators=(',', ':')).encode('ascii') + b'\n'
             if len(wire) > MAX_LINE:
-                wire = encode(error(-32603, 'Response too large')).encode('utf-8') + b'\n'
+                wire = encode(error(-32603, 'Response too large', reply['id'])).encode('utf-8') + b'\n'
+                if len(wire) > MAX_LINE:  # Even the id alone is too large to echo safely.
+                    wire = encode(error(-32603, 'Response too large')).encode('utf-8') + b'\n'
             sys.stdout.buffer.write(wire)
             sys.stdout.buffer.flush()
 

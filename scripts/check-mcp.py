@@ -260,7 +260,8 @@ def verify_review(session, cli, folder, readonly):
     for write in (False, True):
         for reply in session(master, critique, write=write):
             assert reply['error']['code'] == -32602
-    listing, mix, stem = session(request('tools/list'), master, tap, flags=flags)
+    listing, mix = session(request('tools/list'), master, flags=flags)
+    stem = session(tap, flags=flags, write=True)[0]
     catalog = {entry['name']: entry for entry in listing['result']['tools']}
     assert set(catalog) == readonly | {'rizz_listen', 'rizz_critique'}
     assert all(t['annotations']['readOnlyHint'] for t in catalog.values())
@@ -274,6 +275,26 @@ def verify_review(session, cli, folder, readonly):
     assert second['tap'] == 'track_post_fader' and second['track'] == track
     assert second['start_sample'] == report['end_sample'] and second['per_bar'][0]['bar'] == 2
     assert data(advice)['report']['style'] == 'Glass Orchard' and data(advice)['report']['findings']
+    # Obtain an actual critique suggestion on a separate, deliberately fast
+    # copy. It must plan there but never apply to a different revision.
+    changed = tool('apply', song=path, output='Faster.rizz', recipe=dict(
+        version=1, revision=revision, actions=[{'op': 'tempo', 'bpm': 132}]))
+    fast = data(session(changed, write=True)[0])
+    assert fast['revision'] != revision
+    faster = fast['output']
+    response = data(session(tool('critique', song=faster, style='minimal', range='1:1'), flags=flags)[0])
+    assert response['revision'] == fast['revision']
+    correction = next(f['fix'] for f in response['report']['findings'] if f['id'] == 'tempo_bpm')
+    assert correction['actions'] == [{'op': 'tempo', 'bpm': 114}]
+    repair = dict(correction, revision=response['revision'])
+    dry, stale, refused = session(tool('plan', song=faster, recipe=repair),
+                                  tool('plan', song=path, recipe=repair),
+                                  tool('apply', song=path, recipe=repair, output='Stale.rizz'), write=True)
+    assert data(dry)['dry_run'] and data(dry)['source_revision'] == fast['revision']
+    for reply in (stale, refused):
+        data(reply, 'stale_revision')
+    assert not (home / 'Stale.rizz').exists()
+    original[home / 'Faster.rizz'] = (home / 'Faster.rizz').read_bytes()
     for args, code in [({'song': '../Song.rizz'}, 'invalid_song'),
                        ({'song': path, 'range': '3:1'}, 'invalid_range'),
                        ({'song': path, 'range': True}, 'invalid_range'),
