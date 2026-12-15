@@ -198,6 +198,45 @@ M3 drives the filter up to 18 dB and M4 scans table position. M3 also sets
 one enabled local Shaper's drive up to 36 dB if present; multiple enabled
 Shapers are ambiguous. Leave M3 out to preserve that insert.
 
+## A standalone 32-bar drop
+
+Check `actions` for `style.roles` and `style list` for `dubstep`. With the
+section writer, start from an empty saved 48 kHz project. Plan and apply the
+following recipes separately to keep each batch of generated audio below
+64 MiB. Use the first result as the second input. Use new sibling filenames.
+
+```json
+{"version":1,"actions":[
+  {"op":"tempo","bpm":140},
+  {"op":"style","style":"dubstep","section":"Drop","key":"Fm","at_bar":1,"bars":32,"seed":7,"roles":["kick","snare","hats","bass"]},
+  {"op":"insert","track":null,"type":"builtin.limiter","params":{"drive_db":7,"ceiling_db":-1.6}}
+]}
+```
+
+```json
+{"version":1,"actions":[
+  {"op":"style","style":"dubstep","section":"Drop","key":"Fm","at_bar":1,"bars":32,"seed":7,"roles":["sub"]},
+  {"op":"route","track":"sub","duck_from":"kick","duck_db":8}
+]}
+```
+
+The first recipe connects bass to the kick. The second explicitly connects
+the new sub to that same kick. Inspect the planned roles before applying.
+For a final copy named `Drop.rizz`, check both the master and processed bass:
+
+```sh
+rizzdaw-cli render Drop.rizz Drop.wav --range 32 --rate 48000 --pcm24
+rizzdaw-cli listen Drop.rizz --range 1:32
+rizzdaw-cli listen Drop.rizz --range 1:32 --track bass
+rizzdaw-cli critique Drop.rizz --style dubstep --range 1:32 --section Drop
+```
+
+`--section Drop` schedules all five roles across those 32 bars. Compare the
+measured tempo, snare on beat three, loudness, sub correlation and clipping
+on the master. Use the bass tap for `journey` rates and dips at each master
+kick. Follow the [measurement rules](listen-design.md) before adjusting gain
+or changing the patch. The recipe is a starting point.
+
 ## Genre cookbooks
 
 Use these as four-bar listening exercises. Each row gives a complete

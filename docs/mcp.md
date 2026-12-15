@@ -92,12 +92,36 @@ to `127.0.0.1` on the paired port, without authenticating the listener. Each
 live tool call opens one connection with a two-second I/O deadline and one
 UTF-8 JSON line each way (16,384 bytes including the newline).
 
-## Architecture preview: review permissions
+## Listen to a saved copy
 
-The standard stdio bridge currently exposes neither desktop gain proposals
-nor project range review. Use the [saved-project CLI](agent-guide.md#review-a-saved-range-architecture-preview)
-for native range reports. File write permission and playback control do
-not authorize proposals, instrument loading or review rendering.
+Start the bridge with **`--allow-review`** and a matching CLI, then refresh
+`tools/list`. This permission is independent of `--allow-write` and desktop
+transport. It adds two read-only tools. For `rizz_listen`, omit `track` to
+measure the master or specify an exact unique name for the post-fader tap:
+
+```json
+{"song":"Orchard/Song.rizz","range":"1:2"}
+```
+
+`rizz_critique` compares the saved mix against an installed ID returned by
+`rizz_style`. It returns findings and proposed edits. Review any suggestion
+with `rizz_plan` and the measured revision before acting on it.
+
+```json
+{"song":"Orchard/Song.rizz","style":"minimal","range":"1:4"}
+```
+
+Both take inclusive first:last bars. Read `revision` and `report` in the
+result. A listen report omits dense spectral frames; the
+[CLI](agent-guide.md#a-four-bar-listening-loop) provides those. The bridge
+uses a private copy of a saved `.rizz` and its project-relative WAVs, including
+inactive sources. It rejects plugins, links, missing media, conflicting paths
+and inputs that change during the measurement. Keep all assets at most one
+directory below the workshop root. Projects are limited to 2 MiB, WAVs to
+96 MiB combined, and each request to 30 seconds. Try a shorter range for
+oversized reports. Forge plays through its compatibility print.
+
+## Desktop permissions
 
 Version 1 pairings allow status and optional playback only. The desktop
 rejects negotiation, selection, proposal and receipt requests even when the
@@ -243,8 +267,8 @@ the copy's returned path is `New idea/New take.rizz`.
   Where `rizz_actions` offers `audio`, its `file` must be a bare WAV filename
   beside the source project, even for `rizz_plan`.
 - The CLI commands include `style list`, `actions`, `inspect`, `plan`, `apply`, `new-song`, `beat`,
-  `analyze` and `align`. The bridge passes recipes and rack objects on stdin. There is no network
-  listener, plugin execution or project render tool.
+  `analyze`, `align` and the optional `workshop-report` adapter. The bridge passes recipes and rack
+  objects on stdin. Audio export remains a CLI operation.
 - The client sends `initialize`, then `notifications/initialized`, then
   `tools/list` or `tools/call`. `ping` is supported. Send one UTF-8 JSON object
   per line (1 MiB including newline). Each CLI call has 30 seconds; after a
