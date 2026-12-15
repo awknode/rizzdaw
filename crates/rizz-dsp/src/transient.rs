@@ -1,4 +1,4 @@
-//! X7. Stereo-linked instantaneous peak with 25 ms release, compared to
+//! X7. Stereo-linked instantaneous peak with 72 ms release, compared to
 //! its 20 ms moving baseline. Relative contrast makes the shaper insensitive
 //! to input level; a quiet zone around equality rejects steady-tone ripple.
 
@@ -81,7 +81,9 @@ impl Processor for Transient {
         self.controls = Controls::new(&SHAPE, sr);
         self.output.set_ramp_ms(PARAMS[3].smoothing_ms, sr);
         let rate = sr.max(1) as f32;
-        self.release = (-40. / rate).exp();
+        // Bridge the gap between bass crests without adding lookahead. The
+        // fast path still rises immediately, and the baseline lags a decay.
+        self.release = (-1. / (0.072 * rate)).exp();
         self.follow = -(-50. / rate).exp_m1();
         self.reset();
     }
@@ -128,6 +130,26 @@ mod tests {
     fn change(x: &[f32], y: &[f32]) -> f32 {
         let energy = |s: &[f32]| s.iter().map(|v| v * v).sum::<f32>();
         10. * (energy(y) / energy(x)).log10()
+    }
+    #[test]
+    fn steady_fundamentals_through_bass_and_midrange() {
+        let b = ParamBlock::from_descs(params());
+        b.set(0, 12.);
+        b.set(1, -12.);
+        let mut p = create();
+        for hz in [40., 50., 60., 80., 200., 1000.] {
+            let x: Vec<_> = (0..24000)
+                .map(|i| (std::f64::consts::TAU * hz * i as f64 / 48000.).sin() as f32)
+                .collect();
+            let mut y = x.clone();
+            let mut r = vec![0.; x.len()];
+            assert_no_alloc(|| {
+                p.reset();
+                p.process(&mut y, &mut r, x.len(), &b);
+            });
+            let db = change(&x[12000..], &y[12000..]);
+            assert!(db.abs() <= 0.2, "{hz} Hz: {db} dB");
+        }
     }
     #[test]
     fn drum_and_steady_tone() {
