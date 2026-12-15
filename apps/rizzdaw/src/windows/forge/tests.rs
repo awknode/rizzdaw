@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn settle(s: &mut Session) {
+pub(crate) fn settle(s: &mut Session) {
     let limit = Instant::now() + Duration::from_secs(60);
     while s.busy() {
         s.tick().unwrap();
@@ -25,7 +25,7 @@ fn settle(s: &mut Session) {
 }
 
 // The source clip's pattern, not the rendered audio, supplies the score.
-fn synth(root: &Path) -> (Session, TrackId) {
+pub(crate) fn synth(root: &Path) -> (Session, TrackId) {
     let id = TrackId::new();
     let source = MediaRef::new(
         MediaId::new(),
@@ -75,6 +75,25 @@ fn synth(root: &Path) -> (Session, TrackId) {
     s.open_confirmed(&path).unwrap();
     settle(&mut s);
     (s, id)
+}
+
+impl Panel {
+    pub(crate) fn defer_library(&mut self) -> std::sync::mpsc::Sender<()> {
+        assert!(self.loading.is_none() && self.entry.is_none());
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.library = None;
+        self.loading = Some(std::thread::spawn(move || {
+            rx.recv().map_err(|e| e.to_string())?;
+            library()
+        }));
+        tx
+    }
+
+    pub(crate) fn browser_draft(&self) -> Option<(TrackId, &str)> {
+        self.entry
+            .as_ref()
+            .map(|e| (e.draft.target().track, e.draft.name()))
+    }
 }
 
 #[test]

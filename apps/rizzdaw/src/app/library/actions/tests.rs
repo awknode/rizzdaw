@@ -184,16 +184,26 @@ fn browser_clean_style_enter_emits_one_new_song_request_without_launching_cli() 
 }
 
 #[test]
-fn browser_forge_enter_and_track_drop_queue_one_draft_without_editing() {
+fn browser_forge_enter_and_track_drop_wait_for_draft_then_cancel_or_apply() {
+    use crate::windows::{forge_synth, settle_forge};
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let mut h = Harness::builder()
         .with_size(egui::vec2(1440., 900.))
         .build_ui_state(
             move |ui, state: &mut Option<(RizzApp, TrackId)>| {
                 let (app, _) = state.get_or_insert_with(|| {
-                    let (mut app, id) = setup(ui.ctx(), dir.path());
+                    let mut app =
+                        RizzApp::null_audio(ui.ctx(), dir.path().join("profile")).unwrap();
+                    let (session, id) = forge_synth(dir.path());
+                    app.session = session;
+                    app.session
+                        .apply(ModelAction::Select(Selection {
+                            track: Some(id),
+                            clips: vec![],
+                        }))
+                        .unwrap();
                     app.files.view.samples = Arc::new(vec![Sample::forge(
-                        rizz_dsp::forge::presets::find("Wobble 1/8T").unwrap(),
+                        rizz_dsp::forge::presets::find("Crosswalk").unwrap(),
                     )]);
                     app.shell.layout.browser_open = true;
                     app.shell.layout.browser_tab = rizz_ui::app_shell::layout::BrowserTab::Files;
@@ -207,48 +217,93 @@ fn browser_forge_enter_and_track_drop_queue_one_draft_without_editing() {
     let (app, id) = h.state().as_ref().unwrap();
     let before = app.session.document().clone();
     let depth = app.session.undo_len();
-    let expected = Some((*id, "Wobble 1/8T"));
-    h.get_by_label("Favorite Wobble 1/8T").click();
+    let expected = Some((*id, "Crosswalk"));
+    let load = |h: &mut Harness<'_, Option<(RizzApp, TrackId)>>, release: mpsc::Sender<()>| {
+        let app = &mut h.state_mut().as_mut().unwrap().0;
+        assert_eq!(app.take_forge_preset(), None);
+        assert!(app.windows.forge.open && app.windows.forge.browser_draft().is_none());
+        release.send(()).unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            h.run_steps(2);
+            let app = &h.state().as_ref().unwrap().0;
+            if app.windows.forge.browser_draft().is_some() {
+                assert_eq!(app.windows.forge.browser_draft(), expected);
+                assert!(Arc::ptr_eq(&before, app.session.document()));
+                assert_eq!(app.session.undo_len(), depth);
+                break;
+            }
+            assert!(std::time::Instant::now() < until);
+        }
+        h.run_steps(4);
+    };
+    let app = &mut h.state_mut().as_mut().unwrap().0;
+    let release = app.windows.forge.defer_library();
+    h.get_by_label("Favorite Crosswalk").click();
     h.run_steps(2);
-    h.get_by_label("Wobble 1/8T").focus();
+    h.get_by_label("Crosswalk").focus();
     h.run_steps(2);
     h.key_press(egui::Key::Enter);
     h.run_steps(2);
     let app = &mut h.state_mut().as_mut().unwrap().0;
-    assert_eq!(app.take_forge_preset(), expected);
-    assert_eq!(app.take_forge_preset(), None);
     app.session
         .apply(ModelAction::Select(Selection {
             track: None,
             clips: vec![],
         }))
         .unwrap();
-    let start = h.get_by_label("Wobble 1/8T").rect().center();
-    let end = egui::pos2(740., h.get_by_label("Mute track Voice").rect().center().y);
+    load(&mut h, release);
+    h.get_by_label("Cancel").click();
+    h.run_steps(4);
+    let app = &mut h.state_mut().as_mut().unwrap().0;
+    assert!(app.windows.forge.browser_draft().is_none());
+    assert_eq!(app.session.undo_len(), depth);
+    assert_eq!(app.session.media.pending(), 0);
+    app.windows.forge.open = false;
+    h.run_steps(6);
+    let app = &mut h.state_mut().as_mut().unwrap().0;
+    let release = app.windows.forge.defer_library();
+    let start = h.get_by_label("Crosswalk").rect().center();
+    let end = egui::pos2(740., h.get_by_label("Mute track Bass").rect().center().y);
     h.drag_at(start);
     h.run_steps(2);
     h.event(egui::Event::PointerMoved(start + egui::vec2(14., 0.)));
     h.run_steps(2);
     assert_eq!(
         egui::DragAndDrop::payload::<SoundKind>(&h.ctx).as_deref(),
-        Some(&SoundKind::Forge("Wobble 1/8T"))
+        Some(&SoundKind::Forge("Crosswalk"))
     );
     h.event(egui::Event::PointerMoved(end));
     h.run_steps(2);
     h.drop_at(end);
     h.run_steps(3);
-    let app = &mut h.state_mut().as_mut().unwrap().0;
-    assert_eq!(app.take_forge_preset(), expected);
-    assert!(Arc::ptr_eq(&before, app.session.document()));
-    assert_eq!(app.session.undo_len(), depth);
+    load(&mut h, release);
+    let app = &h.state().as_ref().unwrap().0;
     assert_eq!(
         app.files.view.favorites.as_slice(),
-        ["rizz://Forge/Wobble 1/8T"]
+        ["rizz://Forge/Crosswalk"]
     );
     assert_eq!(
         app.session.settings.sound_recent.as_slice(),
-        ["rizz://Forge/Wobble 1/8T"]
+        ["rizz://Forge/Crosswalk"]
     );
+    h.get_by_label("Apply").click();
+    h.run_steps(3);
+    let (app, id) = h.state_mut().as_mut().unwrap();
+    assert!(app.session.media.importing());
+    settle_forge(&mut app.session);
+    assert_eq!(app.session.undo_len(), depth + 1);
+    let slot = app
+        .session
+        .document()
+        .track(*id)
+        .unwrap()
+        .native_instrument()
+        .unwrap();
+    let patch: serde_json::Value = serde_json::from_str(&slot.patch_json).unwrap();
+    assert_eq!(patch["preset"], "Crosswalk");
+    h.run_steps(3);
+    assert!(!h.state().as_ref().unwrap().0.windows.forge.open);
 }
 
 #[test]

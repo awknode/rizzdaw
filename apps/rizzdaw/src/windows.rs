@@ -5,6 +5,8 @@ use rizz_audio_io::{AudioSettings, DeviceInfo, IoState};
 use rizz_core::DeviceKind;
 use rizz_ui::UiModel;
 mod forge;
+#[cfg(test)]
+pub(crate) use forge::tests::{settle as settle_forge, synth as forge_synth};
 mod workbench;
 
 #[derive(Default)]
