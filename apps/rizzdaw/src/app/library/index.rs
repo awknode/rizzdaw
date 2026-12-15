@@ -124,6 +124,7 @@ fn add_native(items: &mut Vec<Sample>) {
         "Glass Orchard",
         "study light · Dm Am · 114 BPM · new song",
     );
+    items.extend(rizz_dsp::forge::presets::ALL.iter().map(Sample::forge));
 }
 
 fn kind(relative: &str) -> Option<SoundKind> {
