@@ -24,6 +24,36 @@ fn mono_tick_retains_inactive_second_section_at_192k() {
 }
 
 #[test]
+fn held_coefficients_match_scalar_across_resets_and_adjacent_keys() {
+    let mut pair = [48000; 2].map(Zdf::prepare);
+    let mut scalar = [48000; 2].map(Zdf::prepare);
+    assert_no_alloc(|| {
+        let mut p = params(Mode::Low);
+        for (hz, db) in [
+            (800., 12.),
+            (800., 12.),
+            (800_f32.next_up(), 12.),
+            (800., 12_f32.next_up()),
+            (f32::NAN, -0.),
+            (20., 0.),
+            (20000., 36.),
+        ] {
+            p.cutoff_hz = hz;
+            p.drive_db = db;
+            for f in pair.iter_mut().chain(&mut scalar) {
+                f.reset();
+            }
+            for i in 0..128 {
+                let input = if i == 0 { [0.125, -0.25] } else { [-0., 0.] };
+                let expected: [f32; 2] = std::array::from_fn(|ch| scalar[ch].process(input[ch], p));
+                let actual = Zdf::process_pair(&mut pair, input, p);
+                assert_eq!(actual.map(f32::to_bits), expected.map(f32::to_bits));
+            }
+        }
+    });
+}
+
+#[test]
 fn stereo_pair_matches_scalar_after_divergence_and_cascade_changes() {
     for rates in [[44100, 44100], [48000, 48000], [44100, 48000]] {
         let mut pair = rates.map(Zdf::prepare);

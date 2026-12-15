@@ -41,6 +41,40 @@ fn cubic(cycle: &[f32; CYCLE], i: usize, t: f32) -> f32 {
 }
 
 #[test]
+fn shared_coordinates_match_fractional_reference_at_wraps_and_frame_edges() {
+    let frames: [[f32; CYCLE]; 4] =
+        std::array::from_fn(|j| std::array::from_fn(|i| (i as f32 / 37. + j as f32).sin()));
+    let bank = Tables::build(&frames).unwrap();
+    // 0.1 cycles/sample selects log2(5)-1, between levels one and two.
+    let blend = 5_f64.log2().fract() as f32;
+    crate::alloc_guard::assert_no_alloc(|| {
+        for phase in [-1.25, -0., 0., 0.173, 1_f64.next_down(), 1., 1.125] {
+            let x = phase.rem_euclid(1.) * CYCLE as f64;
+            let frame_at = |i: usize| {
+                let tap = |level: usize| {
+                    cubic(
+                        &bank.cycles[i * LEVELS + level],
+                        x as usize,
+                        x.fract() as f32,
+                    )
+                };
+                tap(1) + blend * (tap(2) - tap(1))
+            };
+            for pos in [-0_f32, 0.1, 0.5, 1_f32.next_down(), 1.] {
+                let frame = pos * 3.;
+                let a = frame_at(frame as usize);
+                let expected = if frame.fract() == 0. {
+                    a
+                } else {
+                    a + frame.fract() * (frame_at(frame as usize + 1) - a)
+                };
+                assert_eq!(bank.sample(phase, pos, 0.1).to_bits(), expected.to_bits());
+            }
+        }
+    });
+}
+
+#[test]
 fn frame_limits_and_continuity() {
     assert!(Tables::build(&[]).is_none());
     assert!(Tables::build(&vec![[0.; CYCLE]; 257]).is_none());

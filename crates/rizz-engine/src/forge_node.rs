@@ -1125,6 +1125,44 @@ mod tests {
     use rizz_core::{TempoBpm, Ticks};
 
     #[test]
+    fn automated_log_base_cache_matches_uncached_matrix_bits() {
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let mut patch = Patch::wobble();
+        patch.routes.fill(None);
+        let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+        struct Bases(f64, f64);
+        impl Hooks for Bases {
+            fn controls(&mut self, inputs: &mut [TrackInput; CONTROLS]) {
+                inputs[0].base_plain = self.0;
+                inputs[0].offset = self.1;
+                inputs[1].base_plain = 4321.;
+                inputs[1].offset = -self.1;
+                inputs[2].base_plain = -0.;
+            }
+        }
+        crate::alloc_guard::assert_no_alloc(|| {
+            for (at, base) in [20., 4321., 4321_f64.next_up(), 20000., 800., 20.]
+                .into_iter()
+                .enumerate()
+            {
+                for sum in [-1.5, -0.05, 0., 0.123, 1.5] {
+                    node.sample(at as i64, &mut Bases(base, sum));
+                    for (i, (value, offset)) in [(base, sum), (4321., -sum), (-0., 0.)]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let expected = Matrix::resolve(&node.targets[i], value, offset).unwrap();
+                        assert_eq!(
+                            node.state.last_targets[i].unwrap().to_bits(),
+                            expected.to_bits()
+                        );
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
     fn released_high_slot_keeps_steal_residual_while_low_slot_restarts() {
         let mut patch = Patch::wobble();
         patch.envelopes[0].release_s = 0.001;
