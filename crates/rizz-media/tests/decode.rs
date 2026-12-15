@@ -5,7 +5,7 @@ mod common;
 
 use common::TempDir;
 use rizz_fixtures::{WavFormat, dc, flac_bytes, noise, sine, wav_bytes, write_flac, write_wav};
-use rizz_media::{MediaError, MediaWarning, decode_file};
+use rizz_media::{DecodeLimit, MediaError, MediaWarning, decode_file, decode_file_bounded};
 
 /// Max allowed decode error for a format. Integer fixtures are quantized with
 /// full scale 2^(b-1)-1 while the decoder divides by 2^(b-1), so allow two
@@ -83,6 +83,85 @@ fn flac_round_trip_16_and_24_bit() {
         let tol = 2.0 / ((1u32 << (bits - 1)) - 1) as f32;
         assert_close(d.buffer.channel(0), &left, tol, "flac L");
         assert_close(d.buffer.channel(1), &right, tol, "flac R");
+    }
+}
+
+#[test]
+fn browser_bounds_keep_exact_stereo_prefix_and_leave_full_decode_intact() {
+    let dir = TempDir::new("bounded-stereo");
+    let path = dir.file("browser.wav");
+    let channels = [sine(440., 0.75, 48_000, 4800), noise(9, 0.5, 4800)];
+    write_wav(&path, &channels, 48_000, WavFormat::Float32).unwrap();
+    for (max_frames, frames, truncated) in
+        [(1000, 1000, true), (4800, 4800, true), (4801, 4800, false)]
+    {
+        let mut updates = Vec::new();
+        let decoded = decode_file_bounded(
+            &path,
+            DecodeLimit {
+                max_frames,
+                max_packets: 64,
+            },
+            &mut |progress| {
+                updates.push(progress);
+                true
+            },
+        )
+        .unwrap();
+        assert_eq!(decoded.truncated, truncated);
+        assert_eq!(decoded.expected_frames, Some(4800));
+        assert_eq!(decoded.audio.native_rate(), 48_000);
+        assert_eq!(decoded.audio.buffer.frames(), frames);
+        for (i, expected) in channels.iter().enumerate() {
+            assert_eq!(decoded.audio.buffer.channel(i), &expected[..frames]);
+        }
+        assert_eq!(updates.last(), Some(&1.));
+        assert!(updates.is_sorted());
+        if frames == 1000 {
+            assert_eq!(updates[updates.len() - 2], 1000. / 4800.);
+        }
+    }
+    assert_eq!(decode_file(&path).unwrap().buffer.frames(), 4800);
+}
+
+#[test]
+fn browser_packet_limit_cancellation_and_invalid_budgets_are_distinct() {
+    let dir = TempDir::new("bounded-packets");
+    let path = dir.file("packets.flac");
+    write_flac(&path, &[noise(7, 0.5, 48_000)], 48_000, 16).unwrap();
+    let limit = DecodeLimit {
+        max_frames: 48_001,
+        max_packets: 1,
+    };
+    let first = decode_file_bounded(&path, limit, &mut |_| true).unwrap();
+    assert!(first.truncated);
+    let n = first.audio.buffer.frames();
+    assert!((1..48_000).contains(&n));
+    let full = decode_file(&path).unwrap();
+    assert_eq!(first.audio.buffer.channel(0), &full.buffer.channel(0)[..n]);
+    let mut calls = 0;
+    assert!(matches!(
+        decode_file_bounded(&path, limit, &mut |_| {
+            calls += 1;
+            false
+        }),
+        Err(MediaError::Cancelled)
+    ));
+    assert_eq!(calls, 1);
+    for bad in [
+        DecodeLimit {
+            max_frames: 0,
+            ..limit
+        },
+        DecodeLimit {
+            max_packets: 0,
+            ..limit
+        },
+    ] {
+        assert!(matches!(
+            decode_file_bounded(&path, bad, &mut |_| true),
+            Err(MediaError::Unsupported(_))
+        ));
     }
 }
 
