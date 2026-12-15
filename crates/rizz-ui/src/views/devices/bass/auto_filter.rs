@@ -11,27 +11,20 @@ pub(super) fn draw(ui: &Ui, r: Rect, d: &DeviceCardData, live: Option<&BassReadi
         r.bottom() - position(base) * r.height(),
         Stroke::new(1., theme::TEXT_DIM),
     );
-    if let Some(BassReading::AutoFilter(history)) = live {
-        let samples = &history[history.len().saturating_sub(192)..];
-        if samples.len() >= 2
-            && samples
-                .iter()
-                .all(|(lfo, hz)| (-1.0..=1.).contains(lfo) && (20.0..=20000.).contains(hz))
-        {
-            trace(
-                ui,
-                r,
-                samples.iter().map(|v| 0.5 + v.0 * 0.5),
-                theme::TRACK_COLORS[4],
-            );
-            trace(
-                ui,
-                r,
-                samples.iter().map(|v| position(v.1)),
-                theme::ACCENT_A,
-            );
-            return "Live LFO and cutoff · grey line is the base frequency".into();
-        }
+    if let Some(samples) = live.and_then(BassReading::cutoff_trace) {
+        trace(
+            ui,
+            r,
+            samples.iter().map(|v| 0.5 + v.0 * 0.5),
+            theme::TRACK_COLORS[4],
+        );
+        trace(
+            ui,
+            r,
+            samples.iter().map(|v| position(v.1)),
+            theme::ACCENT_A,
+        );
+        return "Live LFO and cutoff · grey line is the base frequency".into();
     }
     ui.painter().text(
         r.left_top(),
