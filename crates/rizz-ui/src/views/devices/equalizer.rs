@@ -312,21 +312,24 @@ fn handles(
         if response.drag_started() {
             actions.push(Action::BeginGesture(name.clone()));
         }
-        if response.dragged()
-            && let Some(pointer) = response.interact_pointer_pos()
-        {
-            let pointer = if ui.input(|input| input.modifiers.shift) {
-                pos + response.drag_delta() * 0.1
+        if response.dragged() {
+            // Both speeds use relative motion. Releasing Shift must not
+            // snap the handle back to the pointer's absolute position.
+            let speed = if ui.input(|input| input.modifiers.shift) {
+                0.1
             } else {
-                pointer
+                1.
             };
-            let t = (pointer.x - plot.left()) / plot.width();
-            set(device, freq, norm_to_freq(t), actions);
-            if filter_uses_gain(b.mode) {
+            let delta = response.drag_delta() * speed;
+            if delta.x != 0. {
+                let t = freq_to_norm(b.hz) + delta.x / plot.width();
+                set(device, freq, norm_to_freq(t), actions);
+            }
+            if filter_uses_gain(b.mode) && delta.y != 0. {
                 set(
                     device,
                     gain,
-                    (plot.center().y - pointer.y) * (2. * RANGE) / plot.height(),
+                    b.db - delta.y * (2. * RANGE) / plot.height(),
                     actions,
                 );
             }
@@ -643,14 +646,14 @@ mod tests {
         set_equalizer_spectrum(&ctx, 48000, &db);
         let spectrum = ctx.data(|d| d.get_temp::<Spectrum>(spectrum_id())).unwrap();
         assert_eq!(spectrum.level(1500., 1525.), 0.75);
-        let frame = |events, scroll, shift| {
+        let frame = |mut events: Vec<Event>, scroll, shift| {
             let mut actions = Vec::new();
+            events.push(Event::ModifiersChanged(egui::Modifiers {
+                shift,
+                ..Default::default()
+            }));
             let input = RawInput {
                 events,
-                modifiers: egui::Modifiers {
-                    shift,
-                    ..Default::default()
-                },
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(576., 240.))),
                 ..Default::default()
             };
@@ -699,8 +702,9 @@ mod tests {
                 .unwrap()
         };
         assert!((gain(&fine) - 0.1 * gain(&actions)).abs() < 1e-5);
+        assert!(frame(vec![Event::PointerMoved(end)], 0., false).is_empty());
         assert_eq!(
-            frame(vec![button(end, false)], 0., true),
+            frame(vec![button(end, false)], 0., false),
             [Action::EndGesture]
         );
     }
