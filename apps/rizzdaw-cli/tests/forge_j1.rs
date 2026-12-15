@@ -52,6 +52,7 @@ fn pcm(
 #[test]
 #[ignore = "eight-bar release journey, including 16-copy unison"]
 fn verified_c1_wobble() {
+    let mut mismatches = Vec::new();
     for (bpm, expected) in [(140, 7.), (150, 7.5)] {
         let temp = Staging::new(&std::env::temp_dir()).unwrap();
         let starter = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
@@ -133,7 +134,14 @@ fn verified_c1_wobble() {
             );
             assert!((result.rate_hz.unwrap() / expected - 1.).abs() <= 0.02);
             assert!(result.peak_to_trough_db >= 12. && peak_db <= -0.3);
-            check_retimed_patch(&host, &live, &saved, track.id(), id, &full[0]);
+            mismatches.extend(check_retimed_patch(
+                &host,
+                &live,
+                &saved,
+                track.id(),
+                id,
+                &full[0],
+            ));
             for block in [64, 256, 480, 512, 4096] {
                 for (start, end) in [(0, frame(8)), (frame(2), frame(6))] {
                     if block == 512 && start == 0 {
@@ -141,6 +149,7 @@ fn verified_c1_wobble() {
                     }
                     let actual = pcm(&live, &host, id, block, start, end);
                     for (a, b) in actual.iter().zip(&full) {
+                        assert_eq!(a.len(), end - start);
                         assert_eq!(
                             a.iter()
                                 .zip(&b[start..end])
@@ -153,6 +162,7 @@ fn verified_c1_wobble() {
             }
         }
     }
+    assert!(mismatches.is_empty(), "M7: {mismatches:#?}");
 }
 
 /// Change the clock on the saved, sustained C1 patch, then listen to the
@@ -165,14 +175,15 @@ fn check_retimed_patch(
     owner: rizz_core::TrackId,
     id: DeviceId,
     original: &[f32],
-) {
+) -> Vec<String> {
     let rates = ["1/4", "1/8", "1/8T", "1/16"];
     let steps = rates.map(|rate| json!({"length":"1/4", "rate":rate}));
     let revised = host
         .regenerate(doc, owner, |slot, _| {
             let mut patch: Value = serde_json::from_str(&slot.patch_json)?;
+            // Retiming is a single edit. Preserve the sustained instrument's
+            // initial phase, depth, cutoff and timbre across the round trip.
             patch["set"]["lfo1.pattern"] = json!({"steps":steps, "mode":"reset"});
-            patch["set"]["lfo1.phase"] = json!(0.25);
             slot.patch_json = patch.to_string();
             Ok(())
         })
@@ -208,6 +219,8 @@ fn check_retimed_patch(
     let seek = edge(6) + 137;
     let range = pcm(&reopened, &reader, id, 4096, seek, end);
     for (a, b) in range.iter().zip(&full) {
+        assert_eq!(a.len(), end - seek);
+        assert_eq!(b.len(), end);
         assert!(
             a.iter()
                 .zip(&b[seek..])
@@ -220,6 +233,7 @@ fn check_retimed_patch(
         .map(|(&l, &r)| (f64::from(l) + f64::from(r)) * 0.5)
         .collect();
     let report = spectral::analyze(&mono, RATE, 0..end, Some(bpm)).unwrap();
+    let mut mismatches = Vec::new();
     for (i, label) in rates.into_iter().enumerate() {
         let beat = edge(4 + i)..edge(5 + i);
         let envelope: Vec<_> = report
@@ -230,11 +244,16 @@ fn check_retimed_patch(
             .collect();
         let detected = wobble::detect(&envelope, bpm);
         let target = bpm * (i + 1) as f64 / 60.;
-        println!("M7 {bpm} BPM: {label} {:?} Hz", detected.rate_hz);
-        assert_eq!(detected.division, label, "{bpm}: {detected:?}");
-        assert!(
-            (detected.rate_hz.unwrap() / target - 1.).abs() <= 0.03,
-            "{bpm}: {detected:?}"
-        );
+        println!("M7 {bpm} BPM: expected {label}, got {detected:?}");
+        if detected.division != label
+            || !detected
+                .rate_hz
+                .is_some_and(|hz| (hz / target - 1.).abs() <= 0.03)
+        {
+            mismatches.push(format!(
+                "{bpm} BPM, expected {label} ({target} Hz): {detected:?}"
+            ));
+        }
     }
+    mismatches
 }
