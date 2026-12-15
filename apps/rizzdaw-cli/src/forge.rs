@@ -110,7 +110,8 @@ impl<'a> ProjectForge<'a> {
         }
         let source = self.bind(track, &slot)?;
         let patch: Value = serde_json::from_str(&slot.patch_json)?;
-        if patch.to_string() != slot.patch_json {
+        // Compare canonical wire bytes, not a JSON Value to a string value.
+        if serde_json::to_vec(&patch)? != slot.patch_json.as_bytes() {
             return Err(invalid("Use canonical saved patch JSON"));
         }
         let clips: Vec<_> = track.clips().iter().map(|clip| (**clip).clone()).collect();
