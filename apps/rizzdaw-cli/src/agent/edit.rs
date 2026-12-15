@@ -203,7 +203,10 @@ fn change_track(doc: &Document, a: &Value, op: &str) -> Result<Document, String>
         "mix" => mix(doc, (**t).clone(), a)?,
         "route" => route::patch(doc, t, a)?,
         "modulate" => modulate::append(doc, t, a)?,
-        "automate" if a.get("target").is_some() => automate_device(doc, i, a)?,
+        "automate" if a.get("target").is_some() => match text(a, "target")?.strip_prefix("rack:") {
+            Some(suffix) => automate::rack(t, a, suffix)?,
+            None => automate_device(doc, i, a)?,
+        },
         "automate" => {
             let mut patch = v2::Patch::read(t)?;
             automate(a, &mut patch)?;
