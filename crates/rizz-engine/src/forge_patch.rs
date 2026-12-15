@@ -308,6 +308,8 @@ fn apply(p: &mut Patch, key: &str, v: &Value) -> Option<()> {
                         "sync" => Warp::Sync,
                         "mirror" => Warp::Mirror,
                         "pulse-width" => Warp::PulseWidth,
+                        "sync-aa" => Warp::SyncAa,
+                        "mirror-aa" => Warp::MirrorAa,
                         _ => return None,
                     }
                 }

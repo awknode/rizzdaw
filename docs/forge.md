@@ -40,6 +40,32 @@ lower **Cutoff** until the bright edge just disappears. Raise **Resonance**
 slightly to hear where the sweep turns. Use [Mod](modulation.md) to change
 the rhythm. Add [bass effects](sound-bass.md) after checking the dry sound.
 
+## Try Prism Relay
+
+Start with a fresh four-bar song. [Prism Relay](../examples/forge/prism-relay.recipe.json)
+gives the Lead a three-voice sync sound over a quieter mirrored wave. One
+triangle LFO moves their table positions in opposite directions. Stronger
+notes open the filter. From the repository root with the preview CLI on PATH:
+
+```sh
+rizzdaw-cli new-song Prism --bars 4 --bpm 120
+rizzdaw-cli plan Prism/Song.rizz examples/forge/prism-relay.recipe.json
+rizzdaw-cli apply Prism/Song.rizz examples/forge/prism-relay.recipe.json Prism/Lead.rizz
+rizzdaw-cli render Prism/Lead.rizz Prism/Prism.wav --range 4 --pcm24
+```
+
+Open the new project with **Open trusted Forge project…**. On **Oscillators**,
+try `sync-aa` against `sync` at Warp 0.25 or `mirror-aa` against `mirror` at
+0.75. For a clearer comparison, solo the lead, turn down the other oscillator
+and play a high held note. Listen for stray tones moving against the melody
+as you change pitch. The AA choices soften the resets. At extreme pitches
+they gradually return to the original wavetable to keep the note pitched.
+Use the original choices for a harder edge or to match an older sound.
+
+Existing patches keep their modes. An older build may only play the
+compatibility print for an AA patch. Keep the generated WAVs with the song.
+See [warp quality and measurements](forge-warp-quality.md) for the tradeoffs.
+
 ## Reopen a song
 
 Keep the backing media beside the project. Ordinary playback can use the

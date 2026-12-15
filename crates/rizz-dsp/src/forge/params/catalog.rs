@@ -143,9 +143,9 @@ pub(super) const fn build() -> [Descriptor; 394] {
                 ),
                 select(
                     concat!($o, ".warp.mode"),
-                    &["none", "bend", "sync", "mirror", "pulse-width"],
+                    &["none", "bend", "sync", "mirror", "pulse-width", "sync-aa", "mirror-aa"],
                     0,
-                    "Choose phase distortion."
+                    "Choose phase distortion. AA modes soften seams and return to the base wave at extreme pitches."
                 ),
                 ratio(
                     concat!($o, ".warp.amount"),

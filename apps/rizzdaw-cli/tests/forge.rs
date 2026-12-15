@@ -178,6 +178,30 @@ mod dispatcher {
     }
 
     #[test]
+    fn aa_warps_survive_publication_and_bind_to_the_right_oscillators() {
+        use rizz_dsp::forge::osc::Warp;
+        let dir = source();
+        let set = json!({
+            "osc1.warp.mode":"sync-aa", "osc1.warp.amount":0.25,
+            "osc2.warp.mode":"mirror-aa", "osc2.warp.amount":0.75,
+            "osc2.level":0.5
+        });
+        let recipe = json!({"version":1,"actions":[
+            {"op":"forge","track":"Bass","set":set}
+        ]})
+        .to_string();
+        let plan = call(&dir, &["plan", "in.rizz", "-"], &recipe, true);
+        assert_eq!(plan["state"]["tracks"][0]["forge"]["patch"]["set"], set);
+        call(&dir, &["apply", "in.rizz", "-", "aa.rizz"], &recipe, true);
+        let saved = call(&dir, &["inspect", "aa.rizz"], "", true);
+        let patch = &saved["tracks"][0]["forge"]["patch"];
+        assert_eq!(patch["set"], set);
+        let bound = RecipeBanks::default().bind(&patch.to_string()).unwrap();
+        assert!(matches!(bound.oscillators[0].warp, Warp::SyncAa));
+        assert!(matches!(bound.oscillators[1].warp, Warp::MirrorAa));
+    }
+
+    #[test]
     fn invalid_pattern_edits_report_action_and_field_without_publication() {
         let dir = source();
         let input = dir.path().join("in.rizz");
