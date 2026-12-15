@@ -1007,7 +1007,7 @@ impl Compiler<'_> {
                         doc, t, slot.id, &time_map, &blocked, &fx,
                     )?;
                     let left = note_budget
-                        .checked_sub(source.notes.len())
+                        .checked_sub(source.plan_cost)
                         .ok_or("Plan exceeds 65536 instrument notes")?;
                     let patch = self.processors.forge_patch(doc, t, &source)?;
                     let node =

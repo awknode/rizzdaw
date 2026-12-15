@@ -65,6 +65,7 @@ pub struct Prepared {
     pub clips: Vec<Clip>,
     pub notes: Vec<CompiledNote>,
     pub render_key: Blake3Hex,
+    pub(crate) plan_cost: usize,
 }
 
 const INVALID: &str = "Invalid Forge source clip";
@@ -192,7 +193,7 @@ impl Wire {
         let mut score = Score::default();
         score.allocate(notes)?;
         score.finish();
-        let notes = score
+        let notes: Vec<_> = score
             .onsets()
             .map(|(lane, n)| CompiledNote {
                 start: n.start,
@@ -204,6 +205,13 @@ impl Wire {
             })
             .collect();
         Ok(Prepared {
+            // Existing projects reserve only audible edges. An active chain
+            // additionally pays for the full expansion, even behind a trim.
+            plan_cost: if fx.active() {
+                MAX_NOTES - remaining
+            } else {
+                notes.len()
+            },
             clips,
             notes,
             render_key: self.render_key.clone(),
