@@ -8,6 +8,7 @@
 
 pub mod arrange;
 pub mod devices;
+pub mod forge;
 pub mod mixer;
 pub mod visualizer;
 
