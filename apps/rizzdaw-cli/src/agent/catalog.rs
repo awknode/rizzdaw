@@ -143,7 +143,7 @@ fn definitions() -> Vec<Value> {
             json!({"op":"forge_rack","track":"Bass","mappings":[{"macro":1,"target":"forge.filter1.cutoff","start":200,"end":8000}]}),
         ),
         action(
-            "Insert editable parts at a one-based bar, preserving project tempo and master. Minimal requires synth media. Dubstep generates its own racks and Forge scores. For a 32-bar Drop at 140 BPM, set tempo then apply roles kick,snare,hats,bass together, and sub separately (64 MiB audio limit per recipe). Use route to duck sub from kick across recipes.",
+            "Insert editable parts at a one-based bar, preserving project tempo and master. Minimal requires synth media. Other bundled styles generate media on apply; keep the sibling Forge-<UUID> folder with the project. Shorten sections to fit the 64 MiB audio limit per recipe. Only Dubstep supports role subsets: for a 32-bar Drop at 140 BPM, set tempo then apply kick,snare,hats,bass together, and sub separately. Use route to duck sub from kick across recipes.",
             &["style", "section", "bars", "at_bar"],
             json!({"style":name,"section":name,"bars":{"type":"integer","minimum":1,"maximum":64},"at_bar":{"type":"integer","minimum":1,"maximum":LAST_TICK/3840},"seed":{"type":"integer","minimum":0},"key":name,
                 "roles":{"type":"array","uniqueItems":true,"minItems":1,"maxItems":8,"items":{"enum":["kick","snare","hats","perc","sub","bass","fx","lead"]},"description":"Optional subset of active dubstep roles. Automatic routes connect only parts included together."}}),

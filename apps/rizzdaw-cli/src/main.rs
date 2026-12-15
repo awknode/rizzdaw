@@ -120,13 +120,15 @@ INFO:
     Prints a JSON summary containing title, tempo, tracks, clips, devices,
     and media to stdout.
 
-RECIPES (v1 JSON on stdout, errors on stderr; no media or plugin access):
+RECIPES (v1 JSON on stdout, errors on stderr; no plugin loading):
     actions   List operations, fields, limits and examples.
     inspect   Show revision, IDs, routing, automation, clips and MIDI.
     overview  Show arrangement, note ranges and drum hits without event lists.
     plan      Preview a batch without writing. Use - to read stdin.
     apply     Write a new .rizz or .rizz.json beside the source (requires
-              hard links). Never replaces an existing file.
+              hard links). Never replaces an existing file. Audio imports
+              read WAVs. Keep generated Forge-<UUID> media folders beside
+              the project, including those created by style sections.
     Recipe: {"version":1,"actions":[{"op":"master","volume_db":-3}]}
     Add "revision" from inspect to guard against a changed source.
 
