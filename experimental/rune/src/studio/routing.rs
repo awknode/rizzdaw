@@ -1,7 +1,8 @@
 //! Mix Map: one row per channel, columns show the selected channel's connections.
 use super::{Palette, Studio};
 use rizz_core::{Track, TrackId};
-use rizz_engine::mix::{Patch, Role};
+use rizz_engine::mix::{Role, v2};
+use rizzdaw_rune::controller::routing::map_fields;
 use rune::{El, el};
 use std::sync::Arc;
 
@@ -79,7 +80,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .and_then(|id| tracks.iter().position(|t| t.id() == id))
         .unwrap_or(s.track.min(tracks.len() - 1));
     let source = &tracks[index];
-    let patch = match Patch::read(source) {
+    let patch = match v2::Patch::read(source).map(|p| map_fields(&p)) {
         Ok(patch) => patch,
         Err(e) => return panel.child(p.label(e, 14., 600., p.dim).absolute(24. * u, 68. * u)),
     };
@@ -215,7 +216,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             );
             continue;
         }
-        let Ok(target) = Patch::read(t) else { continue };
+        let Ok(target) = v2::Patch::read(t).map(|p| map_fields(&p)) else {
+            continue;
+        };
         let dest = Some(id);
         for (j, (allowed, label, edge, active)) in [
             (

@@ -199,7 +199,10 @@ mod tests {
         assert!(c.load_idea(id, &path).is_err());
         assert!(Arc::ptr_eq(&before, c.project()));
         c.apply_idea(id, &loaded)?;
-        let p = Patch::read(c.project().track(id).unwrap()).map_err(Error::msg)?;
+        let p = crate::controller::routing::map_fields(
+            &rizz_engine::mix::v2::Patch::read(c.project().track(id).unwrap())
+                .map_err(Error::msg)?,
+        );
         assert_eq!(p.volume[0].value, -60.);
         assert_eq!(p.volume[1].tick, 4 * rizz_core::time::TICKS_PER_BAR);
         assert!(c.preview_idea(id, "Quieter").is_err());

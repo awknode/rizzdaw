@@ -8,6 +8,10 @@ pub enum Parameter {
     Pan,
     Gain,
     Frequency,
+    SendLevel,
+    DuckAmount,
+    DuckAttack,
+    DuckRelease,
 }
 
 impl Parameter {
@@ -18,12 +22,20 @@ impl Parameter {
             Self::Pan => (-1.0, 1.0),
             Self::Gain => (-60.0, 24.0),
             Self::Frequency => (20.0, 20_000.0),
+            Self::SendLevel => (-60.0, 6.0),
+            Self::DuckAmount => (0.0, 24.0),
+            Self::DuckAttack => (0.1, 50.0),
+            Self::DuckRelease => (10.0, 1000.0),
         }
     }
 
     pub fn reset_value(self) -> f32 {
         match self {
             Self::Frequency => 1000.0,
+            Self::SendLevel => -12.0,
+            Self::DuckAmount => 9.0,
+            Self::DuckAttack => 6.0,
+            Self::DuckRelease => 140.0,
             _ => 0.0,
         }
     }
@@ -86,13 +98,14 @@ impl Parameter {
         let text = text.trim().replace('−', "-").to_ascii_lowercase();
         let s = text.as_str();
         let (number, scale) = match self {
-            Self::Gain | Self::Volume => {
+            Self::Gain | Self::Volume | Self::SendLevel | Self::DuckAmount => {
                 let n = s.strip_suffix("db").unwrap_or(s).trim();
                 if self == Self::Volume && matches!(n, "-inf" | "-∞") {
                     return Ok(f32::NEG_INFINITY);
                 }
                 (n, 1.0)
             }
+            Self::DuckAttack | Self::DuckRelease => (s.strip_suffix("ms").unwrap_or(s), 1.0),
             Self::Frequency => match s.strip_suffix("khz") {
                 Some(n) => (n, 1000.0),
                 None => (s.strip_suffix("hz").unwrap_or(s), 1.0),
@@ -234,8 +247,10 @@ impl Control {
         let v = self.value;
         match self.parameter {
             Parameter::Volume if v == f32::NEG_INFINITY => "−∞ dB".into(),
-            Parameter::Volume | Parameter::Gain => format!("{v:+.2} dB"),
+            Parameter::Volume | Parameter::Gain | Parameter::SendLevel => format!("{v:+.2} dB"),
+            Parameter::DuckAmount => format!("{v:.1} dB"),
             Parameter::Frequency => format!("{v:.2} Hz"),
+            Parameter::DuckAttack | Parameter::DuckRelease => format!("{v:.1} ms"),
             Parameter::Pan if v == 0.0 => "C".into(),
             Parameter::Pan => format!("{:.1}{}", v.abs() * 100.0, if v < 0.0 { 'L' } else { 'R' }),
         }

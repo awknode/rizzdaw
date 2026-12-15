@@ -1,5 +1,5 @@
 //! Native synth source freeze. Mix, routing and inserts stay live.
-use super::{DocumentController, project};
+use super::{DocumentController, project, routing::map_fields};
 use anyhow::{Context, Result, ensure};
 use rizz_core::{
     Clip, ConstantTempoMap, DeviceKind, Document, MediaId, MediaRef, Passthrough, TimeMap, TrackId,
@@ -7,7 +7,7 @@ use rizz_core::{
 use rizz_engine::{
     CompileIssueKind, DspProcessorFactory, EngineConfig, MediaCacheProvider, NoPlugins, compile,
     freeze,
-    mix::{MusicRack, Patch, Role},
+    mix::{MusicRack, Role, v2},
 };
 use rizz_media::{ImportOptions, MediaCache, import::VerifiedSnapshot};
 use rizz_persist::paths::{MediaLocation, resolve_verified_media};
@@ -186,7 +186,7 @@ impl DocumentController {
             .context("Select a track")?;
         check(track.passthrough(), self.extensions.tracks.get(&id))?;
         ensure!(
-            Patch::read(track).map_err(anyhow::Error::msg)?.role == Role::Track
+            map_fields(&v2::Patch::read(track).map_err(anyhow::Error::msg)?).role == Role::Track
                 && track
                     .devices()
                     .iter()

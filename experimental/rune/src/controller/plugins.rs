@@ -418,14 +418,15 @@ impl DocumentController {
     // The engine routes v1 MIDI patterns to the first device only. Leave all
     // other clips intact and keep the existing effects behind the instrument.
     fn check_instrument_track(&self, target: DeviceTarget) -> Result<&[Arc<DeviceSlot>]> {
-        use rizz_engine::mix::{Patch, Role};
+        use super::routing::map_fields;
+        use rizz_engine::mix::{Role, v2};
         let DeviceTarget::Track(id) = target else {
             anyhow::bail!("Select a track, not Master")
         };
         let chain = self.editable_chain(target)?;
         let track = self.project().track(id).context("Track missing")?;
         ensure!(
-            Patch::read(track).map_err(anyhow::Error::msg)?.role == Role::Track,
+            map_fields(&v2::Patch::read(track).map_err(anyhow::Error::msg)?).role == Role::Track,
             "Select a track, not a bus"
         );
         let fields: serde_json::Value =

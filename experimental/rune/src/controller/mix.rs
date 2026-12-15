@@ -84,7 +84,7 @@ mod tests {
             .clone()
             .with_tracks(vec![frozen.into()]);
         c.audio.rebuild(&doc)?;
-        c.history = rizz_core::undo::UndoStack::new(doc.into());
+        c.history = crate::controller::History::new(doc.into());
         c.set_solo(id, true)?;
         c.set_mute(id, true)?;
         assert!(c.set_clip_gain(source, -6.0).is_err());
