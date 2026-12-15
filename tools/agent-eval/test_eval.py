@@ -186,6 +186,40 @@ class Replay(unittest.TestCase):
             ws.run('listen', {'bars':[2, 4], 'track':'Bass'})
             self.assertEqual(run.call_args.args[0], ['listen','Song.rizz','--range','2:4','--track','Bass'])
 
+    def test_j3_final_judge_argv(self):
+        # No CLI, pack, filesystem or model required. Observe uses the last
+        # inspected alias for all taps, including the critique's internal listen.
+        with patch.object(Path, 'open'), patch.object(Path, 'mkdir'), \
+             patch.object(Path, 'is_dir', return_value=True), patch.object(Path, 'is_symlink', return_value=False), \
+             patch('workspace.sibling', return_value=b'{}'), patch.object(Workspace, 'project_motion'), \
+             patch.object(Workspace, 'invoke', side_effect=lambda cmd: {'revision':'b'*64, 'tracks':[]}) as invoke:
+            ws = Workspace('j3', None, Path('private'), None)
+            ws.current = 'edit-4.rizz'
+            invoke.reset_mock()
+            ws.observe()
+            calls = [call.args[0] for call in invoke.call_args_list]
+        self.assertEqual(calls[0], ['inspect', ws.current])
+        self.assertEqual(calls[-1], calls[0])
+        self.assertEqual(calls[1][0:2], ['render', ws.current])
+        self.assertEqual(calls[1][-2:], ['--range', '32'])
+        master = ['listen', ws.current, '--range', '1:32']
+        self.assertEqual(calls[2], master)
+        self.assertEqual(calls[3], ['critique', ws.current, '--style', './bank', '--range', '1:32'])
+        self.assertEqual(calls[4:-1], [master + ['--track', t] for t in ('Bass','Sub','Kick')])
+
+    def test_failed_selection_preserves_revision(self):
+        ws = Workspace.__new__(Workspace)
+        ws.root, ws.current, ws.revision = Path('private'), 'Song.rizz', 'a'*64
+        receipt = dict(source_revision=ws.revision, dry_run=False, revision='b'*64)
+        with patch('workspace.local'), patch.object(Path, 'is_file', return_value=True), \
+             patch.object(Path, 'stat', return_value=Mock(st_size=8)), patch.object(Path, 'open'), \
+             patch.object(Path, 'read_bytes', side_effect=[b'RIZZPROJ', b'{}']), \
+             patch.object(ws, 'invoke', return_value=dict(ok=True, revision='c'*64)):
+            for reason in ('expected_json_project', 'apply_revision_mismatch'):
+                with self.assertRaisesRegex(ValueError, reason):
+                    ws.select('edit-2.rizz.json', receipt)
+                self.assertEqual((ws.current, ws.revision), ('Song.rizz', 'a'*64))
+
     def test_usage_and_ignored_cached_verdict(self):
         r = trace()
         self.assertEqual(score(r)['usage'], {'total_tokens': 243})

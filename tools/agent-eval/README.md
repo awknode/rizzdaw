@@ -26,6 +26,19 @@ Replay checks consistency, not authenticity: someone able to replace a whole
 archive could fabricate all fields. Old traces without receipts or capture
 metadata cannot establish a pass.
 
+### Optional offline CLI format check
+
+```sh
+python3 -B tools/agent-eval/check_cli.py ABS_CLI ABS_NEW_DIRECTORY
+```
+
+Supply a trusted local executable and an unused absolute directory. The check
+retains its files and only invokes `inspect`, `plan` and `apply`. It compares
+container and JSON saves, verifies byte-identical copies and revision chaining,
+rejects a stale edit and recovers saved modulation from a 32-bar silent fixture.
+That fixture supplies its own WAV solely for this test. Range checks intercept
+argv before execution. The check produces no musical or model score.
+
 ## Prompts and grading
 
 The exact prompts live in `grading.py`. All tasks require a successful
@@ -85,6 +98,14 @@ plan/apply path for the drop and compatible critique of bars 1–32. A bank
 listing alone doesn't establish either. Synthetic tests exercise scoring
 boundaries and don't demonstrate that the CLI can construct the drop.
 
+For a 32-bar drop, `render --range 32` takes a length. The final master,
+Bass, Sub and Kick listens and the critique use inclusive `--range 1:32`.
+At 140 BPM and 48 kHz this selects 2,633,143 frames, below the 4.8M frame
+limit. A model can also request `listen` with `{"bars":[1,16]}` and
+`{"bars":[17,32]}`. These are separate calls within the cap; partial reports
+cannot replace full-range evidence. Inspection belongs to the harness; the
+agent still sees only the five J3 functions.
+
 **J7.** Starts empty with five synthesized sibling WAVs matching the B8
 three-bar routing probe. The judge checks source clips, muted Ghost, two
 pre-fader ghost keys at 12 ±0.1 dB configured depth, distinct send levels,
@@ -125,6 +146,12 @@ or Chords where requested. Missing fixtures are recorded as blocked attempts.
 
 Each attempt has an independent temporary directory and message history.
 The private working copy is `Song.rizz` so pre-edit listens accept its suffix.
+`apply` explicitly writes `edit-N.rizz.json`. The CLI selects output format
+by suffix but identifies input bytes by content. The harness copies those
+JSON bytes verbatim to a fresh sibling `edit-N.rizz` and verifies the copy's
+`inspect` revision against the receipt before selection. This keeps the raw
+modulation graph and Forge score entries readable without decoding compressed
+containers or changing project bytes. No extra edit or reserialization occurs.
 Only referenced regular WAVs are copied (16 MiB each, 64 MiB total), and
 absolute media paths are rebound locally. Tool arguments cannot supply project,
 executable, output, plugin or style filesystem paths. `style` lists compiled

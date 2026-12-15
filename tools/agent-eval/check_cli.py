@@ -1,6 +1,7 @@
 """Opt-in file-format regression: ABS_CLI ABS_NEW_DIRECTORY. Keeps its fixtures."""
 from pathlib import Path
 import sys
+from unittest.mock import patch
 import wave
 
 from workspace import Workspace, blank, demand, encode, validate
@@ -78,6 +79,14 @@ def check(cli, root):
     demand(motion['source']['pattern']['steps'] == steps
            and motion['targets'][0]['device'] == bass['devices'][0]['id'], 'motion_lost')
     print('OK: stale rejected, 32 bars, saved modulation recovered')
+
+    # Only check argv against the real selected path. No CLI measurement call.
+    with patch.object(ws, 'invoke', return_value={}) as spy:
+        for args, span in [({}, '1:32'), ({'bars': [1, 16]}, '1:16'), ({'bars': [17, 32]}, '17:32')]:
+            validate('j3', 'listen', args, ws.assets)
+            ws.run('listen', args)
+            spy.assert_called_with(['listen', ws.current, '--range', span])
+    print('argv only: listen 1:32, 1:16, 17:32')
 
 
 if __name__ == '__main__':
