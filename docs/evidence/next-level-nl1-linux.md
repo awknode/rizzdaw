@@ -659,3 +659,21 @@ The CLI journey stopped at the EQ mode assertion: `NoCodec` preserves the
 discrete `high_pass` token without exposing a numeric choice. `a349ae2`
 uses `inspect` with the production codec and verifies the Return and EQ
 IDs first. Rerun both duck measurements before accepting the card.
+
+### Integrated follow-ups · `a349ae2` through `603f075`
+
+The numbers below are separate filtered runs, not additive coverage.
+
+| Log | Result |
+| --- | --- |
+| `nl1-reopen-b870084f30` | Both routing recipe tests passed. Five renders, two dips ≥3 dB, exact high-pass choice and atomic failures. Formatting and strict CLI test Clippy passed. |
+| `nl1-playback-b836569643` | 118 passed, 3 ignored. Clippy found one stereo-chunk lint, corrected by `b2fd724`. |
+| `nl1-welcome-2286af40a0` | 83 passed, 8 browser failures on a missing glyph. Registry, delayed hover, F1, controls and four desktop telemetry cases passed. Glyph and lint corrections `459b942` and `53ea61e` need a new host run. |
+| `nl1-screen-594599a09e` | Blocked on a private scroll offset. `54b7981` moved to the accessor. |
+| `nl1-continuity-228967d886` | 137 passed, 3 ignored. Reversed equal-kind clocked inserts, carried taps, prepared cancellation, scrub intent, rebuilt observers and trusted regeneration passed. Strict Clippy blocked by the deprecated W2 accessor. |
+| `nl1-panorama-87896ce447` | 52 UI, 21 desktop and 12 embedded viewport tests passed, 1 ignored. Numbered duck targets, stale edit rejection, rename undo and independent bank scroll passed. Same Clippy issue. |
+
+`b95739e` uses `clamped_offset()`. The first GPU capture at `b39ab88`
+showed the bottom of both minimaps clipped even though the navigation
+assertions passed. `a3f241a` reserves the footer and tests the lower bounds.
+Review the replacement image before accepting W2. J8 still requires Windows.
