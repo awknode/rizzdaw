@@ -982,7 +982,19 @@ fn mixer_panel(ui: &mut Ui, state: &mut DockState, model: &dyn UiModel, intents:
             reduction.insert(channel, db);
         }
     }
-    let actions = state.mixer_view.show(ui, &data);
+    let actions = if crate::vm::mixer::layout::Layout::enabled(
+        state.mixer_window.detached,
+        ui.available_width(),
+        ui.available_height(),
+    ) {
+        let size = &mut state.mixer_window.prefs.mixer_strip_size;
+        let before = *size;
+        let edits = state.mixer_view.show_detached(ui, &data, &doc.tracks, size);
+        state.mixer_window.prefs_dirty |= before != *size;
+        edits
+    } else {
+        state.mixer_view.show(ui, &data)
+    };
     if !ui.is_enabled() {
         return;
     }

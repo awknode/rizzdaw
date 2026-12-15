@@ -224,6 +224,7 @@ pub(super) fn read(track: &rizz_core::Track) -> Option<Route> {
 pub(super) fn apply(session: &mut Session, edit: RoutingEdit) -> Result<(), String> {
     match edit {
         RoutingEdit::Recipe(name) => session.apply_routing_recipe(name),
+        RoutingEdit::Rename(id, name) => session.rename_mix_track(id, &name),
         RoutingEdit::Intent(intent) => session.apply_mixer_intent(intent),
         RoutingEdit::Add(bus) => session
             .add_return(match bus {

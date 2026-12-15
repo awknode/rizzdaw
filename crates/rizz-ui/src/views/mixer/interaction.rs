@@ -2,6 +2,85 @@ use super::*;
 use egui::Event;
 use egui_kittest::{Harness, kittest::Queryable};
 
+#[test]
+fn detached_1920_bank_keeps_master_and_return_visible_at_large_size() {
+    use crate::model::TrackView;
+    use crate::vm::mixer::layout::Size;
+    let mut tracks = Vec::new();
+    let mut details = Vec::new();
+    let mut routes = HashMap::new();
+    for n in 1..=24 {
+        let id = TrackId::from_u128(n);
+        let name = format!("Channel {n}");
+        let color = theme::track_color(n as usize);
+        tracks.push(MixerStripData {
+            track_id: id,
+            name: name.clone(),
+            color,
+            volume_db: 0.,
+            pan: 0.,
+            mute: false,
+            solo: false,
+            meter: StereoMeterData::default(),
+            selected: false,
+        });
+        details.push(TrackView {
+            id,
+            name,
+            color,
+            volume_db: 0.,
+            pan: 0.,
+            mute: false,
+            solo: false,
+            clips: vec![],
+            devices: vec![],
+            comps: vec![],
+            folder: None,
+        });
+        routes.insert(
+            id,
+            Route {
+                bus: if n == 24 { Bus::Room } else { Bus::Track },
+                output: None,
+                send: None,
+                send_db: -12.,
+            },
+        );
+    }
+    let data = MixerData {
+        tracks,
+        master: MasterStripData {
+            volume_db: 0.,
+            meter: StereoMeterData::default(),
+        },
+    };
+    let view = MixerView {
+        routes: Some(routes),
+        ..Default::default()
+    };
+    let mut h = Harness::builder()
+        .with_size(vec2(1920., 1080.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (view, size): &mut (MixerView, Size)| {
+                view.show_detached(ui, &data, &details, size);
+            },
+            (view, Size::Medium),
+        );
+    h.run_steps(4);
+    let master = h.get_by_label("Master volume").rect();
+    h.get_by_label("L").click();
+    h.run_steps(4);
+    assert_eq!(h.state().1, Size::Large);
+    assert_eq!(h.get_by_label("Master volume").rect(), master);
+    let first = h.get_by_label("Channel Channel 1").rect();
+    let pinned = h.get_by_label("Channel Channel 24").rect();
+    assert_eq!(first.width(), 228.);
+    assert_eq!(pinned.width(), 228.);
+    assert!(first.right() < pinned.left() && pinned.right() < master.left());
+    assert!(master.right() < 1920. && master.bottom() < 1080.);
+}
+
 struct Console {
     view: MixerView,
     data: MixerData,
