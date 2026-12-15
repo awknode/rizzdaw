@@ -29,6 +29,54 @@ their own integrated SHA. For device sign-off retain both Q2 slopes, the
 Q5 hardware soak, and J8 captures at each display scale. The real plugin
 sidechain matrix is tracked under NL2 in Routing below.
 
+## Rune compatibility checkpoint for the Windows owner
+
+Static comparison only: [Rune `313d8294`](https://github.com/mojomast/rizzdaw/commit/313d829441b8411d6cf64678cfe27f8248bc0969)
+already includes v0.9.0 (`745e4ab7`). The Rune campaign's 184 tests and
+8/8 scenarios cover an earlier build. Record the actual local Rune commit,
+including any work since the tag merge. Preserve the checkpoint, local edits,
+unpublished commits and running jobs. Verify Studio there before joining it
+with `068d7811` in a separate test worktree. Keep Windows results for the
+unmodified NL1 checkout, Rune baseline and combined build under their own
+SHAs. Use separate Cargo targets. [U9](../next-level/u-ux.md#u9--rune-adapters-astra-conditional)
+requires the owner's R5 decision.
+
+Check these first on the combined tree. Line references use the Rune pin:
+
+1. Reconcile `experimental/rune/Cargo.lock` against the local path crates.
+   The independent lock lacks `rizz-score-wire` and new engine, DSP and
+   persistence edges. Inspect the lock diff before running locked gates.
+2. [Studio pedals](https://github.com/mojomast/rizzdaw/blob/313d829441b8411d6cf64678cfe27f8248bc0969/experimental/rune/src/studio/fx.rs#L272):
+   `pedal_colors`, `pedal_motif` and `pedal_content` match only 16 kinds
+   (lines 275, 662 and 2050). Handle all eight new identities. At line 1006
+   enumerate `rizz_dsp::available_builtins()`; enforce availability in
+   `controller/fx.rs::insert_builtin` too. At this NL1 pin 21 of 24 kinds
+   are available, including Squash, Shaper, Crush, Auto Filter and Pump.
+   FreqShift, Transient and Formant have empty parameter tables. Never
+   send them to `find_desc` (`params[0]`) or silently substitute another
+   control for a missing key. Preserve unavailable slots read-only. Leave
+   clocked devices on the engine's transport-aware factory path.
+3. [Recording adapter](https://github.com/mojomast/rizzdaw/blob/313d829441b8411d6cf64678cfe27f8248bc0969/experimental/rune/src/controller/record/native.rs#L13):
+   the path-imported desktop worker now checks `cfg(feature = "journey-capture")`.
+   Check the native Studio build and strict Clippy for unexpected cfgs. Keep
+   the test input disabled in Studio. Rune library tests use injected input;
+   verify real start, cancellation and device loss separately.
+4. `controller/routing.rs` and `studio/routing.rs` use legacy `mix::Patch`.
+   `Patch::read` explicitly rejects v2. Preserve v1; use `mix::v2::Patch`
+   for inspecting v2 or refuse unsupported edits. Check a pre-fader send,
+   Return, duck timing and insert key through save-as/reopen. Check the
+   same workflow with a Forge compatibility print and opaque score. Keep
+   the verified source and its WAVs together. Never infer native activation
+   consent from an ordinary project open.
+
+Run `cargo fmt`, strict Clippy, tests and a release `studio` build against
+`--manifest-path experimental/rune/Cargo.toml` (`--check` for formatting,
+`--locked` for builds and tests). Pass the actual release executable to
+`python -B experimental/rune/tools/acceptance.py --studio PATH`. Exercise
+both compact and full pedal layouts, drag/reorder/undo, menu navigation,
+edge trimming and the cross-display cases in J8. Log the selected GPU and
+physical device period alongside each capture.
+
 ## Reproduce the gate
 
 Record the exact preview SHA, MSVC toolchain, OS build, active endpoints,
