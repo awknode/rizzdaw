@@ -1,5 +1,18 @@
 # Track modulation v1 · T-217 / M0
 
+### A7 bounded LFO depth
+
+An LFO can carry a `depth_window` step lane, e.g.
+`{"start_tick":3840,"end_tick":7680}`. From the inclusive start up to
+the exclusive end, the target depths apply and pattern step one starts at
+the window origin. Before and after the window this source supplies no
+offset (including for unipolar targets). Other sources keep their clocks.
+Both endpoints use the project time map's rounded sample, must be strictly
+increasing integers and lie within 0–1,000,000,000 ticks. Without this
+optional field the transport retains its original anchor and full span.
+The entire graph, including this lane, participates in Forge print keys.
+Older v1 readers that reject the additional field retain the graph as opaque.
+
 [CR-013](changes/CR-013.md). The [schema](schema/modulators.schema.json)
 describes the **value** of `org.rizzdaw.modulators` in track passthrough:
 
