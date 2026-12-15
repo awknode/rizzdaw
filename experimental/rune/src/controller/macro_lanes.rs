@@ -1,0 +1,559 @@
+//! Rack macro lanes. The same generation-bound snapshot rules as effect
+//! automation apply: resolve the owner again at commit time and never let a
+//! stale pass or drag overwrite a concurrent edit.
+
+use std::sync::Arc;
+
+use anyhow::{Context, Error, Result, ensure};
+use rizz_core::{Document, Passthrough, TrackId};
+use rizz_engine::{
+    automation::{Point, Shape},
+    mix::MusicRack,
+    rack::macro_lanes::{self, Lane, Lanes},
+};
+use serde_json::{Map, Value};
+
+use super::DocumentController;
+
+fn unlocked(data: &Passthrough, legacy: Option<&Map<String, Value>>) -> Result<()> {
+    let fields: Map<String, Value> = serde_json::from_str(data.as_json().unwrap_or("{}"))?;
+    for map in std::iter::once(&fields).chain(legacy) {
+        for key in ["locked", "org.rizzdaw.locked"] {
+            ensure!(
+                map.get(key).is_none_or(|v| v.as_bool() == Some(false)),
+                "Rack macro automation is locked"
+            );
+        }
+    }
+    Ok(())
+}
+
+fn target(index: usize) -> Result<String> {
+    ensure!((1..=8).contains(&index), "Select macro M1 through M8");
+    Ok(format!("rack.macro.{index}"))
+}
+
+fn valid_point(point: &Point) -> bool {
+    point.tick >= 0 && (0.0..=1.).contains(&point.value)
+}
+
+/// Punch a monotonic captured range into the owner's previous lane. Guard
+/// points immediately outside the range restore the old curve; points inside
+/// the range are replaced. This mirrors the NL1 rack-lane write pass exactly.
+fn merge_pass(original: &Lane, written: &Lane) -> Result<Lane> {
+    ensure!(
+        original.target == written.target,
+        "Macro lane changed during pass"
+    );
+    let mut lane = original.clone();
+    let points = &written.points;
+    let (Some(first), Some(last)) = (points.first(), points.last()) else {
+        return Ok(lane);
+    };
+    lane.points
+        .retain(|p| p.tick < first.tick || p.tick > last.tick);
+    for tick in [first.tick - 1, last.tick.saturating_add(1)] {
+        if tick >= 0 && tick != last.tick && !lane.points.iter().any(|p| p.tick == tick) {
+            let shape = original
+                .points
+                .iter()
+                .rev()
+                .find(|p| p.tick <= tick)
+                .map_or(Shape::Step, |p| p.shape);
+            lane.put(Point {
+                tick,
+                value: original.at(tick).context("Missing macro lane")?,
+                shape,
+            })
+            .map_err(Error::msg)?;
+        }
+    }
+    for &point in points {
+        lane.put(point).map_err(Error::msg)?;
+    }
+    Ok(lane)
+}
+
+struct Resolved {
+    lane: Lane,
+}
+
+impl DocumentController {
+    /// Read the validated rack recipe for presentation. Edit operations make
+    /// their own stricter editability checks at commit time.
+    pub fn music_rack(&self, track: TrackId) -> Result<Option<MusicRack>> {
+        let track = self
+            .project()
+            .track(track)
+            .context("Track no longer exists")?;
+        MusicRack::read(track).map_err(Error::msg)
+    }
+
+    /// Read every validated macro lane on this track. Unsupported or malformed
+    /// data is reported rather than rewritten.
+    pub fn rack_macro_lanes(&self, track: TrackId) -> Result<Lanes> {
+        let track = self
+            .project()
+            .track(track)
+            .context("Track no longer exists")?;
+        Lanes::read(track).map_err(Error::msg)
+    }
+
+    fn resolve_macro_lane(&self, id: TrackId, index: usize) -> Result<Resolved> {
+        ensure!(
+            self.extensions().newer_schema.is_none(),
+            "Newer project is read-only"
+        );
+        let target = target(index)?;
+        let doc = self.project();
+        let track = doc.track(id).context("Track no longer exists")?;
+        rizz_engine::freeze::ensure_editable(track).map_err(Error::msg)?;
+        unlocked(track.passthrough(), self.extensions().tracks.get(&id))?;
+        if let Some(raw) = self.extensions().tracks.get(&id) {
+            let fields: Value =
+                serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))?;
+            ensure!(
+                raw.keys().all(|k| fields.get(k).is_some()),
+                "Metadata outside undo snapshot · original preserved"
+            );
+        }
+        let rack = MusicRack::read(track)
+            .map_err(Error::msg)?
+            .context("Apply a rack first")?;
+        rack.check_track(track).map_err(Error::msg)?;
+        let lanes = Lanes::read(track).map_err(Error::msg)?;
+        let lane = lanes
+            .lanes
+            .into_iter()
+            .find(|lane| lane.target == target)
+            .unwrap_or(Lane {
+                target,
+                points: vec![],
+            });
+        Ok(Resolved { lane })
+    }
+
+    /// The selected macro lane, or an empty local lane when the control is not
+    /// automated yet. Empty lanes are never written to the passthrough.
+    pub fn rack_macro_lane(&self, track: TrackId, index: usize) -> Result<Lane> {
+        Ok(self.resolve_macro_lane(track, index)?.lane)
+    }
+
+    /// Insert, move/reshape or delete one point. `old` must still match exactly;
+    /// coincident ticks replace. The commit is one undoable document edit.
+    pub fn edit_rack_macro_lane(
+        &mut self,
+        track: TrackId,
+        index: usize,
+        old: Option<Point>,
+        new: Option<Point>,
+    ) -> Result<()> {
+        ensure!(
+            !self.history.in_gesture(),
+            "Finish the current gesture first"
+        );
+        let Resolved { mut lane, .. } = self.resolve_macro_lane(track, index)?;
+        let before = lane.points.clone();
+        if let Some(point) = old {
+            let i = lane
+                .points
+                .iter()
+                .position(|p| *p == point)
+                .context("Point changed · select again")?;
+            lane.points.remove(i);
+        }
+        if let Some(point) = new {
+            ensure!(valid_point(&point), "Invalid macro automation point");
+            lane.put(point).map_err(Error::msg)?;
+        }
+        if lane.points == before {
+            return self.audio.ensure_ready();
+        }
+        self.store_macro_lane(track, lane, "Edit rack macro automation")
+    }
+
+    /// Delete the whole lane in one undoable edit. An already absent lane is a
+    /// validated no-op, matching the other controller edit entry points.
+    pub fn clear_rack_macro_lane(&mut self, track: TrackId, index: usize) -> Result<()> {
+        ensure!(
+            !self.history.in_gesture(),
+            "Finish the current gesture first"
+        );
+        let Resolved { mut lane, .. } = self.resolve_macro_lane(track, index)?;
+        if lane.points.is_empty() {
+            return self.audio.ensure_ready();
+        }
+        lane.points.clear();
+        self.store_macro_lane(track, lane, "Delete rack macro lane")
+    }
+
+    /// Renew the engine's short macro monitor lease without editing the rack's
+    /// stored manual value. The plan ignores targets with no compiled lane.
+    pub fn monitor_rack_macro(&self, track: TrackId, target: &str, value: Option<f64>) {
+        self.audio
+            .plan
+            .preview_macro(track, target, value.map(|v| v as f32));
+    }
+
+    /// Commit a completed write pass as exactly one document edit. The snapshot
+    /// must still be current, so undo, offline edits or a project change cancel
+    /// rather than overwrite concurrent work.
+    pub fn record_rack_macro(
+        &mut self,
+        snapshot: &Arc<Document>,
+        track: TrackId,
+        written: &Lane,
+    ) -> Result<()> {
+        ensure!(
+            Arc::ptr_eq(snapshot, self.project()),
+            "Project changed during macro automation pass"
+        );
+        ensure!(
+            !self.history.in_gesture(),
+            "Finish the current gesture first"
+        );
+        let index = macro_lanes::index(&written.target).map_err(Error::msg)? + 1;
+        let Resolved { lane, .. } = self.resolve_macro_lane(track, index)?;
+        ensure!(
+            lane.target == written.target && !lane.points.is_empty(),
+            "Create a macro automation lane first"
+        );
+        ensure!(
+            written.points.windows(2).all(|w| w[0].tick < w[1].tick)
+                && written.points.iter().all(valid_point),
+            "Invalid macro automation pass"
+        );
+        let merged = merge_pass(&lane, written)?;
+        if merged == lane {
+            return self.audio.ensure_ready();
+        }
+        self.store_macro_lane(track, merged, "Record rack macro automation")
+    }
+
+    fn store_macro_lane(&mut self, id: TrackId, lane: Lane, label: &'static str) -> Result<()> {
+        let mut tracks = self.project().tracks().to_vec();
+        let track = tracks
+            .iter_mut()
+            .find(|track| track.id() == id)
+            .context("Missing rack track")?;
+        let mut lanes = Lanes::read(track).map_err(Error::msg)?;
+        if let Some(i) = lanes.lanes.iter().position(|l| l.target == lane.target) {
+            if lane.points.is_empty() {
+                lanes.lanes.remove(i);
+            } else {
+                lanes.lanes[i] = lane;
+            }
+        } else if !lane.points.is_empty() {
+            lanes.lanes.push(lane);
+        } else {
+            return self.audio.ensure_ready();
+        }
+        lanes.validate().map_err(Error::msg)?;
+        let payload = lanes.apply(track).map_err(Error::msg)?;
+        *track = track.as_ref().clone().with_passthrough(payload).into();
+        let next = self.project().as_ref().clone().with_tracks(tracks);
+        self.audio.rebuild(&next)?;
+        self.history.push(label, next.into());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rizz_core::{BuiltinKind, ProjectId, Rgb, Track};
+    use rizz_engine::mix::{RackChain, RackControl, RackStage};
+    use serde_json::json;
+    use std::{fs, path::PathBuf};
+
+    struct Folder(PathBuf);
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn point(tick: i64, value: f64) -> Point {
+        Point {
+            tick,
+            value,
+            shape: Shape::Linear,
+        }
+    }
+
+    fn rack() -> MusicRack {
+        MusicRack {
+            version: 1,
+            name: "Lane test".into(),
+            bypass: false,
+            instrument: false,
+            labels: [
+                "Open", "Peak", "Heat", "Distance", "Swirl", "Echo", "Repeats", "Space",
+            ]
+            .map(String::from),
+            macros: [0.5; 8],
+            chains: vec![RackChain {
+                name: "Layer".into(),
+                mute: false,
+                gain_db: 0.,
+                pan: 0.,
+                tone: serde_json::from_value(json!("Silk")).unwrap(),
+                keys: [0, 127],
+                velocities: [1, 127],
+                transpose: 0,
+                swing: 0.,
+                beats: 1,
+                stages: vec![RackStage {
+                    kind: BuiltinKind::GainPan,
+                    enabled: true,
+                    params: [(
+                        "pan".into(),
+                        RackControl {
+                            value: 0.,
+                            mapping: Some((0, -1., 1.)),
+                        },
+                    )]
+                    .into(),
+                }],
+            }],
+        }
+    }
+
+    fn session() -> Result<(Folder, DocumentController, TrackId)> {
+        let dir = Folder(std::env::temp_dir().join(format!("macro-lanes-{}", ProjectId::new())));
+        fs::create_dir(&dir.0)?;
+        let path = DocumentController::create(&dir.0.join("lane.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let old = ctl.project().tracks()[0].as_ref().clone();
+        let id = old.id();
+        let fields = json!({
+            MusicRack::KEY: rack(),
+            "vendor": {"payload": [3, true]}
+        });
+        let track = old.with_passthrough(Passthrough::from_json(fields.to_string()));
+        let doc = ctl
+            .project()
+            .as_ref()
+            .clone()
+            .with_tracks(vec![track.into()]);
+        ctl.audio.rebuild(&doc)?;
+        ctl.history = super::super::History::new(doc.into());
+        Ok((dir, ctl, id))
+    }
+
+    fn lane(ctl: &DocumentController, id: TrackId, index: usize) -> Result<Lane> {
+        ctl.rack_macro_lane(id, index)
+    }
+
+    #[test]
+    fn lane_crud_is_one_undo_per_committed_edit_and_round_trips() -> Result<()> {
+        let (_dir, mut ctl, id) = session()?;
+        assert!(lane(&ctl, id, 1)?.points.is_empty());
+        ctl.edit_rack_macro_lane(id, 1, None, Some(point(240, 0.25)))?;
+        ctl.edit_rack_macro_lane(id, 1, None, Some(point(480, 0.75)))?;
+        assert_eq!(ctl.undo_stack().undo_len(), 2);
+        let moved = Point {
+            tick: 720,
+            shape: Shape::Curved,
+            ..point(240, 0.5)
+        };
+        ctl.edit_rack_macro_lane(id, 1, Some(point(240, 0.25)), Some(moved))?;
+        assert_eq!(ctl.undo_stack().undo_len(), 3);
+        assert_eq!(lane(&ctl, id, 1)?.points, [point(480, 0.75), moved]);
+        assert_eq!(lane(&ctl, id, 1)?.at(480), Some(0.75));
+        assert!(ctl.undo()?);
+        assert_eq!(
+            lane(&ctl, id, 1)?.points,
+            [point(240, 0.25), point(480, 0.75)]
+        );
+        assert!(ctl.redo()?);
+        let saved = DocumentController::open(ctl.save_copy()?, true)?;
+        assert_eq!(lane(&saved, id, 1)?.points, [point(480, 0.75), moved]);
+        let raw: Value = serde_json::from_str(
+            saved
+                .project()
+                .track(id)
+                .unwrap()
+                .passthrough()
+                .as_json()
+                .unwrap(),
+        )?;
+        assert_eq!(raw["vendor"], json!({"payload": [3, true]}));
+        assert!(raw.get("org.rizzdaw.rack-macro-lanes").is_some());
+        let depth = ctl.undo_stack().undo_len();
+        ctl.clear_rack_macro_lane(id, 1)?;
+        assert_eq!(ctl.undo_stack().undo_len(), depth + 1);
+        assert!(lane(&ctl, id, 1)?.points.is_empty());
+        assert!(ctl.rack_macro_lanes(id)?.lanes.is_empty());
+        let cleared: Value = serde_json::from_str(
+            ctl.project()
+                .track(id)
+                .unwrap()
+                .passthrough()
+                .as_json()
+                .unwrap(),
+        )?;
+        assert!(cleared.get("org.rizzdaw.rack-macro-lanes").is_none());
+        assert_eq!(cleared["vendor"], json!({"payload": [3, true]}));
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_points_missing_racks_and_locks_do_not_write_history() -> Result<()> {
+        let (_dir, mut ctl, id) = session()?;
+        let before = ctl.project().clone();
+        for point in [
+            point(-1, 0.5),
+            point(0, -0.1),
+            point(0, 1.1),
+            point(0, f64::NAN),
+        ] {
+            assert!(ctl.edit_rack_macro_lane(id, 1, None, Some(point)).is_err());
+        }
+        assert!(
+            ctl.edit_rack_macro_lane(id, 0, None, Some(point(0, 0.5)))
+                .is_err()
+        );
+        assert!(
+            ctl.edit_rack_macro_lane(id, 9, None, Some(point(0, 0.5)))
+                .is_err()
+        );
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        assert!(!ctl.undo_stack().can_undo());
+
+        let locked = before.tracks()[0]
+            .as_ref()
+            .clone()
+            .with_passthrough(Passthrough::from_json(
+                json!({MusicRack::KEY: rack(), "org.rizzdaw.locked": true}).to_string(),
+            ));
+        let doc = Arc::new(before.as_ref().clone().with_tracks(vec![locked.into()]));
+        ctl.history.push("fixture", doc.clone());
+        assert!(
+            ctl.edit_rack_macro_lane(id, 1, None, Some(point(0, 0.5)))
+                .is_err()
+        );
+        assert!(Arc::ptr_eq(&doc, ctl.project()));
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_lane_payload_is_read_only_and_preserved() -> Result<()> {
+        let (_dir, mut ctl, id) = session()?;
+        let track = ctl.project().track(id).unwrap().as_ref().clone();
+        let malformed = track.with_passthrough(Passthrough::from_json(
+            json!({
+                MusicRack::KEY: rack(),
+                "org.rizzdaw.rack-macro-lanes": {
+                    "version": 1,
+                    "lanes": [{"target": "rack.macro.01", "points": [{"tick": 0, "value": 0.5, "shape": "linear"}]}]
+                },
+                "vendor": {"payload": [3, true]}
+            })
+            .to_string(),
+        ));
+        let doc = Arc::new(
+            ctl.project()
+                .as_ref()
+                .clone()
+                .with_tracks(vec![malformed.into()]),
+        );
+        ctl.history.push("fixture", doc.clone());
+        let depth = ctl.undo_stack().undo_len();
+        assert!(ctl.rack_macro_lanes(id).is_err());
+        assert!(ctl.rack_macro_lane(id, 1).is_err());
+        assert!(
+            ctl.edit_rack_macro_lane(id, 1, None, Some(point(0, 0.5)))
+                .is_err()
+        );
+        assert!(ctl.clear_rack_macro_lane(id, 1).is_err());
+        assert_eq!(ctl.undo_stack().undo_len(), depth);
+        assert!(Arc::ptr_eq(&doc, ctl.project()));
+        let raw: Value = serde_json::from_str(
+            ctl.project()
+                .track(id)
+                .unwrap()
+                .passthrough()
+                .as_json()
+                .unwrap(),
+        )?;
+        assert!(raw.get("org.rizzdaw.rack-macro-lanes").is_some());
+        assert_eq!(raw["vendor"], json!({"payload": [3, true]}));
+        Ok(())
+    }
+
+    #[test]
+    fn punch_merge_restores_edges_and_commits_once() -> Result<()> {
+        let original = Lane {
+            target: "rack.macro.1".into(),
+            points: vec![point(0, 0.), point(100, 1.)],
+        };
+        let written = Lane {
+            target: original.target.clone(),
+            points: vec![point(25, 0.75), point(50, 0.75)],
+        };
+        let merged = merge_pass(&original, &written)?;
+        assert_eq!(merged.at(24), Some(0.24));
+        assert_eq!(merged.at(40), Some(0.75));
+        assert_eq!(merged.at(51), Some(0.51));
+
+        let (_dir, mut ctl, id) = session()?;
+        ctl.edit_rack_macro_lane(id, 1, None, Some(point(0, 0.)))?;
+        ctl.edit_rack_macro_lane(id, 1, None, Some(point(100, 1.)))?;
+        let depth = ctl.undo_stack().undo_len();
+        let snapshot = ctl.project().clone();
+        ctl.record_rack_macro(&snapshot, id, &written)?;
+        assert_eq!(ctl.undo_stack().undo_len(), depth + 1);
+        let recorded = lane(&ctl, id, 1)?;
+        assert_eq!(recorded.at(24), Some(0.24));
+        assert_eq!(recorded.at(40), Some(0.75));
+        assert_eq!(recorded.at(51), Some(0.51));
+        assert!(ctl.record_rack_macro(&snapshot, id, &written).is_err());
+        assert!(ctl.undo()?);
+        assert_eq!(lane(&ctl, id, 1)?.points, original.points);
+        assert!(ctl.redo()?);
+        let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        assert_eq!(lane(&reopened, id, 1)?, recorded);
+        Ok(())
+    }
+
+    #[test]
+    fn empty_or_nonmonotonic_passes_and_stale_points_are_rejected() -> Result<()> {
+        let (_dir, mut ctl, id) = session()?;
+        ctl.edit_rack_macro_lane(id, 1, None, Some(point(0, 0.25)))?;
+        let before = ctl.project().clone();
+        assert!(
+            ctl.edit_rack_macro_lane(id, 1, Some(point(0, 0.5)), None)
+                .is_err()
+        );
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        let snapshot = ctl.project().clone();
+        for points in [vec![point(20, 0.5), point(10, 0.5)], vec![point(20, 1.5)]] {
+            let written = Lane {
+                target: "rack.macro.1".into(),
+                points,
+            };
+            assert!(ctl.record_rack_macro(&snapshot, id, &written).is_err());
+            assert!(Arc::ptr_eq(&snapshot, ctl.project()));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn track_without_a_rack_is_not_writable() -> Result<()> {
+        let dir = Folder(std::env::temp_dir().join(format!("macro-empty-{}", ProjectId::new())));
+        fs::create_dir(&dir.0)?;
+        let path = DocumentController::create(&dir.0.join("plain.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let id = ctl.project().tracks()[0].id();
+        let before = ctl.project().clone();
+        assert!(ctl.rack_macro_lane(id, 1).is_err());
+        assert!(
+            ctl.edit_rack_macro_lane(id, 1, None, Some(point(0, 0.5)))
+                .is_err()
+        );
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        assert!(Track::new(id, "copy", Rgb::new(1, 2, 3)).clips().is_empty());
+        Ok(())
+    }
+}
