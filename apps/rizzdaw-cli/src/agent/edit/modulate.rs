@@ -105,10 +105,35 @@ pub(super) fn append(doc: &Document, t: &Track, a: &Value) -> Result<Track, Stri
         "bipolar"
     };
     let mut resolved = Vec::with_capacity(targets.len());
-    for target in targets {
-        let (id, _, _) = control(t, text(target, "device")?, text(target, "param")?)?;
+    let forge = targets
+        .iter()
+        .any(|t| t["param"].as_str().is_some_and(|p| p.starts_with("forge:")));
+    for (i, target) in targets.iter().enumerate() {
+        let key = text(target, "param")?;
         let mut target = target.as_object().ok_or("target: expected object")?.clone();
-        target.insert("device".into(), json!(id));
+        if let Some(suffix) = key.strip_prefix("forge:") {
+            if target.contains_key("device") || src["type"] == "follower" {
+                return Err(format!(
+                    "targets[{i}]: Forge requires a local source and no device selector"
+                ));
+            }
+            if rizz_engine::forge_node::control_id(suffix).is_none() {
+                return Err(format!("targets[{i}].param: unavailable Forge control"));
+            }
+            target.insert("param".into(), json!(format!("forge.{suffix}")));
+        } else {
+            if forge {
+                return Err(format!(
+                    "targets[{i}].param: cannot combine insert and Forge targets in a compatibility print"
+                ));
+            }
+            let selector = target
+                .get("device")
+                .and_then(Value::as_str)
+                .ok_or("device: expected string")?;
+            let (id, _, _) = control(t, selector, key)?;
+            target.insert("device".into(), json!(id));
+        }
         target.entry("polarity").or_insert(json!(polarity));
         resolved.push(target);
     }
@@ -148,7 +173,11 @@ pub(super) fn append(doc: &Document, t: &Track, a: &Value) -> Result<Track, Stri
     let owner = Owner {
         track: t,
         keys: &keys,
-        forge: None,
+        forge: if forge {
+            Some(&rizz_engine::forge_node::Controls)
+        } else {
+            None
+        },
     };
     let data = owner.edit(graph, &edges, &others, |_| vec![t.id()])?;
     Ok(t.clone().with_passthrough(data))

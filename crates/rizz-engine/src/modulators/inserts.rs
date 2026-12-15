@@ -1,7 +1,7 @@
 //! Track-local insert bindings. Resolve identities against the document, then
 //! bind to the processor's actual descriptor table after compensation is known.
 use super::{Destination, Owner, Plan, Resolved, Sample, Source, Write};
-use crate::forge_node::{CONTROLS, Hooks, control_id};
+use crate::forge_node::{CONTROLS, Controls as ForgeControls, Hooks};
 use crate::mix::Route;
 use crate::music_rack::{Layers, RackChain, RackControl};
 use crate::plan::{DeviceInfo, DeviceRt, TrackInfo, TrackRt};
@@ -9,57 +9,9 @@ use crate::rack::macro_lanes::{self, Playback};
 use crate::rt::{PositionHistory, StereoDelay};
 use rizz_core::ConstantTempoMap;
 use rizz_core::{DeviceId, Document, TrackId, processor::ParamBlock};
-use rizz_dsp::forge::{
-    matrix::TrackInput,
-    params::{Descriptor, ParamId, Registry, Taper},
-};
+use rizz_dsp::forge::{matrix::TrackInput, params::Registry};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU32, Ordering};
-
-// Only continuous controls consumed by the prepared node. Resolve by name
-// through its own mapping; an incompatible ordinal fails the Owner key check.
-struct Global;
-impl Registry for Global {
-    fn resolve(&self, key: &str) -> Option<ParamId> {
-        control_id(key.strip_prefix("forge.")?)
-    }
-    fn descriptors(&self) -> &[Descriptor] {
-        const fn linear(key: &'static str, max: f32) -> Descriptor {
-            Descriptor {
-                key,
-                min: 0.,
-                max,
-                default: 0.,
-                unit: "",
-                help: "",
-                smoothing_ms: 5.,
-                taper: Taper::Linear,
-            }
-        }
-        const fn cutoff(key: &'static str) -> Descriptor {
-            Descriptor {
-                key,
-                min: 20.,
-                max: 20000.,
-                default: 20000.,
-                unit: "Hz",
-                help: "",
-                smoothing_ms: 5.,
-                taper: Taper::Log,
-            }
-        }
-        static GLOBAL: [Descriptor; CONTROLS] = [
-            cutoff("forge.filter1.cutoff"),
-            cutoff("forge.filter2.cutoff"),
-            linear("forge.osc1.pos", 1.),
-            linear("forge.osc2.pos", 1.),
-            linear("forge.osc1.level", 1.),
-            linear("forge.osc2.level", 1.),
-            linear("forge.glide.time", 2.),
-        ];
-        &GLOBAL
-    }
-}
 
 pub(crate) struct GlobalInputs<'a> {
     pub plan: &'a Plan,
@@ -192,7 +144,7 @@ pub(crate) fn schedule(
                             .native_instrument()
                             .filter(|s| s.enabled && s.id == node.id)
                     })
-                    .map(|_| &Global as &dyn Registry),
+                    .map(|_| &ForgeControls as &dyn Registry),
             }
             .resolve()
         } else {

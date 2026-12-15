@@ -28,6 +28,10 @@ impl<'a> AudioInputs<'a> {
         }
     }
 
+    pub(in crate::agent) fn remaining(&self) -> u64 {
+        self.remaining
+    }
+
     pub(super) fn attach(&mut self, doc: &Document, a: &Value) -> Result<Document, String> {
         let name = track_name(doc, text(a, "name")?, None)?;
         let start = a["start_ticks"].as_i64().unwrap_or(0);

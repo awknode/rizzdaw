@@ -122,6 +122,578 @@ impl Session {
 }
 
 #[test]
+fn forge_plan_is_read_only_and_apply_publishes_one_relocatable_print() {
+    let s = Session::new();
+    let mut source = s.data("in.rizz.json");
+    source["project"]["tracks"][0]["devices"] = json!([]);
+    let input = s.0.join("in.rizz.json");
+    fs::write(&input, source.to_string()).unwrap();
+    let original = fs::read(&input).unwrap();
+    let actions = s.call(&["actions"], "", true);
+    let parameters = actions["forge"].as_object().unwrap();
+    assert_eq!(parameters.len(), 398);
+    assert_eq!(
+        parameters
+            .values()
+            .filter(|p| p.get("target").is_some())
+            .count(),
+        7
+    );
+    assert_eq!(
+        parameters["filter1.cutoff"]["plain"],
+        json!([20.0, 20000.0])
+    );
+    assert_eq!(
+        parameters["filter1.cutoff"]["target"],
+        "forge:filter1.cutoff"
+    );
+    assert_eq!(parameters["lfo1.bipolar"]["type"], "boolean");
+    assert_eq!(
+        parameters["lfo1.pattern"]["type"],
+        json!(["object", "null"])
+    );
+    let spec = actions["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["op"] == "forge")
+        .unwrap();
+    let mut example = spec["example"].clone();
+    example["track"] = json!("Lead");
+    let recipe = json!({"version":1,"actions":[
+        example,
+        {"op":"mix","track":"Lead","name":"Low"},
+        {"op":"forge","track":"Low","set":{"filter1.cutoff":0.375}},
+        {"op":"modulate","track":"Low","source":{"type":"lfo","sync":"1/8T"},
+         "targets":[{"param":"forge:osc1.pos","depth":0.15}]},
+        {"op":"automate","track":"Low","target":"forge:filter1.cutoff","points":[{"tick":0,"value":400},{"tick":480,"value":1600}]}
+    ]})
+    .to_string();
+    let plan = s.call(&["plan", "in.rizz.json", "-"], &recipe, true);
+    assert_eq!(plan["changed"], true);
+    let planned = &plan["state"]["tracks"][0]["forge"]["patch"];
+    assert_eq!(planned["set"]["filter1.cutoff"], 0.375);
+    let curves = &plan["state"]["tracks"][0]["forge_lanes"];
+    assert_eq!(curves["lanes"][0]["points"][1]["value"], 1600.0);
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1);
+
+    let result = s.call(&["apply", "in.rizz.json", "-", "out.rizz"], &recipe, true);
+    let track = &result["state"]["tracks"][0];
+    assert_eq!(&track["forge"]["patch"], planned);
+    assert_eq!(&track["forge_lanes"], curves);
+    assert_eq!(track["clips"].as_array().unwrap().len(), 1);
+    let inspected = s.call(&["inspect", "out.rizz"], "", true);
+    assert_eq!(inspected["tracks"][0]["forge"], track["forge"]);
+    assert_eq!(fs::read(&input).unwrap(), original);
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 3);
+
+    // Move the project and all generated files, invalidating the absolute
+    // path. The missing original synth WAV must never be read by the recipe.
+    let moved = s.0.join("Moved");
+    fs::create_dir(&moved).unwrap();
+    for entry in fs::read_dir(&s.0).unwrap() {
+        let entry = entry.unwrap();
+        if entry.path() != input && entry.path() != moved {
+            fs::rename(entry.path(), moved.join(entry.file_name())).unwrap();
+        }
+    }
+    let output = moved.join("out.rizz");
+    let factory = rizz_engine::DspProcessorFactory::new();
+    let host = rizzdaw_cli::forge::ProjectForge::new(&output, &NoCodec, &factory);
+    let loaded = rizz_persist::open_project(&output, &host).unwrap();
+    let low = &loaded.document.tracks()[0];
+    let slot = low.native_instrument().unwrap();
+    let fields: Value = serde_json::from_str(low.passthrough().as_json().unwrap()).unwrap();
+    let motion = &fields[rizz_engine::modulators::KEY]["modulators"][0]["targets"][0];
+    assert_eq!(motion["param"], "forge.osc1.pos");
+    assert!(motion.get("device").is_none());
+    let mut bank = rizz_engine::forge_node::lanes::Lanes::read(low).unwrap();
+    assert_eq!(bank.lanes[0].target, "forge.filter1.cutoff");
+    assert_eq!(bank.lanes[0].points[1].value, 1600.);
+    bank.lanes[0].points[1].value = 900.;
+    let edited = (**low).clone().with_passthrough(bank.apply(low).unwrap());
+    let mut tracks = loaded.document.tracks().to_vec();
+    tracks[0] = edited.clone().into();
+    let stale = (*loaded.document).clone().with_tracks(tracks);
+    assert!(host.verify(&stale, &edited, slot).is_err());
+    assert_eq!(slot.id.to_string(), track["forge"]["id"].as_str().unwrap());
+    let media = &loaded.document.media()[&low.clips()[0].media()];
+    let path = moved.join(media.path_relative().unwrap());
+    assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    let mut wave = hound::WavReader::open(path).unwrap();
+    assert_eq!(wave.spec().channels, 2);
+    assert!(
+        wave.samples::<f32>()
+            .take(48_000)
+            .any(|s| s.unwrap().abs() > 0.001)
+    );
+}
+
+#[test]
+fn saved_forge_rejects_insert_motion_even_without_a_patch_edit() {
+    const SLOT: &str = "org.rizzdaw.forge";
+    let s = Session::new();
+    let mut source = s.data("in.rizz.json");
+    source["project"]["tracks"][0]["devices"] = json!([]);
+    fs::write(s.0.join("in.rizz.json"), source.to_string()).unwrap();
+    let insert =
+        json!({"op":"insert","track":"Lead","type":"builtin.filter","params":{"freq_hz":400}});
+    let convert = json!({"op":"forge","track":"Lead","preset":"Wobble 1/8T"});
+    let motion = json!({"op":"modulate","track":"Lead","source":{"type":"lfo"},
+        "targets":[{"device":"Filter","param":"freq_hz","depth":0.25}]});
+    let recipe = |actions: Value| json!({"version":1,"actions":actions}).to_string();
+    // Confirm that the same insert and source are valid on an ordinary track.
+    s.call(
+        &["plan", "in.rizz.json", "-"],
+        &recipe(json!([insert, motion])),
+        true,
+    );
+    let draft = s.apply(json!([insert, convert, motion]), false);
+    assert_eq!(draft["error"]["index"], 2);
+    // The inverse order is ordinary insert motion until conversion binds
+    // the entire graph. Reject that last step before publishing a print.
+    let reverse = s.apply(json!([insert, motion, convert]), false);
+    assert_eq!(reverse["error"]["index"], 2);
+    assert!(
+        reverse["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Forge targets only")
+    );
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1);
+    s.call(
+        &["apply", "in.rizz.json", "-", "saved.rizz.json"],
+        &recipe(json!([insert, convert])),
+        true,
+    );
+    let saved = s.data("saved.rizz.json");
+    let tempo = json!({"op":"tempo","bpm":157});
+    let mut renamed = motion.clone();
+    renamed["track"] = json!("Bass");
+    for (index, actions) in [
+        (0, json!([motion])),
+        (0, json!([motion, tempo])),
+        (1, json!([tempo, motion])),
+        (
+            1,
+            json!([{"op":"mix","track":"Lead","name":"Bass"},renamed]),
+        ),
+        (1, json!([convert, motion])),
+    ] {
+        let edits = recipe(actions);
+        let plan = s.call(&["plan", "saved.rizz.json", "-"], &edits, false);
+        let apply = s.call(
+            &["apply", "saved.rizz.json", "-", "bad.rizz"],
+            &edits,
+            false,
+        );
+        assert_eq!(plan["error"], apply["error"]);
+        assert_eq!(plan["error"]["index"], index);
+        assert!(
+            plan["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("targets[0].param")
+        );
+    }
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 3);
+    // Disabled and future slots still own their compatibility clips.
+    for (key, value) in [("enabled", json!(false)), ("version", json!(2))] {
+        let mut opaque = saved.clone();
+        let track = &mut opaque["project"]["tracks"][0];
+        track[SLOT][key] = value;
+        let trim = json!({"op":"trim","track":"Lead","clip":track["clips"][0]["id"],"edge":"start","delta_ticks":10});
+        fs::write(s.0.join("opaque.rizz.json"), opaque.to_string()).unwrap();
+        for (edit, field) in [(&trim, "backing"), (&motion, "targets[0].param")] {
+            let error = s.call(
+                &["apply", "opaque.rizz.json", "-", "bad.rizz"],
+                &recipe(json!([edit])),
+                false,
+            );
+            assert!(error["error"]["message"].as_str().unwrap().contains(field));
+        }
+    }
+    assert!(!s.0.join("bad.rizz").exists());
+    // A device lane is post-instrument and can safely reuse the saved print.
+    let edit = json!({"op":"automate","track":"Lead","target":"device:Filter/freq_hz",
+        "points":[{"tick":0,"value":200},{"tick":960,"value":800}]});
+    s.call(
+        &["apply", "saved.rizz.json", "-", "curve.rizz.json"],
+        &recipe(json!([edit])),
+        true,
+    );
+    let updated = s.data("curve.rizz.json");
+    assert_eq!(
+        updated["project"]["tracks"][0]["clips"],
+        saved["project"]["tracks"][0]["clips"]
+    );
+    let path = s.0.join("curve.rizz.json");
+    let factory = rizz_engine::DspProcessorFactory::new();
+    let host = rizzdaw_cli::forge::ProjectForge::new(&path, &NoCodec, &factory);
+    let verified = rizz_persist::open_project(&path, &host).unwrap();
+    assert!(verified.document.tracks()[0].native_instrument().is_some());
+    assert_eq!(s.data("saved.rizz.json"), saved);
+}
+
+#[test]
+fn saved_forge_lane_reprint_preserves_overlapping_sources_and_rejects_stale_wrappers() {
+    use rizz_engine::forge_score::KEY;
+    const SLOT: &str = "org.rizzdaw.forge";
+    let s = Session::new();
+    let mut source = s.data("in.rizz.json");
+    let lead = &mut source["project"]["tracks"][0];
+    lead["devices"] = json!([]);
+    let first = &mut lead["clips"][0];
+    first["source_offset_frames"] = json!(100);
+    first["length_ticks"] = json!(1920);
+    let mut second = first.clone();
+    second["id"] = json!(ClipId::new());
+    second["start_ticks"] = json!(60);
+    second["source_offset_frames"] = json!(200);
+    lead["clips"].as_array_mut().unwrap().push(second);
+    fs::write(s.0.join("in.rizz.json"), source.to_string()).unwrap();
+    let convert =
+        json!({"version":1,"actions":[{"op":"forge","track":"Lead","set":{"filter1.cutoff":0.4}}]});
+    s.call(
+        &["apply", "in.rizz.json", "-", "one.rizz.json"],
+        &convert.to_string(),
+        true,
+    );
+    let one = s.data("one.rizz.json");
+    let before = &one["project"]["tracks"][0];
+    let clips = &before["clips"][0][KEY]["clips"];
+    assert_eq!(clips.as_array().unwrap().len(), 2);
+    assert_eq!(clips[0]["sourceOffset"], 100);
+    assert_eq!(clips[1]["sourceOffset"], 200);
+    let lane = json!({"version":1,"actions":[{"op":"automate","track":"Lead","target":"forge:filter1.cutoff",
+        "points":[{"tick":0,"value":12000},{"tick":240,"value":9000}]}]}).to_string();
+    let plan = s.call(&["plan", "one.rizz.json", "-"], &lane, true);
+    assert_eq!(plan["state"]["tracks"][0]["forge"], before[SLOT]);
+    s.call(
+        &["apply", "one.rizz.json", "-", "two.rizz.json"],
+        &lane,
+        true,
+    );
+    let two = s.data("two.rizz.json");
+    let after = &two["project"]["tracks"][0];
+    assert_eq!(after[SLOT], before[SLOT]);
+    assert_eq!(after["clips"][0]["id"], before["clips"][0]["id"]);
+    assert_eq!(&after["clips"][0][KEY]["clips"], clips);
+    assert_ne!(
+        after["clips"][0][KEY]["renderKey"],
+        before["clips"][0][KEY]["renderKey"]
+    );
+    let backing = |name: &str| {
+        let path = s.0.join(name);
+        let old = rizz_persist::open_project(&path, &NoCodec).unwrap();
+        let track = &old.document.tracks()[0];
+        assert!(track.native_instrument().is_none());
+        assert_eq!(track.clips().len(), 1);
+        let media = &old.document.media()[&track.clips()[0].media()];
+        let path = s.0.join(media.path_relative().unwrap());
+        let mut wav = hound::WavReader::open(path).unwrap();
+        wav.samples::<f32>()
+            .take(48_000)
+            .map(|x| x.unwrap())
+            .collect::<Vec<_>>()
+    };
+    let new_pcm = backing("two.rizz.json");
+    assert!(backing("one.rizz.json") != new_pcm);
+    let copy = json!({"version":1,"actions":[{"op":"mix","track":"Lead","pan":0.25}]}).to_string();
+    s.call(&["apply", "two.rizz.json", "-", "legacy.rizz"], &copy, true);
+    assert!(backing("legacy.rizz") == new_pcm);
+    let path = s.0.join("legacy.rizz");
+    let factory = rizz_engine::DspProcessorFactory::new();
+    let host = rizzdaw_cli::forge::ProjectForge::new(&path, &NoCodec, &factory);
+    let live = rizz_persist::open_project(&path, &host).unwrap();
+    let track = &live.document.tracks()[0];
+    assert!(track.native_instrument().is_some());
+    let bank = rizz_engine::forge_node::lanes::Lanes::read(track).unwrap();
+    assert_eq!(bank.lanes[0].points[0].value, 12000.);
+    let tweak =
+        json!({"version":1,"actions":[{"op":"forge","track":"Lead","set":{"osc1.pos":0.25}}]})
+            .to_string();
+    let edited = s.call(&["plan", "legacy.rizz", "-"], &tweak, true);
+    let settings = &edited["state"]["tracks"][0]["forge"];
+    assert_eq!(settings["id"], before[SLOT]["id"]);
+    assert_eq!(settings["patch"]["set"]["filter1.cutoff"], 0.4);
+    assert_eq!(settings["patch"]["set"]["osc1.pos"], 0.25);
+    let wrapper = &after["clips"][0];
+    let damaged=json!({"version":1,"actions":[{"op":"clip","track":"Lead","clip":wrapper["id"],"gain_db":-6}]}).to_string();
+    let error = s.call(
+        &["apply", "legacy.rizz", "-", "damage.rizz"],
+        &damaged,
+        false,
+    );
+    assert_eq!(error["error"]["index"], 0);
+    assert!(
+        error["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("backing")
+    );
+    assert!(!s.0.join("damage.rizz").exists());
+    let tempo = json!({"version":1,"actions":[{"op":"tempo","bpm":157}]}).to_string();
+    s.call(
+        &["apply", "legacy.rizz", "-", "faster.rizz.json"],
+        &tempo,
+        true,
+    );
+    let faster = s.data("faster.rizz.json");
+    let reprinted = &faster["project"]["tracks"][0]["clips"][0];
+    assert_eq!(reprinted["id"], wrapper["id"]);
+    assert_eq!(reprinted[KEY]["clips"], wrapper[KEY]["clips"]);
+    assert_ne!(reprinted[KEY]["renderKey"], wrapper[KEY]["renderKey"]);
+    let path = s.0.join("faster.rizz.json");
+    let host = rizzdaw_cli::forge::ProjectForge::new(&path, &NoCodec, &factory);
+    let verified = rizz_persist::open_project(&path, &host).unwrap();
+    assert_eq!(verified.document.tempo().get(), 157.);
+    assert_eq!(
+        verified.document.tracks()[0].native_instrument(),
+        track.native_instrument()
+    );
+    for field in ["version", "moved", "stale", "disabled"] {
+        let mut bad = two.clone();
+        let track = &mut bad["project"]["tracks"][0];
+        match field {
+            "version" => track[SLOT]["version"] = json!(2),
+            "moved" => track["clips"][0]["start_ticks"] = json!(10),
+            "stale" => track[SLOT]["patch"]["set"]["filter1.cutoff"] = json!(0.9),
+            _ => track[SLOT]["enabled"] = json!(false),
+        }
+        fs::write(s.0.join("bad.rizz.json"), bad.to_string()).unwrap();
+        let result = s.call(
+            &["apply", "bad.rizz.json", "-", "bad-out.rizz"],
+            &tweak,
+            false,
+        );
+        assert_eq!(result["error"]["index"], 0, "{field}: {result}");
+        assert!(!s.0.join("bad-out.rizz").exists());
+    }
+    assert_eq!(s.data("one.rizz.json"), one);
+    assert_eq!(s.data("two.rizz.json"), two);
+}
+
+#[test]
+fn forge_plan_shares_the_last_bytes_of_the_recipe_budget_with_attached_wavs() {
+    let s = Session::new();
+    let mut source = s.data("in.rizz.json");
+    source["project"]["tempo_bpm"] = json!(120);
+    source["project"]["sample_rate_hint"] = json!(192000);
+    let lead = &mut source["project"]["tracks"][0];
+    lead["devices"] = json!([]);
+    // At 120 BPM the final note ends at tick 26,160, or 13.625 s.
+    // 43.625 s with tail at stereo 192 kHz float32 = 67,008,000 bytes.
+    // With a 4 KiB reservation this leaves exactly 96,768 bytes of 64 MiB.
+    lead["clips"][0]["start_ticks"] = json!(25920);
+    fs::write(s.0.join("in.rizz.json"), source.to_string()).unwrap();
+    for (name, count) in [("fits.wav", 48362), ("over.wav", 48363)] {
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 48000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut wav = hound::WavWriter::create(s.0.join(name), spec).unwrap();
+        for _ in 0..count {
+            wav.write_sample(0_i16).unwrap();
+        }
+        wav.finalize().unwrap();
+    }
+    assert_eq!(fs::metadata(s.0.join("fits.wav")).unwrap().len(), 96768);
+    let synth = json!({"op":"forge","track":"Lead","preset":"Wobble 1/8T"});
+    let audio = |name: &str| json!({"op":"audio","name":"New audio","file":name});
+    let fits = json!({"version":1,"actions":[synth,audio("fits.wav")]}).to_string();
+    s.call(&["plan", "in.rizz.json", "-"], &fits, true);
+    for (index, actions) in [
+        (0, json!([synth, audio("over.wav")])),
+        (1, json!([audio("over.wav"), synth])),
+    ] {
+        let recipe = json!({"version":1,"actions":actions}).to_string();
+        let err = s.call(&["plan", "in.rizz.json", "-"], &recipe, false);
+        assert_eq!(err["error"]["index"], index);
+        assert!(err["error"]["message"].as_str().unwrap().contains("64 MiB"));
+    }
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 3);
+}
+
+#[test]
+fn opaque_forge_rack_is_inert_and_round_trips_through_unrelated_edits() {
+    const RACK: &str = rizz_engine::forge_node::lanes::RACK_KEY;
+    for opaque in [
+        json!([]),
+        json!(false),
+        json!("later"),
+        json!(42),
+        json!({"version":2,"mappings":[]}),
+    ] {
+        let s = Session::new();
+        let mut original = s.data("in.rizz.json");
+        original["project"]["tracks"][0][RACK] = opaque.clone();
+        fs::write(s.0.join("in.rizz.json"), original.to_string()).unwrap();
+        let view = s.call(&["inspect", "in.rizz.json"], "", true);
+        assert!(view["tracks"][0].get("forge_rack").is_none());
+        let unrelated =
+            json!({"version":1,"actions":[{"op":"mix","track":"Lead","pan":0.5}]}).to_string();
+        s.call(
+            &["apply", "in.rizz.json", "-", "out.rizz.json"],
+            &unrelated,
+            true,
+        );
+        let roundtrip = s.data("out.rizz.json");
+        assert_eq!(roundtrip["project"]["tracks"][0][RACK], opaque);
+    }
+}
+
+#[test]
+fn forge_rack_macro_uses_log_range_before_motion_and_reprints_saved_automation() {
+    use rizz_core::{ConstantTempoMap, TimeMap};
+    use rizz_dsp::forge::matrix::TrackInput;
+    use rizz_engine::{
+        forge_node::{CONTROLS, ForgeNode, Hooks},
+        forge_score,
+    };
+    struct CheckBases(i64);
+    impl Hooks for CheckBases {
+        fn controls(&mut self, inputs: &mut [TrackInput; CONTROLS]) {
+            // Endpoints are physical Hz. Halfway down two decades = 1 kHz.
+            let at = inputs[0].sample;
+            if at == 0 {
+                assert_eq!(inputs[0].base_plain, 10_000.);
+            }
+            if at == self.0 / 2 {
+                assert!((inputs[0].base_plain - 1000.).abs() < 0.01);
+            }
+            if at >= self.0 {
+                assert_eq!(inputs[0].base_plain, 100.);
+            }
+            assert_eq!(inputs[4].base_plain, 0.75);
+        }
+    }
+    let s = Session::new();
+    let mut input = s.data("in.rizz.json");
+    input["project"]["tracks"][0]["devices"] = json!([]);
+    fs::write(s.0.join("in.rizz.json"), input.to_string()).unwrap();
+    let forge = json!({"op":"forge","track":"Lead","set":{"filter1.cutoff":0.4}});
+    let map = json!({"op":"forge_rack","track":"Lead","values":[0,0,0,0,0,0,0,0.75],
+        "mappings":[{"macro":1,"target":"forge.filter1.cutoff","start":10000,"end":100},
+                    {"macro":8,"target":"forge.osc1.level","start":0,"end":1}]});
+    for bad in [
+        json!([1, "forge.osc1.pos", 0, 1]),
+        json!({"macro":9,"target":"forge.osc1.pos","start":0,"end":1}),
+        json!({"macro":1,"target":"forge.filter1.cutoff","start":20,"end":20001}),
+        json!({"macro":1,"target":"forge.osc1.unison","start":1,"end":4}),
+        map["mappings"][0].clone(),
+    ] {
+        let mut edit = map.clone();
+        edit["mappings"].as_array_mut().unwrap().push(bad);
+        let denied = s.apply(json!([forge, edit]), false);
+        assert_eq!(denied["error"]["index"], 1);
+    }
+    let lane = json!({"op":"automate","track":"Lead","target":"rack:macro.1","points":[{"tick":0,"value":0},{"tick":96,"value":1}]});
+    let recipe = json!({"version":1,"actions":[forge,map,lane]}).to_string();
+    let plan = s.call(&["plan", "in.rizz.json", "-"], &recipe, true);
+    assert_eq!(plan["state"]["tracks"][0]["forge_rack"]["bypass"], false);
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1);
+    let action = s.call(
+        &["apply", "in.rizz.json", "-", "mapped.rizz.json"],
+        &recipe,
+        true,
+    );
+    assert_eq!(
+        action["state"]["tracks"][0]["forge_rack"],
+        plan["state"]["tracks"][0]["forge_rack"]
+    );
+    let path = s.0.join("mapped.rizz.json");
+    let factory = rizz_engine::DspProcessorFactory::new();
+    let worker = rizzdaw_cli::forge::ProjectForge::new(&path, &NoCodec, &factory);
+    let live = rizz_persist::open_project(&path, &worker).unwrap();
+    let doc = &live.document;
+    let track = &doc.tracks()[0];
+    let slot = track.native_instrument().unwrap();
+    let patch = worker.verify(doc, track, slot).unwrap().unwrap();
+    let media = &doc.media()[&track.clips()[0].media()];
+    let clock = ConstantTempoMap::new(doc.tempo(), media.native_rate()).unwrap();
+    let score = forge_score::read(doc, track, slot.id, &clock, &mut Default::default()).unwrap();
+    let mut node = ForgeNode::prepare(clock, patch, &score.notes).unwrap();
+    let end = clock.ticks_to_samples(Ticks(96)).get();
+    let positions: Vec<i64> = (0..end + 128).collect();
+    let mut l = vec![0.; positions.len()];
+    let mut r = l.clone();
+    node.render_with(&positions, &mut l, &mut r, &mut CheckBases(end));
+    let mut wav = hound::WavReader::open(s.0.join(media.path_relative().unwrap())).unwrap();
+    let mut pcm = wav.samples::<f32>();
+    assert!(l.iter().any(|s| s.abs() > 0.001));
+    for x in l.into_iter().zip(r).flat_map(|(a, b)| [a, b]) {
+        assert_eq!(x.to_bits(), pcm.next().unwrap().unwrap().to_bits());
+    }
+    let clear=json!({"version":1,"actions":[{"op":"automate","track":"Lead","target":"rack:macro.1","points":[]}]}).to_string();
+    s.call(
+        &["apply", "mapped.rizz.json", "-", "cleared.rizz.json"],
+        &clear,
+        true,
+    );
+    let before = s.data("mapped.rizz.json");
+    let after = s.data("cleared.rizz.json");
+    let key =
+        |v: &Value| v["project"]["tracks"][0]["clips"][0][forge_score::KEY]["renderKey"].clone();
+    assert_ne!(key(&before), key(&after));
+    assert_eq!(
+        after["project"]["tracks"][0]["org.rizzdaw.music-rack"]["macros"][7],
+        0.75
+    );
+}
+
+#[test]
+fn forge_errors_do_not_publish_partial_projects_or_media() {
+    let s = Session::new();
+    let draft = json!({"op":"forge","track":"Lead","set":{"filter1.cutoff":0.3}});
+    let rejected = s.apply(json!([draft]), false);
+    assert_eq!(rejected["error"]["index"], 0); // unresolved plugin
+    let mut source = s.data("in.rizz.json");
+    source["project"]["tracks"][0]["devices"] = json!([]);
+    fs::write(s.0.join("in.rizz.json"), source.to_string()).unwrap();
+    for (key, value) in [
+        ("filter1.mode", 1.),
+        ("filter1.cutoff", 19.),
+        ("osc1.pos", 1.01),
+    ] {
+        let rejected = s.apply(json!([draft,{"op":"automate","track":"Lead","target":format!("forge:{key}"),"points":[{"tick":0,"value":value}]}]), false);
+        assert_eq!(rejected["error"]["index"], 1);
+    }
+    let rejected = s.apply(
+        json!([draft,{"op":"forge","track":"Lead","set":{"unknown":1}}]),
+        false,
+    );
+    assert_eq!(rejected["error"]["index"], 1);
+    let duplicate = r#"{"version":1,"actions":[{"op":"forge","track":"Lead","set":{"osc1.pos":0,"osc1.\u0070os":1}}]}"#;
+    let rejected = s.call(
+        &["apply", "in.rizz.json", "-", "out.rizz"],
+        duplicate,
+        false,
+    );
+    assert_eq!(rejected["error"]["index"], 0);
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1);
+    fs::write(s.0.join("out.rizz"), b"preserve").unwrap();
+    let rejected = s.apply(json!([draft]), false);
+    assert_eq!(rejected["error"]["code"], "output_exists");
+    assert_eq!(fs::read(s.0.join("out.rizz")).unwrap(), b"preserve");
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 2);
+    #[cfg(unix)]
+    {
+        // A dangling link gets past the existence hint but cannot be
+        // replaced by the final hard link. Roll back the already made WAV.
+        let link = s.0.join("late.rizz");
+        std::os::unix::fs::symlink("absent", &link).unwrap();
+        let recipe = json!({"version":1,"actions":[draft]}).to_string();
+        let rejected = s.call(&["apply", "in.rizz.json", "-", "late.rizz"], &recipe, false);
+        assert_eq!(rejected["error"]["code"], "output_exists");
+        assert_eq!(fs::read_link(&link).unwrap(), PathBuf::from("absent"));
+        assert_eq!(fs::read_dir(&s.0).unwrap().count(), 3);
+    }
+}
+
+#[test]
 fn discovery_and_examples_form_a_real_plan() {
     let s = Session::new();
     let catalog = s.call(&["actions"], "", true);

@@ -78,6 +78,7 @@ fn commit(s: &mut Session, id: TrackId, generation: u64, lane: Lane) -> Result<(
         return Err("Project edited during pass · discard the pass".into());
     }
     let t = s.document().track(id).ok_or("Missing rack track")?;
+    super::editable_rack(t)?;
     let mut lanes = Lanes::read(t)?;
     if let Some(i) = lanes.lanes.iter().position(|l| l.target == lane.target) {
         if lane.points.is_empty() {
@@ -332,6 +333,53 @@ mod tests {
             tick,
             value,
             shape: Shape::Linear,
+        }
+    }
+
+    #[test]
+    fn forge_compatibility_rack_protects_backing_and_undo_from_unprinted_edits() {
+        let root = Staging::new(&std::env::temp_dir()).unwrap();
+        let mut s = Session::new(&AppOptions {
+            null_audio: true,
+            paths: Some(AppPaths::under(root.path())),
+            ..Default::default()
+        })
+        .unwrap();
+        for extension in [
+            "org.rizzdaw.forge",
+            rizz_engine::forge_node::lanes::RACK_KEY,
+        ] {
+            let id = TrackId::new();
+            let rack = super::super::factory::example(0);
+            let fields = json!({(extension):{"version":2},(MusicRack::KEY):rack});
+            s.commit_mix(
+                "Opaque",
+                Some((id, "Protected".into(), Rgb::new(1, 2, 3))),
+                None,
+                |_| Ok(Some(Passthrough::from_json(fields.to_string()))),
+            )
+            .unwrap();
+            let old = s.document().clone();
+            let generation = s.edit_generation().unwrap();
+            let undo = s.undo_len();
+            let lane = Lane {
+                target: "rack.macro.1".into(),
+                points: vec![point(0, 0.5)],
+            };
+            assert!(
+                commit(&mut s, id, generation, lane)
+                    .unwrap_err()
+                    .contains("Forge")
+            );
+            assert!(s.commit_rack(id, None).unwrap_err().contains("Forge"));
+            assert!(
+                s.commit_rack(id, Some(&super::super::factory::example(1)))
+                    .unwrap_err()
+                    .contains("Forge")
+            );
+            assert_eq!(s.undo_len(), undo);
+            assert_eq!(s.edit_generation(), Some(generation));
+            assert!(std::sync::Arc::ptr_eq(&old, s.document()));
         }
     }
 

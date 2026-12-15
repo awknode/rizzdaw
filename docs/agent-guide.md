@@ -139,6 +139,7 @@ is not the master. Use `actions` to discover individual processor controls.
 |---|---|---|
 | Write or replace a phrase | MIDI Studio → Generate, piano roll | `compose`, `notes` |
 | Assign a [native patch](inspire-synth.md) | MIDI → Track tone… | `tone` |
+| Convert an editable synth track to [Forge](agent-modulation.md#forge-conversion-and-automation) | Project → Open trusted Forge project… | `forge` |
 | Change the arrangement | Timeline, transport | `clip`, `tempo`, `loop` |
 | Bring in a WAV beside the song | Import audio | `audio` |
 | Set the editable drum draft | Drums | `rack` |

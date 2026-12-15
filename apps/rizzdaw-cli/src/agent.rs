@@ -77,6 +77,10 @@ fn read_file(path: &Path, limit: u64) -> Result<Vec<u8>> {
 }
 
 fn load(path: &Path) -> Result<(String, LoadedProject)> {
+    load_with(path, &BuiltinParamCodec)
+}
+
+fn load_with(path: &Path, codec: &dyn rizz_persist::ParamCodec) -> Result<(String, LoadedProject)> {
     let bytes = read_file(path, PROJECT_LIMIT)?;
     if container::has_magic(&bytes)
         && container::read_header(&bytes)
@@ -86,7 +90,7 @@ fn load(path: &Path) -> Result<(String, LoadedProject)> {
     {
         return Err(Failure::project("expanded project exceeds 32 MiB"));
     }
-    let loaded = rizz_persist::decode_any(&bytes, &BuiltinParamCodec).map_err(Failure::project)?;
+    let loaded = rizz_persist::decode_any(&bytes, codec).map_err(Failure::project)?;
     validate_graph(&loaded.document).map_err(Failure::project)?;
     Ok((blake3::hash(&bytes).to_string(), loaded))
 }
@@ -102,6 +106,29 @@ fn state(doc: &Document, extensions: &Extensions) -> Result<Value> {
     });
     for (i, track) in doc.tracks().iter().enumerate() {
         let row = &mut view["tracks"][i];
+        // Inspection describes saved settings only. It neither promotes the
+        // native slot nor opens the project's media to verify live playback.
+        if let Some(raw) = track.passthrough().as_json()
+            && let Ok(mut fields) = serde_json::from_str::<Value>(raw)
+        {
+            if let Some(saved) = fields.get_mut("org.rizzdaw.forge")
+                && saved["version"] == 1
+                && saved["patch"]["version"] == 1
+                && saved["patch"]["set"].is_object()
+            {
+                row["forge"] = saved.take();
+            }
+            if let Some(lanes) = fields.get_mut(rizz_engine::forge_node::lanes::KEY) {
+                row["forge_lanes"] = lanes.take();
+            }
+            if fields
+                .get(rizz_engine::forge_node::lanes::RACK_KEY)
+                .is_some()
+                && let Ok(Some(rack)) = rizz_engine::forge_node::lanes::RackInputs::read(track)
+            {
+                row["forge_rack"] = json!(rack);
+            }
+        }
         // Keep the legacy state shape for v1 consumers. A v2 track exposes
         // every send, detector and insert key without projecting to slot zero.
         row["mix"] = match Patch::read(track) {

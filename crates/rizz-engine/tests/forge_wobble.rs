@@ -261,6 +261,75 @@ fn malformed_or_unavailable_patches_cannot_replace_backing_audio() {
 }
 
 #[test]
+fn forge_plain_lane_precedes_modulation_and_matches_manual_bases_across_wrap() {
+    use rizz_engine::{
+        automation::{Point, Shape as Segment},
+        forge_node::lanes::Lane,
+    };
+    struct CheckBase(bool);
+    impl Hooks for CheckBase {
+        fn controls(&mut self, inputs: &mut [TrackInput; CONTROLS]) {
+            let input = &mut inputs[0];
+            // 48 kHz, 120 BPM: 25 samples/tick. Linear rise then a held step.
+            let base = match input.sample {
+                0..=1000 => 200.,
+                1001..=2000 => 200. + (input.sample - 1000) as f64,
+                2001..=2999 => 1200.,
+                _ => 400.,
+            };
+            if self.0 {
+                assert!((input.base_plain - base).abs() < 1e-9);
+            } else {
+                input.base_plain = base;
+            }
+            input.offset = -0.05;
+        }
+    }
+    let mut patch = Patch::wobble();
+    patch.automation.lanes.push(Lane {
+        target: "forge.filter1.cutoff".into(),
+        points: vec![
+            Point {
+                tick: 40,
+                value: 200.,
+                shape: Segment::Linear,
+            },
+            Point {
+                tick: 80,
+                value: 1200.,
+                shape: Segment::Step,
+            },
+            Point {
+                tick: 120,
+                value: 400.,
+                shape: Segment::Step,
+            },
+        ],
+    });
+    let positions: Vec<i64> = (0..4100).chain(0..3350).collect();
+    let perform = |patch, check, size| {
+        let mut node = ForgeNode::prepare(map(120.), patch, &[note(0, 0, 6000)]).unwrap();
+        let mut left = vec![0.; positions.len()];
+        let mut right = left.clone();
+        alloc_guard::assert_no_alloc(|| {
+            for ((p, l), r) in positions
+                .chunks(size)
+                .zip(left.chunks_mut(size))
+                .zip(right.chunks_mut(size))
+            {
+                node.render_with(p, l, r, &mut CheckBase(check));
+            }
+        });
+        (left, right)
+    };
+    let manual = perform(Patch::wobble(), false, 64);
+    assert!(manual.0.iter().any(|x| x.abs() > 0.001));
+    let automated = perform(patch, true, 480);
+    // Fractional interpolation is in f64, before the common f32 destination.
+    assert!(manual == automated);
+}
+
+#[test]
 fn exact_prefix_and_swap() {
     assert!(alloc_guard::is_installed());
     let full = render(&mut node(120.), 0, 34000, 64);

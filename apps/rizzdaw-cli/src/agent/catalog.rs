@@ -109,6 +109,20 @@ fn definitions() -> Vec<Value> {
     let params = json!({"type":"object","description":"See builtins. Plain numbers or exact choice tokens (also accepts choice indices)."});
     vec![
         action(
+            "Convert an editable synth track to Forge or edit a supported saved score. Edits in this recipe share one final print per track. Plan validates the score without saving; apply writes up to 64 MiB of compatibility audio beside the new project.",
+            &["track"],
+            json!({"track":track,"preset":{"type":"string"},"set":{"type":"object","description":"Exact Forge keys; continuous values normalized to 0..1"},
+                "route":{"type":"array","maxItems":16,"description":"Replace the full matrix. Depth is signed, from -1 to 1."}}),
+            json!({"op":"forge","track":"Bass","preset":"Wobble 1/8T"}),
+        ),
+        action(
+            "Map Rizz Rack macros to Forge controls on a converted track. Use plain endpoints. A macro and a direct lane cannot own the same control.",
+            &["track"],
+            json!({"track":track,"values":{"type":"array","minItems":8,"maxItems":8,"items":number(0.,1.)},
+                "mappings":{"type":"array","maxItems":7,"description":"Replace all mappings. Each has macro (1–8), target (forge.<key>), start and end. [] clears."}}),
+            json!({"op":"forge_rack","track":"Bass","mappings":[{"macro":1,"target":"forge.filter1.cutoff","start":200,"end":8000}]}),
+        ),
+        action(
             "Insert a named section from a bundled style as new editable parts. Requires existing synth media. at_bar is one-based.",
             &["style", "section", "bars", "at_bar"],
             json!({"style":name,"section":name,"bars":{"type":"integer","minimum":1,"maximum":64},"at_bar":{"type":"integer","minimum":1,"maximum":LAST_TICK/3840},"seed":{"type":"integer","minimum":0},"key":name}),
@@ -154,19 +168,21 @@ fn definitions() -> Vec<Value> {
             json!({"op":"routing_recipe","name":"kick_bass_duck","tracks":["Kick","Bass"]}),
         ),
         action(
-            "Append a track modulator to continuous built-in controls. Use a local insert UUID or unique name.",
+            "Append a track modulator. Use a local insert UUID or unique name. For a Forge draft use local LFO or steps with forge: parameters and omit device.",
             &["track", "source", "targets"],
             json!({"track":track,
                 "source":motion::source(&track),
                 "targets":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","additionalProperties":false,
-                    "required":["device","param","depth"],"properties":{"device":{"type":"string"},"param":{"type":"string"},"depth":number(-1.,1.),"polarity":{"enum":["unipolar","bipolar"]}}}}}),
+                    "required":["param","depth"],"properties":{"device":{"type":"string"},"param":{"type":"string"},"depth":number(-1.,1.),"polarity":{"enum":["unipolar","bipolar"]}},
+                    "oneOf":[{"required":["device"],"properties":{"param":{"not":{"pattern":"^forge:"}}}},
+                        {"properties":{"device":false,"param":{"enum":["forge:filter1.cutoff","forge:filter2.cutoff","forge:osc1.pos","forge:osc2.pos","forge:osc1.level","forge:osc2.level","forge:glide.time"]}}}]}}}),
             json!({"op":"modulate","track":"Bass","source":{"type":"lfo","shape":"sine","sync":"1/8T","retrigger":"transport"},"targets":[{"device":"Filter","param":"freq_hz","depth":0.7}]}),
         ),
         motion::alternatives(action(
             "Replace a curve. Use lane + points for volume/pan offsets or cutoff in Hz. For a device or mapped rack macro use target and either points or a generator. [] clears.",
             &["track"],
             json!({"track":track,"lane":{"enum":["volume","pan","cutoff"]},
-                "target":{"type":"string","description":"device:Filter/freq_hz (local insert UUID or unique name) or rack:macro.1 through rack:macro.8 (normalized 0 to 1)"},
+                "target":{"type":"string","description":"device:Filter/freq_hz (local insert UUID or unique name), rack:macro.1 through rack:macro.8 (normalized 0 to 1), or after forge: forge:filter1.cutoff / filter2.cutoff in Hz, osc1.pos / osc2.pos / osc1.level / osc2.level in 0..1, glide.time in seconds"},
                 "generator":motion::generator(&tick),
                 "points":{"type":"array","maxItems":1024,"items":{"type":"object","additionalProperties":false,"required":["tick","value"],
                     "properties":{"tick":tick,"value":{"type":"number","ranges":{"volume":[-60,12],"pan":[-1,1],"cutoff":[20,20000]}}}}}}),
@@ -249,6 +265,36 @@ fn definitions() -> Vec<Value> {
     ]
 }
 
+fn forge_parameters() -> Value {
+    use rizz_dsp::forge::params::{DESCRIPTORS, RATE_PATTERNS, Taper, V1};
+    let mut controls = json!({});
+    for d in &DESCRIPTORS {
+        let mut entry = match d.taper {
+            Taper::Choice(_) if d.is_boolean() => {
+                json!({"type":"boolean","default":d.default != 0.})
+            }
+            Taper::Choice(values) => {
+                json!({"enum":values,"default":values.get(d.default as usize)})
+            }
+            Taper::Integer => {
+                json!({"type":"integer","minimum":d.min as i32,"maximum":d.max as i32,"default":d.default as i32})
+            }
+            Taper::Log | Taper::Linear => json!({"type":"number","minimum":0,"maximum":1,
+                "default":d.normalize(f64::from(d.default)), "unit":d.unit,
+                "plain":[d.min,d.max],"taper":if d.taper==Taper::Log {"log"} else {"linear"}}),
+        };
+        entry["description"] = json!(d.help);
+        if V1::destination(d.key).is_some() {
+            entry["target"] = json!(format!("forge:{}", d.key));
+        }
+        controls[d.key] = entry;
+    }
+    for pattern in RATE_PATTERNS {
+        controls[pattern] = json!({"type":["object","null"],"description":"Synced LFO rate pattern; steps select length and rate. Use null to remove an inherited pattern."});
+    }
+    controls
+}
+
 pub(super) fn describe() -> Value {
     let mut actions = DEFINITIONS.clone();
     actions.extend(crate::studio::catalog());
@@ -257,7 +303,7 @@ pub(super) fn describe() -> Value {
         builtins[kind.type_str()] = parameters(kind);
     }
     json!({
-        "actions":actions,"ppq":PPQ,"builtins":builtins,
+        "actions":actions,"ppq":PPQ,"builtins":builtins,"forge":forge_parameters(),
         "recipe":{"version":1,"actions":[{"op":"master","volume_db":-3}]},
         "revision":"Optional recipe field: BLAKE3 of original project bytes from inspect",
         "selectors":"Track and clip UUIDs must match an ID and cannot also name another item. Use non-UUID names.",
