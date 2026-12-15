@@ -1,0 +1,266 @@
+{
+  "app_version": "0.9.0",
+  "project": {
+    "created_utc": "2026-12-15T16:32:55Z",
+    "extensions": {
+      "org.example.unknown-project": {
+        "probe": [
+          1,
+          true,
+          "keep"
+        ]
+      }
+    },
+    "id": "6d8a98c9-2409-4faa-9e59-2a7554e54ea4",
+    "loop": {
+      "enabled": false
+    },
+    "master": {
+      "devices": [],
+      "volume_db": 0.0
+    },
+    "media": [
+      {
+        "abs_path": "forge-print.wav",
+        "blake3": "bcfcb88802befc394bad0903a49e5addcfffb30be0a11c1ebc2858fcbed5f29b",
+        "channels": 1,
+        "frames": 192000,
+        "id": "44bd1104-6615-41a6-84ac-46480a71731f",
+        "rate": 48000,
+        "rel_path": "forge-print.wav"
+      },
+      {
+        "abs_path": "Bass.wav",
+        "blake3": "6611131e0e6c22b103bfb797f7c9247a5611525386be5632336d728c54cd066d",
+        "channels": 1,
+        "frames": 384000,
+        "id": "54f80d6e-eea5-4771-87d0-579cbbb66ad0",
+        "rate": 48000,
+        "rel_path": "Bass.wav"
+      },
+      {
+        "abs_path": "forge-nested.wav",
+        "blake3": "4149d99100e2b2d1836b9ca2c76657259b084e2926401c26d9f31dd50511bd45",
+        "channels": 1,
+        "frames": 384000,
+        "id": "5e702598-8bda-4c88-8dc8-1f3f17c69af6",
+        "rate": 48000,
+        "rel_path": "forge-nested.wav"
+      },
+      {
+        "abs_path": "Lead.wav",
+        "blake3": "9a830f0f21f30641df91e170e11df6acee504e04a08a04dfd5af7ab3f00013e1",
+        "channels": 1,
+        "frames": 384000,
+        "id": "bb9d1d19-e6e2-4d7d-9fd2-0a317455dc8f",
+        "rate": 48000,
+        "rel_path": "Lead.wav"
+      },
+      {
+        "abs_path": "Chords.wav",
+        "blake3": "bcfcb88802befc394bad0903a49e5addcfffb30be0a11c1ebc2858fcbed5f29b",
+        "channels": 1,
+        "frames": 192000,
+        "id": "d54c173c-3e12-4182-8727-2202e8c97f5b",
+        "rate": 48000,
+        "rel_path": "Chords.wav"
+      }
+    ],
+    "modified_utc": "2026-12-15T16:32:55Z",
+    "ppq": 960,
+    "sample_rate_hint": 48000,
+    "tempo_bpm": 140.0,
+    "title": "J1-140",
+    "tracks": [
+      {
+        "clips": [
+          {
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "equal_power",
+            "gain_db": 0.0,
+            "id": "a4f77deb-63a9-47fc-b5da-a4e277923ac1",
+            "length_ticks": 97920,
+            "media": "5e702598-8bda-4c88-8dc8-1f3f17c69af6",
+            "org.example.unknown-clip": [
+              "opaque",
+              {
+                "ok": true
+              }
+            ],
+            "org.rizzdaw.forge-score": {
+              "clips": [
+                {
+                  "color": null,
+                  "fadeIn": 0,
+                  "fadeOut": 0,
+                  "fadeShape": "equal_power",
+                  "gainDb": 0.0,
+                  "id": "dc831f62-520d-404f-9cda-da1c537fb2d8",
+                  "length": 30720,
+                  "media": "54f80d6e-eea5-4771-87d0-579cbbb66ad0",
+                  "name": "Bass",
+                  "nativeRate": 48000,
+                  "passthrough": {
+                    "org.rizzdaw.pattern": {
+                      "instrument": "synth",
+                      "midi": {
+                        "bars": 8,
+                        "notes": [
+                          {
+                            "duration": 30720,
+                            "key": 24,
+                            "start": 0,
+                            "velocity": 100
+                          }
+                        ],
+                        "root": 0,
+                        "scale": "Major",
+                        "step": 480,
+                        "tone": "Hollow",
+                        "version": 1
+                      },
+                      "version": 1
+                    }
+                  },
+                  "sourceOffset": 0,
+                  "start": 0
+                }
+              ],
+              "device": "4b947a73-8147-4453-bd51-649d6430f8f1",
+              "renderKey": "1c4b7080f21fbd7901c21b5228bdea5f599e716fd2fe34bb8725ed0b3f7c3dfb",
+              "version": 1
+            },
+            "source_offset_frames": 0,
+            "start_ticks": 0
+          }
+        ],
+        "color": "#DE8755",
+        "devices": [],
+        "id": "a1b1db56-3f02-46e5-a5ab-063c4cd1ed36",
+        "kind": "audio",
+        "mute": false,
+        "name": "Bass",
+        "org.example.unknown-track": {
+          "nested": {
+            "text": "preserve me"
+          },
+          "number": 7
+        },
+        "org.rizzdaw.forge": {
+          "enabled": true,
+          "id": "4b947a73-8147-4453-bd51-649d6430f8f1",
+          "patch": {
+            "route": [
+              {
+                "depth": 0.32,
+                "dest": "filter1.cutoff",
+                "slot": 1,
+                "source": "lfo1"
+              }
+            ],
+            "set": {
+              "filter1.cutoff": 0.534,
+              "filter1.mode": "low",
+              "filter1.resonance": 0.35,
+              "lfo1.bipolar": true,
+              "lfo1.global": true,
+              "lfo1.origin": "transport",
+              "lfo1.shape": "sine",
+              "lfo1.sync": "1/8T",
+              "osc1.level": 0.45,
+              "osc1.pos": 0.5,
+              "osc1.table": "Basic",
+              "osc1.unison": 1
+            },
+            "version": 1
+          },
+          "version": 1
+        },
+        "org.rizzdaw.forge-rack": {
+          "mappings": [
+            {
+              "end": 200,
+              "macro": 1,
+              "start": 8000,
+              "target": "forge.filter1.cutoff"
+            }
+          ],
+          "version": 1
+        },
+        "org.rizzdaw.music-rack": {
+          "bypass": false,
+          "chains": [
+            {
+              "beats": 1,
+              "gain_db": 0.0,
+              "keys": [
+                0,
+                127
+              ],
+              "mute": false,
+              "name": "Forge",
+              "pan": 0.0,
+              "stages": [],
+              "swing": 0.0,
+              "tone": "Silk",
+              "transpose": 0,
+              "velocities": [
+                1,
+                127
+              ]
+            }
+          ],
+          "instrument": true,
+          "labels": [
+            "Macro 1",
+            "Macro 2",
+            "Macro 3",
+            "Macro 4",
+            "Macro 5",
+            "Macro 6",
+            "Macro 7",
+            "Macro 8"
+          ],
+          "macros": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "name": "Forge",
+          "version": 1
+        },
+        "org.rizzdaw.rack-macro-lanes": {
+          "lanes": [
+            {
+              "points": [
+                {
+                  "shape": "linear",
+                  "tick": 0,
+                  "value": 0.0
+                },
+                {
+                  "shape": "linear",
+                  "tick": 3840,
+                  "value": 1.0
+                }
+              ],
+              "target": "rack.macro.1"
+            }
+          ],
+          "version": 1
+        },
+        "pan": 0.0,
+        "solo": false,
+        "volume_db": 0.0
+      }
+    ]
+  },
+  "rizz": "project",
+  "schema_version": 1
+}
