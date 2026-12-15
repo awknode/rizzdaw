@@ -1,4 +1,5 @@
 //! Offline music theory and composition helpers.
+pub mod pattern;
 pub mod scale;
 
 /// Longest editable synth pattern. This does not change the live recording
