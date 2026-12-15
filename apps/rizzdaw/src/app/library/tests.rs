@@ -3,6 +3,52 @@ use rizzdaw_cli::Staging;
 use std::fs;
 
 #[test]
+fn browser_real_presets_change_pitch_without_touching_disk() {
+    let cancel = AtomicBool::new(false);
+    let found = index::combined(None, &cancel).unwrap();
+    assert!(
+        found
+            .samples
+            .iter()
+            .any(|s| s.kind == SoundKind::Device(rizz_core::BuiltinKind::Pump))
+    );
+    assert!(
+        found
+            .samples
+            .iter()
+            .any(|s| s.kind == SoundKind::Chain("Slate Punch"))
+    );
+    let item = found
+        .samples
+        .iter()
+        .find(|s| s.kind == SoundKind::Inspire("Prism"))
+        .unwrap();
+    let render = |key| {
+        decode(
+            Path::new(&item.path),
+            &cancel,
+            Recipe {
+                tempo: 114.,
+                preset: Some(("Prism", key)),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .frames
+    };
+    let low = render(60);
+    let high = render(72);
+    assert!(low.iter().any(|s| s[0].abs() > 0.001));
+    let crossings = |frames: &[[f32; 2]]| {
+        frames
+            .windows(2)
+            .filter(|p| p[0][0] < 0. && p[1][0] >= 0.)
+            .count()
+    };
+    assert!(crossings(&high) > crossings(&low) * 3 / 2);
+}
+
+#[test]
 fn catalog_preserves_metadata_and_ignores_bad_entries() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let root = dir.path().join("factory");

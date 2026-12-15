@@ -116,6 +116,7 @@ impl Audio {
 
 #[derive(Default)]
 struct Recipe {
+    preset: Option<(&'static str, u8)>,
     title: String,
     midi: bool,
     rack: bool,
@@ -125,6 +126,11 @@ struct Recipe {
 }
 
 fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, String> {
+    if let Some((name, key)) = recipe.preset {
+        let tone = crate::midi::Tone::named(name).ok_or("Unknown Inspire preset")?;
+        let frames = crate::midi::synth::audition(tone, key, 100, 24000, recipe.tempo);
+        return Ok(Audio::new(frames, 24000, false, recipe.title));
+    }
     let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if !meta.is_file() || meta.len() > MAX_BYTES {
         return Err("Preview requires a regular file up to 8 MiB".into());
@@ -181,6 +187,7 @@ fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, Str
 }
 
 pub(super) struct Library {
+    key: u8,
     pub view: LibraryView,
     scan: Latest<index::Index>,
     decode: Latest<Audio>,
@@ -192,6 +199,7 @@ pub(super) struct Library {
 impl Library {
     pub fn new(root: Option<&Path>) -> Self {
         let mut library = Self {
+            key: 60,
             view: LibraryView {
                 sync: true,
                 tempo: 120.,
@@ -229,6 +237,9 @@ impl Library {
         };
         if let Some(item) = self.view.samples.iter().find(|s| s.path == path) {
             recipe.title = item.name.clone();
+            if let SoundKind::Inspire(name) = item.kind {
+                recipe.preset = Some((name, self.key));
+            }
             recipe.midi = item.kind == SoundKind::Midi;
             recipe.rack = item.kind == SoundKind::Rack;
             recipe.looped = item.category == "Loops";
@@ -296,6 +307,10 @@ impl Library {
         visible: bool,
     ) -> Result<(), String> {
         self.view.null_audio = null_audio;
+        self.key = SoundKind::audition_key(ctx);
+        if let Some(path) = SoundKind::take_recent(ctx) {
+            self.remember(&path);
+        }
         if (null_audio && !self.silent) || !visible {
             self.stop();
         }
