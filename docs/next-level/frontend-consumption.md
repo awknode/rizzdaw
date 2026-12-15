@@ -1,0 +1,111 @@
+# Frontend consumption: projections, edits and worker boundaries
+
+Static inventory at `800e9fbf`. **Reuse the edit rules before sharing widgets.**
+The [VM modules](../../crates/rizz-ui/src/vm/mod.rs) live in `rizz-ui`; even
+widget-free types currently require that crate. The entry points below include
+private desktop methods to trace, not a public API or evidence of adoption by
+another frontend. Proposed extraction is marked separately.
+
+| Feature | Existing projection | Semantic actions and identity | Desktop controller path | Status, coupling and integration dependencies |
+|---|---|---|---|---|
+| Forge editor and presets | [forge](../../crates/rizz-ui/src/vm/forge.rs): `Draft`, `Inputs`, `Preset`, `Mapping`; [analysis](../../crates/rizz-ui/src/vm/forge/analysis.rs) `Frames`, `Response` | `Draft::select`, `set_plain`, `performance`, `wobble_rate` edit a draft. `Action::Apply(Request)` carries `Target { track: TrackId, slot: DeviceId, revision }`, body, replace flag, last touch and optional grit; `Cancel` discards work before publication. | [Panel](../../apps/rizzdaw/src/windows/forge.rs) `choose_preset` / `resolve_apply` → [Session::commit_forge_patch](../../apps/rizzdaw/src/session.rs) → [print_forge_patch / poll_forge](../../apps/rizzdaw/src/media/forge.rs) | **Draft reusable.** Window binding, preview cache and replacement guards are app-owned. Requires registry/patch validation, saved editable project, verified media and `PatchTicket`; retain draft on failure, Undo after publication. |
+| Browser, audition and welcome | [LibraryView, Sample, SoundKind](../../crates/rizz-ui/src/app_shell/docks/library.rs) are shell types. [welcome](../../crates/rizz-ui/src/vm/welcome.rs) has `Page`, `STEPS`, `start`. | [LibraryAction](../../crates/rizz-ui/src/app_shell/docks.rs) pairs kind with `LibraryTarget`: selected, explicit track, `Slot(DeviceTarget, index, adjacent DeviceId?)` or new song. `MidiPlacement` pins path, weak catalog, epoch and generation; resolve lane `TrackId` and tick on drop. | [RizzApp::library_actions / dispatch_library](../../apps/rizzdaw/src/app/library/actions.rs) → [Session::apply_browser_insert](../../apps/rizzdaw/src/session/library.rs) or delayed preset. [Library](../../apps/rizzdaw/src/app/library.rs) `preview` / `stop` / `poll` uses [audition::forge / effect](../../apps/rizzdaw/src/app/library/audition.rs). | **Partial.** egui per-pass mailboxes, tour `replay` / `take_replay`, preference I/O and [Welcome](../../apps/rizzdaw/src/welcome.rs) style jobs need adapters. Preserve latest-request cancellation, bounded decoding, private preview audio, stale-target checks and Recents only on successful delivery. |
+| Modulation, automation and parameter display | [FilterCard](../../crates/rizz-ui/src/vm/filter.rs), [help::card / hover](../../crates/rizz-ui/src/vm/help.rs), [Forge draft modulation](../../crates/rizz-ui/src/vm/forge/modulation.rs) | `FilterCard::commands(Intent::Drag / Set)` yields `EditCommand`s for a `DeviceId`. `Draft::pattern` / `route` use key / matrix slot. Persist effect lanes by device and `Parameter` (builtin kind/key or plugin ID/parameter ID); Forge by owner, slot and registry key; rack macro by owner and target. | [Session::arm_lane / commit_lane](../../apps/rizzdaw/src/session/lanes.rs), [touch_forge_control / commit_forge_lane](../../apps/rizzdaw/src/session/lanes/forge.rs), [rack lanes::commit](../../apps/rizzdaw/src/session/rack/lanes.rs) | **Partial.** Graph gestures and write passes live in egui editors. Preserve point validation, direct vs mapped ownership, discard/preview reset and Forge reprint guards. Forge matrix editing does not provide a general track modulation editor. |
+| Mixer, sends, returns and sidechains | [mixer::Strip, SendSlot, Duck](../../crates/rizz-ui/src/vm/mixer.rs); [Layout::arrange](../../crates/rizz-ui/src/vm/mixer/layout.rs) folds by `TrackId` | `Intent { revision, track, action }`: `Send` index plus optional target/dB/pre, `Duck` source and tap, `Key` device and optional source track, `Add(ReturnKind)`. Index valid only for the checked strip revision. | [Session::mixer_strips / apply_mixer_intent](../../apps/rizzdaw/src/session/mix.rs) → `Strip::accepts`, `v2::Patch::read`, `commit_mix` / `add_return`; `apply_routing_recipe` and `set_mix_patch` are separate paths. | **Routing VM available.** Host resolves selection, output edits, recipes and window placement. Revalidate device/key capability and graph before history; retain all sends and tap modes. Never reconstruct v2 from a single displayed send. |
+| MIDI editing and composition | No roll VM. [MidiStudio](../../apps/rizzdaw/src/midi.rs) has `notes`, `revision`, `save` / `restore`; [Generator::pattern](../../apps/rizzdaw/src/midi/generate.rs) uses [compose::generate](../../crates/rizz-engine/src/compose.rs). | Edit pitch, start/duration ticks and velocity in the draft. Bind updates to `ClipId` and original `Source(Arc<Clip>)`, destination to `TrackId`; note indices are local to one draft revision. | [Studio::open_selected_midi / submit_midi / add_midi_to_track / poll_pattern](../../apps/rizzdaw/src/studio/pattern.rs) → `Session::import_pattern` | **App-local.** Separate [roll](../../apps/rizzdaw/src/midi/roll.rs) hit tests from note transforms and draft history. Keep linked-source checks, timeline rebase, freeze protection and asynchronous backing publication in the controller. |
+| Agent proposals and review | No proposal VM. [Review](../../apps/rizzdaw/src/link/proposals/mod.rs) owns receipts for `clip_gain.v1`; [ClipGain](../../apps/rizzdaw-cli/src/clip_gain.rs) supplies the planned change. | `Request::parse` / `Review::execute`: page, submit or poll. Pairing epoch and operation UUID scope a receipt; expected generation and `ClipId` bind the gain. Only local review decides. | `Review::show` / `refresh` / `decide` → `ClipGain::command` → `Session::edit_clip_properties`; [preview](../../apps/rizzdaw/src/link/proposals/preview.rs) has separate cancellation. | **App-local.** Split egui decision controls from authenticated pairing, deadlines and re-planning. Four pending, 128 receipts, 120 s review window. Cancel preview before deciding; report audio update separately from edit acceptance. |
+
+## Proposed frontend-independent controller contract
+
+1. **Project.** A UI-thread controller returns immutable snapshots tagged with
+   `Session::studio_epoch()` and `edit_generation()`. Reopening changes epoch;
+   Save As can retain it, so file jobs also pin path and source. An open
+   gesture has no stable edit generation. Display names and list positions
+   are not persistent selectors.
+2. **Dispatch.** Extract typed feature intents and projections into a small
+   UI-free library with core IDs and DSP descriptors. Keep `rizz_ui::vm`
+   re-exports for existing callers. Wrap validated v1 payloads at the boundary;
+   keep `egui::Context`, focus, viewport, file dialogs and network tokens out.
+   A host adapter can translate to [UiModel::apply / ModelAction](../../crates/rizz-ui/src/model/mod.rs)
+   or the specialized entry points above. Recheck generation, target and
+   permissions at dispatch and completion. Return typed outcomes such as
+   unchanged, pending(job ID), committed(new generation), stale or failed.
+3. **Undo.** Keep one document history in [DocumentController](../../crates/rizz-ui/src/model/controller.rs).
+   Pair `BeginGesture` / `EndGesture` around continuous edits; use `edit_batch`
+   for an atomic command group. Cancel an uncommitted draft by dropping the
+   draft, not by undoing someone else's edit. Workers return private results;
+   the owning controller publishes once (`replace_forge_print` checks both
+   snapshot and generation). Route `Undo` / `Redo` through the host, refresh
+   projections and reject stale completions even if Undo restored the same Arc.
+
+## What can be displayed today
+
+- Track-level modulation authoring has a separate recipe path:
+  [modulate::append](../../apps/rizzdaw-cli/src/agent/edit/modulate.rs) resolves
+  targets and validates the graph. A shared editor would need typed source,
+  slot and destination edits plus those checks before committing a change.
+- [EngineHandle](../../crates/rizz-engine/src/handle.rs) exposes `status`,
+  `pop_meter`, `pop_scope` and `read_scope`. [Default capacities](../../crates/rizz-engine/src/config.rs)
+  are 4,096 meter frames and 65,536 scope samples. [MeterFrame](../../crates/rizz-core/src/engine_api.rs)
+  gives stereo peak/RMS for post-fader `TrackId` or master; scope is mono
+  master. Full queues lose updates. Have one [host drain](../../apps/rizzdaw/src/audio.rs)
+  and fan out snapshots, not competing consumers per window.
+- [RenderPlan::modulation_range / rack_macro_ranges](../../crates/rizz-engine/src/modulators/inserts.rs)
+  give optional normalized low/base/high travel for supported built-ins and
+  eight macro slots. [Desktop binding](../../apps/rizzdaw/src/app.rs) uses live
+  parameters. Bounds are not measured extrema; draft waveforms and filter
+  responses are local simulations. No general per-voice Forge trace or
+  sample-by-sample modulation stream follows from these APIs. If needed,
+  propose fixed-capacity, decimated, generation-tagged observations with
+  drop-on-full behavior; no callback allocation, locks or UI calls ([SPEC §4.1](../SPEC.md)).
+
+## Rune source coupling and staged extraction (proposal)
+
+Read-only comparison: `313d829441b8411d6cf64678cfe27f8248bc0969`. Paths here
+are relative to that tree's `experimental/rune/`, a separate Cargo workspace.
+`src/controller/record/native.rs` uses `#[path]` for six desktop capture files:
+[device](../../apps/rizzdaw/src/capture/device.rs), [guide](../../apps/rizzdaw/src/capture/guide.rs),
+[input](../../apps/rizzdaw/src/capture/input.rs), [metronome](../../apps/rizzdaw/src/capture/metronome.rs),
+[progress](../../apps/rizzdaw/src/capture/progress.rs) and [worker](../../apps/rizzdaw/src/capture/worker.rs)
+(links show desktop counterparts at this baseline). These compile against the
+importer's `super::` names. The adapter mirrors [desktop capture](../../apps/rizzdaw/src/capture.rs)
+types including `Preferences`, `Live`, `Recorder`, `Saved`, `Part`, `Batch`
+and the WAITING/TAKING/CANCELLED race. `record.rs` excludes `native` under
+`cfg(test)` and injects input, so its unit tests alone cannot catch adapter drift.
+Also inventory `src/controller/ideas.rs` → `coach/{load,plan}.rs` and
+`src/studio/link.rs` → `link/{pairing,server}.rs` separately from audio.
+
+1. Pin parity cases before moving code: device ID, count-in and punch,
+   stop vs first sample, loss/split files, final drain, verified WAVs and
+   retained failure paths. Exercise both normal configurations as well as
+   injected tests; isolate desktop journey fixtures and test-only imports.
+2. Move capture types, atomics, queue ownership, device selection and writer
+   together behind a headless capture library (or dedicated `rizz-audio-io`
+   boundary). Expose typed settings, progress, stop/cancel and joined batch
+   results. Keep CPAL backend/patch versions aligned in both workspaces.
+   Preserve desktop recovery and Rune's stricter `Batch::delivery` rejection
+   of partial/split passes. Keep `Capture::start_configured`, `poll`, `commit`
+   and desktop `Recorder` as adapters; document insertion stays host-owned.
+3. Replace cross-tree includes one consumer at a time after parity checks;
+   keep compatibility facades until both compile. Extract coach planning and
+   authenticated link transport separately, retaining local approval policy.
+
+## Score-wire compatibility
+
+`414268d83b98b4a82b89373b98ffdaf90b95b492` introduced
+[rizz-score-wire](../../crates/rizz-score-wire/src/lib.rs) for [CR-014](../changes/CR-014.md).
+The fetched Rune tree lacks this crate. Integrate its workspace declaration,
+consumer manifests and lock resolution together; a frontend should consume
+the matching engine and persistence stack rather than parse scores itself.
+
+`field` compares decoded names and rejects repeats of the requested field;
+`elements` visits original JSON token slices. `entries` bounds the encoded
+`org.rizzdaw.forge-score` to 1 MiB, 256 object entries, 128 KiB each. Byte
+offsets preserve internal whitespace and escapes without globally enabling
+`raw_value`. This is worker-side admission, not full score validation.
+[Persistence](../../crates/rizz-persist/src/project/score_bounds.rs) protects
+rejected bytes against promotion by compaction; [engine score reading](../../crates/rizz-engine/src/forge_score.rs)
+checks source semantics. Keep the v1 single backing clip, opaque inactive
+unknown data and verified print fallback. Test exact/over limits, escaped
+duplicates, unrelated save/reopen and vendor passthrough from original bytes;
+a parsed JSON map cannot recover lost duplicates or token lengths.
