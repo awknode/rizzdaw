@@ -923,11 +923,13 @@ fn browser_enter_guards_pending_import_and_clean_open_changes_epoch_once() {
         let epoch = app.session.studio_epoch();
         assert_eq!(app.session.undo_len(), 0);
         assert_eq!(app.session.is_dirty(), pending);
+        let recent = app.session.settings.sound_recent.clone();
         h.key_press(egui::Key::Enter);
         h.run_steps(4);
         let app = h.state().as_ref().unwrap();
         assert_eq!(app.shell.unsaved_dialog_open(), pending);
         if pending {
+            assert_eq!(app.session.settings.sound_recent, recent);
             h.get_by_label("Cancel").click();
             h.run_steps(4);
             let app = h.state().as_ref().unwrap();
@@ -952,8 +954,76 @@ fn browser_enter_guards_pending_import_and_clean_open_changes_epoch_once() {
             assert_eq!(app.session.studio_epoch(), epoch + 1);
             assert_eq!(app.session.project_path(), Some(song.as_path()));
             assert!(app.session.document().track(id).is_some());
+            assert_eq!(
+                app.session.settings.sound_recent.as_slice(),
+                [song.to_str().unwrap()]
+            );
         }
     }
+}
+
+#[test]
+fn browser_project_origin_survives_guard_and_palette_open_preserves_sound_slots() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let ctx = egui::Context::default();
+    let (mut app, _) = setup(&ctx, dir.path());
+    let song = dir.path().join("Choice.rizz");
+    let path = song.display().to_string();
+    app.session.save_as(&song).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while app.session.is_saving() {
+        assert!(std::time::Instant::now() < deadline);
+        app.session.tick().unwrap();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let mut item = Sample::new(path.clone(), "Choice.rizz");
+    item.kind = SoundKind::Project;
+    app.files.view.samples = Arc::new(vec![item]);
+    let full: Vec<_> = (0..64).map(|i| format!("{i}.wav")).collect();
+    app.files.view.recent = Arc::new(full.clone());
+    app.session.settings.sound_recent.clone_from(&full);
+    let epoch = app.session.studio_epoch();
+    app.session
+        .apply(ModelAction::OpenRecent(path.clone()))
+        .unwrap();
+    app.actions(None).unwrap();
+    assert_eq!(app.session.studio_epoch(), epoch + 1);
+    assert_eq!(app.session.settings.sound_recent, full);
+    assert_eq!(*app.files.view.recent, full);
+
+    app.shell.open_song(
+        dir.path().join("Missing.rizz").display().to_string(),
+        &mut app.session,
+    );
+    assert!(app.actions(None).is_err());
+    assert_eq!(app.session.settings.sound_recent, full);
+
+    app.session
+        .apply(ModelAction::Edit(EditCommand::AddTrack {
+            id: TrackId::new(),
+            name: "Temporary".into(),
+            color: Rgb::new(1, 2, 3),
+            index: None,
+        }))
+        .unwrap();
+    app.shell.open_song(path.clone(), &mut app.session);
+    let continuation = app.shell.pending_guard().unwrap();
+    assert_eq!(app.session.settings.sound_recent, full);
+    app.session
+        .save_as(dir.path().join("Temporary.rizz"))
+        .unwrap();
+    while app.session.is_saving() {
+        assert!(std::time::Instant::now() < deadline);
+        app.session.tick().unwrap();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(!app.session.is_dirty());
+    app.shell.resume_after_save(continuation, &mut app.session);
+    app.actions(None).unwrap();
+    assert_eq!(app.session.studio_epoch(), epoch + 2);
+    assert_eq!(app.session.settings.sound_recent.len(), 64);
+    assert_eq!(app.session.settings.sound_recent[0], path);
+    assert_eq!(app.session.settings.sound_recent[1..], full[..63]);
 }
 
 #[test]

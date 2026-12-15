@@ -812,7 +812,9 @@ impl UiModel for DocumentController {
                 .map_err(|e| e.to_string())
                 .map(|()| None),
             ModelAction::InsertDevice(name) => self.insert_device(&name),
-            ModelAction::OpenRecent(_) => Err("Opening projects is wired in the app".to_owned()),
+            ModelAction::OpenRecent(_) | ModelAction::OpenBrowserSong(_) => {
+                Err("Opening projects is wired in the app".to_owned())
+            }
             ModelAction::Command(id) => match id {
                 CommandId::Undo => self.apply(ModelAction::Undo),
                 CommandId::Redo => self.apply(ModelAction::Redo),

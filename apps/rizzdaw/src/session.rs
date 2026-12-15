@@ -1053,6 +1053,7 @@ impl Session {
             }
             A::InsertDevice(name) => A::Edit(self.insert(&name)?),
             A::OpenRecent(_)
+            | A::OpenBrowserSong(_)
             | A::Command(
                 CommandId::NewProject
                 | CommandId::OpenProject

@@ -558,6 +558,7 @@ impl RizzUi {
             GuardedAction::New => model.apply(ModelAction::Command(CommandId::NewProject)),
             GuardedAction::Open => model.apply(ModelAction::Command(CommandId::OpenProject)),
             GuardedAction::OpenRecent(f) => model.apply(ModelAction::OpenRecent(f)),
+            GuardedAction::OpenBrowserSong(f) => model.apply(ModelAction::OpenBrowserSong(f)),
             GuardedAction::Close => {
                 self.allow_close = true;
                 self.close_confirmed = true;

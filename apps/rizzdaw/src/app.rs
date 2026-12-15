@@ -463,6 +463,12 @@ impl RizzApp {
 
     fn actions(&mut self, guard: Option<GuardedAction>) -> Result<(), String> {
         for action in std::mem::take(&mut self.session.requests) {
+            // Normalize before replacement checks. Only the origin of the
+            // successful-use receipt differs from a palette project open.
+            let (action, browser_song) = match action {
+                ModelAction::OpenBrowserSong(path) => (ModelAction::OpenRecent(path), true),
+                other => (other, false),
+            };
             match action {
                 ModelAction::Command(CommandId::NewProject) => self.session.new_confirmed()?,
                 ModelAction::Command(CommandId::OpenProject) => {
@@ -476,11 +482,13 @@ impl RizzApp {
                 ModelAction::OpenRecent(path) => {
                     self.files.stop();
                     self.session.open_confirmed(Path::new(&path))?;
-                    self.files.remember(&path);
-                    self.session
-                        .settings
-                        .sound_recent
-                        .clone_from(&self.files.view.recent);
+                    if browser_song {
+                        self.files.remember(&path);
+                        self.session
+                            .settings
+                            .sound_recent
+                            .clone_from(&self.files.view.recent);
+                    }
                 }
                 ModelAction::Command(CommandId::Save | CommandId::SaveAs) => {
                     let path = if matches!(action, ModelAction::Command(CommandId::Save)) {

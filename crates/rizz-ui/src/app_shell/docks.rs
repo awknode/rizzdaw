@@ -203,7 +203,7 @@ impl super::RizzUi {
 
     /// Same guard and continuation as a project from the palette.
     pub fn open_song(&mut self, path: String, model: &mut dyn UiModel) {
-        self.guard(super::GuardedAction::OpenRecent(path), model);
+        self.guard(super::GuardedAction::OpenBrowserSong(path), model);
     }
     pub fn project_docks(&mut self, input: DockInput) {
         self.docks.live = Some(input);

@@ -371,7 +371,7 @@ impl UiModel for MockModel {
                 self.doc.tempo_bpm = bpm.clamp(20.0, 999.0);
                 self.dirty = true;
             }
-            ModelAction::OpenRecent(name) => {
+            ModelAction::OpenRecent(name) | ModelAction::OpenBrowserSong(name) => {
                 *self = Self::demo(32);
                 return Ok(Some(format!("Opened “{name}”")));
             }
