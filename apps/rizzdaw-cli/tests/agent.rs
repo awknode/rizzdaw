@@ -335,6 +335,49 @@ fn saved_forge_lane_reprint_preserves_overlapping_sources_and_rejects_stale_wrap
 }
 
 #[test]
+fn forge_plan_shares_the_last_bytes_of_the_recipe_budget_with_attached_wavs() {
+    let s = Session::new();
+    let mut source = s.data("in.rizz.json");
+    source["project"]["tempo_bpm"] = json!(120);
+    source["project"]["sample_rate_hint"] = json!(192000);
+    let lead = &mut source["project"]["tracks"][0];
+    lead["devices"] = json!([]);
+    // At 120 BPM the final note ends at tick 26,160, or 13.625 s.
+    // 43.625 s with tail at stereo 192 kHz float32 = 67,008,000 bytes.
+    // With a 4 KiB reservation this leaves exactly 96,768 bytes of 64 MiB.
+    lead["clips"][0]["start_ticks"] = json!(25920);
+    fs::write(s.0.join("in.rizz.json"), source.to_string()).unwrap();
+    for (name, count) in [("fits.wav", 48362), ("over.wav", 48363)] {
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 48000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut wav = hound::WavWriter::create(s.0.join(name), spec).unwrap();
+        for _ in 0..count {
+            wav.write_sample(0_i16).unwrap();
+        }
+        wav.finalize().unwrap();
+    }
+    assert_eq!(fs::metadata(s.0.join("fits.wav")).unwrap().len(), 96768);
+    let synth = json!({"op":"forge","track":"Lead","preset":"Wobble 1/8T"});
+    let audio = |name: &str| json!({"op":"audio","name":"New audio","file":name});
+    let fits = json!({"version":1,"actions":[synth,audio("fits.wav")]}).to_string();
+    s.call(&["plan", "in.rizz.json", "-"], &fits, true);
+    for (index, actions) in [
+        (0, json!([synth, audio("over.wav")])),
+        (1, json!([audio("over.wav"), synth])),
+    ] {
+        let recipe = json!({"version":1,"actions":actions}).to_string();
+        let err = s.call(&["plan", "in.rizz.json", "-"], &recipe, false);
+        assert_eq!(err["error"]["index"], index);
+        assert!(err["error"]["message"].as_str().unwrap().contains("64 MiB"));
+    }
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 3);
+}
+
+#[test]
 fn opaque_forge_rack_is_inert_and_round_trips_through_unrelated_edits() {
     const RACK: &str = rizz_engine::forge_node::lanes::RACK_KEY;
     for opaque in [
