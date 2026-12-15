@@ -3,6 +3,74 @@ use crate::vm::forge::{Mapping, Target};
 use egui_kittest::{Harness, kittest::Queryable};
 use rizz_core::{DeviceId, TrackId};
 
+#[test]
+fn forge_editor_pages_1280x720() {
+    use crate::vm::forge::{Preset, analysis::Frames};
+    use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
+    use rizz_dsp::forge::recipes;
+    let Some(path) = std::env::var_os("RIZZ_FORGE_CAPTURE") else {
+        return;
+    };
+    let folder = std::path::PathBuf::from(path);
+    assert!(folder.is_absolute());
+    std::fs::create_dir(&folder).expect("choose a fresh capture directory");
+    let mut editor = Editor::default();
+    let mut draft = fixture();
+    let maps = mappings();
+    let presets = [Preset {
+        name: draft.name().into(),
+        patch: draft.patch().clone(),
+        mappings: maps.clone(),
+    }];
+    let basic = recipes::find("Basic").unwrap();
+    let first = Frames::build(basic);
+    let waveform = first.samples(0.5);
+    let second = &recipes::ALL[4];
+    draft.set("osc2.table", json!(second.name)).unwrap();
+    draft.set_plain("osc2.pos", 0.625).unwrap();
+    draft.set("filter2.mode", json!("high")).unwrap();
+    draft.set_plain("filter2.cutoff", 125.).unwrap();
+    editor.sound.frames = [Some(first), Some(Frames::build(second))];
+    let renderer = WgpuTestRenderer::from_render_state(create_render_state(
+        default_wgpu_setup(),
+        egui_wgpu::RendererOptions::PREDICTABLE,
+    ));
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 720.))
+        .with_step_dt(1. / 60.)
+        .with_context_setup(theme::install)
+        .renderer(renderer)
+        .build_ui_state(
+            move |ui, (editor, draft): &mut (Editor, Draft)| {
+                editor.show(
+                    ui,
+                    draft,
+                    Inputs {
+                        presets: &presets,
+                        waveform: &waveform,
+                        mappings: &maps,
+                    },
+                );
+            },
+            (editor, draft),
+        );
+    for (page, file) in [
+        (Page::Simple, "simple"),
+        (Page::Oscillators, "oscillators"),
+        (Page::Filter, "filter"),
+        (Page::Mod, "mod"),
+    ] {
+        h.state_mut().0.page = page;
+        h.event(egui::Event::PointerGone);
+        h.run_steps(12);
+        let frame = h.render().expect("Forge editor snapshot");
+        assert_eq!(frame.dimensions(), (1280, 720));
+        frame
+            .save(folder.join(format!("{file}-1280x720.png")))
+            .unwrap();
+    }
+}
+
 fn fixture() -> Draft {
     Draft::new(Target{track:TrackId::new(),slot:DeviceId::new(),revision:14},json!({"version":1,"preset":"Wobble 1/8T","set":{
         "osc1.table":"Basic","osc1.pos":0.5,"osc1.level":0.45,"filter1.mode":"low","filter1.cutoff":0.534,"filter1.resonance":0.35,
