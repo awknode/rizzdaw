@@ -43,6 +43,9 @@ impl Song {
         Self { dir, doc }
     }
     fn call(&self, actions: &Value, apply: bool, ok: bool) {
+        self.recipe(&json!({"version":1,"actions":actions}), apply, ok);
+    }
+    fn recipe(&self, recipe: &Value, apply: bool, ok: bool) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"));
         if apply {
             command.args(["apply", "in.rizz", "-", "out.rizz"]);
@@ -60,14 +63,10 @@ impl Song {
             .stdin
             .take()
             .unwrap()
-            .write_all(
-                json!({"version":1,"actions":actions})
-                    .to_string()
-                    .as_bytes(),
-            )
+            .write_all(recipe.to_string().as_bytes())
             .unwrap();
         let result = child.wait_with_output().unwrap();
-        assert_eq!(result.status.success(), ok, "{actions}: {result:?}");
+        assert_eq!(result.status.success(), ok, "{recipe}: {result:?}");
         let reply: Value =
             serde_json::from_slice(if ok { &result.stdout } else { &result.stderr }).unwrap();
         assert_eq!(reply["ok"], ok);
@@ -88,6 +87,286 @@ impl Song {
         assert_eq!(before, fs::read(input).unwrap());
     }
 }
+
+#[test]
+fn flow_limit_counts_later_tracks_and_allows_replacement_and_clear() {
+    use rizz_engine::automation::{Lane, Lanes, Parameter, Point, Shape};
+
+    let mut song = Song::new();
+    // 63 independent controls live after the two tracks edited below.
+    for n in 0..9 {
+        let mut bank = Lanes::default();
+        let mut devices = Vec::new();
+        for _ in 0..7 {
+            let device = DeviceId::new();
+            let kind = BuiltinKind::Filter;
+            devices.push(DeviceSlot::new(device, DeviceKind::Builtin(kind)).into());
+            bank.lanes.push(Lane {
+                device,
+                parameter: Parameter::Builtin {
+                    kind,
+                    key: "freq_hz".into(),
+                },
+                points: vec![Point {
+                    tick: 0,
+                    value: 300.,
+                    shape: Shape::Linear,
+                }],
+            });
+        }
+        let track = Track::new(TrackId::new(), format!("Later {n}"), Rgb::new(40, 60, 80))
+            .with_devices(devices);
+        let data = bank.apply(&track).unwrap();
+        song.doc = song.doc.with_track(track.with_passthrough(data).into());
+    }
+    save_atomic(
+        &song.dir.path().join("in.rizz"),
+        &song.doc,
+        &Default::default(),
+        &NoCodec,
+        &Default::default(),
+    )
+    .unwrap();
+    let add = generated("triangle");
+    let kick = json!({"op":"automate","track":"Kick","target":"device:Filter/freq_hz",
+                      "points":[{"tick":0,"value":440}]});
+    let over = json!([add, kick]);
+    song.call(&over, false, false);
+    song.reject(over);
+    let clear =
+        json!({"op":"automate","track":"Bass","target":"device:Filter/freq_hz","points":[]});
+    let reopened = song.run(json!([add, generated("square"), clear, kick]));
+    let counts: Vec<_> = reopened
+        .tracks()
+        .iter()
+        .map(|t| Lanes::read(t).unwrap().lanes.len())
+        .collect();
+    assert_eq!(counts, [0, 1, 7, 7, 7, 7, 7, 7, 7, 7, 7]);
+}
+
+#[test]
+fn discovery_matches_closed_variants_and_default_expansion() {
+    let s = Song::new();
+    let out = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
+        .arg("actions")
+        .current_dir(s.dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let catalog: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let spec = |name: &str| {
+        catalog["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["op"] == name)
+            .unwrap()
+    };
+    let motion = spec("modulate");
+    assert_eq!(motion["required"], json!(["track", "source", "targets"]));
+    let variants = motion["fields"]["source"]["oneOf"].as_array().unwrap();
+    assert_eq!(variants.len(), 3);
+    for v in variants {
+        let props = &v["properties"];
+        assert_eq!(v["additionalProperties"], false);
+        let mut src = json!({"type":props["type"]["const"]});
+        match src["type"].as_str().unwrap() {
+            "lfo" => {
+                assert_eq!(props["shape"]["default"], "sine");
+                assert_eq!(props["sync"]["default"], "1/4");
+                assert_eq!(props["pattern"]["properties"]["mode"]["default"], "reset");
+            }
+            "steps" => {
+                s.reject(json!([route(src.clone())]));
+                src["steps"] = json!([0, 1]);
+                assert_eq!(props["steps"]["maxItems"], 64);
+            }
+            "follower" => {
+                s.reject(json!([route(src.clone())]));
+                src["from"] = json!("Kick");
+                assert_eq!(props["attack_ms"]["default"], 10);
+                assert_eq!(props["release_ms"]["default"], 100);
+            }
+            _ => panic!("unexpected variant"),
+        }
+        s.call(&json!([route(src.clone())]), false, true);
+        src["extra"] = json!(true);
+        s.reject(json!([route(src)]));
+    }
+    let automation = spec("automate");
+    assert_eq!(automation["oneOf"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        automation["fields"]["points"]["items"]["additionalProperties"],
+        false
+    );
+    assert_eq!(
+        automation["fields"]["generator"]["then"]["required"],
+        json!(["steps"])
+    );
+    for field in ["lane", "points"] {
+        let mut op = generated("square");
+        op[field] = if field == "lane" {
+            json!("volume")
+        } else {
+            json!([])
+        };
+        s.reject(json!([op]));
+    }
+    for (field, value) in [
+        ("to_tick", json!(i64::MAX)),
+        ("min", json!(-1e100)),
+        ("period", json!("1/128")),
+    ] {
+        let mut op = generated("triangle");
+        op["generator"][field] = value;
+        s.reject(json!([motion["example"], op]));
+    }
+    let mut dense = generated("steps");
+    dense["generator"]["period"] = json!("1/64T");
+    dense["generator"]["steps"] = json!(vec![0.5; 64]);
+    s.reject(json!([dense]));
+    s.recipe(
+        &json!({"version":1,"revision":"0".repeat(64),"actions":[motion["example"]]}),
+        true,
+        false,
+    );
+    assert!(!s.dir.path().join("out.rizz").exists());
+}
+
+#[test]
+fn duplicate_names_require_uuid_and_aliases_cannot_duplicate_a_destination() {
+    let s = Song::new();
+    let bass = &s.doc.tracks()[0];
+    let first = bass.devices()[0].clone();
+    let second = DeviceSlot::new(DeviceId::new(), DeviceKind::Builtin(BuiltinKind::Filter));
+    let edited = (**bass)
+        .clone()
+        .with_devices(vec![first.clone(), second.into()]);
+    let other = Track::new(TrackId::new(), "Kick", Rgb::new(1, 2, 3));
+    let doc =
+        s.doc
+            .clone()
+            .with_tracks(vec![edited.into(), s.doc.tracks()[1].clone(), other.into()]);
+    save_atomic(
+        &s.dir.path().join("in.rizz"),
+        &doc,
+        &Default::default(),
+        &NoCodec,
+        &Default::default(),
+    )
+    .unwrap();
+    s.reject(json!([generated("triangle")]));
+    let mut action = route(json!({"type":"follower","from":"Kick"}));
+    action["targets"][0]["device"] = json!(first.id());
+    s.reject(json!([action]));
+    action["source"]["from"] = json!(doc.tracks()[1].id());
+    s.call(&json!([action]), false, true);
+    let other = Song::new();
+    let mut repeated = route(json!({"type":"lfo"}));
+    let mut alias = repeated["targets"][0].clone();
+    alias["device"] = json!(other.doc.tracks()[0].devices()[0].id());
+    repeated["targets"].as_array_mut().unwrap().push(alias);
+    other.reject(json!([repeated]));
+}
+
+// Feed the reopened controls a 3 kHz square on the left, and a right-only
+// follower key beginning at tick 240. No decoded files or synth are needed.
+fn render_controls(mut doc: Document) -> Vec<f32> {
+    use rizz_core::{Clip, ClipId, MediaId, MediaRef, Ticks, document::Blake3Hex};
+    use rizz_engine::{
+        DspProcessorFactory, EngineConfig, MediaBuffer, MediaProvider, NoPlugins, OfflineRenderer,
+        VecMediaBuffer, compile,
+    };
+    use std::sync::Arc;
+    struct Signals;
+    impl MediaProvider for Signals {
+        fn decoded(&self, m: &MediaRef, _: u32) -> Option<Arc<dyn MediaBuffer>> {
+            let pcm = if m.path_absolute() == "Bass" {
+                (0..24000)
+                    .map(|i| if i % 16 < 8 { 0.4 } else { -0.4 })
+                    .collect()
+            } else {
+                vec![0.9; 24000]
+            };
+            Some(Arc::new(VecMediaBuffer::mono(pcm)))
+        }
+    }
+    let mut tracks = doc.tracks().to_vec();
+    for (i, t) in tracks.iter_mut().enumerate() {
+        let id = MediaId::new();
+        let m = MediaRef::new(
+            id,
+            t.name(),
+            Blake3Hex::new("11".repeat(32)).unwrap(),
+            1,
+            48000,
+            24000,
+        )
+        .unwrap();
+        doc = doc.with_media(m.into());
+        let c = Clip::new(
+            ClipId::new(),
+            id,
+            Ticks(if i == 0 { 0 } else { 240 }),
+            Ticks(960),
+        )
+        .unwrap();
+        *t = Arc::new(
+            (**t)
+                .clone()
+                .with_clip(c.into())
+                .with_pan(if i == 0 { -1. } else { 1. })
+                .unwrap(),
+        );
+    }
+    let doc = doc.with_tracks(tracks);
+    let plan = compile(
+        &doc,
+        &Signals,
+        &DspProcessorFactory::new(),
+        &NoPlugins,
+        EngineConfig::new(48000, 256),
+    )
+    .unwrap();
+    assert!(plan.report().warnings.is_empty());
+    let mut driver = OfflineRenderer::new(Arc::new(plan), 256).unwrap();
+    let mut l = vec![0.; 20000];
+    let mut r = l.clone();
+    driver.render_into(&mut l, &mut r);
+    assert!(!driver.engine_mut().is_faulted());
+    l
+}
+
+#[test]
+fn reopened_lfo_follower_and_generated_lane_change_audio_on_the_musical_grid() {
+    let baseline = render_controls(Song::new().doc);
+    let render = |ops| render_controls(Song::new().run(ops));
+    let energy = |x: &[f32], at: usize| x[at..at + 512].iter().map(|v| v.abs()).sum::<f32>() / 512.;
+    assert!(energy(&baseline, 3000) > 0.001);
+    let lfo = render(json!([route(json!({"type":"lfo","shape":"square"}))]));
+    // Quarter-note clock at 120 BPM: high before 12000, low afterwards.
+    assert!(energy(&lfo, 9000) > energy(&baseline, 9000) * 2.);
+    assert!(energy(&lfo, 16000) < energy(&baseline, 16000) * 0.5);
+    let follow = render(json!([route(json!({"type":"follower","from":"Kick"}))]));
+    assert_eq!(&follow[..6000], &baseline[..6000]);
+    assert!(energy(&follow, 9000) > 2. * energy(&baseline, 9000));
+    let mut lane = generated("square");
+    lane["generator"] =
+        json!({"shape":"square","period":"1/4","from_tick":0,"to_tick":960,"min":100,"max":12000});
+    let moved = render(json!([lane]));
+    assert!(energy(&moved, 9000) > energy(&moved, 16000) * 10.);
+    let clear =
+        json!({"op":"automate","track":"Bass","target":"device:Filter/freq_hz","points":[]});
+    let cleared = render(json!([lane, clear]));
+    assert_eq!(
+        baseline
+            .iter()
+            .zip(cleared)
+            .position(|(a, b)| a.to_bits() != b.to_bits()),
+        None
+    );
+}
+
 fn route(source: Value) -> Value {
     json!({"op":"modulate","track":"Bass","source":source,"targets":[{"device":"Filter","param":"freq_hz","depth":0.5}]})
 }
