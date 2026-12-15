@@ -6,7 +6,7 @@ use rizz_core::{
 };
 use rizz_persist::{NoCodec, encode_rizz};
 use rizzdaw_cli::Staging;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     fs,
     process::{Command, Output},
@@ -165,6 +165,57 @@ fn pinned_master_track_and_bundled_critique_are_real_and_read_only() {
             .to_string(),
         rev
     );
+}
+
+#[test]
+fn enabled_forge_is_reviewed_as_its_compatibility_print() {
+    let song = Song::new();
+    let root = song.root.path();
+    let mut input =
+        rizz_persist::project::to_json_value(&song.doc, &Default::default(), &NoCodec).unwrap();
+    input["project"]["tracks"][0]["clips"][0]["org.rizzdaw.pattern"] = json!({
+        "version":1,"instrument":"synth","midi":{
+            "version":1,"bars":1,"step":240,"root":0,"scale":"Major","tone":"Silk",
+            "notes":[{"key":60,"start":0,"duration":1920,"velocity":90}]}
+    });
+    fs::write(root.join("input.rizz.json"), input.to_string()).unwrap();
+    let recipe =
+        json!({"version":1,"actions":[{"op":"forge","track":"Lead","preset":"Crosswalk"}]});
+    fs::write(root.join("recipe.json"), recipe.to_string()).unwrap();
+    let applied = song.call(&["apply", "input.rizz.json", "recipe.json", "snapshot.rizz"]);
+    assert!(applied.status.success(), "{applied:?}");
+
+    let path = root.join("snapshot.rizz");
+    let bytes = fs::read(&path).unwrap();
+    let rev = blake3::hash(&bytes).to_string();
+    let loaded = rizz_persist::decode_any(&bytes, &NoCodec).unwrap();
+    let track = &loaded.document.tracks()[0];
+    assert!(track.native_instrument().is_none());
+    let fields: Value = serde_json::from_str(track.passthrough().as_json().unwrap()).unwrap();
+    assert_eq!(fields["org.rizzdaw.forge"]["enabled"], true);
+    assert_eq!(fields["org.rizzdaw.forge"]["patch"]["preset"], "Crosswalk");
+    let print = &loaded.document.media()[&track.clips()[0].media()];
+    let wav = root.join(print.path_relative().unwrap());
+    assert_ne!(wav, root.join("audio/active.wav"));
+
+    // The review reader uses BuiltinParamCodec. Compare with the same WAV
+    // and mixer after removing the opaque instrument from a control project.
+    let heard = song.report(&rev, &["--track", "Lead"]);
+    assert!(heard["summary"]["sample_peak_dbfs"].as_f64().unwrap() > -60.);
+    let critique = song.report(&rev, &["--style", "minimal"]);
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    let plain = (**track).clone().with_passthrough(Default::default());
+    let control = (*loaded.document)
+        .clone()
+        .with_tracks(vec![Arc::new(plain)]);
+    let plain_rev = song.save(&control);
+    assert_eq!(heard, song.report(&plain_rev, &["--track", "Lead"]));
+    assert_eq!(critique, song.report(&plain_rev, &["--style", "minimal"]));
+
+    fs::write(path, bytes).unwrap();
+    fs::remove_file(wav).unwrap();
+    song.refuses(&["--revision", &rev]);
+    song.refuses(&["--revision", &rev, "--style", "minimal"]);
 }
 
 #[test]
