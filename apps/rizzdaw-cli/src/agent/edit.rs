@@ -17,9 +17,12 @@ mod audio;
 mod automate;
 mod forge_rack;
 mod modulate;
+pub(super) mod riser;
+mod wobble;
 
 pub(super) use arrangement::inspect_crossfade;
 pub(super) use audio::AudioInputs;
+pub(super) use wobble::wobble;
 
 fn message(error: impl ToString) -> String {
     error.to_string()
@@ -166,29 +169,33 @@ fn clip(doc: &Arc<Document>, a: &Value) -> Result<Arc<Document>, String> {
 }
 
 fn automate_device(doc: &Document, index: usize, action: &Value) -> Result<Track, String> {
-    use rizz_engine::automation::{Lanes, MAX_LANES};
-
     let updated = automate::device(&doc.tracks()[index], action)?;
     // Let a user remove data even from an over-budget project. For writes,
     // count the post-edit track in place of its old version. The compiler
     // gathers all readable banks, including dormant and master lanes, and
     // skips entire tracks on overflow. Never displace a later track.
     if !action["points"].as_array().is_some_and(Vec::is_empty) {
-        let mut count = Lanes::read(&updated)?.lanes.len();
-        for (i, track) in doc.tracks().iter().enumerate() {
-            if i != index
-                && let Ok(bank) = Lanes::read(track)
-            {
-                count += bank.lanes.len();
-                if count > MAX_LANES {
-                    return Err(format!(
-                        "automate: maximum {MAX_LANES} effect lanes per project"
-                    ));
-                }
-            }
-        }
+        effect_limit(doc, index, &updated)?;
     }
     Ok(updated)
+}
+
+fn effect_limit(doc: &Document, index: usize, updated: &Track) -> Result<(), String> {
+    use rizz_engine::automation::{Lanes, MAX_LANES};
+    let mut count = Lanes::read(updated)?.lanes.len();
+    for (i, track) in doc.tracks().iter().enumerate() {
+        if i != index
+            && let Ok(bank) = Lanes::read(track)
+        {
+            count += bank.lanes.len();
+        }
+    }
+    if count > MAX_LANES {
+        return Err(format!(
+            "automate: maximum {MAX_LANES} effect lanes per project"
+        ));
+    }
+    Ok(())
 }
 
 fn change_track(doc: &Document, a: &Value, op: &str) -> Result<Document, String> {

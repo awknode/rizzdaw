@@ -250,7 +250,7 @@ fn write_song(
     }))
 }
 
-fn backing(solo: &Document, frames: usize, mut file: File) -> Result<()> {
+pub(crate) fn backing(solo: &Document, frames: usize, mut file: File) -> Result<()> {
     const BLOCK: usize = 1024;
     let media = MediaCacheProvider::from(rizz_media::MediaCache::new());
     let plan = compile(

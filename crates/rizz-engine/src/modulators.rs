@@ -42,7 +42,13 @@ struct Target {
 }
 #[derive(PartialEq)]
 enum Source {
-    Lfo(Division, Wave, f64, Option<Box<RatePattern>>),
+    Lfo(
+        Division,
+        Wave,
+        f64,
+        Option<Box<RatePattern>>,
+        Option<std::ops::Range<i64>>,
+    ),
     Steps(Division, Vec<Step>, f32),
     Random(Division, bool),
     Follower(TrackId, f32, f32, f32, Option<f32>),
@@ -204,7 +210,15 @@ fn source(v: &Value, p: &str) -> Result<Source, String> {
             fields(
                 v,
                 p,
-                &["type", "sync", "retrigger", "shape", "phase_deg", "pattern"],
+                &[
+                    "type",
+                    "sync",
+                    "retrigger",
+                    "shape",
+                    "phase_deg",
+                    "pattern",
+                    "depth_window",
+                ],
             )?;
             if v["retrigger"] != "transport" {
                 return Err(format!("{p}.retrigger"));
@@ -213,6 +227,22 @@ fn source(v: &Value, p: &str) -> Result<Source, String> {
                 .into_iter()
                 .find(|(s, _)| v["shape"] == *s)
                 .ok_or_else(|| format!("{p}.shape"))?;
+            let window = if let Some(w) = v.get("depth_window") {
+                let name = format!("{p}.depth_window");
+                fields(w, &name, &["start_tick", "end_tick"])?;
+                let tick = |k: &str| {
+                    w[k].as_i64()
+                        .filter(|n| (0..=1_000_000_000).contains(n))
+                        .ok_or_else(|| format!("{name}.{k}: expected a nonnegative project tick"))
+                };
+                let span = tick("start_tick")?..tick("end_tick")?;
+                if span.is_empty() {
+                    return Err(format!("{name}.end_tick: expected a tick after start_tick"));
+                }
+                Some(span)
+            } else {
+                None
+            };
             Source::Lfo(
                 sync()?,
                 Wave(wave),
@@ -223,6 +253,7 @@ fn source(v: &Value, p: &str) -> Result<Source, String> {
                 v.get("pattern")
                     .map(|pattern| rate_pattern(pattern, &format!("{p}.pattern")).map(Box::new))
                     .transpose()?,
+                window,
             )
         }
         _ => return Err(format!("{p}.type")),
@@ -671,6 +702,9 @@ struct Sample {
 }
 const EMPTY: Sample = Sample { at: -1, value: 0. };
 struct State {
+    // A7 two-edge step lane. Outside the range the source has no write,
+    // including for unipolar destinations (a sample of zero would add 0.5).
+    window: Option<std::ops::Range<i64>>,
     // Compiled post-fader source index, departure and upstream path identity.
     input: Option<(usize, usize, blake3::Hash)>,
     slot: u8,
@@ -744,6 +778,7 @@ impl Resolved {
         {
             let mut tap = None;
             let mut lfo = None;
+            let mut window = None;
             match &source {
                 Source::Follower(key, ..) => {
                     let Some(i) = taps.iter().position(|(k, _)| k == key) else {
@@ -751,7 +786,11 @@ impl Resolved {
                     };
                     tap = Some((i, taps[i].1))
                 }
-                Source::Lfo(d, wave, phase, _) => {
+                Source::Lfo(d, wave, phase, _, ticks) => {
+                    if let Some(ticks) = ticks {
+                        let frame = |t| timeline.map.ticks_to_samples(Ticks(t)).get();
+                        window = Some(frame(ticks.start)..frame(ticks.end));
+                    }
                     let (_, shape) = WAVES
                         .into_iter()
                         .find(|(name, _)| wave.0 == *name)
@@ -761,7 +800,11 @@ impl Resolved {
                         rate: Rate::Sync(*d),
                         fine: 1.,
                         phase_deg: *phase,
-                        origin: Origin::Transport,
+                        origin: if window.is_some() {
+                            Origin::Free
+                        } else {
+                            Origin::Transport
+                        },
                         delay_bars: 0.,
                         fade_bars: 0.,
                         bipolar: true,
@@ -794,6 +837,7 @@ impl Resolved {
                 _ => 0,
             };
             states.push(State {
+                window,
                 input: None,
                 slot,
                 seed,
@@ -939,7 +983,10 @@ impl State {
         let x = match &self.config {
             Source::Steps(d, t, s) => step_value(t, *s, pos(*d)),
             Source::Random(d, s) => random(pos(*d), *s),
-            Source::Lfo(d, _, _, pattern) => {
+            Source::Lfo(d, _, _, pattern, ticks) => {
+                if self.window.as_ref().is_some_and(|span| !span.contains(&at)) {
+                    return None;
+                }
                 let params = self.lfo.as_ref()?;
                 let mut clock = Clock {
                     tick: pos(*d).tick,
@@ -951,7 +998,7 @@ impl State {
                     }),
                     pattern: None,
                     bpm: time.map.tempo().get(),
-                    voice_start: 0,
+                    voice_start: ticks.as_ref().map_or(0, |span| span.start),
                     seed: Seed {
                         note_tick: self.seed as i64,
                         key: self.slot,
@@ -1182,6 +1229,104 @@ mod tests {
         ] {
             let error = rate_pattern(&bad, path).unwrap_err();
             assert!(error.starts_with(&format!("{path}.{field}:")), "{error}");
+        }
+    }
+
+    #[test]
+    fn depth_window_anchors_step_one_and_releases_both_polarities_at_the_rounded_frame() {
+        // 48 kHz / 140 BPM: beat two starts at frame 20571, beat three
+        // at 41143. The first step is a quarter; the second would be twice
+        // as fast if the pattern were anchored at project origin.
+        let mut v = payload();
+        let m = &mut v["modulators"][0];
+        m["source"] = json!({"type":"lfo","shape":"square","sync":"1/4","retrigger":"transport",
+            "depth_window":{"start_tick":960,"end_tick":1920},
+            "pattern":{"steps":[{"length":"1/4","rate":"1/4"},{"length":"1/4","rate":"1/8"}]}});
+        m["targets"][1]["polarity"] = json!("unipolar");
+        let mut plan = resolve(&track(), v.clone(), &[])
+            .compile(48000, 140., 8, &[])
+            .unwrap();
+        crate::alloc_guard::assert_no_alloc(|| {
+            for (at, expected) in [
+                (20570, None),
+                (20571, Some(1.)),
+                (30856, Some(1.)),
+                (30857, Some(-1.)),
+                (41142, Some(-1.)),
+                (41143, None),
+                (20571, Some(1.)),
+            ] {
+                plan.push(at, &[]);
+                assert_eq!(
+                    plan.states[0]
+                        .get(0)
+                        .filter(|x| x.at == at)
+                        .map(|x| x.value),
+                    expected
+                );
+                for i in 0..2 {
+                    assert_eq!(plan.write(i, 0, at, 800.).is_some(), expected.is_some());
+                }
+            }
+            assert!(plan.write(0, 2, 41142, 800.).is_some());
+            assert!(plan.write(1, 1, 41143, 800.).is_none());
+        });
+        for invalid in [
+            Value::Null,
+            json!({}),
+            json!({"start_tick":0,"end_tick":0}),
+            json!({"start_tick":-1,"end_tick":2}),
+            json!({"start_tick":0.5,"end_tick":2}),
+            json!({"start_tick":0,"end_tick":1000000001}),
+            json!({"start_tick":0,"end_tick":2,"other":0}),
+        ] {
+            v["modulators"][0]["source"]["depth_window"] = invalid;
+            assert!(decode(&v).err().unwrap().contains("depth_window"));
+        }
+    }
+
+    #[test]
+    fn bounded_sine_tracks_first_bar_and_repeats_exactly_on_transport_wrap() {
+        let mut v = payload();
+        let steps = ["1/4", "1/8", "1/8T", "1/16"].map(|rate| json!({"length":"1/4","rate":rate}));
+        v["modulators"][0]["source"] = json!({"type":"lfo","shape":"sine","sync":"1/4","retrigger":"transport","phase_deg":90.,
+            "depth_window":{"start_tick":3840,"end_tick":15360},"pattern":{"mode":"reset","steps":steps}});
+        for bpm in [140., 150.] {
+            let mut plan = resolve(&track(), v.clone(), &[])
+                .compile(48000, bpm, 8, &[])
+                .unwrap();
+            let frames = 48000. * 60. / bpm;
+            let edge = |beat: usize| (beat as f64 * frames).round() as i64;
+            let mut first = vec![0; (edge(8) - edge(4)) as usize];
+            crate::alloc_guard::assert_no_alloc(|| {
+                for pass in 0..2 {
+                    for at in [edge(4) - 1, edge(16), edge(16) + 1] {
+                        plan.push(at, &[]);
+                        assert!(plan.write(0, 0, at, 800.).is_none());
+                    }
+                    for i in 0..4 {
+                        for at in edge(4 + i)..edge(5 + i) {
+                            plan.push(at, &[]);
+                            let x = plan.states[0].get(0).unwrap();
+                            assert_eq!(x.at, at);
+                            // Sine at +90 degrees; 1, 2, 3, 4 cycles per quarter.
+                            let beats = (at as f64 / frames - (4 + i) as f64).max(0.);
+                            let expected = (std::f64::consts::TAU * beats * (i + 1) as f64).cos();
+                            assert!(
+                                (f64::from(x.value) - expected).abs() < 1e-6,
+                                "{bpm} {at} {} vs {expected}",
+                                x.value
+                            );
+                            let saved = &mut first[(at - edge(4)) as usize];
+                            if pass == 0 {
+                                *saved = x.value.to_bits();
+                            } else {
+                                assert_eq!(*saved, x.value.to_bits());
+                            }
+                        }
+                    }
+                }
+            });
         }
     }
 

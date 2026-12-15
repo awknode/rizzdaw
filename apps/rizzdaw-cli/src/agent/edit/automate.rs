@@ -53,6 +53,9 @@ struct Generator {
 }
 
 fn generate(raw: &Value, p: &Bounds<'_>) -> Result<Vec<Point>, String> {
+    if !raw.is_object() {
+        return Err("generator: expected a named object".into());
+    }
     let g: Generator = serde_json::from_value(raw.clone()).map_err(super::message)?;
     let start = tick(&g.from_tick)?;
     let end = tick(&g.to_tick)?;
@@ -60,10 +63,31 @@ fn generate(raw: &Value, p: &Bounds<'_>) -> Result<Vec<Point>, String> {
     if start >= end || min >= max {
         return Err("generator: require increasing ticks and min < max".into());
     }
-    let period = period(&g.period).ok_or("generator.period: expected a musical division")?;
     if g.shape != "steps" && raw.get("steps").is_some() {
         return Err("generator.steps requires shape steps".into());
     }
+    // One-shot ramps store the exact requested endpoints, including when
+    // subtraction and re-addition would round the second value differently.
+    if g.period == "span" {
+        let (from, to) = match g.shape.as_str() {
+            "ramp_up" => (min, max),
+            "ramp_down" => (max, min),
+            _ => return Err("generator.period: span requires ramp_up or ramp_down".into()),
+        };
+        return Ok(vec![
+            Point {
+                tick: start,
+                value: from,
+                shape: Shape::Linear,
+            },
+            Point {
+                tick: end,
+                value: to,
+                shape: Shape::Linear,
+            },
+        ]);
+    }
+    let period = period(&g.period).ok_or("generator.period: expected a musical division")?;
     let steps = if g.shape == "steps" {
         g.steps
             .as_array()
@@ -146,6 +170,35 @@ fn generate(raw: &Value, p: &Bounds<'_>) -> Result<Vec<Point>, String> {
         });
     }
     Ok(points)
+}
+
+#[test]
+fn span_uses_two_exact_inclusive_endpoints_and_only_accepts_ramps() {
+    let bounds = Bounds {
+        key: "osc1.level",
+        min: 0.,
+        max: 1.,
+    };
+    let mut g = serde_json::json!({"shape":"ramp_up","period":"span","min":0.1,"max":0.95,"from_tick":17,"to_tick":18});
+    for (shape, start, end) in [("ramp_up", 0.1, 0.95), ("ramp_down", 0.95, 0.1)] {
+        g["shape"] = serde_json::json!(shape);
+        for last in [18, LAST_TICK] {
+            g["to_tick"] = serde_json::json!(last);
+            let points = generate(&g, &bounds).unwrap();
+            assert_eq!(points.len(), 2);
+            assert_eq!((points[0].tick, points[0].value), (17, start));
+            assert_eq!((points[1].tick, points[1].value), (last, end));
+        }
+    }
+    g["shape"] = serde_json::json!("sine");
+    assert!(generate(&g, &bounds).is_err());
+    assert!(
+        generate(
+            &serde_json::json!([0, 10, "span", "ramp_up", 0, 1]),
+            &bounds
+        )
+        .is_err()
+    );
 }
 
 fn explicit(value: &Value, p: &Bounds<'_>) -> Result<Vec<Point>, String> {
