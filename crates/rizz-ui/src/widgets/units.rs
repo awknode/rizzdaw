@@ -35,8 +35,8 @@ pub fn parameter(desc: &ParamDesc, text: &str) -> Option<f32> {
         }) {
             return Some(i as f32);
         }
-        let i = token.parse::<usize>().ok()?;
-        return (i < desc.choices.len()).then_some(i as f32);
+        let i = token.parse::<f32>().ok()?;
+        return (i.fract() == 0. && i >= 0. && i < desc.choices.len() as f32).then_some(i);
     }
     let v = number(text, Some(desc.unit))? as f32;
     v.is_finite().then(|| desc.clamp(v))

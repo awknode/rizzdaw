@@ -11,14 +11,14 @@ use rizz_core::params::{ParamDesc, ParamUnit};
 use crate::theme::{self, TEXT, TEXT_DIM};
 use crate::widgets::InteractState;
 use crate::widgets::knob::paint_knob;
-use crate::widgets::value_field::{begin_exact_entry, exact_entry, exact_entry_active};
+use crate::widgets::value_field::{begin_exact_entry, entry_with, exact_entry_active};
 
 /// A descriptor-aware rotary parameter control.
 ///
 /// - vertical dragging follows `desc.scale` (`freq_hz` moves in log Hz);
 /// - Shift is fine control;
-/// - Ctrl+click resets to `desc.default`;
-/// - double-click (or Enter when focused) types an exact **plain** value;
+/// - double-click resets to `desc.default`; wheel steps in normalized space;
+/// - Ctrl+click (or Enter when focused) types a value with units;
 /// - enumerated parameters step through their stable choices.
 #[must_use = "add it with `ui.add(...)`"]
 pub struct ParamKnob<'a> {
@@ -87,17 +87,23 @@ impl Widget for ParamKnob<'_> {
 
         if exact_entry_active(ui, id) {
             let range = f64::from(desc.min)..=f64::from(desc.max);
-            if let Some(v) = exact_entry(ui, id, readout_rect.expand2(Vec2::new(0.0, 2.0)), &range)
+            if let Some(v) = entry_with(
+                ui,
+                id,
+                readout_rect.expand2(Vec2::new(0.0, 2.0)),
+                &range,
+                |s| crate::widgets::units::parameter(&desc, s).map(f64::from),
+            ) && self.enabled
             {
                 *self.value = desc.clamp(v as f32);
             }
         } else if self.enabled {
-            let ctrl = ui.input(|i| i.modifiers.command);
+            let ctrl = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
             if response.double_clicked() {
+                *self.value = desc.default;
+            } else if response.clicked() && ctrl {
                 begin_exact_entry(ui, id, f64::from(*self.value), exact_decimals(&desc));
                 ui.ctx().request_repaint();
-            } else if response.clicked() && ctrl {
-                *self.value = desc.default;
             } else if response.dragged() {
                 let fine = if ui.input(|i| i.modifiers.shift) {
                     0.1
@@ -107,6 +113,15 @@ impl Widget for ParamKnob<'_> {
                 let mut n = desc.normalize(*self.value);
                 n -= response.drag_delta().y / 200.0 * fine;
                 *self.value = desc.denormalize(n);
+            } else {
+                let steps = crate::widgets::knob::wheel(ui, &response);
+                if steps != 0. {
+                    *self.value = if desc.is_discrete() {
+                        desc.clamp(*self.value + steps)
+                    } else {
+                        desc.denormalize(desc.normalize(*self.value) + steps / 50.)
+                    };
+                }
             }
             if response.has_focus() {
                 crate::widgets::lock_arrows(ui, id);
@@ -245,10 +260,79 @@ pub fn format_param_value(desc: &ParamDesc, value: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui_kittest::{Harness, kittest::Queryable};
     use rizz_core::params::ParamScale;
 
     fn freq() -> ParamDesc {
         rizz_dsp::filter_params()[1]
+    }
+
+    fn scroll() -> egui::Event {
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0., 1.),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn parameter_wheel_and_reset_each_commit_once() {
+        let desc = freq();
+        let mut h = Harness::builder()
+            .with_step_dt(1. / 60.)
+            .with_size(egui::vec2(240., 180.))
+            .with_context_setup(crate::theme::install)
+            .build_ui_state(
+                move |ui, state: &mut (f32, usize)| {
+                    if ui.add(ParamKnob::new(&mut state.0, desc)).changed() {
+                        state.1 += 1;
+                    }
+                },
+                (200., 0),
+            );
+        h.get_by_label(desc.name).hover();
+        h.run_steps(3);
+        h.event(scroll());
+        h.run_steps(4);
+        assert!((h.state().0 - 229.6307).abs() < 0.01);
+        assert_eq!(h.state().1, 1);
+        for _ in 0..2 {
+            h.get_by_label(desc.name).click();
+            h.run_steps(3);
+        }
+        assert_eq!(*h.state(), (desc.default, 2));
+    }
+
+    #[test]
+    fn typed_frequency_ignores_wheel_and_commits_once() {
+        let desc = freq();
+        let mut h = Harness::builder()
+            .with_step_dt(1. / 60.)
+            .with_size(egui::vec2(240., 180.))
+            .with_context_setup(crate::theme::install)
+            .build_ui_state(
+                move |ui, state: &mut (f32, usize)| {
+                    if ui.add(ParamKnob::new(&mut state.0, desc)).changed() {
+                        state.1 += 1;
+                    }
+                },
+                (200., 0),
+            );
+        h.get_by_label(desc.name)
+            .click_modifiers(egui::Modifiers::COMMAND);
+        h.run_steps(5);
+        h.event(scroll());
+        h.run_steps(2);
+        assert_eq!(*h.state(), (200., 0));
+        h.key_press_modifiers(egui::Modifiers::COMMAND, Key::A);
+        h.run_steps(3);
+        h.event(egui::Event::Text("1.2k".into()));
+        h.run_steps(2);
+        h.key_press(Key::Enter);
+        h.run_steps(3);
+        assert_eq!(*h.state(), (1200., 1));
     }
 
     #[test]

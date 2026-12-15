@@ -18,7 +18,7 @@ fn drag_step(y: f32, span: f32, shift: bool) -> f32 {
 
 /// Consume vertical wheel input once per event, not once per smoothing frame.
 pub fn wheel(ui: &Ui, response: &Response) -> f32 {
-    if !response.hovered() || !response.enabled() {
+    if !response.hovered() || !response.enabled() || ui.ctx().text_edit_focused() {
         return 0.;
     }
     ui.input_mut(|i| {
