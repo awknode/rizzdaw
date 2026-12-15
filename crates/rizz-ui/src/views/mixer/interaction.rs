@@ -29,7 +29,12 @@ fn detached_1920_bank_keeps_master_and_return_visible_at_large_size() {
             pan: 0.,
             mute: false,
             solo: false,
-            meter: StereoMeterData::default(),
+            meter: StereoMeterData {
+                peak_l: 0.7 / n as f32,
+                peak_r: 0.65 / n as f32,
+                rms_l: 0.3 / n as f32,
+                rms_r: 0.25 / n as f32,
+            },
             selected: false,
         });
         details.push(TrackView {
@@ -41,7 +46,19 @@ fn detached_1920_bank_keeps_master_and_return_visible_at_large_size() {
             mute: false,
             solo: false,
             clips: vec![],
-            devices: vec![],
+            devices: if n == 1 {
+                ["Auto Filter", "Shaper", "Squash"]
+                    .into_iter()
+                    .map(|label| crate::model::DeviceView {
+                        id: rizz_core::DeviceId::new(),
+                        kind_label: label.into(),
+                        enabled: true,
+                        params: vec![],
+                    })
+                    .collect()
+            } else {
+                vec![]
+            },
             comps: vec![],
             folder: None,
         });
@@ -126,7 +143,8 @@ fn detached_1920_bank_keeps_master_and_return_visible_at_large_size() {
     h.run_steps(4);
     let master = h.get_by_label("Master volume").rect();
     h.get_by_label("L").click();
-    h.run_steps(4);
+    h.event(Event::PointerGone);
+    h.run_steps(24);
     assert_eq!(h.state().1, Size::Large);
     assert_eq!(h.get_by_label("Master volume").rect(), master);
     let first = h.get_by_label("Channel Bass").rect();
@@ -135,6 +153,7 @@ fn detached_1920_bank_keeps_master_and_return_visible_at_large_size() {
     assert_eq!(pinned.width(), 228.);
     assert!(first.right() < pinned.left() && pinned.right() < master.left());
     assert!(master.right() < 1920. && master.bottom() < 1080.);
+    assert!(h.get_by_label("Squash").rect().bottom() < h.get_by_label("Bass pan").rect().top());
     let frame = h.render().expect("detached mixer snapshot");
     assert_eq!(frame.dimensions(), (1920, 1080));
     if let Some(folder) = std::env::var_os("RIZZ_W2_CAPTURE") {
@@ -150,6 +169,10 @@ fn detached_1920_bank_keeps_master_and_return_visible_at_large_size() {
     let track_map = h.get_by_label("Track overview").rect();
     let return_map = h.get_by_label("Return overview").rect();
     assert!(track_map.right() < return_map.left());
+    for overview in [track_map, return_map] {
+        assert!(overview.bottom() <= 1072., "overview clipped: {overview:?}");
+        assert!(overview.top() >= first.bottom());
+    }
     let mut click = |pos| {
         h.event(Event::PointerMoved(pos));
         for pressed in [true, false] {
