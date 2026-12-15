@@ -87,6 +87,44 @@ cached versus continuously rendered oscillator state, partitioning, allocation
 guards, print verification and both saw and FM alias floors. V9 integration
 was outside this run; update dependency classification if it adds new sources.
 
+## Second production pass · `5912355b835e9b9730761d1d749a61a1cf051a0a`
+
+Same fixture and three-pass protocol as `fa2ff27`. The four-note J1 case
+met the **5% mean callback budget in all three passes** (4.074%, 4.301%,
+4.211%). The **40× offline target remains open**: six seconds took about
+259 ms at the median, versus a 150 ms budget. Individual callback maxima
+exceeded 0.5 ms. Percentages estimate wall-time load on a 10 ms period.
+
+| Case | Offline × (runs 1 / 2 / 3) | Median × | Median mean ms | Worst ms | Median load % |
+|---|---|---:|---:|---:|---:|
+| J1 | 24.132 / 23.142 / 21.700 | 23.142 | 0.421083 | 1.088058 | 4.211 |
+| Heavy | 0.679 / 0.670 / 0.705 | 0.679 | 14.061230 | 41.050112 | 140.612 |
+| Dry | 1.189 / 1.122 / 1.151 | 1.151 | 8.851157 | 40.043849 | 88.512 |
+| Single unison | 1.032 / 0.995 / 0.970 | 0.995 | 10.146427 | 30.604328 | 101.464 |
+| Four per track | 0.944 / 0.944 / 0.901 | 0.944 | 11.597109 | 62.835156 | 115.971 |
+
+Versus `fa2ff27`, J1 throughput increased 30.7% and mean callback time fell
+26.0%. Heavy mean time fell 12.0% but still exceeds the deadline. The dry
+comparison suggests about 5.21 ms for both inserts across eight tracks;
+single unison saved 3.91 ms. These comparisons don't isolate function costs.
+
+Voice traversal ends at the last occupied slot. Shared destinations compare
+current target bits after ordered offset accumulation. Each gate initializes
+all targets and each voice continues its own unsettled ramps. Equal-rate
+stereo SVFs share coefficients; identical input and active integrator bits
+permit one transition because the scalar equations and operands are identical.
+Only ticked sections are copied. Diverged histories retain independent ticks.
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/batch.py forgehot` passed once
+on `c857268` with the above overlay. Log `nl1-forgehot-6e99d72cbf.log`,
+measurements 917–935. Both formatting and strict Clippy stages passed. 201
+test executions passed (perf 10, engine 73, Forge DSP 53 and Zdf 6 in each
+of debug and release); one modulation profile ignored. Guarded regressions
+compare independent asymmetric stereo buffers by bits across chase, release
+and a swap at ramp step N−1, exercise 32-slot reuse, and compare stereo
+filter outputs and section states to scalar processing through divergence.
+The published-preview stereo comparison and V9 integration are separate.
+
 ## Baseline follow-up
 
 Reducing saw notes saved 12.398 ms per callback on average, reducing unison
