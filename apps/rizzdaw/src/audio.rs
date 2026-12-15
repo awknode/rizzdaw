@@ -25,6 +25,7 @@ use rizz_ui::model::{Banner, EngineStatusSnapshot, MeterReading, TransportCmd};
 const MAX_BLOCK: usize = 4096;
 mod bass;
 mod pages;
+mod prepared;
 pub mod soak;
 const RESET_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -78,6 +79,7 @@ impl AudioRenderer for Renderer {
     // The engine internally chunks large device buffers. A size-only change
     // therefore needs neither a new engine nor a new plugin activation.
     fn prepare(&mut self, rate: u32, _: usize) {
+        self.engine.invalidate_playback();
         if self.engine.config().sample_rate != rate || self.engine.status().snapshot().fault_reset {
             let next = engine(rate).map(|(new, parts)| {
                 self.engine = new;
@@ -116,6 +118,7 @@ pub(crate) struct Audio {
     pub cache: Arc<MediaCache>,
     pub rebuild: bool,
     pending_transport: Vec<TransportCmd>,
+    exact: prepared::Replay,
     pub submissions: u64,
 }
 
@@ -193,6 +196,7 @@ impl Audio {
             cache: Arc::new(MediaCache::new()),
             rebuild: true,
             pending_transport: Vec::new(),
+            exact: prepared::Replay::default(),
             submissions: 0,
         })
     }
@@ -222,6 +226,7 @@ impl Audio {
     }
 
     pub fn transport(&mut self, cmd: TransportCmd) {
+        self.cancel_playback();
         // A stalled disk may defer submission across many UI frames. Keep
         // the final scrub point and never accumulate an unbounded backlog.
         if self.pages.enabled {
@@ -255,10 +260,14 @@ impl Audio {
 
     pub fn pending(&self) -> bool {
         !matches!(self.recovery, Recovery::Blocked)
-            && (self.rebuild || self.pages.preparing() || !self.pending_transport.is_empty())
+            && (self.rebuild
+                || self.pages.preparing()
+                || self.exact.pending()
+                || !self.pending_transport.is_empty())
     }
 
     fn adopt(&mut self, next: Replacement) {
+        self.cancel_playback();
         // Renderer::prepare has already destroyed the old consumer. Drop
         // the producer (queued plans), UI pin and finally drain the collector.
         self.handle = next.handle;
@@ -272,6 +281,7 @@ impl Audio {
     }
 
     fn block(&mut self, cause: &str) -> String {
+        self.cancel_playback();
         self.pages.cancel();
         self.recovery = Recovery::Blocked;
         self.pending_transport.clear();
@@ -306,6 +316,7 @@ impl Audio {
     /// Poll off-RT. A rate change drops the old collector before host.poll(),
     /// so the host can re-activate the released processors at the new rate.
     pub fn poll(&mut self, doc: &Document) -> Result<bool, String> {
+        self.refresh_playback();
         self.io.poll();
         let mut lost = false;
         while let Some(event) = self.io.try_event() {
@@ -325,6 +336,7 @@ impl Audio {
         }
         let fault = old.fault_reset && matches!(self.recovery, Recovery::Ready);
         if fault {
+            self.cancel_playback();
             self.pages.cancel();
             self.plan = None;
             self.pending_transport.clear();
@@ -422,6 +434,7 @@ impl Audio {
         // Session polls the host between Audio::poll and this call. If an
         // owner remains, do not compile a temporary pass-through in its place.
         if self.rebuild {
+            self.cancel_playback();
             self.pages.cancel();
         }
         let recovering = match self.recovery {
@@ -552,6 +565,9 @@ impl Audio {
             }
         }
         let notify = recovering && !self.pending_transport.contains(&TransportCmd::Play);
+        if !recovering && self.prepare_playback(doc)? {
+            return Ok(());
+        }
         while let Some(&cmd) = self.pending_transport.first() {
             match self.handle.transport(cmd) {
                 Ok(()) => {
@@ -570,7 +586,8 @@ impl Audio {
 
     /// §2.1: perform only after core validation/apply succeeded. Structural
     /// changes (including mute, solo and bypass) still need a plan.
-    pub fn fast_edit(&self, cmd: &EditCommand) -> bool {
+    pub fn fast_edit(&mut self, cmd: &EditCommand) -> bool {
+        self.cancel_playback();
         // The in-flight plan has a different parameter block. Recompile so
         // a newer edit cannot be overwritten on completion.
         if self.pages.preparing() {
@@ -928,6 +945,87 @@ mod tests {
             host.poll();
             assert!(host.checked_out_instances().is_empty());
         }
+    }
+
+    #[test]
+    fn prepared_playback_cancels_stale_work_and_control_writes_follow_install() {
+        use rizz_core::{Passthrough, Track};
+        use rizz_engine::alloc_guard;
+        use serde_json::json;
+        assert!(alloc_guard::is_installed());
+        let (fake, mut audio) = fake_audio();
+        let host = PluginHostService::new_with_clap(rizz_plugin::ScanCache::new());
+        let original = wet_doc(&audio, PluginInstanceId::new());
+        let device = DeviceId::new();
+        let data = json!({(rizz_engine::modulators::KEY):{"version":1,"modulators":[{"slot":1,"source":{"type":"lfo","shape":"sine","sync":"1/4","retrigger":"transport"},"targets":[{"device":device,"param":"pan","depth":0.1,"polarity":"bipolar"}]}]}});
+        let track: Track = (*original.tracks()[0])
+            .clone()
+            .with_devices(vec![Arc::new(DeviceSlot::new(
+                device,
+                DeviceKind::Builtin(BuiltinKind::GainPan),
+            ))])
+            .with_passthrough(Passthrough::from_json(data.to_string()));
+        let id = track.id();
+        let doc = (*original)
+            .clone()
+            .with_tracks(vec![Arc::new(track)])
+            .with_master(Arc::new((**original.master()).clone().with_devices(vec![])));
+        audio.poll(&doc).unwrap();
+        audio.playback_inputs(Some(1), false);
+        audio.flush(&doc, &host).unwrap();
+        let cb = fake.callbacks().unwrap();
+        let render = || {
+            let mut pcm = [0f32; 512];
+            alloc_guard::assert_no_alloc(|| cb.render(&mut pcm, 2));
+            pcm
+        };
+        render();
+        let initial = audio.plan.clone().unwrap();
+        assert!(initial.has_modulation());
+        let queue = |audio: &mut Audio| {
+            audio.transport(TransportCmd::Seek(Ticks(240)));
+            audio.transport(TransportCmd::Play);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while audio.handle.prepared_capacity() {
+                assert!(Instant::now() < deadline, "prepared submission timed out");
+                audio.flush(&doc, &host).unwrap();
+                std::thread::yield_now();
+            }
+        };
+        queue(&mut audio);
+        audio.playback_inputs(Some(2), true);
+        render();
+        assert!(!audio.status().playing);
+        audio.playback_inputs(Some(2), false);
+        queue(&mut audio);
+        audio.transport(TransportCmd::Stop);
+        audio.flush(&doc, &host).unwrap();
+        render();
+        assert!(!audio.status().playing);
+        queue(&mut audio);
+        assert!(Arc::ptr_eq(&initial, audio.plan.as_ref().unwrap()));
+        let pcm = render();
+        assert!(pcm.iter().any(|v| v.abs() > 0.1));
+        assert_eq!(audio.status().position_samples, 6256);
+        // Commit just before the UI polls. The fast write must settle the
+        // receipt first or it will change only the retired graph.
+        assert!(audio.fast_edit(&EditCommand::SetTrackMix {
+            track: id,
+            mix: TrackMix::Pan(-1.)
+        }));
+        assert!(!Arc::ptr_eq(&initial, audio.plan.as_ref().unwrap()));
+        assert_eq!(initial.track_mix_params(id).unwrap().get(MIX_PAN_SLOT), 0.);
+        for _ in 0..8 {
+            render();
+        }
+        let out = render();
+        assert!(
+            out.as_chunks::<2>()
+                .0
+                .iter()
+                .all(|s| s[0].abs() > 0.1 && s[1].abs() < 1e-5)
+        );
+        assert!(!audio.pending());
     }
 
     #[test]

@@ -69,6 +69,6 @@ pub use plan::{
     CompileIssue, CompileIssueKind, CompileReport, MASTER_MIX_PARAMS, MIX_PAN_SLOT,
     MIX_VOLUME_SLOT, NodeKind, PlanNode, RenderPlan, TRACK_MIX_PARAMS, VOLUME_FLOOR_DB,
 };
-pub use prepared::{PreparedPlayback, SeekError, SeekRequest};
+pub use prepared::{PlaybackReceipt, PreparedPlayback, SeekError, SeekRequest};
 pub use rt::pan_gains;
 pub use stream_source::{StreamStats, StreamWorker};

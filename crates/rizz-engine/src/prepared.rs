@@ -62,7 +62,18 @@ impl Receiver {
     // Transfer the Arc even on rejection: only the collector may release it.
     pub(crate) fn take(&mut self) -> Option<(Arc<RenderPlan>, Option<i64>)> {
         let entry = self.rx.pop().ok()?;
-        let current = self.epoch.load(Ordering::Acquire) == entry.ticket;
+        // The final decision races a control-side edit. Exactly one side
+        // commits: either the edit keeps the previous plan or it writes to
+        // this new one, even before the next UI poll. No extra RT Arc drop.
+        let state = &entry.plan.playback_state;
+        let current = if self.epoch.load(Ordering::Acquire) == entry.ticket {
+            state
+                .compare_exchange(0, INSTALLED, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+        } else {
+            state.store(CANCELLED, Ordering::Release);
+            false
+        };
         Some((entry.plan, current.then_some(entry.sample)))
     }
 }
@@ -84,7 +95,42 @@ pub struct PreparedPlayback {
     revision: u64,
 }
 
+const INSTALLED: u8 = 1;
+const CANCELLED: u8 = 2;
+
+/// Control-side pin for the exact graph selected at a callback boundary.
+pub struct PlaybackReceipt(Arc<RenderPlan>);
+impl PlaybackReceipt {
+    pub fn pending(&self) -> bool {
+        self.0.playback_state.load(Ordering::Acquire) == 0
+    }
+
+    /// Resolve a concurrent installation before touching parameter handles.
+    /// A pending graph is cancelled; an accepted one becomes the host pin.
+    pub fn settle(self) -> Option<Arc<RenderPlan>> {
+        let outcome = self.0.playback_state.compare_exchange(
+            0,
+            CANCELLED,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+        (outcome == Err(INSTALLED)).then_some(self.0)
+    }
+}
+
+impl PreparedPlayback {
+    pub fn receipt(&self) -> PlaybackReceipt {
+        PlaybackReceipt(self.entry.plan.clone())
+    }
+}
+
 impl EngineHandle {
+    /// Only this handle produces entries, so an available slot remains free
+    /// until its next submission. Keep a completed job off RT under pressure.
+    pub fn prepared_capacity(&self) -> bool {
+        self.prepared.tx.slots() != 0 || self.prepared.tx.is_abandoned()
+    }
+
     /// Begin a new exact play request. The revision must cover the document,
     /// resolved media and fast parameter edits. Samples are absolute, before PDC.
     pub fn request_playback(
