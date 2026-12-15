@@ -124,6 +124,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             let welcome = welcome::Welcome::new(&options, mix_map);
             let mut app = RizzApp::new(&cc.egui_ctx, options)?;
+            welcome.connect_browser(&mut app);
             if mix_map {
                 app.command(CommandId::MixMap);
             }

@@ -39,9 +39,11 @@ Enter assigns the focused voice or inserts the effect or chain. Drag to the
 desired arrangement lane, or drop an effect or chain on a device **+** to
 choose the insertion point. Undo removes the entire insertion.
 
-Glass Orchard creates a fresh project with the sibling `rizzdaw-cli`; save
-before creating it. Style preview is in the first-run chooser. Forge presets
-are not in this catalog.
+Focus Glass Orchard and press **Space** to hear the first ten seconds in
+D minor at the style's 114 BPM. Press Space again to stop. This uses the
+same temporary render as the first-run chooser. Click or press **Enter** to
+create a fresh project with the sibling `rizzdaw-cli`; save your work first.
+Forge presets are not in this catalog yet.
 
 ## Factory racks and beats
 
