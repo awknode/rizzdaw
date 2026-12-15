@@ -71,6 +71,12 @@ impl Svf {
 /// One channel. Prepare off-thread; reset invalidates delay history in O(1).
 pub struct Zdf {
     rate: f32,
+    // Only pure coefficients: independent of resets and section history.
+    // Rate belongs to this channel and cannot change after prepare.
+    pair_hz: f32,
+    pair_g: f32,
+    pair_db: f32,
+    pair_gain: f32,
     sections: [Svf; 2],
     bands: [Svf; 3],
     poles: [f32; 4],
@@ -95,8 +101,17 @@ impl Zdf {
         let hz = flush(p.cutoff_hz).clamp(20., 20000.);
         let r = flush(p.resonance).clamp(0., 1.);
         let db = flush(p.drive_db).clamp(0., 36.);
-        let gain = if db == 0. { 1. } else { 10_f32.powf(db / 20.) };
-        let g = left.warp(hz);
+        // Both keys are finite after flush/clamp, with zero canonicalized.
+        if left.pair_db != db {
+            left.pair_db = db;
+            left.pair_gain = if db == 0. { 1. } else { 10_f32.powf(db / 20.) };
+        }
+        if left.pair_hz != hz {
+            left.pair_hz = hz;
+            left.pair_g = left.warp(hz);
+        }
+        let gain = left.pair_gain;
+        let g = left.pair_g;
         let damping = std::f32::consts::SQRT_2 * (1. - 0.95 * r);
         let same = |a: Svf, b: Svf| {
             a.band.to_bits() == b.band.to_bits() && a.low.to_bits() == b.low.to_bits()
@@ -202,6 +217,10 @@ impl Filter for Zdf {
         let rate = sample_rate.clamp(44100, 192000);
         Self {
             rate: rate as f32,
+            pair_hz: 0., // below the 20 Hz minimum
+            pair_g: 0.,
+            pair_db: 0.,
+            pair_gain: 1.,
             sections: [Svf::default(); 2],
             bands: [Svf::default(); 3],
             poles: [0.; 4],
