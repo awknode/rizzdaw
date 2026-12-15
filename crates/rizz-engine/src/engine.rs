@@ -3,6 +3,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rizz_core::engine_api::{EngineStatus, MeterFrame, TransportCmd};
 use rizz_core::time::TimeMap;
@@ -310,6 +311,8 @@ pub struct Engine {
     consumed: u64,
     staged_order: u64,
     installed: u64,
+    // Plan identity at block completion, independent of transport ordering.
+    receipt: Arc<AtomicU64>,
     retire: Producer<Arc<RenderPlan>>,
     meters: Producer<MeterFrame>,
     scope: Producer<f32>,
@@ -367,6 +370,7 @@ impl Engine {
         let (meter_tx, meter_rx) = RingBuffer::new(cfg.meter_queue_capacity);
         let (scope_tx, scope_rx) = RingBuffer::new(cfg.scope_queue_capacity);
         let status = Arc::new(EngineStatus::new());
+        let receipt = Arc::new(AtomicU64::new(0));
         status.set_stream_format(cfg.sample_rate, cfg.max_block as u32);
         let engine = Self {
             prepared,
@@ -376,6 +380,7 @@ impl Engine {
             consumed: 0,
             staged_order: 0,
             installed: 0,
+            receipt: Arc::clone(&receipt),
             retire: retire_tx,
             meters: meter_tx,
             scope: scope_tx,
@@ -391,7 +396,15 @@ impl Engine {
         };
         Ok(EngineParts {
             engine,
-            handle: EngineHandle::new(prepared_tx, plan_tx, cmd_tx, status, meter_rx, scope_rx),
+            handle: EngineHandle::new(
+                prepared_tx,
+                plan_tx,
+                cmd_tx,
+                status,
+                meter_rx,
+                scope_rx,
+                receipt,
+            ),
             retired: RetireQueue::new(retire_rx),
         })
     }
@@ -512,6 +525,14 @@ impl Engine {
                 self.status.add_xrun();
             }
         }
+        // Both ordinary and prepared swaps have resolved. A fault can leave
+        // a failed graph in active while the retirement slot is occupied.
+        let generation = self
+            .active
+            .as_deref()
+            .filter(|_| !self.faulted)
+            .map_or(0, RenderPlan::generation);
+        self.receipt.store(generation, Ordering::Release);
     }
 
     fn enter_fault(&mut self) {
