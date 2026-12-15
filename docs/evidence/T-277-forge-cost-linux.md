@@ -1,0 +1,59 @@
+# T-277 · V13 live Forge baseline, Linux
+
+Measured `13d6fde` on `c857268`, AMD EPYC 7742, 2026-12-15. The four-note
+J1 case missed both targets: **6.342×** vs ≥40× offline and **16.684%**
+vs ≤5% of one core (1.668400 ms vs 0.5 ms mean). The full eight-track
+case exceeded the 10 ms callback deadline even on average.
+
+| Case | Notes | Offline × real time | Mean ms | Max ms | One core % |
+|---|---:|---:|---:|---:|---:|
+| J1 Wobble 1/8T | 4 | 6.342 | 1.668400 | 9.242907 | 16.684 |
+| Heavy | 48 | 0.287 | 35.756924 | 135.390354 | 357.569 |
+| Heavy without inserts | 48 | 0.343 | 29.095475 | 71.920148 | 290.955 |
+| Heavy with one saw copy | 48 | 0.414 | 24.591453 | 42.299195 | 245.915 |
+| Heavy with four notes per track | 32 | 0.423 | 23.358533 | 36.392296 | 233.585 |
+
+## What ran
+
+`benches/perf/src/forge.rs` creates fixed-ID scores in memory, binds the
+saved settings through `RecipeBanks`, and compiles live nodes. The synthetic
+factory accepts only the fixture slot, patch digest and held-note workload.
+No decoded audio is available. The run requires a clean compile, working
+devices, no nonfinite counts, track meter activity, advancing transport,
+finite active stereo blocks and matching offline and callback samples.
+
+J1 uses the wide Basic saw sweep in `apps/rizzdaw-cli/tests/forge_j1.rs`,
+keys 24/31/36/40, velocity 100, global sine routed to low-pass cutoff.
+Heavy alternates four such tracks and four seven-copy supersaws with eight
+notes each (add 43/48/52/55). Transpose by two semitones per zero-based
+track, trim each by 24 dB, and run Shaper then Squash at production defaults.
+All notes start at zero and last eight bars at 120 BPM (16 seconds).
+
+Each path starts with a fresh plan at 48 kHz / 480 frames. After 32 warmup
+blocks, time six seconds (600 blocks) of sustained notes. Offline speed is
+audio duration divided by elapsed `OfflineRenderer::render_into` time.
+Callback timings individually surround `Engine::process_block`; percent is
+100 × mean wall time / 10 ms. This estimates serial deadline demand and can
+exceed 100%. Scheduling delays affect it. Setup, printing, hardware, file I/O
+and output checks are outside timing. One run per case; maxima are observed
+values, not guarantees. Tests have no speed threshold.
+
+## Follow-up
+
+Reducing saw notes saved 12.398 ms per callback on average, reducing unison
+saved 11.165 ms, and removing both inserts saved 6.661 ms. These separate
+comparisons overlap. Profile per-voice modulation and filtering in
+`forge_node.rs` and the unison loop in `forge/osc.rs` first. J1 already
+misses with one copy and no inserts, so unison alone cannot close the gap.
+These are workload comparisons, not per-function CPU samples.
+
+## Verification
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/batch.py forgecost` ran once.
+Log `nl1-forgecost-02cbfce29d.log`: both format checks passed; perf 10,
+forge_score 9, forge_wobble 16 and rt_safety 19 passed. Release command
+`cargo run --locked --release --manifest-path benches/perf/Cargo.toml -- forge`
+completed (lines 417–422). Batch exited 1: strict Clippy reported only
+`chunks_exact_to_as_chunks` twice (192–214). `a0ffe2e` changed both buffer
+iterators to fixed-size chunks outside the timer. Rustfmt and diff checks
+passed on that correction; compilation and Clippy recheck pending.
