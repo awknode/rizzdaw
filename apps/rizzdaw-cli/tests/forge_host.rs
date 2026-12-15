@@ -248,7 +248,9 @@ fn local_print(
     };
     let live = convert(graph.clone());
     let file = path.with_file_name("Motion.rizz");
-    let save = |d| save_atomic(&file, d, &Default::default(), host, &SaveOptions::default());
+    let save = |d: &rizz_core::Document| {
+        save_atomic(&file, d, &Default::default(), host, &SaveOptions::default())
+    };
     save(&live).unwrap();
     let bytes = fs::read(&file).unwrap();
     let reopened = open_project(&file, host).unwrap();
