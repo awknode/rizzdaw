@@ -293,6 +293,51 @@ cargo test --locked -p rizzdaw --lib -- session::mix mixer --test-threads=1
   The scripted J7 fixture exercises four commands; record model trials and
   native listening results separately.
 
+## Windows shell references: targeted integrator decision
+
+Approve the intended detached mixer controls and Shortcuts layout **only**
+after checking the actual Windows renders against the following scope. Keep
+the two original failing runs. Capture the SHA, baseline, `.new.png` and
+`.diff.png` files before updating; the palette assertion can stop the test
+before it draws Shortcuts. Use a dedicated clean Windows checkout.
+
+The visual review used the stored Windows references and Linux renders
+before/after `ae3ff141` and `34fd1579`, as retained in `a505d58a`.
+The seven affected T-15 Linux references show:
+
+- Demo and empty, both sizes: **Pop out** before Full mixer and **Open mixer
+  detached on launch** after Clear peaks. Existing size controls shift right.
+  The strip fits at 1280 and 2560. Palette and unsaved dialog show the same
+  strip dimmed and partly occluded. On Linux, RGB deltas above 8 in these
+  six images are contained in x `[158,818)`, y `[414,442)` or `[1134,1162)`.
+  Those coordinates describe this comparison, not new test tolerances.
+- Shortcuts also adds **Mixer in separate window** (Ctrl+Shift+M) and grows
+  the dialog so **Zoom to Fit** and **Developer Overlay** fit inside. Check
+  the complete dialog even if the original failure only showed the palette.
+
+In PowerShell, after reviewing the native differences, update only the six
+named tests (seven images). Save the candidate PNGs for native review. A
+different toolbar, changed strips, new return controls or any other delta
+requires separate evidence. Do not stage unexpected changes.
+
+```powershell
+$cases = @('snapshot_demo_main_window_1280x720', 'snapshot_demo_main_window_2560x1440',
+           'snapshot_empty_main_window_1280x720', 'snapshot_empty_main_window_2560x1440',
+           'snapshot_palette_and_shortcuts', 'snapshot_unsaved_dialog')
+try {
+    $env:UPDATE_SNAPSHOTS = '1'
+    cargo test --locked -p rizz-ui --test shell -- --exact @cases --test-threads=1
+    if ($LASTEXITCODE -ne 0) { throw 'Targeted shell update failed' }
+} finally { Remove-Item Env:UPDATE_SNAPSHOTS -ErrorAction SilentlyContinue }
+git diff --stat -- crates/rizz-ui/tests
+cargo test --locked -p rizz-ui --test shell -- --test-threads=1
+if ($LASTEXITCODE -ne 0) { throw 'Shell comparison failed' }
+```
+
+Confirm six tests ran during capture and rerun the ordinary Windows gate.
+The T-21 devices dock, galleries, spikes and Linux references are outside
+this authorization. Native images and a clean comparison remain required.
+
 ## Follow-up checks for the next preview
 
 These commands require the later J1 test, B7 recipes and W2 mixer.
