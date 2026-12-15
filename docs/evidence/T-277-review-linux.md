@@ -432,3 +432,47 @@ The median paired saving was 0.319772 ms. Mirroring won 880/1,000 pairs:
 10 ms even in isolation. This measures wall time for eight Shapers, without
 Forge, Squash, other graph work or device I/O. Private `2286dac7` adds just
 this experiment to the `d6006efb` source for full workload comparisons.
+
+## V13 integrated Linux measurements · `d6006efb` · 2026-12-15
+
+`nl1-gate-d6006efb1b` completed the two commands below at
+`d6006efb1b93759949e127154b9ed372f43ab067` **before** PR #4. This is the
+rotating Shaper. A successful diagnostic means the measurements were collected.
+**V13 remains open.** All three J1 passes missed 40× offline; each met the
+5% mean core target. The median was 32.321×. Heavy exceeded the 10 ms period
+even on average in each pass, with 774/1,800 callbacks at or above 10 ms.
+
+```sh
+cargo run --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf -- forge
+cargo test --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf forge_callback_tail -- --ignored --nocapture --test-threads=1
+```
+
+48 kHz stereo, 480 frames, 32 warm-up blocks per window. Each ordinary row
+contains 600 callbacks. All times in ms, nearest rank (p99.9 equals maximum
+at 600). The last three rows independently pool 20 fresh windows per fixture.
+
+| Case | Offline × | Mean | Core % | p95 | p99 | p99.9 | Max | ≥10 ms | Worst pass/block/frame |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| J1 1 | 32.321 | 0.298888 | 2.989 | 0.352788 | 1.779532 | 4.279325 | 4.279325 | 0 | 1/8/19200 |
+| Heavy 1 | 0.959 | 10.452010 | 104.520 | 14.917217 | 20.227466 | 36.279629 | 36.279629 | 213 | 1/19/24480 |
+| Dry 1 | 1.647 | 5.647172 | 56.472 | 7.208560 | 10.585211 | 12.208242 | 12.208242 | 8 | 1/88/57600 |
+| Single-unison 1 | 1.170 | 7.359658 | 73.597 | 10.498600 | 16.114239 | 21.257076 | 21.257076 | 38 | 1/236/128640 |
+| Four-per-track 1 | 1.095 | 7.860018 | 78.600 | 10.628042 | 16.592932 | 23.257629 | 23.257629 | 40 | 1/401/207840 |
+| J1 2 | 38.502 | 0.256741 | 2.567 | 0.298348 | 0.400808 | 0.666114 | 0.666114 | 0 | 2/143/84000 |
+| Heavy 2 | 0.885 | 11.945479 | 119.455 | 20.695498 | 38.191374 | 96.052881 | 96.052881 | 268 | 2/489/250080 |
+| Dry 2 | 1.833 | 5.620434 | 56.204 | 7.513649 | 10.479104 | 16.625873 | 16.625873 | 7 | 2/15/22560 |
+| Single-unison 2 | 1.204 | 7.348373 | 73.484 | 10.267439 | 14.648742 | 22.084036 | 22.084036 | 36 | 2/445/228960 |
+| Four-per-track 2 | 1.289 | 12.689695 | 126.897 | 25.457500 | 42.729680 | 98.472009 | 98.472009 | 326 | 2/571/289440 |
+| J1 3 | 31.402 | 0.295414 | 2.954 | 0.401018 | 0.993574 | 6.141758 | 6.141758 | 0 | 3/405/209760 |
+| Heavy 3 | 0.927 | 11.000828 | 110.008 | 16.532659 | 21.687617 | 31.767534 | 31.767534 | 293 | 3/423/218400 |
+| Dry 3 | 1.711 | 5.460036 | 54.600 | 7.300782 | 11.157328 | 15.999853 | 15.999853 | 8 | 3/167/95520 |
+| Single-unison 3 | 1.450 | 7.747799 | 77.478 | 11.830382 | 20.001751 | 34.840697 | 34.840697 | 52 | 3/219/120480 |
+| Four-per-track 3 | 1.317 | 8.279839 | 82.798 | 11.742820 | 16.500287 | 23.876699 | 23.876699 | 69 | 3/349/182880 |
+| J1 pooled | — | — | — | 0.404055 | 1.353395 | 4.466331 | 10.480452 | 2 | 4/142/83520 |
+| Heavy pooled | — | — | — | 15.083310 | 24.274155 | 44.186872 | 96.168526 | 3763 | 2/431/222240 |
+| Dry pooled | — | — | — | 9.068358 | 14.849160 | 30.567758 | 46.748383 | 421 | 7/574/290880 |
+
+Pass starts at one. Block starts at zero after warm-up. Frame starts at zero
+including warm-up. The inclusive count is diagnostic; production uses a
+strict deadline comparison. The dry outliers warrant separate investigation.
+Wall-clock samples alone cannot assign the excess to DSP or scheduling.

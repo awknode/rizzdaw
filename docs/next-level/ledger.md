@@ -1342,3 +1342,29 @@ Inspire and Forge scores, deterministic order and baked-audio comparison.
 Desktop: eight passed, two plugin journeys ignored. Review/rack: 37 passed.
 The engine link test does not exercise both cache branches on the app
 worker or prove that an incompatible pair leaves no file or undo step.
+
+### Pre-PR verification and Forge warp merge · 2026-12-15
+
+`nl1-gate-d6006efb1b` completed all 40 Linux stages on
+`d6006efb1b93759949e127154b9ed372f43ab067`. The audit checked revision
+pins, protected files, isolated plugin fixtures, release automation, Low
+and stereo oracles, J5 and all four Windows metadata checks. Workspace:
+2,077 passed, 36 ignored; fault injection 85; performance tests 14, two
+ignored; GUI journeys 18; release Forge 5; motion 1; saved-copy 12;
+Welcome 11; style guards 6. All reported zero failures. The scripted J3
+and J7 exercises are distinct from model trials. [V13 timing](../evidence/T-277-review-linux.md#v13-integrated-linux-measurements--d6006efb--2026-12-15)
+missed both the J1 throughput and Heavy deadline targets.
+
+Publication stopped at the live ancestry check: the owner requested
+[PR #4](https://github.com/mojomast/rizzdaw/pull/4), merged to the preview
+as `09e71a720fa12858677ab83a4be4e24de1e01beb` over `800e9fbf`.
+Its tree matches the reviewed head `9167fd1a`. `cargo fmt --all -- --check`,
+asset, clean-room and patch schema checks passed there. An independent
+numerical check of the design reproduced the 24 stationary pairs. This
+is separate from the Rust test suite and any listening or timing claim.
+
+Candidate `a505d58a5874388354e960f6a8b01bfc0d49461a` integrates both
+histories. Single and stacked AA voices share the warped table lookup;
+the high-frequency dry fade uses a separate mip. Both new mode strings
+are opt-in. Existing mode indices and defaults are preserved. A fresh
+gate must cover this combined tree, including Prism Relay. Count: 58/64.
