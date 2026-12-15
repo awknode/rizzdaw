@@ -219,10 +219,9 @@ fn opaque_document(
 
 fn default_rack() -> MusicRack {
     let mut labels: [String; 8] = std::array::from_fn(|i| format!("Macro {}", i + 1));
-    for (label, name) in labels
-        .iter_mut()
-        .zip(["Cutoff", "Filter 2", "Table 1", "Table 2"])
-    {
+    for (label, name) in labels.iter_mut().zip([
+        "Cutoff", "Filter 2", "Table 1", "Table 2", "Osc 1", "Osc 2", "Glide",
+    ]) {
         *label = name.into();
     }
     MusicRack {
@@ -260,7 +259,10 @@ fn install_default_rack(doc: &Document, owner: TrackId) -> Result<Document> {
                 {"macro":1,"target":"forge.filter1.cutoff","start":80.0,"end":8000.0},
                 {"macro":2,"target":"forge.filter2.cutoff","start":200.0,"end":12000.0},
                 {"macro":3,"target":"forge.osc1.pos","start":0.0,"end":1.0},
-                {"macro":4,"target":"forge.osc2.pos","start":0.0,"end":1.0}
+                {"macro":4,"target":"forge.osc2.pos","start":0.0,"end":1.0},
+                {"macro":5,"target":"forge.osc1.level","start":0.0,"end":1.0},
+                {"macro":6,"target":"forge.osc2.level","start":0.0,"end":1.0},
+                {"macro":7,"target":"forge.glide.time","start":0.0,"end":0.25}
             ]}),
         );
     }

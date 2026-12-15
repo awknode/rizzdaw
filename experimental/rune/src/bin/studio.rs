@@ -39,6 +39,8 @@ mod drums;
 mod edit;
 #[path = "../studio/fx.rs"]
 mod fx;
+#[path = "../studio/forge.rs"]
+mod forge;
 #[path = "../studio/ideas.rs"]
 mod ideas;
 #[path = "../studio/menus.rs"]
@@ -105,6 +107,7 @@ pub struct Studio {
     output: output::State,
     mix: mix::State,
     fx: fx::State,
+    forge: forge::State,
     page: Page,
     prompt: Option<Transition>,
     allow_close: bool,
@@ -192,6 +195,7 @@ impl Studio {
             output: Default::default(),
             mix: Default::default(),
             fx: Default::default(),
+            forge: Default::default(),
             page: Page::Arrange,
             prompt: None,
             allow_close: false,
@@ -428,6 +432,7 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     finished |= link::poll(s, tx);
     finished |= plugins::poll(s, tx);
     finished |= record::poll(s, tx);
+    finished |= forge::poll(s, tx);
     if !cfg!(test) {
         float::restore_floats(s, tx);
     }

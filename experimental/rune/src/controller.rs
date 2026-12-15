@@ -12,7 +12,7 @@ mod collect;
 mod comp;
 mod drums;
 pub mod export;
-pub(crate) mod forge;
+pub mod forge;
 mod freeze;
 mod fx;
 pub mod ideas;
