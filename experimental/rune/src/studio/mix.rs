@@ -3463,6 +3463,36 @@ mod tests {
     }
 
     #[test]
+    fn send_rows_scroll_without_moving_pinned_controls() -> anyhow::Result<()> {
+        let (mut rt, source, _) = routing_runtime(4)?;
+        rt.frame(0.0);
+        rt.click(&format!("mix-send-expander-{source}"));
+        rt.frame(0.016);
+        let first_before = rt.find(&send_target_key(source, 0)).unwrap();
+        let add_before = rt.find(&send_target_key(source, 4)).unwrap();
+        let duck_before = rt.find(&duck_row_key(source)).unwrap();
+        let scroll = rt.find(&format!("mix-send-scroll-{source}")).unwrap();
+        rt.wheel_xy(scroll.0 + 8.0, scroll.1 + 8.0, 0.0, -80.0);
+        rt.frame(0.016);
+        let first_after = rt.find(&send_target_key(source, 0)).unwrap();
+        let add_after = rt.find(&send_target_key(source, 4)).unwrap();
+        let duck_after = rt.find(&duck_row_key(source)).unwrap();
+        assert_ne!(
+            first_after.1, first_before.1,
+            "vertical wheel did not scroll the expanded send rows"
+        );
+        assert_eq!(
+            add_after, add_before,
+            "the add/collapse row must remain pinned while send rows scroll"
+        );
+        assert_eq!(
+            duck_after, duck_before,
+            "the duck row must remain pinned while send rows scroll"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn send_picker_pre_toggle_and_disconnect_write_targeted_intents() -> anyhow::Result<()> {
         let (mut rt, source, returns) = routing_runtime(1)?;
         rt.frame(0.0);
