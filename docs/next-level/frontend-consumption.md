@@ -64,6 +64,27 @@ another frontend. Proposed extraction is marked separately.
   gives stereo peak/RMS for post-fader `TrackId` or master; scope is mono
   master. Full queues lose updates. Have one [host drain](../../apps/rizzdaw/src/audio.rs)
   and fan out snapshots, not competing consumers per window.
+- [RenderPlan::modulation_reading](../../crates/rizz-engine/src/modulators/inserts.rs)
+  returns an [InsertReading](../../crates/rizz-engine/src/modulators.rs) for
+  a directly modulated built-in. Resolve by `DeviceId` and descriptor key.
+  On the control thread, check the installed plan generation, device and
+  descriptor against the selected frame. Pass `normalized_span` as the
+  parameter VM's `modulation`. Keep the editable knob value separate from
+  `base_plain` (possibly automated) and `target_plain` (optional, before
+  processor smoothing). The descriptor supplies units, taper and plain
+  range. A processor's internal modulation can change the result again:
+  keep Auto Filter's measured cutoff distinct from its input target.
+  Read each route's `(TrackId, slot)`, signed depth and destination polarity
+  directly. Up to eight compiled routes survive resolution; a windowed route
+  can be present even when inactive. Copy them before releasing the plan.
+- The last nonnegative span end supplies the base and target in one packed
+  atomic store. A manual knob change hides a target with different base
+  bits; returning to the same bits can reveal an older reading. A fresh
+  automated destination waits for a rendered base. A seek can leave old
+  observations visible during compensation padding, and prepared replay can
+  populate observations before installation. Clear cached UI readings on
+  seek, stop and replacement. Treat the API as **last observed**, never as
+  proof of current audible playback. No history queue or UI polling on RT.
 - [RenderPlan::modulation_range / rack_macro_ranges](../../crates/rizz-engine/src/modulators/inserts.rs)
   give optional normalized low/base/high travel for supported built-ins and
   eight macro slots. [Desktop binding](../../apps/rizzdaw/src/app.rs) uses live

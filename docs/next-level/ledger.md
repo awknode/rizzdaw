@@ -359,7 +359,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | G3 | T-292 | Studio + lead | Audio | review | NL2 `3cfc64a9` from `800e9fbf`. House, techno and UK garage. K7 schedules, generation, blank inserts and repeated renders passed at `ac5f9ca7` |
 | G4 | T-293 | Effects + lead | Audio | review | NL2 `a65a2d7c` from `800e9fbf`. Trap and future bass, pitch steps before K4. Generation, blank inserts and repeated renders passed at `ac5f9ca7` |
 | K5 | T-294 | Audio + lead | Studio + Effects | active | NL2 `b19b1684` passed 86 persistence and 29 CLI agent tests. Desktop and engine test compilation failed. Linked media reference fix `3751c994` and test lifetime fix `70027cf4` in verification |
-| K4 | T-295 | Studio | Audio | review | NL2 `89531c3b` from `800e9fbf`. Pattern v2 draft, schema and fixture. 16 offline cases. Revised transition timing, ownership, downgrade and event budgets await review. Playback and editing pending |
+| K4 | T-295 | Studio + lead | Audio | review | NL2 `4dbb8d4d` from `800e9fbf`. Independently reviewed draft and test-only pattern v2 wire validator. 16 offline and 12 prototype cases. Production admission, ownership, playback and editing pending |
 | G5 | T-296 | Effects | Audio | active | NL2 `cd981cf6` from `800e9fbf`. Lo-fi, synthwave and ambient studies reviewed. Keys bus, stochastic noise and K5 Arp support pending |
 
 ### Effects and styles design, routing graph · local acceptance
@@ -1248,3 +1248,40 @@ budget scope for complete songs are still open.
 Trap Porch also inserted at 2,560,136 bytes. All tested four-bar insertions
 were below 64 MiB. House and UK garage exceed that figure across the full
 native folder; a passing section test does not certify every placement.
+
+**Budget scope.** [Agent batch preflight](../../apps/rizzdaw-cli/src/agent/batch/forge.rs)
+charges inputs, generated sources and compatibility prints together per
+recipe, including the per-print allowance. [Directory generation](../../examples/styles/generate.py)
+applies each Forge owner and its motion in a separate transaction. Native
+[`new-song`](../../apps/rizzdaw-cli/src/new_song.rs) writes the arrangement
+and converts each instrument directly. The 64 MiB limit is per agent recipe,
+not an aggregate project directory quota. In `nl2-starters-ac5f9ca775`, the
+second native and directory outputs agreed on source totals and individual
+Forge WAV sizes. House: 23,783,776 source bytes plus 23,337,356 and
+23,402,388 print bytes. UK garage: 22,342,368 plus 22,621,156 and 22,683,524.
+These are disk sizes. A single agent recipe still needs its own preflight.
+
+### Follow-up checks · 2026-12-15
+
+- At published `800e9fbf`, `rizz-perf render` on the generated R-PERF-01
+  fixture returned 9.280×, 9.303× and 8.947× (median 9.280×, target 8×),
+  identical BLAKE3 `4baa4602e3357264c1a3e102813f6dbe608ee04a4877cc0739376fd37a8297b8`.
+  D1 Orchard and Pressure generated and reopened. The initial Take harness
+  put `--out` last (exit 64, `invalid_style`). The documented command
+  `rizzdaw-cli style dubstep --out Take --key Em --seed 8` succeeded with the
+  same binary in `nl1-guide-take-800e9fbf20`. `rizzdaw-cli inspect Take/Song.rizz`
+  reopened 64 bars, eight tracks, 140 BPM without warnings or file changes.
+- `nl1-motion-720e8c06b9` at `720e8c06` ran `cargo test --locked -p rizz-engine
+  --test modulation_inserts --test rt_safety --test transport --test routing_time
+  --no-fail-fast -- --test-threads=1`: 51 passed, zero failed, one ignored.
+  `cargo clippy --locked -p rizz-engine --lib --test modulation_inserts -- -D warnings`
+  passed. [Insert observations](frontend-consumption.md#what-can-be-displayed-today)
+  include route identity, paired base and processor target. The independent
+  review identified same-plan seek and A→B→A freshness limits. Both are now
+  tested. Private integration `ef0f5d65` follows candidate `d6006efb`.
+- `nl2-wire-4dbb8d4d2a` on T-295 ran `cargo test --locked -p rizz-score-wire
+  -- --test-threads=1` (two library tests and 12 test-only prototype cases)
+  and `cargo clippy --locked -p rizz-score-wire --all-targets -- -D warnings`.
+  Both passed. Actual catalog resolution, owner and nested score limits,
+  opaque persistence, pre-trim transition capacity and hosted event delivery
+  still need verification before enabling v2.
