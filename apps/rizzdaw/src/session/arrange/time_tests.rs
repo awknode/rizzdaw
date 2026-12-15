@@ -255,6 +255,29 @@ fn multi_cue_edits_and_clips_share_one_undo_and_redo() {
         editor.apply(ModelAction::Undo).unwrap();
         assert!(Arc::ptr_eq(&before, editor.document()));
         assert_eq!(editor.undo_len(), 0);
+        // A late failure after staging the loop and a real lane replacement
+        // must preserve the redo branch and leave no queued updates.
+        let generation = editor.edit_generation();
+        let id = before.tracks()[0].id();
+        for other in [id, TrackId::new()] {
+            let data = Passthrough::from_json("{}");
+            assert!(
+                editor
+                    .commit_timeline(
+                        "Rejected",
+                        &[Edit::SetLoop {
+                            range: None,
+                            enabled: false
+                        }],
+                        vec![(id, data.clone()), (other, data)],
+                        None
+                    )
+                    .is_err()
+            );
+            assert_eq!(editor.edit_generation(), generation);
+            assert!(Arc::ptr_eq(&before, editor.document()));
+            assert_eq!(editor.undo_len(), 0);
+        }
         editor.apply(ModelAction::Redo).unwrap();
         assert!(Arc::ptr_eq(&after, editor.document()));
         assert_eq!(editor.undo_len(), 1);
