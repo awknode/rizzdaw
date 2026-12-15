@@ -141,6 +141,7 @@ fn rack_macro_exact_percentage_and_reset_are_draft_edits() {
     use egui_kittest::{Harness, kittest::Queryable};
     let mut h = Harness::builder()
         .with_size(egui::vec2(240., 180.))
+        .with_context_setup(rizz_ui::theme::install)
         .build_ui_state(
             |ui, r: &mut MusicRack| {
                 macro_knob(
