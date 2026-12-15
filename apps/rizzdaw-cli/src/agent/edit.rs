@@ -211,6 +211,7 @@ pub(super) fn apply(
         "device" | "insert" => device::edit(doc, a, op),
         "bus" => bus(doc, a),
         "add_return" => route::add_return(doc, a),
+        "routing_recipe" => rizzdaw_cli::patch::routing_recipe::from_action(doc, a),
         "master" => {
             let master = (**doc.master())
                 .clone()

@@ -9,6 +9,8 @@ use serde_json::Value;
 pub mod device;
 #[path = "route.rs"]
 pub mod route;
+#[path = "routing_recipe.rs"]
+pub mod routing_recipe;
 
 pub fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
     value[key]

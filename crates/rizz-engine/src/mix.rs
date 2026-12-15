@@ -1,6 +1,7 @@
 //! Control-side patch model shared by the compiler and the native canvas.
 pub(crate) mod dsp;
 mod graph;
+pub mod recipes;
 
 pub use crate::music_rack::{MusicRack, RackChain, RackControl, RackStage};
 pub(crate) use graph::{Graph, Route};
