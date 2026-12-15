@@ -209,12 +209,14 @@ probe can retain the projects it actually verifies. Choose a new absolute
 folder for each run. Keep the project and its generated media together.
 
 ```powershell
-foreach ($required in @('ea93fb2', '1cdc388')) {
+foreach ($required in @('406e2ba', '46ece8d', '9d52486')) {
     git merge-base --is-ancestor $required HEAD
     if ($LASTEXITCODE -ne 0) { throw "This preview predates $required" }
 }
 cargo test --locked -p rizzdaw --lib -- app::trusted app::mix_tests::project_menu project::forge --test-threads=1
+if ($LASTEXITCODE -ne 0) { throw 'Trusted open checks failed' }
 cargo test --locked -p rizzdaw-cli --test modulation --test agent --test route_v2 --test forge_host --test forge_export -- --test-threads=1
+if ($LASTEXITCODE -ne 0) { throw 'CLI and verified export checks failed' }
 $previousCapture = $env:RIZZ_J1_CAPTURE
 try {
     $capture = Join-Path $env:TEMP ("rizz-j1-" + [guid]::NewGuid())
@@ -223,7 +225,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'J1 capture failed' }
     foreach ($tempo in 140,150) {
         foreach ($project in 'C1-1.rizz','C1-16.rizz','C1-square.rizz','Rate-pattern.rizz') {
-            (Resolve-Path -ErrorAction Stop (Join-Path $capture "J1-$tempo/$project")).Path
+            $file = Get-Item -ErrorAction Stop (Join-Path $capture "J1-$tempo/$project")
+            if ($file.PSIsContainer -or $file.Length -eq 0) { throw "Invalid project $file" }
+            Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256
         }
     }
 } finally {
@@ -242,6 +246,38 @@ try {
   ticks 0/480/960. Reopen the applied sibling and check the existing
   volume, pan and cutoff lanes. Keep the input hash before and after a
   rejected cycle and an over-limit generator; neither may create an output.
+- Keep the CLI regression showing 63 lanes on later tracks. The first new
+  device lane fits. The second must fail in both `plan` and `apply`. At 64,
+  try replacement, then clear one before adding the other. Reopen and count
+  all lanes, including those on the later tracks.
+
+## Rack recording and style preview · after `7cf8af5`
+
+```powershell
+git merge-base --is-ancestor 7cf8af5 HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Use a preview with the rack recording and style preview changes' }
+cargo test --locked -p rizz-engine --test macro_lanes --test modulation_inserts --test rt_safety --test routing_time --test transport --no-fail-fast
+if ($LASTEXITCODE -ne 0) { throw 'Rack playback checks failed' }
+cargo test --locked -p rizzdaw --lib -- session::rack app::library --test-threads=1
+if ($LASTEXITCODE -ne 0) { throw 'Rack or browser checks failed' }
+```
+
+- Start with two parallel rack chains. Map a continuous control on each to
+  M1, reversing one mapping. In **Macro lanes**, create the M1 lane. In
+  Read, listen for opposite movement. In Touch, move **Write value** and
+  release. In Latch, verify that releasing keeps the last value until stop.
+  Write should begin recording even before moving the slider. Keep the
+  panel visible; check each committed pass takes one undo step. Discard a
+  pass and check that neither the lane nor the undo count changed.
+- Save and reopen with just one lane. Delete it, undo, redo, save and reopen
+  again. The rack must still be present and the lane absent. Keep the engine
+  test output for the 48 kHz, 64-frame compensated case: the 250 ms monitor
+  expires at frame 12,064, including the compensation.
+- With unsaved changes, focus **Glass Orchard** in the browser. Space should
+  audition the ten-second preview without starting the song transport or
+  replacing the project. Check the dirty indicator and undo history. With a
+  clean session, try Enter and click separately to start a new song. Include
+  one run at 1024 pixels wide and repeat with the mixer detached.
 
 ## Q2 / Q3 · WASAPI stream ownership
 
