@@ -14,10 +14,7 @@ mod tests;
 
 #[test]
 fn variations_keys_preview_without_writing_and_cancel_stops_audio() {
-    use egui_kittest::{
-        Harness,
-        kittest::{NodeT, Queryable},
-    };
+    use egui_kittest::{Harness, kittest::Queryable};
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let mut session = Session::new(&crate::AppOptions {
         paths: Some(crate::AppPaths::under(dir.path())),
@@ -26,7 +23,16 @@ fn variations_keys_preview_without_writing_and_cancel_stops_audio() {
     })
     .unwrap();
     let mut studio = Studio::default();
-    studio.poll(&mut session);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        session.tick().unwrap();
+        studio.poll(&mut session);
+        if !session.busy() && !studio.busy() {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     studio.switch(Some(Tab::Midi));
     let mut data = studio.midi.save();
     data["notes"] = serde_json::json!([{"key":60,"velocity":96,"start":0,"duration":480}]);
@@ -38,8 +44,10 @@ fn variations_keys_preview_without_writing_and_cancel_stops_audio() {
             |ui, (studio, session): &mut (Studio, Session)| studio.ui(ui, session),
             (studio, session),
         );
+    h.run_steps(3);
     h.get_by_label("Variations").click();
     h.run_steps(3);
+    h.get_by_label("Apply variation");
     for (i, key) in [egui::Key::F1, egui::Key::F2, egui::Key::F3]
         .into_iter()
         .enumerate()
@@ -528,6 +536,13 @@ impl Studio {
                         self.switch(Some(tab));
                     }
                 }
+            if self.tab==Some(Tab::Midi) && self.variations.is_none() {
+                let v=super::Compare{revision:self.revision(),bpm:session.doc().tempo_bpm,index:0,seed:0};
+                if ui.add_enabled(self.variation_current(v,session),Button::new("Variations"))
+                    .on_hover_text("Compare rhythm, octave and density · F1–F3").clicked(){
+                    self.stop();self.variations=Some(v);
+                }
+            }
             if self.recorder.active() || self.midi.recording() {
                 badge(ui, "TAKE ACTIVE", theme::ACCENT_B);
             } else if self.busy() {
@@ -705,23 +720,6 @@ impl Studio {
                     .on_disabled_hover_text(LOCKED);
             }
             Some(Tab::Midi) => {
-                let v = super::Compare {
-                    revision: self.revision(),
-                    bpm: session.doc().tempo_bpm,
-                    index: 0,
-                    seed: 0,
-                };
-                if ui
-                    .add_enabled(
-                        self.variation_current(v, session),
-                        Button::new("Variations"),
-                    )
-                    .on_hover_text("Compare rhythm, octave and density · F1–F3")
-                    .clicked()
-                {
-                    self.stop();
-                    self.variations = Some(v);
-                }
                 for (sampled, label) in [(false, "Synth"), (true, "Use sampler")] {
                     if ui
                         .add_enabled(available, choice(label, None, self.sampled == sampled))
