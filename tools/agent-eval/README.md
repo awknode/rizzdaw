@@ -1,0 +1,124 @@
+# A6 · Agent evaluation
+
+Python 3.10+ standard library. Run from the repository root. Offline replay
+does not use a CLI, credentials or a network connection:
+
+```sh
+python3 -B -m unittest discover -s tools/agent-eval
+python3 -B tools/agent-eval/evaluate.py --replay tools/agent-eval/replay.json
+```
+
+The bundled transcript is a **synthetic** mastering example: two tool calls,
+243 reported tokens, 2.125 recorded seconds. Replay reads `records`, totals
+calls and usage again, and scores `observations` rather than trusting cached
+verdicts. It never executes instructions or calls found in a transcript.
+Replay cannot award a model gate. Exit codes: 0 all attempts passed, 1 at
+least one failed, 2 invalid configuration or unreadable input. Read the
+separate five-attempt gate even if a single attempt failed.
+
+## Prompts and grading
+
+The exact prompts live in `grading.py`. All tasks require a successful
+`apply`, a final render, finite measured loudness, zero clipped samples and
+an **estimated** true peak at most −1 dBTP. Required missing measurements,
+duplicate track names, timeouts during judging and incomplete evidence fail
+the attempt. Results show each value, its inclusive bounds, failures and CLI
+error codes with operation indices where available.
+
+| Task | Calls | Bars | Additional checks |
+| --- | ---: | ---: | --- |
+| j3 | 40 | 32 | J2 drop measurements and critique below |
+| j7 | 15 | 3 | Routing graph, return levels and half-time dips below |
+| house | 20 | 8 | 124 BPM, 32 kicks, keyed Bass, 4–9 dB dips, centered sub |
+| reese | 24 | 8 | 174 BPM, detuned Forge unison, ≥80% alignment, sub correlation ≥0.9 |
+| slides | 22 | 8 | 144 BPM, mono/legato Forge, normalized glide 0.04–0.125, centered sub |
+| lofi | 18 | 8 | 82 BPM, eight minor-pattern chord attacks, centroid 600–2600 Hz, −18 to −12 LUFS |
+| g7 | 25 | 16 | G7 drop excerpt: +1 to +4 LU, crest ≥6 dB, centered sub |
+| mud | 18 | 8 | Seeded muddy mix: tilt increases ≥1 dB/oct to −6…−2, level within 2 LU |
+| rise | 16 | 8 | Successful riser op and ≥30% increase in centroid from first to last bar |
+| master | 12 | 8 | −14 ±0.5 LUFS, crest ≥7 dB |
+| garage | 20 | 8 | 132 BPM, 2–5 dB dips, centered sub, −14…−10 LUFS |
+
+Tempo tolerances are ±0.5 BPM. Centered sub means correlation ≥0.95 below
+120 Hz. The slide task checks the saved glide configuration, not per-note
+expression. The mud and G7 tasks compare with a fresh listen of the input.
+
+**J3.** Each attempt starts empty with only the installed `actions` catalog,
+`docs/agent-guide.md`, the exact journey prompt and the five function schemas
+for plan, apply, render, listen and critique. The judge uses a fresh final
+inspection and master/track listens. It expects unique Kick, Bass and Sub
+names (case-insensitive), non-Forge arrangement end at 122880 ticks, 140 BPM,
+≥90% beat-three snares, centered sub, −11…−7 LUFS, kick-keyed ducking and
+at least 3 dB per detected kick using A2's 60 ms post-onset window. A null
+dip, empty kick list or absent critique fails. All critique findings need
+a measured severity (`ok`, `low`, `high`).
+
+The bass stem's per-beat `journey` division and measured Hz must match the
+programmed division within 3%. Three matching beats qualify a bar, 24 bars
+qualify the drop, and at least two distinct rates must match. Expected
+rates follow the latest successful Bass `wobble` action, otherwise inspected
+`lfo1.pattern`, sampled at beat centers on the transport grid. This proxy
+does not reconstruct overlapping modulation windows or infer rates from
+the assistant's prose. At `c1ad7c3a` the built-in bank has only `minimal`.
+Without the dubstep pack, critique is unavailable and J3 cannot pass.
+
+**J7.** Starts empty with five synthesized sibling WAVs matching the B8
+three-bar routing probe. The judge checks source clips, muted Ghost, two
+pre-fader ghost keys at 12 ±0.1 dB configured depth, distinct send levels,
+return roles and insert order, pre-fader parallel crush with Drums at −60 dB,
+compressor device identity and key, audible returns, six half-time kicks and
+≥3 dB measured median dip. Independent sample-level nulls, compressor gain,
+latency alignment, legacy compatibility and plugin acceptance remain B8/B4
+engine and CLI tests. A harness pass scores only the agent journey.
+
+## Operator-only live protocol
+
+Live work requires explicit owner authorization and a trusted local CLI.
+The operator must set `RIZZ_EVAL_LIVE=I_AUTHORIZE_MODEL_CALLS` and inject
+`RIZZ_EVAL_API_KEY` through the process environment. Do not put the key in
+an argument, repository file or transcript. Both the environment consent
+and an explicit `--live` profile are required. No discovery or probing.
+
+* `deepseek-flash`: fixed model `deepseek-flash`, base `https://api.deepseek.com`.
+* `astra` or `custom`: set `RIZZ_EVAL_BASE_URL` (HTTPS API base, include
+  `/v1` if needed, no userinfo/query/fragment) and `RIZZ_EVAL_MODEL` to the
+  owner-approved model ID. Use `astra` only for an actual Astra deployment.
+
+Example after authorization, with `CLI` pointing at a trusted executable:
+
+```sh
+python3 -B tools/agent-eval/evaluate.py --live deepseek-flash --task j3 --runs 5 --cli "$CLI"
+```
+
+`--task all` runs every prompt. For tasks other than J3/J7 supply
+`--fixtures DIR`, containing `<task>/Song.rizz.json` and referenced sibling
+WAVs only. Use trusted, non-sensitive, built-in-only v1 project exports with
+the indicated duration, role names and content. Supply the actual G7 excerpt
+and a fixed bad mix for `mud`; reuse identical input bytes across providers.
+Prepare the G7 drop starting at bar 1. Include editable synth clips on Bass
+or Chords where requested. Missing fixtures are recorded as blocked attempts.
+
+Each attempt has an independent temporary directory and message history.
+Only referenced regular WAVs are copied (16 MiB each, 64 MiB total), and
+absolute media paths are rebound locally. Tool arguments cannot supply project,
+executable, output, plugin or style filesystem paths. `style` lists compiled
+packs; arrange via the `style` action. Recipes go to stdin, with a 64 KiB
+argument limit and ≤128 actions; the installed CLI validates operation fields.
+`audio.file` must name an allowlisted sibling. An apply selects the new
+revision only on success. The CLI uses fixed argv without a shell, a minimal
+environment, a 180 s timeout and a 32 MiB result limit. Model calls use
+HTTPS chat completions with no redirects, a 90 s socket timeout and a 1 MiB
+response limit. Run only trusted binaries and fixtures: the adapter is not
+an OS sandbox. The provider sees the guide, catalog, prompt and redacted
+tool responses. Do not use private project content.
+
+Failed calls count. A parallel group over budget is rejected as a whole.
+Catalog bootstrap and final judge measurements are outside model-call caps.
+Live reports are created exclusively at `docs/evidence/agent-eval/<UTC-date>-<profile>.json`;
+an existing report blocks another run with that profile that day. The report
+records bounded/redacted turn content, arguments, results, endpoint-reported
+token fields (null when absent), total wall time including judging, and final
+observations. Pass the archive to `--replay` to rescore. Review before sharing.
+J3 requires ≥4/5 Flash or 5/5 Astra; J7 requires ≥4/5 Flash. Other sample sizes
+cannot pass these gates. A failed endpoint or unavailable tool remains in the
+denominator. No live score is implied by the offline fixture.
