@@ -140,6 +140,85 @@ fn browser_actual_chain_drag_to_slot_and_favorite_survive_native_undo() {
 }
 
 #[test]
+fn browser_factory_rack_keyboard_preserves_existing_assignment_and_undo() {
+    use rizz_engine::mix::MusicRack;
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280., 850.))
+        .build_ui_state(
+            move |ui, app: &mut Option<(RizzApp, TrackId)>| {
+                let (app, _) = app.get_or_insert_with(|| {
+                    let (mut app, id) = setup(ui.ctx(), dir.path());
+                    let index = super::super::index::combined(None, &Default::default()).unwrap();
+                    app.files.view.samples = Arc::new(
+                        index
+                            .samples
+                            .into_iter()
+                            .filter(|s| {
+                                matches!(s.kind, SoundKind::MusicRack(_) | SoundKind::DrumKit(_))
+                            })
+                            .collect(),
+                    );
+                    app.shell.layout.browser_width = 200.;
+                    app.shell.layout.browser_open = true;
+                    app.shell.layout.browser_tab = rizz_ui::app_shell::layout::BrowserTab::Files;
+                    (app, id)
+                });
+                app.arrangement(ui, Workspace::default());
+            },
+            None,
+        );
+    h.run_steps(5);
+    let app = &h.state().as_ref().unwrap().0;
+    let before = app.session.document().clone();
+    let depth = app.session.undo_len();
+    h.get_by_label("Crosswind · layered").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Space);
+    h.run_steps(3);
+    let app = &h.state().as_ref().unwrap().0;
+    assert_eq!(
+        app.files.view.preview.as_deref(),
+        Some("rizz://Racks/Crosswind · layered")
+    );
+    assert!(Arc::ptr_eq(&before, app.session.document()));
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    let (app, id) = h.state_mut().as_mut().unwrap();
+    assert_eq!(app.session.undo_len(), depth + 1);
+    let assigned = app.session.document().clone();
+    assert_eq!(
+        MusicRack::read(assigned.track(*id).unwrap())
+            .unwrap()
+            .unwrap()
+            .name,
+        "Crosswind · layered"
+    );
+    for name in ["Understory · splits", "missing"] {
+        assert!(
+            app.dispatch_library(Some(LibraryAction {
+                kind: SoundKind::MusicRack(name),
+                target: LibraryTarget::Selected
+            }))
+            .is_err()
+        );
+        assert!(Arc::ptr_eq(&assigned, app.session.document()));
+    }
+    app.session.apply(ModelAction::Undo).unwrap();
+    assert!(Arc::ptr_eq(&before, app.session.document()));
+    app.dispatch_library(Some(LibraryAction {
+        kind: SoundKind::DrumKit("house"),
+        target: LibraryTarget::Selected,
+    }))
+    .unwrap();
+    app.studio.poll(&mut app.session);
+    assert_eq!(
+        app.session.studio_data().unwrap()["rack"],
+        serde_json::to_value(rizz_engine::rack::Rack::preset("house").unwrap()).unwrap()
+    );
+}
+
+#[test]
 fn browser_enter_guards_pending_import_and_clean_open_changes_epoch_once() {
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let song = dir.path().join("Target.rizz");

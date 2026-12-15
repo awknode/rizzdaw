@@ -21,6 +21,8 @@ pub enum SoundKind {
     Device(rizz_core::BuiltinKind),
     Chain(&'static str),
     Inspire(&'static str),
+    MusicRack(&'static str),
+    DrumKit(&'static str),
     Style(&'static str),
     Audio,
     Midi,
@@ -125,7 +127,7 @@ pub(in crate::app_shell) struct Results {
     sort: usize,
 }
 
-const CATEGORIES: [&str; 11] = [
+const CATEGORIES: [&str; 12] = [
     "All types",
     "Samples",
     "Loops",
@@ -137,6 +139,7 @@ const CATEGORIES: [&str; 11] = [
     "Chains",
     "Inspire",
     "Styles",
+    "Racks",
 ];
 const SHELVES: [&str; 5] = ["All files", "Factory", "User", "Favorites", "Recent"];
 
@@ -560,6 +563,8 @@ impl Sample {
             SoundKind::Device(_)
                 | SoundKind::Chain(_)
                 | SoundKind::Inspire(_)
+                | SoundKind::MusicRack(_)
+                | SoundKind::DrumKit(_)
                 | SoundKind::Style(_)
         ) {
             self.native_row(ui, view, popup, actions);

@@ -2,6 +2,7 @@
 mod actions;
 mod audition;
 mod index;
+mod racks;
 #[cfg(test)]
 mod tests;
 
@@ -130,6 +131,9 @@ struct Recipe {
 
 fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, String> {
     if let Some((kind, key)) = recipe.effect {
+        if matches!(kind, SoundKind::MusicRack(_) | SoundKind::DrumKit(_)) {
+            return racks::preview(kind, key, recipe.tempo, recipe.title, cancel);
+        }
         return audition::effect(kind, key, recipe.tempo, recipe.title, cancel);
     }
     if let Some((name, key)) = recipe.preset {
@@ -250,7 +254,13 @@ impl Library {
             if let SoundKind::Inspire(name) = item.kind {
                 recipe.preset = Some((name, self.key));
             }
-            if matches!(item.kind, SoundKind::Device(_) | SoundKind::Chain(_)) {
+            if matches!(
+                item.kind,
+                SoundKind::Device(_)
+                    | SoundKind::Chain(_)
+                    | SoundKind::MusicRack(_)
+                    | SoundKind::DrumKit(_)
+            ) {
                 recipe.effect = Some((item.kind, self.key));
             }
             recipe.midi = item.kind == SoundKind::Midi;

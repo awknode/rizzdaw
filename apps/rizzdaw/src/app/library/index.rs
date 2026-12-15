@@ -91,6 +91,25 @@ fn add_native(items: &mut Vec<Sample>) {
     for &(group, name, _) in rizz_dsp::chains::FACTORY {
         add(SoundKind::Chain(name), "Chains", name, group);
     }
+    for &name in &crate::session::rack::factory::NAMES {
+        if let Ok(rack) = super::racks::music(name) {
+            add(
+                SoundKind::MusicRack(name),
+                "Racks",
+                name,
+                if rack.instrument {
+                    "instrument layered"
+                } else {
+                    "parallel FX"
+                },
+            );
+        }
+    }
+    for &(name, title) in super::racks::KITS {
+        if super::racks::kit(name).is_ok() {
+            add(SoundKind::DrumKit(name), "Kits", title, "drum pattern");
+        }
+    }
     for tone in crate::midi::Tone::presets() {
         add(
             SoundKind::Inspire(tone.name()),
