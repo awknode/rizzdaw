@@ -1,12 +1,13 @@
 //! V13: measure live Forge synthesis separately from setup and print generation.
 use anyhow::{Result, anyhow, ensure};
+use rizz_core::engine_api::{EngineCommandSink, MeterTarget};
 use rizz_core::{
     BuiltinKind, Clip, ClipId, Db, DeviceId, DeviceKind, DeviceSlot, Document, MediaId, MediaRef,
     NativeInstrumentSlot, Passthrough, ProjectId, ProjectMeta, Rgb, Ticks, Track, TrackId,
     document::Blake3Hex, processor::Processor,
 };
 use rizz_engine::{
-    DspProcessorFactory, EngineConfig, NoPlugins, OfflineRenderer, RenderPlan,
+    DspProcessorFactory, Engine, EngineConfig, NoPlugins, OfflineRenderer, RenderPlan,
     adapters::{MediaBuffer, MediaProvider, ProcessorFactory},
     compile,
     forge_node::Patch,
@@ -15,6 +16,7 @@ use rizz_engine::{
 };
 use serde_json::json;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 const RATE: u32 = 48_000;
 const BLOCK: usize = 480;
@@ -224,18 +226,185 @@ fn build(case: Fixture) -> Result<Arc<RenderPlan>> {
     Ok(Arc::new(plan))
 }
 
-pub(super) fn run() -> Result<()> {
-    for case in CASES {
-        let mut offline = OfflineRenderer::new(build(case)?, BLOCK)?;
-        let (mut l, mut r) = ([0.; BLOCK], [0.; BLOCK]);
-        for _ in 0..4 {
-            offline.render_into(&mut l, &mut r);
+struct Cost {
+    offline_x: f64,
+    mean_ms: f64,
+    max_ms: f64,
+    core_pct: f64,
+}
+
+fn cost(offline: Duration, times: &[Duration]) -> Cost {
+    let period = BLOCK as f64 / f64::from(RATE);
+    let calls = times.len() as f64;
+    let mean = times.iter().sum::<Duration>().as_secs_f64() / calls;
+    Cost {
+        offline_x: period * calls / offline.as_secs_f64(),
+        mean_ms: mean * 1000.,
+        max_ms: times.iter().max().unwrap().as_secs_f64() * 1000.,
+        core_pct: 100. * mean / period,
+    }
+}
+
+fn active(left: &[f32], right: &[f32]) -> bool {
+    [left, right].iter().all(|ch| {
+        ch.chunks(BLOCK).all(|block| {
+            block.iter().all(|x| x.is_finite()) && block.iter().any(|x| x.abs() > 1e-7)
+        })
+    })
+}
+
+fn measure(case: Fixture, warm: usize, calls: usize) -> Result<Cost> {
+    let frames = calls * BLOCK;
+    let end = ((warm + calls) * BLOCK) as i64;
+    ensure!(calls > 0 && end < FRAMES, "outside held notes");
+    let (mut l, mut r) = (vec![0.; frames], vec![0.; frames]);
+    let mut offline = OfflineRenderer::new(build(case)?, BLOCK)?;
+    for _ in 0..warm {
+        offline.render_into(&mut l[..BLOCK], &mut r[..BLOCK]);
+    }
+    let start = Instant::now();
+    offline.render_into(&mut l, &mut r);
+    let elapsed = start.elapsed();
+    ensure!(
+        active(&l, &r) && !offline.engine_mut().is_faulted(),
+        "inactive offline output"
+    );
+    ensure!(
+        offline.engine_mut().position_samples() == end,
+        "offline clock"
+    );
+    case.check(
+        offline
+            .engine_mut()
+            .active_plan()
+            .ok_or_else(|| anyhow!("offline plan"))?,
+    )?;
+
+    // Fresh node state, same sample window. Keep all output for exact
+    // comparison; the timer covers only the actual callback entry point.
+    let mut parts = Engine::create(CONFIG)?;
+    parts.handle.submit_plan(build(case)?)?;
+    parts.engine.start_without_fade();
+    let (mut a, mut b) = (vec![0.; frames], vec![0.; frames]);
+    for _ in 0..warm {
+        parts
+            .engine
+            .process_block(&mut [&mut a[..BLOCK], &mut b[..BLOCK]], BLOCK);
+    }
+    let mut times = vec![Duration::ZERO; calls];
+    for ((left, right), time) in a
+        .chunks_exact_mut(BLOCK)
+        .zip(b.chunks_exact_mut(BLOCK))
+        .zip(&mut times)
+    {
+        let mut output = [left, right];
+        let start = Instant::now();
+        parts.engine.process_block(&mut output, BLOCK);
+        *time = start.elapsed();
+    }
+    ensure!(
+        !parts.engine.is_faulted() && parts.engine.position_samples() == end,
+        "callback clock or fault"
+    );
+    case.check(
+        parts
+            .engine
+            .active_plan()
+            .ok_or_else(|| anyhow!("callback plan"))?,
+    )?;
+    ensure!(a == l && b == r, "offline and callback disagree");
+    let mut heard = vec![false; case.tracks];
+    while let Some(m) = parts.handle.pop_meter() {
+        if let MeterTarget::Track(id) = m.target {
+            for (i, signal) in heard.iter_mut().enumerate() {
+                if id == TrackId::from_u128(identity(i) + 3) && m.peak_l.max(m.peak_r) > 1e-7 {
+                    *signal = true;
+                }
+            }
         }
-        ensure!(
-            l.iter().any(|x| x.abs() > 1e-6),
-            "silent Forge: {}",
-            case.name
+    }
+    ensure!(heard.iter().all(|v| *v), "inactive lane: {heard:?}");
+    Ok(cost(elapsed, &times))
+}
+
+pub(super) fn run() -> Result<()> {
+    let (warm, calls) = if cfg!(debug_assertions) {
+        (8, 12)
+    } else {
+        (32, 600)
+    };
+    println!(
+        "forge rate={RATE} block={BLOCK} warm={warm} calls={calls} J1 targets: offline>=40x mean<=5% core"
+    );
+    for case in CASES {
+        let c = measure(case, warm, calls)?;
+        let voices: usize = (0..case.tracks).map(|lane| case.voices(lane)).sum();
+        println!(
+            "forge {} tracks={} voices={voices} saw_unison={} fx={} offline={:.3}x mean={:.6}ms max={:.6}ms core={:.3}%",
+            case.name,
+            case.tracks,
+            case.unison,
+            case.effects,
+            c.offline_x,
+            c.mean_ms,
+            c.max_ms,
+            c.core_pct
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rizz_engine::alloc_guard::{assert_no_alloc, is_installed};
+
+    #[test]
+    fn ten_ms_deadline_and_offline_units() {
+        let c = cost(
+            Duration::from_micros(500),
+            &[Duration::from_micros(250), Duration::from_micros(750)],
+        );
+        assert_eq!(c.offline_x, 40.);
+        assert_eq!(c.mean_ms, 0.5);
+        assert_eq!(c.max_ms, 0.75);
+        assert_eq!(c.core_pct, 5.);
+    }
+
+    #[test]
+    fn live_heavy_tracks_agree_with_offline_and_reject_silence() -> Result<()> {
+        assert!(!active(&[0.; BLOCK], &[0.5; BLOCK]));
+        assert!(!active(&[1., f32::NAN], &[0.5; 2]));
+        measure(HEAVY, 8, 8)?;
+        Ok(())
+    }
+
+    #[test]
+    fn j1_partition_independent_and_guarded() -> Result<()> {
+        assert!(is_installed());
+        let render = |block| -> Result<_> {
+            let mut offline = OfflineRenderer::new(build(J1)?, block)?;
+            let (mut l, mut r) = (vec![0.; 8641], vec![0.; 8641]);
+            assert_no_alloc(|| offline.render_into(&mut l, &mut r));
+            ensure!(active(&l[BLOCK..], &r[BLOCK..]));
+            Ok((l, r))
+        };
+        assert!(render(127)? == render(480)?);
+        Ok(())
+    }
+
+    #[test]
+    fn heavy_install_and_sustained_callbacks_are_guarded() -> Result<()> {
+        assert!(is_installed());
+        let mut parts = Engine::create(CONFIG)?;
+        parts.handle.submit_plan(build(HEAVY)?)?;
+        parts.engine.start_without_fade();
+        let (mut l, mut r) = ([0.; BLOCK], [0.; BLOCK]);
+        for _ in 0..8 {
+            assert_no_alloc(|| parts.engine.process_block(&mut [&mut l, &mut r], BLOCK));
+        }
+        assert!(active(&l, &r));
+        assert!(!parts.engine.is_faulted());
+        Ok(())
+    }
 }
