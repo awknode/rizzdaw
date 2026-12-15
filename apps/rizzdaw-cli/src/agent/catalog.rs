@@ -109,6 +109,14 @@ fn definitions() -> Vec<Value> {
     let params = json!({"type":"object","description":"See builtins. Plain numbers or exact choice tokens (also accepts choice indices)."});
     vec![
         action(
+            "Add a transport-synced wobble to a Forge instrument or a local Auto Filter. Bar range is one-based and inclusive. Omit bars for the whole timeline.",
+            &["track", "pattern"],
+            json!({"track":track,"pattern":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"string"},"description":"Synced divisions such as 1/8T, or hold"},
+                "step":{"type":"string","description":"Duration per step, default 1/4"},"depth":number(0.,1.),"vowel":boolean,
+                "bars":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer","minimum":1,"maximum":LAST_TICK/3840}}}),
+            json!({"op":"wobble","track":"Bass","pattern":["1/4","1/8","1/8T","1/16"],"step":"1/4","depth":0.7,"vowel":false,"bars":[33,48]}),
+        ),
+        action(
             "Convert an editable synth track to Forge or edit a supported saved score. Edits in this recipe share one final print per track. Plan validates the score without saving; apply writes up to 64 MiB of compatibility audio beside the new project.",
             &["track"],
             json!({"track":track,"preset":{"type":"string"},"set":{"type":"object","description":"Exact Forge keys; continuous values normalized to 0..1"},

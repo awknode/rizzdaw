@@ -92,6 +92,27 @@ impl<'a> Drafts<'a> {
         Ok(self.active.iter_mut().find(|d| d.owner == owner))
     }
 
+    /// Resolve against saved and pending slots before choosing the instrument
+    /// or insert path. Never treat an unknown future slot as plain audio.
+    pub(super) fn instrument(
+        &mut self,
+        doc: &Document,
+        index: usize,
+        action: &Value,
+    ) -> std::result::Result<bool, String> {
+        let t = &doc.tracks()[edit::track_index(doc, text(action, "track")?)?];
+        if let Some(draft) = self.select(t.id(), index)? {
+            draft.index = index;
+            return Ok(true);
+        }
+        let fields: Value = serde_json::from_str(t.passthrough().as_json().unwrap_or("{}"))
+            .map_err(|e| e.to_string())?;
+        if fields.get("org.rizzdaw.forge").is_some() {
+            return Err("track: cannot edit an opaque Forge instrument".into());
+        }
+        Ok(false)
+    }
+
     pub(super) fn require_owner(
         &mut self,
         doc: &Document,

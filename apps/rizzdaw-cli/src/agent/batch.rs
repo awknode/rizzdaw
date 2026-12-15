@@ -77,6 +77,10 @@ fn step(
         return Err(format!("duplicate field {key:?}"));
     }
     let next = edit::apply(doc, &action.value, audio, extensions)?;
+    checked(next)
+}
+
+fn checked(next: Arc<Document>) -> std::result::Result<Arc<Document>, String> {
     if let Some(issue) = validate(&next)
         .iter()
         .find(|i| i.severity == Severity::Error)
@@ -154,6 +158,19 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
                 format!("Expanded recipe exceeds {ACTION_LIMIT} actions"),
             )
         })?;
+        if action.value["op"] == "wobble" {
+            if let Some(key) = &action.duplicate {
+                return Err(invalid_action(index, format!("duplicate field {key:?}")));
+            }
+            doc = super::catalog::check("wobble", &action.value)
+                .and_then(|()| forge.instrument(&doc, index, &action.value))
+                .and_then(|instrument| {
+                    edit::wobble(&doc, &action.value, instrument, &mut remaining)
+                })
+                .and_then(checked)
+                .map_err(|message| invalid_action(index, message))?;
+            continue;
+        }
         if action.value["op"] == "forge" {
             if let Some(key) = &action.duplicate {
                 return Err(invalid_action(index, format!("duplicate field {key:?}")));
