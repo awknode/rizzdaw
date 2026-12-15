@@ -1,0 +1,250 @@
+use super::*;
+use crate::{AppOptions, AppPaths, project};
+use egui_kittest::{Harness, kittest::Queryable};
+use rizz_core::{
+    BuiltinKind, Clip, ClipId, ConstantTempoMap, DeviceKind, DeviceSlot, MediaId, MediaRef,
+    ParamValues, Passthrough, Rgb, Ticks, document::Blake3Hex,
+};
+use rizz_engine::{DspProcessorFactory, forge_score};
+use rizz_persist::{NoCodec, open_project, save_atomic};
+use rizz_ui::model::ModelAction;
+use rizzdaw_cli::{Staging, forge::ProjectForge};
+use serde_json::json;
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
+
+fn settle(s: &mut Session) {
+    let limit = Instant::now() + Duration::from_secs(60);
+    while s.busy() {
+        s.tick().unwrap();
+        assert!(Instant::now() < limit);
+        std::thread::sleep(Duration::from_millis(3));
+    }
+}
+
+// The source clip's pattern, not the rendered audio, supplies the score.
+fn synth(root: &Path) -> (Session, TrackId) {
+    let id = TrackId::new();
+    let source = MediaRef::new(
+        MediaId::new(),
+        root.join("midi.wav").to_str().unwrap(),
+        Blake3Hex::new("00".repeat(32)).unwrap(),
+        1,
+        48000,
+        96000,
+    )
+    .unwrap();
+    let data = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
+        "version":1,"tone":"Silk","bars":1,"step":240,"root":0,"scale":"Major",
+        "notes":[{"start":0,"duration":960,"key":36,"velocity":100}]}}});
+    let note = Clip::new(ClipId::new(), source.id(), Ticks::ZERO, Ticks(3840))
+        .unwrap()
+        .with_passthrough(Passthrough::from_json(data.to_string()));
+    let shaper = |enabled| {
+        Arc::new(
+            DeviceSlot::new(DeviceId::new(), DeviceKind::Builtin(BuiltinKind::Shaper))
+                .with_enabled(enabled)
+                .with_params(ParamValues::new().with("drive_db", 6.).with("bias", 0.125)),
+        )
+    };
+    let track = Track::new(id, "Bass", Rgb::new(110, 180, 90))
+        .with_clip(note.into())
+        .with_devices(vec![shaper(false), shaper(true)])
+        .with_passthrough(Passthrough::from_json(r#"{"future.vendor":42}"#));
+    let doc = (*project::untitled())
+        .clone()
+        .with_media(source.into())
+        .with_tracks(vec![track.into()]);
+    let path = root.join("song.rizz");
+    save_atomic(
+        &path,
+        &doc,
+        &Default::default(),
+        &project::DspCodec,
+        &Default::default(),
+    )
+    .unwrap();
+    let mut s = Session::new(&AppOptions {
+        null_audio: true,
+        paths: Some(AppPaths::under(root)),
+        ..Default::default()
+    })
+    .unwrap();
+    s.open_confirmed(&path).unwrap();
+    settle(&mut s);
+    (s, id)
+}
+
+#[test]
+fn forge_desktop_library_round_trips_every_factory_sound_through_the_draft() {
+    let all = library().unwrap();
+    assert_eq!(all.len(), 128);
+    assert_eq!(all.iter().filter(|p| p.mappings.len() == 4).count(), 48);
+    let target = Target {
+        track: TrackId::new(),
+        slot: DeviceId::new(),
+        revision: 1,
+    };
+    let mut d = Draft::new(target, json!({"version":1,"set":{}})).unwrap();
+    for preset in &all {
+        d.select(preset).unwrap();
+        let req = d.request().unwrap();
+        assert!(req.replace);
+        assert_eq!(req.grit, None);
+        assert_eq!(req.body["preset"], preset.name);
+        let wire = rizzdaw_cli::forge_edit::patch(None, &req.body).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&wire).unwrap(),
+            preset.patch,
+            "{}",
+            preset.name
+        );
+    }
+}
+
+#[test]
+fn forge_desktop_cancel_and_convert_keep_the_original_until_a_verified_apply() {
+    let root = Staging::new(&std::env::temp_dir()).unwrap();
+    let (s, id) = synth(root.path());
+    let initial = s.document().clone();
+    let panel = Panel {
+        open: true,
+        library: Some(library().unwrap()),
+        ..Default::default()
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280., 720.))
+        .with_context_setup(rizz_ui::theme::install)
+        .build_ui_state(
+            |ui, (panel, s): &mut (Panel, Session)| panel.show(ui.ctx(), s),
+            (panel, s),
+        );
+    for button in ["Cancel", "Apply"] {
+        h.run_steps(4);
+        h.get_by_label("1  ·  Bass  ·  Convert synth").click();
+        h.run_steps(5);
+        let entry = h.state().0.entry.as_ref().unwrap();
+        assert_eq!(entry.draft.name(), "Wobble 1/8T");
+        h.get_by_label(button).click();
+        h.run_steps(4);
+        let (panel, s) = h.state_mut();
+        assert!(Arc::ptr_eq(s.document(), &initial));
+        assert_eq!(s.undo_len(), 0);
+        assert_eq!(
+            s.media.pending() > 0,
+            button == "Apply",
+            "{}",
+            panel.message
+        );
+    }
+    let (_, s) = h.state_mut();
+    settle(s);
+    assert_eq!(s.undo_len(), 1);
+    let converted = s.document().clone();
+    let owner = converted.track(id).unwrap();
+    let slot = owner.native_instrument().unwrap();
+    assert_eq!(owner.devices(), initial.track(id).unwrap().devices());
+    assert_eq!(
+        owner.passthrough(),
+        initial.track(id).unwrap().passthrough()
+    );
+    let rate = converted.media()[&owner.clips()[0].media()].native_rate();
+    let map = ConstantTempoMap::new(converted.tempo(), rate).unwrap();
+    let score =
+        forge_score::read(&converted, owner, slot.id, &map, &mut Default::default()).unwrap();
+    let source = &initial.track(id).unwrap().clips()[0];
+    assert_eq!(score.clips[0].id(), source.id());
+    assert_eq!(score.clips[0].media(), source.media());
+    s.apply(ModelAction::Undo).unwrap();
+    assert!(Arc::ptr_eq(s.document(), &initial));
+    s.apply(ModelAction::Redo).unwrap();
+    assert!(Arc::ptr_eq(s.document(), &converted));
+}
+
+#[test]
+fn forge_desktop_patch_and_grit_are_one_edit_with_stable_score_and_verified_reopen() {
+    let root = Staging::new(&std::env::temp_dir()).unwrap();
+    let (mut s, id) = synth(root.path());
+    let all = library().unwrap();
+    let mut start = Entry::new(&s, id, &all).unwrap();
+    start
+        .draft
+        .select(all.iter().find(|p| p.name == "Crosswalk").unwrap())
+        .unwrap();
+    let first = start.draft.request().unwrap();
+    s.commit_forge_patch(first.clone(), true).unwrap();
+    settle(&mut s);
+    assert!(!start.current(&s));
+    assert!(s.commit_forge_patch(first, true).is_err());
+    let before = s.document().clone();
+    let original = before.track(id).unwrap();
+    let mut edit = Entry::new(&s, id, &all).unwrap();
+    assert!(!edit.convert);
+    assert_eq!(edit.draft.name(), "Crosswalk");
+    assert!(edit.draft.patch()["set"]["lfo1.pattern"].is_object());
+    edit.draft.pattern("lfo1.pattern", None).unwrap();
+    edit.draft.set("lfo1.sync", json!("1/16")).unwrap();
+    edit.draft.set_plain("filter1.drive", 9.).unwrap();
+    edit.draft.set_plain("osc1.pos", 0.25).unwrap();
+    let mut request = edit.draft.request().unwrap();
+    assert_eq!(request.grit, None);
+    assert_eq!(request.last_touched, Some("osc1.pos"));
+    request.grit = Some(0.5);
+    s.commit_forge_patch(request, false).unwrap();
+    assert!(Arc::ptr_eq(s.document(), &before));
+    settle(&mut s);
+    assert_eq!(s.undo_len(), 2);
+    let after = s.document().clone();
+    let track = after.track(id).unwrap();
+    let slot = track.native_instrument().unwrap();
+    assert_eq!(slot.id, original.native_instrument().unwrap().id);
+    assert_eq!(track.clips()[0].id(), original.clips()[0].id());
+    assert_ne!(track.clips()[0].media(), original.clips()[0].media());
+    assert_eq!(track.passthrough(), original.passthrough());
+    assert_eq!(track.devices()[0], original.devices()[0]);
+    assert_eq!(track.devices()[1].id(), original.devices()[1].id());
+    assert_eq!(track.devices()[1].params().get("drive_db"), Some(18.));
+    assert_eq!(track.devices()[1].params().get("bias"), Some(0.125));
+    let patch: Value = serde_json::from_str(&slot.patch_json).unwrap();
+    assert_eq!(patch["preset"], "Crosswalk");
+    assert_eq!(patch["set"]["lfo1.sync"], "1/16");
+    assert!(patch["set"].get("lfo1.pattern").is_none());
+    assert_eq!(patch["set"]["osc1.pos"], 0.25);
+    assert_eq!(patch["set"]["filter1.drive"], 0.25);
+    let map = ConstantTempoMap::new(
+        after.tempo(),
+        after.media()[&track.clips()[0].media()].native_rate(),
+    )
+    .unwrap();
+    let notes = |doc: &Document, owner: &Track| {
+        forge_score::read(doc, owner, slot.id, &map, &mut Default::default())
+            .unwrap()
+            .clips
+    };
+    assert_eq!(notes(&before, original), notes(&after, track));
+    s.apply(ModelAction::Undo).unwrap();
+    assert!(Arc::ptr_eq(s.document(), &before));
+    assert!(!edit.current(&s));
+    s.apply(ModelAction::Redo).unwrap();
+    assert!(Arc::ptr_eq(s.document(), &after));
+    settle(&mut s);
+    let saved = root.path().join("updated.rizz");
+    s.save_as(&saved).unwrap();
+    settle(&mut s);
+    let dsp = DspProcessorFactory::new();
+    let host = ProjectForge::new(&saved, &NoCodec, &dsp);
+    let live = open_project(&saved, &host).unwrap().document;
+    assert_eq!(live.track(id).unwrap().native_instrument(), Some(slot));
+    s.open_confirmed(&saved).unwrap();
+    settle(&mut s);
+    assert!(
+        s.document()
+            .track(id)
+            .unwrap()
+            .native_instrument()
+            .is_none()
+    );
+    assert!(matches!(Entry::new(&s,id,&all),Err(e) if e.contains("Compatibility playback")));
+}

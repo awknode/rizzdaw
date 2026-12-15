@@ -15,10 +15,14 @@ use std::{
     thread::JoinHandle,
 };
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Default)]
 pub(crate) struct Panel {
     pub open: bool,
     library: Option<Vec<Preset>>,
+    loading: Option<JoinHandle<Result<Vec<Preset>, String>>>,
     editor: Editor,
     entry: Option<Entry>,
     scope: Scope,
@@ -220,7 +224,27 @@ impl Panel {
 
     fn ui(&mut self, ui: &mut egui::Ui, s: &mut Session) -> Result<(), String> {
         if self.library.is_none() {
-            self.library = Some(library()?);
+            if self.loading.is_none() {
+                self.loading = Some(
+                    std::thread::Builder::new()
+                        .name("forge-library".into())
+                        .spawn(library)
+                        .map_err(|e| e.to_string())?,
+                );
+            }
+            if !self.loading.as_ref().is_some_and(JoinHandle::is_finished) {
+                ui.weak("Loading Forge presets…");
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(16));
+                return Ok(());
+            }
+            let worker = self.loading.take().ok_or("Missing Forge library job")?;
+            self.library = Some(
+                worker
+                    .join()
+                    .map_err(|_| "Forge library worker stopped")??,
+            );
+            self.message.clear();
         }
         let presets = self.library.as_deref().unwrap_or_default();
         if self.entry.as_ref().is_some_and(|e| !e.current(s)) {
@@ -233,6 +257,11 @@ impl Panel {
             ui.heading("Choose an instrument track");
             ui.label("Select a verified Forge instrument or convert editable synth clips. Apply renders a new backing. Undo restores the previous track.");
             let selected = s.selection().track;
+            if s.document().tracks().is_empty() {
+                ui.label(
+                    "Create a synth clip in MIDI Studio, then save the project to get started.",
+                );
+            }
             egui::ScrollArea::vertical()
                 .max_height(350.)
                 .show(ui, |ui| {
