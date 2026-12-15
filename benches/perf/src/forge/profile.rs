@@ -3,6 +3,7 @@
 //! Diagnostic only. Keep `forge` as the independent acceptance invocation.
 //! Deltas include engine overhead and scheduling noise; negative values are retained.
 use super::*;
+mod banks;
 
 const WARM: usize = 32;
 const CALLS: usize = 600;
@@ -99,7 +100,7 @@ fn offline_ms(c: &Cost) -> f64 {
     1000. * BLOCK as f64 / f64::from(RATE) / c.offline_x
 }
 
-fn engines() -> Result<()> {
+fn engines() -> Result<[f64; PASSES]> {
     let cases = [Chain::Dry, Chain::Shaper, Chain::Squash, Chain::Both];
     let names = ["dry", "shaper", "squash", "chain", "J1"];
     let mut rows: [Vec<Cost>; 5] = std::array::from_fn(|_| Vec::new());
@@ -149,7 +150,7 @@ fn engines() -> Result<()> {
             delta(|c| c.mean_ms) * 1000. / HEAVY.tracks as f64
         );
     }
-    Ok(())
+    Ok(std::array::from_fn(|p| offline_ms(&rows[4][p])))
 }
 
 pub(crate) fn run() -> Result<()> {
@@ -157,5 +158,13 @@ pub(crate) fn run() -> Result<()> {
         "forge-profile diagnostic rate={RATE} block={BLOCK} warm={WARM} calls={CALLS} passes={PASSES} debug={}",
         cfg!(debug_assertions)
     );
-    engines()
+    banks::run(engines()?)
+}
+
+#[test]
+fn isolated_inserts_retain_live_heavy_tracks_and_offline_parity() -> Result<()> {
+    for chain in [Chain::Dry, Chain::Shaper, Chain::Squash] {
+        chain.measure(8, 8)?;
+    }
+    Ok(())
 }
