@@ -181,6 +181,26 @@ fn demo_picker_opens_real_project_and_cancellation_discards_late_song() {
 }
 
 #[test]
+fn demo_picker_opens_the_factory_mix_instead_of_its_starter() {
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let mut h = desktop(dir.path());
+    h.get_by_label("Open a demo").click();
+    h.run_steps(4);
+    h.get_by_label("Signal Hill").click();
+    h.run_steps(4);
+    let (welcome, app) = h.state();
+    assert_eq!(welcome.page, Page::Tour(0), "{}", welcome.message);
+    assert!(
+        app.as_ref()
+            .unwrap()
+            .session
+            .project_path()
+            .unwrap()
+            .ends_with("Signal Hill - Full Mix.rizz.json")
+    );
+}
+
+#[test]
 fn stereo_preview_is_bounded_fades_and_expires_with_companion() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let mut w = Welcome::new(&profile(dir.path()), false);

@@ -11,8 +11,9 @@ focus a button and Enter to activate it.
   a fresh folder under the displayed **Style songs** directory and opens
   `Song.rizz`. Cancel preparation to stop waiting. If creation has already
   written a folder, cancellation does not remove that project.
-- **Open a demo** lists Afterglow and Night Market when their example folders
-  are installed. Use **File → Open** for a project stored elsewhere.
+- **Open a demo** lists Afterglow, Night Market and the full factory mixes
+  Rose Quartz, Signal Hill and Silt Radio when installed. For the starter
+  versions, use **File → Open** and choose a project in `examples/factory/sessions`.
 - **Empty project** keeps the blank arrangement ready for your own tracks.
 
 **Take the guided tour** opens a movable guide. You can keep working while
