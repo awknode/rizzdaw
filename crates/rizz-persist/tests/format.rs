@@ -61,6 +61,19 @@ fn json_debug_round_trip_and_open_accepts_both() {
 }
 
 #[test]
+fn project_sniff_accepts_one_utf8_marker_before_json_whitespace() {
+    let doc = sample_document();
+    let json = to_json_bytes(&doc, &Extensions::default(), &TestCodec, true).unwrap();
+    let marked = |prefix: &[u8]| decode_any(&[prefix, &json].concat(), &TestCodec);
+    for prefix in ["\u{feff}\r\n", "\u{feff}\t ", " \n\u{feff}\r\n"] {
+        assert_eq!(*marked(prefix.as_bytes()).unwrap().document, doc);
+    }
+    for invalid in ["\u{feff}\u{feff}", "\u{feff}\x0c", "\u{feff}[]"] {
+        assert!(marked(invalid.as_bytes()).is_err());
+    }
+}
+
+#[test]
 fn json_field_names_match_spec() {
     let v = sample_json();
     assert_eq!(v["rizz"], "project");
