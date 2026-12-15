@@ -1,0 +1,204 @@
+//! UI-thread editor for a host-validated Forge v1 patch. Only an explicit
+//! Apply leaves the draft; the host rebinds the request before publication.
+use rizz_core::{DeviceId, TrackId};
+use rizz_dsp::forge::params::{Descriptor, RATE_PATTERNS, Taper, V1};
+use serde_json::{Value, json};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Target {
+    pub track: TrackId,
+    pub slot: DeviceId,
+    pub revision: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct Mapping {
+    pub label: String,
+    pub key: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Preset {
+    pub name: String,
+    pub patch: Value,
+    pub mappings: Vec<Mapping>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Inputs<'a> {
+    pub presets: &'a [Preset],
+    pub waveform: &'a [f32],
+    pub mappings: &'a [Mapping],
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Request {
+    pub target: Target,
+    /// Pass to forge_edit::patch, using None for the previous patch when replacing.
+    pub body: Value,
+    pub replace: bool,
+    pub last_touched: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    Apply(Request),
+    Cancel,
+}
+
+pub struct Draft {
+    target: Target,
+    original: Value,
+    current: Value,
+    preset: Option<(String, Vec<Mapping>)>,
+    last: Option<&'static str>,
+}
+
+fn valid(d: &Descriptor, value: &Value) -> bool {
+    match d.taper {
+        Taper::Linear | Taper::Log => value.as_f64().and_then(|v| d.denormalize(v)).is_some(),
+        Taper::Integer => value
+            .as_u64()
+            .is_some_and(|i| (d.min as u64..=d.max as u64).contains(&i)),
+        Taper::Choice(_) if d.is_boolean() => value.is_boolean(),
+        Taper::Choice(options) => value.as_str().is_some_and(|s| options.contains(&s)),
+    }
+}
+
+fn initial(d: &Descriptor) -> Value {
+    match d.taper {
+        Taper::Choice(_) if d.is_boolean() => json!(d.default != 0.),
+        Taper::Choice(options) => json!(options[d.default as usize]),
+        Taper::Integer => json!(d.default as u64),
+        _ => json!(d.normalize(f64::from(d.default))),
+    }
+}
+
+fn validate(p: &Value) -> Result<(), String> {
+    if p["version"].as_u64() != Some(1)
+        || p.as_object().is_none_or(|m| {
+            m.keys()
+                .any(|k| !matches!(k.as_str(), "version" | "set" | "route" | "preset"))
+        })
+        || p.get("preset").is_some_and(|v| !v.is_string())
+    {
+        return Err("Expected Forge v1".into());
+    }
+    for (k, v) in p["set"].as_object().ok_or("Expected a Forge control map")? {
+        if RATE_PATTERNS.contains(&k.as_str()) && v.is_object() {
+            continue;
+        }
+        if !V1::get(k).is_some_and(|d| valid(d, v)) {
+            return Err(format!("Unsupported Forge value: {k}"));
+        }
+    }
+    if let Some(routes) = p.get("route")
+        && !routes.is_array()
+    {
+        return Err("Invalid Forge matrix".into());
+    }
+    Ok(())
+}
+
+impl Draft {
+    pub fn new(target: Target, patch: Value) -> Result<Self, String> {
+        validate(&patch)?;
+        Ok(Self {
+            target,
+            original: patch.clone(),
+            current: patch,
+            preset: None,
+            last: None,
+        })
+    }
+    pub fn target(&self) -> Target {
+        self.target
+    }
+    pub fn dirty(&self) -> bool {
+        self.preset.is_some() || self.current != self.original
+    }
+    pub fn last_touched(&self) -> Option<&'static str> {
+        self.last
+    }
+    pub fn patch(&self) -> &Value {
+        &self.current
+    }
+    pub fn name(&self) -> &str {
+        self.preset
+            .as_ref()
+            .map(|p| p.0.as_str())
+            .or_else(|| self.current["preset"].as_str())
+            .unwrap_or("Custom patch")
+    }
+    pub fn mappings<'a>(&'a self, host: &'a [Mapping]) -> &'a [Mapping] {
+        self.preset.as_ref().map_or(host, |p| &p.1)
+    }
+    pub fn select(&mut self, preset: &Preset) -> Result<(), String> {
+        validate(&preset.patch)?;
+        self.current = preset.patch.clone();
+        self.preset = Some((preset.name.clone(), preset.mappings.clone()));
+        self.last = None;
+        Ok(())
+    }
+    pub fn cancel(&mut self) {
+        self.current = self.original.clone();
+        self.preset = None;
+        self.last = None;
+    }
+    pub fn value(&self, key: &str) -> Option<Value> {
+        let d = V1::get(key)?;
+        Some(
+            self.current["set"]
+                .get(key)
+                .cloned()
+                .unwrap_or_else(|| initial(d)),
+        )
+    }
+    pub fn plain(&self, key: &str) -> Option<f64> {
+        V1::get(key)?.denormalize(self.value(key)?.as_f64()?)
+    }
+    pub fn set_plain(&mut self, key: &str, value: f64) -> Result<(), String> {
+        let x = V1::get(key)
+            .and_then(|d| d.normalize(value))
+            .ok_or_else(|| format!("Outside control range: {key}"))?;
+        self.set(key, json!(x))
+    }
+    /// Scalars use the v1 wire domain. Never coerce unknown controls to a default.
+    pub fn set(&mut self, key: &str, value: Value) -> Result<(), String> {
+        let d = V1::get(key)
+            .filter(|d| valid(d, &value))
+            .ok_or_else(|| format!("Invalid value: {key}"))?;
+        self.current["set"][key] = value;
+        if V1::destination(key).is_some() {
+            self.last = Some(d.key);
+        }
+        Ok(())
+    }
+    pub fn request(&self) -> Option<Request> {
+        if !self.dirty() {
+            return None;
+        }
+        let replace = self.preset.is_some();
+        let mut body = json!({"version":1,"set":self.current["set"],"route":self.current.get("route").cloned().unwrap_or_else(||json!([]))});
+        // V9 treats omitted pattern keys as inherited. Explicit null clears.
+        if !replace {
+            for key in RATE_PATTERNS {
+                if self.original["set"].get(key).is_some() && self.current["set"].get(key).is_none()
+                {
+                    body["set"][key] = Value::Null;
+                }
+            }
+        } else if self.current["preset"] == "Wobble 1/8T" {
+            body["preset"] = self.current["preset"].clone();
+        }
+        Some(Request {
+            target: self.target,
+            body,
+            replace,
+            last_touched: self.last,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;
