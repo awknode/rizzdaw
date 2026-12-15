@@ -11,8 +11,18 @@ pub trait TableBank: Send + Sync + Sized {
 }
 
 const LEVELS: usize = CYCLE.ilog2() as usize;
+// Bound the footprint of the faster representation per immutable bank. For
+// larger morph sets keep the original four-tap representation instead.
+const POLYNOMIAL_BUDGET: usize = 4 << 20;
+
+enum Storage {
+    Polynomials(Vec<[f32; 4]>),
+    Samples(Vec<[f32; CYCLE]>),
+}
+
 pub struct Tables {
-    cycles: Vec<[f32; CYCLE]>,
+    storage: Storage,
+    last_frame: f32,
 }
 
 /// One cached Nyquist-safe level pair per oscillator lane. Independent of
@@ -45,19 +55,18 @@ fn shared_coordinates_match_fractional_reference_at_wraps_and_frame_edges() {
     let frames: [[f32; CYCLE]; 4] =
         std::array::from_fn(|j| std::array::from_fn(|i| (i as f32 / 37. + j as f32).sin()));
     let bank = Tables::build(&frames).unwrap();
+    let reference = Tables::prepare(&frames, 0).unwrap();
+    let Storage::Samples(cycles) = &reference.storage else {
+        unreachable!()
+    };
     // 0.1 cycles/sample selects log2(5)-1, between levels one and two.
     let blend = 5_f64.log2().fract() as f32;
     crate::alloc_guard::assert_no_alloc(|| {
         for phase in [-1.25, -0., 0., 0.173, 1_f64.next_down(), 1., 1.125] {
             let x = phase.rem_euclid(1.) * CYCLE as f64;
             let frame_at = |i: usize| {
-                let tap = |level: usize| {
-                    cubic(
-                        &bank.cycles[i * LEVELS + level],
-                        x as usize,
-                        x.fract() as f32,
-                    )
-                };
+                let tap =
+                    |level: usize| cubic(&cycles[i * LEVELS + level], x as usize, x.fract() as f32);
                 tap(1) + blend * (tap(2) - tap(1))
             };
             for pos in [-0_f32, 0.1, 0.5, 1_f32.next_down(), 1.] {
@@ -88,30 +97,7 @@ fn frame_limits_and_continuity() {
 }
 impl TableBank for Tables {
     fn build(frames: &[[f32; CYCLE]]) -> Option<Arc<Self>> {
-        if !(1..=MAX_FRAMES).contains(&frames.len())
-            || frames.iter().flatten().any(|x| !x.is_finite())
-        {
-            return None;
-        }
-        let mut planner = FftPlanner::<f64>::new();
-        let forward = planner.plan_fft_forward(CYCLE);
-        let inverse = planner.plan_fft_inverse(CYCLE);
-        let mut cycles = Vec::with_capacity(frames.len() * LEVELS);
-        for frame in frames {
-            let mut bins = frame.map(|x| Complex::from(f64::from(x)));
-            forward.process(&mut bins);
-            for level in 0..LEVELS {
-                let limit = 1 << level;
-                let mut filtered = bins;
-                if limit < CYCLE / 2 {
-                    filtered[limit + 1..CYCLE - limit].fill(Complex::default());
-                }
-                inverse.process(&mut filtered);
-                // Reserve arithmetic headroom even for malformed finite recipes.
-                cycles.push(filtered.map(|z| (z.re / CYCLE as f64).clamp(-1e20, 1e20) as f32));
-            }
-        }
-        Some(Arc::new(Self { cycles }))
+        Self::prepare(frames, POLYNOMIAL_BUDGET)
     }
     fn sample(&self, phase: f64, pos: f32, cycles_per_sample: f64) -> f32 {
         self.read(
@@ -124,10 +110,63 @@ impl TableBank for Tables {
 }
 
 impl Tables {
+    fn prepare(frames: &[[f32; CYCLE]], budget: usize) -> Option<Arc<Self>> {
+        if !(1..=MAX_FRAMES).contains(&frames.len())
+            || frames.iter().flatten().any(|x| !x.is_finite())
+        {
+            return None;
+        }
+        let mut planner = FftPlanner::<f64>::new();
+        let forward = planner.plan_fft_forward(CYCLE);
+        let inverse = planner.plan_fft_inverse(CYCLE);
+        let count = frames.len() * LEVELS;
+        let mut storage = if count * CYCLE * size_of::<[f32; 4]>() <= budget {
+            Storage::Polynomials(Vec::with_capacity(count * CYCLE))
+        } else {
+            Storage::Samples(Vec::with_capacity(count))
+        };
+        for frame in frames {
+            let mut bins = frame.map(|x| Complex::from(f64::from(x)));
+            forward.process(&mut bins);
+            for level in 0..LEVELS {
+                let limit = 1 << level;
+                let mut filtered = bins;
+                if limit < CYCLE / 2 {
+                    filtered[limit + 1..CYCLE - limit].fill(Complex::default());
+                }
+                inverse.process(&mut filtered);
+                // Reserve arithmetic headroom even for malformed finite recipes.
+                let cycle = filtered.map(|z| (z.re / CYCLE as f64).clamp(-1e20, 1e20) as f32);
+                match &mut storage {
+                    Storage::Samples(cycles) => cycles.push(cycle),
+                    Storage::Polynomials(rows) => {
+                        // Same rounded subexpressions as cubic(). Leave the
+                        // factor 0.5 on t, never fold it into the coefficients.
+                        for i in 0..CYCLE {
+                            let a = cycle[(i + CYCLE - 1) % CYCLE];
+                            let b = cycle[i];
+                            let c = cycle[(i + 1) % CYCLE];
+                            let d = cycle[(i + 2) % CYCLE];
+                            rows.push([
+                                b,
+                                c - a,
+                                2. * a - 5. * b + 4. * c - d,
+                                3. * (b - c) + d - a,
+                            ]);
+                        }
+                    }
+                }
+            }
+        }
+        Some(Arc::new(Self {
+            storage,
+            last_frame: (frames.len() - 1) as f32,
+        }))
+    }
+
     #[inline]
     pub(super) fn morph(&self, pos: f32) -> Morph {
-        let frame = if pos.is_nan() { 0. } else { pos.clamp(0., 1.) }
-            * (self.cycles.len() / LEVELS - 1) as f32;
+        let frame = if pos.is_nan() { 0. } else { pos.clamp(0., 1.) } * self.last_frame;
         let index = frame as u32;
         Morph {
             base: index as usize * LEVELS,
@@ -167,7 +206,15 @@ impl Tables {
         // Their integer parts round-trip exactly. abs makes -0.fract() = +0.
         let index = x as u32;
         let t = (x.abs() - f64::from(index)) as f32;
-        let tap = |base| cubic(&self.cycles[base], index as usize, t);
+        // rem_euclid can round a tiny negative phase up to exactly one.
+        let cell = index as usize % CYCLE;
+        let tap = |base: usize| match &self.storage {
+            Storage::Polynomials(rows) => {
+                let [b, p, q, r] = rows[base * CYCLE + cell];
+                b + 0.5 * t * (p + t * (q + t * r))
+            }
+            Storage::Samples(cycles) => cubic(&cycles[base], cell, t),
+        };
         let read = |base: usize| {
             let a = tap(base);
             if mix == 0. {
