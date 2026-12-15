@@ -1,0 +1,274 @@
+# NL1 · native verification worksheet (T-224, draft)
+
+The integrated SHA, final task list, [Linux evidence](../evidence/next-level-nl1-linux.md)
+and completed acceptance runs must accompany the eventual handoff. This
+worksheet collects native checks while the preview is still being built.
+
+## Reproduce the gate
+
+Record the exact preview SHA, MSVC toolchain, OS build, active endpoints,
+driver versions, buffer periods, sample rates and display scales. Use the
+same SHA for the app, scanner, CLI, test plugin and fixture generator.
+
+```powershell
+git rev-parse HEAD
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1
+cargo test --locked -p rizz-persist --features fault-injection
+cargo test --locked --manifest-path benches/perf/Cargo.toml
+cargo test --locked --manifest-path tests/journeys/Cargo.toml --features gui
+cargo build --release --locked -p rizzdaw -p rizzdaw-cli -p rizz-test-plugin
+python -B examples/styles/check.py target/release/rizzdaw-cli.exe
+python tools/check-cpal.py
+```
+
+Stop on any failed command and retain its logs. The standalone regression
+suite does not substitute for [NL1 journeys](../next-level/acceptance.md)
+J1, J2, J3, J7 (built-ins) and J8. Listen to J1/J2 on real speakers. Measure
+Forge CPU at the actual device period; record callback time, overruns and
+dropouts. Exercise available MIDI hardware and hosted plugins alongside the
+new effects. Include the 60-minute soak report and the two perf fixtures
+separately. Identify every intentional reference change before updating a
+snapshot.
+
+## Regression checks for the first expanded preview
+
+Run these on the published preview SHA that includes `3c0ff06`. Keep the
+command output with the SHA. If a check fails, record the first failing
+fixture, audio device and buffer period before changing settings.
+
+```powershell
+cargo test --locked -p rizz-ui --lib palette::
+cargo test --locked -p rizzdaw --lib app::previews::
+cargo test --locked -p rizzdaw-cli --test new_song --test agent --test route_v2 --test listen
+cargo test --locked -p rizz-engine --test synth --test bass_effects --test wobble_inserts --test clocked_effects --test rt_safety
+```
+
+- Open the palette with Ctrl+K. `rewind` must select Return to Start;
+  `detach` must find the mixer. With Night Market playing, use Ctrl+Shift+M
+  to detach, resize, and return it. Compare with the [Linux gallery](../evidence/nl1-visuals/).
+- Create a 64-bar song in an unused folder. Place a short note ending on
+  tick 245760, check the last bar in the arrangement and piano roll, save,
+  reopen and listen across the boundary. Verify a 65-bar request leaves no
+  output folder. Live capture has its own 16-bar limit.
+- Verify Shaper's 120-sample delay through wet and bypass modes. Compare
+  Crush jitter after reopening the same track. Check the Squash mid-solo
+  curves at 600 Hz (−40 → −32 and −6 → −19.5 dBFS, tolerance 0.5 dB).
+  The Auto Filter pink-noise fixture uses 1/8 at 140 BPM (4.667 Hz, ±3%);
+  keep its result separate from J1's Forge 1/8T measurement.
+
+## G8, G6, verified sources and routing · published preview `1d97a8c`
+
+Run on a preview that contains this candidate. Capture the exact checkout
+SHA and retained command output. Use a disposable, writable project folder.
+
+```powershell
+python -B examples/styles/test_sound.py -v
+python -B scripts/check-mcp.py --cli target/release/rizzdaw-cli.exe
+cargo test --locked -p rizzdaw-cli --test style --test forge_host --test j7_routing
+cargo test --locked -p rizz-persist --test native_slot
+cargo test --locked -p rizz-engine --test key_meter --test j7_routing --test modulation_inserts --test rate_pattern_listen --test forge_print
+cargo test --locked -p rizzdaw --lib -- session::mix mixer --test-threads=1
+```
+
+- Generate one-shots into a new directory; rerunning with that same path
+  must refuse the existing pack and leave every WAV intact. Report a skipped
+  directory-link check if Windows policy disallows creating symlinks.
+- Verify the bundled `minimal` song, named-section insertion, reopen and
+  MCP discovery. Keep the Dubstep J2 result separate.
+- The trusted worker test relocates a project with a verified print. The
+  old-reader path sees one audio wrapper; corruption must prevent a live
+  save and preserve the existing project bytes. Production readers remain
+  on compatibility playback until their full input checks are integrated.
+- In each mixer viewport, add a pre-fader send, enable **Use muted trigger**
+  on a duck and set the Compressor **Key**. Undo each change once. Repeat
+  with a long drag and check the release makes one history entry. Compare
+  three and eight connected sends collapsed to two controls. Switch key
+  sources during playback and confirm no stale peak, and no key in the mix.
+  The scripted J7 fixture exercises four commands; record model trials and
+  native listening results separately.
+
+## Follow-up checks for the next preview
+
+These commands require the later J1 test, B7 recipes and W2 mixer.
+First check that the preview under test includes `a3f241a`. Record the
+SHA and test output, including the names of ignored tests.
+
+```powershell
+git merge-base --is-ancestor a3f241a HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Use a preview containing the updated mixer' }
+cargo test --release --locked -p rizzdaw-cli --test forge_j1 -- --include-ignored --nocapture --test-threads=1
+cargo test --locked -p rizzdaw-cli --test routing_recipe -- --nocapture
+cargo test --locked -p rizzdaw --lib -- audio::bass prepared_playback mixer --test-threads=1
+cargo test --locked -p rizzdaw --test mixer_window -- --test-threads=1
+$env:RIZZ_W2_CAPTURE = Join-Path $env:TEMP ("rizz-mixer-" + [guid]::NewGuid())
+cargo test --locked -p rizz-ui --lib -- views::mixer --test-threads=1
+Write-Output $env:RIZZ_W2_CAPTURE
+Remove-Item Env:RIZZ_W2_CAPTURE
+```
+
+- J1's explicit patch should measure 7.00 and 7.50 Hz (±2% at 140 and
+  150 BPM), at least 12 dB peak-to-trough in 200–2000 Hz. Compare all
+  partitions and the range against the full render. Report the audible
+  factory-preset and macro journey separately.
+- Select a dedicated arranged kick. Review the numbered **Ghost kick pump**
+  list with Bass, Sub, Pad and an unrelated track. Verify the mute warning,
+  cancel without an edit, apply, then undo once. **Kick / bass duck** must
+  leave the kick audible and exclude Pad. Both CLI dips must reach 3 dB.
+- In **L**, inspect all eight send rows and the duck and insert controls.
+  Test **Less**, **+6**, inline naming, undo, folding, clip hold and both
+  overviews. Keep Master visible. Compare the [Linux fixture](../evidence/nl1-visuals/mixer-large-a3f241a.png).
+  Save the 1920×1080 fixture beside the
+  native mixed-DPI captures in J8.
+- Compare two Auto Filters with different cutoffs before and after follower
+  scheduling, undo, seek and stop. Check each card shows its own reading.
+  On a modulated resident built-in project seek while playing, then stop or
+  edit before the seek completes. Check for stale playback and stale meters.
+
+## Verified prints and stream changes · after `19963bd`
+
+Use the preview containing the worker and bridge changes. Run with an
+unused temporary folder and no global export overrides. The first test
+sets `RIZZ_FORGE_EXPORT=1` only in its child process and compares that
+output with the default compatibility export.
+
+```powershell
+git merge-base --is-ancestor 19963bd HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Use a preview containing Forge export and driver changes' }
+cargo test --locked -p rizzdaw-cli --test forge_export --test forge_host -- --test-threads=1
+cargo test --locked -p rizzdaw --lib -- freeze::forge prepared_playback --test-threads=1
+cargo test --release --locked -p rizz-engine --test modulation_inserts profile_live_modulation_against_identical_unrouted_inserts -- --ignored --nocapture --test-threads=1
+cargo test --locked -p rizz-ui --lib -- views::devices::equalizer views::devices::param_knob --test-threads=1
+$previousCli = $env:RIZZ_TEST_CLI
+try {
+    $env:RIZZ_TEST_CLI = (Resolve-Path -ErrorAction Stop 'target/release/rizzdaw-cli.exe').Path
+    cargo test --locked -p rizzdaw --bin rizzdaw -- welcome::tests --test-threads=1
+    if ($LASTEXITCODE -ne 0) { throw 'First-run companion tests failed' }
+} finally {
+    $env:RIZZ_TEST_CLI = $previousCli
+}
+cargo test --locked -p rizz-ui --lib browser_narrow_results_keep_second_button_clickable_and_ignore_stale_enter -- --test-threads=1
+cargo test --locked -p rizzdaw --lib -- app::library --test-threads=1
+```
+
+- The verified export renders native synthesis at 44.1 kHz from a project
+  printed at 48 kHz. It must match the independent live render sample for
+  sample. A copy saved by an older reader after a tempo edit must use the
+  backing alone. Check that the original file is byte-identical afterward.
+- During a pending resident seek, switch to another endpoint at the same
+  sample rate and buffer size. Try automatic recovery and explicit reopen.
+  Check the first callback for an obsolete seek, then seek again with a
+  loop override and verify that the range and meters stay on the new graph.
+- Keep both Filter and 512-route profile results at 64, 256 and 480 frames.
+  Report unrouted and active times, mean share of block period and peak
+  audio difference. Measure physical-device peaks and dropouts separately.
+- With EQ frequency, gain or Q modulated, compare each ring with the base
+  and possible range. Release Shift while holding a graph handle still;
+  it should stay put. Check Ctrl-click `1.2k`, `-6dB`, double-click reset,
+  wheel, undo and focused Enter at 100%, 125% and 150% scale.
+- In a fresh profile with the companion CLI installed, preview Glass
+  Orchard, cancel preparation, reopen and create a song. Replay the tour
+  from Help. Import a MIDI file, choose a different project in the browser,
+  then cancel the unsaved-work prompt. Verify the imported edit remains
+  available and undoable. Repeat using the keyboard. Confirm that at
+  200 points wide the second result's Open button is still clickable when
+  the scrollbar expands. Change the filter with a row focused and press
+  Enter; the newly substituted row must not activate from stale input.
+- On builds including `6409db5`, check the companion test actually ran with
+  `RIZZ_TEST_CLI` set. Keep the Signal Hill full mix and the 480,000-frame
+  preview results. For `69c0714` the release J1 test also measures each beat
+  on the C1 square after reopening. Require `1/4, 1/8, 1/8T, 1/16` at 140
+  and 150 BPM within ±3%. Record the wide saw hold separately: its one-beat
+  detection is unreliable. Compare the square's individual beat labels and
+  measured rates with [Linux evidence](../evidence/next-level-nl1-linux.md).
+
+## Q2 / Q3 · WASAPI stream ownership
+
+Use a non-sensitive test input. These ignored tests open real hardware and
+the Recorder writes temporary WAVs. Run the binaries separately, one test
+thread per process, so stream work cannot contaminate other handle counts.
+
+```powershell
+cargo test --locked -p rizz-audio-io --test wasapi_cycles -- --ignored --nocapture --test-threads=1
+cargo test --locked -p rizz-audio-io --test wasapi_cpal_raw -- --ignored --nocapture --test-threads=1
+cargo test --locked -p rizzdaw --lib capture::tests::wasapi_recorder_cycles -- --exact --ignored --nocapture --test-threads=1
+```
+
+Check that each filter actually runs the expected tests. Retain raw handle
+counts at cycles 50 and 150 (absolute difference ≤2), callback evidence,
+worker-side Initialize rejection and subsequent successful open, immediate
+stop after input acknowledgment and verified WAV delivery. Include normal
+close and rapid drop cases.
+
+On previews containing `b204ff3`, the recorder reports separate **after
+play** and **after input** runs. Retain the two 50/150 slopes, plus the
+number of stops before the first packet. A zero-frame cancellation is valid
+only for the immediate stop after successful play. The second run requires
+nonempty input and checks each finalized WAV against the captured frame count.
+
+For input and output independently, test MMCSS success, fallback success
+and forced denial of both. Only the last should report one `RealtimeDenied`
+per worker with both errors. Check sustained streaming, normal stop, restart
+and stable handles in each case. Record any condition the host could not
+exercise. The IAudioClient3 decision remains separate.
+
+## Q7 · Punch and overdub
+
+```powershell
+cargo test --locked --manifest-path tests/journeys/Cargo.toml --features gui q7_ -- --nocapture --test-threads=1
+```
+
+Check both the capture and overdub cases ran. Then drive Record through the
+real panel. At 120 BPM, 48 kHz, punch from bar 3 to bar 7 with count-in off,
+one bar and two bars. Confirm each take starts at frame 192,000, contains
+384,000 frames and excludes the count-in marker. Inspect the clean and
+injected-loss sidecars in the fake-input cases. Reopen the saved project
+and check that **Overdub here** at bar 5 starts at frame 384,000.
+
+## Q5 · Runtime evidence
+
+Use a fresh report path for each physical-device run. Capture the device and
+period the driver actually chose, private memory and handles at 10-second
+intervals, callback load and xruns. Keep the reported MB/hour slope with
+the raw JSON, even if the measured period fails the 256-frame gate.
+
+```powershell
+target/release/rizzdaw.exe --soak "examples/afterglow/Afterglow-Mix.rizz.json" --minutes 60 --rate 48000 --buffer 256 --device default --report-to docs/evidence/soak/nl1-windows.json
+python -B tools/check-soak.py docs/evidence/soak/nl1-windows.json
+```
+
+## J8 · window placement and input
+
+Run at 1280×720, compact width 1024 and 125%/150% scaling. With one project,
+move the mixer from a 100% primary display to a 150% second monitor, including
+a negative origin. Verify sharp text, smooth meters, maximize, restore, close,
+re-dock, relaunch and recovery after unplugging the monitor. Check launch
+preference off and on. Exercise Alt+Tab, Space and the mixer shortcut from
+both windows. Text fields, menus, recovery and unsaved-work dialogs must own
+input. Interrupt a fader gesture by re-docking; undo that drag and a separate
+edit independently. Check dirty-root cancellation and confirmed exit.
+
+Compare docked/detached UI CPU at identical positions in the 32-track
+fixture, rotating order across runs. Record the per-frame results, playback
+load and relative increase against W0's 35% ceiling. A Linux viewport spike
+does not establish Windows focus or DPI behavior.
+
+## Routing
+
+```powershell
+cargo test --locked -p rizz-engine --test routing --test routing_time --test routing_compat --test routing_keys --test routing_sends
+cargo test --locked -p rizzdaw --lib session::mix::
+```
+
+Retain the v1 bit comparisons and add J7's muted key, timing, solo, Return
+and built-in sidechain cases. On Compressor and Gate, verify external key
+selection, high-pass off by default and 20–500 Hz adjustment. Check all
+three Compressor key controls fit the third row without overlapping labels
+at 1280×720, then repeat at 125% and 150%. Inspect the Windows Devices dock
+snapshot before accepting an intentional change. Rebind to silence after a
+sustained key, bypass and re-enable during a delayed pulse, then move or
+delete a keyed insert and undo/redo. Confirm no key leaks to the main mix
+and the binding returns with the insert after undo.
+
+In NL2, repeat with a real sidechain-capable
+CLAP and a real VST3, verifying bus activation, keyed detection, main output,
+latency and reopen. Record plugin versions and results; do not commit binaries.

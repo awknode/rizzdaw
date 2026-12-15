@@ -94,6 +94,13 @@ impl Draft {
 }
 
 impl Session {
+    pub(crate) fn rack_draft_pending(&self, ctx: &egui::Context, id: TrackId) -> bool {
+        ctx.data(|d| {
+            d.get_temp::<bool>(egui::Id::unique(("rack draft", self.studio_epoch(), id)))
+                .unwrap_or(false)
+        })
+    }
+
     pub(crate) fn commit_rack(
         &mut self,
         id: TrackId,
@@ -150,6 +157,13 @@ impl Session {
             }
         };
         let id = track.id();
+        let ranges = self
+            .audio
+            .plan
+            .as_ref()
+            .filter(|_| !self.audio.rebuild && stored.is_some())
+            .map(|p| p.rack_macro_ranges(id))
+            .unwrap_or_default();
         let key = ui.make_persistent_id(("music-rack", self.studio_epoch(), id));
         let mut draft = ui
             .data(|data| data.get_temp::<Draft>(key))
@@ -188,8 +202,15 @@ impl Session {
                 ui.small("Track clips → parallel chains → track devices. Apply to hear changes.");
             }
             if !draft.message.is_empty() { ui.label(&draft.message); }
-            controls::edit(ui, &mut draft.rack);
+            controls::edit(ui, &mut draft.rack,ranges);
         });
-        ui.data_mut(|data| data.insert_temp(key, draft));
+        ui.data_mut(|data| {
+            let pending = draft.base.is_none() && draft.rack != factory::example(0);
+            data.insert_temp(
+                egui::Id::unique(("rack draft", self.studio_epoch(), id)),
+                pending,
+            );
+            data.insert_temp(key, draft);
+        });
     }
 }

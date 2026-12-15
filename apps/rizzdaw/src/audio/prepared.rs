@@ -1,14 +1,50 @@
 //! One private prefix worker per desktop engine. No waiting on the UI thread.
 use super::*;
 use rizz_engine::{PlaybackReceipt, PreparedPlayback, SeekError};
+use std::path::{Path, PathBuf};
 
 type Observed = (PreparedPlayback, bass::Readings);
+
+struct Native {
+    document: Arc<Document>,
+    project: PathBuf,
+}
+
+// The prefix worker needs a fresh set of single-use patches, never the
+// active plan's instances. Fail the whole seek if any native source fails.
+// Recheck after replay too: long prefixes may outlive the disk generation.
+fn verify_native(input: &Arc<Native>) -> Result<forge::Patches, SeekError> {
+    if !input.project.is_file() {
+        return Err(SeekError::InvalidPlan);
+    }
+    let dsp = DspProcessorFactory::new();
+    let host = rizzdaw_cli::forge::ProjectForge::new(&input.project, &rizz_persist::NoCodec, &dsp);
+    let mut patches = forge::Patches::new();
+    for track in input.document.tracks() {
+        if Arc::strong_count(input) == 1 {
+            return Err(SeekError::Stale);
+        }
+        if let Some(slot) = track.native_instrument() {
+            let patch = host
+                .verify(&input.document, track, slot)
+                .ok()
+                .flatten()
+                .ok_or(SeekError::InvalidPlan)?;
+            if patches.insert(slot.id, (track.id(), patch)).is_some() {
+                return Err(SeekError::InvalidPlan);
+            }
+        }
+    }
+    Ok(patches)
+}
 
 #[derive(Default)]
 pub(super) struct Replay {
     revision: u64,
     generation: Option<u64>,
     blocked: bool,
+    interrupted: bool,
+    native: Option<Arc<Native>>,
     worker: Option<mpsc::Receiver<Result<Observed, SeekError>>>,
     ready: Option<Observed>,
     receipt: Option<(PlaybackReceipt, bass::Readings)>,
@@ -39,6 +75,7 @@ impl Audio {
         {
             self.plan = Some(plan);
             self.bass = taps;
+            self.exact.native = None;
             self.exact.fallback.clear();
             self.submissions += 1;
         }
@@ -52,6 +89,7 @@ impl Audio {
             .is_some_and(|(r, _)| !r.pending())
         {
             self.settle_playback();
+            self.exact.native = None;
             self.exact.fallback.clear();
         }
     }
@@ -61,7 +99,9 @@ impl Audio {
     /// still reports the old cursor. Stop and revision changes cancel both.
     pub(super) fn interrupt_playback(&mut self, cmd: TransportCmd) -> bool {
         self.settle_playback();
-        let queued_pair = self.exact.worker.is_some()
+        // A submitted receipt can be interrupted after its worker has
+        // exited. Keep coalescing until the replacement is actually flushed.
+        let queued_pair = self.exact.interrupted
             && matches!(
                 self.pending_transport.as_slice(),
                 [TransportCmd::Seek(_), TransportCmd::Play]
@@ -84,20 +124,23 @@ impl Audio {
             self.pending_transport.push(TransportCmd::Play);
         }
         self.cancel_playback();
+        self.exact.interrupted = resume;
         resume
     }
 
     pub(crate) fn cancel_playback(&mut self) {
+        self.exact.interrupted = false;
         self.settle_playback();
         self.handle.cancel_prepared();
         self.exact.revision = self.exact.revision.wrapping_add(1);
         self.exact.ready = None;
+        self.exact.native = None;
         self.exact.fallback.clear();
         // Keep the receiver until the cancelled worker exits. Rapid scrubs
         // cannot start an unbounded number of simultaneous compiles.
     }
 
-    fn play_sample(&self, doc: &Document) -> Option<i64> {
+    fn play_sample(&self, doc: &Document, project: Option<&Path>) -> Option<i64> {
         let plan = self.plan.as_ref()?;
         if self.exact.blocked
             || self.pages.enabled
@@ -106,7 +149,13 @@ impl Audio {
             || !plan.report().warnings.is_empty()
             || crate::plugins::slots(doc)
                 .any(|s| matches!(s.kind(), rizz_core::DeviceKind::Clap { .. }))
-            || doc.tracks().iter().any(|t| t.native_instrument().is_some())
+            || doc
+                .tracks()
+                .iter()
+                .filter_map(|t| t.native_instrument())
+                .any(|s| {
+                    project.is_none() || !s.enabled || plan.device_available(s.id) != Some(true)
+                })
         {
             return None;
         }
@@ -131,12 +180,27 @@ impl Audio {
 
     /// True means this flush has no ordinary commands to forward. A full
     /// handoff queue retains the one primed plan and retries on another frame.
-    pub(super) fn prepare_playback(&mut self, doc: &Document) -> Result<bool, String> {
+    pub(super) fn prepare_playback(
+        &mut self,
+        doc: &Document,
+        project: Option<&Path>,
+    ) -> Result<bool, String> {
+        // Save As can change the relative base without an editor generation.
+        if self
+            .exact
+            .native
+            .as_ref()
+            .is_some_and(|n| Some(n.project.as_path()) != project || n.document.as_ref() != doc)
+        {
+            self.cancel_playback();
+        }
         self.refresh_playback();
         if let Some(rx) = &self.exact.worker {
             let result = match rx.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => {
-                    return Ok(!self.exact.fallback.is_empty() || self.play_sample(doc).is_some());
+                    return Ok(
+                        !self.exact.fallback.is_empty() || self.play_sample(doc, project).is_some()
+                    );
                 }
                 Err(mpsc::TryRecvError::Disconnected) => Err(SeekError::InvalidPlan),
                 Ok(result) => result,
@@ -146,8 +210,17 @@ impl Audio {
                 match result {
                     Ok(ready) => self.exact.ready = Some(ready),
                     Err(SeekError::Stale) => {
+                        self.exact.native = None;
                         self.exact.fallback.clear();
                         return Ok(true);
+                    }
+                    Err(_) if self.exact.native.is_some() => {
+                        // Do not forward this seek to the old native graph.
+                        // Rebuild through ordinary desktop verification so a
+                        // missing input can select the compatibility plan.
+                        self.cancel_playback();
+                        self.rebuild = true;
+                        return Err("Cannot verify Forge seek; refreshing project audio".into());
                     }
                     Err(_) => {
                         self.pending_transport = std::mem::take(&mut self.exact.fallback);
@@ -163,9 +236,9 @@ impl Audio {
             let receipt = ready.receipt();
             match self.handle.submit_prepared(ready, self.exact.revision) {
                 Ok(()) => self.exact.receipt = Some((receipt, taps)),
-                Err(SeekError::Stale) => self.exact.fallback.clear(),
+                Err(SeekError::Stale) => self.cancel_playback(),
                 Err(e) => {
-                    self.exact.fallback.clear();
+                    self.cancel_playback();
                     return Err(format!("Prepared playback rejected: {e:?}"));
                 }
             }
@@ -174,34 +247,58 @@ impl Audio {
         if self.pending_transport.is_empty() {
             return Ok(true);
         }
-        let Some(sample) = self.play_sample(doc) else {
+        let Some(sample) = self.play_sample(doc, project) else {
             return Ok(false);
         };
-        let request =
-            self.handle
-                .request_playback(Arc::new(doc.clone()), self.exact.revision, sample);
+        let document = Arc::new(doc.clone());
+        let native = project
+            .filter(|_| doc.tracks().iter().any(|t| t.native_instrument().is_some()))
+            .map(|p| {
+                Arc::new(Native {
+                    project: p.to_owned(),
+                    document: document.clone(),
+                })
+            });
+        let input = native.clone();
+        let request = self
+            .handle
+            .request_playback(document, self.exact.revision, sample);
         let cache = self.cache.clone();
         let (tx, rx) = mpsc::sync_channel(1);
         if std::thread::Builder::new()
             .name("resident-playback".into())
             .spawn(move || {
-                let result = request.prepare_observed(
-                    &MediaCacheProvider::new(cache),
-                    bass::Factory::default(),
-                    |factory, doc, plan| {
-                        let mut taps = factory.bind(doc, plan, None, &bass::Readings::default());
-                        // Drain all private prefix publications before submission.
-                        let _ = taps.poll(&[], false);
-                        taps
-                    },
-                );
-                let _ = tx.send(result);
+                let prepare = || {
+                    let patches = input
+                        .as_ref()
+                        .map(verify_native)
+                        .transpose()?
+                        .unwrap_or_default();
+                    let result = request.prepare_observed(
+                        &MediaCacheProvider::new(cache),
+                        bass::Factory::verified(patches),
+                        |factory, doc, plan| {
+                            let mut taps =
+                                factory.bind(doc, plan, None, &bass::Readings::default());
+                            // Drain all private prefix publications before submission.
+                            let _ = taps.poll(&[], false);
+                            taps
+                        },
+                    )?;
+                    if let Some(native) = &input {
+                        verify_native(native)?;
+                    }
+                    Ok(result)
+                };
+                let _ = tx.send(prepare());
             })
             .is_err()
         {
             return Ok(false);
         }
         self.exact.worker = Some(rx);
+        self.exact.native = native;
+        self.exact.interrupted = false;
         self.exact.fallback = std::mem::take(&mut self.pending_transport);
         Ok(true)
     }

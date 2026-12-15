@@ -42,7 +42,11 @@ impl ParamCodec for BuiltinParamCodec {
 }
 
 fn load_project(project: &Path) -> Result<LoadedProject, u8> {
-    match open_project(project, &BuiltinParamCodec) {
+    load_with_codec(project, &BuiltinParamCodec)
+}
+
+fn load_with_codec(project: &Path, codec: &dyn ParamCodec) -> Result<LoadedProject, u8> {
+    match open_project(project, codec) {
         Ok(loaded) => Ok(loaded),
         Err(error) => {
             eprintln!("invalid project {}: {error}", project.display());
@@ -393,7 +397,18 @@ fn import_export_media(
 /// Implements `render <project> <out.wav>` through the same engine
 /// `process_block` path as live playback (R-ENG-06).
 pub fn render_command(args: &RenderArgs) -> u8 {
-    let loaded = match load_project(&args.project) {
+    // Resolve media only in the isolated export worker. No project field
+    // or recipe can enable the trusted local resolver. Use the same banks
+    // for lifting and each compilation (including plugin restart retries).
+    let dsp = rizz_engine::DspProcessorFactory::new();
+    let forge = rizzdaw_cli::forge::ProjectForge::new(&args.project, &BuiltinParamCodec, &dsp);
+    let (codec, processors): (&dyn ParamCodec, &dyn rizz_engine::ProcessorFactory) =
+        if std::env::var_os("RIZZ_FORGE_EXPORT").as_deref() == Some(std::ffi::OsStr::new("1")) {
+            (&forge, &forge)
+        } else {
+            (&BuiltinParamCodec, &dsp)
+        };
+    let loaded = match load_with_codec(&args.project, codec) {
         Ok(loaded) => loaded,
         Err(code) => return code,
     };
@@ -446,7 +461,7 @@ pub fn render_command(args: &RenderArgs) -> u8 {
         }
     };
     let config = EngineConfig::new(rate, args.block);
-    match crate::render::run(args, &doc, &provider, config, frames) {
+    match crate::render::run(args, &doc, &provider, processors, config, frames) {
         Ok(()) => EXIT_OK,
         Err(e) => {
             eprintln!("render error: {e}");

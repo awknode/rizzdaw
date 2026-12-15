@@ -6,16 +6,58 @@ its subfolders. **Refresh** rescans both sources. Use **All files** to switch
 between Factory, User, Favorites and Recent, and **All types** to narrow the
 list to Samples, Loops, Kits, MIDI, Templates or Songs.
 
+When the mixer leaves little height, scroll the controls above the results
+separately to reach the waveform and loop settings. After changing filters,
+focus the desired result before pressing Enter. On projects, click the folder
+button or focus the name and press Enter to open. Pending MIDI imports and
+unsaved edits trigger the same confirmation. **Cancel** keeps the current song.
+
 * Search combines words, ignoring case. Try `drums 120`, a folder name, a
   factory tag, or `key:Am` for an exact key. Hover for the full path and tags.
 * The sparkle beside each entry toggles a favorite. Favorites and the 64 most
   recently used paths are local settings, shared across projects. Only paths
   in the current index appear. Switch back to a previous folder to see its
   favorites again.
-* Focus a sound name and press **Enter** or **Space**, or click it. Check the
+* Focus a sound name and press **Space**, or click it. Enter applies it. Check the
   waveform, duration and playback position above the list. Activate the same
   sound again or use **Stop** to end playback. Use Tab to reach the separate
   row actions. With null audio, selecting a sound displays the waveform silently.
+
+## Native sounds and effects
+
+Files also indexes the registered native Devices, factory Chains, Inspire
+voices and Glass Orchard style. Search terms combine: try `type:chain bass`,
+`genre:house character:dusty` or `type:style key:Dm`. Genre and character
+search the tags supplied by the source. Sort by source, name, type or key;
+Recent always keeps the newest entry first. The sparkle saves a favorite.
+
+Select a track before applying a native sound. Click an Inspire voice to
+audition it. Focus an effect or chain and press Space to hear four beats of
+Prism through its native processors at project tempo, followed by a one-second
+tail. The note selector sets the audition root. Auditions don't edit tracks.
+Enter assigns the focused voice or inserts the effect or chain. Drag to the
+desired arrangement lane, or drop an effect or chain on a device **+** to
+choose the insertion point. Undo removes the entire insertion.
+
+Glass Orchard creates a fresh project with the sibling `rizzdaw-cli`; save
+before creating it. Style preview is in the first-run chooser. Forge presets
+are not in this catalog.
+
+## Factory racks and beats
+
+Search `type:rack` for **Crosswind** and **Understory** (native synth layers
+and splits), **Side light** (parallel effects) or **Empty** (direct FX path).
+Click or press Space for a one-bar phrase at project tempo through the rack.
+Enter assigns it to the selected track; dragging to a lane targets that track.
+Use an editable regular track without a rack or assigned instrument. Synth
+layers need native MIDI clips to play in the arrangement. Undo restores the
+previous track. Use the rack editor to replace an existing rack deliberately.
+
+Search `type:kit` for **Pulse beat**, **House beat** and **Breaks beat**
+alongside indexed kits. Click or press Space to audition a bar at project
+tempo. Enter loads the beat in Drums; use **Undo beat** there to restore the
+previous beat. Loading a beat does not insert a clip. The browser omits the
+silent empty drum template and skips unavailable presets.
 
 ## Preview and use
 

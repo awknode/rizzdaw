@@ -729,6 +729,106 @@ fn actual_filter_changes_pcm_and_dormant_targets_preserve_it() {
 }
 
 #[test]
+#[ignore = "release-only guarded playback budget; run with --include-ignored --nocapture"]
+fn profile_live_modulation_against_identical_unrouted_inserts() {
+    use std::time::Instant;
+    assert!(alloc_guard::is_installed());
+    // Keep devices, media and mix identical. Only the extension differs.
+    // Each trial includes one untimed callback for plan installation.
+    const FRAMES: usize = 96000;
+    for (name, width, kind, key, depth) in [
+        ("Filter", 1, BuiltinKind::Filter, "freq_hz", 0.3),
+        ("8x8x8", 8, BuiltinKind::GainPan, "pan", 0.03125),
+    ] {
+        let mut p = Proj::new();
+        let media = p.mono(
+            (0..FRAMES + 512)
+                .map(|n| if n % 16 < 8 { 0.04 } else { -0.04 })
+                .collect(),
+        );
+        let mut routed = Vec::new();
+        let mut bindings = Vec::new();
+        for _ in 0..width {
+            let devices: Vec<_> = (0..width)
+                .map(|_| {
+                    let device = builtin(kind);
+                    Arc::new(if kind == BuiltinKind::Filter {
+                        device.with_params(ParamValues::new().with(key, 800.))
+                    } else {
+                        device
+                    })
+                })
+                .collect();
+            let ids: Vec<_> = devices.iter().map(|d| d.id()).collect();
+            bindings.extend_from_slice(&ids);
+            let strip = track(vec![clip(media, 0, BAR * 2)]).with_devices(devices);
+            p.add_track(strip.clone());
+            let sources=(0..width).map(|index|{
+                let mut s=slot(index,&ids,key,depth);
+                s["source"]=json!({"type":"lfo","shape":"sine","sync":"1/8T","phase_deg":index*10,"retrigger":"transport"});
+                s
+            }).collect();
+            routed.push(Arc::new(modulated(strip, sources)));
+        }
+        let dry = p.doc.clone();
+        let wet = dry.clone().with_tracks(routed);
+        for block in [64, 256, 480] {
+            let mut measure = |active: bool| {
+                p.doc = if active { wet.clone() } else { dry.clone() };
+                let plan = fresh(&p, block);
+                assert_eq!(plan.has_modulation(), active);
+                for &id in &bindings {
+                    assert_eq!(plan.device_available(id), Some(true));
+                    let range = plan.modulation_range(id, key);
+                    assert_eq!(range.is_some(), active);
+                    if active && width == 8 {
+                        assert_eq!(range, Some([0.25, 0.5, 0.75]));
+                    }
+                }
+                let mut driver = OfflineRenderer::new(plan, block).unwrap();
+                let (mut l, mut r) = (vec![0.; FRAMES], vec![0.; FRAMES]);
+                let engine = driver.engine_mut();
+                assert_no_alloc(|| {
+                    engine.process_block(&mut [&mut l[..block], &mut r[..block]], block)
+                });
+                let start = Instant::now();
+                assert_no_alloc(|| {
+                    for (a, b) in l.chunks_exact_mut(block).zip(r.chunks_exact_mut(block)) {
+                        engine.process_block(&mut [a, b], block);
+                    }
+                });
+                let elapsed = start.elapsed().as_secs_f64();
+                assert!(!engine.is_faulted());
+                l.extend(r);
+                assert!(l.iter().all(|x| x.is_finite()));
+                assert!(
+                    l.chunks_exact(block)
+                        .all(|span| span.iter().any(|x| x.abs() > 1e-6))
+                );
+                (elapsed, l)
+            };
+            let (base, plain) = measure(false);
+            let (cost, moving) = measure(true);
+            let delta = plain
+                .iter()
+                .zip(moving)
+                .map(|(x, y)| (x - y).abs())
+                .fold(0f32, f32::max);
+            assert!(delta > 0.001);
+            let audio = FRAMES as f64 / f64::from(SR);
+            let period = 1e6 * block as f64 / f64::from(SR);
+            eprintln!(
+                "M2 {name} {SR}Hz block={block} audio={audio:.3}s bypass={base:.6}s active={cost:.6}s ratio={:.2}x mean={:.2}us period={period:.2}us budget={:.2}% incremental={:.2}% peak_change={delta:.6}",
+                cost / base,
+                cost / audio * period,
+                100. * cost / audio,
+                100. * (cost - base) / audio
+            );
+        }
+    }
+}
+
+#[test]
 fn eight_tracks_eight_sources_eight_targets_render_without_allocating() {
     let mut p = Proj::new();
     let media = p.mono(dc(0.25, 24000));

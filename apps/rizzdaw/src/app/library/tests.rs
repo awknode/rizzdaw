@@ -223,6 +223,8 @@ fn browser_keyboard_midi_track_and_dirty_project_guard() {
         3840
     );
     let before = app.session.document().clone();
+    assert!(app.session.is_dirty());
+    let epoch = app.session.studio_epoch();
     h.get_by_label("Open Start.rizz").click();
     h.run_steps(4);
     assert!(h.state().as_ref().unwrap().shell.unsaved_dialog_open());
@@ -230,6 +232,18 @@ fn browser_keyboard_midi_track_and_dirty_project_guard() {
     h.run_steps(4);
     let app = h.state().as_ref().unwrap();
     assert!(!app.shell.unsaved_dialog_open());
+    assert!(Arc::ptr_eq(&before, app.session.document()));
+    assert_eq!(app.session.studio_epoch(), epoch);
+    h.get_by_label("Start.rizz").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(h.state().as_ref().unwrap().shell.unsaved_dialog_open());
+    h.get_by_label("Cancel").click();
+    h.run_steps(4);
+    let app = h.state().as_ref().unwrap();
+    assert!(!app.shell.unsaved_dialog_open());
+    assert_eq!(app.session.studio_epoch(), epoch);
     assert!(Arc::ptr_eq(&before, app.session.document()));
 }
 

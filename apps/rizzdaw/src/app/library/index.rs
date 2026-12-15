@@ -73,6 +73,10 @@ fn add_native(items: &mut Vec<Sample>) {
         s.category = category.into();
         s.tags = tags.into();
         s.factory = true;
+        if matches!(kind, SoundKind::Style(_)) {
+            s.key = "Dm Am".into();
+            s.bpm = Some(114.);
+        }
         s.index_metadata();
         items.push(s);
     };
@@ -87,6 +91,25 @@ fn add_native(items: &mut Vec<Sample>) {
     for &(group, name, _) in rizz_dsp::chains::FACTORY {
         add(SoundKind::Chain(name), "Chains", name, group);
     }
+    for &name in &crate::session::rack::factory::NAMES {
+        if let Ok(rack) = super::racks::music(name) {
+            add(
+                SoundKind::MusicRack(name),
+                "Racks",
+                name,
+                if rack.instrument {
+                    "instrument layered"
+                } else {
+                    "parallel FX"
+                },
+            );
+        }
+    }
+    for &(name, title) in super::racks::KITS {
+        if super::racks::kit(name).is_ok() {
+            add(SoundKind::DrumKit(name), "Kits", title, "drum pattern");
+        }
+    }
     for tone in crate::midi::Tone::presets() {
         add(
             SoundKind::Inspire(tone.name()),
@@ -99,7 +122,7 @@ fn add_native(items: &mut Vec<Sample>) {
         SoundKind::Style("minimal"),
         "Styles",
         "Glass Orchard",
-        "study light · Dm Am · 114 BPM · copy CLI command",
+        "study light · Dm Am · 114 BPM · new song",
     );
 }
 

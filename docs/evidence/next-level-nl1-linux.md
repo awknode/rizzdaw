@@ -677,3 +677,164 @@ The numbers below are separate filtered runs, not additive coverage.
 showed the bottom of both minimaps clipped even though the navigation
 assertions passed. `a3f241a` reserves the footer and tests the lower bounds.
 Review the replacement image before accepting W2. J8 still requires Windows.
+
+### Startup and unified browser · `nl1-library-44fa9ab144`
+
+34 passed and 15 failed. Four startup tests passed, including the ten-second
+preview, launch flags and demo handling. Arrangement and device-slot drops,
+chain undo and dirty style guards passed. The fifteen failures encountered
+an unnamed selector. `77edc4d` labels both selectors. `8664e6c` connects the
+desktop action handler. Strict Clippy stopped at the W2 accessor on the
+original base. Recheck the corrected integration before U1/U2 acceptance.
+
+### W2 · `a3f241a` overview and insert visibility
+
+`nl1-panorama-e7efddbb63`, base `656919f`, T-236 `a3f241a`: formatting,
+52 UI tests, 21 desktop tests, 12 mixer window tests (one ignored) and
+`cargo clippy --locked -p rizz-ui -p rizzdaw -p rizz-engine --all-targets -- -D warnings`
+passed. The [1920×1080 fixture](https://github.com/mojomast/rizzdaw/blob/4a70774/docs/evidence/nl1-visuals/mixer-large-a3f241a.png)
+shows the lower edge of both overview bars and all eight send rows,
+the duck controls and three inserts on Bass. The test checks both bounds,
+then scrolls the main bank while keeping the first Return and Master fixed.
+This is a kittest GPU render using simulated meter values. J8 remains native.
+
+### Guarded modulation and first-run checks · after `1d97a8c`
+
+`nl1-profile-f3fb0f3e4c` ran on `603f075` with `7ae832a` and `2810c0e`.
+161 passed and four were ignored. A borrowed fixture blocked `forge_host`
+and Clippy; `647f40c` corrected the fixture. `nl1-thaw-fe680b7da7` then
+passed both `forge_host` tests, three `new_song` tests and 59 engine tests
+(one ignored). Its desktop test for stale prepared controls failed, and an
+unsupported `RawInput` field stopped UI tests and Clippy. `d093666` uses
+the egui modifier event; the combined recheck is pending.
+
+The release-only `modulation_inserts` probe exercised two seconds of 48 kHz
+audio per case with live bindings, allocation checks and a nonzero difference
+from the same unrouted inserts. Mean callback cost as a share of the block
+period on this Linux host:
+
+| Block | Filter | 8 tracks × 8 sources × 8 targets |
+|---:|---:|---:|
+| 64 | 1.48% | 63.10% |
+| 256 | 1.36% | 64.41% |
+| 480 | 1.47% | 62.90% |
+
+These are means, not worst-case callback or device measurements.
+
+`nl1-audition-161e583c98` ran on `1ecb9a8` with `5c78e31` and `d61c1f8`.
+19 UI, 22 desktop, six startup and five CLI tests passed. A second,
+overlapping UI selection passed 15. Formatting and strict Clippy passed.
+The unsaved-dialog assertion after importing MIDI and clicking a project
+failed. The [Q2 and W2 review](nl1-audition-review.md) clears the specific
+test and layout changes, leaving the actual Windows journeys open.
+
+### Native worker export · `nl1-nativeexport-332781d63c`
+
+On `d9bc148`, `cargo test --locked -p rizzdaw-cli --test forge_export -- --nocapture --test-threads=1`
+passed. `cargo test --locked -p rizzdaw-cli --bin rizzdaw-cli -- render:: project::`
+passed nine tests. Formatting and strict CLI all-target Clippy passed.
+The supervisor launched its worker with `RIZZ_FORGE_EXPORT=1`. At 44.1 kHz
+its output differed from resampling a 48 kHz print and matched an independent
+256-frame synthesis run on every sample. After a legacy tempo edit, the
+worker used the same samples as compatibility playback. Default exports
+still read the backing; this result covers trusted local projects only.
+
+`nl1-thaw-fe680b7da7` also passed the `d2785a2` frozen-source regression.
+The prepared-playback failure occurred on an unchanged-rate device reopen.
+`5b58e02` moves cancellation to the exclusive bridge transition and adds
+an automatic restart case. It requires a fresh run.
+
+### M7 · wide C1 sweep limitation
+
+`nl1-retime-9bdb90ebbc` measured the first quarter at 3.4125 Hz instead of
+2.333 Hz. `nl1-retime-9f1eece137` kept the original saw phase and changed
+only its rate pattern. At both tempos only the eighth beat division cleared
+the detector's confidence floor. The full J1 holds measured 7 and 7.5 Hz,
+27.55 dB swing, and all range comparisons passed. A successful full hold
+does not establish one-beat detection. Keep these failures with the later
+measurements when choosing rate-pattern presets.
+
+### M7 · `69c0714`, `nl1-retime-7265e82e21`
+
+`cargo test --release --locked -p rizzdaw-cli --test forge_j1 -- --include-ignored --nocapture --test-threads=1`
+and `cargo clippy --locked -p rizzdaw-cli --test forge_j1 -- -D warnings`
+passed with formatting. The original wide saw still measured 7/7.5 Hz at
+27.55 dB swing. A second source, Basic at the square end, uses normalized
+cutoff 0.2, resonance 0.35, phase 0.25 and bipolar depth 0.07. Its odd
+harmonics are 65 Hz apart. Sweeping approximately 49–129 Hz keeps the fifth
+harmonic on the sloping part of the low-pass response. Both patches passed
+the J1 partition and range checks. Only the square was used for the following
+per-beat measurements; the edit changes only `lfo1.pattern`.
+
+| BPM | J1 hold: Hz / swing / peak | 1/4 Hz | 1/8 Hz | 1/8T Hz | 1/16 Hz |
+|---:|---|---:|---:|---:|---:|
+| 140 | 7 / 23.58 dB / −27.13 dBFS | 2.36833 | 4.67833 | 7 | 9.33333 |
+| 150 | 7.5 / 26.16 dB / −27.13 dBFS | 2.55625 | 5 | 7.5 | 10 |
+
+After regeneration, save and reopen, A3 identified all eight divisions on
+beats 5–8 in the 150–2000 Hz stream. Largest rate error 2.25%; minimum
+confidence 0.9925. A nonzero seek 137 samples into beat 7 matched the full
+stereo slice bit for bit. The 200–2000 Hz J1 limits remain ±2%, ≥12 dB
+peak-to-trough and ≤−0.3 dBFS. This test does not exercise preset discovery.
+
+### Snapshot and browser follow-up
+
+`nl1-guarded-dfc84c6c58` ran 24 desktop cases, a separate unsaved-project
+rerun, six startup and five CLI cases successfully. The `660ad92` archive
+predated `d093666`, blocking UI and Clippy on the obsolete modifier field.
+
+`nl1-snapshot-22b0270386` on `19963bd` with `97411a2` and `f5b8b4a`:
+237 passed, five ignored. The EQ range, Shift transition, both prepared
+playback cases, desktop save and freeze cases passed. Formatting and strict
+Clippy passed. `reviewed_vendor_and_git_objects` failed because the archive
+omitted `tools/check-cpal.py`. On the actual checkout `python3 -B tools/check-cpal.py`
+passed (74 pristine and nine pinned), as did `python3 -B tools/check-assets.py --base origin/main`.
+The workspace gate must run the Rust hygiene test with the full checkout.
+See [host review](nl1-snapshot-host-review.md) and [bridge and EQ review](nl1-snapshot-review.md).
+
+### Real first-run and preset shelf · `nl1-shelf-3eceeb364f`
+
+At `4fa5dc6` plus `6409db5` and `e3ac4ff`, the runner built the companion
+with `cargo build --locked -p rizzdaw-cli` and exported its absolute path in
+`RIZZ_TEST_CLI` before `cargo test --locked -p rizzdaw --bin rizzdaw -- welcome tour start_dialog --test-threads=1`.
+Eight passed, including the Signal Hill full mix, actual 480,000-frame
+stereo preview, cache invalidation, 114 BPM song creation, and refusal to
+overwrite an existing project. The desktop selection passed 26 cases, the
+CLI five and the additional rack and dirty-project selection five. Formatting
+and strict Clippy passed. The two overlapping UI selections passed 19 and
+15 respectively, each failing the same 200-point browser test at x=203.
+`d07f902` bounds rows by the original viewport. Recheck that assertion and
+the stale-key guard together. [Independent review](nl1-shelf-review.md).
+
+### Rack controls and narrow results · `nl1-travel-b3e5237f0b`
+
+`ebcc276` plus `2a57f7e` and `e315ed4`: the browser regression passed in
+both overlapping UI selections (20 and 16 passed). The row now uses the
+visible width minus the expanded floating scrollbar before it allocates
+the button. The stale Enter guard still binds activation to the original
+path. All 27 desktop library and 35 device/help checks passed. The rack
+drop check covers duplicates, selection and shelf state across projects.
+
+Compiled rack ranges are derived once per macro from bound M2 routes,
+independent of downstream inversion or fan-out. The base remains the
+applied value while the pointer follows an uncommitted draft. The new
+metadata is computed at bind time and inspected by the UI. Engine checks:
+49 passed, one ignored. The desktop rack selection passed ten; the exact
+entry/reset harness failed before interaction because its theme lacked
+`inter-medium`. `7b0040c` installs the production theme for that fixture.
+Formatting and strict Clippy passed in the original batch. The full gate
+must exercise the corrected fixture. [Rack behavior](nl1-rack-travel.md).
+
+### Desktop playback · `nl1-nativeplay-04a2c8a03d`
+
+`b303d6c` plus `51f5a69` and `aecb222`: 105 passed, seven ignored. All
+commands below passed. The [review](nl1-nativeplay-host-review.md) covers
+the verified native handoff and bounds on exact resident playback.
+
+```sh
+cargo fmt --check
+cargo test --locked -p rizzdaw --lib -- audio:: project:: snapshot freeze thaw bounce forge --test-threads=1
+cargo test --locked -p rizz-engine --test forge_print --test forge_wobble --test modulation_inserts --test rt_safety --test transport --test routing_time --no-fail-fast
+cargo test --locked -p rizzdaw-cli --test forge_host --no-fail-fast
+cargo clippy --locked -p rizz-engine -p rizz-audio-io -p rizzdaw-cli -p rizzdaw -p rizz-ui --all-targets -- -D warnings
+```

@@ -16,6 +16,19 @@ impl Session {
         {
             return Err("Finish editing, saving or importing before changing freeze.".into());
         }
+        let source = self.document().track(id).ok_or("Missing track")?;
+        if crate::media::freeze::forge::present(source) {
+            if frozen == rizz_engine::freeze::is_frozen(source) {
+                return Err("Forge freeze state changed".into());
+            }
+            let project = self
+                .project_path()
+                .ok_or("Save the project before freezing Forge")?
+                .to_owned();
+            return self
+                .media
+                .freeze_forge(self.document().clone(), id, project);
+        }
         if frozen {
             let track = self.document().track(id).ok_or("Missing track")?;
             if rizz_engine::mix::MusicRack::read(track)?.is_some_and(|rack| !rack.bypass) {
