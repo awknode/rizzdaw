@@ -122,6 +122,64 @@ impl Session {
 }
 
 #[test]
+fn forge_preset_discovery_expands_all_banks_and_reopens_a_macro_edit() {
+    let s = Session::new();
+    let mut source = s.data("in.rizz.json");
+    source["project"]["tracks"][0]["devices"] = json!([]);
+    fs::write(s.0.join("in.rizz.json"), source.to_string()).unwrap();
+    let catalog = s.call(&["actions"], "", true);
+    let presets = catalog["forge_presets"].as_array().unwrap();
+    assert_eq!(presets.len(), 128);
+    assert_eq!(presets.iter().filter(|p| p["macros"] == true).count(), 48);
+    assert_eq!(
+        catalog["forge_macros"]["M1"]["divisions"],
+        json!(["1/4", "1/8", "1/8T", "1/16"])
+    );
+    let mut banks = std::collections::BTreeSet::new();
+    let mut names = std::collections::BTreeSet::new();
+    for p in presets {
+        assert!(names.insert(p["name"].as_str().unwrap()));
+        assert!(p["key_range"][0].as_u64().unwrap() < p["key_range"][1].as_u64().unwrap());
+        assert!(p["tags"].as_array().unwrap().contains(&p["genre"]));
+        let bank = p["bank"].as_str().unwrap();
+        if banks.insert(bank) {
+            let recipe =
+                json!({"version":1,"actions":[{"op":"forge","track":"Lead","preset":p["name"]}]});
+            let plan = s.call(&["plan", "in.rizz.json", "-"], &recipe.to_string(), true);
+            let patch = &plan["state"]["tracks"][0]["forge"]["patch"];
+            assert_eq!(patch["preset"], p["name"]);
+            assert!(patch["set"]["osc1.table"].is_string());
+        }
+    }
+    assert_eq!(banks.len(), 8);
+    let insert = json!({"op":"insert","track":"Lead","type":"builtin.shaper","params":{"drive_db":6,"bias":0.125}});
+    let choose = json!({"op":"forge","track":"Lead","preset":"Crosswalk",
+        "macros":{"M1":0.75,"M2":0.5,"M3":0.25,"M4":0.125}});
+    s.apply(json!([insert, insert, choose]), false);
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1);
+    let applied = s.apply(json!([insert, choose]), true);
+    let reopened = s.call(&["inspect", "out.rizz"], "", true);
+    let track = &reopened["tracks"][0];
+    assert_eq!(track["forge"], applied["state"]["tracks"][0]["forge"]);
+    let patch = &track["forge"]["patch"];
+    assert_eq!(patch["preset"], "Crosswalk");
+    assert!(patch.get("macros").is_none());
+    assert_eq!(patch["set"]["lfo1.sync"], "1/16");
+    assert!(patch["set"].get("lfo1.pattern").is_none());
+    assert_eq!(patch["route"][0]["depth"], 0.25);
+    assert_eq!(patch["set"]["filter1.drive"], 0.125);
+    assert_eq!(patch["set"]["osc1.pos"], 0.125);
+    assert_eq!(track["devices"][0]["params"]["drive_db"], 9.);
+    assert_eq!(track["devices"][0]["params"]["bias"], 0.125);
+    let edit =
+        json!({"version":1,"actions":[{"op":"forge","track":"Lead","set":{"osc1.level":0.2}}]});
+    let next = s.call(&["plan", "out.rizz", "-"], &edit.to_string(), true);
+    let mut expected = patch.clone();
+    expected["set"]["osc1.level"] = json!(0.2);
+    assert_eq!(next["state"]["tracks"][0]["forge"]["patch"], expected);
+}
+
+#[test]
 fn forge_plan_is_read_only_and_apply_publishes_one_relocatable_print() {
     let s = Session::new();
     let mut source = s.data("in.rizz.json");

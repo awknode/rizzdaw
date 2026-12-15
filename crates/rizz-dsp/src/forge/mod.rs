@@ -7,6 +7,7 @@ pub mod matrix;
 pub mod osc;
 pub mod osc_extras;
 pub mod params;
+pub mod presets;
 pub mod recipes;
 pub mod tables;
 pub mod voice;

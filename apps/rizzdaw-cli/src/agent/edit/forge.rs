@@ -1,21 +1,74 @@
 //! Pure Forge patch edits shared by recipe planning and publication.
 //! Resolving backing files is a separate, explicitly trusted host operation.
 
-use rizz_core::NativeInstrumentSlot;
+use rizz_core::{BuiltinKind, DeviceKind, NativeInstrumentSlot, Track};
 use rizz_dsp::forge::params::{RATE_PATTERNS, Taper, V1};
+use rizz_dsp::forge::presets;
 use rizz_engine::forge_patch::RecipeBanks;
 use serde_json::{Map, Value, json};
 
 pub const WOBBLE: &str = "Wobble 1/8T";
 
-// J1 single-copy wide sweep. The label is provenance only after expansion.
-fn wobble() -> Value {
-    json!({"version":1,"preset":WOBBLE,"set":{
-        "osc1.table":"Basic","osc1.pos":0.5,"osc1.unison":1,"osc1.level":0.45,
-        "filter1.mode":"low","filter1.cutoff":0.534,"filter1.resonance":0.35,
-        "lfo1.global":true,"lfo1.origin":"transport","lfo1.shape":"sine",
-        "lfo1.sync":"1/8T","lfo1.bipolar":true},
-        "route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.32}]})
+// Expand only explicit preset selections. A stored patch never needs a
+// matching name (or a particular revision of the factory sound bank).
+fn factory(name: &Value, macros: Option<&Value>) -> Result<Value, String> {
+    let preset = name
+        .as_str()
+        .and_then(presets::find)
+        .ok_or("preset: unknown Forge preset")?;
+    let raw = if let Some(values) = macros {
+        let keys = ["M1", "M2", "M3", "M4"];
+        let fields = object(values, "macros", &keys)?;
+        if fields.is_empty() {
+            return Err("macros: supply at least one value".into());
+        }
+        let mut knobs = [None; 4];
+        for (key, knob) in keys.into_iter().zip(&mut knobs) {
+            if let Some(v) = fields.get(key) {
+                *knob = Some(
+                    v.as_f64()
+                        .filter(|v| (0.0..=1.).contains(v))
+                        .ok_or_else(|| format!("macros.{key}: expected 0..1"))?,
+                );
+            }
+        }
+        preset
+            .with_macros(knobs)
+            .ok_or("macros: choose a Wobble or Bass preset")?
+    } else {
+        preset.patch_json()
+    };
+    serde_json::from_str(&raw).map_err(|e| format!("preset: invalid factory patch: {e}"))
+}
+
+/// Apply the optional external part of the performance Grit control. Only
+/// one enabled local Shaper may follow M3. Keep all other insert settings.
+pub fn shaper_grit(track: &Track, normalized: f64) -> Result<Option<Track>, String> {
+    if !(0.0..=1.).contains(&normalized) {
+        return Err("macros.M3: expected 0..1".into());
+    }
+    let mut matches = track.devices().iter().enumerate().filter(|(_, d)| {
+        d.enabled() && matches!(d.kind(), DeviceKind::Builtin(BuiltinKind::Shaper))
+    });
+    let Some((index, slot)) = matches.next() else {
+        return Ok(None);
+    };
+    if matches.next().is_some() {
+        return Err(
+            "macros.M3: multiple enabled Shapers; set filter1.drive and address each insert by ID"
+                .into(),
+        );
+    }
+    let mut devices = track.devices().to_vec();
+    devices[index] = (**slot)
+        .clone()
+        .with_params(
+            slot.params()
+                .clone()
+                .with("drive_db", (normalized * 36.) as f32),
+        )
+        .into();
+    Ok(Some(track.clone().with_devices(devices)))
 }
 
 fn object<'a>(
@@ -114,7 +167,7 @@ pub fn patch(previous: Option<&str>, action: &Value) -> Result<String, String> {
     let fields = object(
         action,
         "forge",
-        &["op", "track", "version", "preset", "set", "route"],
+        &["op", "track", "version", "preset", "macros", "set", "route"],
     )?;
     if fields.get("op").is_some_and(|op| op != "forge") {
         return Err("op: expected forge".into());
@@ -131,6 +184,10 @@ pub fn patch(previous: Option<&str>, action: &Value) -> Result<String, String> {
     let set = fields.get("set").map(controls).transpose()?;
     let replacement = fields.get("route").map(routes).transpose()?;
     let preset = fields.get("preset");
+    let macros = fields.get("macros");
+    if macros.is_some() && preset.is_none() {
+        return Err("macros: select a preset in this action".into());
+    }
     if preset.is_none() && replacement.is_none() && set.is_none_or(Map::is_empty) {
         return Err("forge: expected preset, nonempty set or route".into());
     }
@@ -140,10 +197,7 @@ pub fn patch(previous: Option<&str>, action: &Value) -> Result<String, String> {
         .transpose()?
         .unwrap_or_else(|| json!({"version":1,"set":{}}));
     if let Some(name) = preset {
-        if name != WOBBLE {
-            return Err("preset: unknown Forge preset".into());
-        }
-        draft = wobble();
+        draft = factory(name, macros)?;
     }
     if let Some(r) = replacement {
         draft["route"] = Value::Array(r.to_vec());
@@ -184,6 +238,37 @@ pub fn patch(previous: Option<&str>, action: &Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn j1_expansion_keeps_the_published_single_copy_patch() {
+        let data: Value =
+            serde_json::from_str(&patch(None, &json!({"preset":WOBBLE})).unwrap()).unwrap();
+        assert_eq!(
+            data,
+            json!({"version":1,"preset":"Wobble 1/8T","set":{
+            "osc1.table":"Basic","osc1.pos":0.5,"osc1.unison":1,"osc1.level":0.45,
+            "filter1.mode":"low","filter1.cutoff":0.534,"filter1.resonance":0.35,
+            "lfo1.global":true,"lfo1.origin":"transport","lfo1.shape":"sine",
+            "lfo1.sync":"1/8T","lfo1.bipolar":true},
+            "route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.32}]})
+        );
+    }
+
+    #[test]
+    fn macro_edits_require_explicit_compatible_preset_and_closed_ranges() {
+        for a in [
+            json!({"macros":{"M2":0.5},"set":{"osc1.pos":0.1}}),
+            json!({"preset":WOBBLE,"macros":{}}),
+            json!({"preset":WOBBLE,"macros":{"M1":null}}),
+            json!({"preset":WOBBLE,"macros":{"M3":1.01}}),
+            json!({"preset":WOBBLE,"macros":{"M2":-0.01}}),
+            json!({"preset":WOBBLE,"macros":{"M4":"0.5"}}),
+            json!({"preset":WOBBLE,"macros":{"M5":1}}),
+            json!({"preset":"Copper Kite","macros":{"M1":0.1}}),
+        ] {
+            assert!(patch(None, &a).unwrap_err().starts_with("macros"), "{a}");
+        }
+    }
 
     #[test]
     fn only_pattern_edits_accept_null_and_saved_patterns_remain_strict() {
