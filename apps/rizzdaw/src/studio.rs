@@ -38,8 +38,17 @@ pub(crate) enum Tab {
     Record,
 }
 
+#[derive(Clone, Copy)]
+struct Compare {
+    revision: (u64, u64, bool),
+    bpm: f64,
+    index: usize,
+    seed: u32,
+}
+
 #[derive(Default)]
 pub(crate) struct Studio {
+    variations: Option<Compare>,
     tab: Option<Tab>,
     editor_focus: bool,
     epoch: Option<u64>,
@@ -182,6 +191,9 @@ impl Studio {
     }
 
     pub fn set_editor_focus(&mut self, focused: bool) {
+        if !focused && self.variations.take().is_some() {
+            self.stop();
+        }
         self.editor_focus = focused;
         self.midi
             .set_editor_focus(focused && self.tab == Some(Tab::Midi) && !self.dialog_open());
@@ -317,6 +329,7 @@ impl Studio {
             return;
         }
         self.stop();
+        self.variations = None;
         self.tab = tab;
         self.reset_take();
         self.set_editor_focus(tab.is_some());
@@ -372,6 +385,15 @@ impl Studio {
 
     fn preview(&mut self, session: &Session) -> Result<(), String> {
         self.stop();
+        let variation = if let Some(v) = self.variations {
+            if !self.variation_current(v, session) {
+                self.variations = None;
+                return Err("Variation expired".into());
+            }
+            Some(self.midi.variation_preview(v.revision.0, v.index, v.seed)?)
+        } else {
+            None
+        };
         if self.comparison {
             self.pending_audio = Some(LocalAudio::Pattern);
             return Ok(());
@@ -379,7 +401,7 @@ impl Studio {
         let rate = session.engine().sample_rate;
         let bpm = session.doc().tempo_bpm;
         let frames = if self.tab == Some(Tab::Midi)
-            && let Some(roll) = self.midi.groove_preview()?
+            && let Some(roll) = variation.or(self.midi.groove_preview()?)
         {
             if self.sampled {
                 self.sampler
@@ -680,6 +702,13 @@ impl Studio {
             self.timeline = None;
         }
         self.midi.poll(session.doc().tempo_bpm);
+        if self
+            .variations
+            .is_some_and(|v| !self.variation_current(v, session))
+        {
+            self.stop();
+            self.variations = None;
+        }
         self.monitor_instrument(session);
         self.poll_live(session);
         self.follow.poll(session.doc().tempo_bpm);

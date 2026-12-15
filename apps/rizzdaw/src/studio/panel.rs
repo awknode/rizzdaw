@@ -11,6 +11,52 @@ mod destination;
 mod freeze;
 #[cfg(test)]
 mod tests;
+
+#[test]
+fn variations_keys_preview_without_writing_and_cancel_stops_audio() {
+    use egui_kittest::{
+        Harness,
+        kittest::{NodeT, Queryable},
+    };
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut session = Session::new(&crate::AppOptions {
+        paths: Some(crate::AppPaths::under(dir.path())),
+        null_audio: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let mut studio = Studio::default();
+    studio.poll(&mut session);
+    studio.switch(Some(Tab::Midi));
+    let mut data = studio.midi.save();
+    data["notes"] = serde_json::json!([{"key":60,"velocity":96,"start":0,"duration":480}]);
+    studio.midi.restore(&data).unwrap();
+    let mut h = Harness::builder()
+        .with_context_setup(theme::install)
+        .with_size(vec2(1280., 720.))
+        .build_ui_state(
+            |ui, (studio, session): &mut (Studio, Session)| studio.ui(ui, session),
+            (studio, session),
+        );
+    h.get_by_label("Variations").click();
+    h.run_steps(3);
+    for (i, key) in [egui::Key::F1, egui::Key::F2, egui::Key::F3]
+        .into_iter()
+        .enumerate()
+    {
+        h.key_press(key);
+        h.run_steps(3);
+        let studio = &h.state().0;
+        assert_eq!(studio.variations.unwrap().index, i);
+        assert!(studio.timeline.is_some());
+        assert_eq!(studio.midi.save(), data);
+    }
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert!(h.state().0.variations.is_none());
+    assert!(h.state().0.timeline.is_none());
+    assert_eq!(h.state().0.midi.save(), data);
+}
 use controls::{AQUA, LILAC, LOCKED, action, badge, choice};
 
 fn tip(response: egui::Response, text: &str) -> egui::Response {
@@ -68,6 +114,12 @@ impl Studio {
             return;
         }
         let ctx = root.ctx().clone();
+        if self.variations.is_some_and(|v| {
+            !self.variation_current(v, session) || !root.is_enabled() || !ctx.input(|i| i.focused)
+        }) {
+            self.stop();
+            self.variations = None;
+        }
         self.preview_shortcut(root, session);
         if self.dialog_open() {
             self.midi.set_editor_focus(false);
@@ -156,6 +208,7 @@ impl Studio {
                         let head = self.head();
                         let song = self.song_head(session);
                         match self.tab {
+                            Some(Tab::Midi) if self.variations.is_some()=>self.compare_panel(ui,session),
                             Some(Tab::Midi) => {
                                 let groove = self.midi.groove_generation();
                                 self.midi.set_editor_focus(self.editor_focus);
@@ -188,6 +241,97 @@ impl Studio {
         if self.exclusive() || self.timeline.is_some() || self.tab == Some(Tab::Midi) {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
         }
+    }
+
+    pub(super) fn variation_current(&self, v: super::Compare, session: &Session) -> bool {
+        self.tab == Some(Tab::Midi)
+            && self.editor_focus
+            && self.midi.variations_ready()
+            && self.preview_available()
+            && self.protected.is_none()
+            && !session.read_only()
+            && !session.busy()
+            && self.epoch == Some(session.studio_epoch())
+            && self.revision() == v.revision
+            && session.doc().tempo_bpm == v.bpm
+    }
+
+    fn compare_panel(&mut self, ui: &mut Ui, session: &Session) {
+        let Some(mut v) = self.variations else {
+            return;
+        };
+        let ctx = ui.ctx();
+        let enabled = self.variation_current(v, session)
+            && ui.is_enabled()
+            && ctx.input(|i| i.focused)
+            && !ctx.text_edit_focused()
+            && !ctx.any_popup_open()
+            && !egui::Popup::is_any_open(ctx)
+            && ctx.memory(|m| m.top_modal_layer().is_none() && m.allows_interaction(ui.layer_id()));
+        ui.add_enabled_ui(enabled, |ui| {
+            ui.heading("Compare variations");
+            ui.label("Choose a take to audition it. Apply replaces the draft in one undo step.");
+            ui.horizontal_wrapped(|ui| {
+                for (index, (key, label)) in [
+                    (egui::Key::F1, "F1 · Rhythm"),
+                    (egui::Key::F2, "F2 · Octave"),
+                    (egui::Key::F3, "F3 · Density"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let pressed =
+                        enabled && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
+                    if ui.selectable_label(index == v.index, label).clicked() || pressed {
+                        v.index = index;
+                        self.variations = Some(v);
+                        if let Err(e) = self.preview(session) {
+                            self.status = e;
+                        }
+                    }
+                }
+                if ui.button("Alternate").clicked() {
+                    self.stop();
+                    v.seed ^= 1;
+                    self.variations = Some(v);
+                }
+            });
+            let result = self.midi.variation_preview(v.revision.0, v.index, v.seed);
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(result.is_ok(), Button::new("Apply variation"))
+                    .clicked()
+                {
+                    self.stop();
+                    self.variations = None;
+                    if let Err(e) = self.midi.apply_variation(v.revision.0, v.index, v.seed) {
+                        self.status = e;
+                    }
+                }
+                if ui.button("Cancel").clicked() {
+                    self.stop();
+                    self.variations = None;
+                }
+            });
+            match result {
+                Ok(roll) => {
+                    let notes = roll.notes();
+                    ui.label(format!(
+                        "{} notes · take {} · start / duration / key / velocity",
+                        notes.len(),
+                        v.seed + 1
+                    ));
+                    for (start, duration, key, velocity) in notes.into_iter().take(12) {
+                        ui.monospace(format!(
+                            "{start:6}    {duration:6}    {key:3}    {velocity:3}"
+                        ));
+                    }
+                }
+                Err(message) => {
+                    ui.colored_label(WARNING, message);
+                }
+            }
+        });
     }
 
     fn preview_available(&self) -> bool {
@@ -473,6 +617,10 @@ impl Studio {
         {
             return;
         }
+        if self.variations.is_some() {
+            ui.horizontal_wrapped(|ui| self.audition_controls(ui, session, false));
+            return;
+        }
         if self.tab == Some(Tab::Midi) && self.midi.groove_generation().is_some() {
             ui.horizontal_wrapped(|ui| {
                 self.audition_controls(ui, session, false);
@@ -557,6 +705,23 @@ impl Studio {
                     .on_disabled_hover_text(LOCKED);
             }
             Some(Tab::Midi) => {
+                let v = super::Compare {
+                    revision: self.revision(),
+                    bpm: session.doc().tempo_bpm,
+                    index: 0,
+                    seed: 0,
+                };
+                if ui
+                    .add_enabled(
+                        self.variation_current(v, session),
+                        Button::new("Variations"),
+                    )
+                    .on_hover_text("Compare rhythm, octave and density · F1–F3")
+                    .clicked()
+                {
+                    self.stop();
+                    self.variations = Some(v);
+                }
                 for (sampled, label) in [(false, "Synth"), (true, "Use sampler")] {
                     if ui
                         .add_enabled(available, choice(label, None, self.sampled == sampled))
