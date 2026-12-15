@@ -72,3 +72,34 @@ active slot identities, freshness after swaps, and the live mixer call.
 **Status:** partial. No platform checks, full workspace run, registry
 cutover or completed device journeys on these four branches. No contract or
 dependency changes requested. I did not access forbidden sources (§0.2).
+
+## Follow-up review · `nl1-effects-33b41ff338`
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/batch.py effects` repeated
+the six commands above on four revised tips. **336 passed, zero failed,
+one ignored**, with formatting and strict Clippy clean. Reviewed the diffs,
+matched the log's exact input hashes to clean task checkouts and verified
+all four on origin after an atomic fast-forward push.
+
+- **X6 `93f9dd7`** now switches from 128 to 256 frames of delay above
+  96 kHz. Both spans fit the fixed history and tap arrays. The doubled
+  span keeps all odd-index reads within the circular buffer, including
+  after a downward rate change. The 1 kHz +100 Hz test now checks the
+  900 Hz image against −50 dB at 44.1, 48, 96, 176.4 and 192 kHz. The
+  impulse tests passed for wet, dry, ring and bypass. The engine already
+  prepares the processor's sample rate before querying latency.
+- **X7 `f228bc4`** uses a 72 ms peak release with instantaneous onset.
+  The bass and midrange test passed the ±0.2 dB limit at 40, 50, 60, 80,
+  200 and 1,000 Hz. The original drum hit and tail checks still pass.
+- **X8 `17c6221`** adds all missing shifted peak checks. At 176.4 and
+  192 kHz the longest 20 Hz comb reset and feedback tests passed with
+  both −0.95 and +0.95 feedback under the allocation guard.
+- **X10 `a0be2ca`** adds separate Squash band readers. At 50% mix and
+  neutral trims, the DC probe measured the effective reduction within
+  0.1 dB of the output while the wet reader remained at −18 dB. Bypass
+  and reset checks passed. The extra publications precede the freshness
+  flag. The existing audio path is unchanged.
+
+The initial signal findings are closed. X6–X8 still need the NL2 registry,
+persistence and host checks, including synced morph. X10's live observer
+and mixer binding is a separate check on the same task branch.

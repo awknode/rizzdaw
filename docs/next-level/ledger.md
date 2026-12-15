@@ -315,10 +315,10 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | U2 | T-269 | F → A | A | active | [Keyboard preview and cancellation](../evidence/nl1-boundaries-listening.md) `edaabb0` passed Space, clean Enter, project changes and late preview checks. Forge presets await V12 |
 | M5 | T-270 | A | lead | active | [Flow project limit, discovery](../evidence/nl1-boundaries-review.md) and [rack automation](../evidence/nl1-rackcurve-review.md) `7304e93` passed with rendered LFO, follower, generator and inverted mappings. Forge targets await V9 |
 | M3 | T-271 | A | lead | review | [Recording and playback](../evidence/nl1-rack-lanes-host-review.md) `91f8f92`: 139 passed, one ignored. Monitor expiry, 512-frame playback and dormant mappings passed. `0439715` corrects headless frame cleanup; recheck pending |
-| X6 | T-272 | A | lead | active | NL2 `655e8a8` passed 48 kHz image and latency tests. [Review](../evidence/nl2-effects-review-linux.md): improve high-rate rejection |
-| X7 | T-273 | F → A | lead | active | NL2 `c130812` passed 200 Hz and synthetic hit tests. Check steady 40–60 Hz bass |
-| X8 | T-274 | F → A | lead | active | NL2 `d33cd66` passed vowel and comb tests. Verify shifted peaks and feedback limits |
-| X10 | T-275 | F → A | lead | active | NL2 `1457fdf` tested individual gains. Partial mix and live mixer binding pending |
+| X6 | T-272 | A | lead | review | NL2 `93f9dd7` [image rejection and latency](../evidence/nl2-effects-review-linux.md) passed through 192 kHz. Factory integration pending |
+| X7 | T-273 | F → A | lead | review | NL2 `f228bc4` passed 40–1,000 Hz steady tones and drum transients. Factory integration pending |
+| X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
+| X10 | T-275 | F → A | lead | active | NL2 `a0be2ca` verified separate wet and effective readings. Live mixer binding in progress |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -750,3 +750,10 @@ edit session files in T-223 for the next combined check.
 historical project renders against independent release builds of v0.9.0.
 The earlier modal test harness failed on that pin. `3d61fa2` and `c4a2d56`
 carry the delayed trusted-open save conflict and texture cleanup checks.
+
+### Third queue · effects review follow-up
+
+All four [revised task tips](../evidence/nl2-effects-review-linux.md) were
+verified on origin. The second combined run passed 336 tests, zero failed,
+one ignored. X10 continues in T-275 from `14c9aa3` with the shell projection
+at `740658b`. The effects remain staged on NL2 task branches.
