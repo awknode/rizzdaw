@@ -19,7 +19,7 @@ impl egui::DroppedFile for File {
 
 #[derive(Default)]
 struct State {
-    samples: Vec<PathBuf>,
+    samples: Vec<(PathBuf, bool)>,
     intents: Intents,
     cover: Option<Pos2>,
     disabled: bool,
@@ -79,7 +79,10 @@ fn os_drop_requires_one_wav_and_an_unobstructed_enabled_target() {
     h.state_mut().cover = Some(sampler - vec2(40., 20.));
     h.run_steps(3);
     drop(&mut h, sampler, &["covered.wav"]);
-    assert_eq!(h.state().samples, [PathBuf::from("Samples/hat.WaV")]);
+    assert_eq!(
+        h.state().samples,
+        [(PathBuf::from("Samples/hat.WaV"), false)]
+    );
     assert!(h.state().intents.commands.is_empty());
 }
 
@@ -110,7 +113,7 @@ fn browser_hover_marks_target_then_primary_release_forwards_once() {
         modifiers: Default::default(),
     });
     h.run_steps(3);
-    assert_eq!(h.state().samples, [PathBuf::from("kick.wav")]);
+    assert_eq!(h.state().samples, [(PathBuf::from("kick.wav"), true)]);
     assert!(h.state().intents.commands.is_empty());
     h.get_by_label("Sampler").click();
     h.run_steps(2);

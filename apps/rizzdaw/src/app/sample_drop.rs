@@ -15,7 +15,7 @@ const UNSUPPORTED: &str = "Sampler drop requires a WAV file";
 
 impl RizzApp {
     /// Shared with DockAction::LoadSampler. Studio owns replacement confirmation.
-    pub(super) fn load_sampler(&mut self, path: PathBuf) {
+    pub(super) fn load_sampler(&mut self, path: PathBuf, browser: bool) {
         if self.session.read_only() || self.studio.sample_unavailable() || self.studio.exclusive() {
             self.shell.toasts_mut().push(
                 Kind::Info,
@@ -24,7 +24,7 @@ impl RizzApp {
             return;
         }
         self.files.stop();
-        self.studio.open_sample(path, &self.session);
+        self.studio.open_sample_from(path, &self.session, browser);
         self.host.focus();
     }
 
@@ -95,13 +95,17 @@ impl RizzApp {
         match candidate {
             Ok(path) if drums => {
                 if let Some((_, row)) = target {
-                    self.studio
-                        .load_pad(path.to_owned(), self.session.engine().sample_rate, row);
+                    self.studio.load_pad(
+                        path.to_owned(),
+                        self.session.engine().sample_rate,
+                        row,
+                        browser.is_some(),
+                    );
                 } else {
                     self.shell.toasts_mut().push(Kind::Info, hint);
                 }
             }
-            Ok(path) => self.load_sampler(path.to_owned()),
+            Ok(path) => self.load_sampler(path.to_owned(), browser.is_some()),
             Err(reason) => self.shell.toasts_mut().push(Kind::Info, reason),
         }
         ctx.request_repaint();

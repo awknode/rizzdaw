@@ -48,7 +48,7 @@ pub(crate) struct Studio {
     midi: MidiStudio,
     source: Option<pattern::Source>,
     replace_draft: Option<pattern::Replacement>,
-    replace_sample: Option<(PathBuf, u64)>,
+    replace_sample: Option<(PathBuf, u64, bool)>,
     pending_pattern: Option<pattern::Submission>,
     live: Option<live::Pass>,
     instrument_monitor: Option<(rizz_core::PluginInstanceId, [u8; 128])>,
@@ -324,6 +324,17 @@ impl Studio {
 
     /// Browser, arrangement and take handoffs share the same replacement guard.
     pub fn open_sample(&mut self, path: PathBuf, session: &Session) {
+        self.open_sample_from(path, session, false);
+    }
+
+    pub(crate) fn take_browser_loads(&mut self) -> [Option<PathBuf>; 2] {
+        [
+            self.sampler.accepted_browser.take(),
+            self.drums.accepted_browser.take(),
+        ]
+    }
+
+    pub(crate) fn open_sample_from(&mut self, path: PathBuf, session: &Session, browser: bool) {
         if self.exclusive() || self.epoch != Some(session.studio_epoch()) {
             return;
         }
@@ -333,14 +344,14 @@ impl Studio {
         }
         // Even a saved or offline patch can have slices and timing worth keeping.
         if self.sampler.revision() != 0 {
-            self.replace_sample = Some((path, self.sampler.revision()));
+            self.replace_sample = Some((path, self.sampler.revision(), browser));
         } else {
-            self.sampler.load(path);
+            self.sampler.load_from(path, browser);
         }
     }
 
     fn confirm_sample(&mut self, session: &Session) {
-        let Some((path, revision)) = self.replace_sample.take() else {
+        let Some((path, revision, browser)) = self.replace_sample.take() else {
             return;
         };
         if self.tab != Some(Tab::Sampler)
@@ -354,7 +365,7 @@ impl Studio {
             return;
         }
         self.stop();
-        self.sampler.load(path);
+        self.sampler.load_from(path, browser);
     }
 
     fn render(&self, bpm: f64, rate: u32) -> Result<Vec<[f32; 2]>, String> {

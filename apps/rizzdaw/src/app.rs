@@ -155,6 +155,11 @@ impl RizzApp {
         for path in self.session.media.accepted_browser_audio.drain(..) {
             self.files.remember(&path);
         }
+        for path in self.studio.take_browser_loads().into_iter().flatten() {
+            if let Some(key) = path.to_str() {
+                self.files.remember(key);
+            }
+        }
         self.shell.arrange.auditioning = self.takes.poll(
             &ctx,
             &self.session,
@@ -546,10 +551,8 @@ impl RizzApp {
                     self.files.preview(path, self.session.audio.null);
                 }
                 DockAction::StopPreview => self.files.stop(),
-                DockAction::LoadSampler(path) => {
-                    self.files.remember(&path);
-                    self.load_sampler(path.into());
-                }
+                DockAction::LoadSampler(path) => self.load_sampler(path.into(), true),
+                DockAction::ExternalSampler(path) => self.load_sampler(path.into(), false),
                 DockAction::AddSample(ref path) | DockAction::AddMidi(ref path) => {
                     self.files.stop();
                     let engine = self.session.engine();

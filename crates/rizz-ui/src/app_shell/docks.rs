@@ -137,6 +137,8 @@ pub enum DockAction {
     StopPreview,
     AddSample(String),
     LoadSampler(String),
+    /// WAV from the OS dropped onto the Sampler launcher.
+    ExternalSampler(String),
     Insert(String),
     Presets(DeviceId),
     PluginControls,

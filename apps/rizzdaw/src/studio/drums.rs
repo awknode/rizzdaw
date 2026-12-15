@@ -20,6 +20,7 @@ use std::{
 
 #[derive(Default)]
 pub(super) struct Drums {
+    pub(super) accepted_browser: Option<PathBuf>,
     pub(super) rack: Rack,
     pub(super) revision: u64,
     pub(super) protected: Option<String>,
