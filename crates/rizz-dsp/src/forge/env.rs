@@ -87,7 +87,20 @@ impl Envelope for Env {
         }
     }
 
+    #[inline]
     fn next(&mut self, params: Adsr, sample_rate: u32) -> f32 {
+        // gate_on always enters Attack. A held sustain still follows edits,
+        // but has no curve, frame count, or legato progress to evaluate.
+        if matches!(self.stage, Stage::Sustain) {
+            self.level = clamp_unit(params.sustain);
+            return self.level;
+        }
+        self.segment(params, sample_rate)
+    }
+}
+
+impl Env {
+    fn segment(&mut self, params: Adsr, sample_rate: u32) -> f32 {
         let rate = f64::from(sample_rate);
         let sustain = clamp_unit(sanitize(params.sustain, 0.0, 1.0));
         let curves = [
@@ -291,6 +304,33 @@ mod tests {
             out = env.next(p, 48_000);
         }
         out
+    }
+
+    #[test]
+    fn held_sustain_tracks_live_changes_before_release() {
+        let mut p = params([0.; 3]);
+        p.attack_s = 0.;
+        p.decay_s = 0.001;
+        p.release_s = 0.001;
+        let mut env = Env::default();
+        crate::alloc_guard::assert_no_alloc(|| {
+            env.gate_on(Retrigger::Restart);
+            run(&mut env, p, 60);
+            assert!(matches!(env.stage, Stage::Sustain));
+            for (value, expected) in [
+                (2., 1_f32),
+                (-1., 0.),
+                (f32::NAN, 0.),
+                (f32::from_bits(1), 0.),
+                (0.75, 0.75),
+            ] {
+                p.sustain = value;
+                assert_eq!(env.next(p, 48000).to_bits(), expected.to_bits());
+            }
+            env.gate_off();
+            assert_eq!(run(&mut env, p, 24), 0.375);
+            assert_eq!(run(&mut env, p, 24), 0.);
+        });
     }
 
     #[test]
