@@ -1,5 +1,6 @@
 //! Browser activation and insert planning. The host owns gestures, frozen
 //! track checks and the single history transaction for the returned commands.
+pub mod audition;
 pub mod catalog;
 use rizz_core::{
     BuiltinKind, DeviceId, DeviceKind, Document, TrackId,

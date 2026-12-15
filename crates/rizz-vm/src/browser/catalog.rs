@@ -324,6 +324,70 @@ impl Filter<'_> {
     }
 }
 
+pub fn kind(relative: &str) -> Option<SoundKind> {
+    let lower = relative.to_lowercase();
+    match lower.rsplit_once('.')?.1 {
+        "wav" | "flac" | "mp3" | "ogg" => Some(SoundKind::Audio),
+        "mid" | "midi" => Some(SoundKind::Midi),
+        "rizz" | "json" => Some(SoundKind::Project),
+        _ => None,
+    }
+}
+
+/// Index a user file from a relative display path and a host-verified kit flag.
+/// The original import path must survive normalization unchanged.
+pub fn file(path: &str, relative: &str, verified_kit: bool) -> Option<Sample> {
+    let mut sample = Sample::new(path.to_owned(), relative);
+    sample.kind = kind(relative)?;
+    if relative.to_lowercase().ends_with(".json")
+        && !relative.to_lowercase().ends_with(".rizz.json")
+        && verified_kit
+    {
+        sample.kind = SoundKind::Rack;
+    }
+    // Normalize before splitting: a Unicode accidental is part of the key,
+    // never a delimiter after a natural. Keep the original import path.
+    let normalized = relative.replace('♯', "#").replace('♭', "b");
+    let parts: Vec<_> = normalized
+        .split(|c: char| !c.is_alphanumeric() && c != '#')
+        .collect();
+    let has = |tag| parts.iter().any(|p| p.eq_ignore_ascii_case(tag));
+    sample.category = match sample.kind {
+        SoundKind::Rack => "Kits",
+        _ if has("kit") || has("kits") => "Kits",
+        SoundKind::Midi => "MIDI",
+        SoundKind::Audio if has("loop") || has("loops") => "Loops",
+        SoundKind::Audio => "Samples",
+        SoundKind::Project if has("template") || has("templates") => "Templates",
+        SoundKind::Project
+            if relative.to_lowercase().ends_with(".json") && !has("rizz") && !has("songs") =>
+        {
+            return None;
+        }
+        SoundKind::Project => "Songs",
+        _ => return None,
+    }
+    .into();
+    let mut ambiguous = false;
+    for token in parts {
+        let lower = token.to_lowercase();
+        if let Ok(bpm) = lower.trim_end_matches("bpm").parse::<u16>()
+            && (20..=999).contains(&bpm)
+        {
+            sample.bpm = Some(f64::from(bpm));
+        }
+        if super::audition::tonic(token).is_some() {
+            ambiguous |= !sample.key.is_empty() && !sample.key.eq_ignore_ascii_case(token);
+            sample.key = token.into();
+        }
+    }
+    if ambiguous && sample.kind == SoundKind::Audio {
+        sample.key.clear();
+    }
+    sample.index_metadata();
+    Some(sample)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
