@@ -27,6 +27,163 @@ fn setup(ctx: &egui::Context, path: &std::path::Path) -> (RizzApp, TrackId) {
 }
 
 #[test]
+fn browser_style_space_previews_without_creating_a_song_or_losing_edits() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280., 850.))
+        .build_ui_state(
+            move |ui, app: &mut Option<(RizzApp, TrackId)>| {
+                let (app, _) = app.get_or_insert_with(|| {
+                    let (mut app, id) = setup(ui.ctx(), dir.path());
+                    let index = super::super::index::combined(None, &Default::default()).unwrap();
+                    app.files.view.samples = Arc::new(
+                        index
+                            .samples
+                            .into_iter()
+                            .filter(|s| matches!(s.kind, SoundKind::Style(_)))
+                            .collect(),
+                    );
+                    app.shell.layout.browser_open = true;
+                    app.shell.layout.browser_tab = rizz_ui::app_shell::layout::BrowserTab::Files;
+                    app.set_style_preview(|_| Ok(vec![[0.25, -0.25]; 48000]));
+                    (app, id)
+                });
+                app.arrangement(ui, Workspace::default());
+            },
+            None,
+        );
+    h.run_steps(4);
+    let app = &h.state().as_ref().unwrap().0;
+    let before = app.session.document().clone();
+    let depth = app.session.undo_len();
+    h.get_by_label("Glass Orchard").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Space);
+    h.run_steps(3);
+    let (app, _) = h.state_mut().as_mut().unwrap();
+    assert_eq!(
+        app.files.view.preview.as_deref(),
+        Some("rizz://Styles/Glass Orchard")
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let audio = loop {
+        if let Some(result) = app.files.decode.poll() {
+            break result.unwrap();
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    };
+    assert_eq!(audio.rate, 48000);
+    assert_eq!(audio.frames[0], [0.25, -0.25]);
+    assert!(app.files.style.is_none());
+    assert!(Arc::ptr_eq(&before, app.session.document()));
+    assert_eq!(app.session.undo_len(), depth);
+    assert!(app.session.is_dirty());
+    h.key_press(egui::Key::Space);
+    h.run_steps(3);
+    let (app, _) = h.state().as_ref().unwrap();
+    assert!(app.files.view.preview.is_none());
+    assert!(app.files.decode.pending.is_none());
+    assert!(app.files.style.is_none());
+}
+
+#[test]
+fn browser_style_project_switch_cancels_running_preview_and_rejects_late_audio() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let ctx = egui::Context::default();
+    let mut app = RizzApp::null_audio(&ctx, dir.path()).unwrap();
+    app.library_actions(&ctx, false);
+    let index = super::super::index::combined(None, &Default::default()).unwrap();
+    app.files.view.samples = Arc::new(index.samples);
+    let (started, ready) = mpsc::channel();
+    let (observed, stopped) = mpsc::channel();
+    app.set_style_preview(move |cancel| {
+        started.send(()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        observed.send(()).unwrap();
+        // Even a success racing cancellation must not populate the next song.
+        Ok(vec![[0.5, -0.5]; 128])
+    });
+    app.files
+        .preview("rizz://Styles/Glass Orchard".into(), true);
+    assert!(app.files.decode.poll().is_none());
+    ready.recv_timeout(Duration::from_secs(5)).unwrap();
+    app.session.new_confirmed().unwrap();
+    app.library_actions(&ctx, false);
+    stopped.recv_timeout(Duration::from_secs(5)).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while app.files.decode.running.is_some() {
+        assert!(app.files.decode.poll().is_none());
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert!(app.files.view.preview.is_none());
+    assert!(!app.files.view.loading);
+    assert!(app.files.view.wave.is_none());
+    assert!(app.files.style.is_none());
+}
+
+#[test]
+fn browser_clean_style_enter_emits_one_new_song_request_without_launching_cli() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280., 850.))
+        .build_ui_state(
+            |ui, (app, requests): &mut (Option<RizzApp>, Vec<LibraryAction>)| {
+                let app = app.get_or_insert_with(|| {
+                    let mut app = RizzApp::null_audio(ui.ctx(), dir.path()).unwrap();
+                    let index = super::super::index::combined(None, &Default::default()).unwrap();
+                    app.files.view.samples = Arc::new(
+                        index
+                            .samples
+                            .into_iter()
+                            .filter(|s| matches!(s.kind, SoundKind::Style(_)))
+                            .collect(),
+                    );
+                    app.shell.layout.browser_open = true;
+                    app.shell.layout.browser_tab = rizz_ui::app_shell::layout::BrowserTab::Files;
+                    app.session.tick().unwrap();
+                    app
+                });
+                app.shell
+                    .project_docks(crate::app::dock_input(&app.session, app.files.view.clone()));
+                app.shell
+                    .ui_in_workspace(ui, &mut app.session, Workspace::default());
+                // Capture immediately before production dispatch, never run create().
+                requests.extend(LibraryAction::take(ui.ctx()));
+            },
+            (None, vec![]),
+        );
+    h.run_steps(4);
+    h.get_by_label("Glass Orchard").focus();
+    h.run_steps(2);
+    let app = h.state().0.as_ref().unwrap();
+    clean(&app.session).unwrap();
+    let before = app.session.document().clone();
+    h.key_press(egui::Key::Space);
+    h.run_steps(2);
+    assert!(h.state().1.is_empty());
+    assert!(!h.state().0.as_ref().unwrap().session.audio.pending());
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(matches!(
+        h.state().1.as_slice(),
+        [LibraryAction {
+            kind: SoundKind::Style("minimal"),
+            target: LibraryTarget::NewSong
+        }]
+    ));
+    let app = h.state().0.as_ref().unwrap();
+    assert!(Arc::ptr_eq(&before, app.session.document()));
+    assert!(app.files.style.is_none());
+    assert!(!app.session.paths.local.join("Style songs").exists());
+}
+
+#[test]
 fn browser_enter_assigns_inspire_to_selected_track_in_one_undo() {
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let mut h = Harness::builder()

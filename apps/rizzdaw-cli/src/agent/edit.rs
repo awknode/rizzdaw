@@ -14,6 +14,8 @@ use super::catalog;
 
 mod arrangement;
 mod audio;
+mod automate;
+mod modulate;
 
 pub(super) use arrangement::inspect_crossfade;
 pub(super) use audio::AudioInputs;
@@ -162,6 +164,32 @@ fn clip(doc: &Arc<Document>, a: &Value) -> Result<Arc<Document>, String> {
     Ok(Arc::unwrap_or_clone(next).with_tracks(tracks).into())
 }
 
+fn automate_device(doc: &Document, index: usize, action: &Value) -> Result<Track, String> {
+    use rizz_engine::automation::{Lanes, MAX_LANES};
+
+    let updated = automate::device(&doc.tracks()[index], action)?;
+    // Let a user remove data even from an over-budget project. For writes,
+    // count the post-edit track in place of its old version. The compiler
+    // gathers all readable banks, including dormant and master lanes, and
+    // skips entire tracks on overflow. Never displace a later track.
+    if !action["points"].as_array().is_some_and(Vec::is_empty) {
+        let mut count = Lanes::read(&updated)?.lanes.len();
+        for (i, track) in doc.tracks().iter().enumerate() {
+            if i != index
+                && let Ok(bank) = Lanes::read(track)
+            {
+                count += bank.lanes.len();
+                if count > MAX_LANES {
+                    return Err(format!(
+                        "automate: maximum {MAX_LANES} effect lanes per project"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(updated)
+}
+
 fn change_track(doc: &Document, a: &Value, op: &str) -> Result<Document, String> {
     let i = track_index(doc, text(a, "track")?)?;
     if a.as_object().is_none_or(|m| m.len() <= 2) {
@@ -174,6 +202,11 @@ fn change_track(doc: &Document, a: &Value, op: &str) -> Result<Document, String>
         "uncrossfade" => arrangement::uncrossfade(t, a)?,
         "mix" => mix(doc, (**t).clone(), a)?,
         "route" => route::patch(doc, t, a)?,
+        "modulate" => modulate::append(doc, t, a)?,
+        "automate" if a.get("target").is_some() => match text(a, "target")?.strip_prefix("rack:") {
+            Some(suffix) => automate::rack(t, a, suffix)?,
+            None => automate_device(doc, i, a)?,
+        },
         "automate" => {
             let mut patch = v2::Patch::read(t)?;
             automate(a, &mut patch)?;

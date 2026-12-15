@@ -357,6 +357,7 @@ impl Session {
             data.remove("org.rizzdaw.mix");
             data.remove(track_tone::KEY);
             data.remove(rizz_engine::mix::MusicRack::KEY);
+            data.remove(rizz_engine::rack::macro_lanes::KEY);
         }
         // Snapshot-owned removals must survive a subsequent save.
         for data in ext.clips.values_mut() {
@@ -413,6 +414,38 @@ impl Session {
         )?;
         self.editor_recovery.origin_hash = Some(origin_hash);
         Ok(())
+    }
+
+    /// Consume a verified snapshot in the same turn as the final revision
+    /// check. A normal open here would reread the project in compatibility mode.
+    pub(crate) fn poll_trusted_open(
+        &mut self,
+        pending: &project::trusted::Pending,
+    ) -> Result<bool, String> {
+        if self.waiting_on_plugins() || self.editor.undo_stack().in_gesture() {
+            return Err("Finish editing before opening a trusted Forge project".into());
+        }
+        let Some(project::trusted::Verified {
+            path,
+            origin_hash,
+            loaded,
+        }) = pending.poll(self)?
+        else {
+            return Ok(false);
+        };
+        for warning in &loaded.warnings {
+            tracing::warn!(?warning);
+        }
+        self.reset(
+            loaded.document,
+            loaded.extensions,
+            Some(path.clone()),
+            false,
+            loaded.read_only,
+        )?;
+        self.editor_recovery.origin_hash = Some(origin_hash);
+        self.settings.remember(&path);
+        Ok(true)
     }
 
     pub(crate) fn new_confirmed(&mut self) -> Result<(), String> {

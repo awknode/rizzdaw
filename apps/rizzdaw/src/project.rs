@@ -21,6 +21,7 @@ use rizz_persist::{
 use rizz_ui::LayoutState;
 use serde::{Deserialize, Serialize};
 mod forge;
+pub(crate) mod trusted;
 
 #[derive(Clone, Debug)]
 pub struct AppPaths {

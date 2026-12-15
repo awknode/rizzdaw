@@ -227,13 +227,13 @@ fn run_chain(
                 Some(DeviceProc::Builtin(p))
                     if !info.curves.is_empty() || !info.modulation.is_empty() =>
                 {
-                    crate::automation::builtin(
+                    crate::automation::builtin_timed(
                         p.as_mut(),
                         info,
                         controls,
                         l,
                         r,
-                        history.delayed(info.arrival, positions),
+                        (history.clocked(info.arrival, positions, map.tempo()), map),
                         key,
                     );
                 }

@@ -19,6 +19,18 @@ use crate::{midi::MidiStudio, studio::pattern};
 use rizz_ui::app_shell::docks::{LibraryView, SoundKind, Wave};
 
 type Job<T> = Box<dyn FnOnce(&AtomicBool) -> Result<T, String> + Send>;
+type StylePreview = Arc<dyn Fn(&AtomicBool) -> Result<Vec<[f32; 2]>, String> + Send + Sync>;
+
+impl crate::RizzApp {
+    /// Share the native first-run preview worker with the browser. The
+    /// renderer runs on the same cancellable queue as other auditions.
+    pub fn set_style_preview(
+        &mut self,
+        render: impl Fn(&AtomicBool) -> Result<Vec<[f32; 2]>, String> + Send + Sync + 'static,
+    ) {
+        self.files.style_preview = Some(Arc::new(render));
+    }
+}
 
 /// One worker and at most one pending replacement. Even a completed result
 /// is stale if a stop/replacement was requested before the UI collected it.
@@ -119,6 +131,7 @@ impl Audio {
 
 #[derive(Default)]
 struct Recipe {
+    style: Option<StylePreview>,
     effect: Option<(SoundKind, u8)>,
     preset: Option<(&'static str, u8)>,
     title: String,
@@ -130,6 +143,9 @@ struct Recipe {
 }
 
 fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, String> {
+    if let Some(render) = recipe.style {
+        return Ok(Audio::new(render(cancel)?, 48000, false, recipe.title));
+    }
     if let Some((kind, key)) = recipe.effect {
         if matches!(kind, SoundKind::MusicRack(_) | SoundKind::DrumKit(_)) {
             return racks::preview(kind, key, recipe.tempo, recipe.title, cancel);
@@ -198,6 +214,7 @@ fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, Str
 
 pub(super) struct Library {
     epoch: Option<u64>,
+    style_preview: Option<StylePreview>,
     style: Option<actions::PendingStyle>,
     key: u8,
     pub view: LibraryView,
@@ -209,9 +226,14 @@ pub(super) struct Library {
 }
 
 impl Library {
+    pub(super) fn creating_song(&self) -> bool {
+        self.style.is_some()
+    }
+
     pub fn new(root: Option<&Path>) -> Self {
         let mut library = Self {
             epoch: None,
+            style_preview: None,
             style: None,
             key: 60,
             view: LibraryView {
@@ -251,6 +273,11 @@ impl Library {
         };
         if let Some(item) = self.view.samples.iter().find(|s| s.path == path) {
             recipe.title = item.name.clone();
+            if item.kind == SoundKind::Style("minimal") {
+                recipe.style = Some(self.style_preview.clone().unwrap_or_else(|| {
+                    Arc::new(|_| Err("Style preview requires the desktop companion CLI".into()))
+                }));
+            }
             if let SoundKind::Inspire(name) = item.kind {
                 recipe.preset = Some((name, self.key));
             }

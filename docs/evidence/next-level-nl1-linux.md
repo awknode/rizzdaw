@@ -838,3 +838,189 @@ cargo test --locked -p rizz-engine --test forge_print --test forge_wobble --test
 cargo test --locked -p rizzdaw-cli --test forge_host --no-fail-fast
 cargo clippy --locked -p rizz-engine -p rizz-audio-io -p rizzdaw-cli -p rizzdaw -p rizz-ui --all-targets -- -D warnings
 ```
+
+### Device actions and trusted reader · `nl1-controls-b84765e04f`
+
+`e3ba5ee` plus `258531f` and `a29693a`: 80 passed, two ignored. All commands
+below exited successfully. The CLI integration tests covered device motion,
+six generator shapes, plan/apply/reopen, legacy lanes and atomic rejection.
+The CLI binary filter selected zero tests. Desktop coverage included the
+verified project reader and refusal after a project change, unsaved edit
+or damaged backing. The final picker and catalog hooks require a separate
+run with `ea93fb2` and `1cdc388`.
+
+```sh
+cargo fmt --check
+cargo test --locked -p rizzdaw-cli --test modulation --test agent --test route_v2 --test forge_host --no-fail-fast
+cargo test --locked -p rizzdaw-cli --bin rizzdaw-cli -- agent::
+cargo test --locked -p rizzdaw --lib -- project:: snapshot forge prepared_playback --test-threads=1
+cargo test --locked -p rizz-engine --test modulation_inserts --test forge_print --test rt_safety --no-fail-fast
+cargo clippy --locked -p rizz-engine -p rizz-audio-io -p rizzdaw-cli -p rizzdaw -p rizz-ui --all-targets -- -D warnings
+```
+
+## `5b3f25d14c3f2648851f9ad3ea2613e8bca490f4` · published Linux preview
+
+`nl1-gate-5b3f25d14c` completed all 21 stages in 27 min 36 s, with a
+5.6 GiB memory peak. The companion CLI was built before the workspace
+tests and its absolute path passed in `RIZZ_TEST_CLI`. Workspace: 1,888
+passed, zero failed, 32 ignored. The vendor hygiene, real CLI startup,
+verified export, rack entry/reset and narrow browser regressions passed.
+Separate passes: 85 persistence fault tests, six perf tests, 18 GUI
+journeys and six style tests. All 80 renders and 120 comparisons passed,
+as did the factory byte check. The 384,000-frame Afterglow stereo PCM24
+render at 48 kHz matched at 64, 512 and 4096 frames; SHA-256
+`90629d6cf3f8682c27274705f4c2d896eb5d26df45f05e369c6f42494844d6af`.
+
+The expanded gate includes these two release probes:
+
+```sh
+cargo test --release --locked -p rizzdaw-cli --test forge_j1 -- --include-ignored --nocapture --test-threads=1
+cargo test --release --locked -p rizz-engine --test modulation_inserts profile_live_modulation_against_identical_unrouted_inserts -- --ignored --nocapture --test-threads=1
+```
+
+The wide C1 saw measured 7.00/7.50 Hz at 140/150 BPM, both with 27.55 dB
+swing. The additional square passed all eight per-beat rate checks. At
+64/256/480 frames and 48 kHz the Filter averaged 1.38/1.30/1.33% of the
+block period. The 512-route case averaged 66.68/65.77/64.46%. These means
+do not bound physical callback peaks.
+
+`python3 -B /tmp/opencode/nl1-8894eaf/audit_preview.py 5b3f25d14c3f2648851f9ad3ea2613e8bca490f4`
+passed the complete pinned audit. After fast-forwarding the preview from
+`1d97a8c`, `git ls-remote origin refs/heads/preview/next-level-nl1 refs/heads/main`
+confirmed the full SHA above and `745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8`
+respectively. Native checks remain in the [Windows worksheet](../handoff/next-level-nl1-windows.md).
+
+## After `5b3f25d` · trusted loading, rack recording and retained projects
+
+The [rack recording review](nl1-rack-lanes-host-review.md) covers 139 passes
+and one ignored test from `nl1-writepass-8e4dc6dd9c` at `91f8f92`, plus the
+subsequent last-lane deletion fix. Two other frozen batches had compiler
+errors. They are separate from the published Linux gate.
+
+### `nl1-admission-526b87b3d7` · `5b3f25d` + `2218803` + `c959719`
+
+Formatting passed. The UI, engine and isolated CLI export commands below
+passed 10, 67 and one test respectively, with one engine profile ignored.
+These include the guarded eight-bar wrap to the origin grid and a mid-note
+swap. See the [coverage assessment](nl1-admission-review.md).
+
+```sh
+cargo fmt --check
+cargo test --locked -p rizz-ui --lib -- app_shell::transport app_shell::dialogs --test-threads=1
+cargo test --locked -p rizz-engine --test forge_score --test forge_print --test forge_wobble --test modulation_inserts --test rt_safety --no-fail-fast
+cargo test --locked -p rizzdaw-cli --test forge_export --no-fail-fast
+```
+
+The following commands exited 101. The first used a removed variable in a
+test diagnostic (E0425); the others used an unsupported string conversion
+for a modal ID (E0277). `46ece8d` includes the diagnostic fix and the
+project-wide 64-lane Flow check; `406e2ba` uses `egui::Id::unique`.
+
+```sh
+cargo test --locked -p rizzdaw-cli --test modulation --test agent --test route_v2 --test forge_host --no-fail-fast
+cargo test --locked -p rizzdaw --lib -- app::trusted app::mix_tests::project_menu app::library project:: snapshot forge prepared_playback --test-threads=1
+cargo clippy --locked -p rizz-engine -p rizz-audio-io -p rizzdaw-cli -p rizzdaw -p rizz-ui --all-targets -- -D warnings
+```
+
+### `nl1-stylecapture-3519fc5adf` · `147fac3` + `9d52486` + `f70f277`
+
+The commands below passed. The runner exported `RIZZ_TEST_CLI` pointing to
+its debug CLI and `RIZZ_J1_CAPTURE` pointing to a new absolute folder inside
+its private target. The UI ran 11 tests, including the narrow results case.
+Both release tests passed, including rejection of existing capture paths.
+The runner checked all eight nonempty `.rizz` files before its temporary
+target was removed. To keep a copy, use the Windows worksheet's capture
+command with a fresh folder. The sustained wide saw measured 7.00/7.50 Hz
+and 27.55 dB; the square measured 7.00/7.50 Hz and 23.58/26.16 dB.
+
+```sh
+cargo fmt --check
+cargo build --locked -p rizzdaw-cli
+cargo test --locked -p rizz-ui --lib -- app_shell::docks::library --test-threads=1
+cargo test --release --locked -p rizzdaw-cli --test forge_j1 -- --include-ignored --nocapture --test-threads=1
+```
+
+The earlier modal ID in this snapshot also blocked these commands (101):
+
+```sh
+cargo test --locked -p rizzdaw --lib -- app::library --test-threads=1
+cargo test --locked -p rizzdaw --bin rizzdaw -- welcome::tests --test-threads=1
+cargo clippy --locked -p rizzdaw-cli -p rizzdaw -p rizz-ui --all-targets -- -D warnings
+```
+
+`7cf8af5` includes both corrections. Its source trees match the combined
+host test base `8bc943d` (only the ledger and rack review differ). New runs
+are required for the blocked checks. At `3ce308a` the PowerShell parser
+accepted all 12 worksheet blocks. No Windows run is claimed.
+
+### `nl1-boundaries-981efc4a07` · `8bc943d` + `c6edca0` + `edaabb0`
+
+The runner built the companion and set `RIZZ_TEST_CLI` to its absolute debug
+path. Formatting and strict Clippy passed. CLI 25, engine 60, desktop 38,
+welcome 8 and UI 11 passed. One release-only profile was ignored. The
+desktop library command exited 101 with two failures; the others exited zero.
+
+```sh
+cargo fmt --check
+cargo build --locked -p rizzdaw-cli
+cargo test --locked -p rizzdaw-cli --test modulation --test agent --test route_v2 --no-fail-fast
+cargo test --locked -p rizz-engine --test macro_lanes --test forge_score --test modulation_inserts --test rt_safety --test routing_time --test transport --no-fail-fast
+cargo test --locked -p rizzdaw --lib -- session::rack automation app::library app::trusted app::mix_tests::project_menu project::forge prepared_playback --test-threads=1
+cargo test --locked -p rizzdaw --bin rizzdaw -- welcome::tests --test-threads=1
+cargo test --locked -p rizz-ui --lib -- app_shell::docks::library --test-threads=1
+cargo clippy --locked -p rizz-engine -p rizz-audio-io -p rizzdaw-cli -p rizzdaw -p rizz-ui --all-targets -- -D warnings
+```
+
+The CLI exercised the limit with 63 existing lanes on later tracks, rejecting
+lane 65 and allowing replacement or clear then add. Reopened LFO, follower
+and generated curves changed the rendered audio. Monitor expiry at frame
+12,064 and dormant/restore behavior passed. Browser checks covered Space,
+repeat cancellation, a late successful result after changing projects and
+one new-song request on clean Enter. See the [independent source review](nl1-boundaries-review.md).
+
+The two failing cases, `macro_write_modes_discard_revision_undo_and_reopen`
+and `modal_cancels_pending_and_late_result_cannot_replace_session`, both
+reported `Dropped TexturesDelta with 2 unapplied deltas`. The follow-up
+explicitly discards the headless frames' texture updates and retains the
+behavior assertions.
+
+### `nl1-rackcurve-44519add3a` · `7cf8af5` + `8442223` + `7304e93`
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/batch.py rackcurve` ran
+the commands below. CLI 30, engine 38, desktop 11 and the historical
+comparison passed. The desktop suite exited 101 for the known modal
+texture-delta failure at the old pin; all other commands exited zero.
+
+```sh
+cargo fmt --check
+cargo build --locked --release -p rizzdaw-cli
+cargo test --locked -p rizzdaw-cli --test modulation --test agent --test route_v2 --test forge_host --no-fail-fast
+cargo test --locked -p rizz-engine --test macro_lanes --test forge_score --test forge_print --test rt_safety --no-fail-fast
+cargo test --locked -p rizzdaw --lib -- app::trusted app::mix_tests::project_menu project::trusted session::rack prepared_playback --test-threads=1
+cargo clippy --locked -p rizz-engine -p rizz-audio-io -p rizzdaw-cli -p rizzdaw -p rizz-ui --all-targets -- -D warnings
+```
+
+The [rack automation tests](nl1-rackcurve-review.md) exercised macro 1 and
+8, explicit and generated data, inverted gain on either side of tick 480,
+replacement and final-lane deletion after a real save/reopen. On the
+[Forge test](nl1-admission-review.md) the production limiter delayed a
+parallel marker from sample 3,000 to 3,128. Both stereo channels matched
+the reference delayed by 128 frames at 64/256/480/4096. The integrated
+test at `ba9c276` adds block 512 for the workspace gate.
+
+The runner built a second release CLI in a separate target from a Git
+archive of `745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8`, using the same
+build command and `CARGO_PROFILE_RELEASE_DEBUG=0`. The set of 20 historical
+`.rizz.json` paths and all their example directories matched the old tree.
+With `RIZZDAW_V1_CLI` and `RIZZDAW_CANDIDATE_CLI` set to the separate
+absolute release paths, the following test passed in 36.88 s:
+
+```sh
+cargo test --locked -p rizz-engine --test routing_compat example_projects_render_identically_to_frozen_v1_cli -- --ignored --exact --nocapture
+```
+
+All 20 projects produced byte-identical full WAV files for `--range 4
+--block 512`. Release binary SHA-256 values:
+
+- v0.9.0: `844eb7f5257d4c65fc4b67e4e1269afadbfa62d87dd356139813a912caaf3e94`
+- candidate: `7cc66fe5bf1ccce52c2734958f2fb46e27b915c57816eaf320b0376a58dcf71f`

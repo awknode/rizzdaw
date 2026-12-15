@@ -276,6 +276,127 @@ fn a_pattern_on_a_print_never_replaces_the_backing_audio() {
 }
 
 #[test]
+fn forge_limiter_lookahead_aligns_with_a_parallel_audio_marker() {
+    use rizz_core::{BuiltinKind, DeviceKind, DeviceSlot};
+    use rizz_engine::{NoPlugins, compile};
+
+    let mut f = Fixture::new();
+    let score = f.wire(&[original(f.source, 0, vec![note(240, 960, 64)])]);
+    let live = f
+        .track(score)
+        .with_native_instrument(Some(rizz_core::NativeInstrumentSlot {
+            id: f.id,
+            enabled: true,
+            patch_json: json!({"version":1,"set":{}}).to_string(),
+        }));
+    f.p.add_track(live.clone());
+
+    // Marker before the note isolates the dry path; after tick 240 only the
+    // instrument is audible. At 48 kHz and 120 BPM a tick is 25 frames.
+    const MARK: usize = 120 * 25;
+    const ON: usize = 240 * 25;
+    const FRAMES: usize = 14113;
+    const DELAY: usize = 128;
+    let mut pulse = vec![0.; 24000];
+    pulse[MARK] = 0.25;
+    let media = f.p.mono(pulse);
+    f.p.add_track(track(vec![clip(media, 0, 960)]));
+    let build = |p: &Proj, block| {
+        compile(&p.doc, &p.media, &ApprovedPatch, &NoPlugins, cfg(block)).unwrap()
+    };
+    let direct = build(&f.p, 256);
+    assert_eq!(direct.output_latency(), 0);
+    let reference = render(direct, 256, FRAMES);
+
+    // ApprovedPatch delegates built-ins to the production factory. Below
+    // threshold the limiter's audio FIFO should be an exact unity delay.
+    let id = DeviceId::new();
+    let limiter = DeviceSlot::new(id, DeviceKind::Builtin(BuiltinKind::Limiter));
+    f.p.replace_track(live.with_devices(vec![limiter.into()]));
+    for block in [64, 256, 480, 512, 4096] {
+        let plan = build(&f.p, block);
+        assert!(plan.report().warnings.is_empty());
+        assert_eq!(plan.device_latency(f.id), Some(0));
+        assert_eq!(plan.device_latency(id), Some(128));
+        assert_eq!(plan.output_latency(), 128);
+        // common::render guards the whole OfflineRenderer::render_into call.
+        let (l, r) = render(plan, block, FRAMES + DELAY);
+        for (actual, expected) in [(&l, &reference.0), (&r, &reference.1)] {
+            assert_eq!(expected[..ON].iter().position(|x| *x != 0.), Some(MARK));
+            assert!(expected[ON..].iter().any(|x| x.abs() > 1e-4));
+            assert_eq!(actual.iter().position(|x| *x != 0.), Some(MARK + DELAY));
+            assert_eq!(
+                actual[DELAY..]
+                    .iter()
+                    .zip(expected)
+                    .position(|(x, y)| x.to_bits() != y.to_bits()),
+                None,
+                "block {block}"
+            );
+        }
+    }
+}
+
+#[test]
+fn compiled_transport_triplets_wrap_bar_eight_to_one_on_the_origin_grid() {
+    use rizz_core::Ticks;
+    use rizz_engine::{NoPlugins, OfflineRenderer, compile};
+    let mut f = Fixture::new();
+    let score = f.wire(&[
+        original(f.source, 0, vec![note(0, 960, 100)]),
+        original(f.source, 7 * BAR, vec![note(3600, 240, 100)]),
+    ]);
+    let track = f
+        .track(score)
+        .with_native_instrument(Some(rizz_core::NativeInstrumentSlot {
+            id: f.id,
+            enabled: true,
+            patch_json: json!({"version":1,"set":{}}).to_string(),
+        }));
+    f.p.add_track(track);
+    // 120 BPM, 48 kHz: each quarter is 24,000 samples. The 1/8T
+    // transport oscillator completes 96 periods over eight 4/4 bars.
+    // Reference: a fresh, unlooped start in a different block partition.
+    let linear = compile(&f.p.doc, &f.p.media, &ApprovedPatch, &NoPlugins, cfg(64)).unwrap();
+    let reference = render(linear, 64, 16000);
+    let looped =
+        f.p.doc
+            .clone()
+            .with_loop(Some((Ticks(0), Ticks(8 * BAR))), true)
+            .unwrap();
+    let plan = compile(&looped, &f.p.media, &ApprovedPatch, &NoPlugins, cfg(480)).unwrap();
+    assert_eq!(plan.device_available(f.id), Some(true));
+    assert!(plan.report().warnings.is_empty());
+    let mut player = OfflineRenderer::new(Arc::new(plan), 480).unwrap();
+    // Begin before the final note; put the wrap inside a callback.
+    const BEFORE: usize = 6271;
+    player
+        .engine_mut()
+        .set_position_samples(768000 - BEFORE as i64);
+    player.engine_mut().start_without_fade();
+    let mut left = vec![0.; BEFORE + 16000];
+    let mut right = left.clone();
+    assert_no_alloc(|| player.render_into(&mut left, &mut right));
+    assert_eq!(player.engine_mut().position_samples(), 16000);
+    for (pcm, origin) in [(&left, &reference.0), (&right, &reference.1)] {
+        assert!(pcm[BEFORE - 512..BEFORE].iter().any(|x| x.abs() > 1e-4));
+        assert!(pcm[BEFORE..].iter().all(|x| x.is_finite()));
+        assert!(origin[512..].iter().any(|x| x.abs() > 1e-4));
+        // The one-millisecond live transition completes in 48 samples.
+        // Check the first blend against the last outgoing sample as well.
+        let first = (f64::from(pcm[BEFORE - 1]) * 47. + f64::from(origin[0])) / 48.;
+        assert!((f64::from(pcm[BEFORE]) - first).abs() < 1e-6);
+        assert_eq!(
+            pcm[BEFORE + 48..]
+                .iter()
+                .zip(&origin[48..])
+                .position(|(x, y)| x.to_bits() != y.to_bits()),
+            None
+        );
+    }
+}
+
+#[test]
 fn engine_renders_the_live_instrument_or_the_print_exactly_once() {
     use rizz_engine::{NoPlugins, OfflineRenderer, compile};
     let mut f = Fixture::new();

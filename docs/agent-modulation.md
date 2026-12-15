@@ -1,0 +1,61 @@
+# Track modulation and device automation
+
+Use `plan` before `apply`. These actions accept a track UUID or unique name
+and enabled local built-in inserts by UUID, palette name or stable type.
+Use UUIDs for repeated inserts. Only continuous registry keys are eligible;
+host tempo, discrete parameters, plug-ins and Forge are excluded. Rack macros
+are available to `automate` only.
+
+```json
+{"version":1,"actions":[
+  {"op":"modulate","track":"Bass","source":{"type":"follower","from":"Kick"},"targets":[{"device":"Filter","param":"freq_hz","depth":-0.4}]},
+  {"op":"automate","track":"Bass","target":"device:Filter/freq_hz","generator":{"shape":"triangle","from_tick":0,"to_tick":960,"period":"1/4","min":200,"max":800}}
+]}
+```
+
+`modulate` appends the lowest free slot (0–7). Supply 1–8 distinct targets
+with depth −1…1. `lfo` defaults to sine, quarter-note transport sync;
+optional `phase_deg` and structural `pattern` follow the M2 decoder.
+`steps` uses `steps` with 2–64 values in −1…1 or objects containing `value`,
+optional `glide` and `probability` (defaults 0 and 1). Default sync is `1/4`
+and swing is zero. Both default to bipolar. `follower` is unipolar, with
+`from` required, 10 ms attack, 100 ms release, 0 dB gain and no focus.
+Self-keys and feedback through outputs, sends, sidechains or other followers
+are rejected. Existing assignments retain their IDs and order.
+
+### Rack automation
+
+Use `rack:macro.1` through `rack:macro.8` on a track with a music rack.
+The rack must be active and the macro mapped to an enabled continuous
+control with distinct endpoints. A reversed mapping is valid: a value of
+0 selects the first endpoint and 1 selects the second, regardless of order.
+Use normalized 0–1 values for points or generator bounds.
+
+```json
+{"op":"automate","track":"Bass","target":"rack:macro.8","points":[{"tick":0,"value":0.25},{"tick":960,"value":1}]}
+```
+
+Each write replaces just that macro's curve. Use `"points":[]` to remove
+it, even after disabling its stage, while the rack is still present.
+The same timing and generator rules below apply to macros and devices.
+
+### Device automation and curve timing
+
+Device automation replaces one lane. Flow supports 64 effect lanes across
+the project, including master and dormant lanes. Replace a lane in place
+or clear one with `points: []` before adding a new lane at the limit.
+Use `points` (strictly increasing
+integer `tick` and plain-unit `value`, linear interpolation; `[]` clears)
+or `generator`. The legacy `lane` form retains its original parser.
+The example writes 200, 800, 200 Hz at ticks 0, 480, 960. The endpoint is
+inclusive. Periods use `1/1` through `1/64` powers of two with optional D/T.
+Sine starts midrange rising, sampled at 16 subdivisions; triangle starts low;
+square starts high. Ramps reach the opposite extreme one tick before reset.
+`steps` takes 2–64 normalized 0…1 fractions of min…max. Square and steps
+hold their values. Subdivision ticks round down from each cycle origin.
+Reject colliding steps or more than 1,024 points before expansion.
+
+`actions` describes source variants, ranges and defaults under
+`modulate.fields.source.oneOf`. For `automate`, use the action's `oneOf`
+alongside `required` and `fields` to select the legacy, explicit device or
+generated device form. Device ranges depend on the resolved insert.

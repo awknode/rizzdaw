@@ -181,6 +181,104 @@ cargo test --locked -p rizzdaw --lib -- app::library --test-threads=1
   detection is unreliable. Compare the square's individual beat labels and
   measured rates with [Linux evidence](../evidence/next-level-nl1-linux.md).
 
+## Shared rack controls and resident seek · `5b3f25d` or later
+
+```powershell
+git merge-base --is-ancestor 5b3f25d HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Use the preview with the rack controls and verified seek' }
+cargo test --locked -p rizzdaw --lib -- session::rack app::library prepared_playback audio::forge project::forge --test-threads=1
+```
+
+- Load a factory rack from the browser. Drag a second rack to the occupied
+  lane and confirm the old assignment survives. On a fresh lane, assign
+  with Enter and undo once. Open a different project and check favourites,
+  recents, the filter and that a drag cannot target the previous session.
+- Use Ctrl-click on the first macro and type `37.5%`. Check that Home resets
+  it to zero and Shift-drag changes it at one tenth speed. A draft moves the
+  pointer; the applied modulation range stays put until **Apply rack**. For
+  a base of 75%, bipolar depth 0.375 and unipolar depth −0.125, the expected
+  range is 25–100%. Multiple mapped stages must not enlarge that range.
+- Keep the test output showing native seek versus continuous playback,
+  rejection of changed media and invalidation on project-path changes.
+  Capture any device reset or discontinuity with its audio settings.
+
+## Trusted local projects and generated automation · later candidates
+
+Use a preview with both integrations and the J1 capture helper. The release
+probe can retain the projects it actually verifies. Choose a new absolute
+folder for each run. Keep the project and its generated media together.
+
+```powershell
+foreach ($required in @('406e2ba', '46ece8d', '9d52486')) {
+    git merge-base --is-ancestor $required HEAD
+    if ($LASTEXITCODE -ne 0) { throw "This preview predates $required" }
+}
+cargo test --locked -p rizzdaw --lib -- app::trusted app::mix_tests::project_menu project::forge --test-threads=1
+if ($LASTEXITCODE -ne 0) { throw 'Trusted open checks failed' }
+cargo test --locked -p rizzdaw-cli --test modulation --test agent --test route_v2 --test forge_host --test forge_export -- --test-threads=1
+if ($LASTEXITCODE -ne 0) { throw 'CLI and verified export checks failed' }
+$previousCapture = $env:RIZZ_J1_CAPTURE
+try {
+    $capture = Join-Path $env:TEMP ("rizz-j1-" + [guid]::NewGuid())
+    $env:RIZZ_J1_CAPTURE = $capture
+    cargo test --release --locked -p rizzdaw-cli --test forge_j1 -- --include-ignored --nocapture --test-threads=1
+    if ($LASTEXITCODE -ne 0) { throw 'J1 capture failed' }
+    foreach ($tempo in 140,150) {
+        foreach ($project in 'C1-1.rizz','C1-16.rizz','C1-square.rizz','Rate-pattern.rizz') {
+            $file = Get-Item -ErrorAction Stop (Join-Path $capture "J1-$tempo/$project")
+            if ($file.PSIsContainer -or $file.Length -eq 0) { throw "Invalid project $file" }
+            Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256
+        }
+    }
+} finally {
+    $env:RIZZ_J1_CAPTURE = $previousCapture
+}
+```
+
+- In an isolated profile open the captured `J1-140/Rate-pattern.rizz` via **Project
+  → Open trusted Forge project…**. Cancel an in-progress verification, and
+  repeat with an unsaved edit. The existing document and undo history must
+  survive both attempts. Then open successfully. Ordinary Open and Recents
+  must still use the backing WAV. A damaged copy must fail trusted open.
+- Compare `actions` with the accepted modulation recipe forms. On a copy
+  with a Filter insert on Bass, try the triangle example in
+  `docs/agent-modulation.md`. The planned 200/800/200 Hz points are at
+  ticks 0/480/960. Reopen the applied sibling and check the existing
+  volume, pan and cutoff lanes. Keep the input hash before and after a
+  rejected cycle and an over-limit generator; neither may create an output.
+- Keep the CLI regression showing 63 lanes on later tracks. The first new
+  device lane fits. The second must fail in both `plan` and `apply`. At 64,
+  try replacement, then clear one before adding the other. Reopen and count
+  all lanes, including those on the later tracks.
+
+## Rack recording and style preview · after `7cf8af5`
+
+```powershell
+git merge-base --is-ancestor 7cf8af5 HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Use a preview with the rack recording and style preview changes' }
+cargo test --locked -p rizz-engine --test macro_lanes --test modulation_inserts --test rt_safety --test routing_time --test transport --no-fail-fast
+if ($LASTEXITCODE -ne 0) { throw 'Rack playback checks failed' }
+cargo test --locked -p rizzdaw --lib -- session::rack app::library --test-threads=1
+if ($LASTEXITCODE -ne 0) { throw 'Rack or browser checks failed' }
+```
+
+- Start with two parallel rack chains. Map a continuous control on each to
+  M1, reversing one mapping. In **Macro lanes**, create the M1 lane. In
+  Read, listen for opposite movement. In Touch, move **Write value** and
+  release. In Latch, verify that releasing keeps the last value until stop.
+  Write should begin recording even before moving the slider. Keep the
+  panel visible; check each committed pass takes one undo step. Discard a
+  pass and check that neither the lane nor the undo count changed.
+- Save and reopen with just one lane. Delete it, undo, redo, save and reopen
+  again. The rack must still be present and the lane absent. Keep the engine
+  test output for the 48 kHz, 64-frame compensated case: the 250 ms monitor
+  expires at frame 12,064, including the compensation.
+- With unsaved changes, focus **Glass Orchard** in the browser. Space should
+  audition the ten-second preview without starting the song transport or
+  replacing the project. Check the dirty indicator and undo history. With a
+  clean session, try Enter and click separately to start a new song. Include
+  one run at 1024 pixels wide and repeat with the mixer detached.
+
 ## Q2 / Q3 · WASAPI stream ownership
 
 Use a non-sensitive test input. These ignored tests open real hardware and

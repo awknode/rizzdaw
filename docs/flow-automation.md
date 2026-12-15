@@ -24,6 +24,29 @@ Create the lane first. Keep the automation window visible while playing. Move **
 
 Stop playback or select Read to commit. A backward seek or loop wrap ends the pass. Discard pass abandons the draft. Finish before saving, closing or switching projects: drafts are local to the window and only committed edits are persisted. A busy plug-in checkpoint can delay commit. Generic device edits may also produce their normal separate undo entries. Native plug-in editor gestures are not a recording source. Monitoring expires after 250 ms of processed audio without renewal.
 
+## Rack macro lanes
+
+Apply a musical rack, then select M1–M8 in **Macro lanes**. Set **Write
+value** (0–1) and the outgoing shape. **Create lane** or **Set point** writes
+at the current tick; **Delete lane** removes that macro's envelope. A dot
+marks stored lanes. Unmapped stages have no audible target.
+
+Use the same four modes above on an existing lane. Record with **Write value**
+while the rack is visible; the normal rack knobs still edit the manual preset.
+Touch commits on release. Stop, Read or a backwards transport jump finishes a
+pass in one undo entry. Discard before switching tracks or saving. Edits to
+the project invalidate a pending pass. Monitoring expires after 250 ms of
+processed audio without renewal. No graph drag or external controller capture
+is provided for rack lanes.
+
+The `org.rizzdaw.rack-macro-lanes` track field uses version 1 and a `lanes`
+array. Each entry has `target` (`rack.macro.1` through `rack.macro.8`) and
+1–4096 Flow points in ascending tick order. Unknown versions remain dormant.
+Lanes belong to the rack slot and remain on the track when the rack is removed.
+Playback reads the monitored or stored base at each stage's compensated time,
+adds M2 offsets, clamps to 0–1, then maps to each destination. The outer dot
+shows an applied base from a mapped stage; the arc is possible travel.
+
 ## Format and execution
 
 Track passthrough `org.rizzdaw.effect-lanes` version 1 holds `master` and `lanes`. Each lane contains `device`, `parameter` (built-in kind + descriptor key, or plug-in identifier + parameter ID) and strictly increasing `{tick,value,shape}` points. A same-tick write replaces its predecessor. Unknown versions are preserved, not rewritten. Limits: 64 lanes/project, 8/device, 4,096 points/lane. No root schema changes. Read/write modes are session-only; every new session starts in Read.

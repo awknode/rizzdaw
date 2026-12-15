@@ -143,27 +143,32 @@ impl Sample {
             let enter = activation == super::Activation::Apply;
             let space = activation == super::Activation::Audition;
             match self.kind {
-                SoundKind::Style(_) => {
+                SoundKind::Style(_) if !space => {
                     LibraryAction::send(ui.ctx(), self.kind, LibraryTarget::NewSong)
                 }
                 _ if enter => LibraryAction::send(ui.ctx(), self.kind, LibraryTarget::Selected),
                 SoundKind::Device(_) | SoundKind::Chain(_) if !space => {
                     LibraryAction::send(ui.ctx(), self.kind, LibraryTarget::Selected)
                 }
-                SoundKind::Inspire(_)
+                SoundKind::Style(_)
+                | SoundKind::Inspire(_)
                 | SoundKind::Device(_)
                 | SoundKind::Chain(_)
                 | SoundKind::MusicRack(_)
-                | SoundKind::DrumKit(_) => actions.push(if view.null_audio {
-                    DockAction::InspectSound(self.path.clone())
-                } else {
-                    self.preview_action(view.preview.as_deref() == Some(&self.path))
-                }),
+                | SoundKind::DrumKit(_) => {
+                    let active = view.preview.as_deref() == Some(&self.path);
+                    // A second Space also cancels an in-flight silent render.
+                    actions.push(if view.null_audio && !active {
+                        DockAction::InspectSound(self.path.clone())
+                    } else {
+                        self.preview_action(active)
+                    });
+                }
                 _ => return,
             }
         }
         r.on_hover_text(match self.kind {
-            SoundKind::Style(_) => "Create and open a fresh song with the companion CLI",
+            SoundKind::Style(_) => "Space to audition · Click or Enter to create a fresh song",
             SoundKind::DrumKit(_) => "Click or Space to audition · Enter to load in Drums",
             SoundKind::MusicRack(_) | SoundKind::Inspire(_) => {
                 "Click to audition · Enter to assign · Drag to a track"
