@@ -214,6 +214,17 @@ impl Editor {
             return;
         };
         let label = format!("{caption} · {}", d.key);
+        // push_id creates a child UI, so the wrapping parent can't anticipate
+        // the width of its contents. Break before opening the control scope.
+        let diameter = if mapping.is_some() { 78. } else { 68. };
+        let needed = match d.taper {
+            Taper::Linear | Taper::Log => diameter,
+            Taper::Choice(_) if !d.is_boolean() => 134.,
+            _ => 0.,
+        };
+        if ui.available_size_before_wrap().x < needed {
+            ui.end_row();
+        }
         ui.push_id((key, caption), |ui| {
             let current = draft.value(key).unwrap_or_default();
             match d.taper {
@@ -238,7 +249,7 @@ impl Editor {
                     let response = ui.add(
                         Knob::new(&mut x, min..=max, &label)
                             .caption(caption)
-                            .diameter(if performance.is_some() { 78. } else { 68. })
+                            .diameter(diameter)
                             .default_value(d.default)
                             .unit(unit)
                             .bipolar(min < 0.)
