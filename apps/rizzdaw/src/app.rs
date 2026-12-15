@@ -8,6 +8,7 @@ mod library;
 mod mixer;
 mod previews;
 mod sample_drop;
+mod trusted;
 mod workspace;
 
 use crate::canvas::Canvas;
@@ -42,6 +43,7 @@ pub struct RizzApp {
     ideas: Option<Coach>,
     after_save: Option<GuardedAction>,
     files: library::Library,
+    trusted: trusted::Opener,
     takes: comp::Preview,
     fx_copy: Option<rizzdaw_cli::chains::Chain>,
     last_display_scan: Option<Instant>,
@@ -73,6 +75,7 @@ impl RizzApp {
             windows: Windows::default(),
             after_save: None,
             files,
+            trusted: Default::default(),
             takes: Default::default(),
             fx_copy: None,
             last_display_scan: None,
@@ -211,6 +214,7 @@ impl RizzApp {
         if let Err(error) = self.files.poll(&ctx, self.session.audio.null, browsing) {
             self.shell.toasts_mut().push(Kind::Info, error);
         }
+        self.poll_trusted_picker(&ctx);
         let available = was_available && self.link_available();
         self.link.poll(&ctx, &mut self.session, available);
         let start = Instant::now();
@@ -295,6 +299,10 @@ impl RizzApp {
     }
 
     fn link_available(&self) -> bool {
+        !self.trusted.pending() && self.project_ready()
+    }
+
+    fn project_ready(&self) -> bool {
         self.in_arrangement()
             && !self.canvas.visible()
             && !self.studio.record_panel_open()
@@ -542,6 +550,7 @@ impl RizzApp {
         }
         if let Some(action) = self.shell.take_app_menu() {
             match action {
+                AppMenu::OpenTrustedForge => self.pick_trusted_project()?,
                 AppMenu::MidiStudio => self.studio.switch(Some(Tab::Midi)),
                 AppMenu::Drums => self.studio.switch(Some(Tab::Drums)),
                 AppMenu::FollowClip(id) => {
@@ -1084,6 +1093,7 @@ mod mix_tests {
         h.run_steps(4);
         h.get_by_label("Project").click();
         h.run_steps(4);
+        h.get_by_label("Open trusted Forge project…");
         h.get_by_label("Production tools…").click();
         h.run_steps(5);
         h.get_by_label("Plugin library").click();

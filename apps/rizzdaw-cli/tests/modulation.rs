@@ -89,6 +89,62 @@ impl Song {
 }
 
 #[test]
+fn flow_limit_counts_later_tracks_and_allows_replacement_and_clear() {
+    use rizz_engine::automation::{Lane, Lanes, Parameter, Point, Shape};
+
+    let mut song = Song::new();
+    // 63 independent controls live after the two tracks edited below.
+    for n in 0..9 {
+        let mut bank = Lanes::default();
+        let mut devices = Vec::new();
+        for _ in 0..7 {
+            let device = DeviceId::new();
+            let kind = BuiltinKind::Filter;
+            devices.push(DeviceSlot::new(device, DeviceKind::Builtin(kind)).into());
+            bank.lanes.push(Lane {
+                device,
+                parameter: Parameter::Builtin {
+                    kind,
+                    key: "freq_hz".into(),
+                },
+                points: vec![Point {
+                    tick: 0,
+                    value: 300.,
+                    shape: Shape::Linear,
+                }],
+            });
+        }
+        let track = Track::new(TrackId::new(), format!("Later {n}"), Rgb::new(40, 60, 80))
+            .with_devices(devices);
+        let data = bank.apply(&track).unwrap();
+        song.doc = song.doc.with_track(track.with_passthrough(data).into());
+    }
+    save_atomic(
+        &song.dir.path().join("in.rizz"),
+        &song.doc,
+        &Default::default(),
+        &NoCodec,
+        &Default::default(),
+    )
+    .unwrap();
+    let add = generated("triangle");
+    let kick = json!({"op":"automate","track":"Kick","target":"device:Filter/freq_hz",
+                      "points":[{"tick":0,"value":440}]});
+    let over = json!([add, kick]);
+    song.call(&over, false, false);
+    song.reject(over);
+    let clear =
+        json!({"op":"automate","track":"Bass","target":"device:Filter/freq_hz","points":[]});
+    let reopened = song.run(json!([add, generated("square"), clear, kick]));
+    let counts: Vec<_> = reopened
+        .tracks()
+        .iter()
+        .map(|t| Lanes::read(t).unwrap().lanes.len())
+        .collect();
+    assert_eq!(counts, [0, 1, 7, 7, 7, 7, 7, 7, 7, 7, 7]);
+}
+
+#[test]
 fn discovery_matches_closed_variants_and_default_expansion() {
     let s = Song::new();
     let out = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
@@ -310,6 +366,7 @@ fn reopened_lfo_follower_and_generated_lane_change_audio_on_the_musical_grid() {
         None
     );
 }
+
 fn route(source: Value) -> Value {
     json!({"op":"modulate","track":"Bass","source":source,"targets":[{"device":"Filter","param":"freq_hz","depth":0.5}]})
 }
