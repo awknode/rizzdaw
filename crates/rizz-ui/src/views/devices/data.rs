@@ -4,35 +4,10 @@
 //! reports and per-device meter slots into these structs. The view itself does
 //! not depend on `rizz_engine` or on the Wave-2 UI model.
 
+pub use crate::vm::parameter::{BassReading, DeviceParamData};
 use rizz_core::document::{BuiltinKind, DeviceKind};
 use rizz_core::edit::{DeviceTarget, EditCommand};
 use rizz_core::ids::{DeviceId, PluginInstanceId};
-use rizz_core::params::ParamDesc;
-
-/// One UI snapshot for a device. Absence means no host reading. Traces
-/// contain simultaneous (bipolar LFO, cutoff Hz) pairs, oldest first.
-#[derive(Clone, Debug, PartialEq)]
-pub enum BassReading {
-    SquashDb([f32; 3]),
-    PumpTick(f64),
-    AutoFilter(std::sync::Arc<[(f32, f32)]>),
-    CrushWet(f32),
-}
-
-/// One live parameter: its immutable descriptor plus its current plain value.
-///
-/// `value` must be the same value the audio thread is moving towards (normally
-/// read from the device's atomic `ParamBlock` slot), not a stale document-only
-/// copy. Descriptor order is significant because it is the chain/card order.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct DeviceParamData {
-    /// Normalized lower limit, pre-modulation base and upper limit from the active plan.
-    pub modulation: Option<[f32; 3]>,
-    /// Static parameter descriptor (range, unit, scale, choices).
-    pub desc: ParamDesc,
-    /// Current plain value.
-    pub value: f32,
-}
 
 /// Live compressor-only meter data (R-UI-04).
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -194,9 +194,9 @@ impl Widget for ParamKnob<'_> {
         };
         let label = desc.name.to_owned();
         let enabled = self.enabled;
-        let span = self.modulation.filter(|&[low, base, high]| {
-            enabled && !desc.is_discrete() && 0. <= low && low <= base && base <= high && high <= 1.
-        });
+        let span = self
+            .modulation
+            .filter(|&s| enabled && crate::vm::parameter::valid_span(&desc, s));
         response.widget_info(|| {
             let mut i = WidgetInfo::slider(enabled, f64::from(value), &label);
             i.current_text_value = Some(if let Some(range) = span {
