@@ -198,6 +198,68 @@ fn mixer_revision_guards_multi_send_ghost_and_key_undo() {
 }
 
 #[test]
+fn duck_slider_drag_makes_one_native_undo_step_on_release() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    use rizz_ui::views::mixer::MixerView;
+    let root = Staging::new(&std::env::temp_dir()).unwrap();
+    let mut s = session(root.path());
+    let id = TrackId::new();
+    let source = TrackId::new();
+    let color = Rgb::new(10, 20, 30);
+    let patch = v2::Patch {
+        duck_from: Some(source),
+        ..Default::default()
+    };
+    let owner = patch.apply(&Track::new(id, "Lead", color)).unwrap();
+    let doc = (**s.document()).clone().with_tracks(vec![
+        Arc::new(owner),
+        Arc::new(Track::new(source, "Kick", color)),
+    ]);
+    s.editor = DocumentController::new(Arc::new(doc));
+    let read = |s: &Session| v2::Patch::read(s.document().track(id).unwrap()).unwrap();
+    let before = read(&s);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(500., 320.))
+        .with_context_setup(rizz_ui::theme::install)
+        .build_ui_state(
+            |ui, s: &mut Session| {
+                if let Some(intent) = MixerView::routing_controls(ui, &s.mixer_strips()[0]) {
+                    s.apply_mixer_intent(intent).unwrap();
+                }
+            },
+            s,
+        );
+    h.run_steps(3);
+    let rect = h
+        .get_by_role_and_label(egui::Role::Slider, "Duck dB")
+        .rect();
+    let point = |x| egui::pos2(rect.left() + x * rect.width(), rect.center().y);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        pressed,
+        button: egui::PointerButton::Primary,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let start = point(before.duck.amount_db / 24.);
+    h.event(egui::Event::PointerMoved(start));
+    h.event(button(start, true));
+    h.run_steps(2);
+    for x in [0.4, 0.6, 0.85] {
+        h.event(egui::Event::PointerMoved(point(x)));
+        h.run_steps(2);
+        assert_eq!(h.state().undo_len(), 0);
+        assert_eq!(read(h.state()), before);
+    }
+    h.event(button(point(0.85), false));
+    h.run_steps(3);
+    let s = h.state_mut();
+    assert_eq!(s.undo_len(), 1);
+    assert!(read(s).duck.amount_db > 16.);
+    s.apply(ModelAction::Undo).unwrap();
+    assert_eq!(read(s), before);
+}
+
+#[test]
 fn mixer_compressor_header_key_uses_native_undo() {
     use egui_kittest::{Harness, kittest::Queryable};
     use rizz_core::DeviceSlot;

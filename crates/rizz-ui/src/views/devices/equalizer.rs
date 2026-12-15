@@ -519,6 +519,7 @@ mod tests {
             title: "Equalizer".into(),
             enabled: true,
             compressor: None,
+            key_peak: None,
             latency_samples: 0,
             params: equalizer::params()
                 .iter()
