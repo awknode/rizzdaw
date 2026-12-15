@@ -545,10 +545,12 @@ mod rack_curves {
         let doc = Song::new().doc;
         let mut rack = fixture();
         let song = input(&doc, &rack);
-        let pcm=render_controls(song.run(json!([{"op":"automate","track":"Bass","target":"rack:macro.8","generator":{"shape":"square","min":0,"max":1,"from_tick":0,"to_tick":960,"period":"1/4"}}])));
+        let square = json!({"op":"automate","track":"Bass","target":"rack:macro.8",
+            "generator":{"shape":"square","min":0,"max":1,"from_tick":0,"to_tick":960,"period":"1/4"}});
+        let pcm = render_controls(song.run(json!([square])));
         // At 120 BPM the half-period lands on frame 12000. Compare steady
         // windows well beyond the 20 ms gain smoother against manual renders.
-        let level = |x: &[f32], at| x[at..at + 512].iter().map(|v| v.abs()).sum::<f32>();
+        let level = |x: &[f32], at: usize| x[at..at + 512].iter().map(|v| v.abs()).sum::<f32>();
         for (at, value) in [(9000, 1.), (16000, 0.)] {
             rack.macros[7] = value;
             let reference = render_controls(input(&doc, &rack).doc);
