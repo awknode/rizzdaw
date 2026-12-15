@@ -131,7 +131,7 @@ fn shortcuts(mut dialog: El, p: &Palette) -> El {
     }
     dialog.child(
         p.label(
-            "Arrange shortcuts apply outside text fields. Use Ctrl+K to find additional actions.",
+            "Arrange shortcuts apply outside text fields. The File, Edit, View, Transport and Help menus list every action with its shortcut; Ctrl+K searches them.",
             12.,
             500.,
             p.dim,
