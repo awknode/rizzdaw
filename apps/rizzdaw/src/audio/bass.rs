@@ -142,6 +142,11 @@ impl Factory {
         });
         let mut taps = self.direct.into_inner();
         let mut gains = self.gains.into_inner();
+        // prepare_observed binds after rendering the private seek prefix.
+        // Only later publications can belong to installed playback.
+        for gain in gains.values_mut() {
+            gain.discard();
+        }
         let slots = doc
             .tracks()
             .iter()

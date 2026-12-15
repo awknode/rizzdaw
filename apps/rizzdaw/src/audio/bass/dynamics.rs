@@ -19,6 +19,7 @@ pub(super) struct Gain {
     source: Source,
     published: Arc<AtomicU64>,
     seen: u64,
+    enabled: bool,
     latest: Option<(Instant, f32)>,
 }
 
@@ -30,8 +31,73 @@ impl Gain {
             source: self.source.clone(),
             published: self.published.clone(),
             seen: self.published.load(Ordering::Acquire),
+            enabled: false,
             latest: None,
         }
+    }
+
+    pub(super) fn discard(&mut self) {
+        self.seen = self.published.load(Ordering::Acquire);
+        self.latest = None;
+    }
+
+    fn sample(&mut self, now: Instant) -> Option<f32> {
+        let sequence = self.published.load(Ordering::Acquire);
+        if sequence == 0 {
+            self.latest = None;
+        } else if sequence != self.seen {
+            let value = match &self.source {
+                Source::Single(m) => m.load(),
+                Source::Reduction(m) => -m.load(Ordering::Relaxed),
+                Source::Bands(m) => m
+                    .iter()
+                    .map(Meter::load)
+                    .filter(|v| v.is_finite())
+                    .reduce(f32::min)
+                    .unwrap_or(f32::NAN),
+            };
+            self.latest = value.is_finite().then_some((now, value));
+        }
+        self.seen = sequence;
+        self.latest = self
+            .latest
+            .filter(|(time, _)| now.duration_since(*time) <= Duration::from_millis(150));
+        self.latest.map(|(_, v)| v)
+    }
+}
+
+impl Readings {
+    /// Independent of X9 selection and its notification flags. Visit every
+    /// slot once, then invalidate any reader absent from the active document.
+    pub(crate) fn poll_dynamics(&mut self, doc: &Document, playing: bool) -> Vec<(DeviceId, f32)> {
+        self.dynamics_at(doc, playing, Instant::now())
+    }
+
+    fn dynamics_at(&mut self, doc: &Document, playing: bool, now: Instant) -> Vec<(DeviceId, f32)> {
+        if playing {
+            for slot in doc
+                .tracks()
+                .iter()
+                .flat_map(|t| t.devices())
+                .chain(doc.master().devices())
+            {
+                if let Some(g) = self.gains.get_mut(&slot.id()) {
+                    g.enabled = slot.enabled()
+                        && matches!(slot.kind(),DeviceKind::Builtin(k) if *k==g.kind);
+                }
+            }
+        }
+        self.gains
+            .iter_mut()
+            .filter_map(|(&id, g)| {
+                if std::mem::take(&mut g.enabled) {
+                    g.sample(now).map(|value| (id, value))
+                } else {
+                    g.discard();
+                    None
+                }
+            })
+            .collect()
     }
 }
 
@@ -71,6 +137,7 @@ impl Factory {
                 source,
                 published: published.clone(),
                 seen: 0,
+                enabled: false,
                 latest: None,
             },
         );
