@@ -276,6 +276,68 @@ fn a_pattern_on_a_print_never_replaces_the_backing_audio() {
 }
 
 #[test]
+fn forge_limiter_lookahead_aligns_with_a_parallel_audio_marker() {
+    use rizz_core::{BuiltinKind, DeviceKind, DeviceSlot};
+    use rizz_engine::{NoPlugins, compile};
+
+    let mut f = Fixture::new();
+    let score = f.wire(&[original(f.source, 0, vec![note(240, 960, 64)])]);
+    let live = f
+        .track(score)
+        .with_native_instrument(Some(rizz_core::NativeInstrumentSlot {
+            id: f.id,
+            enabled: true,
+            patch_json: json!({"version":1,"set":{}}).to_string(),
+        }));
+    f.p.add_track(live.clone());
+
+    // Marker before the note isolates the dry path; after tick 240 only the
+    // instrument is audible. At 48 kHz and 120 BPM a tick is 25 frames.
+    const MARK: usize = 120 * 25;
+    const ON: usize = 240 * 25;
+    const FRAMES: usize = 14113;
+    const DELAY: usize = 128;
+    let mut pulse = vec![0.; 24000];
+    pulse[MARK] = 0.25;
+    let media = f.p.mono(pulse);
+    f.p.add_track(track(vec![clip(media, 0, 960)]));
+    let build = |p: &Proj, block| {
+        compile(&p.doc, &p.media, &ApprovedPatch, &NoPlugins, cfg(block)).unwrap()
+    };
+    let direct = build(&f.p, 256);
+    assert_eq!(direct.output_latency(), 0);
+    let reference = render(direct, 256, FRAMES);
+
+    // ApprovedPatch delegates built-ins to the production factory. Below
+    // threshold the limiter's audio FIFO should be an exact unity delay.
+    let id = DeviceId::new();
+    let limiter = DeviceSlot::new(id, DeviceKind::Builtin(BuiltinKind::Limiter));
+    f.p.replace_track(live.with_devices(vec![limiter.into()]));
+    for block in [64, 256, 480, 4096] {
+        let plan = build(&f.p, block);
+        assert!(plan.report().warnings.is_empty());
+        assert_eq!(plan.device_latency(f.id), Some(0));
+        assert_eq!(plan.device_latency(id), Some(128));
+        assert_eq!(plan.output_latency(), 128);
+        // common::render guards the whole OfflineRenderer::render_into call.
+        let (l, r) = render(plan, block, FRAMES + DELAY);
+        for (actual, expected) in [(&l, &reference.0), (&r, &reference.1)] {
+            assert_eq!(expected[..ON].iter().position(|x| *x != 0.), Some(MARK));
+            assert!(expected[ON..].iter().any(|x| x.abs() > 1e-4));
+            assert_eq!(actual.iter().position(|x| *x != 0.), Some(MARK + DELAY));
+            assert_eq!(
+                actual[DELAY..]
+                    .iter()
+                    .zip(expected)
+                    .position(|(x, y)| x.to_bits() != y.to_bits()),
+                None,
+                "block {block}"
+            );
+        }
+    }
+}
+
+#[test]
 fn compiled_transport_triplets_wrap_bar_eight_to_one_on_the_origin_grid() {
     use rizz_core::Ticks;
     use rizz_engine::{NoPlugins, OfflineRenderer, compile};
