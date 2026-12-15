@@ -203,8 +203,16 @@ impl Channel {
         // phases. Store once, so even a mid-fade reversal has full history.
         self.shaped.rotate_right(4);
         self.shaped[3] = shape(self.input[40]);
-        for (slot, taps) in self.shaped[..3].iter_mut().rev().zip(&filters.up) {
-            let v = taps.iter().zip(&self.input).map(|(a, b)| a * b).sum();
+        // Interleave independent phases, never partial sums of one phase.
+        // Keep Iterator::sum's signed-zero seed and ascending tap order.
+        let [quarter, half, three_quarters] = &filters.up;
+        let mut phase = [std::iter::empty::<f64>().sum::<f64>(); 3];
+        for (i, &v) in self.input.iter().take(80).enumerate() {
+            phase[0] += quarter[i] * v;
+            phase[1] += half[i] * v;
+            phase[2] += three_quarters[i] * v;
+        }
+        for (slot, v) in self.shaped[..3].iter_mut().rev().zip(phase) {
             *slot = shape(v);
         }
         let one = self.shaped[323];
@@ -245,6 +253,10 @@ struct Shaper {
 /// Creates a stereo shaper processor off the audio thread.
 #[must_use]
 pub fn create() -> Box<dyn Processor> {
+    Box::new(new_shaper())
+}
+
+fn new_shaper() -> Shaper {
     let ramp = Smoother::new(0.0, 0);
     let mut shaper = Shaper {
         drive: ramp,
@@ -258,7 +270,7 @@ pub fn create() -> Box<dyn Processor> {
         channels: [Channel::new(), Channel::new()],
     };
     shaper.set_sample_rate(DEFAULT_SAMPLE_RATE, 0);
-    Box::new(shaper)
+    shaper
 }
 
 impl Processor for Shaper {
@@ -338,6 +350,9 @@ impl Processor for Shaper {
         }
     }
 }
+
+#[cfg(test)]
+mod scalar_oracle;
 
 #[cfg(test)]
 mod tests {
