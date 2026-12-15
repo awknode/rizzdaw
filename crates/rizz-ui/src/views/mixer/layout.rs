@@ -8,6 +8,7 @@ use std::collections::HashSet;
 pub(super) struct State {
     pub widths: HashMap<TrackId, f32>,
     folded: HashSet<TrackId>,
+    compact_sends: HashSet<TrackId>,
     pub rename: Option<(TrackId, String, String)>,
     jump: [Option<f32>; 2],
 }
@@ -88,9 +89,14 @@ impl MixerView {
             .auto_shrink([false, false])
             .show(&mut child, |ui| {
                 if let Some(strip) = self.strips.get(&track.id) {
-                    let mut expanded = true;
+                    let mut expanded = !self.large_screen.compact_sends.contains(&track.id);
                     if let Some(intent) = Self::send_controls(ui, strip, &mut expanded) {
                         self.routing_edit = Some(RoutingEdit::Intent(intent));
+                    }
+                    if expanded || strip.sends.len() <= 2 {
+                        self.large_screen.compact_sends.remove(&track.id);
+                    } else {
+                        self.large_screen.compact_sends.insert(track.id);
                     }
                     ui.separator();
                     if let Some(intent) = Self::routing_controls(ui, strip) {
@@ -136,6 +142,9 @@ impl MixerView {
         let ids: HashSet<_> = data.tracks.iter().map(|s| s.track_id).collect();
         self.large_screen.widths.retain(|id, _| ids.contains(id));
         self.large_screen.folded.retain(|id| ids.contains(id));
+        self.large_screen
+            .compact_sends
+            .retain(|id| ids.contains(id));
         self.levels
             .retain(|id, _| id.is_none_or(|id| ids.contains(&id)));
         let selected = data.tracks.iter().find(|t| t.selected).map(|t| t.track_id);
