@@ -161,6 +161,55 @@ don't isolate individual sends. Independent sample-level nulls, compressor gain,
 latency alignment, legacy compatibility and plugin acceptance remain B8/B4
 engine and CLI tests. A harness pass scores only the agent journey.
 
+### J7 operator check · individual sends
+
+With a trusted matching B8 CLI and a **new absolute** private directory:
+
+```sh
+python3 -B tools/agent-eval/check_j7.py /absolute/path/to/rizzdaw-cli /absolute/new-directory
+```
+
+The script starts `Workspace('j7', …)` empty with the five generated WAVs.
+It scripts `plan`, `apply`, `render`, `listen` using the recipe in
+`apps/rizzdaw-cli/tests/j7_routing.rs`. It runs the usual `observe` and
+`score` on that saved mix. `record.json` contains those four calls and
+judge observations. All later measurements are operator evidence only.
+The script retains the two saved encodings (byte-identical JSON and its
+`.rizz` alias), stems, numbered responses, renders and 28 derived projects.
+Use a directory with no concurrent writers. Each child has 180 seconds.
+
+`bootstrap.json` records the CLI and file hashes, commands, revisions,
+`grade`, per-send `sends` tests and `reconstruction`. Each derived JSON
+copy starts from the selected mix and gets its own filename and verified
+revision. Only `inspect` and `render` run on those copies. `off` removes
+all sends. For each of Bass → Space (−18 dB), Pad → Space (−15 dB) and
+Drums → Parallel (−12 dB):
+
+- `flat` removes the target inserts and isolates that send. Subtract `off`
+  and compare the stereo samples with a send-free source reference scaled
+  by the requested gain. `lower` changes just that gain by −6 dB. The
+  `fader`/`fader-off` pair tests −9 dB on the post-fader sources and raises
+  Drums from −60 to unity; the pre-fader copy must stay at −12 dB.
+- `isolated` compares the wet isolated send minus `off` to `direct`, an
+  independent path through the same inserts using a group output and source
+  fader instead of any send. The muted Ghost remains available for ducking.
+  Drums uses centered group balance in the reference to reproduce its
+  pre-pan plane. This drives Crush at the intended input level rather than
+  treating the nonlinear output as a gain meter.
+- `merged` subtracts a copy missing just this send from the actual saved
+  mix and checks the same direct waveform. Muting the isolated destination
+  must leave `off` within 1e−6 peak. The three direct paths must also sum
+  to the saved mix minus `off`. This relies on the linear Space chain and
+  single input to Parallel in this specific fixture.
+
+The operator comparisons require a signed fitted gain within 0.01 dB,
+relative RMS error ≤1e−4 against the **expected** waveform, and a difference
+peak above −90 dBFS. These are fixture diagnostics, separate from A6 scoring.
+Exit 0 requires `technical`, `musical` (the usual grade) and `isolation`.
+Exit 1 means complete evidence with a grade or isolation miss. Exit 2 means
+setup failure or incomplete proof, including stale or missing evidence.
+`model_gate` is always null. No provider or model is involved.
+
 ## Operator-only live protocol
 
 Live work requires explicit owner authorization and a trusted local CLI.
