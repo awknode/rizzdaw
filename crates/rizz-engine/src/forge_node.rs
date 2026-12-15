@@ -76,6 +76,7 @@ impl std::ops::Deref for Bank {
 /// Dense node-local IDs: 0/1 cutoff, 2/3 table position, 4/5 oscillator
 /// level, 6 glide seconds. The registry adapter resolves these on the worker.
 pub const CONTROLS: usize = 7;
+const ALL_TARGETS: u32 = (1 << CONTROLS) - 1;
 
 /// Worker mapping for unprefixed registry keys. Reject `None` before building
 /// a route; raw registry ordinals are not node-local IDs.
@@ -456,6 +457,7 @@ struct Dependencies {
     sine_ticks: [f64; 4],
     env: [bool; 3],
     routes: [u16; CONTROLS],
+    routed: u32,
     local: [bool; CONTROLS],
 }
 
@@ -469,6 +471,7 @@ impl Dependencies {
             let Some(route) = slot else { continue };
             let dest = usize::from(route.dest.0);
             used.routes[dest] |= 1 << index;
+            used.routed |= 1 << dest;
             for source in std::iter::once(route.source).chain(route.via) {
                 used.local[dest] |= match source {
                     Source::Lfo(n) => {
@@ -705,7 +708,7 @@ impl Slot {
                 self.id = Some(id);
                 self.released = false;
                 self.matrix = array::from_fn(|_| Matrix::default());
-                self.pending = (1 << CONTROLS) - 1;
+                self.pending = ALL_TARGETS;
                 self.env = [Env::default(); 3];
                 for filter in self.filters.iter_mut().flatten() {
                     filter.reset();
@@ -904,7 +907,7 @@ impl ForgeNode {
         }
     }
 
-    fn sample(&mut self, at: i64, hooks: &mut impl Hooks) -> Stereo {
+    fn sample(&mut self, at: i64, hooks: &mut impl Hooks, mut refresh: u32) -> Stereo {
         while let Some(&edge) = self.edges.get(self.state.cursor)
             && edge.at == at
         {
@@ -916,7 +919,10 @@ impl ForgeNode {
         // starts at the current value, while older voices continue ramping.
         let state = &mut *self.state;
         let mut changed = 0;
-        for (i, last) in state.last_targets.iter_mut().enumerate() {
+        while refresh != 0 {
+            let i = refresh.trailing_zeros() as usize;
+            refresh &= refresh - 1;
+            let last = &mut state.last_targets[i];
             if self.dependencies.local[i] {
                 changed |= 1 << i;
                 continue;
@@ -1108,7 +1114,9 @@ impl ForgeNode {
     /// Overwrite planar outputs. A negative position means stopped. Exact
     /// offline ranges must feed the full prefix from zero through this API.
     pub fn render(&mut self, positions: &[i64], left: &mut [f32], right: &mut [f32]) {
-        self.render_with(positions, left, right, &mut ());
+        // Plain patch bases are immutable for this call. Unrouted destinations
+        // still advance pending ramps in each slot, including at new gates.
+        self.render_block(positions, left, right, &mut (), self.dependencies.routed);
     }
 
     pub fn render_with(
@@ -1118,8 +1126,23 @@ impl ForgeNode {
         right: &mut [f32],
         hooks: &mut impl Hooks,
     ) {
+        // Host automation can change any input on any frame.
+        self.render_block(positions, left, right, hooks, ALL_TARGETS);
+    }
+
+    fn render_block(
+        &mut self,
+        positions: &[i64],
+        left: &mut [f32],
+        right: &mut [f32],
+        hooks: &mut impl Hooks,
+        subsequent: u32,
+    ) {
         left.fill(0.);
         right.fill(0.);
+        // Always compare every base on the first running sample. A compatible
+        // plan swap or a preceding host block may have left different targets.
+        let mut refresh = ALL_TARGETS;
         for ((&at, l), r) in positions.iter().zip(left).zip(right) {
             if at < 0 {
                 self.state.next = Some(-1);
@@ -1130,7 +1153,8 @@ impl ForgeNode {
                 self.chase(at, hooks);
             }
             self.state.next = at.checked_add(1);
-            [*l, *r] = self.sample(at, hooks);
+            [*l, *r] = self.sample(at, hooks, refresh);
+            refresh = subsequent;
         }
     }
 }
@@ -1181,7 +1205,7 @@ mod tests {
                 .enumerate()
             {
                 for sum in [-1.5, -0.05, 0., 0.123, 1.5] {
-                    node.sample(at as i64, &mut Bases(base, sum));
+                    node.sample(at as i64, &mut Bases(base, sum), ALL_TARGETS);
                     for (i, (value, offset)) in [(base, sum), (4321., -sum), (-0., 0.)]
                         .into_iter()
                         .enumerate()
@@ -1223,18 +1247,18 @@ mod tests {
         let mut node = ForgeNode::prepare(map, patch, &notes).unwrap();
         crate::alloc_guard::assert_no_alloc(|| {
             for at in 0..147 {
-                node.sample(at, &mut ());
+                node.sample(at, &mut (), ALL_TARGETS);
             }
             // Seed an independent residual one frame before release finishes.
             assert!(node.state.slots[31].id.is_some());
             node.state.slots[31].fade.replace([1., -0.5], 48000);
-            node.sample(147, &mut ());
+            node.sample(147, &mut (), ALL_TARGETS);
             assert!(node.state.slots[31].id.is_none());
-            node.sample(148, &mut ());
+            node.sample(148, &mut (), ALL_TARGETS);
             assert!(node.state.slots[0].id.is_some());
             assert_eq!(node.state.slots[31].last, [46. / 48., -23. / 48.]);
             for at in 149..195 {
-                node.sample(at, &mut ());
+                node.sample(at, &mut (), ALL_TARGETS);
             }
             assert_eq!(node.state.slots[31].last, [0.; 2]);
         });
