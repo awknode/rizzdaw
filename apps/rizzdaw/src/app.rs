@@ -124,6 +124,9 @@ impl RizzApp {
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        if !self.in_arrangement() || ctx.input(|i| i.key_pressed(egui::Key::Escape) || !i.focused) {
+            self.windows.forge.cancel_requested();
+        }
         if ctx.input(|i| i.viewport().close_requested()) {
             self.link.disconnect();
         }
@@ -149,12 +152,25 @@ impl RizzApp {
         {
             self.shell.resume_after_save(action, &mut self.session);
         }
-        if ctx.input(|i| i.viewport().close_requested())
-            && (!self.in_arrangement()
-                || self.session.is_saving()
-                || !self.shell.request_close(&self.session))
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if let Err(message) = self.guard_close() {
+                self.shell.toasts_mut().push(Kind::Error, message);
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            } else if !self.in_arrangement() || self.session.is_saving() {
+                self.shell.revoke_close();
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            } else if !self.shell.request_close(&self.session) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            } else {
+                // Nothing may create a new draft or change the document
+                // after the last close check in this frame.
+                if let Err(e) = self.session.end_frame() {
+                    self.shell.revoke_close();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                    self.windows.error = Some(e);
+                }
+                return;
+            }
         }
         for message in self.session.notices.drain(..) {
             self.shell.toasts_mut().push(Kind::Info, message);
@@ -302,6 +318,22 @@ impl RizzApp {
         !self.trusted.pending() && self.project_ready()
     }
 
+    pub(crate) fn guard_replacement(&self) -> Result<(), String> {
+        self.windows.forge.guard_replacement(&self.session)
+    }
+
+    fn guard_close(&mut self) -> Result<(), String> {
+        self.guard_replacement()
+            .inspect_err(|_| self.shell.revoke_close())
+    }
+
+    /// Welcome receives demo and generated paths asynchronously. Check the
+    /// current local draft as well as the session before installing a song.
+    pub fn open_welcome_project(&mut self, path: PathBuf) -> Result<(), String> {
+        self.guard_replacement()?;
+        self.session.open(path)
+    }
+
     fn project_ready(&self) -> bool {
         self.in_arrangement()
             && !self.canvas.visible()
@@ -359,6 +391,12 @@ impl RizzApp {
         let detached = self.shell.mixer_window_detached();
         self.inspect_workspace(ui, workspace);
         self.library_actions(&ctx, workspace.locked || workspace.host_blocked);
+        if let Some((owner, preset)) = self.take_forge_preset() {
+            self.windows
+                .forge
+                .choose_preset(&self.session, owner, preset);
+            ctx.request_repaint();
+        }
         self.shell
             .finish_mixer_transition(&mut self.session, workspace.locked);
         if detached && !self.shell.mixer_window_detached() && workspace.replace_dock {
@@ -415,15 +453,30 @@ impl RizzApp {
             self.windows.error = Some(e);
         }
         if self.shell.take_close_confirmed() {
-            self.link.disconnect();
-            self.session.discard_on_close();
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            if let Err(message) = self.guard_close() {
+                self.shell.toasts_mut().push(Kind::Error, message);
+            } else {
+                self.link.disconnect();
+                self.session.discard_on_close();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
         }
         self.windows.show(&ctx, &mut self.session);
+        if let Some(name) = self.windows.forge.take_loaded() {
+            self.remember_native(rizz_ui::app_shell::docks::SoundKind::Forge(name));
+        }
     }
 
     fn actions(&mut self, guard: Option<GuardedAction>) -> Result<(), String> {
         for action in std::mem::take(&mut self.session.requests) {
+            if matches!(
+                &action,
+                ModelAction::Command(CommandId::NewProject | CommandId::OpenProject)
+                    | ModelAction::OpenRecent(_)
+            ) {
+                self.guard_replacement()?;
+            }
             match action {
                 ModelAction::Command(CommandId::NewProject) => self.session.new_confirmed()?,
                 ModelAction::Command(CommandId::OpenProject) => {
@@ -510,7 +563,9 @@ impl RizzApp {
                 }
                 DockAction::Preview(path) | DockAction::InspectSound(path) => {
                     self.link.cancel_preview();
-                    self.files.remember(&path);
+                    if !path.starts_with("rizz://Forge/") {
+                        self.files.remember(&path);
+                    }
                     self.files.preview(path, self.session.audio.null);
                 }
                 DockAction::StopPreview => self.files.stop(),
@@ -551,6 +606,7 @@ impl RizzApp {
         if let Some(action) = self.shell.take_app_menu() {
             match action {
                 AppMenu::OpenTrustedForge => self.pick_trusted_project()?,
+                AppMenu::Forge => self.windows.forge.open = true,
                 AppMenu::MidiStudio => self.studio.switch(Some(Tab::Midi)),
                 AppMenu::Drums => self.studio.switch(Some(Tab::Drums)),
                 AppMenu::FollowClip(id) => {
@@ -1094,6 +1150,7 @@ mod mix_tests {
         h.get_by_label("Project").click();
         h.run_steps(4);
         h.get_by_label("Open trusted Forge project…");
+        h.get_by_label("Forge instrument…");
         h.get_by_label("Production tools…").click();
         h.run_steps(5);
         h.get_by_label("Plugin library").click();

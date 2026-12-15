@@ -184,6 +184,206 @@ fn browser_clean_style_enter_emits_one_new_song_request_without_launching_cli() 
 }
 
 #[test]
+fn browser_forge_enter_and_track_drop_wait_for_draft_then_cancel_or_apply() {
+    use crate::windows::{forge_synth, settle_forge};
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1440., 900.))
+        .build_ui_state(
+            move |ui, state: &mut Option<(RizzApp, TrackId)>| {
+                let (app, _) = state.get_or_insert_with(|| {
+                    let mut app =
+                        RizzApp::null_audio(ui.ctx(), dir.path().join("profile")).unwrap();
+                    let (session, id) = forge_synth(dir.path());
+                    app.session = session;
+                    app.session
+                        .apply(ModelAction::Select(Selection {
+                            track: Some(id),
+                            clips: vec![],
+                        }))
+                        .unwrap();
+                    app.files.view.samples = Arc::new(vec![Sample::forge(
+                        rizz_dsp::forge::presets::find("Crosswalk").unwrap(),
+                    )]);
+                    app.shell.layout.browser_open = true;
+                    app.shell.layout.browser_tab = rizz_ui::app_shell::layout::BrowserTab::Files;
+                    (app, id)
+                });
+                app.arrangement(ui, Workspace::default());
+            },
+            None,
+        );
+    h.run_steps(5);
+    let (app, id) = h.state().as_ref().unwrap();
+    let before = app.session.document().clone();
+    let depth = app.session.undo_len();
+    let expected = Some((*id, "Crosswalk"));
+    let load = |h: &mut Harness<'_, Option<(RizzApp, TrackId)>>,
+                release: mpsc::Sender<()>,
+                input: &str| {
+        let app = &mut h.state_mut().as_mut().unwrap().0;
+        assert_eq!(app.take_forge_preset(), None);
+        assert!(app.windows.forge.open, "{input}: Forge did not open");
+        assert!(
+            app.windows.forge.browser_draft().is_none(),
+            "{input}: early draft"
+        );
+        release.send(()).unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            h.run_steps(2);
+            let app = &h.state().as_ref().unwrap().0;
+            if app.windows.forge.browser_draft().is_some() {
+                assert_eq!(app.windows.forge.browser_draft(), expected);
+                assert!(Arc::ptr_eq(&before, app.session.document()));
+                assert_eq!(app.session.undo_len(), depth);
+                break;
+            }
+            assert!(std::time::Instant::now() < until);
+        }
+        h.run_steps(4);
+    };
+    let app = &mut h.state_mut().as_mut().unwrap().0;
+    let release = app.windows.forge.defer_library();
+    h.get_by_label("Favorite Crosswalk").click();
+    h.run_steps(2);
+    h.get_by_label("Crosswalk").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    let app = &mut h.state_mut().as_mut().unwrap().0;
+    app.session
+        .apply(ModelAction::Select(Selection {
+            track: None,
+            clips: vec![],
+        }))
+        .unwrap();
+    load(&mut h, release, "Enter");
+    h.get_by_label("Cancel").click();
+    h.run_steps(4);
+    let app = &mut h.state_mut().as_mut().unwrap().0;
+    assert!(app.windows.forge.browser_draft().is_none());
+    assert_eq!(app.session.undo_len(), depth);
+    assert_eq!(app.session.media.pending(), 0);
+    h.get_by_label("Close window").click();
+    h.run_steps(6);
+    let app = &mut h.state_mut().as_mut().unwrap().0;
+    assert!(!app.windows.forge.open);
+    let release = app.windows.forge.defer_library();
+    let start = h.get_by_label("Crosswalk").rect().center();
+    let end = egui::pos2(740., h.get_by_label("Mute track Bass").rect().center().y);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.event(egui::Event::PointerMoved(start + egui::vec2(14., 0.)));
+    h.run_steps(2);
+    assert_eq!(
+        egui::DragAndDrop::payload::<SoundKind>(&h.ctx).as_deref(),
+        Some(&SoundKind::Forge("Crosswalk"))
+    );
+    h.event(egui::Event::PointerMoved(end));
+    h.run_steps(2);
+    h.drop_at(end);
+    h.run_steps(3);
+    load(&mut h, release, "drop");
+    let app = &h.state().as_ref().unwrap().0;
+    assert_eq!(
+        app.files.view.favorites.as_slice(),
+        ["rizz://Forge/Crosswalk"]
+    );
+    assert_eq!(
+        app.session.settings.sound_recent.as_slice(),
+        ["rizz://Forge/Crosswalk"]
+    );
+    h.get_by_label("Apply").click();
+    h.run_steps(3);
+    let (app, id) = h.state_mut().as_mut().unwrap();
+    assert!(app.session.media.importing());
+    settle_forge(&mut app.session);
+    assert_eq!(app.session.undo_len(), depth + 1);
+    let slot = app
+        .session
+        .document()
+        .track(*id)
+        .unwrap()
+        .native_instrument()
+        .unwrap();
+    let patch: serde_json::Value = serde_json::from_str(&slot.patch_json).unwrap();
+    assert_eq!(patch["preset"], "Crosswalk");
+    h.run_steps(3);
+    assert!(!h.state().as_ref().unwrap().0.windows.forge.open);
+}
+
+#[test]
+fn browser_forge_refusal_or_blocked_delivery_never_records_recent() {
+    let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let ctx = egui::Context::default();
+    let (mut app, id) = setup(&ctx, root.path());
+    app.files.view.samples = Arc::new(vec![Sample::forge(
+        rizz_dsp::forge::presets::find("Crosswalk").unwrap(),
+    )]);
+    let request = |app: &mut RizzApp, id| {
+        app.dispatch_library(Some(LibraryAction {
+            kind: SoundKind::Forge("Crosswalk"),
+            target: LibraryTarget::Track(id),
+        }))
+        .unwrap();
+        let (track, preset) = app.take_forge_preset().unwrap();
+        app.windows.forge.choose_preset(&app.session, track, preset);
+    };
+    request(&mut app, id); // Unsaved destination.
+    assert!(app.windows.forge.take_loaded().is_none());
+    assert!(app.files.view.recent.is_empty() && app.session.settings.sound_recent.is_empty());
+    let saved = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let (s, id) = crate::windows::forge_synth(saved.path());
+    app.session = s;
+    request(&mut app, id);
+    app.library_actions(&ctx, true);
+    assert!(!app.windows.forge.open);
+    app.windows.forge.begin_test_conversion(&app.session, id);
+    request(&mut app, id); // Existing dirty draft.
+    assert_eq!(app.windows.forge.browser_draft(), Some((id, "Wobble 1/8T")));
+    assert!(app.windows.forge.take_loaded().is_none());
+    assert!(app.files.view.recent.is_empty() && app.session.settings.sound_recent.is_empty());
+}
+
+#[test]
+fn browser_forge_latest_only_rejects_stale_generation_path_and_replacement() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let ctx = egui::Context::default();
+    let (mut app, id) = setup(&ctx, dir.path());
+    app.files.view.samples = Arc::new(
+        super::super::index::combined(None, &Default::default())
+            .unwrap()
+            .samples,
+    );
+    let request = |app: &mut RizzApp, name| {
+        app.dispatch_library(Some(LibraryAction {
+            kind: SoundKind::Forge(name),
+            target: LibraryTarget::Track(id),
+        }))
+    };
+    request(&mut app, "Floor Pillow").unwrap();
+    request(&mut app, "Wobble 1/8T").unwrap();
+    assert_eq!(app.take_forge_preset(), Some((id, "Wobble 1/8T")));
+    request(&mut app, "Floor Pillow").unwrap();
+    app.files.forge.as_mut().unwrap().path = Some(dir.path().join("elsewhere.rizz"));
+    assert_eq!(app.take_forge_preset(), None);
+    request(&mut app, "Floor Pillow").unwrap();
+    app.files.forge.as_mut().unwrap().generation += 1;
+    assert_eq!(app.take_forge_preset(), None);
+    request(&mut app, "Floor Pillow").unwrap();
+    app.library_actions(&ctx, true);
+    assert_eq!(app.take_forge_preset(), None);
+    request(&mut app, "Floor Pillow").unwrap();
+    assert!(request(&mut app, "Missing preset").is_err());
+    assert_eq!(app.take_forge_preset(), None);
+    request(&mut app, "Floor Pillow").unwrap();
+    app.session.new_confirmed().unwrap();
+    assert_eq!(app.take_forge_preset(), None);
+    assert!(request(&mut app, "Floor Pillow").is_err());
+}
+
+#[test]
 fn browser_enter_assigns_inspire_to_selected_track_in_one_undo() {
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let mut h = Harness::builder()
@@ -533,6 +733,88 @@ fn browser_slot_order_is_checked_and_chain_undo_restores_document() {
     assert_eq!(app.session.undo_len(), depth + 1);
     app.session.apply(ModelAction::Undo).unwrap();
     assert_eq!(app.session.document(), &before);
+}
+
+#[test]
+fn vetoed_forge_close_cannot_discard_a_later_edit() {
+    use rizz_ui::app_shell::dialogs::GuardedAction;
+
+    let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut app =
+        RizzApp::null_audio(&egui::Context::default(), root.path().join("profile")).unwrap();
+    let (session, id) = crate::windows::forge_synth(root.path());
+    app.session = session;
+    app.shell
+        .resume_after_save(GuardedAction::Close, &mut app.session);
+    app.windows.forge.begin_test_conversion(&app.session, id);
+    assert!(app.shell.take_close_confirmed());
+    assert!(app.guard_close().unwrap_err().contains("Forge"));
+    assert!(
+        app.open_welcome_project(root.path().join("unopened.rizz"))
+            .unwrap_err()
+            .contains("Forge")
+    );
+    app.windows.forge = Default::default();
+    app.session
+        .apply(ModelAction::Edit(EditCommand::AddTrack {
+            id: TrackId::new(),
+            name: "After veto".into(),
+            color: Rgb::new(50, 90, 80),
+            index: None,
+        }))
+        .unwrap();
+    assert!(app.session.is_dirty());
+    assert!(!app.shell.request_close(&app.session));
+    assert!(app.shell.unsaved_dialog_open());
+}
+
+#[test]
+fn local_forge_edits_block_style_launch_late_open_and_project_replacement() {
+    let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut app =
+        RizzApp::null_audio(&egui::Context::default(), root.path().join("profile")).unwrap();
+    let (session, id) = crate::windows::forge_synth(root.path());
+    app.session = session;
+    clean(&app.session).unwrap();
+    let original = app.session.document().clone();
+    let path = root.path().join("song.rizz");
+    let epoch = app.session.studio_epoch();
+    app.windows.forge.begin_test_conversion(&app.session, id);
+    let launch = LibraryAction {
+        kind: SoundKind::Style("minimal"),
+        target: LibraryTarget::NewSong,
+    };
+    assert!(
+        app.dispatch_library(Some(launch))
+            .unwrap_err()
+            .contains("Forge")
+    );
+    assert!(app.files.style.is_none());
+    // Start from an empty panel, then edit locally while generation is pending.
+    app.windows.forge = Default::default();
+    app.guard_replacement().unwrap();
+    let (tx, result) = mpsc::channel();
+    app.files.style = Some(PendingStyle {
+        original: original.clone(),
+        result,
+    });
+    app.windows.forge.begin_test_conversion(&app.session, id);
+    tx.send(Ok(path.clone())).unwrap();
+    let error = app.dispatch_library(None).unwrap_err();
+    assert!(error.contains("open the new song manually"));
+    assert!(error.contains(path.to_str().unwrap()));
+    assert!(app.files.style.is_none());
+    for action in [
+        ModelAction::Command(rizz_ui::keymap::CommandId::NewProject),
+        ModelAction::OpenRecent(path.to_string_lossy().into_owned()),
+    ] {
+        app.session.requests.push(action);
+        assert!(app.actions(None).unwrap_err().contains("Forge"));
+    }
+    assert_eq!(app.session.studio_epoch(), epoch);
+    assert!(Arc::ptr_eq(app.session.document(), &original));
+    assert!(app.windows.forge.browser_draft().is_some());
+    assert_eq!(app.session.undo_len(), 0);
 }
 
 #[test]

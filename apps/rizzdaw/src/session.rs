@@ -247,6 +247,22 @@ impl Session {
         self.editor.edit_generation()
     }
 
+    pub(crate) fn commit_forge_patch(
+        &mut self,
+        request: rizz_ui::vm::forge::Request,
+        convert: bool,
+    ) -> Result<crate::media::PatchTicket, String> {
+        if self.read_only() || self.is_saving() || self.waiting_on_plugins() {
+            return Err("Finish saving or open an editable project to edit Forge".into());
+        }
+        let path = self
+            .project_path()
+            .ok_or("Save the project before editing Forge")?
+            .to_owned();
+        self.media
+            .print_forge_patch(&self.editor, &self.audio, path, request, convert)
+    }
+
     pub(crate) fn paged_source(
         &self,
         id: rizz_core::MediaId,
@@ -730,11 +746,13 @@ impl Session {
         }
         self.media.poll(&mut self.editor, &mut self.audio)?;
         let allow_forge = !self.read_only && !self.is_saving() && !self.waiting_on_plugins();
-        self.media.poll_forge(
+        if let Some((owner, slot, key)) = self.media.poll_forge(
             &mut self.editor,
             &mut self.audio,
             self.source.as_deref().filter(|_| allow_forge),
-        );
+        ) {
+            self.touch_forge_control(owner, slot, key);
+        }
         if self.paged_generation() != generation
             && self
                 .editor

@@ -433,7 +433,7 @@ impl Welcome {
                 tracing::warn!("Welcome preference: {e}");
             }
         } else if let Some(path) = song {
-            match app.session.open(path) {
+            match app.open_welcome_project(path) {
                 Ok(()) => self.page = Page::Tour(0),
                 Err(e) => self.message = e,
             }

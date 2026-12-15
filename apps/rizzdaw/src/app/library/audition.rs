@@ -1,10 +1,69 @@
-//! Render the same short Prism phrase through the requested native path.
+//! Render native patches or a short Prism phrase through the requested effect.
 //! This runs on the existing cancellable library decoder, never the audio thread.
 use super::{Audio, SoundKind};
 use crate::midi::{Tone, synth};
 use rizz_core::{ConstantTempoMap, TempoBpm, processor::ParamBlock};
 use rizz_dsp::{chains, clocked::Effect};
 use std::sync::atomic::{AtomicBool, Ordering};
+
+pub(super) fn forge(name: &str, root: u8, bpm: f64, cancel: &AtomicBool) -> Result<Audio, String> {
+    use rizz_core::{Ticks, TimeMap};
+    use rizz_engine::{forge_node::ForgeNode, forge_patch::RecipeBanks, forge_score::CompiledNote};
+    const RATE: u32 = 48000;
+    const BLOCK: usize = 512;
+    let check = || {
+        if cancel.load(Ordering::Relaxed) {
+            Err("Preview cancelled")
+        } else {
+            Ok(())
+        }
+    };
+    check()?;
+    let preset = rizz_dsp::forge::presets::find(name).ok_or("Unknown Forge preset")?;
+    let map = ConstantTempoMap::new(TempoBpm::new(bpm).map_err(|e| e.to_string())?, RATE)
+        .map_err(|e| e.to_string())?;
+    // Preserve pitch class, choosing the octave nearest the browser root in
+    // the suggested register. Bass voices start in the low octave.
+    let [lo, hi] = preset.key_range;
+    let key = (lo..=hi)
+        .filter(|k| k % 12 == root % 12)
+        .min_by_key(|k| k.abs_diff(if preset.has_macros() { lo } else { root }))
+        .ok_or("No matching key in preset range")?;
+    let tail = RATE as usize / 4;
+    let hold = (map.ticks_to_samples(Ticks(3840)).get() as usize)
+        .min(super::MAX_SECONDS * RATE as usize - tail);
+    let note = CompiledNote {
+        start: 0,
+        off: hold as i64,
+        note_tick: 0,
+        lane: 0,
+        key,
+        velocity: 100,
+    };
+    let patch = RecipeBanks::default().bind(&preset.patch_json())?;
+    check()?;
+    let mut node =
+        ForgeNode::prepare(map, patch, &[note]).map_err(|e| format!("Forge preview: {e:?}"))?;
+    let mut frames = vec![[0.; 2]; hold + tail];
+    let (mut left, mut right) = ([0.; BLOCK], [0.; BLOCK]);
+    for (block, out) in frames.chunks_mut(BLOCK).enumerate() {
+        check()?;
+        let at: [i64; BLOCK] = std::array::from_fn(|i| (block * BLOCK + i) as i64);
+        node.render(&at[..out.len()], &mut left, &mut right);
+        for (i, sample) in out.iter_mut().enumerate() {
+            *sample = [left[i], right[i]];
+        }
+    }
+    check()?;
+    if node.invalid_samples() != 0 {
+        return Err("Invalid Forge preview samples".into());
+    }
+    // Taper any long release still sounding at the preview limit.
+    for (i, sample) in frames.iter_mut().rev().take(480).enumerate() {
+        *sample = sample.map(|x| x * (i as f32 / 480.));
+    }
+    Ok(Audio::new(frames, RATE, false, preset.name.into()))
+}
 
 pub(super) fn effect(
     kind: SoundKind,

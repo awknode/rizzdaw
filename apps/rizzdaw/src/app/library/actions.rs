@@ -17,6 +17,25 @@ pub(super) struct PendingStyle {
     result: mpsc::Receiver<Result<PathBuf, String>>,
 }
 
+pub(super) struct PendingForge {
+    original: std::sync::Weak<Document>,
+    generation: u64,
+    epoch: u64,
+    path: Option<PathBuf>,
+    track: rizz_core::TrackId,
+    preset: &'static str,
+}
+
+impl PendingForge {
+    fn current(&self, session: &Session) -> bool {
+        self.epoch == session.studio_epoch()
+            && Some(self.generation) == session.edit_generation()
+            && self.path.as_deref() == session.project_path()
+            && self.original.ptr_eq(&Arc::downgrade(session.document()))
+            && session.document().track(self.track).is_some()
+    }
+}
+
 fn clean(session: &Session) -> Result<(), String> {
     if session.is_dirty()
         || session.is_saving()
@@ -52,10 +71,42 @@ fn create(root: PathBuf, cli: PathBuf) -> Result<PathBuf, String> {
 }
 
 impl RizzApp {
+    /// Drain once after `library_actions`. This requests a draft only; the
+    /// Forge editor owns verified admission, rendering and publication.
+    pub fn take_forge_preset(&mut self) -> Option<(rizz_core::TrackId, &'static str)> {
+        let request = self.files.forge.take()?;
+        (request.current(&self.session) && self.forge_browser_ready())
+            .then_some((request.track, request.preset))
+    }
+
+    fn forge_browser_ready(&self) -> bool {
+        !self.session.read_only()
+            && !self.session.is_saving()
+            && !self.session.media.importing()
+            && self.session.recovery_path().is_none()
+            && self.files.style.is_none()
+    }
+
     /// Drain once after the workspace paints. A locked frame discards input
     /// and postpones opening generated projects until the next safe frame.
     pub fn library_actions(&mut self, ctx: &egui::Context, blocked: bool) {
         let action = LibraryAction::take(ctx);
+        if action.is_some()
+            || self.files.style.is_some()
+            || ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            self.windows.forge.cancel_requested();
+        }
+        if action.is_some()
+            || ctx.input(|i| i.key_pressed(egui::Key::Escape))
+            || self
+                .files
+                .forge
+                .as_ref()
+                .is_some_and(|p| !p.current(&self.session))
+        {
+            self.files.forge = None;
+        }
         let epoch = self.session.studio_epoch();
         if self
             .files
@@ -63,6 +114,7 @@ impl RizzApp {
             .replace(epoch)
             .is_some_and(|previous| previous != epoch)
         {
+            self.files.forge = None;
             self.files.stop();
             self.files.view.wave = None;
             if egui::DragAndDrop::payload::<SoundKind>(ctx).is_some() {
@@ -80,10 +132,12 @@ impl RizzApp {
             || self.shell.unsaved_dialog_open()
             || self.shell.palette_open()
         {
+            self.files.forge = None;
+            self.windows.forge.cancel_requested();
             return;
         }
         if let Some(LibraryAction {
-            kind: SoundKind::MusicRack(_),
+            kind: SoundKind::MusicRack(_) | SoundKind::Forge(_),
             target,
         }) = action
         {
@@ -114,7 +168,11 @@ impl RizzApp {
                 let same = Arc::ptr_eq(&pending.original, self.session.document());
                 self.files.style = None;
                 let path = result.map_err(|_| "Style worker interrupted")??;
-                if !same || clean(&self.session).is_err() || action.is_some() {
+                if !same
+                    || clean(&self.session).is_err()
+                    || action.is_some()
+                    || self.windows.forge.guard_replacement(&self.session).is_err()
+                {
                     return Err(format!(
                         "Project changed; open the new song manually: {}",
                         path.display()
@@ -128,6 +186,7 @@ impl RizzApp {
         let Some(LibraryAction { kind, target }) = action else {
             return Ok(());
         };
+        self.files.forge = None;
         self.files.stop();
         if matches!(kind, SoundKind::MusicRack(_) | SoundKind::DrumKit(_)) {
             if self.session.read_only()
@@ -171,6 +230,7 @@ impl RizzApp {
                 if kind != SoundKind::Style("minimal") {
                     return Err("Unknown style".into());
                 }
+                self.windows.forge.guard_replacement(&self.session)?;
                 clean(&self.session)?;
                 if self.files.style.is_some() {
                     return Err("A song is already being created".into());
@@ -191,6 +251,42 @@ impl RizzApp {
             }
         };
         match (kind, target, slot) {
+            (SoundKind::Forge(name), DeviceTarget::Track(id), None) => {
+                if !self.forge_browser_ready() {
+                    return Err("Finish pending work before opening Forge".into());
+                }
+                if !self.files.view.samples.iter().any(|s| s.kind == kind)
+                    || rizz_dsp::forge::presets::find(name).is_none()
+                {
+                    return Err("Forge preset no longer in catalog".into());
+                }
+                let doc = self.session.document();
+                let track = doc.track(id).ok_or("Missing Forge destination track")?;
+                rizz_engine::freeze::ensure_editable(track)?;
+                if let Some(raw) = track.passthrough().as_json() {
+                    let fields: serde_json::Value =
+                        serde_json::from_str(raw).map_err(|_| "Unreadable track metadata")?;
+                    if fields.get("org.rizzdaw.forge").is_some() {
+                        return Err(
+                            "Open the verified Forge project before editing this track".into()
+                        );
+                    }
+                }
+                self.files.forge = Some(PendingForge {
+                    original: Arc::downgrade(doc),
+                    generation: self
+                        .session
+                        .edit_generation()
+                        .ok_or("Finish the current edit before opening Forge")?,
+                    epoch: self.session.studio_epoch(),
+                    path: self.session.project_path().map(ToOwned::to_owned),
+                    track: id,
+                    preset: name,
+                });
+                // The panel still has to admit the track and load the preset.
+                return Ok(());
+            }
+            (SoundKind::Forge(_), _, _) => return Err("Drop Forge presets onto a track".into()),
             (SoundKind::MusicRack(name), DeviceTarget::Track(id), None) => {
                 let rack = super::racks::music(name)?;
                 let track = self.session.document().track(id).ok_or("Missing track")?;
@@ -217,7 +313,7 @@ impl RizzApp {
         Ok(())
     }
 
-    fn remember_native(&mut self, kind: SoundKind) {
+    pub(in crate::app) fn remember_native(&mut self, kind: SoundKind) {
         if let Some(item) = self.files.view.samples.iter().find(|s| s.kind == kind) {
             let path = item.path.clone();
             self.files.remember(&path);

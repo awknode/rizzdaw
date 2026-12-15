@@ -22,7 +22,10 @@ impl Opener {
 
 impl RizzApp {
     fn ready_for_picker(&self) -> bool {
-        self.project_ready() && !self.files.creating_song() && !self.link.preparing_preview()
+        self.project_ready()
+            && !self.files.creating_song()
+            && !self.link.preparing_preview()
+            && self.windows.forge.guard_replacement(&self.session).is_ok()
     }
 
     pub(super) fn pick_trusted_project(&mut self) -> Result<(), String> {

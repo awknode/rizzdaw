@@ -12,6 +12,9 @@ use super::{
 
 const AQUA: Color32 = theme::TRACK_COLORS[8];
 const ROW_HEIGHT: f32 = 40.;
+const ROOTS: [&str; 12] = [
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
 const DRAG_HINT: &str = "Drag to Arrange or Sampler";
 const NO_AUDIO: &str = "Preview disabled under null audio";
 const ADD_HINT: &str = "Add at playhead on selected track";
@@ -21,6 +24,7 @@ pub enum SoundKind {
     Device(rizz_core::BuiltinKind),
     Chain(&'static str),
     Inspire(&'static str),
+    Forge(&'static str),
     MusicRack(&'static str),
     DrumKit(&'static str),
     Style(&'static str),
@@ -41,6 +45,7 @@ pub struct Sample {
     pub key: String,
     pub tags: String,
     pub directory: String,
+    forge: Option<&'static rizz_dsp::forge::presets::Preset>,
     search: String,
 }
 
@@ -54,6 +59,7 @@ impl Sample {
             directory: directory.into(),
             search: normalize(relative),
             kind: SoundKind::Audio,
+            forge: None,
             category: "Samples".into(),
             factory: false,
             bpm: None,
@@ -127,7 +133,7 @@ pub(in crate::app_shell) struct Results {
     sort: usize,
 }
 
-const CATEGORIES: [&str; 12] = [
+const CATEGORIES: [&str; 13] = [
     "All types",
     "Samples",
     "Loops",
@@ -140,6 +146,7 @@ const CATEGORIES: [&str; 12] = [
     "Inspire",
     "Styles",
     "Racks",
+    "Forge",
 ];
 const SHELVES: [&str; 5] = ["All files", "Factory", "User", "Favorites", "Recent"];
 
@@ -200,6 +207,8 @@ impl Results {
                 let group = match self.sort {
                     2 => normalize(&item.category),
                     3 => normalize(&item.key),
+                    4 => normalize(item.forge.map_or(item.tags.as_str(), |p| p.genre)),
+                    5 => normalize(item.forge.map_or(item.tags.as_str(), |p| p.character)),
                     _ => String::new(),
                 };
                 (group, normalize(&item.name), i)
@@ -344,20 +353,20 @@ impl Results {
         ui.horizontal(|ui|{
             ui.spacing_mut().item_spacing.x=4.;
             ui.add_space(6.);
-            let order=["Source order","Name","Type","Key"];
+            let order=["Source order","Name","Type","Key","Genre","Character"];
             let width=(ui.available_width()-78.).clamp(64.,120.);
             let sort=egui::ComboBox::from_id_salt("browser sort").width(width).truncate().selected_text(order[self.sort]).show_ui(ui,|ui|{
                 for (i,label) in order.into_iter().enumerate(){ui.selectable_value(&mut self.sort,i,label);}
             }).response;
             ui.ctx().accesskit_node_builder(sort.id,|n|n.set_label(format!("Sort by: {}",order[self.sort])));
-            let notes=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+            let notes=ROOTS;
             let mut key=SoundKind::audition_key(ui.ctx());
             let pitch=egui::ComboBox::from_id_salt("preview note").width(48.).truncate().selected_text(notes[(key%12) as usize]).show_ui(ui,|ui|{
                 for (i,label) in notes.into_iter().enumerate(){ui.selectable_value(&mut key,60+i as u8,label);}
-            }).response.on_hover_text("Inspire audition note");
-            ui.ctx().accesskit_node_builder(pitch.id,|n|n.set_label(format!("Inspire audition note: {}",notes[(key%12) as usize])));
+            }).response.on_hover_text("Inspire and Forge audition root");
+            ui.ctx().accesskit_node_builder(pitch.id,|n|n.set_label(format!("Audition root: {}",notes[(key%12) as usize])));
             ui.ctx().data_mut(|m|m.insert_temp(egui::Id::unique("audition root"),key));
-            ui.small("?").on_hover_text("Combine type:inspire, genre:house, character:dusty or key:Am with words. Recent always shows the latest items first.");
+            ui.small("?").on_hover_text("Combine type:forge, bank:wobble, genre:dubstep, character:growl or key:C1 with words. Recent always shows the latest items first.");
         });
         let favorites = Arc::downgrade(&view.favorites);
         let recent = Arc::downgrade(&view.recent);
@@ -591,6 +600,7 @@ impl Sample {
             SoundKind::Device(_)
                 | SoundKind::Chain(_)
                 | SoundKind::Inspire(_)
+                | SoundKind::Forge(_)
                 | SoundKind::MusicRack(_)
                 | SoundKind::DrumKit(_)
                 | SoundKind::Style(_)
