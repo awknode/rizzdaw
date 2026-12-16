@@ -668,3 +668,34 @@ reached 10 ms on 181 / 217 / 210 of 600 calls (608/1,800).
 These are independent elapsed-time windows. The 39.967× median remains
 below 40×. Heavy misses the deadline even on average in all three ordinary
 windows. Neither private optimization trial is included in this pin.
+
+## Direct-input trial · `eb2b94fc` · 2026-12-16
+
+**Keep private.** In the three ordinary release runs J1 met the ≤5% core
+budget each time but missed 40× each time. Heavy averaged more than the
+10 ms deadline in all three runs. The elapsed windows below are independent
+of the `7607e14c` windows and do not establish a speedup.
+
+| Fixture / pass | Offline × | Mean ms | Core % | p95 ms | p99 ms | p99.9 ms | Max ms | ≥10 ms / 600 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| J1 / 1 | 35.933 | 0.297009 | 2.970 | 0.388144 | 1.247543 | 4.375001 | 4.375001 | 0 |
+| J1 / 2 | 38.266 | 0.407392 | 4.074 | 0.723708 | 3.612370 | 15.292682 | 15.292682 | 2 |
+| J1 / 3 | 39.798 | 0.241776 | 2.418 | 0.271665 | 0.300961 | 0.579328 | 0.579328 | 0 |
+| Heavy / 1 | 1.002 | 10.286619 | 102.866 | 14.382897 | 18.036783 | 28.152801 | 28.152801 | 184 |
+| Heavy / 2 | 0.995 | 10.485809 | 104.858 | 16.188573 | 22.171338 | 34.686595 | 34.686595 | 192 |
+| Heavy / 3 | 0.925 | 10.467638 | 104.676 | 15.061524 | 22.451832 | 39.690560 | 39.690560 | 191 |
+
+Pooled diagnostics, 20 × 600 callbacks each, nearest rank:
+
+| Fixture | p95 ms | p99 ms | p99.9 ms | Max ms | ≥10 ms / 12,000 |
+|---|---:|---:|---:|---:|---:|
+| J1 | 0.335035 | 0.643550 | 3.833113 | 8.467919 | 0 |
+| Heavy | 13.327917 | 18.230774 | 27.577238 | 48.102854 | 2,798 |
+| Dry | 7.845158 | 11.510070 | 18.579462 | 45.676299 | 205 |
+
+`nl1-directmask-dcfec209be` on tree `bb48311f6eeb0a5be261fde55d6449d8a716225a`:
+141 test executions passed, three ignored. Engine and perf strict Clippy,
+debug and release Forge nodes, automation, host handover, stereo, RT safety,
+transport, routing time and rate-pattern checks passed. The 20 stereo files
+and all 243 focus identities matched. Log SHA-256
+`aecf22250f3e8767d0d76bba4fed921496ce0c80eaa30f2f11bc83a6dd42b2a2`.

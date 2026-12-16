@@ -364,7 +364,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | G3 | T-292 | Studio + lead | Audio | review | NL2 `3cfc64a9` from `800e9fbf`. House, techno and UK garage. K7 schedules, generation, blank inserts and repeated renders passed at `ac5f9ca7` |
 | G4 | T-293 | Effects + lead | Audio | review | NL2 `a65a2d7c` from `800e9fbf`. Trap and future bass, pitch steps before K4. Generation, blank inserts and repeated renders passed at `ac5f9ca7` |
 | K5 | T-294 | Audio + lead | Studio + Effects | review | NL2 `e41d94d6` passed the [targeted rerun and linked worker checks](#k5--private-nl2-verification), including stereo replay, incompatible edges and substituted WAV rejection |
-| K4 | T-295 | Studio + lead | Audio | review | NL2 `4dbb8d4d` from `800e9fbf`. Independently reviewed draft and test-only pattern v2 wire validator. 16 offline and 12 prototype cases. Production admission, ownership, playback and editing pending |
+| K4 | T-295 | Studio + lead | Audio | review | NL2 `4dbb8d4d` → `7075de11`. Independently reviewed draft and test-only pattern v2 wire validator. 16 offline, 12 prototype, three catalog and 14 synth cases. Production admission, ownership, playback and editing pending |
 | G5 | T-296 | Effects | Audio | active | NL2 `8c09c4cf`: [six masters and 48 backing files](#g5--master-and-backing-comparison) matched. Shared Keys processing, stochastic noise, K5 Arp and listening pending |
 
 ### Effects and styles design, routing graph · local acceptance
@@ -1750,3 +1750,38 @@ requirement. [J8 CPU](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-77
 was 2.66% docked vs 1.63% detached (reported ratio 0.612 ≤ 1.35) in two
 45-second windows with playback requested by simulated keystroke. Mixed DPI
 125%/150% remains uncovered. These are host reports, pending raw receipts.
+
+### Linux experiments and Windows review · 2026-12-16
+
+- **V13:** [direct-input trial](../evidence/T-277-review-linux.md#direct-input-trial--eb2b94fc--2026-12-16)
+  `eb2b94fc` stays private: 141 passes, 20 exact stereo files and 243 focus
+  matches; J1 median 38.266×, Heavy late on 567/1,800 ordinary callbacks.
+- **K4:** published `task/T-295-nl-k4` at `7075de11`. Only the new engine
+  integration test changed. `cargo test --locked -p rizz-engine --test
+  k4_catalog --test synth --no-fail-fast -- --test-threads=1` passed 3 + 14.
+  `cargo clippy --locked -p rizz-engine --test k4_catalog -- -D warnings`
+  passed (four existing unused workspace dependency warnings). Checked 107
+  names and 104 overrides, malformed vs unknown tones, and 31,000 stereo
+  frames per partial/empty v1 override against the resolved tone at different
+  block sizes. Production v2 remains pending.
+- **[Q2/Q3](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7760345877):**
+  Windows reports 4/4 isolated raw cases at `ddb24a7c`, output handles
+  248/248/248 and input 248/250/250 (baseline/50/150). Await the remaining
+  series, actual rejected format and recovery log. At `9e555638`, fallback
+  priority 15 on both directions; 5/6 passed. Input/normal faulted under
+  load. Preserve the failure beside the isolated retry; cause unresolved.
+- **[Q4](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7760460800):**
+  Windows reports zero arch–soft sample differences on the three showcases,
+  native/arch/soft 5.630×/4.387×/4.401× and elapsed penalties 11.57%/14.23%.
+  Both exceed 3%. Verify six raw timings per mode and `median_s` arithmetic
+  before drawing cross-host conclusions. Compare both captures at `bb4a8f88`.
+  The Windows preview gate hit paging-file error 1455; a rerun is pending.
+- **[Devices review](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7760486789):**
+  verified four native artifacts from `1155d67c` via `a7eb0e01`. Compared
+  the Windows reference to the `a505d58a` render `ddc236b6…`: 9,785 changed
+  pixels (5,877 red in the diff), all inside x `[996,1219)`, y `[432,649)`.
+  Attack moved up; Release, Makeup, Mix and Detector fill row two. Key,
+  Key high-pass and Key cutoff are legible on row three (internal/off/80 Hz).
+  Same bounds and layout as the approved Linux change. Recommend a separate
+  one-image Windows decision after matching the current pin. W2 scope still
+  covers only the prior six tests.
