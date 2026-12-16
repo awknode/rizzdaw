@@ -315,7 +315,7 @@ pub fn decode_file_bounded(
     }
     let file = File::open(path)?;
     let mss = MediaSourceStream::new(Box::new(file), MediaSourceStreamOptions::default());
-    decode_stream_limited(path, mss, None, Some(limit), progress)
+    decode_stream_limited(path, mss, None, None, Some(limit), progress)
 }
 
 pub(crate) fn decode_snapshot(
@@ -337,13 +337,14 @@ fn decode_stream(
     preview: Option<(Preview, &AtomicBool)>,
     progress: &mut dyn FnMut(f32) -> bool,
 ) -> Result<DecodedAudio, MediaError> {
-    Ok(decode_stream_limited(path, mss, expected, None, progress)?.audio)
+    Ok(decode_stream_limited(path, mss, expected, preview, None, progress)?.audio)
 }
 
 fn decode_stream_limited(
     path: &Path,
     mss: MediaSourceStream,
     expected: Option<&rizz_core::MediaRef>,
+    preview: Option<(Preview, &AtomicBool)>,
     limit: Option<DecodeLimit>,
     progress: &mut dyn FnMut(f32) -> bool,
 ) -> Result<BoundedDecode, MediaError> {
