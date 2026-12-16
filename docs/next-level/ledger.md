@@ -2134,3 +2134,8 @@ The [test-only follow-up](../evidence/T-269-review-linux.md) passed five
 isolated runs and both grouped cases on the Linux preview plus the test.
 [Requested Windows confirmation and a rolling seek check](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7786851271).
 The published `5cb2f0dc` predates this follow-up. U2 remains one accepted card.
+
+[Windows confirmed](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7787118635)
+the same `8c8452d5` tree, five isolated passes and two grouped passes. This
+closes the Sampler test follow-up. The same-generation seek issue is separate:
+Windows confirmed that transport position advances during compensation padding.

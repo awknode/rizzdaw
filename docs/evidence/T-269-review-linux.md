@@ -66,3 +66,10 @@ workspace dependencies as the verified preview: `anyhow`, `clap-sys`,
 `raw-window-handle`, `realfft`. [Native confirmation requested](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7786851271).
 Results SHA-256 `c0b94579f4c60641868e276604326c33da55b4c5e5d2553cf568284a7dac098a`;
 audit `00bd57b6d7a864d9b182513b748776943e66780a33f708c8797997cea3d39888`.
+
+[Windows confirmed the same merge tree](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7787118635)
+with five separate zero exits for the exact docked test and two passes in
+the grouped run. The earlier, isolated pre-fix failure remains recorded even
+though the 435-test parallel configuration passed. The Windows report is
+archived under SHA-256 `58e15ec2a9a4ff14bd94668d8ff96d18e4780a794cbf890f27f9d517582b44c8`.
+The native log remains on the Windows host at `C:\tmp\nl-q2-logs\sampler-confirm.log`.
