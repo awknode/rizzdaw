@@ -4968,9 +4968,9 @@ mod tests {
         assert!(patch.device_keys.iter().all(|key| key.device != device));
 
         // The routing contract exposes exactly the keyable compressor/gate/
-        // pump family. Squash has an internal keyed processor mode but is not
-        // in `supports_key`, so it must not grow a routing jack here.
-        for add in ["pump", "gate"] {
+        // pump/squash family: upstream `130a8b0a` routed Squash through the
+        // shared external detector capability, so it carries a KEY jack too.
+        for add in ["pump", "gate", "squash"] {
             rt.click(&format!("fx-add-{add}"));
             let device = rt.state.song.doc().tracks()[1].devices()[0].id();
             assert!(
@@ -4979,9 +4979,6 @@ mod tests {
             );
             rt.click("fx-remove");
         }
-        rt.click("fx-add-squash");
-        let squash = rt.state.song.doc().tracks()[1].devices()[0].id();
-        assert!(rt.find(&key_badge_key(squash)).is_none());
         Ok(())
     }
 }
