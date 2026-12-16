@@ -808,6 +808,41 @@ fn live_marker_survives_short_loops_and_waits_for_the_actual_winning_plan() {
 }
 
 #[test]
+fn direct_seek_and_a_rejected_command_do_not_leak_or_strand_the_marker() {
+    use rizz_core::engine_api::{SinkError, TransportCmd};
+
+    let mut p = Proj::new();
+    let pan = builtin(BuiltinKind::GainPan);
+    let id = pan.id();
+    let t = hard_left(track(vec![])).with_devices(vec![pan.into()]);
+    p.add_track(modulated(t, vec![slot(1, &[id], "pan", 0.25)]));
+    let plan = fresh(&p, 64);
+    let mut driver = OfflineRenderer::new(plan.clone(), 64).unwrap();
+    let live = |d: &mut OfflineRenderer| {
+        d.handle_mut()
+            .live_modulation(&plan, id, "pan")
+            .and_then(|r| r.target_plain)
+    };
+    guarded(&mut driver, 64);
+    assert_eq!(live(&mut driver), Some(0.5));
+    driver.start_at(1000); // second half of the 1/64 square at 120 BPM
+    assert_eq!(live(&mut driver), None);
+    guarded(&mut driver, 1);
+    assert_eq!(live(&mut driver), Some(-0.5));
+
+    for _ in 0..plan.config().command_queue_capacity {
+        driver.handle_mut().transport(TransportCmd::Play).unwrap();
+    }
+    assert_eq!(
+        driver.handle_mut().transport(TransportCmd::Stop),
+        Err(SinkError::QueueFull)
+    );
+    assert_eq!(live(&mut driver), None);
+    guarded(&mut driver, 1);
+    assert_eq!(live(&mut driver), Some(-0.5));
+}
+
+#[test]
 fn delayed_lanes_sum_before_clamping_across_loops_and_swaps() {
     let mut p = Proj::new();
     let pan = builtin(BuiltinKind::GainPan);

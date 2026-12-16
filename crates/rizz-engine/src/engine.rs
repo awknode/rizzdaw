@@ -463,6 +463,8 @@ impl Engine {
     /// thread runs elsewhere; the engine is `&mut`).
     pub fn set_position_samples(&mut self, pos: i64) {
         self.prepared.invalidate();
+        // Direct driver seeks bypass the handle's transport queue.
+        self.receipt.rolling.store(0, Ordering::Release);
         self.transport.seek_samples(pos);
     }
 
