@@ -620,6 +620,37 @@ Each fixture has 20 fresh windows of 32 warm-up and 600 measured callbacks.
 The counts include equality. The production deadline uses a strict comparison.
 These are elapsed times, not measurements of device xruns. V13 remains open.
 
+### Windows comparison at the same revision · `a505d58a`
+
+The [Windows operator's 15 ordinary and three pooled rows](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7758734653)
+were collected on Windows 11 build 26300, i7-14650HX, rustc 1.100.1 MSVC,
+release, with compilation idle. Linux re-parsed both hosts' rows using the
+same fixture, window size, nearest-rank, deadline-count, mean/core and
+worst-frame checks. This is a review of the supplied measurements.
+
+| Windows J1 pass | Offline | Mean ms | Core | ≥10 ms / 600 |
+|---|---:|---:|---:|---:|
+| 1 | 51.351× | 0.149291 | 1.493% | 0 |
+| 2 | 50.413× | 0.168764 | 1.688% | 0 |
+| 3 | 60.601× | 0.154372 | 1.544% | 0 |
+
+| Windows pooled | p95 ms | p99 ms | p99.9 ms | Max ms | ≥10 ms / 12,000 |
+|---|---:|---:|---:|---:|---:|
+| J1 | 0.212800 | 0.295300 | 0.510900 | 0.885100 | 0 |
+| Heavy | 6.963900 | 8.812800 | 10.521000 | 13.275200 | 35 |
+| Dry | 4.068600 | 5.651900 | 6.828600 | 7.230500 | 0 |
+
+Windows J1 met both performance targets in 3/3 ordinary windows. Heavy's
+ordinary means were 5.996180, 5.698641 and 6.067614 ms, with one deadline
+miss in 1,800 calls. The separate pooled miss rates were 0.292% on Windows
+and 19.867% on Linux. Hardware and runtime conditions differ. The Heavy
+deadline remains open. These harness timings do not measure physical audio
+delivery. The later `7607e14c` build needs its own Windows measurements.
+
+SHA-256 of the two verbatim fenced blocks, LF endings including final LF:
+ordinary `a635b3a5c79f62615b3db5cfcfbfc9f196ef627e70c6682cdad603441d32e02b`;
+pooled `84cbedb997bd519f9383e72f888ca79db68f33bad1812f92038d0ca02d65b15f`.
+
 ## Shared frontend checkpoint · `7607e14c`
 
 Linux, 48 kHz, 480 frames per callback. The [18 ordinary and pooled
