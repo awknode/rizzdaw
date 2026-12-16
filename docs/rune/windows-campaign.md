@@ -437,3 +437,28 @@ Scripted against the release binary with a seeded corpus location
 - Portable package rerun on the final build: 36.8 MB zip, copied
   out-of-tree, launches and renders scenes independently (Night Market
   demo included).
+
+## Wave 3 — control surfaces, macro lanes, Forge (complete)
+
+Merged into `task/windows-rune-nl1` at `c4913f2c` (three merge commits:
+`034cce8b` lanes, `8b2f8205` rings/keys, `c4913f2c` forge).
+
+- W3A `task/rune-w3-controls`: modulation rings on pedal knobs using
+  authoritative `RenderPlan::modulation_range` data (outer travel arc,
+  end ticks, automation-aware base dot, separate a11y speech); KEY input
+  jacks on Compressor/Gate/Pump with anchored source picker; key bindings
+  unbind atomically inside the same undo entry on device remove/move.
+- W3B `task/rune-w3-lanes`: rack macro automation lanes with offline
+  editing and live write-pass capture via the existing
+  `RenderPlan::preview_macro` lease (no new engine APIs); Read/Touch/
+  Latch/Write modes; NL1-compatible punch merge with guard points.
+- W3C `task/rune-w3-forge`: Forge factory-preset browser with offline
+  audition rendering (real MIDI note in preset key range), arrangement
+  drag/drop targeting, pedal enclosure with preset-derived macro init,
+  honest opaque/print states.
+
+Merged-tree gates at `c4913f2c`: 292/292 tests, clippy zero warnings,
+release build, 8/8 acceptance. One trivial conflict (knob_face signature
+union, Forge passes None for modulation). Known open item: capture.py
+arrangement/session tree_check failures reported by W3C (focus budget
+101 > 24) — needs triage, possibly pre-existing drift or wave regression.
