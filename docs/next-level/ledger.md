@@ -2125,3 +2125,12 @@ acknowledgment or a rolling seek. Studio still checks just `enabled` and
 Both engine regression names were verified in the hash-checked `5cb2f0dc`
 workspace log; the relevant engine files are identical at both pins.
 Report SHA-256 `acfac078f424ebea108a3d650940e46d5956a26faf1974dcf7264397e27919c7`.
+
+### U2 · isolated drag regression · 2026-12-16
+
+Fast-forwarded `task/T-269-nl-u2` from `159aa785` to
+`fd3ec98671853052a67cbdab0faa995ec72e9e00` and verified the live ref.
+The [test-only follow-up](../evidence/T-269-review-linux.md) passed five
+isolated runs and both grouped cases on the Linux preview plus the test.
+[Requested Windows confirmation and a rolling seek check](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7786851271).
+The published `5cb2f0dc` predates this follow-up. U2 remains one accepted card.

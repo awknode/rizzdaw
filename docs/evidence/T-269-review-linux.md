@@ -37,3 +37,32 @@ cap applies to retained samples; decoder scratch space is additional.
 Truncation may be undetectable when the container has no reliable length.
 Native device playback and keyboard focus at mixed display scales still
 need [Windows verification](../handoff/next-level-nl1-windows.md).
+
+## Sampler Recent acknowledgment · `fd3ec986` · 2026-12-16
+
+Windows [reported an intermittent failure in isolation](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7785369952).
+The Sampler panel can install a decoded file after the app drains browser
+receipts but before Studio publishes its draft. Checking Recent as soon as
+the draft is ready can therefore miss the receipt. The test now drives one
+more frame for both origins. A Files drag still adds exactly one path;
+an OS drop over the floating Sampler still adds none. Replacement, track
+count and media assertions stay in force.
+
+`git merge-tree --write-tree 5cb2f0dc fd3ec986` produced
+`8c8452d5774832f6d8ae1a7e10d8b0c16b7b0736`. The only delta from the
+published preview is four lines in `apps/rizzdaw/src/app/sample_drop/tests.rs`.
+The initial build was deferred before compilation at 9.5 GiB free.
+`nl1-drop-ack-fd3ec98671-admit` ran the same commands under Xvfb:
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check` | Passed |
+| `cargo test --locked -p rizzdaw --lib -- app::sample_drop::tests::docked_files_drag_and_replace_guard --exact --test-threads=1` | 5/5 separate runs |
+| `cargo test --locked -p rizzdaw --lib -- app::sample_drop::tests:: --test-threads=1` | 2/2, both origins |
+| `cargo clippy --locked -p rizzdaw --lib --tests -- -D warnings` | Passed |
+
+All seven Cargo test/lint invocations reported the same four unused
+workspace dependencies as the verified preview: `anyhow`, `clap-sys`,
+`raw-window-handle`, `realfft`. [Native confirmation requested](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7786851271).
+Results SHA-256 `c0b94579f4c60641868e276604326c33da55b4c5e5d2553cf568284a7dac098a`;
+audit `00bd57b6d7a864d9b182513b748776943e66780a33f708c8797997cea3d39888`.
