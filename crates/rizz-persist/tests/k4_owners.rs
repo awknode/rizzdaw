@@ -2,8 +2,14 @@
 mod common;
 #[path = "../../rizz-score-wire/tests/k4/mod.rs"]
 mod k4;
+#[path = "k4/legacy.rs"]
+mod legacy;
 #[path = "k4/owners.rs"]
 mod owners;
+#[path = "../../rizz-score-wire/tests/k4/project_v1.rs"]
+mod project_v1;
+#[path = "k4/writers.rs"]
+mod writers;
 
 use common::{TestCodec, id, sample_document};
 use owners::{FROZEN, LIVE, restore, tokens};
