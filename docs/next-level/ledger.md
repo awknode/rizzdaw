@@ -2019,9 +2019,22 @@ changed exactly the seven W2 PNGs, `0e26e5e33114a150c0e9836e7fb3bc28c307a238`
 only Devices. The new PNG matches the reviewed bytes and decoded RGBA.
 Windows [reported](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7780181452)
 the exact Devices and compressor layout tests plus 19/19 shell tests passed
-with updates disabled. Standalone `check.ps1` pending. The Windows lane
-is investigating a separate main-thread stack overflow while creating a
-floating Rune window before first render, reproducible on mixer and browser.
+with updates disabled. The [standalone `check.ps1` gate](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7780333917)
+then passed at `0e26e5e3`, including `test-fault`, deny and cleanroom.
+
+Windows reported a successful workspace check and 121/121 studio tests
+after merging `9c193f13` with `0e26e5e3` at `843f89ec` and updating the
+Squash key test at `4e333237`. The subsequent published Rune merge
+`4e60cbc0e9ec2e6de900942140181670e55d05ab` has parents `4e333237` and
+`5cb2f0dc`. Its tree `b5820e0104168331da501b3f47fe623cd9ab5534` matches
+`git merge-tree --write-tree 4e333237 5cb2f0dc`. Compared with `5cb2f0dc`,
+only the eight verified PNGs differ under `crates`, `apps`, `scripts`,
+`tests`, `benches` and the root Cargo files. The shared decoder is intact.
+Receipt `281298f5367fddcce93d443cd99fd40a2f63db147121bd46a9000ed378b5af8a`.
+This tree still uses Rune's local macro capture and the preview decode and
+hash are separate reads. Windows is investigating a main-thread stack
+overflow when floating the mixer or browser before the first view render.
+
 The `5cb2f0dc` Pressure Lock regression postdates this gate. Remain at 58/64
 NL1, 58/98 overall: the two journey fixes confirm existing work. Heavy
 still has deadline misses. Q2, Q4, G1, A6 and D1 need separate evidence.
