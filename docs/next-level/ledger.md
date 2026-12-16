@@ -364,7 +364,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | G4 | T-293 | Effects + lead | Audio | review | NL2 `a65a2d7c` from `800e9fbf`. Trap and future bass, pitch steps before K4. Generation, blank inserts and repeated renders passed at `ac5f9ca7` |
 | K5 | T-294 | Audio + lead | Studio + Effects | review | NL2 `70027cf4` passed the [targeted rerun](#k5--private-nl2-verification). Linked worker cache and failure-path coverage still needed |
 | K4 | T-295 | Studio + lead | Audio | review | NL2 `4dbb8d4d` from `800e9fbf`. Independently reviewed draft and test-only pattern v2 wire validator. 16 offline and 12 prototype cases. Production admission, ownership, playback and editing pending |
-| G5 | T-296 | Effects | Audio | active | NL2 `192c3a7e` from `800e9fbf`. Lo-fi, synthwave and ambient registered for native trials. Independent review complete. Shared Keys processing, stochastic noise, K5 Arp and listening pending |
+| G5 | T-296 | Effects | Audio | active | NL2 `8c09c4cf`: [six masters and 48 backing files](#g5--master-and-backing-comparison) matched. Shared Keys processing, stochastic noise, K5 Arp and listening pending |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -1397,3 +1397,73 @@ checks passed (2,283 files scanned); 19 Windows worksheet blocks parsed.
 `a7c2bc47`, only `crates/rizz-media/src/decode.rs` conflicted. Use both
 contracts in the shared decoder, preserve Rune's selected-packet limit and
 rerun native preview, cancellation and full-import checks after integration.
+
+### Startup and performance follow-ups · 2026-12-16
+
+`nl1-launch-f753334c32` at `f753334c32696ca6f13d68498687ff745eeae06b`
+passed all five steps. Studio closed the option-order and source preservation
+findings. The earlier `2361ffff` ran 86 persistence and two desktop tests;
+this run passed 86 and three, including the new dialog guard. Integrated
+privately at `1e852b99`. The fixture starts with one UTF-8 marker and CRLF,
+has spaces in the path and opens without changing the file. Missing and
+malformed inputs fail with a path. The original Windows exit remains
+unexplained. See the [native reproduction](../handoff/next-level-nl1-windows.md#reproduce-a-silent-json-launch--builds-containing-f753334c).
+PowerShell parsed all 20 blocks; the two temporary fixture files were also
+checked on Linux. Windows dialog, stderr capture and native launch pending.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked -p rizz-persist -p rizzdaw --all-targets -- -D warnings
+cargo test --locked -p rizz-persist --features fault-injection --no-fail-fast
+cargo test --locked -p rizzdaw --bin rizzdaw -- startup_tests:: --test-threads=1
+cargo check --locked --target x86_64-pc-windows-gnu --all-targets -p rizzdaw -p rizz-persist
+```
+
+The [Shaper reset trial](../evidence/T-277-review-linux.md#reset-cost-and-stereo-replay--private-383a2add)
+confirmed exact stereo replay in both bank orders. At `383a2add` the first
+block still took up to 29.293 ms. The mirrored version stays private.
+
+### G5 · master and backing comparison
+
+`nl2-starters-192c3a7e4e` initially failed 7/157 checks. Five inventories
+treated the expected Keys group as an extra instrument. The revised check
+counts groups separately, verifies their role and resolves feed IDs. Both
+Ambient masters were below the −40 LUFS smoke floor at −44.315 LUFS.
+The original reports and masters remain available. `36b07652` changed the
+mix and added checks against the original targets. `nl2-starters-36b07652f9`
+passed 163/163 assertions, including section publication, protected existing
+files, seeded notes and repeated renders. The section tests verified that a
+recipient's single 440 Hz master filter survived the edit as its only device.
+
+Release CLI SHA-256 `42d2cc673ae479e8854fffea24cae5127b177ed00a5ff9ceb599191709d7608c`.
+Formatting, strict CLI Clippy, `cargo build --locked --release -p rizzdaw-cli`,
+`cargo test --locked --release -p rizzdaw-cli --no-fail-fast -- style` (9),
+`cargo test --locked --release -p rizzdaw-cli --test style --no-fail-fast`
+(7 passed, one ignored) and eight pack-specific Python tests passed. Seed 7
+matched on both paths including `RIZZ_FORGE_EXPORT=1`. A separate audit of
+seeds 7 and 8 confirmed matching schedules and authored-range master bytes.
+
+| Study | Seed 7 / 8 LUFS | Seed 7 / 8 dBTP | Backings per seed |
+|---|---|---|---:|
+| Tidal Glass | −24.086 / −24.092 | −9.807 / −9.806 | 6 |
+| Receipt Drawer | −20.232 / −20.227 | −5.363 / −5.425 | 10 |
+| Flyover Lights | −18.795 / −18.792 | −2.189 / −2.545 | 8 |
+
+All six measured masters had zero clips. The initial cross-path inventory
+comparison failed: 32 of 48 directory synth prints were exactly the native
+samples multiplied by the centered pan gain. `8c09c4cf` adds opt-in
+`--unity-backing` to `examples/styles/generate.py`. It renders the two
+hard-panned mono voices using the existing CLI. The three original seed-7
+inventories were rejected as negative controls. Audio reviewed the scripts.
+
+```sh
+python3 -B examples/styles/check_g5.py "$CLI" --compare --seed 7
+python3 -B examples/styles/check_g5.py "$CLI" --compare --seed 8
+```
+
+`nl2-g5-unity-e3e3af8ee6` used the same release CLI and exactly the two
+Python changes at `8c09c4cf`. Both comparisons passed. All 48 backing WAVs
+matched by content and multiplicity; all six masters retained their earlier
+hashes. Inventory parity does not prove per-clip media assignment. Sidechain
+dip estimates remain diagnostic. T-296 is backed up on its own branch;
+shared Keys inserts, stochastic crackle, stored Arp and listening remain open.
