@@ -48,6 +48,8 @@ pub mod imager;
 pub mod key;
 mod latency;
 pub mod limiter;
+#[cfg(feature = "q4-experiment")]
+pub mod math;
 pub mod meter;
 pub mod motion;
 pub mod multiband;

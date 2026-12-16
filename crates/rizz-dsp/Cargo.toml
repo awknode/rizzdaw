@@ -14,6 +14,8 @@ publish.workspace = true
 test-devices = []
 # Explicit red-test target for the V0 interfaces, before engine registration.
 forge-contracts = []
+# T-213: opt-in, isolated comparison builds only. No render sites select it.
+q4-experiment = ["dep:libm"]
 
 [[test]]
 name = "forge_contracts"
@@ -21,6 +23,7 @@ path = "src/forge/harness.rs"
 required-features = ["forge-contracts"]
 
 [dependencies]
+libm = { version = "=0.2.16", optional = true, default-features = false, features = ["force-soft-floats"] }
 rizz-core = { workspace = true }
 rustfft.workspace = true
 

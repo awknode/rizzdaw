@@ -3440,6 +3440,7 @@ dependencies = [
 name = "rizz-dsp"
 version = "0.9.0"
 dependencies = [
+ "libm",
  "proptest",
  "rizz-core",
  "rizz-dsp",
