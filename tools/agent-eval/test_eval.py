@@ -381,16 +381,23 @@ class Replay(unittest.TestCase):
         group[0]['blocked'] = 'endpoint_failure'
         self.assertIsNone(report(group, 'deepseek-flash')['summary']['j3']['gate'])
         self.assertTrue(report(group, 'deepseek-flash', True)['summary']['j3']['gate'])
-        self.assertFalse(report(group, 'astra', True)['summary']['j3']['gate'])
+        self.assertIsNone(report(group, 'custom', True)['summary']['j3']['gate'])
         self.assertFalse(report(group[1:], 'deepseek-flash', True)['summary']['j3']['gate'])
 
     def test_nl1_scope_excludes_unrelated_trials(self):
         self.assertEqual(selected_tasks('nl1', 'deepseek-flash'), ['j3', 'j7'])
-        self.assertEqual(selected_tasks('nl1', 'astra'), ['j3'])
-        with self.assertRaisesRegex(ValueError, 'no_nl1_gate_for_profile'):
-            selected_tasks('nl1', 'custom')
+        for profile in ('astra', 'custom'):
+            with self.assertRaisesRegex(ValueError, 'no_nl1_gate_for_profile'):
+                selected_tasks('nl1', profile)
         self.assertEqual(selected_tasks('j3', 'deepseek-flash'), ['j3'])
         self.assertEqual(selected_tasks('all', 'custom'), list(TASKS))
+
+    def test_retired_profile_replays_without_a_live_gate(self):
+        group = [drop() for _ in range(5)]
+        summary = report(group, 'astra')['summary']['j3']
+        self.assertEqual(summary, dict(passed=5, runs=5, required_of_five=None, gate=None))
+        with self.assertRaisesRegex(ValueError, 'unsupported_live_profile'):
+            configuration('astra', True, {'RIZZ_EVAL_LIVE': 'I_AUTHORIZE_MODEL_CALLS'})
 
     def test_same_archive_scores_each_journey_separately(self):
         group = [drop() for _ in range(5)] + [routing()[0] for _ in range(5)]

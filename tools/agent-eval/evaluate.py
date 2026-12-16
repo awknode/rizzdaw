@@ -17,8 +17,8 @@ from grading import TASKS, grade, number
 from workspace import ROOT, TOOLS, Workspace, allowed, decode, demand, encode, schemas, validate
 
 USAGE = ('prompt_tokens', 'completion_tokens', 'total_tokens')
-PROFILES = ('deepseek-flash', 'astra', 'custom')
-NL1 = {'deepseek-flash': {'j3': 4, 'j7': 4}, 'astra': {'j3': 5}}
+NL1 = {'deepseek-flash': {'j3': 4, 'j7': 4}}
+PROFILES = (*NL1, 'custom')
 
 
 def selected_tasks(task, profile):
@@ -58,6 +58,7 @@ def clean(obj, secrets=()):
 
 def configuration(profile, opt_in, env):
     demand(opt_in and env.get('RIZZ_EVAL_LIVE') == 'I_AUTHORIZE_MODEL_CALLS', 'live_disabled')
+    demand(profile in PROFILES, 'unsupported_live_profile')
     if profile == 'deepseek-flash':
         url, model = 'https://api.deepseek.com', profile
     else:
@@ -290,7 +291,7 @@ def main():
     modes.add_argument('--replay', type=Path)
     modes.add_argument('--live', choices=PROFILES)
     parser.add_argument('--task', choices=[*TASKS, 'nl1', 'all'], default='j3',
-                        help='nl1: J3 and J7 on Flash, J3 on Astra. --runs is per task.')
+                        help='nl1: J3 and J7 on deepseek-flash only. --runs is per task.')
     parser.add_argument('--runs', type=int, choices=range(1, 6), default=1)
     parser.add_argument('--cli', type=Path)
     parser.add_argument('--fixtures', type=Path)
