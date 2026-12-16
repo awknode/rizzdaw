@@ -3,10 +3,36 @@
 //! in the controller's verified print worker.
 
 use rizz_dsp::forge::presets::{self, Preset};
+use rizz_vm::browser::catalog::{Filter, Sample};
+#[cfg(test)]
 use rizzdaw_rune::controller::browser_index;
 use rizzdaw_rune::controller::forge::ForgeEdit;
+use std::sync::OnceLock;
 
 use super::Studio;
+
+/// The shared catalogue snapshot of the factory library. Indices into this
+/// table are indices into `presets::ALL`; construction order is the factory
+/// order, so `Sort::Original` searching preserves the library's own curation.
+fn catalog() -> &'static [Sample] {
+    static CATALOG: OnceLock<Vec<Sample>> = OnceLock::new();
+    CATALOG.get_or_init(|| presets::ALL.iter().map(Sample::forge).collect())
+}
+
+/// Facets are word sets in the shared model: a multiword value such as the
+/// character "wide sweep" composes as `character:wide character:sweep`,
+/// matching every preset carrying both words regardless of adjacency. That
+/// is the same semantics the catalogue's own scoped-term search uses.
+fn push_scoped(query: &mut String, field: &str, value: &str) {
+    for word in value.split_whitespace() {
+        if !query.is_empty() {
+            query.push(' ');
+        }
+        query.push_str(field);
+        query.push(':');
+        query.push_str(word);
+    }
+}
 
 pub fn key_root(filter: &str) -> Option<u8> {
     let filter = filter.trim();
@@ -47,6 +73,7 @@ pub fn key_range_name(preset: &Preset) -> String {
     )
 }
 
+#[cfg(test)]
 fn key_accepts(preset: &Preset, filter: &str) -> bool {
     let Some(root) = key_root(filter) else {
         return true;
@@ -54,7 +81,37 @@ fn key_accepts(preset: &Preset, filter: &str) -> bool {
     (preset.key_range[0]..=preset.key_range[1]).any(|note| note % 12 == root)
 }
 
+/// Filter the factory library through the shared rizz-vm catalogue: scoped
+/// facet terms (`bank:`/`genre:`/`character:`/`key:` — octave-aware keys,
+/// Unicode accidentals) and free text share one matcher with every other
+/// rizz browser. Indices the search returns map directly onto `presets::ALL`.
 pub fn filtered(
+    text: &str,
+    bank: &str,
+    genre: &str,
+    character: &str,
+    key: &str,
+) -> Vec<&'static Preset> {
+    let mut query = String::new();
+    for (field, value) in [
+        ("bank", bank),
+        ("genre", genre),
+        ("character", character),
+        ("key", key),
+    ] {
+        push_scoped(&mut query, field, value.trim());
+    }
+    if !query.is_empty() && !text.trim().is_empty() {
+        query.push(' ');
+    }
+    query.push_str(text.trim());
+    let mut rows = Vec::new();
+    Filter::default().search(catalog(), &query, &mut rows);
+    rows.into_iter().map(|index| &presets::ALL[index]).collect()
+}
+
+#[cfg(test)]
+fn filtered_legacy(
     text: &str,
     bank: &str,
     genre: &str,
@@ -192,5 +249,92 @@ mod tests {
         assert_eq!(key % 12, 0);
         assert!((preset.key_range[0]..=preset.key_range[1]).contains(&key));
         assert!((preset.key_range[0]..=preset.key_range[1]).contains(&audition_key(preset, "")));
+    }
+
+    /// Migration contract over every concrete facet combination the factory
+    /// library uses: the shared-catalogue filtering never EXCLUDES a preset
+    /// the legacy exact-string matching accepted. Expansion is the shared
+    /// word-set facet semantics — a preset characterized "wide sweep" is
+    /// genuinely wide, so the wider result set is the correct one.
+    #[test]
+    fn catalog_filtering_never_loses_legacy_matches() {
+        let keys = ["", "C", "F#", "A", "B"];
+        let texts = [
+            "",
+            "wobble",
+            "lock",
+            "dark",
+            "sweep",
+            "basic",
+            "definitely-not-a-preset",
+        ];
+        let mut differences = Vec::new();
+        let mut bank_values = vec![String::new()];
+        bank_values.extend(banks().iter().map(|s| (*s).to_owned()));
+        let mut genre_values = vec![String::new()];
+        genre_values.extend(genres().iter().map(|s| (*s).to_owned()));
+        let mut character_values = vec![String::new()];
+        character_values.extend(characters().iter().map(|s| (*s).to_owned()));
+        for bank in &bank_values {
+            for genre in &genre_values {
+                for character in &character_values {
+                    for key in keys {
+                        for text in texts {
+                            let new = filtered(text, bank, genre, character, key);
+                            let old = filtered_legacy(text, bank, genre, character, key);
+                            let missing: Vec<_> = old
+                                .iter()
+                                .filter(|preset| !new.iter().any(|n| n.name == preset.name))
+                                .map(|preset| preset.name)
+                                .collect();
+                            if !missing.is_empty() {
+                                differences.push(format!(
+                                    "bank={bank} genre={genre} character={character} \
+                                     key={key} text={text}: lost {missing:?}"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(differences.is_empty(), "{}", differences.join("\n"));
+    }
+
+    #[test]
+    fn catalog_filtering_is_a_strict_improvement_on_keys_and_scoped_terms() {
+        // Unicode sharps and lowercase keys now parse: legacy key_root
+        // accepted only uppercase ASCII sharps. Flats stay unparsed in the
+        // shared key: term model — consistent across every rizz browser.
+        assert!(!filtered("", "", "", "", "F♯").is_empty());
+        assert!(!filtered("", "", "", "", "f#").is_empty());
+        let unicode = filtered("", "", "", "", "F♯");
+        let ascii = filtered("", "", "", "", "F#");
+        assert!(
+            unicode.len() == ascii.len()
+                && unicode
+                    .iter()
+                    .zip(ascii.iter())
+                    .all(|(a, b)| a.name == b.name)
+        );
+        // Free text composes with scoped terms typed straight into the query,
+        // which the legacy dropdown-only model could not express.
+        let typed = filtered("bank:lead", "", "", "", "");
+        let dropdown = filtered("", "Lead", "", "", "");
+        assert!(
+            typed.len() == dropdown.len()
+                && typed
+                    .iter()
+                    .zip(dropdown.iter())
+                    .all(|(a, b)| a.name == b.name)
+        );
+        // Every factory preset is reachable through the catalogue in factory order.
+        let all = filtered("", "", "", "", "");
+        assert_eq!(all.len(), presets::ALL.len());
+        assert!(
+            all.iter()
+                .zip(presets::ALL.iter())
+                .all(|(a, b)| a.name == b.name)
+        );
     }
 }
