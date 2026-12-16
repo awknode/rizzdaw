@@ -1719,3 +1719,34 @@ exited 0 with a null gate. `python3 -B docs/next-level/validate_dispatch.py
 --summary` passed, 98 cards. `pwsh` was absent from PATH; invoking
 `/tmp/opencode/rizz-pwsh/pwsh -NoProfile -File scripts/cleanroom-check.ps1`
 passed (2,290 files). Next integrated Linux and Windows gates pending.
+
+### Q5 / J8 · hour-long observations · 2026-12-16
+
+**Linux `7607e14c`, null driver: numeric gate failed.** Release R-PERF-01
+measured 9.455×, 9.895× and 9.780× (median 9.780×, all three BLAKE3
+`4baa4602e3357264c1a3e102813f6dbe608ee04a4877cc0739376fd37a8297b8`).
+Orchard, Pressure and Take generated and reopened successfully. The soak
+command `rizzdaw --soak perf01/perf.rizz --minutes 60 --rate 48000 --buffer
+256 --null-audio --report-to null60.json` wrote the report and exited 0.
+`python3 -B tools/check-soak.py null60.json` and the milestone wrapper
+exited 1. Raw report SHA-256
+`e3cebc9448f7244a4458b5f4a1ff2476660c07915ce68a9d1a1ddf9e59255593`.
+
+- 671,611 × 256 frames: 3,581.925333 s of audio in 3,600.001870 s wall
+  time. No skipped slots. The 18.076537 s gap is accounted for by 1,723
+  after-sleep resets (14.552109494 s) and 326 immediate resets (3.524416115 s),
+  with −223.870 µs period rounding and +234.911 µs residual. This accounts
+  for elapsed time; the counters alone cannot identify why a wakeup was late.
+- Backend xruns 2,049, engine xruns 1,362, bridge misses 1,372. These
+  counters can overlap. No clips or missed plans. Service mean 763.224 µs
+  (14.31%); histogram p95/p99/p99.9 floors 1,491/2,872/6,984 µs; measured
+  maximum 84,109.428 µs. RSS +0.318 MiB/h, three open FDs throughout.
+
+**Windows `a505d58a`:** [physical soak report](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7759755595)
+records 3,600.011 s wall time, 360,005 fixed 480-frame callbacks, zero xruns
+or bridge misses, 0.68% load, +0.348 MB/h and handles 254 → 251. Compilation
+overlapped minutes 32–60. The actual 480-frame period fails the 256-frame
+requirement. [J8 CPU](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7759879322)
+was 2.66% docked vs 1.63% detached (reported ratio 0.612 ≤ 1.35) in two
+45-second windows with playback requested by simulated keystroke. Mixed DPI
+125%/150% remains uncovered. These are host reports, pending raw receipts.
