@@ -114,6 +114,12 @@ speakers. Retain the 64-bar projects, drop excerpts, reports and a listening
 verdict. Compare [the nine J2 measurements](../evidence/T-286-pressure-linux.md)
 per drop and confirm both local master hashes agree.
 
+The [automated edit check](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7770343871)
+first appears on `task/T-286-nl-g1` at `adcffbc0`, after `7607e14c`. Run it
+with a matching absolute release `RIZZ_TEST_CLI` and record one named pass.
+It uses null audio and removes its temporary song. Retain a separate project
+for the playback checks below.
+
 For the editability check, use a fresh F minor, seed 7 project. Keep the
 original and work on a copy. Reopen it via **Project → Open trusted Forge
 project…** before editing the instruments. Record a before/after for each:

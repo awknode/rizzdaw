@@ -1,5 +1,35 @@
 # Pressure Lock · native drop and offline operator evidence
 
+## Desktop edits and Save As · `adcffbc0` · 2026-12-16
+
+Linux `nl1-edit-adcffbc0e4` used the release CLI from `7607e14c` (SHA-256
+`c5189c34bba9885f5c93f653c71b8811504eeec63e3c0b7b10caffe81e64e376`).
+The two files added or changed since that preview contain only tests. With
+`RIZZ_TEST_CLI` set to the absolute companion path and release debug info off:
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --release -p rizzdaw --lib --tests -- -D warnings
+cargo test --release --locked -p rizzdaw --lib -- studio::tests::pressure_lock::pressure_lock_native_edits_survive_save_as --exact --ignored --test-threads=1
+```
+
+All three commands passed. The [regression](../../apps/rizzdaw/src/studio/tests/pressure_lock.rs)
+ran once in 16.59 s under Xvfb with null audio. It generated the 64-bar
+starter, changed snare velocity 48 → 72 and lead velocity 104 → 83, rotated the
+24-step bass pattern by four steps, set wavetable position to 0.25 and matrix
+depth to +0.5, then moved the bass fader to −3 dB. The patch edit created a
+different print and occupied one undo step. Undo and redo restored the exact
+document instances. Save As left the original project bytes intact.
+
+Ordinary reopen loaded the new bass media ID and its file matched the edited
+hash. Trusted reopen restored all three native instruments, the same bass
+slot, score, edited patch, fader, drum and MIDI edits and the `fx` cutoff lane.
+The prior `fb7cff5f` run stopped before generation: the fixture had not created
+the output parent. Reproduced CLI exit 4 without it and exit 0 with it.
+Corrected results SHA-256 `f16408573ae2ffd8f60161a319ee0b9bbb970a3919828d71b986e10806b775b5`.
+[Windows reproduction](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7770343871)
+and the manual playback checks remain open.
+
 ## Reading the project length · `7607e14c` · 2026-12-16
 
 `nl1-milestone-7607e14c52` generated the F minor starter and the E minor
