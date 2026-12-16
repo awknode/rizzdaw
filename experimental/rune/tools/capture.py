@@ -54,6 +54,7 @@ def main():
         subprocess.run([sys.executable, HERE / 'tree_check.py', *trees], check=True)
         panels = {'edit': 'edit-dock', 'mixer': 'mix-strip-master', 'devices': 'fx-add-filter',
                   'notes': 'notes-new', 'drums': 'drum-step-0-0', 'browser': 'media-search',
+                  'forge-browser': 'browser-apply-preset',
                   'routing': 'add-Group', 'sampler': 'sampler-print-bar', 'export': 'render',
                   'automation': 'automation-panel', 'bounce': 'bounce', 'stretch': 'stretch-editor',
                   'comp': 'comp-panel', 'relink': 'relink', 'record': 'record-panel',

@@ -217,7 +217,41 @@ fn opaque_document(
     Ok(doc.clone().with_tracks(tracks))
 }
 
-fn default_rack() -> MusicRack {
+fn macro_value(patch: &Value, target: &str, start: f64, end: f64) -> f32 {
+    let Some(desc) = rizz_dsp::forge::params::V1::get(target) else {
+        return 0.;
+    };
+    let default = desc.normalize(f64::from(desc.default)).unwrap_or(0.);
+    let target_n = patch
+        .get("set")
+        .and_then(|set| set.get(target))
+        .and_then(Value::as_f64)
+        .unwrap_or(default)
+        .clamp(0., 1.);
+    let (Some(start_n), Some(end_n)) = (desc.normalize(start), desc.normalize(end)) else {
+        return 0.;
+    };
+    let width = end_n - start_n;
+    if width.abs() < 1e-9 {
+        return 0.;
+    }
+    (((target_n - start_n) / width).clamp(0., 1.)) as f32
+}
+
+fn initial_macro_values(patch: &Value) -> [f32; 8] {
+    [
+        macro_value(patch, "filter1.cutoff", 80., 8000.),
+        macro_value(patch, "filter2.cutoff", 200., 12000.),
+        macro_value(patch, "osc1.pos", 0., 1.),
+        macro_value(patch, "osc2.pos", 0., 1.),
+        macro_value(patch, "osc1.level", 0., 1.),
+        macro_value(patch, "osc2.level", 0., 1.),
+        macro_value(patch, "glide.time", 0., 0.25),
+        0.5,
+    ]
+}
+
+fn default_rack(macros: [f32; 8]) -> MusicRack {
     let mut labels: [String; 8] = std::array::from_fn(|i| format!("Macro {}", i + 1));
     for (label, name) in labels.iter_mut().zip([
         "Cutoff", "Filter 2", "Table 1", "Table 2", "Osc 1", "Osc 2", "Glide",
@@ -230,7 +264,7 @@ fn default_rack() -> MusicRack {
         bypass: false,
         instrument: true,
         labels,
-        macros: [0.; 8],
+        macros,
         chains: vec![RackChain {
             name: "Forge".into(),
             mute: false,
@@ -247,12 +281,15 @@ fn default_rack() -> MusicRack {
     }
 }
 
-fn install_default_rack(doc: &Document, owner: TrackId) -> Result<Document> {
+fn install_default_rack(doc: &Document, owner: TrackId, macros: [f32; 8]) -> Result<Document> {
     let track = doc.track(owner).context("Missing Forge track")?;
     let mut data: Map<String, Value> =
         serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))?;
     if !data.contains_key(MusicRack::KEY) && !data.contains_key(RACK_KEY) {
-        data.insert(MusicRack::KEY.into(), serde_json::to_value(default_rack())?);
+        data.insert(
+            MusicRack::KEY.into(),
+            serde_json::to_value(default_rack(macros))?,
+        );
         data.insert(
             RACK_KEY.into(),
             json!({"version":1,"mappings":[
@@ -266,6 +303,23 @@ fn install_default_rack(doc: &Document, owner: TrackId) -> Result<Document> {
             ]}),
         );
     }
+    let replacement = pack(track, data);
+    RackInputs::read(&replacement).map_err(anyhow::Error::msg)?;
+    replace_track(doc, owner, replacement)
+}
+
+fn set_macro_values(doc: &Document, owner: TrackId, macros: [f32; 8]) -> Result<Document> {
+    let track = doc.track(owner).context("Missing Forge track")?;
+    let Some(mut rack) = MusicRack::read(track).map_err(anyhow::Error::msg)? else {
+        return install_default_rack(doc, owner, macros);
+    };
+    if rack.macros == macros {
+        return Ok(doc.clone());
+    }
+    rack.macros = macros;
+    let mut data: Map<String, Value> =
+        serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))?;
+    data.insert(MusicRack::KEY.into(), serde_json::to_value(&rack)?);
     let replacement = pack(track, data);
     RackInputs::read(&replacement).map_err(anyhow::Error::msg)?;
     replace_track(doc, owner, replacement)
@@ -431,11 +485,15 @@ impl DocumentController {
                 );
                 if let Some(slot) = current {
                     ensure!(slot.enabled, "Enable Forge before applying a preset");
+                    ensure!(!slot.opaque, "Unverified Forge sources cannot be reprinted");
                     let patch_json = rizzdaw_cli::forge_edit::patch(
                         Some(&slot.patch_json),
                         &json!({"preset":preset}),
                     )
                     .map_err(anyhow::Error::msg)?;
+                    let patch: Value =
+                        serde_json::from_str(&patch_json).context("Invalid Forge factory patch")?;
+                    edited = set_macro_values(&edited, track, initial_macro_values(&patch))?;
                     let mut new_slot = slot.slot();
                     new_slot.patch_json = patch_json;
                     (
@@ -445,10 +503,12 @@ impl DocumentController {
                     )
                 } else {
                     conversion = true;
-                    edited = install_default_rack(&edited, track)?;
                     let patch_json =
                         rizzdaw_cli::forge_edit::patch(None, &json!({"preset":preset}))
                             .map_err(anyhow::Error::msg)?;
+                    let patch: Value =
+                        serde_json::from_str(&patch_json).context("Invalid Forge factory patch")?;
+                    edited = install_default_rack(&edited, track, initial_macro_values(&patch))?;
                     (
                         None,
                         NativeInstrumentSlot {
@@ -463,6 +523,7 @@ impl DocumentController {
             ForgeEdit::SetPatchValue { key, value } => {
                 let slot = current.context("Track has no Forge instrument")?;
                 ensure!(slot.enabled, "Enable Forge before editing its patch");
+                ensure!(!slot.opaque, "Unverified Forge sources cannot be reprinted");
                 ensure!((0.0..=1.0).contains(&value), "Forge control must be 0–1");
                 let patch_json = rizzdaw_cli::forge_edit::patch(
                     Some(&slot.patch_json),
@@ -479,6 +540,7 @@ impl DocumentController {
             ForgeEdit::SetMacro { index, value } => {
                 let slot = current.context("Track has no Forge instrument")?;
                 ensure!(slot.enabled, "Enable Forge before editing macros");
+                ensure!(!slot.opaque, "Unverified Forge sources cannot be reprinted");
                 edited = set_macro(&edited, track, index, value)?;
                 if edited == **self.project() {
                     return self.audio.ensure_ready();
@@ -711,6 +773,50 @@ mod tests {
     }
 
     #[test]
+    fn stale_forge_completion_is_rejected_and_print_is_deleted() -> Result<()> {
+        let dir = folder("stale")?;
+        let source = DocumentController::create(&dir.0.join("Song.rizz"))?;
+        let mut ctl = DocumentController::open(source, true)?;
+        let track_id = ctl.project().tracks()[0].id();
+        let midi = midi_file(&dir.0)?;
+        ctl.import_midi(track_id, &midi)?;
+
+        ctl.start_forge_edit(
+            track_id,
+            ForgeEdit::ApplyPreset {
+                preset: rizz_dsp::forge::presets::ALL[0].name.into(),
+            },
+        )?;
+        ctl.set_pan(track_id, 0.25)?;
+        let outcome = loop {
+            match ctl.poll_forge_edit() {
+                ForgeEditPoll::Finished(result) => break result,
+                ForgeEditPoll::Running => std::thread::sleep(Duration::from_millis(2)),
+                ForgeEditPoll::None => anyhow::bail!("Forge job disappeared"),
+            }
+        };
+        let error = outcome.expect_err("a concurrent edit must reject the rendered print");
+        assert!(
+            error.contains("Project changed while Forge rendered"),
+            "unexpected error: {error}"
+        );
+        assert!(
+            ctl.project()
+                .track(track_id)
+                .unwrap()
+                .native_instrument()
+                .is_none()
+        );
+        assert!(
+            !fs::read_dir(&dir.0)?
+                .filter_map(std::result::Result::ok)
+                .any(|entry| entry.file_name().to_string_lossy().starts_with("forge-")),
+            "stale render output is removed"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn preset_conversion_macro_patch_enabled_and_undo_are_one_entry_each() -> Result<()> {
         let dir = folder("edit")?;
         let source = DocumentController::create(&dir.0.join("Song.rizz"))?;
@@ -735,6 +841,34 @@ mod tests {
         assert_eq!(
             patch_preset(&track.native_instrument().unwrap().patch_json).as_deref(),
             Some(preset)
+        );
+        let initial_rack = forge_rack(track).map_err(anyhow::Error::msg)?.unwrap();
+        assert!(initial_rack.macros[0] > 0.0);
+        assert!(
+            (initial_rack.macros[4] - 0.45).abs() < 0.001,
+            "factory osc1.level 0.45 initializes its macro rather than jumping to zero: {:?}",
+            initial_rack.macros
+        );
+
+        let second = rizz_dsp::forge::presets::ALL[1].name;
+        ctl.start_forge_edit(
+            track_id,
+            ForgeEdit::ApplyPreset {
+                preset: second.into(),
+            },
+        )?;
+        finish(&mut ctl)?;
+        let second_track = ctl.project().track(track_id).unwrap();
+        assert_eq!(
+            patch_preset(&second_track.native_instrument().unwrap().patch_json).as_deref(),
+            Some(second)
+        );
+        let second_rack = forge_rack(second_track)
+            .map_err(anyhow::Error::msg)?
+            .unwrap();
+        assert_ne!(
+            second_rack.macros[0], initial_rack.macros[0],
+            "applying another factory preset reinitializes macro-controlled patch values"
         );
 
         ctl.start_forge_edit(

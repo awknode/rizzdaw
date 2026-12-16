@@ -142,7 +142,8 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         forge,
     };
     let master = target == DeviceTarget::Master;
-    let forge_available = !master && track.is_some_and(|track| rizzdaw_rune::controller::forge::has_forge(track));
+    let forge_available =
+        !master && track.is_some_and(|track| rizzdaw_rune::controller::forge::has_forge(track));
     let title = if master {
         "Master output".to_owned()
     } else {
@@ -184,9 +185,17 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             .absolute(100., chrome_y),
         )
         .child(
-            button(t, "fx-forge", "Forge", 62., s.forge.open && forge_available, forge_available, |s| {
-                s.forge.open = !s.forge.open;
-            })
+            button(
+                t,
+                "fx-forge",
+                "Forge",
+                62.,
+                s.forge.open && forge_available,
+                forge_available,
+                |s| {
+                    s.forge.open = !s.forge.open;
+                },
+            )
             .h(control_h)
             .absolute(370., chrome_y),
         )

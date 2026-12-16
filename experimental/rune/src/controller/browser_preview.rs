@@ -234,6 +234,85 @@ impl BrowserPreview {
         self.status = PreviewStatus::Loading(0.0);
     }
 
+    /// Render a Forge factory preset offline and select it through the same
+    /// waveform/audition path as a decoded file. `key` is a MIDI note chosen
+    /// by the caller; `bpm` is the project tempo used for synced modulation.
+    pub fn select_forge_preset(
+        &mut self,
+        preset: &'static str,
+        bpm: f64,
+        key_note: u8,
+        output_enabled: bool,
+    ) {
+        let Some(factory) = rizz_dsp::forge::presets::find(preset) else {
+            self.status = PreviewStatus::Failed("unknown Forge preset".into());
+            return;
+        };
+        let raw = factory.patch_json();
+        let index = rizz_dsp::forge::presets::ALL
+            .iter()
+            .position(|candidate| candidate.name == preset)
+            .unwrap_or(0) as u64;
+        let key = PreviewKey {
+            path: PathBuf::from(format!("forge-presets/{preset}/{bpm:.3}/{key_note}")),
+            size: raw.len() as u64,
+            modified_ms: index + 1,
+        };
+        if self.current.as_ref().is_some_and(|data| data.key == key)
+            || self.task.as_ref().is_some_and(|task| task.key == key)
+        {
+            return;
+        }
+        self.stop();
+        self.cancel_task();
+        self.generation = self.generation.wrapping_add(1).max(1);
+        self.current = None;
+        self.playback_error = None;
+        self.start_fraction = 0.0;
+        self.wants_play = true;
+        if let Some(data) = self.cache.get(&key).cloned() {
+            self.current = Some(data);
+            self.status = PreviewStatus::Ready;
+            return;
+        }
+        let generation = self.generation;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(AtomicU32::new(0f32.to_bits()));
+        let (tx, rx) = mpsc::channel();
+        let worker_key = key.clone();
+        let worker_cancel = cancel.clone();
+        let worker_progress = progress.clone();
+        let handle = std::thread::Builder::new()
+            .name("rune-forge-preview".into())
+            .spawn(move || {
+                render_forge_preview(ForgePreviewRequest {
+                    key: worker_key,
+                    preset,
+                    bpm,
+                    key_note,
+                    cancel: worker_cancel,
+                    progress: worker_progress,
+                    output_enabled,
+                    tx,
+                });
+            })
+            .ok();
+        if handle.is_none() {
+            self.status = PreviewStatus::Failed("could not start Forge preview worker".into());
+            self.wants_play = false;
+            return;
+        }
+        self.task = Some(DecodeTask {
+            generation,
+            key,
+            cancel,
+            progress,
+            rx,
+            handle,
+        });
+        self.status = PreviewStatus::Loading(0.0);
+    }
+
     pub fn clear(&mut self) {
         self.stop();
         self.cancel_task();
@@ -451,6 +530,97 @@ fn decode_preview(
                 .iter()
                 .map(ToString::to_string)
                 .collect(),
+        })
+    })();
+    let _ = tx.send(outcome);
+}
+
+struct ForgePreviewRequest {
+    key: PreviewKey,
+    preset: &'static str,
+    bpm: f64,
+    key_note: u8,
+    cancel: Arc<AtomicBool>,
+    progress: Arc<AtomicU32>,
+    output_enabled: bool,
+    tx: mpsc::Sender<Result<PreviewData, String>>,
+}
+
+fn render_forge_preview(request: ForgePreviewRequest) {
+    let ForgePreviewRequest {
+        key,
+        preset,
+        bpm,
+        key_note,
+        cancel,
+        progress,
+        output_enabled,
+        tx,
+    } = request;
+    let outcome = (|| {
+        let factory = rizz_dsp::forge::presets::find(preset).ok_or("unknown Forge preset")?;
+        let raw = factory.patch_json();
+        let mut banks = rizz_engine::forge_patch::RecipeBanks::default();
+        let patch = banks.bind(&raw)?;
+        let rate = 48_000;
+        let tempo = rizz_core::TempoBpm::new(bpm).map_err(|e| e.to_string())?;
+        let map = rizz_core::ConstantTempoMap::new(tempo, rate).map_err(|e| e.to_string())?;
+        // Two bars gives synced rate patterns enough time to identify themselves
+        // while keeping the preview cache small at every project tempo.
+        let seconds = (8.0 * 60.0 / bpm).clamp(1.5, 4.0);
+        let frames = (seconds * f64::from(rate)).round() as usize;
+        let off = (frames as i64 * 3 / 4).max(1);
+        let notes = [rizz_engine::forge_score::CompiledNote {
+            start: 0,
+            off,
+            note_tick: 0,
+            lane: 0,
+            key: key_note,
+            velocity: 100,
+        }];
+        let mut node = rizz_engine::forge_node::ForgeNode::prepare(map, patch, &notes)
+            .map_err(|e| format!("prepare Forge preview: {e:?}"))?;
+        let mut left = vec![0.0; frames];
+        let mut right = vec![0.0; frames];
+        let block = 128;
+        for (index, (l, r)) in left
+            .chunks_mut(block)
+            .zip(right.chunks_mut(block))
+            .enumerate()
+        {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("preview cancelled".into());
+            }
+            let at = (index * block) as i64;
+            let positions = (at..at + l.len() as i64).collect::<Vec<_>>();
+            node.render(&positions, l, r);
+            progress.store(
+                ((index * block) as f32 / frames.max(1) as f32).to_bits(),
+                Ordering::Relaxed,
+            );
+        }
+        let audio = Arc::new(
+            DecodedBuffer::new(vec![left, right], rate).ok_or("invalid Forge preview buffer")?,
+        );
+        let peaks = Arc::new(PeakPyramid::from_buffer(&audio));
+        let playback = if output_enabled {
+            default_output_rate()
+                .filter(|output| *output != audio.sample_rate())
+                .and_then(|output| resample_buffer(&audio, output).ok())
+                .map(Arc::new)
+        } else {
+            None
+        }
+        .unwrap_or_else(|| audio.clone());
+        progress.store(1f32.to_bits(), Ordering::Relaxed);
+        Ok(PreviewData {
+            key,
+            audio,
+            playback,
+            peaks,
+            truncated: false,
+            expected_frames: Some(frames as u64),
+            warnings: Vec::new(),
         })
     })();
     let _ = tx.send(outcome);
@@ -834,6 +1004,41 @@ mod tests {
         assert!(Arc::ptr_eq(&data.audio, &data.playback));
         assert!(!data.truncated);
         assert!(data.peaks.frames() >= data.audio.frames() as u64);
+        drop(preview);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn forge_factory_preset_renders_to_bounded_waveform_preview() {
+        let base =
+            std::env::temp_dir().join(format!("rune-browser-forge-preview-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let preset = &rizz_dsp::forge::presets::ALL[0];
+        let mut preview = BrowserPreview::new(base.join("cache"));
+        preview.select_forge_preset(preset.name, 120.0, 60, false);
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while Instant::now() < deadline
+            && !matches!(
+                preview.status(),
+                PreviewStatus::Ready | PreviewStatus::Failed(_)
+            )
+        {
+            preview.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(preview.status(), &PreviewStatus::Ready);
+        let data = preview.current().unwrap();
+        assert_eq!(data.audio.sample_rate(), 48_000);
+        assert_eq!(data.audio.num_channels(), 2);
+        assert!(data.duration_seconds() > 1.4);
+        let peak = data.audio.channels()[0]
+            .iter()
+            .fold(0f32, |peak, x| peak.max(x.abs()));
+        assert!(
+            peak > 0.01,
+            "factory audition should be audible, peak {peak}"
+        );
+        assert!(Arc::ptr_eq(&data.audio, &data.playback));
         drop(preview);
         let _ = std::fs::remove_dir_all(base);
     }

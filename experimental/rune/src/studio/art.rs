@@ -785,7 +785,8 @@ impl Palette {
             .fill(self.bg)
             .accepts_payload(|s: &Studio, payload| {
                 matches!(s.page, super::Page::Arrange | super::Page::Edit)
-                    && payload.is::<super::browser::BrowserFileDrag>()
+                    && (payload.is::<super::browser::BrowserFileDrag>()
+                        || payload.is::<super::browser::BrowserForgeDrag>())
             })
             .on_payload_hover(move |s: &mut Studio, hover, _tx: &mut rune::Tx| {
                 if hover.left() {
@@ -795,13 +796,20 @@ impl Palette {
                 let Some(point) = hover.point() else {
                     return;
                 };
-                let target = browser_file_drop_target(
+                let mut target = browser_file_drop_target(
                     s.song.doc().tracks().len(),
                     s.track,
                     point.x,
                     point.y,
                     drop_metrics,
                 );
+                if hover.payload().is::<super::browser::BrowserForgeDrag>() {
+                    target.kind = super::edit::FileDropKind::ForgePreset;
+                    if target.lane.is_none() {
+                        s.edit.file_drop = None;
+                        return;
+                    }
+                }
                 if s.edit.file_drop != Some(target) {
                     s.edit.file_drop = Some(target);
                 }
@@ -826,6 +834,23 @@ impl Palette {
                         target.tick,
                         super::browser::ImportDestination::Arrange,
                     );
+                    tx.instant();
+                },
+            )
+            .on_payload_drop_as(
+                move |s: &mut Studio,
+                      drag: &super::browser::BrowserForgeDrag,
+                      point: rune::PointerEvent,
+                      tx: &mut rune::Tx| {
+                    let target = browser_file_drop_target(
+                        s.song.doc().tracks().len(),
+                        s.track,
+                        point.x,
+                        point.y,
+                        drop_metrics,
+                    );
+                    s.edit.file_drop = None;
+                    super::browser_forge::apply_drop(s, drag.preset, target.lane);
                     tx.instant();
                 },
             )
@@ -1384,24 +1409,39 @@ impl Palette {
                         );
                 }
             }
+            let forge = target.kind == super::edit::FileDropKind::ForgePreset;
             let px = x + ((target.tick as f32 - left) * ppt).clamp(0., width);
-            body = body.child(
-                el().key("file-drop-position")
-                    .absolute(px - 1. * u, 0.)
-                    .size(2. * u, h)
-                    .fill(self.accent.alpha(0.88))
-                    .frame_motion(Anim::INSTANT)
-                    .transition(rune::Transition::none())
-                    .a11y_hidden(),
-            );
+            if !forge {
+                body = body.child(
+                    el().key("file-drop-position")
+                        .absolute(px - 1. * u, 0.)
+                        .size(2. * u, h)
+                        .fill(self.accent.alpha(0.88))
+                        .frame_motion(Anim::INSTANT)
+                        .transition(rune::Transition::none())
+                        .a11y_hidden(),
+                );
+            }
             let bar = 1. + target.tick as f32 / BAR;
-            let caption = if target.lane.is_some() {
+            let caption = if forge {
+                "Apply Forge preset".into()
+            } else if target.lane.is_some() {
                 format!("Bar {bar:.2}")
             } else {
                 format!("New track  ·  Bar {bar:.2}")
             };
-            let caption_w = if target.lane.is_some() { 66. } else { 142. } * u;
-            let flag_x = (px + 5. * u).clamp(x, (x + width - caption_w).max(x));
+            let caption_w = if forge {
+                116.
+            } else if target.lane.is_some() {
+                66.
+            } else {
+                142.
+            } * u;
+            let flag_x = if forge {
+                (x + width * 0.5 - caption_w * 0.5).clamp(x, (x + width - caption_w).max(x))
+            } else {
+                (px + 5. * u).clamp(x, (x + width - caption_w).max(x))
+            };
             let flag_y = lane_y.map_or(6. * u, |y| (y + 4. * u).min((h - 22. * u).max(6. * u)));
             body = body.child(
                 el().key("file-drop-flag")
@@ -1671,7 +1711,11 @@ fn browser_file_drop_target(
     let tick = (metrics.left + (x - metrics.sidebar).clamp(0., metrics.width) / metrics.ppt)
         .round()
         .max(0.) as i64;
-    super::edit::FileDropTarget { lane, tick }
+    super::edit::FileDropTarget {
+        lane,
+        tick,
+        kind: super::edit::FileDropKind::Audio,
+    }
 }
 
 fn lift(color: Color, min: f32) -> Color {
@@ -1892,6 +1936,61 @@ mod tests {
             (1100., 620.),
             Env::new(true, 1.),
         ))
+    }
+
+    #[test]
+    fn forge_preset_drag_is_accepted_by_arrangement_lanes() -> anyhow::Result<()> {
+        let song_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let song = crate::Score::load(&song_path, true)?;
+        let mut rt = Runtime::new(
+            Studio::new(song),
+            |s: &Studio, _: &mut Cx<Studio>| {
+                let p = Palette::new(s.style, 1100., 620., 1.);
+                el().size(1100., 620.)
+                    .child(p.arrangement(s, 1000., 620.).absolute(0., 0.))
+                    .child(
+                        el().key("test-forge-drag-source")
+                            .absolute(1050., 10.)
+                            .size(30., 30.)
+                            .drag_payload(super::super::browser::BrowserForgeDrag {
+                                preset: rizz_dsp::forge::presets::ALL[0].name,
+                            }),
+                    )
+            },
+            (1100., 620.),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.0);
+        rt.pointer_down(1065., 25.);
+        rt.pointer_move(1025., 25.);
+        assert!(rt.is_app_dragging());
+        rt.pointer_move(500., 100.);
+        rt.frame(1.0 / 60.0);
+        assert!(
+            rt.state.edit.file_drop.is_some(),
+            "Forge presets use the same honest arrangement insertion target as audio files"
+        );
+        assert!(rt.find("file-drop-lane").is_some());
+        assert!(
+            rt.find("file-drop-position").is_none(),
+            "an instrument preset has no timeline insertion position"
+        );
+        rt.cancel_pointer();
+        rt.frame(0.016);
+        assert_eq!(rt.state.edit.file_drop, None);
+
+        super::super::browser_forge::apply_drop(
+            &mut rt.state,
+            rizz_dsp::forge::presets::ALL[0].name,
+            None,
+        );
+        assert_eq!(rt.state.notice, "Drop the preset on an existing track");
+        assert!(
+            !rt.state.song.ctl.forge_edit_active(),
+            "the empty arrangement area must not mean the selected track"
+        );
+        Ok(())
     }
 
     #[test]

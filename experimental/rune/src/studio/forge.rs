@@ -5,9 +5,7 @@
 use std::rc::Rc;
 
 use rizz_core::TrackId;
-use rizzdaw_rune::controller::forge::{
-    self as model, ForgeEdit, ForgeEditPoll,
-};
+use rizzdaw_rune::controller::forge::{self as model, ForgeEdit, ForgeEditPoll};
 use rizzdaw_rune::design::{CAPTION, Direction, LABEL, NUMBER, SECTION, Tokens};
 use rune::{Color, El, Phase, col, el, row, spacer, text};
 
@@ -72,22 +70,39 @@ fn shell(label: &str, readout: String, face: El, width: f32, ink: Color) -> El {
         .child(text(readout).font(NUMBER).color(ink).max_lines(1))
 }
 
-fn normalized_control(
+type DraftCallback = Rc<dyn Fn(&mut Studio, Option<f32>)>;
+type CommitCallback = Rc<dyn Fn(&mut Studio, f32)>;
+
+struct ControlSpec {
     t: Tokens,
     colors: PedalColors,
     key: String,
-    label: &'static str,
+    label: String,
     size: f32,
     value: f32,
     reset: f32,
     enabled: bool,
-    draft: Rc<dyn Fn(&mut Studio, Option<f32>)>,
-    commit: Rc<dyn Fn(&mut Studio, f32)>,
-) -> El {
+    draft: DraftCallback,
+    commit: CommitCallback,
+}
+
+fn normalized_control(spec: ControlSpec) -> El {
+    let ControlSpec {
+        t,
+        colors,
+        key,
+        label,
+        size,
+        value,
+        reset,
+        enabled,
+        draft,
+        commit,
+    } = spec;
     let control = fx::knob_face(size, value, colors, enabled)
         .key(key)
         .role("slider")
-        .label(label)
+        .label(label.clone())
         .range_value(f64::from(value), 0.0, 1.0)
         .a11y_value(format!("{:.0}%", value * 100.0))
         .help(format!(
@@ -168,18 +183,41 @@ fn normalized_control(
         })
 }
 
-fn footswitch(t: Tokens, colors: PedalColors, track: TrackId, enabled: bool, movable: bool, compact: bool) -> El {
+fn footswitch(
+    t: Tokens,
+    colors: PedalColors,
+    track: TrackId,
+    enabled: bool,
+    audible_live: bool,
+    movable: bool,
+    compact: bool,
+) -> El {
     let (w, h) = if compact { (60.0, 32.0) } else { (76.0, 44.0) };
     let led = el()
-        .size(if compact { 8.0 } else { 10.0 }, if compact { 8.0 } else { 10.0 })
+        .size(
+            if compact { 8.0 } else { 10.0 },
+            if compact { 8.0 } else { 10.0 },
+        )
         .radius(if compact { 4.0 } else { 5.0 })
-        .fill(if enabled { colors.accent } else { fx::dark(colors.edge, 0.30) })
-        .shadow(0.0, if enabled { 13.0 } else { 0.0 }, colors.accent.alpha(if enabled { 0.82 } else { 0.0 }));
+        .fill(if enabled {
+            colors.accent
+        } else {
+            fx::dark(colors.edge, 0.30)
+        })
+        .shadow(
+            0.0,
+            if enabled { 13.0 } else { 0.0 },
+            colors.accent.alpha(if enabled { 0.82 } else { 0.0 }),
+        );
     let cap = if compact { 19.0 } else { 26.0 };
     let switch = el()
         .key("forge-enabled")
         .role("switch")
-        .label(if enabled { "Forge enabled" } else { "Forge compatibility print" })
+        .label(if enabled {
+            "Forge enabled"
+        } else {
+            "Forge compatibility print"
+        })
         .checked(enabled)
         .size(w, h)
         .center()
@@ -190,7 +228,11 @@ fn footswitch(t: Tokens, colors: PedalColors, track: TrackId, enabled: bool, mov
         .child(
             el().size(cap, cap)
                 .radius(cap / 2.0)
-                .fill(if enabled { fx::light(colors.metal, 0.10) } else { fx::dark(colors.metal, 0.30) })
+                .fill(if enabled {
+                    fx::light(colors.metal, 0.10)
+                } else {
+                    fx::dark(colors.metal, 0.30)
+                })
                 .gradient(fx::light(colors.metal, 0.34), fx::dark(colors.metal, 0.42))
                 .border(1.0, Color::BLACK.alpha(0.58))
                 .shadow(1.0, 3.0, Color::BLACK.alpha(0.45)),
@@ -208,7 +250,7 @@ fn footswitch(t: Tokens, colors: PedalColors, track: TrackId, enabled: bool, mov
         switch.disabled(true)
     };
     row().center_y().gap(8.0).child(led).child(switch).child(
-        text(if enabled { "LIVE" } else { "PRINT" })
+        text(if audible_live { "LIVE" } else { "PRINT" })
             .font(CAPTION)
             .color(colors.ink),
     )
@@ -235,7 +277,9 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     let slot = match model::read_forge_slot(track) {
         Ok(Some(slot)) => slot,
         Ok(None) => return empty_panel(t, w, h, "No Forge instrument on this track"),
-        Err(_error) => return empty_panel(t, w, h, "Unsupported Forge instrument · original preserved"),
+        Err(_error) => {
+            return empty_panel(t, w, h, "Unsupported Forge instrument · original preserved");
+        }
     };
     let compact = h < 480.0;
     let colors = colors();
@@ -244,8 +288,10 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     let track_id = track.id();
     let panel = el().size(w, h).fill(t.panel).radius(t.panel_radius);
     let inset = if compact { 6.0 } else { 10.0 };
-    let pedal_w = (w - 2.0 * inset).max(1.0).min(if compact { 980.0 } else { 900.0 });
-    let pedal_h = (h - 2.0 * inset).max(1.0).min(640.0);
+    let pedal_w = (w - 2.0 * inset)
+        .max(1.0)
+        .min(if compact { 980.0 } else { 900.0 });
+    let pedal_h = (h - 2.0 * inset).clamp(1.0, 640.0);
     let pedal_x = (w - pedal_w) / 2.0;
     let pedal_y = (h - pedal_h) / 2.0;
     let header_h = if compact { 30.0 } else { 38.0 };
@@ -265,21 +311,41 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .h(header_h)
         .center_y()
         .gap(if compact { 6.0 } else { 10.0 })
-        .child(text("RIZZ").font(CAPTION).color(colors.ink.mix(colors.enclosure, 0.25)))
-        .child(text("FORGE").font(SECTION).color(if slot.enabled { colors.ink } else { t.warning }))
+        .child(
+            text("RIZZ")
+                .font(CAPTION)
+                .color(colors.ink.mix(colors.enclosure, 0.25)),
+        )
+        .child(
+            text("FORGE")
+                .font(SECTION)
+                .color(if slot.enabled { colors.ink } else { t.warning }),
+        )
         .child(text(preset).font(LABEL).color(colors.accent).max_lines(1))
         .child(spacer())
         .child(text(state.0).font(CAPTION).color(state.1).max_lines(1))
-        .child(fx::button(t, "forge-open-inserts", "Inserts", if compact { 54.0 } else { 64.0 }, false, true, |s| {
-            s.forge.open = false;
-        }).h(24.0));
+        .child(
+            fx::button(
+                t,
+                "forge-open-inserts",
+                "Inserts",
+                if compact { 54.0 } else { 64.0 },
+                false,
+                true,
+                |s| {
+                    s.forge.open = false;
+                },
+            )
+            .h(24.0),
+        );
 
-    let editable = slot.enabled && !locked && !busy;
-    let base_cutoff = model::patch_control(&slot.patch_json, "filter1.cutoff").unwrap_or_else(|| {
-        descriptor("filter1.cutoff")
-            .normalize(1000.0)
-            .unwrap_or(0.5)
-    }) as f32;
+    let editable = slot.enabled && !slot.opaque && !locked && !busy;
+    let base_cutoff =
+        model::patch_control(&slot.patch_json, "filter1.cutoff").unwrap_or_else(|| {
+            descriptor("filter1.cutoff")
+                .normalize(1000.0)
+                .unwrap_or(0.5)
+        }) as f32;
     let cutoff = s
         .forge
         .cutoff_draft
@@ -299,32 +365,43 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     let cutoff_draft = Rc::new(move |s: &mut Studio, value: Option<f32>| {
         s.forge.cutoff_draft = value.map(|v| (track_id, v));
     });
-    let cutoff_reset = descriptor("filter1.cutoff").normalize(1000.0).unwrap_or(0.5) as f32;
+    let cutoff_reset = descriptor("filter1.cutoff")
+        .normalize(1000.0)
+        .unwrap_or(0.5) as f32;
     let hero = shell(
         "CUTOFF",
         cutoff_readout(cutoff),
-        normalized_control(
+        normalized_control(ControlSpec {
             t,
             colors,
-            "forge-cutoff".into(),
-            "Forge filter cutoff",
-            if compact { 58.0 } else { 104.0 },
-            cutoff,
-            cutoff_reset,
-            editable,
-            cutoff_draft,
-            cutoff_commit,
-        ),
+            key: "forge-cutoff".into(),
+            label: "Forge filter cutoff".into(),
+            size: if compact { 58.0 } else { 104.0 },
+            value: cutoff,
+            reset: cutoff_reset,
+            enabled: editable,
+            draft: cutoff_draft,
+            commit: cutoff_commit,
+        }),
         if compact { 78.0 } else { 132.0 },
         colors.ink,
     );
 
     let rack = model::forge_rack(track).ok().flatten();
-    let mut macros = row().center_y().justify_center().gap(if compact { 3.0 } else { 7.0 });
+    let mut macros = row()
+        .center_y()
+        .justify_center()
+        .gap(if compact { 3.0 } else { 7.0 });
     for index in 0..8 {
-        let (label, base, mapped) = rack.as_ref().map_or((format!("M{}", index + 1), 0.0, false), |rack| {
-            (rack.labels[index].clone(), rack.macros[index], rack.mapped[index])
-        });
+        let (label, base, mapped) =
+            rack.as_ref()
+                .map_or((format!("M{}", index + 1), 0.0, false), |rack| {
+                    (
+                        rack.labels[index].clone(),
+                        rack.macros[index],
+                        rack.mapped[index],
+                    )
+                });
         let value = s
             .forge
             .macro_draft
@@ -336,34 +413,61 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         let draft = Rc::new(move |s: &mut Studio, value: Option<f32>| {
             s.forge.macro_draft = value.map(|v| (track_id, index, v));
         });
-        let short = if label.len() > 8 { format!("M{}", index + 1) } else { label.clone() };
+        let short = if label.len() > 8 {
+            format!("M{}", index + 1)
+        } else {
+            label.clone()
+        };
         macros = macros.child(shell(
             &short,
-            if mapped { format!("{:.0}%", value * 100.0) } else { "—".into() },
-            normalized_control(
+            if mapped {
+                format!("{:.0}%", value * 100.0)
+            } else {
+                "—".into()
+            },
+            normalized_control(ControlSpec {
                 t,
                 colors,
-                format!("forge-macro-{}", index + 1),
-                match label.as_str() {
-                    "" => "Forge macro",
-                    _ => "Forge macro control",
+                key: format!("forge-macro-{}", index + 1),
+                label: if label.is_empty() {
+                    format!("Forge macro {}", index + 1)
+                } else {
+                    format!("Forge macro {label}")
                 },
-                if compact { 31.0 } else { 45.0 },
+                size: if compact { 31.0 } else { 45.0 },
                 value,
-                0.0,
-                editable && mapped,
+                reset: 0.0,
+                enabled: editable && mapped,
                 draft,
                 commit,
-            ),
+            }),
             if compact { 48.0 } else { 68.0 },
-            if mapped { colors.ink } else { colors.ink.alpha(0.34) },
+            if mapped {
+                colors.ink
+            } else {
+                colors.ink.alpha(0.34)
+            },
         ));
     }
 
     let content = if compact {
-        row().center_y().justify_center().gap(12.0).child(hero).child(macros).grow(1.0).min_h(0.0)
+        row()
+            .center_y()
+            .justify_center()
+            .gap(12.0)
+            .child(hero)
+            .child(macros)
+            .grow(1.0)
+            .min_h(0.0)
     } else {
-        col().items_center().justify_center().gap(12.0).child(hero).child(macros).grow(1.0).min_h(0.0)
+        col()
+            .items_center()
+            .justify_center()
+            .gap(12.0)
+            .child(hero)
+            .child(macros)
+            .grow(1.0)
+            .min_h(0.0)
     };
 
     let print = if track.clips().len() == 1 {
@@ -375,11 +479,46 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .h(footer_h)
         .center_y()
         .gap(8.0)
-        .child(text(if slot.enabled { "LIVE SOURCE" } else { "PRINT SOURCE" }).font(CAPTION).color(if slot.enabled { colors.accent } else { t.warning }))
-        .child(text(print).font(CAPTION).color(colors.ink.mix(colors.enclosure, 0.20)).max_lines(1))
+        .child(
+            text(if slot.enabled && !slot.opaque {
+                "LIVE SOURCE"
+            } else {
+                "PRINT SOURCE"
+            })
+            .font(CAPTION)
+            .color(if slot.enabled && !slot.opaque {
+                colors.accent
+            } else {
+                t.warning
+            }),
+        )
+        .child(
+            text(print)
+                .font(CAPTION)
+                .color(colors.ink.mix(colors.enclosure, 0.20))
+                .max_lines(1),
+        )
         .child(spacer())
-        .child(text(if locked { "READ ONLY" } else if busy { "PRINTING" } else { "REPRINT ON RELEASE" }).font(CAPTION).color(colors.ink.mix(colors.enclosure, 0.25)))
-        .child(footswitch(t, colors, track_id, slot.enabled, !locked && !busy, compact));
+        .child(
+            text(if locked || slot.opaque {
+                "PRINT ONLY"
+            } else if busy {
+                "PRINTING"
+            } else {
+                "REPRINT ON RELEASE"
+            })
+            .font(CAPTION)
+            .color(colors.ink.mix(colors.enclosure, 0.25)),
+        )
+        .child(footswitch(
+            t,
+            colors,
+            track_id,
+            slot.enabled,
+            slot.enabled && !slot.opaque,
+            !locked && !busy,
+            compact,
+        ));
 
     let pedal = col()
         .key("forge-pedal")
@@ -389,7 +528,10 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .padding(if compact { 8.0 } else { 14.0 })
         .gap(if compact { 3.0 } else { 8.0 })
         .fill(colors.enclosure)
-        .gradient(fx::light(colors.enclosure, 0.07), fx::dark(colors.enclosure, 0.38))
+        .gradient(
+            fx::light(colors.enclosure, 0.07),
+            fx::dark(colors.enclosure, 0.38),
+        )
         .radius(if compact { 14.0 } else { 20.0 })
         .border(1.4, colors.edge)
         .shadow(7.0, 22.0, Color::BLACK.alpha(0.48))
@@ -404,9 +546,13 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     panel.child(pedal.absolute(pedal_x, pedal_y))
 }
 
-pub fn poll(s: &mut Studio, _tx: &mut rune::Tx) -> bool {
+pub fn poll(s: &mut Studio, tx: &mut rune::Tx) -> bool {
     match s.song.ctl.poll_forge_edit() {
-        ForgeEditPoll::None | ForgeEditPoll::Running => false,
+        ForgeEditPoll::None => false,
+        ForgeEditPoll::Running => {
+            tx.wake_after(std::time::Duration::from_millis(16));
+            false
+        }
         ForgeEditPoll::Finished(Ok(done)) => {
             let lane = s
                 .song
