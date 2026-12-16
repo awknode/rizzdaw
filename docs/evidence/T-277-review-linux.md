@@ -855,3 +855,51 @@ separate attention. Of 851 J1 math samples only 352 resolved to `tanhf`;
 
 Profile SHA-256 `eb7f4d8dd44ce1868d8afc52517871b8c07e63d7c33d96d15a02947dcc8dcd15`;
 file audit `bb0093b59235fa44d71ca08252f0079f49c18837f165282e8aa2ba0737ab9550`.
+
+## Held wavetable reads · paired offline windows · 2026-12-16
+
+`630bf63f` reborrows two adjacent rows from the current polynomial table
+when every unwarped lane has the same mip pair and the carrier step and
+stack controls match. The phases, fractions, order of stereo accumulation,
+power sums and coherence history stay per lane or oscillator. The first
+trial made a single-carrier read invalidate the stack key. This regression
+ruled out that revision. `f171201c` isolates the solo mip and uses the
+two-row path for a held solo rate as well. Fractional morphs, large banks,
+exact mips and warped reads use the original interpolation path.
+
+Each trial compared with a fresh `7607e14c` build on one Linux core. For
+each fixture: three AB and three BA pairs in rotating fixture order. Every
+process rendered nine J1 windows or one Dry or Heavy window, with fresh
+plans, 32 warm-up blocks and 600 measured blocks of 480 frames per window.
+Wall and thread CPU clocks surrounded only `render_into`. Values below
+are medians of the six process medians, in µs per block. The paired column
+is the median of the six within-pair trial minus base differences.
+
+| Trial / fixture | Wall base → trial | Paired wall | CPU base → trial | Paired CPU | Faster on both |
+|---|---:|---:|---:|---:|---:|
+| `630bf63f` J1 | 242.632 → 257.949 | +15.023 | 241.345 → 257.015 | +17.241 | 0/6 |
+| `630bf63f` Dry | 5230.093 → 4401.363 | −882.517 | 5103.588 → 4288.437 | −872.750 | 6/6 |
+| `630bf63f` Heavy | 9315.951 → 8522.278 | −774.468 | 9242.372 → 8482.927 | −741.720 | 6/6 |
+| `f171201c` J1 | 241.881 → 231.929 | −9.183 | 240.174 → 231.670 | −9.871 | 6/6 |
+| `f171201c` Dry | 5035.618 → 4139.326 | −881.909 | 4972.346 → 4061.515 | −896.260 | 6/6 |
+| `f171201c` Heavy | 9385.044 → 8328.175 | −1047.681 | 9246.963 → 8252.389 | −1011.004 | 6/6 |
+
+In both jobs, 15 release DSP tests passed, none ignored. Release Clippy
+passed for DSP library and tests. All 24 printed Sync/Mirror spectral pairs
+showed 16.82–55.67 dB alias reduction with ≤0.20 dB harmonic change. Both
+audits checked 41 log digests and all 132 stereo windows against the frozen
+J1, Dry and Heavy fingerprints. The revised J1 process medians ranged from
+229.50 to 235.28 µs wall. These offline windows cannot establish callback
+deadlines; both trials are private.
+
+Local reproduction: `python3 -B /tmp/opencode/nl1-8894eaf/two-astra/forge_probe.py
+--submit <revision>` in a fresh evidence directory, then `python3 -B
+/tmp/opencode/nl1-8894eaf/two-astra/audit_forge_pairs.py <revision>`.
+Each archived job contains the exact Rust probe and Python runner.
+
+- `630bf63f19478a596093e959edb0f1d16062dd2c`: summary SHA-256
+  `2f45fc9c8d8d737a08eae868e64bb3d5a92bc30d52a32b7b62e6f4b8c3e9a522`,
+  audit `f37602e79708efb26fcd6551705837fbef1ead2d931380c6851e4cbdbd714be3`.
+- `f171201cdbc49254a13831fea44eace2d37b8209`: summary SHA-256
+  `cb7102a110bd8c06939d392d751fca93196d2a06e2e71ba09238a461216d047a`,
+  audit `003d4647a0639c0323ed6cf27e92fb9b38283a8b1f016284f0ff687561048268`.
