@@ -13,6 +13,18 @@ use rtrb::{Consumer, Producer, PushError};
 
 use crate::plan::RenderPlan;
 
+/// One writer (the audio thread). Zero means no usable receipt. Both ends
+/// count the same FIFO entries; a rejected command advances neither end.
+#[derive(Default)]
+pub(crate) struct BlockReceipt {
+    pub generation: AtomicU64,
+    pub rolling: AtomicU64,
+}
+
+pub(crate) fn next_ticket(ticket: u64) -> u64 {
+    ticket.wrapping_add(1).max(1)
+}
+
 /// UI-side handle: implements [`EngineCommandSink`] with
 /// `type Plan = RenderPlan`, and exposes the status block, `MeterQueue` and
 /// `ScopeQueue` consumers. Use from one non-real-time thread.
@@ -21,7 +33,8 @@ pub struct EngineHandle {
     plans: Producer<Arc<RenderPlan>>,
     cmds: Producer<(u64, TransportCmd)>,
     submitted: u64,
-    receipt: Arc<AtomicU64>,
+    receipt: Arc<BlockReceipt>,
+    command_ticket: u64,
     status: Arc<EngineStatus>,
     meters: Consumer<MeterFrame>,
     scope: Consumer<ScopeSample>,
@@ -43,7 +56,7 @@ impl EngineHandle {
         status: Arc<EngineStatus>,
         meters: Consumer<MeterFrame>,
         scope: Consumer<ScopeSample>,
-        receipt: Arc<AtomicU64>,
+        receipt: Arc<BlockReceipt>,
     ) -> Self {
         Self {
             prepared,
@@ -51,6 +64,7 @@ impl EngineHandle {
             cmds,
             submitted: 0,
             receipt,
+            command_ticket: 1,
             status,
             meters,
             scope,
@@ -72,9 +86,30 @@ impl EngineHandle {
     /// even a stopped block can acknowledge a plan.
     #[must_use]
     pub fn installed_generation(&self) -> Option<u64> {
-        let generation = self.receipt.load(Ordering::Acquire);
+        let generation = self.receipt.generation.load(Ordering::Acquire);
         // Plan generations start at one. Fail closed on the zero sentinel.
         (generation != 0 && !self.plans.is_abandoned()).then_some(generation)
+    }
+
+    /// Last pre-smoothing observation for a rolling, installed direct insert.
+    /// Hide it immediately on accepted transport commands. A seek also requires
+    /// an aligned span from this destination after its compensation reset.
+    /// Pass the host's current plan, including while its installation is pending.
+    #[must_use]
+    pub fn live_modulation<'a>(
+        &self,
+        plan: &'a RenderPlan,
+        device: rizz_core::DeviceId,
+        key: &str,
+    ) -> Option<crate::modulators::InsertReading<'a>> {
+        if self.receipt.rolling.load(Ordering::Acquire) != self.command_ticket
+            || self.installed_generation()? != plan.generation()
+        {
+            return None;
+        }
+        let reading = plan.read_insert(device, key, true)?;
+        reading.target_plain?;
+        Some(reading)
     }
 
     /// Pops one meter frame (`MeterQueue`, R-DSP-06).
@@ -128,7 +163,9 @@ impl EngineCommandSink for EngineHandle {
         self.cancel_prepared();
         self.cmds
             .push((self.submitted, cmd))
-            .map_err(|_| SinkError::QueueFull)
+            .map_err(|_| SinkError::QueueFull)?;
+        self.command_ticket = next_ticket(self.command_ticket);
+        Ok(())
     }
 }
 

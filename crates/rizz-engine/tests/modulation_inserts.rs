@@ -705,12 +705,19 @@ fn last_target_during_seek_padding_is_distinct_from_a_new_write() {
     let plan = Arc::new(p.compile_with(&factory, 64));
     let mut driver = OfflineRenderer::new(plan.clone(), 64).unwrap();
     let read = || plan.modulation_reading(id, "pan").unwrap();
+    let live = |driver: &mut OfflineRenderer| {
+        driver
+            .handle_mut()
+            .live_modulation(&plan, id, "pan")
+            .and_then(|r| r.target_plain)
+    };
     let slots = || read().routes.iter().map(|r| r.source.1).collect::<Vec<_>>();
     assert_eq!(slots(), [4, 7]);
     assert_eq!(guarded(&mut driver, 64), [0.; 64]);
     assert_eq!(read().target_plain, None);
     assert_eq!(guarded(&mut driver, 16), [0.75; 16]);
     assert_eq!(read().target_plain, Some(0.75));
+    assert_eq!(live(&mut driver), Some(0.75));
     // A seek to sample 100 skips the window. During compensation the old
     // observation remains, while PCM is zero. The first aligned span ends
     // with just slot 4 contributing. Both routes remain in the plan.
@@ -718,11 +725,86 @@ fn last_target_during_seek_padding_is_distinct_from_a_new_write() {
         .handle_mut()
         .transport(TransportCmd::Seek(Ticks(4)))
         .unwrap();
+    assert_eq!(live(&mut driver), None);
     assert_eq!(guarded(&mut driver, 64), [0.; 64]);
     assert_eq!(read().target_plain, Some(0.75));
+    assert_eq!(live(&mut driver), None);
     assert_eq!(guarded(&mut driver, 16), [0.25; 16]);
     assert_eq!(read().target_plain, Some(0.25));
+    assert_eq!(live(&mut driver), Some(0.25));
     assert_eq!(slots(), [4, 7]);
+
+    // Seek backwards twice, including during padding. A generation check
+    // alone would still allow the old target until the 65th aligned frame.
+    guarded(&mut driver, 4096);
+    for _ in 0..2 {
+        driver
+            .handle_mut()
+            .transport(TransportCmd::Seek(Ticks(0)))
+            .unwrap();
+        assert_eq!(live(&mut driver), None);
+        assert_eq!(guarded(&mut driver, 64), [0.; 64]);
+        assert!(read().target_plain.is_some());
+        assert_eq!(live(&mut driver), None);
+    }
+    assert_eq!(guarded(&mut driver, 1), [0.75]);
+    assert_eq!(live(&mut driver), Some(0.75));
+}
+
+#[test]
+fn live_marker_survives_short_loops_and_waits_for_the_actual_winning_plan() {
+    use rizz_core::{Ticks, engine_api::TransportCmd};
+    let mut p = Proj::new();
+    let pan = builtin(BuiltinKind::GainPan);
+    let id = pan.id();
+    let t = hard_left(track(vec![])).with_devices(vec![pan.into()]);
+    p.add_track(modulated(t, vec![slot(0, &[id], "pan", 0.125)]));
+    p.set_loop(0, 2); // 50 frames at 120 BPM, shorter than one block.
+    let plan = fresh(&p, 64);
+    let mut driver = OfflineRenderer::new(plan.clone(), 64).unwrap();
+    let marker = |driver: &mut OfflineRenderer, plan: &rizz_engine::RenderPlan| {
+        driver
+            .handle_mut()
+            .live_modulation(plan, id, "pan")
+            .and_then(|r| r.target_plain)
+    };
+    assert_eq!(marker(&mut driver, &plan), None);
+    guarded(&mut driver, 64);
+    assert_eq!(marker(&mut driver, &plan), Some(0.25));
+    driver
+        .handle_mut()
+        .transport(TransportCmd::Seek(Ticks(1)))
+        .unwrap();
+    assert_eq!(marker(&mut driver, &plan), None);
+    for _ in 0..4 {
+        guarded(&mut driver, 64);
+        assert!(driver.engine_mut().position_samples() < 50);
+        assert_eq!(marker(&mut driver, &plan), Some(0.25));
+    }
+    plan.device_params(id).unwrap().set(1, -0.5);
+    assert_eq!(marker(&mut driver, &plan), None);
+    guarded(&mut driver, 1);
+    assert_eq!(marker(&mut driver, &plan), Some(-0.25));
+    let skipped = fresh(&p, 64);
+    let winner = fresh(&p, 64);
+    for next in [&skipped, &winner] {
+        driver.handle_mut().submit_plan(next.clone()).unwrap();
+        assert_eq!(marker(&mut driver, next), None);
+    }
+    guarded(&mut driver, 64);
+    assert_eq!(marker(&mut driver, &plan), None);
+    assert_eq!(marker(&mut driver, &skipped), None);
+    assert_eq!(marker(&mut driver, &winner), Some(0.25));
+    driver.handle_mut().transport(TransportCmd::Stop).unwrap();
+    assert_eq!(marker(&mut driver, &winner), None);
+    guarded(&mut driver, 1); // still fading
+    assert_eq!(marker(&mut driver, &winner), None);
+    guarded(&mut driver, 256);
+    assert_eq!(marker(&mut driver, &winner), None);
+    driver.handle_mut().transport(TransportCmd::Play).unwrap();
+    assert_eq!(marker(&mut driver, &winner), None);
+    guarded(&mut driver, 64);
+    assert_eq!(marker(&mut driver, &winner), Some(0.25));
 }
 
 #[test]
