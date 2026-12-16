@@ -16,6 +16,7 @@ test-devices = []
 forge-contracts = []
 # T-213: opt-in, isolated comparison builds only. No render sites select it.
 q4-experiment = ["dep:libm"]
+q4-soft = ["q4-experiment", "libm/force-soft-floats"]
 
 [[test]]
 name = "forge_contracts"
@@ -23,7 +24,7 @@ path = "src/forge/harness.rs"
 required-features = ["forge-contracts"]
 
 [dependencies]
-libm = { version = "=0.2.16", optional = true, default-features = false, features = ["force-soft-floats"] }
+libm = { version = "=0.2.16", optional = true }
 rizz-core = { workspace = true }
 rustfft.workspace = true
 

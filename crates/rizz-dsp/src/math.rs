@@ -1,7 +1,8 @@
 //! T-213 comparison backend. Keep the caller's precision, including inputs
 //! to table construction and other work done before the first callback.
-//! The optional dependency disables architecture shortcuts even if a sibling
-//! also enables `libm/arch`. The feature alone does not migrate a call site.
+//! `q4-experiment` uses the pinned library's defaults. `q4-soft` disables
+//! architecture shortcuts for all consumers of the same library instance.
+//! Neither feature alone migrates a render call site.
 
 /// Binary32 operations with Rust's scalar method names and argument order.
 pub mod single {
