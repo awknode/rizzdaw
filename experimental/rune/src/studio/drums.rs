@@ -10,6 +10,7 @@ pub struct State {
     bank: usize,
     bar: usize,
     row: usize,
+    step: usize,
     stroke: Option<Stroke>,
 }
 
@@ -46,9 +47,115 @@ impl Default for State {
             bank: 0,
             bar: 0,
             row: 0,
+            step: 0,
             stroke: None,
         }
     }
+}
+
+#[derive(Clone, Copy)]
+struct GridContext {
+    id: ClipId,
+    lane: usize,
+    index: usize,
+    bank: usize,
+    bar: usize,
+    rows: usize,
+}
+
+fn step_key(pad: usize, step: usize) -> String {
+    format!("drum-step-{pad}-{step}")
+}
+
+fn activate_cell(
+    s: &mut Studio,
+    grid: GridContext,
+    pad_index: usize,
+    step: usize,
+    row: usize,
+    col: usize,
+) {
+    let Some(hit) = s.song.ctl.drum_rack(grid.id).ok().and_then(|rack| {
+        let pad = rack.pads.get(pad_index)?;
+        let source = if pad.cycle == 0 {
+            step
+        } else {
+            step % usize::from(pad.cycle)
+        };
+        Some(pad.page(source / 16)[source % 16] != 0)
+    }) else {
+        return;
+    };
+    s.select_clip(grid.lane, grid.index);
+    s.drums.row = row;
+    s.drums.step = col;
+    let target = if s.drums.paint || !hit {
+        s.drums.velocity
+    } else {
+        0
+    };
+    s.run(|ctl| ctl.set_drum_step(grid.id, pad_index, step, target));
+}
+
+fn erase_cell(
+    s: &mut Studio,
+    grid: GridContext,
+    pad_index: usize,
+    step: usize,
+    row: usize,
+    col: usize,
+) {
+    s.select_clip(grid.lane, grid.index);
+    s.drums.row = row;
+    s.drums.step = col;
+    s.run(|ctl| ctl.set_drum_step(grid.id, pad_index, step, 0));
+}
+
+fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx, grid: GridContext) -> bool {
+    let rows = grid.rows;
+    if event.mods.cmd || event.mods.alt || event.mods.ctrl || event.mods.logo || rows == 0 {
+        return false;
+    }
+    let row = s.drums.row.min(rows - 1);
+    let col = s.drums.step.min(15);
+    let (row, col) = match event.key {
+        rune::Key::Left => (row, col.saturating_sub(1)),
+        rune::Key::Right => (row, (col + 1).min(15)),
+        rune::Key::Up => (row.saturating_sub(1), col),
+        rune::Key::Down => ((row + 1).min(rows - 1), col),
+        rune::Key::Home => (row, 0),
+        rune::Key::End => (row, 15),
+        rune::Key::PageUp => (0, col),
+        rune::Key::PageDown => (rows - 1, col),
+        rune::Key::Enter => {
+            let pad = grid.bank * 4 + row;
+            let step = grid.bar * 16 + col;
+            activate_cell(s, grid, pad, step, row, col);
+            tx.instant();
+            return true;
+        }
+        rune::Key::Delete | rune::Key::Backspace => {
+            let pad = grid.bank * 4 + row;
+            let step = grid.bar * 16 + col;
+            erase_cell(s, grid, pad, step, row, col);
+            tx.instant();
+            return true;
+        }
+        rune::Key::Text(ref key) if key == " " => {
+            let pad = grid.bank * 4 + row;
+            let step = grid.bar * 16 + col;
+            activate_cell(s, grid, pad, step, row, col);
+            tx.instant();
+            return true;
+        }
+        _ => return false,
+    };
+    if (row, col) != (s.drums.row.min(rows - 1), s.drums.step.min(15)) {
+        s.drums.row = row;
+        s.drums.step = col;
+        tx.instant();
+    }
+    true
 }
 
 fn adjust(
@@ -128,6 +235,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 s.drums.bank = 0;
                 s.drums.bar = 0;
                 s.drums.row = 0;
+                s.drums.step = 0;
             })
             .absolute(x * u, 14. * u),
         );
@@ -253,6 +361,33 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         *slot = rack.pads[bank * 4 + row].cycle;
     }
     let stroke = s.drums.stroke.as_ref().filter(|stroke| stroke.clip == id);
+    let focus_row = s.drums.row.min(rows - 1);
+    let focus_col = s.drums.step.min(15);
+    let focus_pad = bank * 4 + focus_row;
+    let focus_step = bar * 16 + focus_col;
+    let context = GridContext {
+        id,
+        lane,
+        index,
+        bank,
+        bar,
+        rows,
+    };
+    let mut grid = el()
+        .key("drum-steps")
+        .role("grid")
+        .label(format!(
+            "Drum steps for {}. Arrow keys move between pads and steps; Enter or Space toggles a step; Delete erases it.",
+            clip.name()
+        ))
+        .row_count(rows)
+        .column_count(16)
+        .active_descendant(step_key(focus_pad, focus_step))
+        .focusable(true)
+        .focus_ring(2., -2., p.accent)
+        .on_key(move |s: &mut Studio, event, tx| grid_key(s, event, tx, context))
+        .size(w, h)
+        .absolute(0., 0.);
     for col in 0..16 {
         let x = left + col as f32 * pitch;
         let down = col % 4 == 0;
@@ -283,8 +418,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 } else {
                     ""
                 };
-                panel = panel.child(
-                    p.control(
+                let mut pad_header = p
+                    .control(
                         &format!("drum-pad-{pad_index}"),
                         &format!("{:02}   {}{tag}", pad_index + 1, pad.sound),
                         116.,
@@ -294,8 +429,14 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                             s.drums.row = row;
                         },
                     )
-                    .absolute(20. * u, y + height * 0.5 - 17. * u),
-                );
+                    .role("rowheader")
+                    .focusable(false)
+                    .focus_selected(focus_pad == pad_index)
+                    .row_index(row + 1);
+                if focus_pad == pad_index {
+                    pad_header = pad_header.focus_ring_for("drum-steps", 2., 1., color);
+                }
+                grid = grid.child(pad_header.absolute(20. * u, y + height * 0.5 - 17. * u));
             }
             let source = if pad.cycle == 0 {
                 step
@@ -314,25 +455,29 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             } else {
                 p.bg.mix(p.dim, if down { 0.20 } else { 0.09 })
             };
+            let focused_cell = pad_index == focus_pad && step == focus_step;
             let mut cell = el()
-                .key(format!("drum-step-{pad_index}-{step}"))
-                .role("button")
+                .key(step_key(pad_index, step))
+                .role("gridcell")
                 .label(format!(
                     "Pad {} {}, step {}, velocity {value}",
                     pad_index + 1,
                     pad.sound,
                     step + 1
                 ))
+                .row_index(row + 1)
+                .column_index(col + 1)
+                .focus_selected(focused_cell)
                 .size(width, cell_h)
                 .center()
                 .radius(5. * u)
                 .fill(fill)
-                .focusable(true)
-                .focus_ring(2., 1., color)
+                .focusable(false)
                 .hover_fill(fill.mix(color, 0.32))
                 .on_press(move |s: &mut Studio, tx: &mut Tx| {
                     s.select_clip(lane, index);
                     s.drums.row = row;
+                    s.drums.step = col;
                     s.run(|ctl| ctl.set_drum_step(id, pad_index, step, target));
                     tx.instant();
                 })
@@ -340,6 +485,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     if hit {
                         s.select_clip(lane, index);
                         s.drums.row = row;
+                        s.drums.step = col;
                         s.run(|ctl| ctl.set_drum_step(id, pad_index, step, 0));
                         tx.instant();
                     }
@@ -351,6 +497,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         return;
                     }
                     if d.phase == rune::Phase::Down {
+                        s.drums.row = row;
+                        s.drums.step = col;
                         s.drums.stroke = Some(Stroke {
                             clip: id,
                             value: target,
@@ -397,6 +545,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     if d.phase == rune::Phase::Up {
                         s.select_clip(lane, index);
                         s.drums.row = now_row.min(rows - 1);
+                        s.drums.step = now_col;
                         if !stroke.cells.is_empty() {
                             s.song.ctl.begin_gesture("Paint drum steps");
                             for &(pad, step) in &stroke.cells {
@@ -408,6 +557,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         s.drums.stroke = Some(stroke);
                     }
                 });
+            if focused_cell {
+                cell = cell.focus_ring_for("drum-steps", 2., 1., color);
+            }
             if hit {
                 cell = cell
                     .child(p.label(value.to_string(), 13., 700., p.bg))
@@ -417,9 +569,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                             .absolute(6. * u, cell_h - 8. * u),
                     );
             }
-            panel = panel.child(cell.absolute(x, y));
+            grid = grid.child(cell.absolute(x, y));
         }
     }
+    panel = panel.child(grid);
     let pad = &rack.pads[selected];
     let y = h - 121. * u;
     let select = move |s: &mut Studio| s.select_clip(lane, index);
@@ -668,6 +821,56 @@ mod tests {
             step % usize::from(voice.cycle)
         };
         voice.page(source / 16)[source % 16]
+    }
+
+    fn focused_key(rt: &Runtime<Studio>) -> Option<String> {
+        let tree = rt.accessibility_tree();
+        tree.nodes
+            .iter()
+            .find(|(id, _)| *id == tree.focus)
+            .and_then(|(_, node)| node.author_id().map(str::to_owned))
+    }
+
+    fn key(rt: &mut Runtime<Studio>, key: rune::Key) {
+        let event = rune::KeyEvent::from(key);
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+    }
+
+    #[test]
+    fn drum_grid_is_one_keyboard_stop_with_roving_cell_activation() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.0);
+        let (_, _, id) = drum_clip(&rt.state).expect("drum clip");
+        let cell = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("drum-step-0-0"))
+            .expect("grid cell");
+        assert_eq!(cell.role, "gridcell");
+        assert!(!cell.focusable, "cells are not independent tab stops");
+        assert!(
+            rt.elements()
+                .into_iter()
+                .any(|element| element.key.as_deref() == Some("drum-steps") && element.focusable)
+        );
+        rt.click("drum-step-0-0");
+        rt.frame(0.016);
+        assert_eq!(focused_key(&rt).as_deref(), Some("drum-steps"));
+        assert_eq!(step_value(&rt.state, id, 0, 0), 100);
+
+        key(&mut rt, rune::Key::Right);
+        assert_eq!((rt.state.drums.row, rt.state.drums.step), (0, 1));
+        assert_eq!(focused_key(&rt).as_deref(), Some("drum-steps"));
+        key(&mut rt, rune::Key::Enter);
+        assert_eq!(step_value(&rt.state, id, 0, 1), 100);
+        key(&mut rt, rune::Key::Delete);
+        assert_eq!(step_value(&rt.state, id, 0, 1), 0);
+        key(&mut rt, rune::Key::Down);
+        assert_eq!((rt.state.drums.row, rt.state.drums.step), (1, 1));
+        assert_eq!(focused_key(&rt).as_deref(), Some("drum-steps"));
+        Ok(())
     }
 
     #[test]
