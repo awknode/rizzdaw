@@ -114,6 +114,27 @@ speakers. Retain the 64-bar projects, drop excerpts, reports and a listening
 verdict. Compare [the nine J2 measurements](../evidence/T-286-pressure-linux.md)
 per drop and confirm both local master hashes agree.
 
+For the editability check, use a fresh F minor, seed 7 project. Keep the
+original and work on a copy. Reopen it via **Project → Open trusted Forge
+project…** before editing the instruments. Record a before/after for each:
+
+1. At bar 17 select the first `perc` roll. Change its first snare velocity
+   and use **Update drum clip**. Check the second four-bar roll still plays.
+2. At bar 1 select the first `lead` clip, change the first note's velocity
+   and use **Update MIDI clip**. Check that the phrase still lasts 16 bars.
+3. On `bass`, edit the Crosswalk wavetable position, matrix slot 1 depth
+   and a step of the six-bar `lfo1.pattern`. Apply once. Undo and redo should
+   restore the whole edit with the same notes and inserts. Using M1 selects
+   a single division and removes the pattern, so use the pattern editor.
+4. Move the bass fader, Save As, then reopen normally and listen to the
+   printed audio. Reopen the saved copy as trusted and check each edit,
+   both `fx` cutoff sweeps and the kick ducking. Retain the file hashes,
+   the modified project with its backing media and a screenshot at bar 25.
+
+The seed 7 arrangement is 64 bars. `inspect` can report `overview.bars = 82`:
+the two longest Forge prints include a 30-second tail allowance after the
+last note-off. Use the explicit 64-bar export in `check_j2.py` for comparison.
+
 ```powershell
 git merge-base --is-ancestor ba57369b HEAD
 if ($LASTEXITCODE) { throw 'G1 required' }

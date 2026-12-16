@@ -1,5 +1,35 @@
 # Pressure Lock · native drop and offline operator evidence
 
+## Reading the project length · `7607e14c` · 2026-12-16
+
+`nl1-milestone-7607e14c52` generated the F minor starter and the E minor
+variation with the verified release companion. Both reopened at 140 BPM
+with eight tracks and zero `inspect` warnings. To reproduce in new folders:
+
+```sh
+"$CLI" new-song --style dubstep --key Fm --bars 64 --seed 7 --out "$OUT/Pressure"
+"$CLI" inspect "$OUT/Pressure/Song.rizz"
+"$CLI" style dubstep --out "$OUT/Take" --key Em --seed 8
+"$CLI" inspect "$OUT/Take/Song.rizz"
+```
+
+The seed 7 song has 64 arranged bars. `inspect` reports 312,576 ticks,
+or 82 bars rounded up, because [overview](../../apps/rizzdaw-cli/src/agent/overview.rs)
+counts the full span of every clip. [Forge prints](../../crates/rizz-engine/src/forge_print.rs)
+reserve 30 seconds after the last note-off, rounding up to a tick. Release
+audio occupies part of that time. At 48 kHz the last nonzero stereo frame
+of each dry compatibility WAV was measured by scanning back from its end:
+
+| F minor part | Total frames | End of nonzero audio (exclusive) | Trailing zero seconds |
+|---|---:|---:|---:|
+| `sub` | 6,698,057 | 5,522,990 | 24.481 |
+| `bass` | 6,698,057 | 5,404,299 | 26.953 |
+| `fx` | 6,039,771 | 4,622,048 | 29.536 |
+
+The [J2 export](../../examples/styles/dubstep/check_j2.py) uses
+`--range 64 --rate 48000 --block 512 --pcm24` (5,266,286 frames).
+For manual edits and reopen checks see the [Windows worksheet](../handoff/next-level-nl1-windows.md).
+
 ## Revised sub and generated builds · 2026-12-15
 
 `nl1-pressure-b5569fcea2` tested [G1 `a2388d9f`](https://github.com/mojomast/rizzdaw/tree/a2388d9fd70a18d9c0aedaaf2def73870d913d11/examples/styles/dubstep)
