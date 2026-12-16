@@ -283,6 +283,21 @@ impl DocumentController {
         if plan.generation() != installed {
             return None;
         }
+        // Same-plan seek staleness: the observation mailbox survives seeks,
+        // and transport position advances through the zero-PCM compensation
+        // padding, so neither generation nor position alone can separate a
+        // pre-seek write from a fresh one. Hide the marker until the playhead
+        // has rolled past the seek target by the plan's output latency plus
+        // two blocks — the first aligned span at the new position must have
+        // been written by then. Over-hiding briefly is safe (absent rather
+        // than stale); under-hiding is the defect.
+        if let Some(target) = self.seek_target_samples {
+            let margin = plan.output_latency() as i64 + 2 * plan.config().max_block as i64;
+            let position = self.audio.handle.status().snapshot().position_samples;
+            if position < target + margin {
+                return None;
+            }
+        }
         let reading = plan.modulation_reading(device, key)?;
         let plain = reading.target_plain?;
         plain.is_finite().then(|| reading.desc.normalize(plain))
@@ -306,13 +321,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn modulation_observed_requires_an_acknowledged_rendered_plan() -> Result<()> {
-        // The observed marker is generation-correlated: it must never appear
-        // before the playback engine acknowledges the pinned plan, and once
-        // the engine renders the modulated target the reading is present.
-        let dir =
-            Folder(std::env::temp_dir().join(format!("fx-obs-{}", rizz_core::ProjectId::new())));
+    /// Shared fixture: Afterglow with an LFO-modulated compressor on track 1.
+    fn modulated_fixture(tag: &str) -> Result<(Folder, PathBuf, DeviceId)> {
+        let dir = Folder(
+            std::env::temp_dir().join(format!("fx-obs-{tag}-{}", rizz_core::ProjectId::new())),
+        );
         fs::create_dir(&dir.0)?;
         let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/afterglow");
         for file in [
@@ -341,30 +354,165 @@ mod tests {
             }],
         });
         fs::write(&path, serde_json::to_vec(&file)?)?;
+        Ok((dir, path, device))
+    }
+
+    fn poll_observed(
+        ctl: &DocumentController,
+        device: DeviceId,
+        within: std::time::Duration,
+    ) -> Option<f32> {
+        let deadline = std::time::Instant::now() + within;
+        loop {
+            if let Some(v) = ctl.builtin_modulation_observed(device, "threshold_db") {
+                return Some(v);
+            }
+            if std::time::Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn modulation_observed_requires_an_acknowledged_rendered_plan() -> Result<()> {
+        let (_dir, path, device) = modulated_fixture("ack")?;
         let mut ctl = DocumentController::open(&path, true)?;
-        // The travel arc is pinned-plan metadata and is available immediately;
-        // the observed marker additionally needs playback to actually render.
         assert!(
             ctl.builtin_modulation_range(device, "threshold_db")
                 .is_some()
         );
         ctl.play()?;
-        // The null driver pumps at device cadence: within a short settle the
-        // engine acknowledges the plan and renders the LFO target. Absence
-        // after that window means the generation or transport guard is wrong.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let observed = loop {
-            if let Some(v) = ctl.builtin_modulation_observed(device, "threshold_db") {
-                break Some(v);
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "observed marker never appeared on the acknowledged plan"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        };
-        let value = observed.expect("polled above");
+        let value = poll_observed(&ctl, device, std::time::Duration::from_secs(5))
+            .expect("observed marker never appeared on the acknowledged plan");
         assert!((0.0..=1.0).contains(&value), "normalized reading in range");
+        Ok(())
+    }
+
+    #[test]
+    fn modulation_observed_hides_through_same_plan_seek_padding() -> Result<()> {
+        // Linux review of 07a0be44: `playing` stays true across a seek and the
+        // plan generation is unchanged, but the observation mailbox retains the
+        // pre-seek write through the compensation padding. The marker must hide
+        // from the seek command until the playhead rolls past the latency+block
+        // margin, then reappear once spans render at the new position. No fixed
+        // frame counts are asserted — only ordering and eventual re-admission.
+        let (_dir, path, device) = modulated_fixture("seek")?;
+        let mut ctl = DocumentController::open(&path, true)?;
+        ctl.play()?;
+        assert!(
+            poll_observed(&ctl, device, std::time::Duration::from_secs(5)).is_some(),
+            "marker never appeared during initial playback"
+        );
+        // Seek forward within the same plan. The margin is the plan's output
+        // latency plus two blocks, so the marker must be absent immediately.
+        ctl.seek(960 * 8)?;
+        assert!(
+            ctl.builtin_modulation_observed(device, "threshold_db")
+                .is_none(),
+            "pre-seek observation still displayed inside the padding window"
+        );
+        // The position margin self-clears: once playback rolls past it, spans
+        // at the new position repopulate the mailbox and the marker returns.
+        assert!(
+            poll_observed(&ctl, device, std::time::Duration::from_secs(5)).is_some(),
+            "marker never returned after the padding window closed"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn two_edits_before_one_callback_hide_observed_until_acknowledged() -> Result<()> {
+        // Linux review of 07a0be44, second case: two rapid plan submissions
+        // within one callback interval. The fake backend renders only when
+        // driven, so no acknowledgment can happen before the first drive —
+        // the pending-interval absence is deterministic, never a timing race.
+        use rizz_audio_io::fake::{FakeBackend, FakeDevice};
+
+        let (_dir, path, device) = modulated_fixture("edits")?;
+        let loaded = crate::controller::project::load(&path)?;
+        let backend = FakeBackend::new();
+        backend.add_device(FakeDevice::new("test", "Test"));
+        backend.set_default(Some("test"));
+        let mut warnings = Vec::new();
+        let audio = crate::controller::Audio::with_backend(
+            &loaded.document,
+            &path,
+            false,
+            &mut warnings,
+            Box::new(backend.clone()),
+        )?;
+        let mut ctl = DocumentController {
+            auto_crossfade: false,
+            import_remaining: 256 << 20,
+            audio,
+            history: crate::controller::History::new(loaded.document.clone()),
+            source: std::path::absolute(&path)?,
+            extensions: loaded.extensions,
+            warnings,
+            browser_import: None,
+            forge_job: None,
+            seek_target_samples: None,
+        };
+        // Steady state first: play and drive callbacks until the engine
+        // acknowledges the plan and the LFO writes spans. Fully deterministic —
+        // each render() is one device callback, no wall-clock involvement.
+        ctl.play()?;
+        let mut appeared = false;
+        for _ in 0..64 {
+            let _ = backend.render(512);
+            if ctl
+                .builtin_modulation_observed(device, "threshold_db")
+                .is_some()
+            {
+                appeared = true;
+                break;
+            }
+        }
+        assert!(appeared, "marker never appeared in driven steady state");
+
+        // Two successive structural edits before one callback. SetParam would
+        // fast-mix through shared controls without a plan swap — correctly,
+        // since the reading's base-bits comparison hides the pre-edit target
+        // in that case — so the generation pending interval only exists for
+        // edits that rebuild the plan. Mute toggles on an unrelated track are
+        // the minimal structural change: each rebuilds and resubmits, neither
+        // touches the modulated chain. No callback has run since the edits,
+        // so the pinned generation cannot be acknowledged: the marker must
+        // hide.
+        let other = loaded.document.tracks()[0].id();
+        ctl.set_mute(other, true)?;
+        ctl.set_mute(other, false)?;
+        assert!(
+            ctl.builtin_modulation_observed(device, "threshold_db")
+                .is_none(),
+            "observed marker displayed before the edited plan was acknowledged"
+        );
+
+        // A seek inside the pending interval must not rescue the stale
+        // reading either: generation still mismatches regardless of position.
+        ctl.seek(960 * 4)?;
+        assert!(
+            ctl.builtin_modulation_observed(device, "threshold_db")
+                .is_none(),
+            "seek inside the pending interval exposed the stale reading"
+        );
+
+        // Drive the callback that installs the newest plan: the marker returns
+        // once spans render under the acknowledged generation. The seek margin
+        // additionally clears itself as position advances.
+        let mut returned = false;
+        for _ in 0..64 {
+            let _ = backend.render(512);
+            if ctl
+                .builtin_modulation_observed(device, "threshold_db")
+                .is_some()
+            {
+                returned = true;
+                break;
+            }
+        }
+        assert!(returned, "marker never returned after acknowledgment");
         Ok(())
     }
 
