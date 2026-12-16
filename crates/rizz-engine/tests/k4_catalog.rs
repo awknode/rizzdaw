@@ -3,6 +3,8 @@
 mod common;
 #[path = "../../rizz-score-wire/tests/k4/mod.rs"]
 mod k4;
+#[path = "k4/legato.rs"]
+mod legato;
 #[path = "k4/print.rs"]
 mod print;
 #[path = "../../rizz-score-wire/tests/k4/project_v1.rs"]
