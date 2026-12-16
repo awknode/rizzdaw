@@ -113,6 +113,32 @@ rate conversion in `rizz-media` uses a separate sinc implementation. Compare
 file, decoded PCM and resampled PCM digests before attributing any drift to
 the conversion stage.
 
+Linux ran the [media-only diagnostic](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7780936458)
+inside a disposable `bb4a8f88` export. The release test and strict lint
+passed. All 25 input BLAKE3 hashes matched the project. A separate reader
+verified each WAV header and calculated the converted length from its rate.
+
+```sh
+export CARGO_PROFILE_RELEASE_DEBUG=0
+cargo test --locked --release -p rizz-media --test q4_media -- --nocapture --test-threads=1
+cargo clippy --locked --release -p rizz-media --test q4_media -- -D warnings
+```
+
+| Input Hz | Files | Native frames | Converted frames |
+|---:|---:|---:|---:|
+| 8,000 | 16 | 2,081,027 | 12,486,162 |
+| 16,200 | 2 | 1,512,128 | 4,480,380 |
+| 18,000 | 2 | 1,440,128 | 3,840,342 |
+| 19,200 | 2 | 2,048,128 | 5,120,320 |
+| 22,050 | 3 | 4,336,692 | 9,440,420 |
+
+For `Felt 01.wav` the BLAKE3 of mono little-endian f32 samples was
+`bd40463f8858401a2e3c592383e663d65a7b5424df075a8621c574f434c17eb4`
+at 22,050 Hz and `4583093d32259b22398f1c44fb65497c635dcc26aa8af352bd746206dd9cb440`
+at 48 kHz. Compare Windows rows by filename at both boundaries.
+Log SHA-256 `63e0daff86d605cf6e36c06cf80619b7a80b76ed73d70458c13dc72cd0e883a8`;
+audit `c2350aa123963d4d99093b69ace5b1f14e2d6151159b612e52cf43cfed029b7d`.
+
 ## Next checks and owner decision
 
 Use the [matching MSVC capture](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7757286185)
