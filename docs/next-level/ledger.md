@@ -1685,6 +1685,37 @@ results. Prompts, recorded model IDs and tool-call counts were checked;
 Five J3 attempts missed `weakest_kick_dip_db_60ms`. Eight J7 attempts
 failed `routing_roles` and four failed `compressor_key`. Checks overlap.
 Two failed J7 attempts on `deepseek-v4.1-flash` counted 16 requested calls
-against 15 allowed. Investigate processed Bass versus master feedback,
-send destinations versus group buses, key routing and lost CLI diagnostics
-using the archived attempts. Preserve the original prompts and grades.
+against 15 allowed. Entire final groups were rejected (12 + 4 and 11 + 5).
+
+### A6 / A9 · archived feedback and reproductions · 2026-12-16
+
+Published and verified T-287 `1970180e` and T-288 `5a8b9e14`. Integrated
+privately at `867ee6e7`. The [testing-host follow-up](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7760031299)
+requests offline checks. `2811c9a0` limits official task selection to Flash;
+historical profiles still replay. `grading.py`, both scripted controls and
+the replay fixture match `c20431bc` byte for byte. The revised harness
+reproduced all ten archived summaries and all 50 individual scores.
+
+- All 30 recorded full-range Bass responses lacked kick data after
+  compaction. `02ecdf6d` keeps the full list if it fits. On the 20 complete
+  **final** Bass observations (separate from the 30 tool responses), all
+  1,440 kicks and 20 minimum dips survived; largest response 4,307 encoded
+  characters. Flash stand-in J3 #2 had an 8.802 dB master median but only
+  2.419 dB on the weakest Bass hit.
+- Reproduced J7 #3/#5 import ordering with the Linux `7607e14c` CLI and
+  generated stems. Five imports then 140 BPM: end tick 9,874 on all five;
+  tempo first: 11,520. `1970180e` reports the specific incomplete-bar
+  failure for `listen` and `critique` without forwarding stderr or paths.
+- All four failed compressor checks had an enabled device and a connected
+  Kick route but no explicit `key` setting. The [guide](../agent-guide.md)
+  explains detector selection, return vs group, timing and per-hit dips.
+  Parsed 10 fenced JSON blocks. Planned, applied and inspected the new drum
+  example with and without `params.key: "external"`: same source and device
+  relationships, saved key `1.0` vs absent. No live improvement measured.
+
+`python3 -B -m unittest discover -s tools/agent-eval` passed 38 tests;
+`python3 -B tools/agent-eval/evaluate.py --replay tools/agent-eval/replay.json`
+exited 0 with a null gate. `python3 -B docs/next-level/validate_dispatch.py
+--summary` passed, 98 cards. `pwsh` was absent from PATH; invoking
+`/tmp/opencode/rizz-pwsh/pwsh -NoProfile -File scripts/cleanroom-check.ps1`
+passed (2,290 files). Next integrated Linux and Windows gates pending.
