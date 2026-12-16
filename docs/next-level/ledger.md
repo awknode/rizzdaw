@@ -1850,3 +1850,23 @@ passed (four existing unused dependency warnings in the workspace manifest).
 Final log SHA-256 `66ed1b7d14d350bae1934eff7e6208e2851b986769bbeb8032c8661d889bf750`.
 Production needs bounded project and extra-field scanning, exact preservation
 or pre-replacement refusal, historical writer goldens and verified reprints.
+
+### Native checkpoint and Linux gate interruption · 2026-12-16
+
+- [Windows interim report at `7607e14c`](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7770977599):
+  perf, journeys, Clippy, fault injection, deny and cleanroom passed on
+  serialized reruns. The six W2 tests updated seven authorized references.
+  Ordinary shell comparison passed 18/19; the remaining Devices mismatch
+  was 5,877 pixels. [Confirmed the separate owner approval](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7771717037)
+  and sent the exact RGBA8 digest. Await a matching capture, Windows commit,
+  full gate and exact J3/J5 results. Windows reports Rune `9c193f13` locally;
+  the remote was still `a7eb0e01` at review time.
+- Linux `5cb2f0dc` passed the first 25 stages through `saved-copy`. Workspace
+  2,118 passed / 37 ignored, fault injection 86 passed, perf 14 passed /
+  2 ignored, GUI journeys 18 passed including exact J3 and J5, Workshop
+  24 passed, 384 preset bars, 80 parity renders and 120 comparisons.
+  The disk guard stopped `site` at the 4 GiB reserve. Retained the original
+  command header, logs, parity JSON and prefix receipt SHA-256
+  `291424068c436fcc8f8184abab5b269373201d2049c9c2c52de2c88ab90a58df`.
+  The 18-stage continuation starts with a fresh release companion at the
+  same source tree, including the separately invoked Pressure Lock edit test.

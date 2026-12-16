@@ -417,9 +417,13 @@ The owner approved replacing **only**
 the [reviewed capture](https://github.com/mojomast/rizzdaw/blob/1155d67c/docs/evidence/nl1-windows/t21-devices-dock/t21_devices_dock_1280x720.new.png)
 (`ddc236b623a7b140c1b57f74e0f907110b4f42f78c31f1fd8c4176e73c52b012`).
 If only encoding differs, verify exact 1280×720 RGBA equality and retain both
-hashes. Hold any pixel discrepancy. Commit the matching Windows image alone,
-then rerun the exact test, `compressor_key_controls_fit`, all of `shell` and
-`scripts/check.ps1` with updates disabled. Report the native SHA and results.
+hashes. The [reviewed RGBA8 digest](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7771717037)
+is `97fc9683f930e1d9e08527b6bfb18ed9896691def9818b104aa85fdd4b702366`
+(row-major from the top, no padding). Hold any pixel discrepancy. Commit
+the matching Windows image alone. Rerun the exact test, then
+`cargo test --locked -p rizz-ui --test t21_views -- --exact compressor_key_controls_fit_one_row_and_keep_accessible_titles --test-threads=1`,
+all of `shell` and `scripts/check.ps1` with updates disabled. Report the native
+SHA and results.
 
 ## Follow-up checks for the next preview
 
