@@ -346,7 +346,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
 | X10 | T-275 | F → A | lead | review | NL2 `5021ff4` verified [live mixer readings](../evidence/nl2-effects-review-linux.md) for six dynamics types, including keyed and prepared playback. 336 passed, one ignored |
 | V9 | T-276 | F → A | Effects + Audio | accepted | [Review](../evidence/T-276-review-linux.md): 66 registry tests, 209 combined passes at `2d5d355`, 170 CLI passes and both MCP probes at `6bfc35a`. Saved edits and reprints, all controls, rack mappings and graph guards |
-| V13 | T-277 | A | Audio + Studio | active | [Integrated timing](../evidence/T-277-review-linux.md#combined-aa-checkpoint--a505d58a) `a505d58a`: J1 median 37.434×, Heavy ≥10 ms on 2,384/12,000 pooled callbacks. Automation, scalar and stereo regression checks passed. |
+| V13 | T-277 | A | Audio + Studio | active | [Integrated timing](../evidence/T-277-review-linux.md#pressure-lock-preview--5cb2f0dc) `5cb2f0dc`: J1 median 41.190×, Heavy ≥10 ms on 1,259/12,000 pooled callbacks. Automation, scalar and stereo regression checks passed. |
 | K2 | T-278 | F → A | Studio | review | NL2 `8021bdc` scale lock, raw releases, fold, degree transpose and medium-width Generate access |
 | K3 | T-279 | F → A | Studio | review | NL2 `90bfdf7` chord stamps, pentatonic triads, progressions and strum |
 | K6 | T-280 | F → A | Studio | review | NL2 `167700d` step editing, project-scoped drafts and round trip. Slide waits on K4 |
@@ -364,7 +364,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | G3 | T-292 | Studio + lead | Audio | review | NL2 `3cfc64a9` from `800e9fbf`. House, techno and UK garage. K7 schedules, generation, blank inserts and repeated renders passed at `ac5f9ca7` |
 | G4 | T-293 | Effects + lead | Audio | review | NL2 `a65a2d7c` from `800e9fbf`. Trap and future bass, pitch steps before K4. Generation, blank inserts and repeated renders passed at `ac5f9ca7` |
 | K5 | T-294 | Audio + lead | Studio + Effects | review | NL2 `e41d94d6` passed the [targeted rerun and linked worker checks](#k5--private-nl2-verification), including stereo replay, incompatible edges and substituted WAV rejection |
-| K4 | T-295 | Studio + lead | Audio | review | NL2 `4dbb8d4d` → `7075de11` → `2fa5666d`. Independently reviewed draft and test-only pattern v2 wire validator. 16 offline, 12 prototype, three catalog, 14 synth and six persistence cases. Production admission, ownership, playback and editing pending |
+| K4 | T-295 | Studio + lead | Audio | review | NL2 `7d51f5cb`. [Historical v1 writer checks](#k4--historical-v1-writers--2026-12-16) and test-only v2 validation: 13 wire, three catalog and 12 owner tests passed. Production admission, ownership, playback and editing pending |
 | G5 | T-296 | Effects | Audio | active | NL2 `8c09c4cf`: [six masters and 48 backing files](#g5--master-and-backing-comparison) matched. Shared Keys processing, stochastic noise, K5 Arp and listening pending |
 
 ### Effects and styles design, routing graph · local acceptance
@@ -1901,3 +1901,53 @@ matches the audited body, SHA-256
   freed 319,975,472 bytes. Zero-only block reclamation on completed WAVs
   freed 252,932,096 bytes, skipping both masters. Verified all 97 files
   against the pre-existing audio inventory after reclamation.
+
+### K4 · historical v1 writers · 2026-12-16
+
+Published `task/T-295-nl-k4` at `7d51f5cba80abe946eefc99024f92588b169327d`
+(tree `c7d4f0ae50215597c2112ee385ddd89443fb2e29`). The five commits since
+`2fa5666d` change nine test files. The [fixture](https://github.com/mojomast/rizzdaw/blob/7d51f5cb/crates/rizz-persist/tests/k4/legacy.rs)
+uses both live and frozen recipes, a partial patch, an empty patch and
+vendor metadata. Clearing the last pressure point projects an unkeyed
+recipe to v1 by changing only the two validated version tokens. An explicit
+zero-valued point still counts as expression. Opaque and keyed records
+are ineligible for this projection.
+
+Two disposable exports of `800e9fbf20a73d8aadee2c6e47810e0ecf88c982`
+captured the original outputs. `encode` writes DTO order; `save_atomic`
+serializes a JSON value. Both paths reopened and wrote identical bytes
+on their own second pass. Parsing the two compact documents yields the
+same values but the bytes differ. The [six BLAKE3 assertions](https://github.com/mojomast/rizzdaw/blob/7d51f5cb/crates/rizz-persist/tests/k4/writers.rs)
+use each historical path's own output. Packed lengths: 1,131 and 1,139
+bytes; each compact payload 2,812 bytes and each pretty export 5,315 bytes.
+An injected failure after verification preserved both original files and
+left no temporary entries. Capture receipt SHA-256s:
+
+- `nl2-k4-before-800e9fbf20`: `5c45d02327e215e476864fa01f5c9fe003338ae4d3f1e0e78b6b319031d7b757`.
+- `nl2-k4-atomic-800e9fbf20`: `5d5e69b6131898f62d342a506f718d88ad8427542434aff3cd935d32198196e7`.
+
+At `a905ffe9`, 112 passed, none ignored. This includes flattened metadata
+accounting, the 32/64 container depths, mixed-source note budgets and a
+second size check after restoring original spelling. Log SHA-256
+`cbd06f982a1e5b05784c3281a27fc7912740811ae3ad25e755b9ee7b48aa3688`:
+
+```sh
+cargo test --locked -p rizz-score-wire -p rizz-persist --features rizz-persist/fault-injection --no-fail-fast -- --test-threads=1
+cargo test --locked -p rizz-engine --test k4_catalog -- --test-threads=1
+cargo clippy --locked -p rizz-engine --test k4_catalog -p rizz-persist --test k4_owners -p rizz-score-wire --test k4_prototype -- -D warnings
+```
+
+At `7d51f5cb`, 28 focused tests passed, none ignored. Both batches passed
+strict Clippy; Cargo emitted four existing unused workspace dependency
+warnings. Log SHA-256 `aa5e264a5ee6ee8971567ca167c332ac6b95fffe9417521ce9cdb940cbf9f349`:
+
+```sh
+cargo fmt --all -- --check
+cargo test --locked -p rizz-persist -p rizz-score-wire -p rizz-engine --features rizz-persist/fault-injection --test k4_owners --test k4_catalog --test k4_prototype --no-fail-fast -- --test-threads=1
+cargo clippy --locked -p rizz-engine -p rizz-persist -p rizz-score-wire --features rizz-persist/fault-injection --test k4_catalog --test k4_owners --test k4_prototype -- -D warnings
+```
+
+The first local receipt checker excluded digits from filenames and stopped
+at `project_v1.rs`. Replacing that pattern with the exact nine paths let
+the audit check the original receipts. Production ownership, reprinting
+and expression scheduling still need integration and review.

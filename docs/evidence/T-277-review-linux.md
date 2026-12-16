@@ -814,3 +814,44 @@ cargo test --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz
 | J1 pooled | — | — | — | 0.300349 | 0.354560 | 0.812534 | 5.701507 | 0/12000 |
 | Heavy pooled | — | — | — | 11.005252 | 13.809418 | 20.550081 | 38.575267 | 1259/12000 |
 | Dry pooled | — | — | — | 6.257673 | 8.654439 | 14.556840 | 31.712866 | 61/12000 |
+
+## Forge offline CPU sampling · `7607e14c` · 2026-12-16
+
+The disposable Linux x86-64 release probe `nl1-forge-pc-7607e14c52`
+sampled the rendering thread on CPU 3. `crates/` and `benches/perf/`
+match `5cb2f0dc`. Only the benchmark export included the timer and signal
+handler. Each fresh plan rendered 32 warm-up blocks, then 600 measured
+blocks of 480 frames. Setup, warm-up, symbolization and hashing were
+outside the sampled interval. The first admission stopped before compiling
+at 10.8 GiB free. The admitted job used 11.33 GiB free at submission.
+
+```sh
+python3 -B /tmp/opencode/nl1-8894eaf/two-astra/pc_admit.py --admit
+python3 -B /tmp/opencode/nl1-8894eaf/two-astra/audit_forge_pc.py --save
+```
+
+All **100 stereo BLAKE3 fingerprints** (96 J1, four dry) matched the
+prior thread trace. The audit reconciled 645 distinct executable addresses,
+six logs and all 6,652 sampled instruction pointers. For inlined code it
+charged the first RizzDAW crate frame if present. The percentages include
+unresolved observations in the denominator.
+
+| Location | J1, 3,505 samples | Dry, 3,147 samples |
+|---|---:|---:|
+| `forge/tables.rs` | 14.35% | 34.95% |
+| `forge/osc.rs` | 3.54% | 21.10% |
+| `forge_node.rs` | 23.08% | 11.57% |
+| `zdf/low_pair.rs` | 17.18% | 11.57% |
+| System math library | 24.28% | 10.33% |
+
+The thread CPU timer requested 1,009 / 1,237 / 1,483 / 1,103 µs. Signals
+arrived about every 4 ms in each group. The timer reported 8,215 coalesced
+expirations for J1 and 7,459 for dry. These are sampler overruns. Do not
+interpret them as audio misses or count them as additional observations.
+The dry table share was 33.67–36.52% across groups. This supports testing
+shared wavetable reads for unison. J1 uses a single carrier and needs
+separate attention. Of 851 J1 math samples only 352 resolved to `tanhf`;
+352 had no exported name. Do not charge all library time to saturation.
+
+Profile SHA-256 `eb7f4d8dd44ce1868d8afc52517871b8c07e63d7c33d96d15a02947dcc8dcd15`;
+file audit `bb0093b59235fa44d71ca08252f0079f49c18837f165282e8aa2ba0737ab9550`.
