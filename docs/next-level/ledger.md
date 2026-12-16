@@ -1645,3 +1645,14 @@ Windows reports for the **previous preview** `a505d58a`:
   found only `crates/rizz-media/src/decode.rs` conflicted. [Requested](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7758556665)
   the missing T-21 PNGs and checksum file; the cited evidence path does
   not exist in the fetched tree. The six W2 authorizations exclude T-21.
+
+### Rune keyboard navigation · owner decision · 2026-12-16
+
+The owner sent approval for [option A](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7758758974).
+Windows owns roving focus for the mixer, drums, browser and MIDI editor.
+Tab and Shift+Tab enter and leave each composite. Arrow keys move inside it.
+Keep the global 24-stop limit and full keyboard access. Verify visible and
+accessible focus, with fresh and restored layouts, including each open panel.
+The arrangement retains one stop. Give trim grips a separate key prefix so
+the 59 clip bodies correspond to 59 accessible options, excluding 118 grips.
+Implementation and native regression results are pending.
