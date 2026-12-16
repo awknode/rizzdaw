@@ -154,6 +154,9 @@ fn pressure_lock_native_edits_survive_save_as() {
         .unwrap();
     s.apply(ModelAction::SetTrackVolume(index, -3.)).unwrap();
     assert_eq!(s.undo_len(), 4);
+    let backing = s.document().track(bass.id()).unwrap().clips()[0].media();
+    let printed = s.document().media()[&backing].content_hash().clone();
+
     let copy = folder.join("Edited.rizz");
     s.save_as(&copy).unwrap();
     settle(&mut s, &mut studio);
@@ -168,6 +171,10 @@ fn pressure_lock_native_edits_survive_save_as() {
             .iter()
             .all(|t| t.native_instrument().is_none())
     );
+    let track = s.document().track(bass.id()).unwrap();
+    assert_eq!(track.clips()[0].media(), backing);
+    let bytes = rizz_media::hash_file(&s.media.loaded_paths[&backing]).unwrap();
+    assert_eq!(rizz_media::to_hex(&bytes), printed);
     open_trusted(&mut s, &mut studio, &copy);
     let doc = s.document();
     let current = doc.track(bass.id()).unwrap();
