@@ -355,7 +355,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | M4 | T-283 | lead | Studio | accepted | [Desktop automation](../evidence/T-283-review-linux.md) `54e29ea` → `500b861`: 108 tests passed. Selector, interpolation, verified print and undo, reopen, replacement and cache reclamation covered |
 | V10 | T-284 | F → A | lead | accepted | `3af998cc` → `26f2a919`. [Four reviewed pages and guarded drafts](../evidence/T-284-review-linux.md) passed; 135 host checks passed on `901a40a5`, two external fixtures ignored |
 | A7 | T-285 | lead | Audio | accepted | [Sound design review](../evidence/T-285-review-linux.md) `a9c84a4`: 154 passed, one ignored. All eight interior rates passed. Activation beat diagnostic remains biased. |
-| G1 | T-286 | Studio + lead | A | review | `ba57369b` → `58ca3a32`. [Both J2 drops](../evidence/T-286-pressure-linux.md) passed, repeated masters identical. Welcome preview and cancellation passed on `901a40a5`. Owner confirmed the genre for both drops. Native editability check pending. |
+| G1 | T-286 | Studio + lead | A | review | `ba57369b` → `58ca3a32`. [Both J2 drops](../evidence/T-286-pressure-linux.md) passed, repeated masters identical. Welcome preview and cancellation passed on `901a40a5`. Owner confirmed the genre for both drops. Desktop edit regression `adcffbc0` → `e4a856d9` passed on Linux. Windows playback and edits pending. |
 | A6 | T-287 | Studio → Effects | lead + Audio | active | `d16fb0d8` → `cde7f81d`. Scripted [J3](../evidence/T-286-pressure-linux.md) and [J7](../evidence/T-287-routing-linux.md) passed. `c20431bc` → `03eea8da`: 35 offline tests. [50 comparative attempts](https://github.com/mojomast/rizzdaw/pull/5) rescored; official Flash pending. |
 | A9 | T-288 | F → A | lead | accepted | [CR-018](../changes/CR-018.md) `a39a63ca` → `9ce1b459`. [Saved-copy review](../evidence/T-288-review-linux.md): 24 Python tests, 7 release workshop tests, both real stdio probes and stale suggestion checks passed |
 | A8 | T-289 | Effects + lead | Audio + Studio | review | NL2 only, `95f6477a` from `068d7811`. Eight dry-run plans matched the fixture; all eight compressed copies reopened as no-ops on `1825da79` |
@@ -1790,3 +1790,40 @@ was 2.66% docked vs 1.63% detached (reported ratio 0.612 ≤ 1.35) in two
   Windows reports 6/6 on an isolated rerun at `9e555638`: 155 MMCSS attempts
   per case, fallback counts 0/155/155 for each direction. Original input
   fault retained; the clean run did not reproduce it. Raw logs pending.
+
+### Combined NL2 catalog · 2026-12-16
+
+Private `89ffb302859f4819fb6f77e8523869f50af10d83` combines A8, G2–G5 and
+`7607e14c`. `nl2-catalog-89ffb30285` passed formatting, strict CLI Clippy,
+release build and `cargo test --locked --release -p rizzdaw-cli --no-fail-fast`
+(223 passed, six ignored). The separate `--test style --test intents --
+--include-ignored --test-threads=1` run passed 11 + 4. The runner then stopped
+because it expected ten style tests. Verified every test name against the
+source and checked the prior log hashes before continuing at the same pin.
+
+`nl2-catalog-89ffb30285-renders` passed 59 commands including all 11
+`style --check` calls. CLI SHA-256 `e1f67b661c5ebadb3de860c4b89c5cf8c2f8226b16e1ff311489db83a346c417`.
+For the nine NL2 starters, `new-song --style ID --key KEY --bars BARS --seed 7
+--out DIR` followed by `inspect DIR/Song.rizz` preserved each revision, tempo
+and track list with zero warnings. `render DIR/Song.rizz OUT.wav --range BARS`
+ran once by default and once with `RIZZ_FORGE_EXPORT=1`. Both modes matched
+the earlier master SHA-256 for each song and left the input files intact.
+
+| Style | Key | BPM | Bars | WAVs | Frames per mode | Master SHA-256 prefix |
+|---|---|---:|---:|---:|---:|---|
+| dnb | Dm | 174 | 20 | 12 | 1,324,138 | `5df5b4d5e3e7` |
+| house | Am | 124 | 16 | 10 | 1,486,452 | `679e072a6d69` |
+| techno | Dm | 131 | 16 | 9 | 1,407,023 | `e717a958ab25` |
+| ukg | Dm | 132 | 16 | 10 | 1,396,364 | `4c46fe0e00ba` |
+| trap | Fm | 144 | 20 | 10 | 1,600,000 | `b2151dd1f1fa` |
+| future-bass | Ab | 160 | 12 | 10 | 864,000 | `044285df47fd` |
+| lofi | Dm | 80 | 12 | 10 | 1,728,000 | `96ce19c03795` |
+| synthwave | Em | 100 | 8 | 8 | 921,600 | `00d4c668b807` |
+| ambient | F | 72 | 10 | 6 | 1,600,000 | `0836012d5b83` |
+
+The independent receipt audit checked 12,327,577 frames per mode against
+tempo and length, then matched all 85 original backing hashes against each
+of two retained runs. Eight older folders also hold a later `Edited.rizz`.
+Each extra WAV matched that edit's published media ID and reopened project.
+Audit SHA-256 `e17bf852fa5620a8ce453bbc4851755db3c589a463f59958ba31433ccad65494`.
+Listening and the remaining G5 arrangement requirements are open.
