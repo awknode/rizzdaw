@@ -2,7 +2,9 @@
 //! only verify the original score. A different source needs its own print.
 use super::common::{BAR, Proj, SR, clip, track};
 use super::{pattern, project_v1, resolve};
-use rizz_core::{DeviceId, Document, MediaId, MediaRef, NativeInstrumentSlot, Passthrough, Track};
+use rizz_core::{
+    Clip, DeviceId, Document, MediaId, MediaRef, NativeInstrumentSlot, Passthrough, Track,
+};
 use rizz_engine::{
     forge_patch::RecipeBanks,
     forge_print::{BoundSource, Inputs},
@@ -10,7 +12,11 @@ use rizz_engine::{
 };
 use rizz_persist::{Extensions, NoCodec, ParamCodec, SaveOptions, open_project, save_atomic};
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf, sync::Arc};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 const LIVE: &str = "org.rizzdaw.pattern";
 
@@ -56,6 +62,21 @@ impl ParamCodec for Verified {
             })
             .is_ok()
     }
+}
+
+fn refuse_replacement(path: &Path, candidate: &Document) {
+    let previous = fs::read(path).unwrap();
+    let refusal = save_atomic(
+        path,
+        candidate,
+        &Extensions::default(),
+        &Verified,
+        &SaveOptions::default(),
+    )
+    .unwrap_err();
+    assert_eq!(refusal.step, rizz_persist::SaveStep::Serialize);
+    assert_eq!(refusal.cleanup_error, None);
+    assert_eq!(fs::read(path).unwrap(), previous);
 }
 
 #[test]
@@ -187,20 +208,22 @@ fn project_before_binding_and_refuse_an_in_place_score_rewrite() {
                 .is_err()
         );
         for name in ["saved.rizz", "saved.rizz.json"] {
-            let path = dir.0.join(name);
-            let previous = fs::read(&path).unwrap();
-            let refusal = save_atomic(
-                &path,
-                &rejected,
-                &Extensions::default(),
-                &Verified,
-                &SaveOptions::default(),
-            )
-            .unwrap_err();
-            assert_eq!(refusal.step, rizz_persist::SaveStep::Serialize);
-            assert_eq!(fs::read(&path).unwrap(), previous);
+            refuse_replacement(&dir.0.join(name), &rejected);
         }
     }
+
+    // Never overwrite the last usable backing, even when the replacement
+    // has the same duration and would fit the original wrapper.
+    let collision = bind(&slot).unwrap().publish(
+        &doc,
+        &[source(&changed)],
+        SR,
+        &Default::default(),
+        &wav,
+        &mut (),
+    );
+    assert!(matches!(collision, Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists));
+    plan.verify(&wav, plan.render_key(), &hash).unwrap();
     let other = dir.0.join("edited.wav");
     let (fresh, edited) = bind(&slot)
         .unwrap()
@@ -218,5 +241,82 @@ fn project_before_binding_and_refuse_an_in_place_score_rewrite() {
     fresh.verify(&other, fresh.render_key(), &edited).unwrap();
     assert!(fresh.verify(&wav, fresh.render_key(), &edited).is_err());
     assert!(fresh.verify(&other, plan.render_key(), &edited).is_err());
+    assert_eq!(fresh.notes()[0].key, 67);
+    assert_eq!(
+        fresh.score()["clips"][0]["id"],
+        plan.score()["clips"][0]["id"]
+    );
+    let replacement = MediaId::new();
+    let reference = MediaRef::new(
+        replacement,
+        other.to_str().unwrap(),
+        edited.clone(),
+        2,
+        SR,
+        fresh.span().frames as u64,
+    )
+    .unwrap();
+    let fields = json!({(KEY): fresh.score()});
+    let print = Clip::new(
+        wrapper.id(),
+        replacement,
+        wrapper.start(),
+        fresh.span().ticks,
+    )
+    .unwrap()
+    .with_passthrough(Passthrough::from_json(fields.to_string()));
+    let candidate = doc
+        .clone()
+        .without_media(backing)
+        .with_media(Arc::new(reference))
+        .with_track(Arc::new(base.clone().with_clip(Arc::new(print))));
+
+    // Lose the *new* file after the worker verified it. Both saved projects
+    // must still lift their original slot. Retry only with the real file.
+    let parked = dir.0.join("parked.wav");
+    fs::rename(&other, &parked).unwrap();
+    for name in ["saved.rizz", "saved.rizz.json"] {
+        let path = dir.0.join(name);
+        refuse_replacement(&path, &candidate);
+        let old = open_project(&path, &Verified).unwrap();
+        let prior = old.document.track(base.id()).unwrap();
+        assert_eq!(prior.native_instrument(), Some(&slot));
+        assert_eq!(prior.clips()[0].media(), backing);
+        assert_eq!(old.document.media()[&backing].content_hash(), &hash);
+    }
+    fs::rename(&parked, &other).unwrap();
+    for name in ["saved.rizz", "saved.rizz.json"] {
+        let path = dir.0.join(name);
+        save_atomic(
+            &path,
+            &candidate,
+            &Extensions::default(),
+            &Verified,
+            &SaveOptions::default(),
+        )
+        .unwrap();
+        let passive = open_project(&path, &NoCodec).unwrap();
+        let ordinary = passive.document.track(base.id()).unwrap();
+        assert!(ordinary.native_instrument().is_none());
+        assert_eq!(ordinary.clips()[0].media(), replacement);
+        assert_eq!(
+            passive.document.media()[&replacement].content_hash(),
+            &edited
+        );
+        let trusted = open_project(&path, &Verified).unwrap();
+        let track = trusted.document.track(base.id()).unwrap();
+        assert_eq!(track.native_instrument(), Some(&slot));
+        assert_eq!(track.clips()[0].id(), wrapper.id());
+        assert_eq!(track.clips()[0].media(), replacement);
+        let saved: Value =
+            serde_json::from_str(track.clips()[0].passthrough().as_json().unwrap()).unwrap();
+        assert_eq!(saved, fields);
+        assert_eq!(saved[KEY]["clips"][0]["passthrough"][LIVE], changed);
+        assert_eq!(
+            saved[KEY]["clips"][0]["passthrough"]["fixture.vendor"]["keep"],
+            true
+        );
+    }
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 4);
     plan.verify(&wav, plan.render_key(), &hash).unwrap();
 }
