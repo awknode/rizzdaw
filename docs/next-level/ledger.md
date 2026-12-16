@@ -2052,3 +2052,18 @@ overflow when floating the mixer or browser before the first view render.
 The `5cb2f0dc` Pressure Lock regression postdates this gate. Remain at 58/64
 NL1, 58/98 overall: the two journey fixes confirm existing work. Heavy
 still has deadline misses. Q2, Q4, G1, A6 and D1 need separate evidence.
+
+### Combined Rune `bc4b14cd` · 2026-12-16
+
+Fetched `bc4b14cd70a56758aef27222533d6aebd0ea37e4`, two commits after
+`4e60cbc0`. All seven changed paths are in `experimental/rune`. The local
+mixer copy is gone. Rune imports the shared VM, calls `routing::strips` and
+`routing::plan`, retains host commit guards, enables the three optional
+effects and guards insertion. Exercise non-default edits in the recall test:
+the initial test sets parameter zero to its existing default. The browser
+[single-replacement fix](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7784601217)
+still permits a second replacement before the final hash (see frontend
+consumption). Static review only. Windows [reported](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7784409449)
+the native Pressure Lock regression passed. Its later report describes storage
+exhaustion in the full gate and a serialized retry. Interactive playback
+evidence and the retry result remain outstanding.

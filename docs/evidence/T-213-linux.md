@@ -139,6 +139,21 @@ at 48 kHz. Compare Windows rows by filename at both boundaries.
 Log SHA-256 `63e0daff86d605cf6e36c06cf80619b7a80b76ed73d70458c13dc72cd0e883a8`;
 audit `c2350aa123963d4d99093b69ace5b1f14e2d6151159b612e52cf43cfed029b7d`.
 
+Compared all 25 [Windows rows](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7784409449)
+by filename with the pinned Linux capture. The source BLAKE3, frame counts
+and decoded mono f32 hashes match for **25/25**. Converted 48 kHz hashes
+match for **0/25**, across all five rates above. For example, Windows
+`Felt 01.wav` converts to `4fc72551754cbee762730ae10dc379b4425980ceeb64561359c67302a30c7bf6`.
+The first observed divergence is in rate conversion before the mix. These
+hashes cannot distinguish sinc coefficients from arithmetic in the sample
+loop or rule out further differences downstream. The full WAV comparison
+and elapsed-cost decision remain open.
+
+Archived comment body SHA-256 `b19c653cef7da7ef86f67174e92120ff65d2386f7984541af16440b738f98d6c`;
+row comparison `c9a33dfbdfd78ebb67bfcb86ef7021c8ad5a43e79944abb87419331c6d800090`.
+The Windows report contains verbatim media rows and a test summary. This
+comparison used those rows; the native test log has not been audited.
+
 ## Next checks and owner decision
 
 Use the [matching MSVC capture](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7757286185)

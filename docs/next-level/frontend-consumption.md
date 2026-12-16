@@ -161,6 +161,14 @@ Hash and decode one immutable snapshot or use transient peaks. Never import
 from preview PCM. Desktop `decode_preview` keeps its separate one-shot and
 whole-loop policy.
 
+Rune `6b28879d` checks the path hash before and after decoding. This catches
+a single replacement but misses A → B → A: both hashes see A, yet B supplies
+the samples. The initial full-file hash also precedes cancellation-aware
+bounded decoding. For a path-based preview, build transient peaks directly
+from the returned buffer. Only publish by content hash when the same
+immutable bytes supplied both operations. Exercise the ABA case with two
+different waveforms and verify the cache remains empty for transient peaks.
+
 Bind `QueuedActivation::new` to the
 epoch and stable generation of the **displayed** target. Pass the current
 epoch and optional generation to `resolve` when draining the action. Discard
