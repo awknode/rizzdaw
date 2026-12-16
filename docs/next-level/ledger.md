@@ -86,7 +86,7 @@ scheduled separately, at most four jobs across the host.
 | Card | Task | Builder | Review | State | Scope / evidence |
 |---|---|---|---|---|---|
 | Q1 | T-210 | I | A | accepted | [Independent review](../evidence/T-210-review-linux.md) `a94ba05` → `b4f9aca` + locks `f7741f7`; both locked gates check the separate manifests; 6 perf tests and 16 standalone journeys passed |
-| Q2 | T-211 | F → A | A | review | [Re-review](../evidence/T-211-review-linux.md) `b204ff3` separate post-play and first-packet slopes. Shared process probes `a5f84cdf`, output callback and PCM validation `a2d29feb` → `ff8524f5`. Both 150-cycle runs require WASAPI evidence |
+| Q2 | T-211 | F → A | A | review | [Windows `a2d29feb`](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7755802716): controller and recorder passed. Sequenced raw immediate-stop −3, isolated 0. Worker Initialize rejection still required. |
 | Q3 | T-212 | F | A | accepted | Linux: `28743e5`, pins `bf13256`, [approval](../evidence/T-212-review-linux.md) `215cd3a`; 74 pristine, 9 pinned at `fa8e817`. Native WASAPI priority checks remain open |
 | Q4 | T-213 | A | A | active | Owner authorized the isolated experiment in [draft T-213](https://github.com/mojomast/rizzdaw/blob/d5a202d6273ce5c79196dd8a6ec57c0fc591a62f/docs/changes/CR-draft-T-213.md). Q8 and hash changes remain gated. |
 | Q5 | T-214 | F | F | accepted | Instrumentation: `41eb63e`, help `20c6107`, [real report](../evidence/T-214-linux.md) `a507d16`, [re-review](../evidence/T-214-review-linux.md) `88bf824` → `f0fe11f`. Null run correctly rejected. Physical WASAPI gate open |
@@ -1559,3 +1559,32 @@ Clippy passed. `51553838` brings the published preview into this integration.
 Two earlier jobs targeting `f50b1679` and `58258561` were deferred before
 compilation at the disk admission check. The combined verification at
 `51553838` supersedes those submissions.
+
+### Shared task backups and Windows preflight · 2026-12-16
+
+`nl2-runeaa-51553838f8` passed [15 targeted stages](../evidence/next-level-nl1-linux.md#shared-frontend-integration--51553838).
+The corrected Formant lint and both Forge shelf orderings passed in the
+combined source. Task branches were pushed together and verified on origin:
+
+| Branch | Revision | Integration scope |
+|---|---|---|
+| `task/T-297-rune-effects` | `b10f6848d17bba0513ab28fbbf0e4a95dc5a0c59` | `rizz-dsp/nl2-effects` and Squash key capability |
+| `task/T-300-plan-receipt` | `87c47c73be5eea38d33d230fbf7e30938fab1a72` | Installed generation at a completed block |
+| `task/T-299-macro-capture` | `35039e236283236d3c20170f2fa47f115dba37c2` | Control-thread passes and guarded desktop commit |
+| `task/T-298-rizz-vm` | `2f9285eb570eba82f2f35cced67fdd0428be98ac` | Shared decoder, telemetry, headless models and host adapters |
+| `task/T-214-nl-q5` | `7da0d8644d081fc23e27399fa26d93c831afaadf` | Null clock diagnostics; integration also keeps the shared Win32 process probe |
+
+The combined source remains separate from the published `a505d58a` gate.
+Windows owns [Rune adoption](frontend-consumption.md), its separate lockfile,
+and resolution of the decoder overlap. Integrate the engine receipt and
+shared models before displaying an observed modulation marker.
+
+[Native preflight](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7755802716)
+at `a2d29feb65fa45b22886504823c3a407e79a808e`: output lifecycle 4/4, handles
+224 → 224. Recorder after-play 250 → 250 with 145 immediate cancellations
+and five nonempty takes; after-input 150/150 nonempty, finalized WAVs.
+The earlier cycle-19 failure did not recur. Retain the failed quiet-machine
+raw slope (−3) alongside the isolated and warm results (0). All tested
+counts 1–32 failed to elicit worker Initialize rejection. MMCSS succeeded;
+fallback and dual denial need verification. Both endpoints delivered 480
+frames for 256 requested at 48 kHz. Physical 256-frame R-PERF-04 remains open.

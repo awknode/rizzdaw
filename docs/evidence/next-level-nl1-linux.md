@@ -1240,3 +1240,47 @@ live parent histories and all 42 ordered successful results. Results SHA-256:
 
 The [live Forge measurements](T-277-review-linux.md#combined-aa-checkpoint--a505d58a)
 missed V13 targets. The failed null-soak evidence above is for `800e9fbf`.
+
+## Shared frontend integration · `51553838`
+
+`nl2-runeaa-51553838f8` ran a Git export of
+`51553838f8e5c87e166ea896d464bf65d9ea061f`, tree
+`925daddd907a63eaa771f37c5d7c8137bd38bb81`. All 15 focused stages passed
+(187 test executions, one ignored). Results SHA-256:
+`05c68007d1e376145d8de11781ea413f29407835bdbba4b455692fd81f1206c9`.
+Earlier [failures and companion runs](../next-level/ledger.md#shared-frontend-verification--private-integration)
+remain separate. Reproduction from the export:
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+export CARGO_TARGET_DIR="$PWD/target"
+cargo fmt --all -- --check
+for flags in '--features rizz-dsp/nl2-effects' ''; do
+  cargo clippy --locked -p rizz-vm -p rizz-audio-io -p rizz-engine -p rizz-dsp -p rizzdaw-cli -p rizz-ui -p rizzdaw $flags --all-targets -- -D warnings
+  cargo test --locked -p rizz-ui $flags --lib -- vm:: views::mixer app_shell::docks::library:: app_shell::control_help:: --test-threads=1
+done
+flags='--features rizz-dsp/nl2-effects'
+cargo test --locked -p rizzdaw-cli $flags --test agent --no-fail-fast
+cargo test --locked -p rizz-dsp $flags --lib -- rune_ external_key_selectors_are_routable all_descriptor_tables_are_valid freq_shift:: transient:: formant::
+cargo test --locked -p rizz-engine $flags --test modulation_inserts --test routing_keys --test key_meter --test rt_safety --no-fail-fast -- --test-threads=1
+cargo test --locked -p rizz-audio-io --lib -- timing:: null:: --test-threads=1
+cargo test --locked -p rizzdaw $flags --lib -- audio::soak:: --test-threads=1
+cargo build --locked -p rizzdaw $flags --bin rizzdaw
+cargo test --locked -p rizzdaw-cli --test agent -- rune_effects
+cargo test --locked -p rizzdaw-cli --test forge -- aa_warps_survive_publication_and_bind_to_the_right_oscillators
+cargo test --locked -p rizz-vm --features engine,rizz-dsp/nl2-effects --no-fail-fast
+"$CARGO_TARGET_DIR/debug/rizzdaw" --soak examples/afterglow/Afterglow-Mix.rizz.json --null-audio --minutes 0.05 --rate 48000 --buffer 256 --report-to null-timer.json
+```
+
+The UI ran 33 tests in each configuration. Enabled CLI 28, DSP 15,
+engine 45 (release-only live modulation profile ignored), timer 5, soak
+units 2, reserved registry 1, Prism 1, VM 24. Formant's 16 windows differ
+from the static reference; this does not independently establish phase.
+
+**Instrumentation smoke only.** Afterglow delivered 563 callbacks × 256
+frames, zero skipped, in 3.003258479 s. Both reset buckets recorded zero
+events / zero discarded time. Peak service 5.633772 ms, one bridge miss,
+one engine xrun, zero backend xruns, missed plans or clips. Counts may
+overlap. This sample did not exercise a real clock reset or meet the
+physical soak requirement. Report SHA-256:
+`b3db9e87d73af6d36f60667c9b672c00feb23c60cf827ed97b7a07685e46b7ab`.
