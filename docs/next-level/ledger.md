@@ -362,7 +362,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | D1 | T-291 | Studio | Audio | review | `0f2b4f39` → `b2767967`. Five guides and the Make it wobble tour. Site build and keyboard checks passed. G7 showcase and Windows captures outstanding |
 | G3 | T-292 | Studio + lead | Audio | review | NL2 `3cfc64a9` from `800e9fbf`. House, techno and UK garage. K7 schedules, generation, blank inserts and repeated renders passed at `ac5f9ca7` |
 | G4 | T-293 | Effects + lead | Audio | review | NL2 `a65a2d7c` from `800e9fbf`. Trap and future bass, pitch steps before K4. Generation, blank inserts and repeated renders passed at `ac5f9ca7` |
-| K5 | T-294 | Audio + lead | Studio + Effects | review | NL2 `70027cf4` passed the [targeted rerun](#k5--private-nl2-verification). Linked worker cache and failure-path coverage still needed |
+| K5 | T-294 | Audio + lead | Studio + Effects | review | NL2 `e41d94d6` passed the [targeted rerun and linked worker checks](#k5--private-nl2-verification), including stereo replay, incompatible edges and substituted WAV rejection |
 | K4 | T-295 | Studio + lead | Audio | review | NL2 `4dbb8d4d` from `800e9fbf`. Independently reviewed draft and test-only pattern v2 wire validator. 16 offline and 12 prototype cases. Production admission, ownership, playback and editing pending |
 | G5 | T-296 | Effects | Audio | active | NL2 `8c09c4cf`: [six masters and 48 backing files](#g5--master-and-backing-comparison) matched. Shared Keys processing, stochastic noise, K5 Arp and listening pending |
 
@@ -1340,8 +1340,27 @@ Engine: 235 passed, two diagnostics ignored. This covers the 5,143 vs
 5,142 frame linked-ratchet refusal, pre-trim expansion budgets, original
 Inspire and Forge scores, deterministic order and baked-audio comparison.
 Desktop: eight passed, two plugin journeys ignored. Review/rack: 37 passed.
-The engine link test does not exercise both cache branches on the app
-worker or prove that an incompatible pair leaves no file or undo step.
+The engine link test left two desktop cache branches and refusal before
+publication to verify on the application worker.
+
+`nl2-linked-8d8bd4ba81` passed eight desktop freeze tests. After independent
+review `nl2-linked-e41d94d6a5` passed nine, none ignored, on
+`e41d94d6a5bbfd1fca8cffd32db4d6de1b4bb4d0` (task branch verified on origin).
+The two commits changed only `apps/rizzdaw/src/studio/tests/freeze.rs`.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked -p rizzdaw --all-targets -- -D warnings
+cargo test --locked -p rizzdaw --lib -- studio::tests::freeze:: --test-threads=1
+```
+
+Both stereo windows matched through frame 822,857 exclusive, including the
+second placement at 576,000 and silence between. Freeze, thaw and refreeze
+preserved playback, and all three Undo and Redo snapshots matched. Replacing
+the cached file with a valid dry WAV forced a fresh shared backing at a new
+path and left the substitute intact. The 19,200-tick incompatible peer was
+refused before writing or changing the initial history. This refusal fixture
+starts without a populated Redo branch.
 
 ### Pre-PR verification and Forge warp merge · 2026-12-15
 
