@@ -6,7 +6,26 @@ feature adds routing and telemetry. Both configurations are headless. The
 [desktop facade](../../crates/rizz-ui/src/vm/mod.rs) re-exports the same
 types. Private application methods below identify host integration points.
 
-### Rune wave 3 · `e6e51f4a`
+### Rune integration · `07a0be44`
+
+Rune now uses the shared mixer and routing planner (`bc4b14cd`), macro
+capture (`e2e86938`) and generation checks for observed modulation
+(`07a0be44`). Keep the following checks in the host:
+
+- A failed capture can be retried only when the merge succeeded and the
+  controller refused publication. On a Curved split refusal there is no
+  merged lane. Keep the draft for explicit Discard; taking the pass in
+  `finish` before checking for a merge loses it.
+- A rolling seek can keep both `playing` and the installed generation.
+  Re-reading the plan every frame can still return the pre-seek target.
+  In [the padding regression](../../crates/rizz-engine/tests/modulation_inserts.rs#L729),
+  seek to tick 4 after observing pan +0.75. The next 64 frames are silent
+  while the stored target stays +0.75. Show no observed marker during that
+  gap. The next aligned span reports +0.25. Test this separately from the
+  [two pending edits](../../crates/rizz-engine/tests/plan_receipt.rs#L23).
+  The 64-frame gap belongs to this fixture; a fixed UI delay is unreliable.
+
+### Earlier Rune wave 3 · `e6e51f4a`
 
 The Windows [wave 3 report](https://github.com/mojomast/rizzdaw/blob/e6e51f4af7eaf31c0ea4d3143bda26d58e1cbae6/docs/rune/windows-campaign.md)
 supersedes the earlier surface inventory. Keep the existing pedal, macro

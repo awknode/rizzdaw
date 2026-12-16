@@ -2112,3 +2112,16 @@ the production contract remain open.
 
 Results SHA-256 `459e384ec4612130ad3516a525d9efda1f47b50b22f45b6a3faa54d4d59189e3`;
 audit `6ab16472be8335d91fa093b64c79d28a0ebfc4f2f70f4e739bf6fcd95f6b52e4`.
+
+### Rune modulation observations · 2026-12-16
+
+[Windows reports](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7786152881)
+157 library and 121 Studio passes, strict Clippy and fmt at
+`07a0be446b5f4240e8ad0fd995da6af6c7ce83db`. Static review of the three
+changed Rune files confirms the installed-generation comparison. The new
+test exercises eventual observation. It does not sample the interval before
+acknowledgment or a rolling seek. Studio still checks just `enabled` and
+`playing` around the observation. See the [padding case](frontend-consumption.md#rune-integration--07a0be44).
+Both engine regression names were verified in the hash-checked `5cb2f0dc`
+workspace log; the relevant engine files are identical at both pins.
+Report SHA-256 `acfac078f424ebea108a3d650940e46d5956a26faf1974dcf7264397e27919c7`.
