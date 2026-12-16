@@ -977,6 +977,28 @@ observations and matched 100 stereo fingerprints to the prior five fixtures.
 Measurements SHA-256 `26ff0cb25f59819d85e47eb9788ee09b90b1f781c7a5860013e7e3a6f08d6290`;
 audit `2f99bbde3549121153cea1f997e184a365f7afc7a36271b1572135cd45544aa5`.
 
+### Heavy deadline attribution
+
+Replayed the four raw traces using `late_combined.py`. Count each callback
+once per column if its per-thread counter increased. A change in CPU between
+endpoints establishes a migration; equal endpoints can conceal a round trip.
+Events overlap. The CPU clock surrounds the wall timer, so differences near
+zero can be slightly negative.
+
+| Combined Heavy | Callbacks | Involuntary switch | CPU changed | Minor fault | Median wall − CPU ms |
+|---|---:|---:|---:|---:|---:|
+| All | 6,000 | 1,467 | 11 | 3,037 | −0.000916 |
+| Wall ≥10 ms | 33 | 32 | 3 | 20 | 4.001262 |
+| Wall ≥10 ms, CPU <10 ms | 29 | 29 | 3 | 19 | 4.063690 |
+| Both ≥10 ms | 4 | 3 | 0 | 1 | 0.117924 |
+
+No late callback recorded a voluntary switch or a major fault. One exceeded
+10 ms of CPU without any recorded event. Minor faults occurred in 3,037
+combined callbacks versus five with held carriers alone. The counters
+cannot locate the faulting instruction or prove the cause of a miss.
+All misses remain in the deadline result. Per-callback receipt SHA-256
+`a83572f0c79197382ae454abc426182cdb00eb187d486d9bf9fad036dc5cccce`.
+
 ## Native Windows · `7607e14c` · 2026-12-16
 
 The [native report](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7779542130)
