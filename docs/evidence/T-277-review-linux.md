@@ -973,7 +973,7 @@ observations and matched 100 stereo fingerprints to the prior five fixtures.
 
 29 of 33 combined wall misses had less than 10 ms of thread CPU. Keep all
 33 in the count. The combined J1 median was 43.478× offline, no misses in
-6,000 callbacks. The combined build still needs uninstrumented measurements.
+6,000 callbacks. The uninstrumented run below used a fresh archive.
 Measurements SHA-256 `26ff0cb25f59819d85e47eb9788ee09b90b1f781c7a5860013e7e3a6f08d6290`;
 audit `2f99bbde3549121153cea1f997e184a365f7afc7a36271b1572135cd45544aa5`.
 
@@ -998,6 +998,43 @@ combined callbacks versus five with held carriers alone. The counters
 cannot locate the faulting instruction or prove the cause of a miss.
 All misses remain in the deadline result. Per-callback receipt SHA-256
 `a83572f0c79197382ae454abc426182cdb00eb187d486d9bf9fad036dc5cccce`.
+
+The benchmark writes each callback to a new stereo slice, while warmup
+only touches the first 480 frames. A 32-callback span writes exactly 30
+4 KiB pages of output (`32 × 480 × 2 × 4` bytes). In passes 2–5 of each
+combined trace, 119/120 nonoverlapping 32-callback spans within blocks
+`[96,576)` recorded exactly 30 minor faults. The other span recorded 33.
+This pattern warrants a first-touch control outside the acceptance run.
+
+## Combined private release · `386acf27` · 2026-12-16
+
+`nl1-combined-release-386acf273c`, tree `7bf56f2ec8a0c52ce2793518fdc0770add07853c`,
+used the nine `f171201c` commands above, adding `shaper::` after `zdf::`
+in the DSP test filter. Verified both parents and exact four blobs, with
+unchanged benchmark entry points. Results: 43 DSP, 17 hosted, 77 integration,
+two oracle and one pooled test passed; one cost profile ignored. Strict
+Clippy and formatting passed. The 24 alias results, 20 frozen stereo files
+and all allocation-guarded partitions matched the held-carrier run.
+
+| Fixture / pass | Offline × | Core % | Mean ms | p95 ms | p99 ms | p99.9 ms | Max ms | ≥10 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| J1 / 1 | 20.601 | 2.639 | 0.263864 | 0.334815 | 0.586383 | 0.996991 | 0.996991 | 0 |
+| J1 / 2 | 37.647 | 2.424 | 0.242432 | 0.275062 | 0.302774 | 0.508159 | 0.508159 | 0 |
+| J1 / 3 | 44.030 | 2.312 | 0.231194 | 0.309879 | 0.344642 | 0.427426 | 0.427426 | 0 |
+| Heavy / 1 | 1.298 | 80.201 | 8.020093 | 12.481867 | 24.395806 | 35.092521 | 35.092521 | 56 |
+| Heavy / 2 | 1.287 | 68.054 | 6.805445 | 7.438577 | 9.266087 | 19.447102 | 19.447102 | 5 |
+| Heavy / 3 | 1.489 | 70.305 | 7.030546 | 8.791270 | 12.666310 | 20.454381 | 20.454381 | 16 |
+| J1 / pooled | — | — | — | 0.292495 | 0.384797 | 2.224890 | 15.526883 | 2 |
+| Heavy / pooled | — | — | — | 7.957455 | 10.809686 | 18.001392 | 21.555148 | 179 |
+| Dry / pooled | — | — | — | 5.064828 | 6.731135 | 10.404469 | 14.164966 | 17 |
+
+J1 met ≤5% core 3/3 but ≥40× offline only 1/3. Heavy missed 77/1,800
+ordinary and 179/12,000 pooled deadlines. Dry missed 11/1,800 ordinary;
+single unison missed eight and four notes per track missed 20. The held-only
+run had fewer ordinary Heavy misses but more pooled misses. Keep the first
+pass and all tail samples. The combined trial remains private.
+Measurements SHA-256 `4062811ce0b515246d067625453cbfcafe5510f13993072cb94ec6572b5d2b44`;
+audit `f1f994e8afb3cdda57c3b7a8cbc4574710ec7c045018c46896f02bd583e0fee6`.
 
 ## Native Windows · `7607e14c` · 2026-12-16
 
