@@ -744,82 +744,34 @@ pub fn normalize(text: &str) -> String {
         .join(" ")
 }
 
-fn metadata_from_name(name: &str) -> (Category, Option<f64>, Option<String>, Vec<String>) {
-    let plain = normalize(name);
-    let tokens: Vec<String> = plain.split_whitespace().map(str::to_owned).collect();
-    let mut bpm = None;
-    for pair in tokens.windows(2) {
-        if pair[0] == "bpm" {
-            bpm = parse_bpm(&pair[1]);
-        }
-    }
-    for token in &tokens {
-        if bpm.is_none() {
-            if let Some(rest) = token.strip_suffix("bpm") {
-                bpm = parse_bpm(rest);
-            }
-            if let Some(rest) = token.strip_prefix("bpm") {
-                bpm = parse_bpm(rest);
-            }
-        }
-    }
-    let key = tokens.iter().find_map(|token| parse_key(token));
-    let category = if tokens
-        .iter()
-        .any(|t| matches!(t.as_str(), "loop" | "loops" | "looping"))
-    {
+/// Filename/category metadata extraction is the shared rizz-vm catalogue
+/// semantics: `catalog::file` parses BPM (20-999 range, `NNbpm` affixes),
+/// musical keys (Unicode accidentals normalized, ambiguous multi-key names
+/// rejected), and Loop/Kit/Sample categorization from the path relative to
+/// the scan root. Rune's OneShot category then derives from the shared
+/// unpitchedness judgment (`tuning` -> Unpitched): percussive filenames and
+/// kit folders are one-shots, everything else stays a plain sample.
+fn metadata_from_path(path: &Path, root: &Path) -> (Category, Option<f64>, Option<String>) {
+    let relative = path
+        .strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .into_owned();
+    let absolute = path.to_string_lossy().into_owned();
+    let Some(sample) = rizz_vm::browser::catalog::file(&absolute, &relative, false) else {
+        return (Category::Sample, None, None);
+    };
+    let category = if sample.category == "Loops" {
         Category::Loop
-    } else if tokens.iter().any(|t| {
-        matches!(
-            t.as_str(),
-            "one" | "oneshot" | "hit" | "kick" | "snare" | "hat" | "clap" | "perc" | "impact"
-        )
-    }) {
+    } else if rizz_vm::browser::audition::tuning(&sample, 60)
+        == rizz_vm::browser::audition::Tuning::Unpitched
+    {
         Category::OneShot
     } else {
         Category::Sample
     };
-    let tags = tokens
-        .iter()
-        .filter(|token| {
-            token.len() >= 3 && parse_bpm(token).is_none() && parse_key(token).is_none()
-        })
-        .take(8)
-        .cloned()
-        .collect();
-    (category, bpm, key, tags)
-}
-
-fn parse_bpm(token: &str) -> Option<f64> {
-    let value: f64 = token.parse().ok()?;
-    ((40.0..=240.0).contains(&value)).then_some(value)
-}
-
-fn parse_key(token: &str) -> Option<String> {
-    let (note, rest) = token.split_at(1);
-    if !matches!(note, "a" | "b" | "c" | "d" | "e" | "f" | "g") {
-        return None;
-    }
-    let mut rest = rest;
-    let mut accidental = "";
-    if let Some(stripped) = rest.strip_prefix('#') {
-        accidental = "#";
-        rest = stripped;
-    } else if rest.len() > 1 && rest.starts_with('b') {
-        accidental = "b";
-        rest = &rest[1..];
-    }
-    let minor = matches!(rest, "m" | "min" | "minor");
-    let major = matches!(rest, "" | "maj" | "major");
-    if !(minor || major) {
-        return None;
-    }
-    Some(format!(
-        "{}{}{}",
-        note.to_ascii_uppercase(),
-        accidental,
-        if minor { "m" } else { "" }
-    ))
+    let key = (!sample.key.is_empty()).then_some(sample.key);
+    (category, sample.bpm, key)
 }
 
 fn file_time_ms(metadata: &fs::Metadata) -> u64 {
@@ -830,7 +782,7 @@ fn file_time_ms(metadata: &fs::Metadata) -> u64 {
         .map_or(0, |duration| duration.as_millis() as u64)
 }
 
-fn make_item(path: PathBuf, metadata: &fs::Metadata) -> BrowserItem {
+fn make_item(path: PathBuf, metadata: &fs::Metadata, root: &Path) -> BrowserItem {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -845,7 +797,7 @@ fn make_item(path: PathBuf, metadata: &fs::Metadata) -> BrowserItem {
         .map(|p| p.display().to_string())
         .unwrap_or_default();
     let kind = kind_for(&path);
-    let (category, bpm, key, tags) = metadata_from_name(&name);
+    let (category, bpm, key) = metadata_from_path(&path, root);
     let mut item = BrowserItem {
         path,
         name,
@@ -860,7 +812,7 @@ fn make_item(path: PathBuf, metadata: &fs::Metadata) -> BrowserItem {
         channels: None,
         bpm,
         key,
-        tags,
+        tags: Vec::new(),
         search: String::new(),
     };
     if kind == ItemKind::Audio
@@ -871,12 +823,11 @@ fn make_item(path: PathBuf, metadata: &fs::Metadata) -> BrowserItem {
         item.channels = Some(probe.channels);
     }
     item.search = normalize(&format!(
-        "{} {} {} {} {}",
+        "{} {} {} {}",
         item.name,
         item.directory,
         item.extension,
         item.key.as_deref().unwrap_or_default(),
-        item.tags.join(" ")
     ));
     item
 }
@@ -1079,6 +1030,7 @@ fn scan_roots(
             break;
         }
         let root = root.canonicalize().unwrap_or(root);
+        let scan_root = root.clone();
         let mut stack = vec![(root, 0usize)];
         while let Some((dir, depth)) = stack.pop() {
             if cancel.load(Ordering::Relaxed) {
@@ -1144,7 +1096,7 @@ fn scan_roots(
                     {
                         cached.clone()
                     }
-                    _ => make_item(path, &meta),
+                    _ => make_item(path, &meta, &scan_root),
                 };
                 batch.push(item);
                 files += 1;
@@ -1258,13 +1210,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn filename_metadata_is_extracted() {
-        let (category, bpm, key, _) = metadata_from_name("Night Pad 128bpm C#m loop.wav");
-        assert_eq!(category, Category::Loop);
-        assert_eq!(bpm, Some(128.0));
-        assert_eq!(key.as_deref(), Some("C#m"));
-        let (category, _, _, _) = metadata_from_name("Snare hit 03.wav");
-        assert_eq!(category, Category::OneShot);
+    fn filename_metadata_uses_shared_catalogue_semantics() {
+        let root = Path::new("/library");
+        let extract = |relative: &str| metadata_from_path(&root.join(relative), root);
+        // Shared extraction: BPM affixes, ASCII and Unicode keys, loop words.
+        let (category, bpm, key) = extract("Night Pad 128bpm C#m loop.wav");
+        assert_eq!(
+            (category, bpm, key.as_deref()),
+            (Category::Loop, Some(128.0), Some("C#m"))
+        );
+        // Percussive filenames are one-shots through the shared unpitchedness
+        // judgment, even without any Rune-specific token list.
+        assert_eq!(extract("Snare hit 03.wav").0, Category::OneShot);
+        // Kit folders route through the shared Kits category to one-shots;
+        // note the shared model matches whole words: "Kits" qualifies, a
+        // pluralized "Kicks" directory does not - consistent everywhere.
+        assert_eq!(extract("Kits/Deep 808.wav").0, Category::OneShot);
+        assert_eq!(extract("Snare/Kicks Deep 808.wav").0, Category::OneShot);
+        // Loop categorization comes from the path, not only the file name.
+        assert_eq!(extract("Loops/Atmos Texture.wav").0, Category::Loop);
+        // Unicode accidentals survive; ambiguous multi-key names drop the key.
+        let (_, _, key) = extract("Pads/95bpm Bbm Glass loop.wav");
+        assert_eq!(key.as_deref(), Some("Bbm"));
+        let (_, _, key) = extract("Pads/Cm Fm Gm ambiguous.wav");
+        assert_eq!(key, None);
+        // The shared BPM window is wider than the legacy 40-240 clamp.
+        assert_eq!(extract("75bpm half-time loop.wav").1, Some(75.0));
+        // A pithed but keyless file stays an uncategorized sample, not a one-shot.
+        let (category, _, _) = extract("Pads/Atmos Pad.wav");
+        assert_eq!(category, Category::Sample);
     }
 
     #[test]
