@@ -355,7 +355,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | V10 | T-284 | F → A | lead | accepted | `3af998cc` → `26f2a919`. [Four reviewed pages and guarded drafts](../evidence/T-284-review-linux.md) passed; 135 host checks passed on `901a40a5`, two external fixtures ignored |
 | A7 | T-285 | lead | Audio | accepted | [Sound design review](../evidence/T-285-review-linux.md) `a9c84a4`: 154 passed, one ignored. All eight interior rates passed. Activation beat diagnostic remains biased. |
 | G1 | T-286 | Studio + lead | A | active | `ba57369b` → `58ca3a32`. [Both J2 drops](../evidence/T-286-pressure-linux.md) passed, repeated masters identical. Welcome preview and cancellation passed on `901a40a5`. Human genre listening pending |
-| A6 | T-287 | Studio → Effects | lead | active | `d16fb0d8` → `cde7f81d`. 33 offline tests; scripted [J3](../evidence/T-286-pressure-linux.md) and [J7](../evidence/T-287-routing-linux.md) passed. Actual model trials outstanding |
+| A6 | T-287 | Studio → Effects | lead + Audio | active | `d16fb0d8` → `cde7f81d`. Scripted [J3](../evidence/T-286-pressure-linux.md) and [J7](../evidence/T-287-routing-linux.md) passed. `c20431bc` → `03eea8da`: 35 offline tests; one NL1 archive per profile. Actual model trials outstanding |
 | A9 | T-288 | F → A | lead | accepted | [CR-018](../changes/CR-018.md) `a39a63ca` → `9ce1b459`. [Saved-copy review](../evidence/T-288-review-linux.md): 24 Python tests, 7 release workshop tests, both real stdio probes and stale suggestion checks passed |
 | A8 | T-289 | Effects + lead | Audio + Studio | review | NL2 only, `95f6477a` from `068d7811`. Eight dry-run plans matched the fixture; all eight compressed copies reopened as no-ops on `1825da79` |
 | G2 | T-290 | Audio + lead | Effects | review | NL2 only, `54944bd5` from `ba57369b`. Glass Viaduct: compiled registration, Roller insertion, repeated seed 7 masters and Reese movement passed on `1825da79` |
@@ -1486,3 +1486,38 @@ matched by content and multiplicity; all six masters retained their earlier
 hashes. Inventory parity does not prove per-clip media assignment. Sidechain
 dip estimates remain diagnostic. T-296 is backed up on its own branch;
 shared Keys inserts, stochastic crackle, stored Arp and listening remain open.
+
+### Acceptance checks in parallel · 2026-12-16
+
+The [Windows preflight](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7754887926)
+uses `a2d29feb`. Its lifecycle tests, capture sources, Win32 wrapper,
+toolchain and Cargo manifests and locks match `a505d58a`. The integrated
+renderer differs. Record native results under the SHA actually tested.
+
+T-287 `c20431bc` adds `--task nl1` to the [operator protocol](../../tools/agent-eval/README.md#operator-only-live-protocol).
+One exclusive Flash archive can hold J3 and J7 with independent five-run
+scores, avoiding a second UTC date or an unnecessary run of all prompts.
+Astra selects only J3. Audio reviewed the change. On the task tip:
+
+- `python3 -B -m unittest discover -s tools/agent-eval -v`: 35 passed.
+- `python3 -B tools/agent-eval/evaluate.py --replay tools/agent-eval/replay.json`:
+  one synthetic mastering pass, `gate: null`.
+- Offline invocation with configuration and attempts mocked: ten Flash and
+  five Astra records in the expected order. Reopening either existing path
+  refused the duplicate before any attempt. Replays awarded no gates.
+
+No live requests. T-287 is backed up; A6 still requires owner-authorized trials.
+
+T-297 `066be8ab` had one catalog failure (496 passed, one failed, two
+ignored): the test expected a mode name where inspect returns a choice
+index. `adf36bc4` fixes the expectations. The original reserved checks (2),
+engine (83, one ignored), persistence (85) and UI (4) passed. Clippy found
+two constant-chunk lints in the Formant test, addressed by `b10f6848`.
+
+The first private join `521f6c55` passed 21 tests per VM configuration,
+both CLI configurations, six engine tests and 72 desktop tests. Clippy and
+UI compilation failed: in addition to the Formant lint, the Forge shelf test
+referred to `normalize` after extraction. `2f9285eb` → `58258561` compares
+both complete orderings of 128 presets independently. Effects reviewed the
+test; formatting and `git diff --check` passed. Both registry configurations
+need the corrected UI and strict lint results before handoff.
