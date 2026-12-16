@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BASE = 'a505d58a5874388354e960f6a8b01bfc0d49461a'
 MODES = {'native': None, 'arch': 'q4-experiment', 'soft': 'q4-soft'}
 SONGS = ('Gravity', 'Neon Cathedral', 'Paper Lanterns')
+BLOCKS = (512, 64, 4096)
 EXE = '.exe' if os.name == 'nt' else ''
 # Reviewed line numbers in BASE. Includes table generation and real-time DSP,
 # excludes test stimuli, meters-only analysis modules and all regression oracles.
@@ -28,7 +29,7 @@ SITES = {
         'equalizer': [183, 185], 'filter': [129, 131], 'forge/matrix': [316, 320],
         'forge/osc': [82, 83], 'forge/osc_extras': [228, 229, 302],
         'forge/recipes': [107, 127, 128, 146, 160, 171, 177, 200],
-        'forge/tables': [282], 'multiband': [436, 481, 501],
+        'forge/params': [83, 95], 'forge/tables': [282], 'multiband': [436, 481, 501],
         'gain_pan': [24, 135, 136], 'imager': [96], 'key': [116], 'limiter': [43, 44],
         'motion/follower': [37, 39, 87], 'motion/lfo': [119], 'phaser': [78, 79],
         'pump': [319, 412, 519, 521], 'reverb': [187, 203, 211, 212],
@@ -39,7 +40,8 @@ SITES = {
     'engine': {
         'forge_node': [147, 461, 468, 916, 1034], 'forge_patch': [257, 318, 329, 355, 384],
         'inspire/voice': [47, 135, 140, 143], 'key_peak': [19],
-        'mix/dsp/filter': [24, 30, 55], 'mix/dsp/wet': [78, 110],
+        'mix/dsp': [177, 191], 'mix/dsp/filter': [24, 30, 55], 'mix/dsp/wet': [78, 110],
+        'rack': [295, 311, 347, 348, 353, 367, 398],
         'plan': [84, 370, 378], 'render': [100], 'rt': [406, 512], 'synth': [170, 249],
     },
 }
@@ -86,13 +88,21 @@ def replace_once(path, before, after):
     path.write_text(text.replace(before, after), encoding='utf-8', newline='\n')
 
 
-def scratch_core(src, log):
-    # Core cannot depend on DSP. Only in the disposable export, resolve the
+def scratch_leaves(src, log):
+    # Keep core and media independent of DSP. In the export, resolve the
     # same libm instance as DSP; never touch the public contracts or defaults.
     core = src / 'crates/rizz-core'
     replace_once(core / 'Cargo.toml', '[dependencies]\n', '[dependencies]\nlibm = "=0.2.16"\n')
     key = 'name = "rizz-core"\nversion = "0.9.0"\ndependencies = [\n'
     replace_once(src / 'Cargo.lock', key, key + ' "libm",\n')
+    media = src / 'crates/rizz-media'
+    replace_once(media / 'Cargo.toml', '[dependencies]\n', '[dependencies]\nlibm = "=0.2.16"\n')
+    key = 'name = "rizz-media"\nversion = "0.9.0"\ndependencies = [\n "blake3",\n'
+    replace_once(src / 'Cargo.lock', key, key + ' "libm",\n')
+    pitch = media / 'src/stretch.rs'
+    replace_once(pitch, '2_f64.powf(f64::from(settings.pitch_cents()) / 1200.)',
+                 'libm::exp2(f64::from(settings.pitch_cents()) / 1200.)')
+    log.append([pitch.relative_to(src).as_posix(), 97, ['powf']])
     for name, line, before, after in [
         ('document', 120, '10f32.powf(self.0 / 20.0)', 'libm::powf(10f32, self.0 / 20.0)'),
         ('params', 123, '(v / self.min).ln() / (self.max / self.min).ln()',
@@ -108,7 +118,7 @@ def scratch_core(src, log):
 def substitute(src):
     require(not (src / '.git').exists() and src.resolve() != ROOT, 'expected disposable export')
     log = []
-    scratch_core(src, log)
+    scratch_leaves(src, log)
     for package, inventory in SITES.items():
         root = src / 'crates' / ('rizz-' + package) / 'src'
         prefix = 'crate' if package == 'dsp' else 'rizz_dsp'
@@ -128,7 +138,8 @@ def substitute(src):
             else:
                 lines.append(f'use {prefix}::math::Q4Math as _;')
             path.write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
-    require(sum(len(row[2]) for row in log) == 124, 'unexpected site count')
+    require(sum(len(row[2]) for row in log) == 137 and len({row[0] for row in log}) == 45,
+            'unexpected site count')
     with (src / 'crates/rizz-dsp/src/math.rs').open('a', encoding='utf-8', newline='\n') as f:
         f.write('\n' + dispatch())
     return log
@@ -137,7 +148,8 @@ def substitute(src):
 def export(pin, tmp):
     git('merge-base', '--is-ancestor', BASE, pin)
     # A change to the compared sources needs a fresh review of the line map.
-    git('diff', '--exit-code', '--quiet', BASE, pin, '--', 'crates/rizz-core', 'crates/rizz-engine/src',
+    git('diff', '--exit-code', '--quiet', BASE, pin, '--', 'crates/rizz-core', 'crates/rizz-media',
+        'crates/rizz-engine/src',
         'crates/rizz-dsp/src', ':(exclude)crates/rizz-dsp/src/lib.rs',
         ':(exclude)crates/rizz-dsp/src/math.rs')
     archive = tmp / 'probe.zip'
@@ -172,6 +184,16 @@ def save(path, value):
         f.write('\n')
 
 
+def validate_features(mode, text):
+    for crate in ('rizzdaw-cli', 'rizz-dsp', 'rizz-engine', 'rizz-core', 'rizz-media'):
+        require(re.search(r'^' + crate + r' v0\.9\.0 ', text, re.M), 'missing graph node: ' + crate)
+    libraries = {line.removesuffix(' (*)').strip() for line in text.splitlines()
+                 if line.startswith('libm v')}
+    expected = {'native': set(), 'arch': {'libm v0.2.16 arch,default'},
+                'soft': {'libm v0.2.16 arch,default,force-soft-floats'}}
+    require(libraries == expected[mode], f'unexpected CLI math libraries: {mode} {libraries}')
+
+
 def build(src, run, tmp, out):
     target = tmp / 'target' / 'release'
     run('bench', 'cargo', 'build', '--locked', '--release', '--manifest-path',
@@ -182,6 +204,9 @@ def build(src, run, tmp, out):
         if mode == 'arch':
             save(out / 'sites.json', substitute(src))
         flags = ['--features', 'rizz-dsp/' + feature] if feature else []
+        validate_features(mode, run('graph-' + mode, 'cargo', 'tree', '--locked', '-p',
+                                    'rizzdaw-cli', '--prefix', 'none', '--format', '{p} {f}',
+                                    '-e', 'normal,build', *flags))
         run('build-' + mode, 'cargo', 'build', '--locked', '--release', '-p', 'rizzdaw-cli', *flags)
         binary = tmp / (mode + EXE)
         shutil.copy2(target / ('rizzdaw-cli' + EXE), binary)
@@ -228,14 +253,14 @@ def showcase(src, run, tmp, out, programs):
         result = {'title': title, 'project': digest(project), 'modes': {}}
         waves = {}
         for mode, cli in programs.items():
-            for block in (512, 4096):
+            for block in BLOCKS:
                 tag = f'{index}-{mode}-{block}'
-                path = (out if block == 512 else tmp) / (tag + '.wav')
+                path = (out if block == BLOCKS[0] else tmp) / (tag + '.wav')
                 text = run(tag, cli, 'render', project, path, '--block', block, '--rate', 48000)
                 require(not (out / (tag + '.err')).stat().st_size, 'render diagnostics: ' + tag)
                 frames, = re.findall(r'^rendered (\d+) frames at 48000 Hz to ', text, re.M)
                 wave = parse(path.read_bytes(), int(frames))
-                if block == 512:
+                if block == BLOCKS[0]:
                     waves[mode] = wave.data
                     result['modes'][mode] = wave.stats
                 else:
@@ -278,13 +303,15 @@ def compare(out, other):
         version, = re.findall(r'^commit-hash: ([0-9a-f]{40})$', compiler, re.M)
         versions.add(version)
         hosts.add(host)
+        for mode in MODES:
+            validate_features(mode, (folder / f'graph-{mode}.log').read_text(encoding='utf-8'))
         for mode in ('arch', 'soft'):
             validate_vectors((folder / f'vectors-{mode}.log').read_text(encoding='utf-8'))
         rows = summarize_runs(lambda label, _: (folder / (label + '.log')).read_text(encoding='utf-8'))
         require(rows == read(folder, 'performance.json'), 'inconsistent R-PERF-01 evidence')
         for mode, row in rows.items():
             print(host, mode, 'median x', row['median_x'], 'added time %', row['added_time_pct'])
-        require(read(folder, 'complete.json') == {'showcases': list(SONGS), 'blocks': [512, 4096]},
+        require(read(folder, 'complete.json') == {'showcases': list(SONGS), 'blocks': list(BLOCKS)},
                 'incomplete capture')
     require(len(versions) == 1, 'compiler revisions differ')
     require(hosts == {'x86_64-unknown-linux-gnu', 'x86_64-pc-windows-msvc'},
@@ -299,13 +326,13 @@ def compare(out, other):
         for mode in MODES:
             samples = []
             for folder in (out, other):
-                for block in (512, 4096):
+                for block in BLOCKS:
                     require((folder / f'{index}-{mode}-{block}.err').stat().st_size == 0,
                             'render diagnostics present')
                 summary = read(folder, f'{index}.json')
                 require(summary['title'] == title, 'unexpected project')
                 stats = summary['modes'][mode]
-                path = folder / f'{index}-{mode}-512.wav'
+                path = folder / f'{index}-{mode}-{BLOCKS[0]}.wav'
                 wave = parse(path.read_bytes(), stats['frames'])
                 require(stats == wave.stats, 'changed render: ' + str(path))
                 samples.append(wave.data)
@@ -336,7 +363,7 @@ def main():
         src = export(pin, tmp)
         if args.preflight:
             save(out / 'sites.json', substitute(src))
-            print('Verified 124 calls in 41 files at', pin)
+            print('Verified 137 calls in 45 files at', pin)
             return
         env = {k: v for k, v in os.environ.items() if not k.startswith('RIZZ_')}
         env.update(CARGO_TARGET_DIR=str(tmp / 'target'), CARGO_PROFILE_RELEASE_DEBUG='0',
@@ -361,7 +388,7 @@ def main():
         perf = performance(run, tmp, bench, programs)
         save(out / 'performance.json', perf)
         showcase(src, run, tmp, out, programs)
-        save(out / 'complete.json', {'showcases': list(SONGS), 'blocks': [512, 4096]})
+        save(out / 'complete.json', {'showcases': list(SONGS), 'blocks': list(BLOCKS)})
         for mode, data in perf.items():
             print(mode, 'median x', data['median_x'], 'added time %', data['added_time_pct'])
 

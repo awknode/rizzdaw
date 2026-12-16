@@ -4,8 +4,8 @@
 
 Draft, 2026-12-16. The owner approved the **isolated Q4 experiment only**
 following the [PR #2 request](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7708935107).
-Q8 activation and a
-one-time reference change require a second decision after measurements.
+Q8 activation and a one-time reference change require a second decision
+after measurements.
 
 ## Reason
 
@@ -100,16 +100,24 @@ python -B tools/q4_probe.py ../q4-linux --compare ../q4-windows
 Linux runs the second command inside the serialized build slot. Copy each
 complete capture to the comparison host and run the last command from the
 exact same commit. The probe builds the control CLI and benchmark before
-changing 124 calls in 41 source files in a disposable Git export. Four calls
-are in core: clip gain and the logarithmic parameter mappings. The temporary
-core dependency resolves the same library as DSP. Neither feature by itself
-substitutes audio calls in a normal checkout.
+changing 137 calls in 45 source files in a disposable Git export. Four calls
+are in core: clip gain and the logarithmic parameter mappings. One is the
+media pitch ratio. Both temporary dependencies resolve the same library
+as DSP. Neither feature by itself substitutes audio calls in a normal checkout.
+
+The first release run at `c66ecd2e` stopped on the binary64 power vector.
+Both library modes rounded `0.5^1.5` (binary64) and `tanh(0.5)` (binary32)
+one step low. The experiment now computes octave ratios with `exp2` and
+rounds binary32 saturation from binary64. Additional independent vectors
+cover small magnitudes, sign changes and argument reduction. See the bounded
+small-signal series and double-angle branch in [math.rs](../../crates/rizz-dsp/src/math.rs).
+The vectors check specific inputs; they do not prove universal correct rounding.
 
 The first variant uses the library's default architecture features, the
 second requests forced software math. The archive retains vector logs,
-compiler and build options, substitution sites, Float32 WAVs, hashes and
+compiler and build options, resolved CLI graphs, substitution sites, Float32 WAVs, hashes and
 six R-PERF-01 timings per variant. Listen for artifacts separately. Each
-variant must return the same sample bits at blocks 512 and 4096. The
+variant must return the same sample bits at blocks 512, 64 and 4096. The
 comparison reports platform drift in the control, and fails if either
 experimental sample payload differs across hosts. Check the 8× throughput
 and added-time figures independently; the comparison exit code covers
