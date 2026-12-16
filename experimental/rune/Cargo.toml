@@ -18,6 +18,7 @@ journey-capture = []
 anyhow = "1"
 cpal = { version = "=0.18.2", features = ["realtime"] }
 rtrb = "=0.4.1"
+blake3 = "=1.8.9"
 hound = "=3.5.1"
 midly = { version = "=0.5.3", default-features = false, features = ["std", "strict"] }
 serde = { version = "=1.0.228", features = ["derive"] }

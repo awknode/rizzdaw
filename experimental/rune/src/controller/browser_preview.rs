@@ -476,6 +476,32 @@ impl BrowserPreview {
     }
 }
 
+/// Peaks for a decoded preview: persistent only when the audio is complete
+/// and the source file was byte-stable across the decode window. A truncated
+/// prefix is never cached as complete, and a file replaced between the
+/// pre-decode hash and this post-decode rehash falls back to transient
+/// in-memory peaks rather than publishing one file's peaks under another's
+/// content hash.
+fn preview_peaks(
+    path: &Path,
+    pre_hash: Option<blake3::Hash>,
+    truncated: bool,
+    audio: &Arc<DecodedBuffer>,
+    peak_cache: &PeakCache,
+) -> Arc<PeakPyramid> {
+    if truncated {
+        return Arc::new(PeakPyramid::from_buffer(audio));
+    }
+    let stable_hash = match (pre_hash, hash_file(path).ok()) {
+        (Some(before), Some(after)) if before == after => Some(before),
+        _ => None,
+    };
+    match stable_hash {
+        Some(hash) => peak_cache.get_or_build(&hash, audio).0,
+        None => Arc::new(PeakPyramid::from_buffer(audio)),
+    }
+}
+
 fn decode_preview(
     key: PreviewKey,
     cancel: Arc<AtomicBool>,
@@ -490,6 +516,11 @@ fn decode_preview(
             max_frames: PREVIEW_MAX_FRAMES,
             max_packets: PREVIEW_MAX_PACKETS,
         };
+        // Hash before decoding so a post-decode rehash can prove the file was
+        // byte-stable across the window: decoding and hashing are separate
+        // reads of a replaceable path, and caching without the comparison could
+        // publish the decoded file's peaks under a replacement's content hash.
+        let pre_hash = hash_file(&path).ok();
         let decoded = decode_file_bounded(&path, limit, &mut |fraction| {
             progress.store(fraction.to_bits(), Ordering::Relaxed);
             !cancel.load(Ordering::Relaxed)
@@ -499,14 +530,7 @@ fn decode_preview(
             return Err("preview cancelled".into());
         }
         let audio = Arc::new(decoded.audio.buffer);
-        let peaks = if decoded.truncated {
-            Arc::new(PeakPyramid::from_buffer(&audio))
-        } else {
-            match hash_file(&path) {
-                Ok(hash) => peak_cache.get_or_build(&hash, &audio).0,
-                Err(_) => Arc::new(PeakPyramid::from_buffer(&audio)),
-            }
-        };
+        let peaks = preview_peaks(&path, pre_hash, decoded.truncated, &audio, &peak_cache);
         let playback = if output_enabled {
             default_output_rate()
                 .filter(|rate| *rate != audio.sample_rate())
@@ -921,6 +945,7 @@ fn audio_host() -> Result<cpal::Host, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn cursor_sanitizes_and_loops() {
@@ -977,6 +1002,64 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn replacement_between_decode_and_hash_publishes_no_peaks() {
+        // Regression for the decode-then-hash race: the worker hashes the path,
+        // decodes it, then rehashes before caching. A replacement in between
+        // must fall back to transient peaks and never publish the decoded
+        // file's peaks under the replacement's content hash.
+        let base = std::env::temp_dir().join(format!(
+            "rune-preview-race-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let source = base.join("source.wav");
+        write_preview_wav(&source, 4800);
+        let pre_hash = hash_file(&source).ok();
+        let audio = Arc::new(
+            decode_file_bounded(
+                &source,
+                DecodeLimit {
+                    max_frames: PREVIEW_MAX_FRAMES,
+                    max_packets: PREVIEW_MAX_PACKETS,
+                },
+                &mut |_| true,
+            )
+            .unwrap()
+            .audio
+            .buffer,
+        );
+        // The replacement lands after decoding but before the post-decode hash.
+        write_preview_wav(&source, 2400);
+        let cache_dir = base.join("peaks");
+        let cache = PeakCache::new(&cache_dir);
+        let peaks = preview_peaks(&source, pre_hash, false, &audio, &cache);
+        assert!(peaks.frames() > 0);
+        assert!(
+            !cache_dir.exists() || fs::read_dir(&cache_dir).unwrap().next().is_none(),
+            "no peaks may be persisted when the file changed across the decode"
+        );
+        // Control: a stable file publishes and then hits the disk cache.
+        write_preview_wav(&source, 4800);
+        let stable_pre = hash_file(&source).ok();
+        let stable = preview_peaks(&source, stable_pre, false, &audio, &cache);
+        assert!(stable.frames() > 0);
+        assert!(
+            cache_dir.exists() && fs::read_dir(&cache_dir).unwrap().next().is_some(),
+            "a byte-stable complete file publishes persistent peaks"
+        );
+        // A truncated prefix is never cached even when the file is stable.
+        let _ = fs::remove_dir_all(&cache_dir);
+        let truncated_pre = hash_file(&source).ok();
+        let _ = preview_peaks(&source, truncated_pre, true, &audio, &cache);
+        assert!(
+            !cache_dir.exists() || fs::read_dir(&cache_dir).unwrap().next().is_none(),
+            "truncated prefixes stay in memory"
+        );
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
