@@ -100,6 +100,12 @@ impl Envelope for Env {
 }
 
 impl Env {
+    /// At sustain, an unchanged envelope's level is constant until a gate.
+    #[must_use]
+    pub fn sustaining(&self) -> bool {
+        self.stage == Stage::Sustain
+    }
+
     fn segment(&mut self, params: Adsr, sample_rate: u32) -> f32 {
         let rate = f64::from(sample_rate);
         let sustain = clamp_unit(sanitize(params.sustain, 0.0, 1.0));

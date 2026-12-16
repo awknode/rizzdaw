@@ -5,7 +5,7 @@ use rizz_dsp::{
     forge::{
         Seed,
         env::{Adsr, Env, Envelope, Retrigger},
-        filter::{Filter, FilterParams, Mode, PreparedLow, Prewarp, Zdf},
+        filter::{Filter, FilterParams, LowFrame, Mode, PreparedLow, Prewarp, Zdf},
         lfo::{Clock, Frame, Lfo, LfoParams, Modulator, Origin, Rate, Shape},
         matrix::{Destination, Matrix, ModMatrix, Route, Source, Sources, TrackInput},
         osc::{Osc, OscParams, Oscillator, Warp},
@@ -28,6 +28,7 @@ pub type Stereo = [f32; 2];
 const SLOTS: usize = 32;
 
 pub use crate::forge_score::CompiledNote;
+mod held;
 pub mod lanes;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -734,6 +735,33 @@ pub struct VoiceFrame<'a> {
     pub osc: &'a mut [Osc; 2],
 }
 
+struct VoiceMix<'a> {
+    patch: &'a Patch,
+    low: Option<LowFrame<'a>>,
+    warp: [Prewarp; 2],
+    invalid: &'a mut u64,
+}
+
+impl VoiceMix<'_> {
+    #[inline]
+    fn render(&mut self, slot: &mut Slot, id: VoiceId, amp: f32, hooks: &mut impl Hooks) -> Stereo {
+        let raw = hooks.oscillators(VoiceFrame {
+            id,
+            cycles: slot.cycles,
+            patch: self.patch,
+            values: &slot.values,
+            osc: &mut slot.osc,
+        });
+        let safe = clean(raw, self.invalid);
+        let filtered = if let Some(stage) = &mut self.low {
+            stage.process(&mut slot.filters[0], safe, slot.values[0])
+        } else {
+            slot.filter(self.patch, safe, &mut self.warp)
+        };
+        clean(filtered.map(|x| x * amp), self.invalid)
+    }
+}
+
 impl Slot {
     fn gate(&mut self, event: Gate, patch: &Patch, rate: u32) {
         let (note, trigger) = match event {
@@ -948,14 +976,8 @@ impl ForgeNode {
         }
     }
 
-    fn sample(&mut self, at: i64, hooks: &mut impl Hooks, mut refresh: u32) -> Stereo {
-        while let Some(&edge) = self.edges.get(self.state.cursor)
-            && edge.at == at
-        {
-            self.edge(edge, hooks);
-            self.state.cursor += 1;
-        }
-        let frame = self.controls(at, hooks);
+    #[inline]
+    fn refresh_targets(&mut self, frame: &ControlFrame, mut refresh: u32) -> u32 {
         // Only the instantaneous targets are shared. A newly gated voice
         // starts at the current value, while older voices continue ramping.
         let state = &mut *self.state;
@@ -1001,6 +1023,19 @@ impl ForgeNode {
                 *last = value;
             }
         }
+        changed
+    }
+
+    fn sample(&mut self, at: i64, hooks: &mut impl Hooks, refresh: u32) -> Stereo {
+        while let Some(&edge) = self.edges.get(self.state.cursor)
+            && edge.at == at
+        {
+            self.edge(edge, hooks);
+            self.state.cursor += 1;
+        }
+        let frame = self.controls(at, hooks);
+        let changed = self.refresh_targets(&frame, refresh);
+        let state = &mut *self.state;
         for slot in &mut state.slots[..state.used] {
             if let Some(id) = slot.id {
                 // A new gate marks every control pending, including the
@@ -1023,8 +1058,12 @@ impl ForgeNode {
         // visits once, so its storage can hold dry audio until feedback.
         // Equal targets need not mean equal ramps. Match the actual smoothed
         // Hz inside each filter, with one scratch entry per stage this sample.
-        let mut warp = [Prewarp::default(), Prewarp::default()];
-        let mut low = self.dependencies.low.as_ref().map(PreparedLow::frame);
+        let mut mix = VoiceMix {
+            patch: &self.patch,
+            low: self.dependencies.low.as_ref().map(PreparedLow::frame),
+            warp: [Prewarp::default(), Prewarp::default()],
+            invalid: &mut state.invalid,
+        };
         state.voices.advance(|id, pitch, gain| {
             let j = usize::from(id.slot);
             let slot = &mut state.slots[j];
@@ -1033,21 +1072,8 @@ impl ForgeNode {
                 slot.cycles =
                     440. * 2f64.powf((f64::from(pitch) - 69.) / 12.) / f64::from(frame.rate);
             }
-            let raw = hooks.oscillators(VoiceFrame {
-                id,
-                cycles: slot.cycles,
-                patch: &self.patch,
-                values: &slot.values,
-                osc: &mut slot.osc,
-            });
             let amp = 0.16 * gain * slot.sources.env[0];
-            let safe = clean(raw, &mut state.invalid);
-            let filtered = if let Some(stage) = &mut low {
-                stage.process(&mut slot.filters[0], safe, slot.values[0])
-            } else {
-                slot.filter(&self.patch, safe, &mut warp)
-            };
-            slot.last = clean(filtered.map(|x| x * amp), &mut state.invalid);
+            slot.last = mix.render(slot, id, amp, hooks);
         });
         // Feedback is a second pass. Residuals survive ENV1 finish and even
         // immediate reuse of a freed slot, until the last fade sample.
@@ -1158,6 +1184,9 @@ impl ForgeNode {
     /// Overwrite planar outputs. A negative position means stopped. Exact
     /// offline ranges must feed the full prefix from zero through this API.
     pub fn render(&mut self, positions: &[i64], left: &mut [f32], right: &mut [f32]) {
+        if self.render_held(positions, left, right) {
+            return;
+        }
         // Both plain and rack automation can change otherwise unrouted bases
         // between frames. Only static patches can skip those target reads.
         let refresh = if self.automation.is_empty() {

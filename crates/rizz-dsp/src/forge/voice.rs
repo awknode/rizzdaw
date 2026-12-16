@@ -95,6 +95,14 @@ pub struct Voices {
 }
 
 impl Voices {
+    /// Once a held voice's glide has finished, both pitch and velocity stay
+    /// fixed until the next gate. Retargeting can keep the same generation.
+    #[must_use]
+    pub fn settled_velocity(&self, id: VoiceId) -> Option<f32> {
+        let v = self.slots.get(usize::from(id.slot))?.as_ref()?;
+        (v.id == id && v.released.is_none() && v.progress == 1.).then_some(v.note.velocity)
+    }
+
     fn current(&mut self, id: VoiceId) -> Option<&mut Voice> {
         self.slots
             .get_mut(usize::from(id.slot))?
