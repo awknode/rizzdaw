@@ -1042,6 +1042,35 @@ GNU workspace, performance harness and GUI journeys with clashing externs
 denied. No compiler ICE. `nl1-win-all-386acf273c/run.log` SHA-256
 `cccab2e3399c441489de1673a5cdafe4db82a7a5f3c47bcda0ebfbf78d1b00ee`.
 
+## Output first-write control · `386acf27` · 2026-12-16
+
+`nl1-output-pages-386acf273c` ran one instrumented `forge-profile` binary
+in normal / first-write / first-write / normal order. The experimental
+condition wrote zero to every 1,024th f32 and the final element of each
+benchmark output channel before callback warmup. The four traces passed
+the 60,000-callback and 100 stereo fingerprint checks.
+
+| Heavy, 6,000 per condition | Mean ms | p95 ms | p99 ms | p99.9 ms | Max ms | ≥10 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| Normal / wall | 6.874937 | 7.861063 | 10.379743 | 19.615143 | 37.181065 | 77 |
+| First-write / wall | 6.827261 | 7.665235 | 10.133246 | 22.178673 | 43.011834 | 63 |
+| Normal / thread CPU | 6.752727 | 7.303919 | 9.210725 | 10.360381 | 14.265778 | 15 |
+| First-write / thread CPU | 6.691061 | 7.158985 | 8.186766 | 10.121012 | 14.262781 | 7 |
+
+Neither condition recorded a minor fault in any Heavy callback. The
+earlier Heavy fault pattern did not recur, so this comparison cannot
+attribute the difference in misses to the output writes. Dry minor faults
+fell from 1,281 to 154, and Shaper-only from 1,180 to three. For Heavy,
+73/77 normal and 61/63 first-write misses recorded involuntary switches;
+four normal and two first-write callbacks exceeded 10 ms thread CPU
+without any recorded event. Both conditions still miss the deadline.
+J1 recorded zero wall misses in both conditions. Use the original release
+run for acceptance.
+
+Binary SHA-256 `b911e922c8416577300bcc9f0db03351ec5d06a33d5aedc1f62034ed68acea4b`;
+measurements `1a154d7e66fd0defe8538e51d6d29d5b73f90d1641ce62ac125bc09ac238641b`;
+audit `dc005177ddbf5058d3b04e3b1cd0713bdacc432d0c8a6a8f394f17abfcbd301d`.
+
 ## Native Windows · `7607e14c` · 2026-12-16
 
 The [native report](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7779542130)
