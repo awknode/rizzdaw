@@ -256,7 +256,7 @@ def showcase(src, run, tmp, out, programs):
             for block in BLOCKS:
                 tag = f'{index}-{mode}-{block}'
                 path = (out if block == BLOCKS[0] else tmp) / (tag + '.wav')
-                text = run(tag, cli, 'render', project, path, '--block', block, '--rate', 48000)
+                text = run(tag, cli, 'render', project, path, '--block', str(block), '--rate', '48000')
                 require(not (out / (tag + '.err')).stat().st_size, 'render diagnostics: ' + tag)
                 frames, = re.findall(r'^rendered (\d+) frames at 48000 Hz to ', text, re.M)
                 wave = parse(path.read_bytes(), int(frames))
