@@ -96,6 +96,8 @@ fn pressure_lock_native_edits_survive_save_as() {
     let cli = PathBuf::from(std::env::var_os("RIZZ_TEST_CLI").expect("set the release companion"));
     assert!(cli.is_absolute() && cli.is_file());
     let case = Case::new();
+    // new-song creates just the final folder; the user-selected parent exists.
+    fs::create_dir(&case.0).unwrap();
     let mut s = Session::new(&case.options()).unwrap();
     let mut studio = Studio::default();
     let folder = case.0.join("Pressure Lock");
@@ -106,7 +108,9 @@ fn pressure_lock_native_edits_survive_save_as() {
         .unwrap();
     assert!(
         output.status.success(),
-        "{}",
+        "new-song exited with {}: stdout: {} stderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     let made: Value = serde_json::from_slice(&output.stdout).unwrap();
