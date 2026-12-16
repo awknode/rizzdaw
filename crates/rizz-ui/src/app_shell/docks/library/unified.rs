@@ -176,14 +176,16 @@ mod tests {
                 ..Default::default()
             };
             sorted.update(&items, "type:forge");
-            let key = |i: usize| {
+            // Check the entire factory shelf independently of the VM's search index.
+            let mut expected: Vec<_> = (0..items.len()).collect();
+            expected.sort_by_cached_key(|&i| {
                 let p = items[i].preset().unwrap();
                 (
                     if sort == 4 { p.genre } else { p.character },
-                    normalize(p.name),
+                    p.name.to_lowercase(),
                 )
-            };
-            assert!(sorted.rows.windows(2).all(|w| key(w[0]) <= key(w[1])));
+            });
+            assert_eq!(sorted.rows, expected);
         }
         let pins = Arc::new(vec![items[3].path.clone(), items[0].path.clone()]);
         let mut shelf = Results {
