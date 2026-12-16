@@ -5,7 +5,7 @@ use rizz_dsp::{
     forge::{
         Seed,
         env::{Adsr, Env, Envelope, Retrigger},
-        filter::{Filter, FilterParams, Mode, Zdf},
+        filter::{Filter, FilterParams, Mode, PreparedLow, Prewarp, Zdf},
         lfo::{Clock, Frame, Lfo, LfoParams, Modulator, Origin, Rate, Shape},
         matrix::{Destination, Matrix, ModMatrix, Route, Source, Sources, TrackInput},
         osc::{Osc, OscParams, Oscillator, Warp},
@@ -77,6 +77,7 @@ impl std::ops::Deref for Bank {
 /// Dense node-local IDs: 0/1 cutoff, 2/3 table position, 4/5 oscillator
 /// level, 6 glide seconds. The registry adapter resolves these on the worker.
 pub const CONTROLS: usize = rizz_dsp::forge::params::DESTINATIONS;
+const ALL_TARGETS: u32 = (1 << CONTROLS) - 1;
 
 /// Worker mapping for unprefixed registry keys. Reject `None` before building
 /// a route; raw registry ordinals are not node-local IDs.
@@ -412,6 +413,9 @@ impl Patch {
 }
 
 struct Slot {
+    pending: u32,
+    pitch: f32,
+    cycles: f64,
     id: Option<VoiceId>,
     seed: Seed,
     sources: Sources,
@@ -426,6 +430,11 @@ struct Slot {
 }
 
 struct State {
+    cutoff_bases: [LogBase; 2],
+    last_targets: [Option<f64>; CONTROLS],
+    // Include every slot gated since the last chase, even after release:
+    // a steal residual may still be audible.
+    used: usize,
     slots: Box<[Slot]>,
     voices: Voices,
     next: Option<i64>,
@@ -435,6 +444,32 @@ struct State {
     invalid: u64,
 }
 
+// One entry per cutoff. The 20..20000 bounds are immutable across compatible
+// swaps. Cache only the first term of Matrix::resolve, never the offset or ramp.
+#[derive(Default)]
+struct LogBase {
+    bits: u64,
+    normalized: f64,
+}
+
+impl LogBase {
+    #[inline]
+    fn resolve(&mut self, dest: &Destination, base: f64, sum: f64) -> f64 {
+        // The host already validated this positive base, so zero is an empty key.
+        let ratio = dest.max / dest.min;
+        if self.bits != base.to_bits() {
+            self.normalized = (base / dest.min).ln() / ratio.ln();
+            self.bits = base.to_bits();
+        }
+        let x = self.normalized + sum;
+        if x >= 1. {
+            dest.max
+        } else {
+            dest.min * ratio.powf(x.max(0.))
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Edge {
     at: i64,
@@ -442,7 +477,69 @@ struct Edge {
     on: bool,
 }
 
+#[derive(Default)]
+struct Dependencies {
+    low: Option<PreparedLow>,
+    lfo: [bool; 4],
+    // Positive tick period only for a routed, shared transport sine. Compiled
+    // from this node's patch, never carried across a swap with voice state.
+    sine_ticks: [f64; 4],
+    env: [bool; 3],
+    routes: [u16; CONTROLS],
+    routed: u32,
+    local: [bool; CONTROLS],
+}
+
+impl Dependencies {
+    // Called only after source and destination validation. A local via
+    // makes the entire sum local: never regroup routes across a clamp.
+    fn compile(patch: &Patch) -> Self {
+        let mut used = Self::default();
+        if patch.filter_enabled == [true, false] {
+            used.low = PreparedLow::prepare(patch.filters[0]);
+        }
+        used.env[0] = true;
+        for (index, slot) in patch.routes.iter().enumerate() {
+            let Some(route) = slot else { continue };
+            let dest = usize::from(route.dest.0);
+            used.routes[dest] |= 1 << index;
+            used.routed |= 1 << dest;
+            for source in std::iter::once(route.source).chain(route.via) {
+                used.local[dest] |= match source {
+                    Source::Lfo(n) => {
+                        let i = usize::from(n - 1);
+                        used.lfo[i] = true;
+                        let l = &patch.lfos[i];
+                        if patch.global[i]
+                            && patch.patterns[i].is_none()
+                            && matches!(l.origin, Origin::Transport)
+                            && matches!(l.shape, Shape::Sine)
+                            && l.bipolar
+                            && l.fine == 1.
+                            && l.phase_deg == 0.
+                            && l.delay_bars == 0.
+                            && l.fade_bars == 0.
+                            && let Rate::Sync(division) = l.rate
+                        {
+                            used.sine_ticks[i] = division.ticks() as f64;
+                        }
+                        !patch.global[i]
+                    }
+                    Source::Env(n) => {
+                        used.env[usize::from(n - 1)] = true;
+                        true
+                    }
+                    Source::Macro(_) | Source::Constant => false,
+                    _ => true,
+                };
+            }
+        }
+        used
+    }
+}
+
 pub struct ForgeNode {
+    dependencies: Dependencies,
     patch: Patch,
     automation: Vec<lanes::Curve>,
     map: ConstantTempoMap,
@@ -539,6 +636,9 @@ impl ForgeNode {
         edges.sort_unstable_by_key(|e| (e.at, e.on, e.note.lane));
         let slots = (0..patch.voices.polyphony)
             .map(|_| Slot {
+                pending: 0,
+                pitch: f32::NAN,
+                cycles: 0.,
                 id: None,
                 seed: Seed {
                     note_tick: 0,
@@ -556,6 +656,9 @@ impl ForgeNode {
             })
             .collect();
         let state = Box::new(State {
+            cutoff_bases: Default::default(),
+            last_targets: [None; CONTROLS],
+            used: 0,
             slots,
             voices: Voices::prepare(rate, patch.voices),
             next: None,
@@ -565,6 +668,7 @@ impl ForgeNode {
             invalid: 0,
         });
         Ok(Self {
+            dependencies: Dependencies::compile(&patch),
             patch,
             automation,
             map,
@@ -604,6 +708,10 @@ pub trait Hooks {
         for (i, osc) in frame.osc.iter_mut().enumerate() {
             let mut params = frame.patch.oscillators[i];
             params.pos = frame.values[i + 2];
+            if frame.values[i + 4] == 0. {
+                osc.advance_silent(&frame.patch.tables[i], frame.cycles, params);
+                continue;
+            }
             let raw = osc.next(&frame.patch.tables[i], frame.cycles, params);
             for (sum, x) in mix.iter_mut().zip(raw) {
                 *sum += frame.values[i + 4] * x;
@@ -636,6 +744,7 @@ impl Slot {
                 self.id = Some(id);
                 self.released = false;
                 self.matrix = array::from_fn(|_| Matrix::default());
+                self.pending = ALL_TARGETS;
                 self.env = [Env::default(); 3];
                 for filter in self.filters.iter_mut().flatten() {
                     filter.reset();
@@ -666,46 +775,80 @@ impl Slot {
         }
     }
 
-    fn modulate(&mut self, patch: &Patch, targets: &[Destination; CONTROLS], frame: &ControlFrame) {
-        let clock = Clock {
-            seed: self.seed,
-            voice_start: self.seed.note_tick,
-            ..frame.clock
-        };
+    fn local_sources(&mut self, patch: &Patch, frame: &ControlFrame, used: &Dependencies) {
         self.sources.macros = patch.macros;
-        self.sources.lfo = array::from_fn(|i| {
-            if patch.global[i] {
-                frame.shared[i]
-            } else {
-                patch.lfo(i, clock)
+        self.sources.lfo = frame.shared;
+        for i in 0..4 {
+            if used.lfo[i] && !patch.global[i] {
+                self.sources.lfo[i] = patch.lfo(
+                    i,
+                    Clock {
+                        seed: self.seed,
+                        voice_start: self.seed.note_tick,
+                        ..frame.clock
+                    },
+                );
             }
-        });
-        self.sources.env = array::from_fn(|i| self.env[i].next(patch.envelopes[i], frame.rate));
-        self.values = array::from_fn(|i| {
-            self.matrix[i].evaluate(&targets[i], frame.inputs[i], &patch.routes, |s| {
-                self.sources.read(s)
-            }) as f32
-        });
+        }
+        for i in 1..3 {
+            if used.env[i] {
+                self.sources.env[i] = self.env[i].next(patch.envelopes[i], frame.rate);
+            }
+        }
     }
 
-    fn filter(&mut self, patch: &Patch, raw: Stereo) -> Stereo {
+    #[inline]
+    fn modulate(
+        &mut self,
+        patch: &Patch,
+        targets: &[Destination; CONTROLS],
+        frame: &ControlFrame,
+        used: &Dependencies,
+        shared: &[Option<f64>; CONTROLS],
+        changed: u32,
+    ) {
+        self.sources.env[0] = self.env[0].next(patch.envelopes[0], frame.rate);
+        if used.local.contains(&true) {
+            self.local_sources(patch, frame, used);
+        }
+        // Each gate starts with all destinations pending. Keep ticking every
+        // interrupted ramp through step N, even on a constant input plateau.
+        let mut work = changed | self.pending;
+        self.pending = 0;
+        while work != 0 {
+            let i = work.trailing_zeros() as usize;
+            work &= work - 1;
+            self.values[i] = if let Some(value) = shared[i] {
+                let plain = self.matrix[i].smooth(&targets[i], value);
+                if !self.matrix[i].settled(&targets[i]) {
+                    self.pending |= 1 << i;
+                }
+                plain as f32
+            } else {
+                self.matrix[i].evaluate(&targets[i], frame.inputs[i], &patch.routes, |s| {
+                    self.sources.read(s)
+                }) as f32
+            };
+        }
+    }
+
+    fn filter(&mut self, patch: &Patch, raw: Stereo, warp: &mut [Prewarp; 2]) -> Stereo {
         let mut params = patch.filters;
         params[0].cutoff_hz = self.values[0];
         params[1].cutoff_hz = self.values[1];
-        array::from_fn(|ch| {
-            let a = if patch.filter_enabled[0] {
-                self.filters[0][ch].process(raw[ch], params[0])
-            } else {
-                raw[ch]
-            };
-            if !patch.filter_enabled[1] {
-                a
-            } else if patch.parallel && patch.filter_enabled[0] {
-                0.5 * (a + self.filters[1][ch].process(raw[ch], params[1]))
-            } else {
-                self.filters[1][ch].process(a, params[1])
-            }
-        })
+        let a = if patch.filter_enabled[0] {
+            Zdf::process_pair_shared(&mut self.filters[0], raw, params[0], &mut warp[0])
+        } else {
+            raw
+        };
+        if !patch.filter_enabled[1] {
+            a
+        } else if patch.parallel && patch.filter_enabled[0] {
+            let b = Zdf::process_pair_shared(&mut self.filters[1], raw, params[1], &mut warp[1]);
+            array::from_fn(|ch| 0.5 * (a[ch] + b[ch]))
+        } else {
+            Zdf::process_pair_shared(&mut self.filters[1], a, params[1], &mut warp[1])
+        }
     }
 }
 
@@ -735,10 +878,13 @@ impl ForgeNode {
             Gate::Start { id, .. } | Gate::Retarget { id, .. } | Gate::Release(id) => id,
             Gate::None => return,
         };
-        self.state.slots[usize::from(id.slot)].gate(event, &self.patch, self.map.sample_rate());
+        let index = usize::from(id.slot);
+        self.state.used = self.state.used.max(index + 1);
+        self.state.slots[index].gate(event, &self.patch, self.map.sample_rate());
         hooks.gate(event);
     }
 
+    #[inline]
     fn controls(&self, sample: i64, hooks: &mut impl Hooks) -> ControlFrame {
         let rate = self.map.sample_rate();
         let bpm = self.map.tempo().get();
@@ -757,10 +903,19 @@ impl ForgeNode {
             },
         };
         let shared = array::from_fn(|i| {
-            if self.patch.global[i] {
-                self.patch.lfo(i, clock)
+            if !self.dependencies.lfo[i] || !self.patch.global[i] {
+                return 0.;
+            }
+            let period = self.dependencies.sine_ticks[i];
+            if period > 0. && sample >= 0 {
+                // The map gives finite nonnegative ticks. With zero anchor and
+                // phase, unit fine and an open gate, only the division remains.
+                // Sine never snaps; exact integers subtract to positive zero.
+                let raw = clock.tick / period;
+                let frac = raw - raw.floor();
+                (std::f64::consts::TAU * frac).sin().clamp(-1., 1.) as f32
             } else {
-                0.
+                self.patch.lfo(i, clock)
             }
         });
         let mut bases = self.patch.bases();
@@ -793,7 +948,7 @@ impl ForgeNode {
         }
     }
 
-    fn sample(&mut self, at: i64, hooks: &mut impl Hooks) -> Stereo {
+    fn sample(&mut self, at: i64, hooks: &mut impl Hooks, mut refresh: u32) -> Stereo {
         while let Some(&edge) = self.edges.get(self.state.cursor)
             && edge.at == at
         {
@@ -801,44 +956,114 @@ impl ForgeNode {
             self.state.cursor += 1;
         }
         let frame = self.controls(at, hooks);
+        // Only the instantaneous targets are shared. A newly gated voice
+        // starts at the current value, while older voices continue ramping.
         let state = &mut *self.state;
-        for slot in &mut state.slots {
-            if let Some(id) = slot.id {
-                slot.modulate(&self.patch, &self.targets, &frame);
-                state.voices.glide(id, slot.values[6]);
+        let mut changed = 0;
+        while refresh != 0 {
+            let i = refresh.trailing_zeros() as usize;
+            refresh &= refresh - 1;
+            let last = &mut state.last_targets[i];
+            if self.dependencies.local[i] {
+                changed |= 1 << i;
+                continue;
+            }
+            let input = frame.inputs[i];
+            let read = |s| match s {
+                Source::Lfo(n) => frame.shared[usize::from(n - 1)],
+                Source::Macro(n) => self.patch.macros[usize::from(n - 1)],
+                _ => 1.,
+            };
+            // Low bits first preserves slot order, including cancellation.
+            let mut sum = input.offset;
+            let mut mask = self.dependencies.routes[i];
+            while mask != 0 {
+                let index = mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+                if let Some(r) = self.patch.routes[index] {
+                    let delta = f64::from(read(r.source))
+                        * f64::from(r.depth)
+                        * f64::from(r.via.map_or(1., read));
+                    if delta.is_finite() {
+                        sum += delta;
+                    }
+                }
+            }
+            let value = if sum == 0. || sum.is_nan() {
+                Some(input.base_plain)
+            } else if let Some(cache) = state.cutoff_bases.get_mut(i) {
+                Some(cache.resolve(&self.targets[i], input.base_plain, sum))
+            } else {
+                Matrix::resolve(&self.targets[i], input.base_plain, sum)
+            };
+            if value.is_none() || value.map(f64::to_bits) != last.map(f64::to_bits) {
+                changed |= 1 << i;
+                *last = value;
             }
         }
-        let mut dry = [[0.; 2]; SLOTS];
+        for slot in &mut state.slots[..state.used] {
+            if let Some(id) = slot.id {
+                // A new gate marks every control pending, including the
+                // first sample following chase's temporary zero glide.
+                let update_glide = (slot.pending | changed) & (1 << 6) != 0;
+                slot.modulate(
+                    &self.patch,
+                    &self.targets,
+                    &frame,
+                    &self.dependencies,
+                    &state.last_targets,
+                    changed,
+                );
+                if update_glide {
+                    state.voices.glide(id, slot.values[6]);
+                }
+            }
+        }
+        // Edges have consumed the previous mixed sample. Each occupied slot
+        // visits once, so its storage can hold dry audio until feedback.
+        // Equal targets need not mean equal ramps. Match the actual smoothed
+        // Hz inside each filter, with one scratch entry per stage this sample.
+        let mut warp = [Prewarp::default(), Prewarp::default()];
+        let mut low = self.dependencies.low.as_ref().map(PreparedLow::frame);
         state.voices.advance(|id, pitch, gain| {
             let j = usize::from(id.slot);
             let slot = &mut state.slots[j];
-            let cycles = 440. * 2f64.powf((f64::from(pitch) - 69.) / 12.) / f64::from(frame.rate);
+            if slot.pitch != pitch {
+                slot.pitch = pitch;
+                slot.cycles =
+                    440. * 2f64.powf((f64::from(pitch) - 69.) / 12.) / f64::from(frame.rate);
+            }
             let raw = hooks.oscillators(VoiceFrame {
                 id,
-                cycles,
+                cycles: slot.cycles,
                 patch: &self.patch,
                 values: &slot.values,
                 osc: &mut slot.osc,
             });
             let amp = 0.16 * gain * slot.sources.env[0];
             let safe = clean(raw, &mut state.invalid);
-            dry[j] = clean(
-                slot.filter(&self.patch, safe).map(|x| x * amp),
-                &mut state.invalid,
-            );
+            let filtered = if let Some(stage) = &mut low {
+                stage.process(&mut slot.filters[0], safe, slot.values[0])
+            } else {
+                slot.filter(&self.patch, safe, &mut warp)
+            };
+            slot.last = clean(filtered.map(|x| x * amp), &mut state.invalid);
         });
         // Feedback is a second pass. Residuals survive ENV1 finish and even
         // immediate reuse of a freed slot, until the last fade sample.
         let mut sum = [0.; 2];
-        for (slot, audio) in state.slots.iter_mut().zip(dry) {
-            if let Some(id) = slot.id {
+        for slot in &mut state.slots[..state.used] {
+            let audio = if let Some(id) = slot.id {
                 let level = slot.sources.env[0];
                 let finished = slot.released && level == 0.;
                 state.voices.feedback(id, level, finished);
                 if finished {
                     slot.id = None;
                 }
-            }
+                slot.last
+            } else {
+                [0.; 2]
+            };
             slot.last = slot.fade.mix(audio);
             for (out, value) in sum.iter_mut().zip(slot.last) {
                 *out += value;
@@ -889,6 +1114,7 @@ impl ForgeNode {
         let state = &mut *self.state;
         state.transition.replace(state.last, rate);
         state.voices = Voices::prepare(rate, self.patch.voices);
+        state.used = 0;
         for slot in &mut state.slots {
             slot.id = None;
             slot.fade = Fade::default();
@@ -932,7 +1158,14 @@ impl ForgeNode {
     /// Overwrite planar outputs. A negative position means stopped. Exact
     /// offline ranges must feed the full prefix from zero through this API.
     pub fn render(&mut self, positions: &[i64], left: &mut [f32], right: &mut [f32]) {
-        self.render_with(positions, left, right, &mut ());
+        // Both plain and rack automation can change otherwise unrouted bases
+        // between frames. Only static patches can skip those target reads.
+        let refresh = if self.automation.is_empty() {
+            self.dependencies.routed
+        } else {
+            ALL_TARGETS
+        };
+        self.render_block(positions, left, right, &mut (), refresh);
     }
 
     pub fn render_with(
@@ -942,8 +1175,23 @@ impl ForgeNode {
         right: &mut [f32],
         hooks: &mut impl Hooks,
     ) {
+        // Host automation can change any input on any frame.
+        self.render_block(positions, left, right, hooks, ALL_TARGETS);
+    }
+
+    fn render_block(
+        &mut self,
+        positions: &[i64],
+        left: &mut [f32],
+        right: &mut [f32],
+        hooks: &mut impl Hooks,
+        subsequent: u32,
+    ) {
         left.fill(0.);
         right.fill(0.);
+        // Always compare every base on the first running sample. A compatible
+        // plan swap or a preceding host block may have left different targets.
+        let mut refresh = ALL_TARGETS;
         for ((&at, l), r) in positions.iter().zip(left).zip(right) {
             if at < 0 {
                 self.state.next = Some(-1);
@@ -954,7 +1202,8 @@ impl ForgeNode {
                 self.chase(at, hooks);
             }
             self.state.next = at.checked_add(1);
-            [*l, *r] = self.sample(at, hooks);
+            [*l, *r] = self.sample(at, hooks, refresh);
+            refresh = subsequent;
         }
     }
 }
@@ -973,9 +1222,278 @@ fn clean(frame: Stereo, count: &mut u64) -> Stereo {
 }
 
 #[cfg(test)]
+mod sine_oracle;
+
+#[cfg(test)]
+mod direct_oracle;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use rizz_core::{TempoBpm, Ticks};
+
+    #[test]
+    fn prepared_low_matches_generic_through_release_chase_and_plan_changes() {
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let notes = array::from_fn::<_, 4, _>(|i| {
+            let start = if i == 3 { 137 } else { 0 };
+            CompiledNote {
+                start,
+                off: start + 640,
+                lane: i as u8,
+                key: [24, 31, 36, 40][i],
+                velocity: 100,
+                note_tick: start / 25,
+            }
+        });
+        let node = |cutoff, resonance| {
+            let mut patch = Patch::wobble();
+            patch.filter_enabled = [true, false];
+            patch.filters[0].cutoff_hz = cutoff;
+            patch.filters[0].resonance = resonance;
+            patch.oscillators[0].unison = 1;
+            patch.oscillators[0].pos = 0.5;
+            patch.levels = [0.45, 0.];
+            ForgeNode::prepare(map, patch, &notes).unwrap()
+        };
+        let make = |cutoff, resonance| {
+            let fast = node(cutoff, resonance);
+            assert!(fast.dependencies.low.is_some());
+            let mut generic = node(cutoff, resonance);
+            generic.dependencies.low = None;
+            [fast, generic]
+        };
+        let mut first = make(800., 0.35);
+        let mut edit = make(2300., 0.35);
+        let mut changed = make(2300., 0.7);
+        let compare = |[fast, generic]: &mut [ForgeNode; 2], start: i64| {
+            let at = array::from_fn::<_, 257, _>(|i| start + i as i64);
+            let (mut l, mut r, mut a, mut b) = ([0.; 257], [0.; 257], [0.; 257], [0.; 257]);
+            fast.render(&at, &mut l, &mut r);
+            generic.render(&at, &mut a, &mut b);
+            assert_eq!(l.map(f32::to_bits), a.map(f32::to_bits));
+            assert_eq!(r.map(f32::to_bits), b.map(f32::to_bits));
+            assert!(l.iter().any(|x| x.abs() > 0.0001));
+            assert_eq!((fast.invalid_samples(), generic.invalid_samples()), (0, 0));
+        };
+        crate::alloc_guard::assert_no_alloc(|| {
+            compare(&mut first, 0);
+            for (dst, src) in edit.iter_mut().zip(&mut first) {
+                assert!(dst.transfer_from(src));
+            }
+            compare(&mut edit, 257);
+            compare(&mut edit, 514);
+            compare(&mut edit, 771);
+            compare(&mut edit, 51);
+            for (dst, src) in changed.iter_mut().zip(&mut edit) {
+                assert!(!dst.transfer_from(src));
+            }
+            compare(&mut changed, 308);
+        });
+    }
+
+    #[test]
+    fn automated_log_base_cache_matches_uncached_matrix_bits() {
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let mut patch = Patch::wobble();
+        patch.routes.fill(None);
+        let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+        struct Bases(f64, f64);
+        impl Hooks for Bases {
+            fn controls(&mut self, inputs: &mut [TrackInput; CONTROLS]) {
+                inputs[0].base_plain = self.0;
+                inputs[0].offset = self.1;
+                inputs[1].base_plain = 4321.;
+                inputs[1].offset = -self.1;
+                inputs[2].base_plain = -0.;
+            }
+        }
+        crate::alloc_guard::assert_no_alloc(|| {
+            for (at, base) in [20., 4321., 4321_f64.next_up(), 20000., 800., 20.]
+                .into_iter()
+                .enumerate()
+            {
+                for sum in [-1.5, -0.05, 0., 0.123, 1.5] {
+                    node.sample(at as i64, &mut Bases(base, sum), ALL_TARGETS);
+                    for (i, (value, offset)) in [(base, sum), (4321., -sum), (-0., 0.)]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let expected = Matrix::resolve(&node.targets[i], value, offset).unwrap();
+                        assert_eq!(
+                            node.state.last_targets[i].unwrap().to_bits(),
+                            expected.to_bits()
+                        );
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn released_high_slot_keeps_steal_residual_while_low_slot_restarts() {
+        let mut patch = Patch::wobble();
+        patch.envelopes[0].release_s = 0.001;
+        let mut notes: Vec<_> = (0..32)
+            .map(|lane| CompiledNote {
+                lane,
+                start: 0,
+                off: 100,
+                key: 36 + lane,
+                velocity: 90,
+                note_tick: 0,
+            })
+            .collect();
+        notes.push(CompiledNote {
+            lane: 0,
+            start: 148,
+            off: 400,
+            key: 60,
+            velocity: 80,
+            note_tick: 6,
+        });
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let mut node = ForgeNode::prepare(map, patch, &notes).unwrap();
+        crate::alloc_guard::assert_no_alloc(|| {
+            for at in 0..147 {
+                node.sample(at, &mut (), ALL_TARGETS);
+            }
+            // Seed an independent residual one frame before release finishes.
+            assert!(node.state.slots[31].id.is_some());
+            node.state.slots[31].fade.replace([1., -0.5], 48000);
+            node.sample(147, &mut (), ALL_TARGETS);
+            assert!(node.state.slots[31].id.is_none());
+            node.sample(148, &mut (), ALL_TARGETS);
+            assert!(node.state.slots[0].id.is_some());
+            assert_eq!(node.state.slots[31].last, [46. / 48., -23. / 48.]);
+            for at in 149..195 {
+                node.sample(at, &mut (), ALL_TARGETS);
+            }
+            assert_eq!(node.state.slots[31].last, [0.; 2]);
+        });
+    }
+
+    #[test]
+    fn shared_targets_match_individual_ramps_across_chase_and_local_via() {
+        struct Motion;
+        impl Hooks for Motion {
+            fn controls(&mut self, inputs: &mut [TrackInput; CONTROLS]) {
+                let at = inputs[0].sample;
+                inputs[0].offset = if at < 90 { 0.12 } else { -0.08 };
+                inputs[5].base_plain = if at < 140 { 0. } else { 0.6 };
+                inputs[2].offset = if at % 70 < 30 { 0.1 } else { 0. };
+                inputs[1].offset = -0.125;
+                inputs[6].base_plain = 0.003;
+            }
+        }
+        let make = |rate, parallel| {
+            let mut p = Patch::wobble();
+            p.parallel = parallel;
+            p.envelopes[0].release_s = 0.005;
+            p.routes[4] = Some(Route {
+                source: Source::Constant,
+                via: None,
+                dest: ParamId(1),
+                depth: 0.125,
+            });
+            p.routes[5] = Some(Route {
+                source: Source::Lfo(1),
+                via: Some(Source::Key),
+                dest: ParamId(4),
+                depth: 0.15,
+            });
+            p.global[2] = false;
+            p.lfos[2].origin = Origin::Note;
+            p.routes[1] = Some(Route {
+                source: Source::Lfo(3),
+                via: Some(Source::Env(3)),
+                dest: ParamId(4),
+                depth: 0.2,
+            });
+            p.routes[2] = Some(Route {
+                source: Source::Constant,
+                via: Some(Source::Velocity),
+                dest: ParamId(4),
+                depth: -0.1,
+            });
+            p.routes[3] = Some(Route {
+                source: Source::Macro(1),
+                via: Some(Source::Lfo(1)),
+                dest: ParamId(0),
+                depth: 0.3,
+            });
+            p.macros[0] = 0.4;
+            let a = CompiledNote {
+                start: 0,
+                off: 900,
+                lane: 0,
+                key: 48,
+                velocity: 90,
+                note_tick: 0,
+            };
+            ForgeNode::prepare(
+                ConstantTempoMap::new(TempoBpm::DEFAULT, rate).unwrap(),
+                p,
+                &[
+                    a,
+                    CompiledNote {
+                        start: 112,
+                        lane: 1,
+                        key: 52,
+                        velocity: 60,
+                        note_tick: 4,
+                        ..a
+                    },
+                ],
+            )
+            .unwrap()
+        };
+        for (rate, parallel, split) in [(44100, false, 360), (48000, true, 379)] {
+            let mut fast = make(rate, parallel);
+            let mut swapped = make(rate, parallel);
+            let mut reference = make(rate, parallel);
+            reference.dependencies.local.fill(true);
+            reference.dependencies.env.fill(true);
+            reference.dependencies.lfo.fill(true);
+            let times: Vec<_> = (0..450).chain(190..1300).collect();
+            let mut expected = vec![0.; times.len()];
+            let mut actual = expected.clone();
+            let mut right = actual.clone();
+            let mut expected_right = actual.clone();
+            crate::alloc_guard::assert_no_alloc(|| {
+                reference.render_with(&times, &mut expected, &mut expected_right, &mut Motion);
+                fast.render_with(
+                    &times[..split],
+                    &mut actual[..split],
+                    &mut right[..split],
+                    &mut Motion,
+                );
+                // Oscillator two has completed N-1 steps of its five ms opening.
+                assert!(swapped.transfer_from(&mut fast));
+                swapped.render_with(
+                    &times[split..],
+                    &mut actual[split..],
+                    &mut right[split..],
+                    &mut Motion,
+                );
+            });
+            assert!(expected.iter().any(|x| x.abs() > 0.001));
+            assert!(
+                expected
+                    .iter()
+                    .zip(&expected_right)
+                    .any(|(l, r)| (l - r).abs() > 1e-5)
+            );
+            assert!(!swapped.has_pending_tail());
+            for (a, b) in actual
+                .iter()
+                .chain(&right)
+                .zip(expected.iter().chain(&expected_right))
+            {
+                assert_eq!(a.to_bits(), b.to_bits());
+            }
+        }
+    }
 
     #[test]
     fn patterned_oscillator_restarts_on_notes_and_invalidates_changed_topology() {

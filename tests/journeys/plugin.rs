@@ -26,26 +26,48 @@ pub fn install_fixture(case: &Case) -> std::path::PathBuf {
     let folder = case.dir.join("plugins");
     fs::create_dir(&folder).unwrap();
     let library = artifacts().join(format!("{DLL_PREFIX}rizz_test_plugin{DLL_SUFFIX}"));
-    fs::copy(library, folder.join("rizz-test-plugin.clap")).expect("build rizz-test-plugin first");
-    folder
+    let module = folder.join("rizz-test-plugin.clap");
+    fs::copy(library, &module).expect("build rizz-test-plugin first");
+    fs::write(folder.join("sibling.clap"), b"must not be scanned").unwrap();
+    let other = case.dir.join("unrelated");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("extra.clap"), b"must not be scanned").unwrap();
+    module
+}
+
+pub fn assert_fixture(host: &PluginHostService, module: &std::path::Path) {
+    assert_eq!(host.cache().entries.len(), 1);
+    assert!(host.cache().entries[0].is_current());
+    let [p] = host.registry().plugins() else {
+        panic!("expected one fixture: {:?}", host.cache())
+    };
+    assert_eq!(p.id, PLUGIN_ID);
+    assert_eq!(p.name, PLUGIN_NAME);
+    assert_eq!(p.path, module);
 }
 
 fn scan(case: &Case) -> ScanCache {
-    install_fixture(case);
-    // Windows does not allow child-process overrides of COMMONPROGRAMFILES,
-    // so real system plugins may appear in scan totals. Verify the fixture
-    // is discovered and the cache lifecycle works, not exact counts.
-    let first = run(case.cli().arg("scan-plugins"));
-    assert!(first.contains("probed="), "{first}");
-    assert!(!first.contains("probed=0"), "{first}");
-    let again = run(case.cli().arg("scan-plugins"));
-    assert!(again.contains("probed=0"), "{again}");
-    let cache = ScanCache::load(&case.dir.join("local/RizzDAW/plugins/clap-cache.json")).unwrap();
-    assert!(
-        cache.plugins().any(|p| p.id == "org.rizzdaw.test-plugin"),
-        "fixture plugin not found in scan cache"
-    );
-    cache
+    let module = install_fixture(case);
+    let path = case.dir.join("private.json");
+    let poison = case.dir.join("local/RizzDAW/plugins/clap-cache.json");
+    fs::create_dir_all(poison.parent().unwrap()).unwrap();
+    fs::write(&poison, b"invalid").unwrap();
+    for (probed, cached) in [(1, 0), (0, 1)] {
+        let text = run(case
+            .cli()
+            .args(["scan-plugins", "--isolated-file"])
+            .arg(&module)
+            .arg("--cache")
+            .arg(&path));
+        assert_eq!(
+            text.lines().next().unwrap(),
+            format!("scan complete: files=1 probed={probed} cached={cached} failed=0 plugins=1")
+        );
+        let host = PluginHostService::new_with_clap(ScanCache::load(&path).unwrap());
+        assert_fixture(&host, &module);
+    }
+    assert_eq!(fs::read(poison).unwrap(), b"invalid");
+    ScanCache::load(&path).unwrap()
 }
 
 fn render(

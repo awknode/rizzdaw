@@ -251,6 +251,8 @@ pub struct Matrix {
     output: f64,
     start: f64,
     elapsed: u32,
+    first_duration: u32,
+    first_fraction: f64,
 }
 impl ModMatrix for Matrix {
     fn evaluate(
@@ -260,6 +262,26 @@ impl ModMatrix for Matrix {
         slots: &[Option<Route>; 16],
         read: impl Fn(Source) -> f32,
     ) -> f64 {
+        let Some(target) = Self::target_value(dest, input, slots, read) else {
+            return if input.base_plain.is_finite() {
+                input.base_plain
+            } else {
+                dest.min
+            };
+        };
+        self.smooth(dest, target)
+    }
+}
+
+impl Matrix {
+    /// Resolve the unsmoothed target once when all sources are shared.
+    #[inline]
+    pub fn target_value(
+        dest: &Destination,
+        input: TrackInput,
+        slots: &[Option<Route>; 16],
+        read: impl Fn(Source) -> f32,
+    ) -> Option<f64> {
         // Renderer supplies a snapshot (including slot depths), never a live
         // read of another destination currently being updated.
         let mut sum = input.offset;
@@ -271,8 +293,14 @@ impl ModMatrix for Matrix {
                 sum += delta;
             }
         }
-        let base = if input.base_plain.is_finite() {
-            input.base_plain
+        Self::resolve(dest, input.base_plain, sum)
+    }
+
+    /// Apply the destination taper once to a complete ordered offset sum.
+    #[inline]
+    pub fn resolve(dest: &Destination, base_plain: f64, sum: f64) -> Option<f64> {
+        let base = if base_plain.is_finite() {
+            base_plain
         } else {
             dest.min
         };
@@ -292,14 +320,33 @@ impl ModMatrix for Matrix {
                         lo * ratio.powf(x.max(0.))
                     }
                 }
-                _ => return base,
+                _ => return None,
             }
         };
+        Some(target)
+    }
+
+    /// Smoothing is always voice-local, including for shared targets.
+    #[inline]
+    pub fn smooth(&mut self, dest: &Destination, target: f64) -> f64 {
         let n = dest.ramp_samples;
         if self.target.map(f64::to_bits) != Some(target.to_bits()) {
             self.start = self.output;
-            self.elapsed = if self.target.is_none() { n } else { 0 };
-            self.target = Some(target);
+            let initial = self.target.replace(target).is_none();
+            self.elapsed = if initial { n.saturating_add(1) } else { 1 };
+            // A moving target repeatedly interrupts the ramp at step one.
+            // Reuse that exact division only; subsequent steps must divide
+            // elapsed by n directly, not multiply by a rounded reciprocal.
+            self.output = if initial || n <= 1 {
+                target
+            } else {
+                if self.first_duration != n {
+                    self.first_fraction = 1. / f64::from(n);
+                    self.first_duration = n;
+                }
+                self.start + (target - self.start) * self.first_fraction
+            };
+            return self.output;
         }
         self.elapsed = self.elapsed.saturating_add(1);
         self.output = if self.elapsed >= n {
@@ -309,6 +356,54 @@ impl ModMatrix for Matrix {
         };
         self.output
     }
+
+    /// Once settled, repeating this target at the same ramp duration is a no-op.
+    #[inline]
+    pub fn settled(&self, dest: &Destination) -> bool {
+        self.elapsed >= dest.ramp_samples
+    }
+}
+
+#[test]
+fn moving_target_matches_uncached_ramps_across_duration_changes_and_resets() {
+    crate::alloc_guard::assert_no_alloc(|| {
+        let mut matrix = Matrix::default();
+        let mut dest = cutoff();
+        let mut previous = None;
+        let (mut start, mut output, mut elapsed) = (0., 0., 0_u32);
+        for n in [240, 221, 0, 1, 7, 240, u32::MAX, 960] {
+            for i in 0..1024 {
+                if i == 511 {
+                    matrix = Matrix::default();
+                    previous = None;
+                    output = 0.;
+                }
+                // Change duration while holding the target as well as at
+                // interruptions. Include signed zero as a distinct target.
+                dest.ramp_samples = if (320..340).contains(&i) { 389 } else { n };
+                let target = match i {
+                    0 | 512 => -0_f64,
+                    1 | 513 => 0.,
+                    256..=510 => 1234.567,
+                    _ => 20. + f64::from((i * 7919) % 19979),
+                };
+                let duration = dest.ramp_samples;
+                if previous != Some(target.to_bits()) {
+                    start = output;
+                    elapsed = if previous.is_none() { duration } else { 0 };
+                    previous = Some(target.to_bits());
+                }
+                elapsed = elapsed.saturating_add(1);
+                output = if elapsed >= duration {
+                    target
+                } else {
+                    start + (target - start) * (f64::from(elapsed) / f64::from(duration))
+                };
+                assert_eq!(matrix.smooth(&dest, target).to_bits(), output.to_bits());
+                assert_eq!(matrix.settled(&dest), elapsed >= duration);
+            }
+        }
+    });
 }
 
 #[test]

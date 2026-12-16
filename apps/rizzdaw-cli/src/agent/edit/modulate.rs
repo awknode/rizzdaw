@@ -76,7 +76,7 @@ fn source(doc: &Document, value: &Value) -> Result<Value, String> {
     Ok(Value::Object(source))
 }
 
-pub(super) fn append(doc: &Document, t: &Track, a: &Value) -> Result<Track, String> {
+pub(in crate::agent) fn append(doc: &Document, t: &Track, a: &Value) -> Result<Track, String> {
     let fields: Value =
         serde_json::from_str(t.passthrough().as_json().unwrap_or("{}")).map_err(super::message)?;
     let mut graph = fields

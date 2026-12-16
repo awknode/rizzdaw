@@ -2,23 +2,34 @@
 //! Reuse the G0 validation and placement plan; `agent` hints are never run.
 use super::{Chain, Result, Value, array, generate, json, number, parse, text};
 use rizz_core::{
-    Clip, ClipId, Db, Document, MediaId, Passthrough, Rgb, TempoBpm, Ticks, Track, TrackId,
-    edit::DeviceTarget, time::TICKS_PER_BAR,
+    Clip, ClipId, Db, DeviceId, Document, MediaId, NativeInstrumentSlot, Passthrough, Rgb,
+    TempoBpm, Ticks, Track, TrackId, edit::DeviceTarget, time::TICKS_PER_BAR,
 };
 use rizz_engine::mix::{Patch, Role, validate_graph};
 use std::{collections::BTreeMap, sync::Arc};
 
-const BANK: &[(&str, &[u8])] = &[(
-    "minimal",
-    include_bytes!("../../../../examples/styles/minimal/style.json"),
-)];
+const BANK: &[(&str, &[u8])] = &[
+    (
+        "minimal",
+        include_bytes!("../../../../examples/styles/minimal/style.json"),
+    ),
+    (
+        "dubstep",
+        include_bytes!("../../../../examples/styles/dubstep/style.json"),
+    ),
+];
 
-fn load(id: &str, seed: u64) -> Result<Value> {
+/// Exact compiled-in IDs only. Workshop requests never resolve a pack path.
+pub(crate) fn bundled_pack(id: &str) -> Result<Value> {
     let (_, bytes) = BANK
         .iter()
         .find(|(name, _)| *name == id)
         .ok_or("unavailable style; see style list")?;
-    let pack = parse(bytes)?;
+    parse(bytes)
+}
+
+fn load(id: &str, seed: u64) -> Result<Value> {
+    let pack = bundled_pack(id)?;
     generate(&pack, seed)
 }
 
@@ -90,14 +101,21 @@ fn backing(doc: &Document, role: &str) -> Result<MediaId> {
         .ok_or_else(|| "style sections need a project with editable synth media".into())
 }
 
-pub(crate) fn section(doc: &Document, a: &Value) -> Result<Document> {
+/// Bind native slots only when their compatibility media is ready. The
+/// worker keeps the original clips until each conversion has succeeded.
+pub(crate) struct Arrangement {
+    pub doc: Document,
+    pub instruments: Vec<(TrackId, NativeInstrumentSlot)>,
+}
+
+pub(crate) fn section(doc: &Document, a: &Value) -> Result<Arrangement> {
     if a["section"].as_str().is_none_or(str::is_empty) {
         return Err("expected section name".into());
     }
     arrange(doc.clone(), a)
 }
 
-pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Document> {
+pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
     let seed = a["seed"].as_u64().unwrap_or(0);
     let plan = load(text(&a["style"]), seed)?;
     let pack = &plan["pack"];
@@ -132,8 +150,29 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Document> {
     if indices.is_empty() || requested.is_some() && indices.len() != 1 {
         return Err("unknown or ambiguous section".into());
     }
+    let generated = a["style"] == "dubstep";
+    // A long drop can exceed the per-recipe print limit. A role subset
+    // uses the same seeded plan; it never substitutes a cheaper voice.
+    let subset = a.get("roles").map(array);
+    if let Some(roles) = subset {
+        let active = array(&sections[indices[0]]["active"]);
+        if !generated
+            || requested.is_none()
+            || roles.is_empty()
+            || roles.len() > active.len()
+            || roles
+                .iter()
+                .enumerate()
+                .any(|(i, role)| !active.contains(role) || roles[..i].contains(role))
+        {
+            return Err("roles: choose distinct active parts of a dubstep section".into());
+        }
+    }
     let mut rows: BTreeMap<&str, Vec<Arc<Clip>>> = BTreeMap::new();
+    // Share dry prints only across identical rack snapshots and spans.
+    let mut drum_media = BTreeMap::new();
     let mut at = 0;
+    let mut cues = Vec::new();
     let mut count = 0;
     // Repeat the validated order and truncate the last section at the exact
     // requested bar, preserving G0's variation selection and energy gain.
@@ -143,17 +182,78 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Document> {
         }
         let part = &sections[i];
         let len = (bars - at).min(part["bars"].as_i64().ok_or("section length")?);
+        if requested.is_none() {
+            cues.push(
+                json!({"label":text(&part["name"]).chars().take(64).collect::<String>(),
+                "color":i%12,"start_ticks":at*TICKS_PER_BAR,"end_ticks":(at+len)*TICKS_PER_BAR}),
+            );
+        }
         let name = format!("Part {}", i + 1);
         for item in array(&part["active"]) {
+            if subset.is_some_and(|roles| !roles.contains(item)) {
+                continue;
+            }
+            let role = text(item);
+            let gain =
+                Db::new(((number(&part["energy"]) - 1.) * 6.) as f32).ok_or("invalid clip gain")?;
+            let source = array(&pack["tracks"])
+                .iter()
+                .find(|t| t["role"] == role)
+                .ok_or("Missing style source")?;
+            if let Some(rack) = source["source"].get("rack") {
+                let stride = rack["length"]
+                    .as_i64()
+                    .filter(|n| matches!(*n, 16 | 32 | 64))
+                    .ok_or("Invalid rack length")?
+                    / 16;
+                for start in (0..len).step_by(stride as usize) {
+                    count += 1;
+                    if count > 128 {
+                        return Err("style exceeds 128 clips".into());
+                    }
+                    let span = stride.min(len - start);
+                    let placement = if start == 0 {
+                        name.clone()
+                    } else {
+                        format!("{name} +{start}")
+                    };
+                    let row = array(&plan["clips"])
+                        .iter()
+                        .find(|c| c["track"] == role && c["name"] == placement)
+                        .ok_or("Missing rack placement")?;
+                    let mut data = json!({"org.rizzdaw.rack":row.get("rack").unwrap_or(rack)});
+                    data.sort_all_objects();
+                    let key = data.to_string();
+                    let media = *drum_media
+                        .entry((role, span, key.clone()))
+                        .or_insert_with(MediaId::new);
+                    let clip = Clip::new(
+                        ClipId::new(),
+                        media,
+                        Ticks((offset + at + start) * TICKS_PER_BAR),
+                        Ticks(span * TICKS_PER_BAR),
+                    )
+                    .map_err(message)?
+                    .with_name(format!(
+                        "{} {}",
+                        text(&part["name"]),
+                        offset + at + start + 1
+                    ))
+                    .with_gain_db(gain)
+                    .map_err(message)?
+                    .with_passthrough(Passthrough::from_json(key));
+                    rows.entry(role).or_default().push(Arc::new(clip));
+                }
+                continue;
+            }
             count += 1;
             if count > 128 {
                 return Err("style exceeds 128 clips".into());
             }
-            let role = text(item);
             let mut spec = array(&plan["recipe"]["actions"])
                 .iter()
                 .find(|op| op["op"] == "compose" && op["track"] == role && op["clip"] == name)
-                .ok_or("style entry points require compose sources")?["spec"]
+                .ok_or("style entry points require compose or synthesized rack sources")?["spec"]
                 .clone();
             spec["bars"] = json!(len);
             let mut root = spec["root"].as_i64().unwrap_or(60) + shift;
@@ -164,15 +264,14 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Document> {
             }
             spec["root"] = json!(root);
             let midi = rizz_engine::compose::generate(&spec)?;
-            let data =
+            let mut data =
                 json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":midi}});
-            let media = if requested.is_some() {
+            data.sort_all_objects();
+            let media = if requested.is_some() && !generated {
                 backing(&doc, role)?
             } else {
                 MediaId::new()
             };
-            let gain =
-                Db::new(((number(&part["energy"]) - 1.) * 6.) as f32).ok_or("invalid clip gain")?;
             let clip = Clip::new(
                 ClipId::new(),
                 media,
@@ -188,8 +287,18 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Document> {
         }
         at += len;
     }
+    if !cues.is_empty() {
+        let mut data: Value =
+            serde_json::from_str(doc.passthrough().as_json().unwrap_or("{}")).map_err(message)?;
+        data["extensions"]["org.rizzdaw.sections"] = json!({"version":1,"cues":cues});
+        data.sort_all_objects();
+        doc = doc.with_passthrough(Passthrough::from_json(data.to_string()));
+    }
     let mix = &pack["mix"];
     let label = |role: &str| {
+        if generated {
+            return role.to_owned();
+        }
         requested.map_or_else(
             || role.to_owned(),
             |s| format!("{role} · {s} {}", offset + 1),
@@ -201,7 +310,13 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Document> {
         .copied()
         .chain(array(&mix["buses"]).iter().map(|b| text(&b["name"])))
     {
-        if doc.tracks().iter().any(|t| t.name() == label(role)) {
+        // Never silently qualify a new part while an unqualified routing
+        // selector would still address a pre-existing track.
+        if doc
+            .tracks()
+            .iter()
+            .any(|t| t.name().eq_ignore_ascii_case(&label(role)))
+        {
             return Err(format!("track already exists: {}", label(role)));
         }
         ids.insert(role, TrackId::new());
@@ -237,6 +352,17 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Document> {
             .map_err(message)?
             .with_volume_db(Db::new(number(&m["gain_db"]) as f32).ok_or("invalid gain")?)
             .map_err(message)?;
+        // Section requests may move, repeat or shorten the original builds.
+        let track = if t["build"] == "cutoff_rise" {
+            let spans = track
+                .clips()
+                .iter()
+                .map(|c| (c.start().get(), c.end().get()));
+            let action = super::instrument::rise(role, spans)?;
+            crate::agent::style_cutoff(&track, &action)?
+        } else {
+            track
+        };
         doc = doc.with_track(Arc::new(patch.apply(&track)?));
         chains.push((DeviceTarget::Track(id), &t["chain"]));
     }
@@ -263,5 +389,109 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Document> {
         doc = chain(doc, stages, target)?;
     }
     validate_graph(&doc)?;
-    Ok(doc)
+    let mut instruments = Vec::new();
+    for action in array(&plan["recipe"]["actions"]) {
+        let Some(&id) = ids.get(text(&action["track"])) else {
+            continue;
+        };
+        match text(&action["op"]) {
+            "forge" => instruments.push((
+                id,
+                NativeInstrumentSlot {
+                    id: DeviceId::new(),
+                    enabled: true,
+                    patch_json: rizzdaw_cli::forge_edit::patch(None, action)?,
+                },
+            )),
+            "modulate" => {
+                let mut tracks = doc.tracks().to_vec();
+                let owner = tracks
+                    .iter_mut()
+                    .find(|t| t.id() == id)
+                    .ok_or("Missing style instrument")?;
+                *owner = Arc::new(crate::agent::style_motion(&doc, owner, action)?);
+                doc = doc.with_tracks(tracks);
+            }
+            _ => (),
+        }
+    }
+    Ok(Arrangement { doc, instruments })
+}
+
+#[test]
+fn mono_sub_last_note_stays_two_octaves_below_mid_bass_in_every_key() {
+    use rizz_core::{ProjectId, ProjectMeta};
+    for (key, low) in [("Em", 35), ("Fm", 36), ("Gm", 38)] {
+        let doc = Document::new(ProjectMeta::new(
+            ProjectId::new(),
+            "Drop",
+            "2026-01-01T00:00:00Z",
+            env!("CARGO_PKG_VERSION"),
+        ));
+        let song = arrange(doc, &json!({"style":"dubstep", "seed":7, "key":key})).unwrap();
+        for (role, root) in [("sub", low), ("bass", low + 24)] {
+            let track = song.doc.tracks().iter().find(|t| t.name() == role).unwrap();
+            let (_, slot) = song
+                .instruments
+                .iter()
+                .find(|(id, _)| *id == track.id())
+                .unwrap();
+            let patch: Value = serde_json::from_str(&slot.patch_json).unwrap();
+            assert_eq!(patch["set"]["mode"], "mono");
+            let mut keys = std::collections::BTreeSet::new();
+            for clip in track.clips() {
+                let data: Value =
+                    serde_json::from_str(clip.passthrough().as_json().unwrap()).unwrap();
+                let notes = array(&data["org.rizzdaw.pattern"]["midi"]["notes"]);
+                for group in notes.chunk_by(|a, b| a["start"] == b["start"]) {
+                    // Simultaneous gates are delivered in lane order; mono
+                    // retains the last one, not the chord's compose root.
+                    let note = group.last().unwrap()["key"].as_i64().unwrap();
+                    keys.insert(note);
+                    if role == "sub" {
+                        assert!(440. * 2_f64.powf((note - 69) as f64 / 12.) < 100.);
+                    }
+                }
+            }
+            assert_eq!(keys, [root, root + 1].into(), "{key} {role}");
+        }
+    }
+}
+
+#[test]
+fn moved_build_subset_keeps_distinct_roll_prints_and_resets_each_rise() {
+    use rizz_core::{ProjectId, ProjectMeta};
+    use rizz_engine::forge_node::lanes::Lanes;
+    let doc = Document::new(ProjectMeta::new(
+        ProjectId::new(),
+        "Build",
+        "2026-01-01T00:00:00Z",
+        env!("CARGO_PKG_VERSION"),
+    ));
+    let result = section(
+        &doc,
+        &json!({"style":"dubstep","section":"Build 2","roles":["perc","fx"],"at_bar":5,"bars":12}),
+    )
+    .unwrap();
+    let tracks = result.doc.tracks();
+    assert_eq!(tracks.len(), 2);
+    let clips = tracks[0].clips();
+    assert_eq!(clips.len(), 3);
+    assert_ne!(clips[0].media(), clips[1].media());
+    assert_eq!(clips[0].media(), clips[2].media());
+    let lanes = Lanes::read(&tracks[1]).unwrap();
+    assert_eq!(lanes.lanes[0].target, "forge.filter1.cutoff");
+    assert_eq!(
+        lanes.lanes[0]
+            .points
+            .iter()
+            .map(|p| (p.tick, p.value))
+            .collect::<Vec<_>>(),
+        [
+            (15360, 160.),
+            (46079, 14000.),
+            (46080, 160.),
+            (61439, 14000.)
+        ]
+    );
 }

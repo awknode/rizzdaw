@@ -9,14 +9,23 @@ use std::path::Path;
 use rizzdaw_cli::chains::Chain;
 use serde_json::{Value, json};
 
+mod instrument;
 mod song;
-pub(crate) use song::{arrange, section};
+pub(crate) use song::{Arrangement, arrange, bundled_pack, section};
 
 const SCHEMA: &str = include_str!("../../../docs/schema/style.schema.json");
 const LIMIT: u64 = 256 * 1024;
 type Result<T> = std::result::Result<T, String>;
 
 pub(crate) fn run(args: &[OsString]) -> u8 {
+    if let [id, flag, ..] = args
+        && flag == "--out"
+        && id.to_str().is_some_and(|s| !s.starts_with('-'))
+    {
+        let mut song = vec![OsString::from("--style")];
+        song.extend_from_slice(args);
+        return crate::new_song::run(&song);
+    }
     let (code, response) = match command(args) {
         Ok(output) => (crate::EXIT_OK, output),
         Err(error) => (
@@ -318,12 +327,31 @@ fn routing(pack: &Value, roles: &BTreeSet<&str>, actions: &mut Vec<Value>) -> Re
     insert(&mix["master"], None, actions).map_err(|e| format!("mix.master: {e}"))
 }
 
+fn roll(mut rack: rizz_engine::rack::Rack) -> Result<Vec<Value>> {
+    if rack.length != 64 {
+        return Err("snare_roll requires a four-bar rack".into());
+    }
+    let mut halves = crate::rack::apply_build(&mut rack, 8)?;
+    // Leave three silent sixteenths after the last double stroke.
+    let last = halves.last_mut().ok_or("missing build ending")?;
+    let snare = last
+        .pads
+        .iter_mut()
+        .find(|p| p.sound == "snare")
+        .ok_or("missing build snare")?;
+    snare.page_mut(3)[13..].fill(0);
+    snare.expression[3].ratchets[13..].fill(1);
+    last.validate()?;
+    Ok(halves.into_iter().map(|r| json!(r)).collect())
+}
+
 pub(crate) fn generate(pack: &Value, seed: u64) -> Result<Value> {
     let schema: Value = serde_json::from_str(SCHEMA).map_err(|e| e.to_string())?;
     shape(&schema, &schema, pack, "style")?;
     let swing = metadata(pack)?;
     let tracks = array(&pack["tracks"]);
     let mut roles = BTreeSet::new();
+    let mut rolls = BTreeMap::new();
     let mut actions = Vec::new();
     for t in tracks {
         let role = text(&t["role"]);
@@ -331,6 +359,9 @@ pub(crate) fn generate(pack: &Value, seed: u64) -> Result<Value> {
             return Err(format!("tracks: duplicate role {role}"));
         }
         let source = &t["source"];
+        if t["build"] == "cutoff_rise" && source.get("forge").is_none() {
+            return Err(format!("{role}: cutoff_rise requires Forge"));
+        }
         if let Some(file) = source["sample"].as_str()
             && !file.strip_suffix(".wav").is_some_and(|s| {
                 (1..=64).contains(&s.len())
@@ -348,7 +379,15 @@ pub(crate) fn generate(pack: &Value, seed: u64) -> Result<Value> {
             if drum.pads.iter().any(|p| p.sound.starts_with("slice:")) {
                 return Err(format!("{role}.source.rack: slice pads require a sample"));
             }
-            actions.push(json!({"op":"rack","rack":rack}));
+            if t["build"] == "snare_roll" {
+                let halves = roll(drum)?;
+                actions.push(json!({"op":"rack","rack":halves[0]}));
+                rolls.insert(role, halves);
+            } else {
+                actions.push(json!({"op":"rack","rack":rack}));
+            }
+        } else if t["build"] == "snare_roll" {
+            return Err(format!("{role}: snare_roll requires a rack"));
         }
     }
     for hint in array(&pack["agent"]) {
@@ -359,6 +398,7 @@ pub(crate) fn generate(pack: &Value, seed: u64) -> Result<Value> {
         }
     }
     let mut bars = 0u64;
+    let mut rises: BTreeMap<_, Vec<_>> = BTreeMap::new();
     let mut clips = Vec::new();
     let mut used = BTreeSet::new();
     for (index, section) in array(&pack["sections"]).iter().enumerate() {
@@ -373,6 +413,15 @@ pub(crate) fn generate(pack: &Value, seed: u64) -> Result<Value> {
                 .find(|t| t["role"] == role)
                 .ok_or_else(|| format!("sections[{index}].active: unknown role {role}"))?;
             used.insert(role);
+            if t.get("build").is_some() && count != 8 {
+                return Err(format!("{role}: build requires eight bars"));
+            }
+            if t["build"] == "cutoff_rise" {
+                rises
+                    .entry(role)
+                    .or_default()
+                    .push(((bars * 3840) as i64, ((bars + count) * 3840) as i64));
+            }
             let name = format!("Part {}", index + 1);
             let mut clip =
                 json!({"track":role,"name":name,"start_ticks":bars*3840,"length_ticks":count*3840});
@@ -402,6 +451,9 @@ pub(crate) fn generate(pack: &Value, seed: u64) -> Result<Value> {
             };
             for offset in (0..count).step_by(stride as usize) {
                 let mut item = clip.clone();
+                if let Some(halves) = rolls.get(role) {
+                    item["rack"] = halves[(offset / stride) as usize].clone();
+                }
                 if offset != 0 {
                     item["name"] = json!(format!("{name} +{offset}"));
                 }
@@ -420,6 +472,14 @@ pub(crate) fn generate(pack: &Value, seed: u64) -> Result<Value> {
         return Err("sections.active: every track must play at least once".into());
     }
     routing(pack, &roles, &mut actions)?;
+    // Complete all source clip edits before the instrument takes ownership.
+    for track in tracks {
+        instrument::actions(track, &mut actions)?;
+        let role = text(&track["role"]);
+        if let Some(spans) = rises.remove(role) {
+            actions.push(instrument::rise(role, spans.into_iter())?);
+        }
+    }
     let recipe = json!({"version":1,"actions":actions});
     if actions.len() > 128 || recipe.to_string().len() > 1 << 20 {
         return Err("recipe exceeds 128 actions or 1 MiB".into());
@@ -437,6 +497,25 @@ mod tests {
             "../../../examples/styles/minimal/style.json"
         ))
         .unwrap()
+    }
+
+    #[test]
+    fn build_generators_require_matching_sources_and_eight_bar_sections() {
+        let mut pack = example();
+        for build in ["snare_roll", "cutoff_rise", "unknown"] {
+            pack["tracks"][0]["build"] = json!(build);
+            assert!(generate(&pack, 0).is_err());
+        }
+        let mut pack = parse(include_bytes!(
+            "../../../examples/styles/dubstep/style.json"
+        ))
+        .unwrap();
+        pack["sections"][1]["bars"] = json!(4);
+        assert!(
+            generate(&pack, 0)
+                .unwrap_err()
+                .contains("build requires eight bars")
+        );
     }
 
     #[test]

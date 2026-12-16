@@ -213,9 +213,12 @@ impl Audio {
     /// Bounded monophonic estimate on demand. Average down to ~8 kHz and
     /// correlate both channels independently so anti-phase notes survive.
     pub fn pitch(&self, start: usize, end: usize, rate: u32) -> Option<(u8, f32)> {
+        Self::pitch_frames(self.frames.get(start..end)?, rate)
+    }
+
+    pub(super) fn pitch_frames(sample: &[[f32; 2]], rate: u32) -> Option<(u8, f32)> {
         let stride = rate as usize / 8000;
         let hz = rate as f32 / stride as f32;
-        let sample = self.frames.get(start..end)?;
         let input = sample
             .chunks_exact(stride)
             .take(1500)

@@ -5,6 +5,7 @@ mod media;
 mod render;
 #[cfg(test)]
 mod tests;
+pub(crate) mod workshop;
 
 use std::ffi::OsString;
 use std::io::{self, Write};

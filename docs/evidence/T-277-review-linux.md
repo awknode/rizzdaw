@@ -109,3 +109,291 @@ tree `0c8a5626743cc44205f66a61cfcfe449861c2b11` (`bb0902c` plus `6a24588`),
 also running `cargo test --locked --release -p rizz-engine --test forge_wobble -- --test-threads=1`.
 **84 passed, zero failed or ignored**; formatting and strict Clippy passed.
 This was a separate build. The preview at `cd34ad1` still uses the earlier DSP.
+
+## Fourth stereo comparison and factory bank
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/compare_forge.py d2bf4fcacfd9859f7e9b49550013fc3a32bc6eec`
+completed in `nl1-forgeab-a6a49accac`. All 20 files matched the pinned
+reference exactly: **zero differences across 432,416 samples**. Audio's
+independent review of the cached bases, interpolation coordinates, reused
+slot history and paired coefficients found no blocking discrepancy.
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/batch.py forgefour` tested
+tree `87b4447d41128a66b4c436af3fa5368cb87e6a32` (`216812c9` plus `d8cbdd87`)
+in `nl1-forgefour-fe79df919d`. All 88 executions passed, none ignored,
+including three release preset tests and 384 stereo bars. The range of
+linear peaks was 0.00545462 to 0.14950351. Formatting and strict Clippy passed.
+
+The [fourth profile](https://github.com/mojomast/rizzdaw/blob/d8cbdd879616b2926e2248456f6275335de5f85c/docs/evidence/T-277-forge-cost-linux.md)
+measured 3.454% J1 mean core load and **27.687×** offline, short of 40×.
+The eight-track stress case averaged **11.819 ms** against a 10 ms deadline;
+worst callback rose from 41.073 to 47.578 ms. Keep V13 on its task branch.
+
+## Fifth stereo comparison, factory bank and cost attribution
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/compare_forge.py 3ef940e5d06e1076f18e52618a837dcbea98b8ff`
+ran as `nl1-forgeab-58f505ce03`. **20/20 files matched, zero differences
+across 432,416 samples.** Sorted concatenation SHA-256:
+`1f85cbc214f97ebc0bcf0a48a927fa1185a9df4053fc649afd0ce8cc0d754acf`.
+Review covered coefficient indexing, warped negative steps, the large-table
+fallback and preparation outside the callback. One expanded nine-frame bank
+uses 3,244,032 bytes of table payload, up from 811,008 bytes.
+
+`batch.py forgefive` ran as `nl1-forgefive-c5ca2030ae` on Git tree
+`1db374a19611a1568dcc781c2537673beb0b07f2` (`068d7811` plus `3ef940e5`).
+89 executions passed, zero failed or ignored, including 384 C1/C3/C5
+stereo renders. Formatting and strict Clippy passed. The separate production
+`batch.py forgepulse` at the same DSP revision passed 250 executions, one
+ignored. J1 reached **29.678×** offline, 3.387% mean core load, 2.028 ms
+worst. Heavy reached 0.898× offline, 11.288 ms mean and 35.502 ms worst.
+
+`batch.py forgeprofile` at `85894ecd`, log `nl1-forgeprofile-2e74dc0699`,
+completed three rotations of the diagnostic. The job failed strict Clippy
+on constant `chunks_exact`; `b7a8dba6` uses `as_chunks` for the clocks.
+The timed release command was `cargo run --locked --release --manifest-path
+benches/perf/Cargo.toml -- forge-profile`:
+
+| Engine | Median offline × | Median mean callback, ms | Worst, ms |
+|---|---:|---:|---:|
+| Heavy dry | 1.679 | 5.778 | 14.054 |
+| Heavy Shaper | 0.964 | 10.202 | 22.666 |
+| Heavy Squash | 1.438 | 6.935 | 12.319 |
+| Heavy chain | 0.883 | 11.402 | 29.697 |
+| J1 | 29.144 | 0.345 | 0.555 |
+
+Median paired differences from dry across eight tracks: Shaper +4.561 ms,
+Squash +1.128 ms. A separate direct J1 node loop took 0.334 ms/block,
+96.63% of the corresponding offline time. These comparisons include
+scheduling and differences between loops. Sharing one Basic bank cut median
+cold preparation from 19.922 to 2.799 ms and matched the eight independent
+banks' stereo hash. Direct render time was similar (5.707 vs 5.636 ms).
+J1 remains below 40× offline and Heavy exceeds the 10 ms device period.
+
+## Sixth pass · interrupted ramps and oscillator morph cache
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/batch.py forgesix` tested
+`03c09ed718c9b1220f06df1a97737dec3f2ebb6d` in `nl1-forgesix-69874496d3`.
+**257 passed, zero failed, one ignored**, including the independent stereo
+test, allocation guards, release Forge and filter tests. Workspace and perf
+formatting and strict Clippy passed. All 20 stereo outputs matched the
+frozen reference, zero differing samples. The benchmark workload is unchanged.
+
+| Production fixture | Pass | Offline × | Callback mean ms | Max ms | One core % |
+|---|---:|---:|---:|---:|---:|
+| J1 | 1 | 28.760 | 0.352915 | 1.380474 | 3.529 |
+| J1 | 2 | 29.649 | 0.360196 | 5.078392 | 3.602 |
+| J1 | 3 | 29.521 | 0.355253 | 0.631106 | 3.553 |
+| Heavy | 1 | 0.867 | 11.416846 | 28.217101 | 114.168 |
+| Heavy | 2 | 0.868 | 11.242992 | 16.062090 | 112.430 |
+| Heavy | 3 | 0.861 | 11.704512 | 53.623136 | 117.045 |
+
+Production medians do not establish an improvement over pass five. The
+separate `forge-profile` diagnostic reported 0.328190 ms/block for J1
+direct nodes, 5.858504 ms for Heavy dry and a paired +4.633526 ms for
+Shaper. Diagnostic J1 pass two reached 6.995% core and a 28.896 ms maximum.
+Keep both the missed deadlines and offline target open. The subsequent
+Shaper interpolation experiments are outside this build.
+
+## Shaper interpolation and stereo decimation · 2026-12-15
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/batch.py shaperpair`
+ran `94970e9e` and `da17ff52` in separate targets. `nl1-shaperpair-b9df2d550b`
+passed **67 executions**, zero failed or ignored. These comprise the release
+Shaper tests on both revisions, debug Shaper on the second, and its release
+engine `rt_safety` and `bass_effects` tests. The scalar bit and filter-history
+oracle, quality transitions, latency and alias tests passed, as did formatting
+and strict DSP Clippy. Both kernels retain ordered sums.
+
+| Diagnostic `forge-profile` | Paired Shaper − dry, ms/block | Full chain, ms/block |
+|---|---:|---:|
+| `03c09ed7` | 4.633526 | 11.354600 |
+| Interleaved interpolation `94970e9e` | 3.674581 | 10.584491 |
+| Plus paired decimation `da17ff52` | 3.042746 | 10.350009 |
+
+The isolated median Shaper cost fell by 34.3%. The full-chain measurement
+is noisier: its final diagnostic maximum was 98.014126 ms. In the ordinary
+`forge` workload on `da17ff52`, J1 medians were 27.555× offline, 0.349419 ms
+and 3.494% of one core. Heavy medians were 1.013×, 10.050373 ms and 100.504%;
+its maximum was 25.550674 ms. Neither the offline J1 target nor reliable
+Heavy deadlines have been demonstrated.
+
+## Direct synthesis attribution · `7dd1a3c7`
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/focus_batch.py` ran the
+release `forge-profile` and three invocations of the ignored `j1_focus`
+test on CPU 3. `nl1-j1focus-7dd1a3c7c1` passed all three invocations,
+formatting and strict Clippy for the perf manifest. All 243 measurements
+were retained. The direct J1 stereo hash matched `forge-profile`:
+`d66df5a80fa88aa87121f6d364e9a32a2c8fb6a7c89a38e8a1a09bffe2478813`.
+
+Reproduce the diagnostic from the T-277 checkout:
+
+```sh
+cargo test --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf j1_focus -- --ignored --nocapture --test-threads=1
+```
+
+| Median µs per 480-frame block | Run 1 | Run 2 | Run 3 |
+|---|---:|---:|---:|
+| Direct J1 | 325.00 | 322.32 | 325.64 |
+| Moving filter vs bypass | 126.27 | 124.99 | 127.03 |
+| Fixed filter vs bypass | 83.01 | 85.15 | 81.39 |
+| Modulation with filter bypassed | 89.58 | 88.61 | 87.37 |
+| LFO and zero-depth route | 54.51 | 53.09 | 54.49 |
+| Moving targets and ramps | 33.67 | 33.20 | 33.47 |
+
+These are paired differences with overlapping work. The filter motion
+interaction alone was about 44 µs. The whole 40× offline budget is 250 µs,
+so even eliminating that interaction would leave direct synthesis above
+budget. The variants are diagnostic only; all acceptance renders retain
+the actual four held notes, filter, motion and original workload.
+
+## Exact prewarp reuse · `6fa090c8` · 2026-12-15
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/batch.py forgeprewarp`
+ran `nl1-forgeprewarp-c92c5d3dbd` on T-277, tree
+`4d01be84eed642675c4766d462d1711f2aeedaea`. **262 passed, zero failed,
+two ignored.** The debug run omitted the manual focus diagnostic and live
+modulation profile. Three release `j1_focus` runs matched all 243 stereo
+hashes against `7dd1a3c7`. All 20 frozen files matched (432,416 samples).
+Formatting, strict Clippy on the perf manifest, DSP and engine, Forge
+alias checks and the engine allocation guards passed. Debug and release
+`cargo test --locked -p rizz-dsp --lib -- zdf` exercised the independent
+scalar oracle, including unequal rates, staggered cutoffs and resets.
+The release version used `--include-ignored --test-threads=1`.
+
+`cargo run --locked --release --manifest-path benches/perf/Cargo.toml -- forge`
+gave these ordinary results. Times are callback ms per 480 frames.
+
+| Fixture | Median offline | Median mean | Worst block | Median core |
+|---|---:|---:|---:|---:|
+| J1 | 31.553× | 0.317580 | 3.687444 | 3.176% |
+| Heavy | 0.980× | 10.118748 | 41.512309 | 101.187% |
+
+Direct J1 focus medians were 443.05, 291.32 and 299.91 µs/block. In the
+separate `forge-profile` diagnostic, the full-chain worst block was
+65.45 ms. The J1 median improved over paired Shaper alone. These noisy
+measurements do not establish a Heavy improvement. V13 remains open for
+40× J1 throughput and dependable Heavy deadlines.
+
+## Zero-tick gate · `e7d9585c` · 2026-12-15
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/batch.py zerogate` ran
+`nl1-zerogate-85a588b362` on tree `61a9fa8d606999c19c74e631bc354174d284bc05`.
+**Batch failed:** `cargo fmt --check` could not resolve `gate_oracle` via
+the standalone Forge harness. `e0714565` adds an explicit test-only path;
+`cargo fmt --all -- --check` and `git diff --check` passed there. The
+following runtime results are from `e7d9585c`, before the path correction.
+
+123 Rust executions passed, zero failed, two ignored. Both gate oracle
+tests passed in debug and release. Strict Clippy passed on DSP and perf.
+The release `forge_wobble`, `rt_safety`, `rate_pattern_listen` and
+`modulation_inserts` tests passed. The manual focus test ran separately;
+the live modulation cost probe remained ignored. All 243 focus hashes
+and final cutoff readings matched the prewarp run. The 20 frozen stereo
+files still had zero differing samples.
+
+| Ordinary `forge` | Median offline | Median mean ms | Worst ms | Median core |
+|---|---:|---:|---:|---:|
+| J1 | 33.545× | 0.298315 | 4.322097 | 2.983% |
+| Heavy | 1.012× | 9.787447 | 34.284218 | 97.874% |
+
+Direct J1 medians were 281.24, 281.34 and 280.25 µs/block. Median paired
+`zero − fixed` cost fell from 54.33 to 33.75 µs across 27 pairs. This
+isolates the shared clock and route traversal without filter work. The
+separate `forge-profile` full chain measured 15.19 ms median mean and
+113.34 ms worst. Heavy still misses deadlines; even direct synthesis
+exceeds the 250 µs budget for the whole J1 block at 40×.
+
+## Prepared shared transport sine · `fd884752` · 2026-12-15
+
+`nl1-sineclock-8052e3e530` ran the pristine task tree
+`9bfeb919eff9d562adb01c1e9b25afc88982fd92` from
+`fd884752ec8398124cf73949ffbc12518ad7fe0d`. The prepared path applies to
+shared transport sine sources with a positive tick period. The scalar
+comparisons cover absolute grid edges, other clocks, rate-pattern, route
+and fine-tuning changes, and live cutoff edits. All three oracle tests
+passed in debug and release. Studio independently reviewed the change.
+
+Formatting, strict DSP, engine and standalone perf Clippy, the perf tests,
+LFO, rate pattern, transport, Forge, modulation, routing time and allocation
+checks passed: 177 Rust test executions, 0 failed, 2 ignored. The ignored
+focus diagnostic was also invoked explicitly in release three times. The
+243 focus hashes and final cutoff readings matched `7dd1a3c7`. The 20
+frozen stereo files had zero changed samples. The direct refresh mask and
+the prepared low-pass experiment are outside this comparison.
+
+| Ordinary `forge`, three repetitions | Median offline | Median mean ms | Worst ms | Median core |
+|---|---:|---:|---:|---:|
+| J1 | 35.883× | 0.271420 | 4.532615 | 2.714% |
+| Heavy | 1.052× | 9.903170 | 25.817478 | 99.032% |
+
+The three J1 runs were 34.890×, 35.883× and 35.901×. The direct J1
+median fell from 281.24 to 263.53 µs/block and the paired `zero − fixed`
+median from 33.75 to 19.70 µs. Heavy's median mean rose slightly from
+9.787447 ms. The separate `forge-profile` chain measured 9.864799 ms median
+mean and 28.328784 ms worst. Keep the J1 improvement for comparison. J1
+remains below 40× and Heavy continues to miss the 10 ms callback deadline.
+
+## Direct refresh and the automation join · 2026-12-15
+
+`nl1-directmask-2489db69ee` tested `31161dde1c5c5e33efea38cbcea13196b7978c2c`
+(tree `d44ceee4e492c8ad19dd185c3085129b2a2b208b`). The direct path refreshes
+all targets on the first running frame and routed destinations thereafter.
+Host hooks still refresh every target. Individual voice ramps advance even
+without another target evaluation. The four direct tests and three transport
+sine tests passed in debug and release. The batch passed formatting, strict
+engine and perf Clippy, RT guards, motion, transport, print, score and timing
+checks: 126 test executions passed, 0 failed, 2 ignored. Three explicit
+release focus diagnostics matched all 243 reference hashes and cutoff
+readings. All 20 frozen stereo files matched exactly.
+
+| Ordinary `forge`, three repetitions | Median offline | Median mean ms | Worst ms | Median core |
+|---|---:|---:|---:|---:|
+| J1 | 37.964× | 0.262696 | 0.657184 | 2.627% |
+| Heavy | 1.011× | 9.507796 | 22.833214 | 95.078% |
+| Heavy dry | 1.867× | 5.284636 | 11.372510 | 52.846% |
+
+J1 ran at 38.200×, 37.556× and 37.964×; direct synthesis measured 255.65 µs
+per block. All three Heavy passes crossed 10 ms at least once. The separate
+`forge-profile` full chain had a median mean of 9.527187 ms and a 25.972125 ms
+maximum. These measurements predate percentile reporting and the M4 join.
+
+Joining the task to `800e9fbf` at `e4e5ba1e` exposed a regression: unmodulated
+targets can still have plain automation or a mapped rack curve. `06372d26`
+keeps per-frame refresh for both. `nl1-automation-2c94f3c8c2` ran
+`cargo test --locked -p rizz-engine --lib -- forge_node::direct_oracle:: --test-threads=1`
+at `2c94f3c8c2d28e9d92ab53ddb3e8566dcca839ec`: 6 passed, 0 failed. Replacing
+only the renderer with `e4e5ba1e` in a private copy failed **both** new
+regressions: an unrouted level step and a mapped cutoff interrupted by a
+compatible bypass swap. The latter compares both channels against continuous
+host control through a wrap. Neither test uses a physical device.
+
+The [Windows worksheet](../handoff/next-level-nl1-windows.md#forge-editing-and-live-cost--v9-and-v13-candidates)
+includes the `7bf7a39a` ordinary and 12,000-callback tail commands. Use a
+separate record for each integrated build; V13 remains open.
+
+## Prepared low-pass pair · 2026-12-15
+
+`nl1-lowpair-a9747337ef` tested `80450411fbe0b86e26eb1fef6128b02646b8e50e`
+(tree `9f6183712aeb9e9d5ababdbc8f70baf0f75e6241`) against the direct refresh
+parent. The prepared single-stage low-pass path reuses the denominator only
+for equal sanitized cutoff and rate within a frame, with separate channel
+histories and the original division. The independent scalar tests and the
+generic engine comparison passed in debug and release. The batch passed 150
+Rust test executions with 0 failures and 2 ignored. The 243 focused comparisons
+and 20 frozen stereo files were exact.
+
+| Ordinary workload | Offline ×, all passes | Median mean ms | Median core | Worst ms |
+|---|---|---:|---:|---:|
+| J1 | 33.815, 41.246, 40.756 | 0.244107 | 2.441% | 1.073101 |
+| Heavy | 1.073, 1.035, 1.030 | 9.341140 | 93.411% | 29.065524 |
+| Heavy dry | 1.946, 1.940, 1.952 | 5.150231 | 51.502% | 16.951677 |
+
+Median direct cost fell from 255.65 to 235.97 µs per block and the paired
+moving-filter difference from 99.30 to 81.30 µs. J1 exceeded 40× in two
+runs, but the first missed. Every Heavy pass exceeded the callback deadline;
+the dry case also exceeded it. The separate diagnostic full chain measured
+11.510284 ms median mean and 48.383259 ms worst. This run predates the new
+percentiles, stereo host handover tests `badc1fc0` and combined preview tree.
+Those changes joined the optimization at `90457467` and the integration
+candidate at `65353cb6`. Obtain fresh timing evidence for that combination.

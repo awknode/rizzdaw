@@ -109,7 +109,7 @@ impl<'a> Selection<'a> {
     pub(super) fn prepare(
         &self,
         doc: &Document,
-        media: &MediaCacheProvider,
+        media: &dyn rizz_engine::MediaProvider,
         cancel: &mut Cancel<'_>,
     ) -> Result<Arc<RenderPlan>> {
         check(cancel)?;
@@ -241,7 +241,11 @@ impl<'a> Selection<'a> {
     }
 }
 
-fn build(doc: &Document, media: &MediaCacheProvider, rate: u32) -> Result<Arc<RenderPlan>> {
+fn build(
+    doc: &Document,
+    media: &dyn rizz_engine::MediaProvider,
+    rate: u32,
+) -> Result<Arc<RenderPlan>> {
     let plan = compile(
         doc,
         media,

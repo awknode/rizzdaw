@@ -58,6 +58,106 @@ fn install(s: &mut Session, d: &PluginDescriptor) {
 }
 
 #[test]
+fn isolated_registry_excludes_cached_foreign_descriptors_before_restore_and_rescan() {
+    let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let dir = root.path();
+    let other = dir.join("outside.clap");
+    fs::write(&other, b"not a module").unwrap();
+    let mut cache = ScanCache::new();
+    cache.upsert(CacheEntry {
+        key: FileKey::from_file(&other).unwrap(),
+        status: EntryStatus::Ok {
+            plugins: vec![descriptor("outside", other)],
+        },
+    });
+    let private = dir.join("plugins/isolated-clap-cache.json");
+    cache.save(&private).unwrap();
+    let options = AppOptions {
+        paths: Some(AppPaths::under(dir)),
+        null_audio: true,
+        // Empty allowlist: no scanner process should be invoked.
+        scanner: Some(std::env::current_exe().unwrap()),
+        isolated_clap_files: Some(vec![]),
+        ..Default::default()
+    };
+    let mut s = Session::new(&options).unwrap();
+    assert!(s.host().registry().plugins().is_empty());
+    for manual in [false, true] {
+        if manual {
+            s.plugins.scan(&[dir.to_owned()]);
+        }
+        assert!(s.host().scan_running());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while s.host().scan_running() {
+            s.tick().unwrap();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        assert!(s.host().cache().entries.is_empty());
+        assert!(private.is_file());
+        assert!(ScanCache::load(&private).unwrap().entries.is_empty());
+    }
+    drop(s);
+    fs::write(private, b"corrupt").unwrap();
+    assert!(Session::new(&options).is_err());
+}
+
+#[test]
+fn isolated_warm_cache_and_manual_rescan_keep_the_allowed_binary_for_a_shared_id() {
+    let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let dir = root.path();
+    let allowed = dir.join("allowed.clap");
+    let other = dir.join("other.clap");
+    let private = dir.join("plugins/isolated-clap-cache.json");
+    let mut cache = ScanCache::new();
+    for path in [&other, &allowed] {
+        fs::write(path, b"cached module").unwrap();
+        cache.upsert(CacheEntry {
+            key: FileKey::from_file(path).unwrap(),
+            status: EntryStatus::Ok {
+                plugins: vec![descriptor("fx.same", path.clone())],
+            },
+        });
+    }
+    cache.save(&private).unwrap();
+    // Both modules are current. A cache hit needs no child process, even
+    // when Settings points the manual scan at the other binary.
+    let mut s = Session::new(&AppOptions {
+        paths: Some(AppPaths::under(dir)),
+        null_audio: true,
+        scanner: Some(std::env::current_exe().unwrap()),
+        isolated_clap_files: Some(vec![allowed.clone()]),
+        ..Default::default()
+    })
+    .unwrap();
+    let verify = |s: &Session| {
+        let plugins = s.host().registry().plugins();
+        assert_eq!(plugins.len(), 1);
+        assert_eq!(plugins[0].id, "fx.same");
+        assert_eq!(plugins[0].path, allowed);
+        assert_eq!(s.host().cache().entries.len(), 1);
+    };
+    verify(&s);
+    for manual in [false, true] {
+        if manual {
+            s.plugins.scan(std::slice::from_ref(&other));
+        }
+        assert!(s.host().scan_running());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while s.host().scan_running() {
+            s.tick().unwrap();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        verify(&s);
+        let disk = ScanCache::load(&private).unwrap();
+        assert_eq!(disk.entries.len(), 1);
+        assert!(disk.entries[0].is_current());
+        assert_eq!(disk.entries[0].key.path, allowed);
+    }
+}
+
+#[test]
 fn filters_intersect_and_favourites_survive_renames_without_granting_trust() {
     let (_root, s) = setup();
     let mut a = descriptor("fx.a", "one.clap".into());

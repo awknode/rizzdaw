@@ -112,17 +112,27 @@ def build(cli, pack_dir, seed, folder):
         clips = []
         tracks.append(track(role, clips))
         file = folder / f'{role}.wav'
-        if 'rack' in src:
-            run(cli, 'beat', '-', file, '--bpm', str(bpm), data=src['rack'])
+        prints = {}
         if 'sample' in src:
             shutil.copyfile(pack_dir / src['sample'], file)
-        if 'compose' not in src:
             item, length = probe(file)
             media.append(item)
         for i, row in enumerate(plan['clips']):
             if row['track'] != role:
                 continue
-            if 'midi' in row:
+            if 'rack' in src:
+                # A generated build can have two different four-bar halves.
+                # Reuse a print only for the same editable rack snapshot.
+                rack = row.get('rack', src['rack'])
+                key = json.dumps(rack, sort_keys=True)
+                if key not in prints:
+                    if prints:
+                        file = folder / f'{role}-{i}.wav'
+                    run(cli, 'beat', '-', file, '--bpm', str(bpm), data=rack)
+                    prints[key] = probe(file)
+                    media.append(prints[key][0])
+                item, length = prints[key]
+            elif 'midi' in row:
                 file = folder / f'{role}-{i}.wav'
                 backing(row, file)
                 item, _ = probe(file)
@@ -130,7 +140,7 @@ def build(cli, pack_dir, seed, folder):
                 length = row['length_ticks']
             c = clip(row, item, min(length, row['length_ticks']), row['start_ticks'])
             if 'rack' in src:
-                c['org.rizzdaw.rack'] = src['rack']
+                c['org.rizzdaw.rack'] = rack
             clips.append(c)
 
     draft = project(tracks, media)
@@ -142,12 +152,28 @@ def build(cli, pack_dir, seed, folder):
     draft['project']['extensions']['org.rizzdaw.sections'] = dict(version=1, cues=cues)
     source = write('draft', draft)
     edited = folder / 'edited.rizz.json'
-    run(cli, 'apply', source, '-', edited, data=recipe)
+    # Canonicalize only before the first instrument print. A saved render
+    # key binds the source identities, so re-keying afterwards invalidates it.
+    actions = recipe['actions']
+    cut = next((i for i, a in enumerate(actions) if a['op'] == 'forge'), len(actions))
+    run(cli, 'apply', source, '-', edited, data=dict(recipe, actions=actions[:cut]))
     stable = write('stable', canonical(json.loads(edited.read_bytes()), seed))
     song = folder / 'Song.rizz.json'
-    # Have rizz-persist validate and publish the re-keyed document as well.
-    run(cli, 'apply', stable, '-', song, data=dict(version=1, actions=[dict(op='master', volume_db=0)]))
-    for path in (blank, source, edited, stable):
+    # A full 64-bar stereo print can occupy most of a single recipe's
+    # budget. Apply each owner and all its motion in one checked transaction.
+    groups = []
+    for action in actions[cut:]:
+        if action['op'] == 'forge':
+            groups.append([])
+        groups[-1].append(action)
+    if not groups:
+        groups.append([dict(op='master', volume_db=0)])
+    drafts = [blank, source, edited, stable]
+    for i, edits in enumerate(groups):
+        output = song if i + 1 == len(groups) else folder / f'voice-{i}.rizz.json'
+        run(cli, 'apply', drafts[-1], '-', output, data=dict(version=1, actions=edits))
+        drafts.append(output)
+    for path in drafts[:-1]:
         path.unlink()
     return song
 

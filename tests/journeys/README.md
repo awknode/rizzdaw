@@ -2,6 +2,11 @@
 
 Run from the checkout root in PowerShell or bash. Refresh the binaries and
 use the standalone package's committed lockfile. The root lock stays read-only.
+Build **both debug artifacts first** from this revision: the CLI executable
+and the default-feature `rizz-test-plugin` shared library (on Windows,
+`debug/rizzdaw-cli.exe` and `debug/rizz_test_plugin.dll` under the target
+directory). The test dependency alone can produce just an rlib. A release
+build, layout variant or stale scanner is not a substitute.
 
 ```sh
 cargo build --locked --target-dir target -p rizzdaw-cli -p rizz-test-plugin
@@ -31,6 +36,14 @@ to unique subfolders of `target/journeys` and removes them on success. Set
 `RIZZ_JOURNEYS_KEEP=1` and append `-- --nocapture` to the test command to
 keep the generated fixtures and print their locations. No third-party audio,
 plugins, shell utilities, physical device or global plugin cache required.
+
+J-5 copies the library into its case and invokes `scan-plugins --isolated-file
+<absolute-module> --cache <absolute-private-cache.json>` twice. Use only a
+disposable cache: this mode prunes other entries. Expect one probe, then one
+cache hit and the same single fixture. GUI cases use `isolated_clap_files`
+with that copy or an empty list, including on reopen and rescan. Unrelated
+files in settings, the module directory or the child `CLAP_PATH` are deliberate
+negative controls. No system CLAP or VST3 installation is needed.
 
 Use `-- j7 --nocapture` for the kill cases alone, or `-- j5` for the test
 CLAP round trip. Use `--locked` before `--`.

@@ -39,6 +39,18 @@ mod crossfade;
 
 pub mod linked;
 
+/// Scope of a verified Forge worker receipt. Conversion is explicitly
+/// authorized by the host, never inferred from a missing native slot.
+#[derive(Clone, Copy)]
+pub enum ForgeChange {
+    Automation,
+    Patch {
+        slot: DeviceId,
+        convert: bool,
+        shaper: Option<(DeviceId, f32)>,
+    },
+}
+
 /// Document-backed [`UiModel`] implementation (see module docs).
 #[derive(Debug, Clone)]
 pub struct DocumentController {
@@ -349,7 +361,7 @@ impl DocumentController {
         generation: u64,
         replacement: &rizz_core::Track,
         media: &rizz_core::MediaRef,
-        label: &str,
+        change: ForgeChange,
     ) -> Result<(), String> {
         if !Arc::ptr_eq(expected, self.document())
             || self.edit_generation() != Some(generation)
@@ -362,26 +374,31 @@ impl DocumentController {
             .iter_mut()
             .find(|t| t.id() == replacement.id())
             .ok_or("Missing Forge owner")?;
-        let ([before], [after], Some(slot), Some(next_slot)) = (
-            current.clips(),
-            replacement.clips(),
-            current.native_instrument(),
-            replacement.native_instrument(),
-        ) else {
+        let ([after], Some(next_slot)) = (replacement.clips(), replacement.native_instrument())
+        else {
             return Err("Expected a single verified Forge instrument".into());
         };
-        if !slot.enabled
-            || !next_slot.enabled
-            || slot.id != next_slot.id
-            || before.id() != after.id()
+        if !next_slot.enabled
             || after.media() != media.id()
             || expected.media().contains_key(&media.id())
         {
             return Err("Forge identity or media conflict".into());
         }
+        let converting = matches!(change, ForgeChange::Patch { convert: true, .. });
+        if converting {
+            if current.native_instrument().is_some() || current.clips().is_empty() {
+                return Err("Select an editable synth track".into());
+            }
+        } else if !current
+            .native_instrument()
+            .is_some_and(|old| old.enabled && old.id == next_slot.id)
+            || !matches!(current.clips(), [before] if before.id() == after.id())
+        {
+            return Err("Forge source changed".into());
+        }
         // Only the printed clip and instrument inputs may change. Keep all
         // mixer settings, inserts, selection and previous media for undo.
-        let updated = (**current)
+        let mut updated = (**current)
             .clone()
             .with_native_instrument(Some(next_slot.clone()))
             .with_passthrough(replacement.passthrough().clone())
@@ -389,6 +406,41 @@ impl DocumentController {
         if updated != *replacement {
             return Err("Unrelated changes in Forge print".into());
         }
+        let label = match change {
+            ForgeChange::Automation => {
+                if current.native_instrument() != Some(next_slot) {
+                    return Err("Unexpected patch change during automation".into());
+                }
+                "Edit Forge Automation"
+            }
+            ForgeChange::Patch { slot, shaper, .. } => {
+                if slot != next_slot.id || current.passthrough() != updated.passthrough() {
+                    return Err("Unexpected Forge instrument or curve change".into());
+                }
+                // M3 is the only performance gesture allowed to update an
+                // insert. This is a post-instrument control, outside the WAV.
+                if let Some((id, db)) = shaper {
+                    let mut devices = updated.devices().to_vec();
+                    let device = devices
+                        .iter_mut()
+                        .find(|d| {
+                            d.id() == id
+                                && d.enabled()
+                                && matches!(d.kind(), DeviceKind::Builtin(BuiltinKind::Shaper))
+                        })
+                        .filter(|_| (0.0..=36.).contains(&db))
+                        .ok_or("Invalid Forge Shaper drive")?;
+                    let params = device.params().clone().with("drive_db", db);
+                    *device = Arc::new((**device).clone().with_params(params));
+                    updated = updated.with_devices(devices);
+                }
+                if converting {
+                    "Convert to Forge"
+                } else {
+                    "Edit Forge Patch"
+                }
+            }
+        };
         *current = Arc::new(updated);
         let next = expected
             .as_ref()
@@ -777,6 +829,15 @@ impl UiModel for DocumentController {
             ModelAction::CopySelection => self.copy_selection().map(|()| None),
             ModelAction::CutSelection => self.cut_selection().map(|()| None),
             ModelAction::Paste { at_ticks } => self.paste(at_ticks).map(|()| None),
+            ModelAction::ImportBrowserAudio {
+                path,
+                track,
+                at_ticks,
+            } => {
+                self.import_requests
+                    .push((vec![path.into()], track, at_ticks));
+                Err("Browser audio requires application media import".into())
+            }
             ModelAction::ImportFiles {
                 paths,
                 track,
@@ -865,7 +926,9 @@ impl UiModel for DocumentController {
                 .map_err(|e| e.to_string())
                 .map(|()| None),
             ModelAction::InsertDevice(name) => self.insert_device(&name),
-            ModelAction::OpenRecent(_) => Err("Opening projects is wired in the app".to_owned()),
+            ModelAction::OpenRecent(_) | ModelAction::OpenBrowserSong(_) => {
+                Err("Opening projects is wired in the app".to_owned())
+            }
             ModelAction::Command(id) => match id {
                 CommandId::Undo => self.apply(ModelAction::Undo),
                 CommandId::Redo => self.apply(ModelAction::Redo),

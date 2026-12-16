@@ -167,6 +167,29 @@ impl Filters {
         let down = std::array::from_fn(|i| 0.25 * tap(i as f64 * 0.25, 80., 0.95));
         Self { up, down }
     }
+
+    #[inline]
+    fn decimate(&self, channels: &[Channel; 2], weights: [f32; 3]) -> [f64; 2] {
+        // Share each tap across stereo, preserving four separate ordered sums.
+        let [left, right] = channels.each_ref().map(|ch| &ch.shaped);
+        let mut even_l = left[323] * self.down[0];
+        let mut even_r = right[323] * self.down[0];
+        let mut odd_l = 0.;
+        let mut odd_r = 0.;
+        for i in 1..=160 {
+            let d = 2 * i;
+            even_l += self.down[d] * (left[323 - d] + left[323 + d]);
+            even_r += self.down[d] * (right[323 - d] + right[323 + d]);
+            odd_l += self.down[d - 1] * (left[324 - d] + left[322 + d]);
+            odd_r += self.down[d - 1] * (right[324 - d] + right[322 + d]);
+        }
+        let [a, b, c] = weights.map(f64::from);
+        let blend = |one, even, odd| a * one + b * (2. * even) + c * (even + odd);
+        [
+            blend(left[323], even_l, odd_l),
+            blend(right[323], even_r, odd_r),
+        ]
+    }
 }
 
 struct Channel {
@@ -189,34 +212,29 @@ impl Channel {
     }
 
     #[inline]
-    fn sample(
-        &mut self,
-        x: f32,
-        filters: &Filters,
-        shape: impl Fn(f64) -> f64,
-        weights: [f32; 3],
-        hp_a: f64,
-    ) -> (f64, f64) {
+    fn push(&mut self, x: f32, filters: &Filters, shape: impl Fn(f64) -> f64) {
         self.input.rotate_right(1);
         self.input[0] = f64::from(x);
         // Newest first. Integer phase is exact; 2x uses integer and half
         // phases. Store once, so even a mid-fade reversal has full history.
         self.shaped.rotate_right(4);
         self.shaped[3] = shape(self.input[40]);
-        for (slot, taps) in self.shaped[..3].iter_mut().rev().zip(&filters.up) {
-            let v = taps.iter().zip(&self.input).map(|(a, b)| a * b).sum();
+        // Interleave independent phases, never partial sums of one phase.
+        // Keep Iterator::sum's signed-zero seed and ascending tap order.
+        let [quarter, half, three_quarters] = &filters.up;
+        let mut phase = [std::iter::empty::<f64>().sum::<f64>(); 3];
+        for (i, &v) in self.input.iter().take(80).enumerate() {
+            phase[0] += quarter[i] * v;
+            phase[1] += half[i] * v;
+            phase[2] += three_quarters[i] * v;
+        }
+        for (slot, v) in self.shaped[..3].iter_mut().rev().zip(phase) {
             *slot = shape(v);
         }
-        let one = self.shaped[323];
-        let mut even = one * filters.down[0];
-        let mut odd = 0.;
-        for i in 1..=160 {
-            let d = 2 * i;
-            even += filters.down[d] * (self.shaped[323 - d] + self.shaped[323 + d]);
-            odd += filters.down[d - 1] * (self.shaped[324 - d] + self.shaped[322 + d]);
-        }
-        let [a, b, c] = weights.map(f64::from);
-        let wet = a * one + b * (2. * even) + c * (even + odd);
+    }
+
+    #[inline]
+    fn output(&mut self, wet: f64, hp_a: f64) -> (f64, f64) {
         // Equivalent one-pole in DC-estimate form. Don't integrate corrupt
         // spikes above the f32 power range into a seconds-long DC tail.
         let high = hp_a * (wet - self.dc);
@@ -245,6 +263,10 @@ struct Shaper {
 /// Creates a stereo shaper processor off the audio thread.
 #[must_use]
 pub fn create() -> Box<dyn Processor> {
+    Box::new(new_shaper())
+}
+
+fn new_shaper() -> Shaper {
     let ramp = Smoother::new(0.0, 0);
     let mut shaper = Shaper {
         drive: ramp,
@@ -258,7 +280,7 @@ pub fn create() -> Box<dyn Processor> {
         channels: [Channel::new(), Channel::new()],
     };
     shaper.set_sample_rate(DEFAULT_SAMPLE_RATE, 0);
-    Box::new(shaper)
+    shaper
 }
 
 impl Processor for Shaper {
@@ -329,15 +351,21 @@ impl Processor for Shaper {
             let weights = self.weights.each_mut().map(Smoother::next_value);
             let offset = if curve == 3 { bias.tanh() } else { 0. };
             let shape = |v| transfer(curve, drive * v, bias) - offset;
-            for (sample, channel) in [l, r].into_iter().zip(&mut self.channels) {
-                let x = if sample.is_finite() { *sample } else { 0.0 };
-                let (wet, dry) = channel.sample(x, &self.filters, shape, weights, self.hp_a);
+            for (x, channel) in [*l, *r].into_iter().zip(&mut self.channels) {
+                channel.push(if x.is_finite() { x } else { 0.0 }, &self.filters, shape);
+            }
+            let pair = self.filters.decimate(&self.channels, weights);
+            for ((sample, channel), wet) in [l, r].into_iter().zip(&mut self.channels).zip(pair) {
+                let (wet, dry) = channel.output(wet, self.hp_a);
                 let y = dry * (1.0 - f64::from(mix)) + wet * f64::from(output) * f64::from(mix);
                 *sample = y.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32;
             }
         }
     }
 }
+
+#[cfg(test)]
+mod scalar_oracle;
 
 #[cfg(test)]
 mod tests {

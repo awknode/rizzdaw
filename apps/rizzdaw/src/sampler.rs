@@ -3,7 +3,7 @@
 
 mod fit;
 mod layers;
-pub(crate) use fit::fit_loop;
+pub(crate) use fit::{fit_loop, tonal};
 mod panel;
 mod render;
 mod source;
@@ -156,8 +156,14 @@ impl Patch {
 }
 
 struct Request {
+    browser: bool,
     path: PathBuf,
     target: Target,
+}
+
+struct Delivery {
+    loaded: Loaded,
+    browser_path: Option<PathBuf>,
 }
 
 enum Target {
@@ -225,7 +231,8 @@ pub struct Sampler {
     patch: Patch,
     audio: Option<Audio>,
     fit: fit::Cache,
-    worker: Option<Receiver<Result<Loaded, String>>>,
+    worker: Option<Receiver<Result<Delivery, String>>>,
+    pub(crate) accepted_browser: Option<PathBuf>,
     others: Vec<Layer>,
     active: usize,
     keys: bool,
@@ -261,6 +268,7 @@ impl Default for Sampler {
             audio: Some(Audio::demo()),
             fit: fit::Cache::default(),
             worker: None,
+            accepted_browser: None,
             others: Vec::new(),
             active: 0,
             keys: false,
@@ -339,6 +347,7 @@ impl Sampler {
         self.discard = self.worker.is_some();
         if let Some(path) = bank.layers.iter().find_map(|p| p.source.path()) {
             let request = Request {
+                browser: false,
                 path: path.to_owned(),
                 target: Target::Restore(bank.clone()),
             };
@@ -352,6 +361,10 @@ impl Sampler {
 
     /// Replace on success only. Loading the same offline source retries verification.
     pub fn load(&mut self, path: PathBuf) {
+        self.load_from(path, false);
+    }
+
+    pub(crate) fn load_from(&mut self, path: PathBuf, browser: bool) {
         let target = if self.audio.is_none()
             && !self.clip_offline
             && self
@@ -364,7 +377,11 @@ impl Sampler {
         } else {
             Target::Sample
         };
-        self.request(Request { path, target });
+        self.request(Request {
+            path,
+            target,
+            browser,
+        });
     }
 
     /// Follow a verified arrangement source. Keep the whole decoded sample so
@@ -375,6 +392,7 @@ impl Sampler {
         self.triggers.clear();
         self.dragging = None;
         self.request(Request {
+            browser: false,
             path,
             target: Target::Clip(start_frame..start_frame.saturating_add(length_frames)),
         });
@@ -403,7 +421,10 @@ impl Sampler {
                     .target
                     .decode(&request.path)
                     .map_err(|e| format!("{e} · {}", request.path.display()));
-                let _ = tx.send(result);
+                let _ = tx.send(result.map(|loaded| Delivery {
+                    loaded,
+                    browser_path: request.browser.then_some(request.path),
+                }));
             });
         match task {
             Ok(_) => self.worker = Some(rx),
@@ -432,7 +453,11 @@ impl Sampler {
         }
         match result {
             Err(e) => self.message = e,
-            Ok(loaded) => self.install_layers(loaded),
+            Ok(delivery) => {
+                // Only complete sample loads carry a browser path, never append jobs.
+                self.install_layers(delivery.loaded);
+                self.accepted_browser = delivery.browser_path;
+            }
         }
     }
 }

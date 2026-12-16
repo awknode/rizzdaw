@@ -3,6 +3,7 @@
 mod bounce;
 mod consolidate;
 mod forge;
+pub(crate) use forge::{PatchOutcome, PatchTicket};
 pub(crate) mod freeze;
 mod stems;
 mod stream;
@@ -125,6 +126,7 @@ fn append_bins<'a>(
 /// UI-side import intent, never inferred from a file name or persisted as a recipe.
 pub(crate) enum ImportSource {
     File,
+    Browser(String),
     Beat(Box<Rack>),
     Stems(Vec<Rack>, rizz_core::TempoBpm),
     Take,
@@ -154,6 +156,7 @@ struct Batch {
 }
 
 pub(crate) struct Media {
+    pub(crate) accepted_browser_audio: Vec<String>,
     peaks: Arc<PeakCache>,
     // The UI atlas is append-only. Path and engine-rate changes do not
     // invalidate a verified native waveform for the same project media ID.
@@ -162,6 +165,8 @@ pub(crate) struct Media {
     fallback_bytes: Arc<std::sync::Mutex<u128>>,
     loading: VecDeque<Batch>,
     forge: Option<forge::Job>,
+    #[cfg(test)]
+    pub(crate) fail_after_forge_decode: Option<std::sync::mpsc::Sender<MediaId>>,
     // Keep after `loading`: final teardown must disconnect outstanding
     // publication senders before joining their file owners. Survives load().
     pub(crate) stretch_workers: stretch::Workers,
@@ -181,13 +186,23 @@ pub(crate) struct Media {
 }
 
 impl Media {
+    #[cfg(test)]
+    pub(crate) fn pattern_ready(&self) -> bool {
+        self.loading
+            .iter()
+            .any(|b| matches!(b.drop, Some(DropAt::Pattern(..))) && b.worker.is_finished())
+    }
+
     pub fn new(path: PathBuf) -> Self {
         Self {
+            accepted_browser_audio: Vec::new(),
             peaks: Arc::new(PeakCache::new(path)),
             registered: Default::default(),
             fallback_bytes: Default::default(),
             loading: VecDeque::new(),
             forge: None,
+            #[cfg(test)]
+            fail_after_forge_decode: None,
             stretch_workers: Default::default(),
             resampling: None,
             resample_again: false,
@@ -633,12 +648,16 @@ impl Media {
                 }
                 if let Some(DropAt::Audio { track, at, source }) = batch.drop
                     && !ready.is_empty()
-                    && let Err(error) = insert(editor, track, at, &ready, &source)
                 {
-                    for file in ready {
-                        audio.cache.evict(file.media.id());
+                    if let Err(error) = insert(editor, track, at, &ready, &source) {
+                        for file in ready {
+                            audio.cache.evict(file.media.id());
+                        }
+                        return Err(error);
                     }
-                    return Err(error);
+                    if let ImportSource::Browser(path) = source {
+                        self.accepted_browser_audio.push(path);
+                    }
                 }
             }
             // All paths reaching here are committed. Undo and redo now own

@@ -523,7 +523,7 @@ fn sampler_handoff_guards_drafts_and_leaves_arrangement_intact() {
     let mut patch = studio.sampler.save();
     patch["reverse"] = json!(true);
     studio.sampler.restore(&patch).unwrap();
-    studio.open_sample(path.clone(), &s);
+    studio.open_sample_from(path.clone(), &s, true);
     assert!(studio.dialog_open() && studio.exclusive());
     studio.switch(None);
     studio.open_selected_midi(&s);
@@ -544,11 +544,13 @@ fn sampler_handoff_guards_drafts_and_leaves_arrangement_intact() {
     let (studio, s) = h.state_mut();
     assert!(!studio.exclusive());
     assert_eq!(studio.sampler.save(), patch);
-    studio.open_sample(path.clone(), s);
+    assert_eq!(studio.take_browser_loads(), [None, None]);
+    studio.open_sample_from(path.clone(), s, true);
     studio.sampler.restore(&patch).unwrap();
     studio.confirm_sample(s);
     assert!(studio.status.contains("changed"));
-    studio.open_sample(path.clone(), s);
+    assert_eq!(studio.take_browser_loads(), [None, None]);
+    studio.open_sample_from(path.clone(), s, true);
     h.run_steps(4);
     h.get_by_label("Replace sample").click();
     h.run_steps(4);
@@ -559,9 +561,39 @@ fn sampler_handoff_guards_drafts_and_leaves_arrangement_intact() {
         std::thread::sleep(Duration::from_millis(5));
         studio.poll(s);
     }
+    assert_eq!(studio.take_browser_loads(), [Some(path), None]);
+    assert_eq!(studio.take_browser_loads(), [None, None]);
     assert!(Arc::ptr_eq(&before, s.document()));
     assert_eq!(s.undo_len(), 0);
     assert!(!studio.exclusive());
+}
+
+#[test]
+fn browser_pad_acknowledgement_requires_successful_current_assignment() {
+    let case = Case::new();
+    let path = case.0.join("hit.wav");
+    std::fs::create_dir_all(&case.0).unwrap();
+    print::write(&path, &[[0.1; 2]; 4800], 48000).unwrap();
+    let mut studio = Studio::default();
+    let finish = |studio: &mut Studio| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while studio.pad_loading() {
+            assert!(Instant::now() < deadline);
+            studio.drums.poll();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        studio.take_browser_loads()
+    };
+    studio.load_pad(case.0.join("missing.wav"), 48000, 0, true);
+    assert_eq!(finish(&mut studio), [None, None]);
+    studio.load_pad(path.clone(), 48000, 0, true);
+    studio.drums.revision += 1;
+    assert_eq!(finish(&mut studio), [None, None]);
+    studio.load_pad(path.clone(), 48000, 0, false);
+    assert_eq!(finish(&mut studio), [None, None]);
+    studio.load_pad(path.clone(), 48000, 0, true);
+    assert_eq!(studio.take_browser_loads(), [None, None]);
+    assert_eq!(finish(&mut studio), [None, Some(path)]);
 }
 
 #[test]

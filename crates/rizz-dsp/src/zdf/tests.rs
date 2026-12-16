@@ -1,6 +1,113 @@
 use super::*;
 use crate::alloc_guard::assert_no_alloc;
 
+#[test]
+fn mono_tick_retains_inactive_second_section_at_192k() {
+    let make = || {
+        let mut pair = [Zdf::prepare(192000), Zdf::prepare(192000)];
+        pair[0].sections[1].low = 0.5;
+        pair[1].sections[1].low = -0.25;
+        pair
+    };
+    let mut pair = make();
+    let mut scalar = make();
+    assert_no_alloc(|| {
+        let mut p = params(Mode::Low);
+        for cascade in [false, true] {
+            p.cascade = cascade;
+            let expected = scalar.each_mut().map(|f| f.process(0.25, p));
+            let actual = Zdf::process_pair(&mut pair, [0.25; 2], p);
+            assert_eq!(actual.map(f32::to_bits), expected.map(f32::to_bits));
+            assert_eq!(actual[0] != actual[1], cascade);
+        }
+    });
+}
+
+#[test]
+fn held_coefficients_match_scalar_across_resets_and_adjacent_keys() {
+    let mut pair = [48000; 2].map(Zdf::prepare);
+    let mut scalar = [48000; 2].map(Zdf::prepare);
+    assert_no_alloc(|| {
+        let mut p = params(Mode::Low);
+        for (hz, db) in [
+            (800., 12.),
+            (800., 12.),
+            (800_f32.next_up(), 12.),
+            (800., 12_f32.next_up()),
+            (f32::NAN, -0.),
+            (20., 0.),
+            (20000., 36.),
+        ] {
+            p.cutoff_hz = hz;
+            p.drive_db = db;
+            for f in pair.iter_mut().chain(&mut scalar) {
+                f.reset();
+            }
+            for i in 0..128 {
+                let input = if i == 0 { [0.125, -0.25] } else { [-0., 0.] };
+                let expected: [f32; 2] = std::array::from_fn(|ch| scalar[ch].process(input[ch], p));
+                let actual = Zdf::process_pair(&mut pair, input, p);
+                assert_eq!(actual.map(f32::to_bits), expected.map(f32::to_bits));
+            }
+        }
+    });
+}
+
+#[test]
+fn stereo_pair_matches_scalar_after_divergence_and_cascade_changes() {
+    for rates in [[44100, 44100], [48000, 48000], [44100, 48000]] {
+        let mut pair = rates.map(Zdf::prepare);
+        let mut scalar = rates.map(Zdf::prepare);
+        assert_no_alloc(|| {
+            for mode in [
+                Mode::Low,
+                Mode::High,
+                Mode::Band,
+                Mode::Peak,
+                Mode::Notch,
+                Mode::Ladder,
+                Mode::Comb,
+                Mode::Formant,
+            ] {
+                for f in pair.iter_mut().chain(&mut scalar) {
+                    f.reset();
+                }
+                for i in 0..800 {
+                    let mut p = params(mode);
+                    p.cutoff_hz = 20. + (i * 37 % 19980) as f32;
+                    p.resonance = (i % 101) as f32 / 100.;
+                    p.drive_db = if i < 80 { 0. } else { 12. };
+                    p.cascade = !(210..420).contains(&i);
+                    let x = match i {
+                        100 => f32::NAN,
+                        101 => f32::INFINITY,
+                        102 => f32::from_bits(1),
+                        _ => ((i % 71) as f32 - 35.) / 40.,
+                    };
+                    let input = [
+                        x,
+                        if (200..250).contains(&i) || i > 700 {
+                            -x
+                        } else {
+                            x
+                        },
+                    ];
+                    let expected: [f32; 2] =
+                        std::array::from_fn(|ch| scalar[ch].process(input[ch], p));
+                    let actual = Zdf::process_pair(&mut pair, input, p);
+                    assert_eq!(actual.map(f32::to_bits), expected.map(f32::to_bits));
+                    for (a, b) in pair.iter().zip(&scalar) {
+                        for (s, t) in a.sections.iter().zip(b.sections) {
+                            assert_eq!(s.band.to_bits(), t.band.to_bits());
+                            assert_eq!(s.low.to_bits(), t.low.to_bits());
+                        }
+                    }
+                }
+            }
+        });
+    }
+}
+
 fn params(mode: Mode) -> FilterParams {
     FilterParams {
         mode,

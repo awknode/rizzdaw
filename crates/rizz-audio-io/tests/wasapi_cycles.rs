@@ -12,10 +12,13 @@
 #![cfg(windows)]
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use rizz_audio_io::{AudioIo, AudioIoConfig, AudioRenderer, AudioSettings, IoState};
+use rizz_audio_io::{
+    AudioIo, AudioIoConfig, AudioIoError, AudioRenderer, AudioSettings, CallbackTiming, IoState,
+};
 use rizz_core::engine_api::EngineStatus;
 
 /// Silent renderer: the cheapest legal engine stand-in.
@@ -44,12 +47,12 @@ fn assert_two_phase_slope(label: &str, after_50: u32, after_150: u32) {
 }
 
 fn controller() -> AudioIo {
-    AudioIo::with_cpal(
-        Box::new(Silence),
-        Arc::new(EngineStatus::new()),
-        AudioIoConfig::default(),
-    )
-    .expect("WASAPI host available")
+    controller_with_status(Arc::new(EngineStatus::new()))
+}
+
+fn controller_with_status(status: Arc<EngineStatus>) -> AudioIo {
+    AudioIo::with_cpal(Box::new(Silence), status, AudioIoConfig::default())
+        .expect("WASAPI host available")
 }
 
 fn open_default(io: &mut AudioIo) {
@@ -62,6 +65,41 @@ fn open_default(io: &mut AudioIo) {
     );
 }
 
+// Counting renderer calls alone would also count the Null driver. Bind to
+// this hardware generation only, and poll for faults *before* closing it.
+// Never use this wait in the fast-drop or immediate recovery probes.
+fn ordinary_cycle(io: &mut AudioIo, settle_ms: u64) {
+    let timing = Arc::new(CallbackTiming::default());
+    open_default(io);
+    let start = Instant::now();
+    let timeout = Duration::from_secs(5);
+    while !io.try_measure(timing.clone()) {
+        assert!(start.elapsed() < timeout, "could not bind output probe");
+        sleep(Duration::from_millis(1));
+    }
+    sleep(Duration::from_millis(settle_ms));
+    loop {
+        io.poll();
+        assert!(
+            matches!(io.state(), IoState::Running { .. }) && !timing.interrupted(),
+            "output failed or restarted: {:?}",
+            io.state()
+        );
+        if timing.frames.load(Relaxed) > 0 {
+            break;
+        }
+        assert!(
+            start.elapsed() < timeout,
+            "no nonempty hardware output callback"
+        );
+        sleep(Duration::from_millis(1));
+    }
+    io.close();
+    // Closing deliberately interrupts the probe when Null takes over.
+    let summary = timing.summary();
+    assert!(!summary.null && summary.frames > 0, "{summary:?}");
+}
+
 /// R-PERF/WASAPI verification: 150 open/close cycles on the default output
 /// must not grow the process handle count beyond measurement noise. The
 /// T-158 audit flagged event/command handle lifetime in the vendored cpal;
@@ -69,14 +107,13 @@ fn open_default(io: &mut AudioIo) {
 #[test]
 #[ignore]
 fn wasapi_output_cycles_do_not_leak_handles() {
-    let mut io = controller();
+    let status = Arc::new(EngineStatus::new());
+    let mut io = controller_with_status(status.clone());
 
     // Warmup: first-open one-time costs (COM apartment, enumeration caches)
     // must not count as growth.
     for _ in 0..5 {
-        open_default(&mut io);
-        sleep(Duration::from_millis(30));
-        io.close();
+        ordinary_cycle(&mut io, 30);
     }
     sleep(Duration::from_millis(200));
     let baseline = handle_count();
@@ -85,9 +122,7 @@ fn wasapi_output_cycles_do_not_leak_handles() {
     let mut after_50 = 0;
     let mut after_150 = 0;
     for cycle in 0..150 {
-        open_default(&mut io);
-        sleep(Duration::from_millis(20));
-        io.close();
+        ordinary_cycle(&mut io, 20);
         if cycle == 49 {
             sleep(Duration::from_millis(300));
             io.poll();
@@ -105,6 +140,12 @@ fn wasapi_output_cycles_do_not_leak_handles() {
     }
     assert_two_phase_slope("output open/close", after_50, after_150);
     drop(io);
+    let observed = status.snapshot();
+    eprintln!(
+        "output warmup + measured cycles: xruns={}",
+        observed.xrun_count
+    );
+    assert!(!observed.fault_reset, "output renderer fault");
 }
 
 /// Rejected device configurations must fail cleanly every time, without
@@ -127,7 +168,10 @@ fn wasapi_rejected_open_cycles_stay_clean() {
             sample_rate: None,
             buffer_size: None,
         };
-        assert!(io.open(missing).is_err(), "unknown device must be rejected");
+        assert!(
+            matches!(io.open(missing), Err(AudioIoError::DeviceNotFound(id)) if id == "no-such-endpoint-id"),
+            "expected missing endpoint rejection"
+        );
         assert!(
             matches!(io.state(), IoState::Lost { .. }),
             "rejected open enters Lost, got {:?}",
@@ -140,6 +184,7 @@ fn wasapi_rejected_open_cycles_stay_clean() {
             sleep(Duration::from_millis(300));
             io.poll();
             after_50 = handle_count();
+            eprintln!("rejected open/recovery: cycle 50 handles {after_50}");
         } else if cycle == 149 {
             sleep(Duration::from_millis(300));
             io.poll();
@@ -164,6 +209,7 @@ fn controller_create_drop_cycles_are_clean() {
         if cycle == 49 {
             sleep(Duration::from_millis(300));
             after_50 = handle_count();
+            eprintln!("controller create/drop: cycle 50 handles {after_50}");
         } else if cycle == 149 {
             sleep(Duration::from_millis(300));
             after_150 = handle_count();
@@ -196,6 +242,7 @@ fn wasapi_drop_without_close_is_clean() {
             if cycle == 50 {
                 sleep(Duration::from_millis(500));
                 after_50 = handle_count();
+                eprintln!("{variant}: cycle 50 handles {after_50}");
             }
         }
         sleep(Duration::from_millis(500));

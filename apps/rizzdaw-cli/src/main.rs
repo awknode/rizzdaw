@@ -51,6 +51,7 @@ USAGE:
     rizzdaw-cli align <reference.wav> <recorded.wav>
     rizzdaw-cli new-song <new-folder> [--bars N] [--bpm N] [--root N] [--scale major|minor] [--swing N]
     rizzdaw-cli new-song --style ID [--key KEY] [--bars N] [--seed N] --out <new-folder>
+    rizzdaw-cli style dubstep --out <new-folder> [--key Fm|Em|Gm] [--seed N]
     rizzdaw-cli render <project.rizz> <out.wav> [--block N] [--rate R] [--range BARS] [--pcm24] [--plugin-cache FILE]
     rizzdaw-cli validate <project.rizz>
     rizzdaw-cli info <project.rizz>
@@ -133,6 +134,8 @@ SCAN-PLUGINS:
     Without arguments, scans the standard CLAP search paths using the scan
     cache and prints a summary. The --one/--out form is the crash-isolated
     child probe protocol and normally is launched by the parent scanner.
+    --isolated-file ABSOLUTE_MODULE --cache ABSOLUTE_PRIVATE_CACHE.json
+    scans only that binary. Use a separate cache: unrelated entries are pruned.
 
 EXIT CODES:
     0   success
@@ -175,6 +178,7 @@ fn run() -> u8 {
         }
         Some("analyze") => return analyze::run(&argv[1..]),
         Some("listen") => return review::listen::run(&argv[1..]),
+        Some("workshop-report") => return review::workshop::run(&argv[1..]),
         Some("critique") => return critique::run(&argv[1..]),
         Some("review") => return review::run(&argv[1..]),
         Some("style") => return style::run(&argv[1..]),

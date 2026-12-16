@@ -22,6 +22,8 @@ struct Row {
     path: String,
     name: String,
     tags: String,
+    genre: Option<String>,
+    character: Option<String>,
     bpm: Option<f64>,
     key: Option<String>,
     category: String,
@@ -73,9 +75,13 @@ fn add_native(items: &mut Vec<Sample>) {
         s.category = category.into();
         s.tags = tags.into();
         s.factory = true;
-        if matches!(kind, SoundKind::Style(_)) {
-            s.key = "Dm Am".into();
-            s.bpm = Some(114.);
+        if let SoundKind::Style(id) = kind {
+            let (keys, bpm) = match id {
+                "dubstep" => ("Fm Em Gm", 140.),
+                _ => ("Dm Am", 114.),
+            };
+            s.key = keys.into();
+            s.bpm = Some(bpm);
         }
         s.index_metadata();
         items.push(s);
@@ -124,6 +130,13 @@ fn add_native(items: &mut Vec<Sample>) {
         "Glass Orchard",
         "study light · Dm Am · 114 BPM · new song",
     );
+    add(
+        SoundKind::Style("dubstep"),
+        "Styles",
+        "Dubstep · Pressure Lock",
+        "dubstep half-time wobble · Fm Em Gm · 140 BPM · 64 bars · new song",
+    );
+    items.extend(rizz_dsp::forge::presets::ALL.iter().map(Sample::forge));
 }
 
 fn kind(relative: &str) -> Option<SoundKind> {
@@ -136,6 +149,77 @@ fn kind(relative: &str) -> Option<SoundKind> {
     }
 }
 
+/// Accept a whole tonic token only. In particular, never guess a root from
+/// the first letter of a word or from the first of several catalog keys.
+fn tonic(token: &str) -> Option<i8> {
+    let mut chars = token.trim().chars();
+    let root: i8 = match chars.next()?.to_ascii_uppercase() {
+        'C' => 0,
+        'D' => 2,
+        'E' => 4,
+        'F' => 5,
+        'G' => 7,
+        'A' => 9,
+        'B' => 11,
+        _ => return None,
+    };
+    let root = match chars.clone().next() {
+        Some('#' | '♯') => {
+            chars.next();
+            root + 1
+        }
+        Some('b' | 'B' | '♭') => {
+            chars.next();
+            root - 1
+        }
+        _ => root,
+    };
+    let suffix = chars.as_str();
+    ["", "m", "min", "maj", "minor", "major"]
+        .iter()
+        .any(|s| suffix.trim_start().eq_ignore_ascii_case(s))
+        .then_some(root.rem_euclid(12))
+}
+
+pub(super) fn tuning(item: &Sample, key: u8) -> super::Tuning {
+    use super::Tuning;
+    const UNPITCHED: &[&str] = &[
+        "unpitched",
+        "atonal",
+        "noise",
+        "drum",
+        "drums",
+        "kick",
+        "snare",
+        "clap",
+        "hat",
+        "hats",
+        "hihat",
+        "shaker",
+        "rim",
+        "cymbal",
+        "crash",
+        "perc",
+        "percussion",
+    ];
+    // Percussive files sometimes carry the key of the surrounding pack.
+    if item.category == "Kits"
+        || [&item.name, &item.tags, &item.directory]
+            .into_iter()
+            .any(|field| {
+                field
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|word| UNPITCHED.iter().any(|tag| word.eq_ignore_ascii_case(tag)))
+            })
+    {
+        return Tuning::Unpitched;
+    }
+    let Some(root) = tonic(&item.key) else {
+        return Tuning::Unknown;
+    };
+    Tuning::Shift(((key % 12) as i8 - root + 6).rem_euclid(12) - 6)
+}
+
 fn user_item(path: &str, relative: &str) -> Option<Sample> {
     let mut sample = Sample::new(path.to_owned(), relative);
     sample.kind = kind(relative)?;
@@ -145,7 +229,10 @@ fn user_item(path: &str, relative: &str) -> Option<Sample> {
     {
         sample.kind = SoundKind::Rack;
     }
-    let parts: Vec<_> = relative
+    // Normalize before splitting: a Unicode accidental is part of the key,
+    // never a delimiter after a natural. Keep the original import path.
+    let normalized = relative.replace('♯', "#").replace('♭', "b");
+    let parts: Vec<_> = normalized
         .split(|c: char| !c.is_alphanumeric() && c != '#')
         .collect();
     let has = |tag| parts.iter().any(|p| p.eq_ignore_ascii_case(tag));
@@ -165,6 +252,7 @@ fn user_item(path: &str, relative: &str) -> Option<Sample> {
         _ => return None,
     }
     .into();
+    let mut ambiguous = false;
     for token in parts {
         let lower = token.to_lowercase();
         if let Ok(bpm) = lower.trim_end_matches("bpm").parse::<u16>()
@@ -172,14 +260,13 @@ fn user_item(path: &str, relative: &str) -> Option<Sample> {
         {
             sample.bpm = Some(f64::from(bpm));
         }
-        if matches!(lower.as_bytes().first(), Some(b'a'..=b'g'))
-            && matches!(
-                &lower[1..],
-                "" | "m" | "#" | "#m" | "b" | "bm" | "min" | "maj"
-            )
-        {
+        if tonic(token).is_some() {
+            ambiguous |= !sample.key.is_empty() && !sample.key.eq_ignore_ascii_case(token);
             sample.key = token.into();
         }
+    }
+    if ambiguous && sample.kind == SoundKind::Audio {
+        sample.key.clear();
     }
     sample.index_metadata();
     Some(sample)
@@ -263,9 +350,15 @@ impl Index {
         };
         sample.name = row.name;
         sample.tags = row.tags;
+        sample.genre = row.genre.unwrap_or_default();
+        sample.character = row.character.unwrap_or_default();
         sample.category = row.category;
         sample.bpm = row.bpm.filter(|b| (20.0..=999.0).contains(b));
-        sample.key = row.key.unwrap_or_default();
+        sample.key = row
+            .key
+            .unwrap_or_default()
+            .replace('♯', "#")
+            .replace('♭', "b");
         sample.index_metadata();
         Some(sample)
     }

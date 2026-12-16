@@ -357,7 +357,7 @@ fn handles(
                 else {
                     return;
                 };
-                if !(0. <= low && low <= base && base <= high && high <= 1.) {
+                if !crate::vm::parameter::valid_span(&desc, [low, base, high]) {
                     return;
                 }
                 let point = |v| {

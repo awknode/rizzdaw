@@ -169,6 +169,63 @@ impl<'a> Drafts<'a> {
         Ok(rise.doc)
     }
 
+    /// Enroll generated clips and patches in the same transaction as edits
+    /// made later in the recipe. Repeated dry drums are printed only once.
+    pub(super) fn section(
+        &mut self,
+        doc: &Document,
+        index: usize,
+        action: &Value,
+        remaining: &mut usize,
+    ) -> std::result::Result<Document, String> {
+        let crate::style::Arrangement {
+            doc: mut next,
+            instruments,
+        } = crate::style::section(doc, action)?;
+        let added = &next.tracks()[doc.tracks().len()..];
+        let mut cost = instruments.len();
+        let mut assets = BTreeMap::new();
+        for track in added {
+            let fields: Value = serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))
+                .map_err(|e| e.to_string())?;
+            // Repeated rises share one automate edit per destination lane.
+            cost += 1
+                + track.clips().len()
+                + track.devices().len()
+                + fields[rizz_engine::forge_node::lanes::KEY]["lanes"]
+                    .as_array()
+                    .map_or(0, Vec::len)
+                + fields[rizz_engine::modulators::KEY]["modulators"]
+                    .as_array()
+                    .map_or(0, Vec::len);
+            for clip in track.clips() {
+                if !doc.media().contains_key(&clip.media())
+                    && let std::collections::btree_map::Entry::Vacant(entry) =
+                        assets.entry(clip.media())
+                {
+                    let asset = edit::riser::Asset::section(track.id(), clip.clone())?;
+                    entry.insert(asset);
+                }
+            }
+        }
+        *remaining = remaining
+            .checked_sub(cost.saturating_sub(1))
+            .ok_or("Expanded style exceeds the recipe action limit")?;
+        for asset in assets.into_values() {
+            next = asset.stage(next)?;
+            self.sources.push((index, asset));
+        }
+        for (owner, slot) in instruments {
+            self.active.push(Draft {
+                index,
+                owner,
+                slot,
+                score: None,
+            });
+        }
+        Ok(next)
+    }
+
     pub(super) fn preflight(&self, doc: &Document, mut remaining: u64) -> Result<()> {
         let factory = DspProcessorFactory::new();
         let host = ProjectForge::new(Path::new(""), &BuiltinParamCodec, &factory);
@@ -179,7 +236,7 @@ impl<'a> Drafts<'a> {
             remaining = remaining.checked_sub(cost).ok_or_else(|| {
                 super::invalid_action(
                     *index,
-                    "riser: generated audio and inputs exceed 64 MiB per recipe".into(),
+                    "generated audio and inputs exceed 64 MiB per recipe".into(),
                 )
             })?;
         }
@@ -216,13 +273,21 @@ impl<'a> Drafts<'a> {
     }
 
     pub(super) fn changed(&self) -> bool {
-        !self.active.is_empty()
+        !self.active.is_empty() || !self.sources.is_empty()
     }
 
     /// Tempo belongs to every score's render key. Validate against the old
     /// clock, then preflight and print just once at the final tempo. Even at
     /// the minimum rate, seven 30-second tails exceed the recipe budget.
-    pub(super) fn retime(&mut self, doc: &Document, index: usize) -> Result<()> {
+    pub(super) fn retime(&mut self, doc: &mut Arc<Document>, index: usize) -> Result<()> {
+        // A later tempo action changes the duration of staged media too.
+        // Refresh even if the final tempo equals the original one.
+        for (at, asset) in &self.sources {
+            let next = asset
+                .stage((**doc).clone())
+                .map_err(|e| super::invalid_action(*at, e))?;
+            *doc = Arc::new(next);
+        }
         if doc.tempo() == self.original.tempo() {
             return Ok(());
         }

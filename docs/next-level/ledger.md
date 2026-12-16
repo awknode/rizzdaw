@@ -85,7 +85,7 @@ scheduled separately, at most four jobs across the host.
 | Card | Task | Builder | Review | State | Scope / evidence |
 |---|---|---|---|---|---|
 | Q1 | T-210 | I | A | accepted | [Independent review](../evidence/T-210-review-linux.md) `a94ba05` → `b4f9aca` + locks `f7741f7`; both locked gates check the separate manifests; 6 perf tests and 16 standalone journeys passed |
-| Q2 | T-211 | F → A | A | review | [Re-review](../evidence/T-211-review-linux.md) `87b2454` → `b204ff3` separate post-play and first-packet recorder slopes. [Probe review](../evidence/nl1-audition-review.md) passed. Both 150-cycle runs require WASAPI evidence |
+| Q2 | T-211 | F → A | A | review | [Re-review](../evidence/T-211-review-linux.md) `b204ff3` separate post-play and first-packet slopes. Shared process probes `a5f84cdf`, output callback and PCM validation `a2d29feb` → `ff8524f5`. Both 150-cycle runs require WASAPI evidence |
 | Q3 | T-212 | F | A | accepted | Linux: `28743e5`, pins `bf13256`, [approval](../evidence/T-212-review-linux.md) `215cd3a`; 74 pristine, 9 pinned at `fa8e817`. Native WASAPI priority checks remain open |
 | Q4 | T-213 | A | A | blocked | Math policy proposed; awaiting owner decision |
 | Q5 | T-214 | F | F | accepted | Instrumentation: `41eb63e`, help `20c6107`, [real report](../evidence/T-214-linux.md) `a507d16`, [re-review](../evidence/T-214-review-linux.md) `88bf824` → `f0fe11f`. Null run correctly rejected. Physical WASAPI gate open |
@@ -133,6 +133,27 @@ Compare `crates/rizz-engine/{tests/routing.rs,tests/routing_time.rs,src/mix/dsp/
 against `745e4ab` before every routing merge. B cards only add tests.
 
 ### Storage and restart policy
+
+The [frontend consumption matrix](frontend-consumption.md) identifies shared
+models, controller calls and adapters. Use it for the Linux and Rune handoff.
+
+For the Linux gate install both Windows Rust targets for the pinned compiler
+(`rustup target add x86_64-pc-windows-msvc x86_64-pc-windows-gnu`) and a
+MinGW-w64 x86-64 C compiler, assembler, headers and archiver. On Debian use
+`gcc-mingw-w64-x86-64-posix`, `binutils-mingw-w64-x86-64` and
+`mingw-w64-x86-64-dev`. Fetch locked dependencies for the workspace,
+`benches/perf` and `tests/journeys` before running offline.
+`bash scripts/check-windows-targets.sh` runs the cross-target stage of
+`scripts/check-linux.sh`. `msvc` and `gnu` select individual diagnostics.
+Keep all four checks for a full pass. `--all-targets` typechecks tests,
+including ignored `cfg(windows)` cases. Conflicting externs are errors.
+
+`nl1-win-msvc-cabbce6317` passed the seven-package MSVC metadata subset at
+`cabbce63171f446a3b57c97339059ca143aa56dd`. The GNU workspace, perf and GUI
+journey checks cover packages requiring target C or assembly via `zstd-sys`
+and `blake3`. Native MSVC linking, execution, plugin windows, actual device
+lifecycle, driver errors, display scaling and the physical soak still require
+the [Windows worksheet](../handoff/next-level-nl1-windows.md).
 
 Use [task_tree.py](task_tree.py) for new checkouts. The first 15 task trees
 occupied 478 MiB together; a complete checkout measured 188 MiB. Shared Git
@@ -312,7 +333,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | U3 | T-266 | A | A | accepted | `71a4fa9` registry help and offline guide packaging. Hover, F1 and registry coverage passed. 16 offline anchors checked; [review](../evidence/nl1-playback-host-review.md) `ea09167` |
 | U5 | T-267 | A → lead | A | accepted | [Relative drag review](../evidence/nl1-snapshot-review.md) and [rack controls review](../evidence/nl1-rack-controls-review.md). All 11 targeted results confirmed on `5b3f25d`, including `7b0040c` exact percentage entry and reset. V10 consumes shared controls for the Forge editor |
 | U1 | T-268 | F → A | A | accepted | [Factory chooser review](../evidence/nl1-shelf-review.md). Eight startup tests passed at `6409db5`, including Signal Hill full mix, real companion preview, creation and target protection. [First-run guide](../first-run.md) |
-| U2 | T-269 | F → A | A | active | [Keyboard preview and cancellation](../evidence/nl1-boundaries-listening.md) `edaabb0` passed Space, clean Enter, project changes and late preview checks. Forge discovery available at `b9e405f`; audition and application pending |
+| U2 | T-269 | F → A | A | accepted | `159aa785` → `6439973b`. [Browser and bounded decode](../evidence/T-269-review-linux.md) passed: 51 media and 46 desktop tests, plus the integrated UI and [Forge handoff](../evidence/T-284-review-linux.md) |
 | M5 | T-270 | A | lead | accepted | [Flow project limit, discovery](../evidence/nl1-boundaries-review.md), [rack automation](../evidence/nl1-rackcurve-review.md) `7304e93` and [Forge integration](../evidence/T-276-review-linux.md) `6bfc35a` passed, including 6 generators and legacy lane bytes |
 | M3 | T-271 | A | lead | accepted | [Recording and playback](../evidence/nl1-rack-lanes-host-review.md) `91f8f92`: 139 passed, one ignored. Monitor expiry, 512-frame playback and dormant mappings passed. `546f3aa` passed stale pass rejection, fresh session epoch and final lane deletion after reopen |
 | X6 | T-272 | A | lead | review | NL2 `93f9dd7` [image rejection and latency](../evidence/nl2-effects-review-linux.md) passed through 192 kHz. Factory integration pending |
@@ -320,18 +341,26 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
 | X10 | T-275 | F → A | lead | review | NL2 `5021ff4` verified [live mixer readings](../evidence/nl2-effects-review-linux.md) for six dynamics types, including keyed and prepared playback. 336 passed, one ignored |
 | V9 | T-276 | F → A | Effects + Audio | accepted | [Review](../evidence/T-276-review-linux.md): 66 registry tests, 209 combined passes at `2d5d355`, 170 CLI passes and both MCP probes at `6bfc35a`. Saved edits and reprints, all controls, rack mappings and graph guards |
-| V13 | T-277 | A | Audio | active | Studio: [third optimization](../evidence/T-277-review-linux.md) reaches 3.915% J1 callback load. 25.403× offline remains short of 40×. Heavy averages 13.653 ms |
+| V13 | T-277 | A | Audio + Studio | active | [Low pair](../evidence/T-277-review-linux.md) `80450411`: J1 median 40.756×, 2.441% core, one miss; Heavy max 29.066 ms. 20 stereo files and 243 hashes identical. Combined tail benchmark, automation guard and stereo tests at `65353cb6` await verification |
 | K2 | T-278 | F → A | Studio | review | NL2 `8021bdc` scale lock, raw releases, fold, degree transpose and medium-width Generate access |
 | K3 | T-279 | F → A | Studio | review | NL2 `90bfdf7` chord stamps, pentatonic triads, progressions and strum |
 | K6 | T-280 | F → A | Studio | review | NL2 `167700d` step editing, project-scoped drafts and round trip. Slide waits on K4 |
 | K9 | T-281 | F → A | Studio | review | NL2 `9af59bf` variation compare, distinct alternates, F1–F3 and undo |
 | V12 | T-282 | F → A | lead | accepted | [Factory bank review](../evidence/T-282-review-linux.md) `0d377bf` → `e64baae2`: 384 renders, 128 named presets, 48 with performance mappings, 84 discovery checks and both MCP probes |
 | M4 | T-283 | lead | Studio | accepted | [Desktop automation](../evidence/T-283-review-linux.md) `54e29ea` → `500b861`: 108 tests passed. Selector, interpolation, verified print and undo, reopen, replacement and cache reclamation covered |
-| V10 | T-284 | F → A | lead | active | Effects: Simple, Oscillators, Filter and Mod pages with visual captures. Registration `ab0faac` on `cd34ad1` |
+| V10 | T-284 | F → A | lead | accepted | `3af998cc` → `26f2a919`. [Four reviewed pages and guarded drafts](../evidence/T-284-review-linux.md) passed; 135 host checks passed on `901a40a5`, two external fixtures ignored |
 | A7 | T-285 | lead | Audio | accepted | [Sound design review](../evidence/T-285-review-linux.md) `a9c84a4`: 154 passed, one ignored. All eight interior rates passed. Activation beat diagnostic remains biased. |
-| G1 | T-286 | Studio + lead | A | active | `db74442c` validates Forge and M5 inputs. `31650a9d` adds native song creation. `b167413` registers Pressure Lock with 47 placements. J2 verification pending |
-| A6 | T-287 | Studio | lead | active | Model-agnostic agent trials and offline replay at `c1ad7c3` after A7. Live trials outstanding |
-| A9 | T-288 | F → A | lead | active | Agent guide and MCP extension based on `c1ad7c3` after A7 |
+| G1 | T-286 | Studio + lead | A | active | `ba57369b` → `58ca3a32`. [Both J2 drops](../evidence/T-286-pressure-linux.md) passed, repeated masters identical. Welcome preview and cancellation passed on `901a40a5`. Human genre listening pending |
+| A6 | T-287 | Studio → Effects | lead | active | `d16fb0d8` → `cde7f81d`. 33 offline tests; scripted [J3](../evidence/T-286-pressure-linux.md) and [J7](../evidence/T-287-routing-linux.md) passed. Actual model trials outstanding |
+| A9 | T-288 | F → A | lead | accepted | [CR-018](../changes/CR-018.md) `a39a63ca` → `9ce1b459`. [Saved-copy review](../evidence/T-288-review-linux.md): 24 Python tests, 7 release workshop tests, both real stdio probes and stale suggestion checks passed |
+| A8 | T-289 | Effects + lead | Audio + Studio | review | NL2 only, `95f6477a` from `068d7811`. Eight dry-run plans matched the fixture; all eight compressed copies reopened as no-ops on `1825da79` |
+| G2 | T-290 | Audio + lead | Effects | review | NL2 only, `54944bd5` from `ba57369b`. Glass Viaduct: compiled registration, Roller insertion, repeated seed 7 masters and Reese movement passed on `1825da79` |
+| D1 | T-291 | Studio | Audio | review | `0f2b4f39` → `b2767967`. Five guides and the Make it wobble tour. Site build and keyboard checks passed. G7 showcase and Windows captures outstanding |
+| G3 | T-292 | Studio + lead | Audio | review | NL2 `3cfc64a9` from `800e9fbf`. House, techno and UK garage. K7 schedules, generation, blank inserts and repeated renders passed at `ac5f9ca7` |
+| G4 | T-293 | Effects + lead | Audio | review | NL2 `a65a2d7c` from `800e9fbf`. Trap and future bass, pitch steps before K4. Generation, blank inserts and repeated renders passed at `ac5f9ca7` |
+| K5 | T-294 | Audio + lead | Studio + Effects | active | NL2 `b19b1684` passed 86 persistence and 29 CLI agent tests. Desktop and engine test compilation failed. Linked media reference fix `3751c994` and test lifetime fix `70027cf4` in verification |
+| K4 | T-295 | Studio | Audio | review | NL2 `89531c3b` from `800e9fbf`. Pattern v2 draft, schema and fixture. 16 offline cases. Revised transition timing, ownership, downgrade and event budgets await review. Playback and editing pending |
+| G5 | T-296 | Effects | Audio | active | NL2 `cd981cf6` from `800e9fbf`. Lo-fi, synthwave and ambient studies reviewed. Keys bus, stochastic noise and K5 Arp support pending |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -1016,3 +1045,206 @@ The published preview remains `cd34ad1` (52/64).
 `500b861` integrates the verified automation worker, seven direct controls,
 the Flow graph and the last-touch selector. The local count includes V12,
 A7 and M4 since `cd34ad1`. The next full preview gate is still required.
+
+### Published `068d7811` · 55/64 NL1 · 2026-12-15
+
+The 23-stage Linux gate `nl1-gate-068d781190` passed on
+`068d781190f8289186d45c14f54674f9955ba09b`. The audit checked live
+ancestry, the three frozen routing test blobs, the required regressions
+and the SHA on each stage log. A fast-forward push and `git ls-remote`
+confirmed this exact preview; `main` remained `745e4ab7`.
+
+Workspace: 1,954 passed, 0 failed, 34 ignored. Also passed: 85 fault tests,
+six performance tests, 18 desktop journeys, five release Forge checks and
+one motion profile. Both MCP probes passed. All 128 presets rendered at
+C1/C3/C5 (384 stereo bars). Render parity: 80 renders, 120 comparisons.
+Afterglow matched at 64, 512 and 4,096 frames per block with PCM24 SHA-256
+`90629d6cf3f8682c27274705f4c2d896eb5d26df45f05e369c6f42494844d6af`.
+Windows device and multi-monitor acceptance is pending.
+
+After the preview and task refs were confirmed, individual dry runs and
+SHA-pinned `retire_tree.py --retire` checks released T-283 `54e29eaa` and
+T-285 `a9c84a48` (109,160 KiB combined). Both branches remain. T-282 was
+retained because its checkout still has `AUTO_MERGE` metadata.
+
+### Desktop and style staging · 2026-12-15
+
+The first V10 host run `nl1-forgehost-a1a570737c` at `fd3dc597` passed
+formatting and strict Clippy, 137 test executions, zero failures and two
+ignored. This includes all four desktop tests for preset round trips,
+cancellation and conversion, verified edit and reopen, and stale work.
+Independent review of the UI captures identified a one-based filter graph
+binding error. `5a449001` fixes the two panel indices. `6ad98a3e` allows
+clearing a pending Shaper edit. `cfdbe465` adds contextual registry help.
+The combined V10/U2/G1 checks target Git tree
+`bba589eba9e019f9a2486929300dfcd7f0cba579`. These are task builds.
+
+### Draft guards and saved-copy review · 2026-12-15
+
+`nl1-studiomix-be8ef11f78`: 206 passed, seven failed, five ignored.
+The release-only standalone Drop test created and reopened both 32-bar
+scores, and the welcome test played the first drop. Corrected Filter
+captures show independent low/high curves at 800/125 Hz. The full seed-7
+J2 run on `41e9ef9e` failed: 18/24 snares, 5/24 rate bars, 52/54 matched
+kicks, 149 extras and 20 passing dips. The saved project revision stayed
+stable. No scoring thresholds were changed for the next mix.
+
+`nl1-draftretry-c6c8dfbe2f` on `5ed8c471` + `f0b82dd5` passed 97, failed
+one and ignored two. Both saved-audio fixtures and all UI tests passed;
+the deferred Forge browser draft did not open at the expected frame.
+The next guard tests include an actual WAV and late style completion.
+
+`nl1-workshop-e392105c4d` on `8f5e889a` passed 36 Rust tests, 19 Python
+tests, strict Clippy, `scripts/check-mcp.py` with a release CLI, and
+the Forge stdio probe. The subsequent workshop changes require fresh
+integrated verification. No live models were used.
+
+### A9 · 56/64 NL1 accepted locally · 2026-12-15
+
+T-288 `a39a63ca` is backed up on origin and merged at `9ce1b459`.
+The [review evidence](../evidence/T-288-review-linux.md) covers the opt-in
+workshop, both release stdio probes, real same-path replacement, deadline
+and 17 passing release checks with one ignored. The 17 documented JSON
+examples parse. A8 remains a prerequisite for `rizz_intents`.
+
+This is a card decision. The published preview is still `068d7811` (55).
+The expanded private build `0609c773` exceeded the debug arrangement time
+limit and exhausted temporary space during audio-writing tests. A separate
+host run uses a disk-backed temporary directory. Publication awaits the full
+Linux gate. [Windows worksheet](../handoff/next-level-nl1-windows.md):
+18 PowerShell blocks parsed; no native result is implied.
+
+### Integrated desktop and scripted journeys · 2026-12-15
+
+`ea5f4e45` matches the private verification commit `901a40a5` outside
+`docs/`. History preserves the three task branches and the tested conflict
+resolutions. `python3 -B -m unittest discover -s examples/styles/dubstep`
+passed nine tests and `python3 -B -m unittest discover -s tools/agent-eval`
+passed 33. The [updated starter picker](../handoff/next-level-nl1-windows.md)
+and the browser both check for an unsaved Forge draft before replacement.
+
+The preceding `nl1-studioexpand-0609c77301` batch recorded **1,029 passed,
+six failed and 28 ignored** Rust executions including nested test processes.
+All 46 engine checks passed. Both MCP probes, 24 workshop and seven style
+tests also passed. See [the six failures](../evidence/T-284-review-linux.md).
+The U2 specialist, Welcome cancellation and browser history changes after
+that build are included in the follow-up host check.
+
+### V10 · 57/64 NL1 accepted locally · 2026-12-15
+
+The [editor evidence](../evidence/T-284-review-linux.md) records all eight
+successful follow-up stages. The independent filter bindings, registry help,
+keyboard navigation, close veto and retry changes passed. All four captures
+match the reviewed gallery. `3af998cc` is on origin and in this history.
+The desktop checks include all six failed cases from `0609c773`. Repeated
+debug arrangement timing varied above and below the limit. Retain the full
+gate and compare with the published revision before attributing the cause.
+J1 live gestures and native Windows checks remain open. The published
+Linux checkpoint is `068d7811` (55 cards).
+
+### U2 · 58/64 NL1 accepted locally · 2026-12-15
+
+`nl1-browserbounds-b0b0121089` passed all four stages, including 97 tests.
+The frozen tree matches `2bfe9c07` outside documentation. The separate
+[host checks](../evidence/T-284-review-linux.md) cover the UI, gestures and
+draft guards. See [U2 evidence](../evidence/T-269-review-linux.md) for the
+successful-use rule, decoder limits and reproduction commands.
+
+`b2767967` stages D1. `python3 -B website/build.py` passed on `23a4fcde`.
+Local Chromium checks at widths 320, 390, 1024 and 1440 px verified four
+equal beat cells, the 1:2:3:4 curve lengths, in-page navigation, keyboard
+disclosures and the existing release dialog. All 22 local tour references
+resolved. After review, `0f2b4f39` corrected the audition action and clarified
+starter excerpts, Dubstep roles and Workshop review. All 23 guide links
+resolved. The diagram and Pressure Lock exercise introduce the preview;
+the G7 showcase and native screenshots remain open.
+
+### Verification snapshot · `800e9fbf` · 2026-12-15
+
+The 58-card candidate has tree `417bfcb9713519bb0d5b8ef3f99de3bb04e71a67`.
+It adds A9, V10 and U2 to the last published checkpoint and includes the
+G1 starter, scripted A6 controls and preliminary D1 tour for verification.
+The separate V13 candidate and the NL2 task branches are outside this run.
+
+The initial A8 batch at `387a035c` passed four binder tests, three wire
+tests and 27 agent tests. Strict Clippy failed on constant-size option
+chunks. `e1c0ff57` uses `as_chunks` and checks for leftover arguments.
+The follow-up checks target Git tree `1825da793e3d9004f9ded4c69526e69c9ba4da1d`
+from the A8 and G2 task tips above, with no changes to the preview.
+
+### Published `800e9fbf` · 58/64 NL1 · 2026-12-15
+
+`nl1-gate-800e9fbf20` passed all 33 Linux stages on
+`800e9fbf20a73d8aadee2c6e47810e0ecf88c982`. The final audit checked each
+stage's SHA, the three protected routing blobs, the required regressions,
+the two J2 WAVs, and live ancestry. A fast-forward push and `git ls-remote`
+confirmed `preview/next-level-nl1` at this SHA and `main` at `745e4ab7`.
+This adds A9, V10 and U2 to the published count.
+
+Workspace: **2,039 passed, 0 failed, 36 ignored**. Separate invocations
+passed 85 fault tests, 6 perf tests, 18 GUI journeys, 5 release Forge
+checks, 1 motion profile, 12 saved-copy checks, 11 Welcome checks and
+6 style guards. These counts overlap workspace coverage. Both MCP probes,
+24 workshop tests, the site tour, packed sessions, 384 preset bars and
+render parity (80 renders, 120 comparisons) passed.
+
+Pressure Lock passed all nine J2 checks in both drops (36/36 and 18/18
+kicks; 14/16 and 7/8 rate bars). Two full PCM24 masters matched SHA-256
+`2912c7679eb3d5efaad7c4b30a65bd4d2930f0299a90b432d4a37568b2749f4e`.
+The same CLI (`504829c8537c1909a3077557f1b9dea014fc102f7d444cf57e4ba6064bd1997a`)
+passed the scripted J3 and J7 probes, including J7 isolation. Both report
+`model_gate: null`. A6 awaits authorized model runs, G1 human listening,
+D1 the G7 showcase and Windows captures, Q2 WASAPI slopes, Q4 an owner
+decision and V13 the performance target. See the [Windows worksheet](../handoff/next-level-nl1-windows.md).
+
+After live backup and integration checks, `retire_tree.py` dry runs and
+SHA-pinned removals released T-269 `159aa785`, T-284 `3af998cc` and
+T-288 `a39a63ca`. All three branches and their commit histories remain.
+
+### NL2 · A8 and G2 joint verification · 2026-12-15
+
+`git merge-tree --write-tree 95f6477a 54944bd5` reproduced the isolated
+tree `1825da793e3d9004f9ded4c69526e69c9ba4da1d`. The Linux batch
+`nl2-musicians-1825da793e` passed formatting, strict CLI Clippy and the
+release CLI build (SHA-256 `6e70c1405db4f8861f8c6625b9b8151dbe0a46825c6b1d2f839dbcaee8260541`).
+`cargo test --locked --release -p rizzdaw-cli --no-fail-fast` passed 206,
+failed 0 and ignored 6. The separate `--test intents -- --ignored
+--test-threads=1` run passed the compressed-copy regression. All 32
+additional checks passed.
+
+- A8: all eight plans matched the fixture and each applied copy reopened
+  with no further actions. Talking bass, mud removal and four- and eight-bar
+  builds also passed individual dry-run, stale revision, no-op and file
+  preservation probes. The existing bass duck in Glass Viaduct was recognized.
+- G2: two native `dnb` seed-7 songs at 174 BPM in D minor matched all 12 WAV
+  hashes. Both 20-bar masters matched the directory generator's SHA-256
+  `5df5b4d5e3e72813e83a490a70e5fc13f279b7f9370974780339ddc3fc906db8`.
+  The full mix measured −10.41 LUFS and the drop −8.86 LUFS. Estimated peaks
+  were −1.57 dBTP with zero clipped samples. The onset detector chose 86.96
+  BPM (half time). Reese contrast was 8.92–9.87 dB versus less than 0.035 dB
+  absolute in the zero-depth control. Existing-folder creation returned
+  `File exists`; both project inventories were preserved.
+
+### NL2 · G3 and G4 joint verification · 2026-12-15
+
+`nl2-starters-ac5f9ca775` on isolated `ac5f9ca77581c0cb4ca6d81aec328ff54281cc95`
+passed formatting, CLI Clippy, 11 filtered style tests, 7 section tests
+(1 ignored), pack checks and 286 additional checks. Release CLI SHA-256
+`924f989a2e3f8cf0112ec64bf524f1bea911aa27d316946e3b40a600ffcfa7c8`.
+For each style, both native seed-7 masters and both directory masters had the
+same SHA-256. The first native and directory trusted renders also matched
+their compatibility prints. The checks cover source notes, racks, section
+insertion, existing-output refusal, edit and reopen. Listening review and
+budget scope for complete songs are still open.
+
+| Style | Full mix LUFS | Peak dBTP | Native WAV bytes | Four-bar section | Section WAV bytes |
+|---|---:|---:|---:|---|---:|
+| House | −23.43 | −6.69 | 70,523,520 | Courtyard | 37,821,320 |
+| Techno | −24.22 | −7.47 | 45,280,388 | Motor | 22,767,732 |
+| UK garage | −25.57 | −8.49 | 67,647,048 | Skip | 36,926,776 |
+| Trap | −15.27 | −1.59 | 47,992,680 | Drop | 19,832,408 |
+| Future bass | −18.56 | −1.70 | 66,694,280 | Drop | 18,374,808 |
+
+Trap Porch also inserted at 2,560,136 bytes. All tested four-bar insertions
+were below 64 MiB. House and UK garage exceed that figure across the full
+native folder; a passing section test does not certify every placement.

@@ -159,6 +159,11 @@ pub struct Session {
 
 impl Session {
     pub fn new(options: &AppOptions) -> Result<Self, String> {
+        if options.isolated_clap_files.is_some()
+            && (options.paths.is_none() || options.scanner.is_none())
+        {
+            return Err("Isolated scanning requires a private profile and scanner".into());
+        }
         let paths = match &options.paths {
             Some(paths) => paths.clone(),
             None => AppPaths::system()?,
@@ -170,10 +175,11 @@ impl Session {
                 .with_file_name(format!("rizzdaw-cli{}", std::env::consts::EXE_SUFFIX))
         });
         let plugins = Plugins::new(
-            paths.local.join("plugins/clap-cache.json"),
+            paths.local.join("plugins"),
             scanner,
             &settings.plugin_folders,
-        );
+            options.isolated_clap_files.clone(),
+        )?;
         let audio = Audio::new(options.null_audio, &settings.audio)?;
         let media = Media::new(paths.local.join("cache/peaks"));
         let doc = project::untitled();
@@ -245,6 +251,22 @@ impl Session {
 
     pub(crate) fn edit_generation(&self) -> Option<u64> {
         self.editor.edit_generation()
+    }
+
+    pub(crate) fn commit_forge_patch(
+        &mut self,
+        request: rizz_ui::vm::forge::Request,
+        convert: bool,
+    ) -> Result<crate::media::PatchTicket, String> {
+        if self.read_only() || self.is_saving() || self.waiting_on_plugins() {
+            return Err("Finish saving or open an editable project to edit Forge".into());
+        }
+        let path = self
+            .project_path()
+            .ok_or("Save the project before editing Forge")?
+            .to_owned();
+        self.media
+            .print_forge_patch(&self.editor, &self.audio, path, request, convert)
     }
 
     pub(crate) fn paged_source(
@@ -730,11 +752,13 @@ impl Session {
         }
         self.media.poll(&mut self.editor, &mut self.audio)?;
         let allow_forge = !self.read_only && !self.is_saving() && !self.waiting_on_plugins();
-        self.media.poll_forge(
+        if let Some((owner, slot, key)) = self.media.poll_forge(
             &mut self.editor,
             &mut self.audio,
             self.source.as_deref().filter(|_| allow_forge),
-        );
+        ) {
+            self.touch_forge_control(owner, slot, key);
+        }
         if self.paged_generation() != generation
             && self
                 .editor
@@ -970,6 +994,21 @@ impl UiModel for Session {
         names
     }
     fn apply(&mut self, action: ModelAction) -> ActionResult {
+        if let ModelAction::ImportBrowserAudio {
+            path,
+            track,
+            at_ticks,
+        } = action
+        {
+            return self.apply_with_source(
+                ModelAction::ImportFiles {
+                    paths: vec![(&path).into()],
+                    track,
+                    at_ticks,
+                },
+                crate::media::ImportSource::Browser(path),
+            );
+        }
         self.apply_with_source(action, crate::media::ImportSource::File)
     }
 }
@@ -1047,6 +1086,7 @@ impl Session {
             }
             A::InsertDevice(name) => A::Edit(self.insert(&name)?),
             A::OpenRecent(_)
+            | A::OpenBrowserSong(_)
             | A::Command(
                 CommandId::NewProject
                 | CommandId::OpenProject

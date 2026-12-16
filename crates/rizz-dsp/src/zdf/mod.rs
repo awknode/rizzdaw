@@ -1,4 +1,7 @@
 //! V2: topology-preserving filters shared by instruments and effects.
+mod low_pair;
+pub use low_pair::{LowFrame, PreparedLow};
+
 #[derive(Clone, Copy)]
 pub enum Mode {
     Low,
@@ -71,6 +74,12 @@ impl Svf {
 /// One channel. Prepare off-thread; reset invalidates delay history in O(1).
 pub struct Zdf {
     rate: f32,
+    // Only pure coefficients: independent of resets and section history.
+    // Rate belongs to this channel and cannot change after prepare.
+    pair_hz: f32,
+    pair_g: f32,
+    pair_db: f32,
+    pair_gain: f32,
     sections: [Svf; 2],
     bands: [Svf; 3],
     poles: [f32; 4],
@@ -79,7 +88,81 @@ pub struct Zdf {
     valid: usize,
 }
 
+/// One exact SVF prewarp, reusable across voices with independent histories.
+/// The zero default cannot match a prepared rate or a sanitized cutoff.
+#[derive(Default)]
+pub struct Prewarp {
+    rate: f32,
+    hz: f32,
+    g: f32,
+}
+
 impl Zdf {
+    /// Stereo instrument pair with common controls. Equal SVF states and
+    /// inputs have identical next states. Only copy sections that ticked:
+    /// a disabled second stage may retain different left/right history.
+    #[inline]
+    pub fn process_pair(pair: &mut [Self; 2], input: [f32; 2], p: FilterParams) -> [f32; 2] {
+        Self::process_pair_shared(pair, input, p, &mut Prewarp::default())
+    }
+
+    /// As `process_pair`, sharing only the pure tangent on a local cache miss.
+    #[inline]
+    pub fn process_pair_shared(
+        [left, right]: &mut [Self; 2],
+        input: [f32; 2],
+        p: FilterParams,
+        shared: &mut Prewarp,
+    ) -> [f32; 2] {
+        if matches!(p.mode, Mode::Comb | Mode::Ladder | Mode::Formant) || left.rate != right.rate {
+            return [left.process(input[0], p), right.process(input[1], p)];
+        }
+        let hz = flush(p.cutoff_hz).clamp(20., 20000.);
+        let r = flush(p.resonance).clamp(0., 1.);
+        let db = flush(p.drive_db).clamp(0., 36.);
+        // Both keys are finite after flush/clamp, with zero canonicalized.
+        if left.pair_db != db {
+            left.pair_db = db;
+            left.pair_gain = if db == 0. { 1. } else { 10_f32.powf(db / 20.) };
+        }
+        if left.pair_hz != hz {
+            if shared.hz != hz || shared.rate != left.rate {
+                shared.hz = hz;
+                shared.rate = left.rate;
+                shared.g = left.warp(hz);
+            }
+            left.pair_hz = hz;
+            left.pair_g = shared.g;
+        }
+        let gain = left.pair_gain;
+        let g = left.pair_g;
+        let damping = std::f32::consts::SQRT_2 * (1. - 0.95 * r);
+        let same = |a: Svf, b: Svf| {
+            a.band.to_bits() == b.band.to_bits() && a.low.to_bits() == b.low.to_bits()
+        };
+        let mono = input[0].to_bits() == input[1].to_bits()
+            && same(left.sections[0], right.sections[0])
+            && (!p.cascade || same(left.sections[1], right.sections[1]));
+        let tick = |filter: &mut Self, x: f32| {
+            let first = filter.sections[0].tick((bounded(x) * gain).tanh(), g, damping, p.mode);
+            bounded(if p.cascade {
+                filter.sections[1].tick(first, g, damping, p.mode)
+            } else {
+                first
+            })
+        };
+        let l = tick(left, input[0]);
+        if mono {
+            right.sections[0] = left.sections[0];
+            if p.cascade {
+                right.sections[1] = left.sections[1];
+            }
+            [l, l]
+        } else {
+            [l, tick(right, input[1])]
+        }
+    }
+
     fn warp(&self, hz: f32) -> f32 {
         (std::f32::consts::PI * hz / self.rate).tan()
     }
@@ -158,6 +241,10 @@ impl Filter for Zdf {
         let rate = sample_rate.clamp(44100, 192000);
         Self {
             rate: rate as f32,
+            pair_hz: 0., // below the 20 Hz minimum
+            pair_g: 0.,
+            pair_db: 0.,
+            pair_gain: 1.,
             sections: [Svf::default(); 2],
             bands: [Svf::default(); 3],
             poles: [0.; 4],
@@ -200,6 +287,12 @@ impl Filter for Zdf {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod prewarp_oracle;
+
+#[cfg(test)]
+mod low_oracle;
 
 #[test]
 fn v2_butterworth_cutoff() {

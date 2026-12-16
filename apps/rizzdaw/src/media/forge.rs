@@ -1,8 +1,9 @@
 //! A verified print and its lane bank become editable together. Keep the
 //! worker alive across reset so a late receipt can't race another render.
 use super::*;
-use rizz_core::Track;
+use rizz_core::{NativeInstrumentSlot, Track};
 use rizz_engine::{DspProcessorFactory, forge_node::lanes::Lanes};
+use rizz_ui::{model::ForgeChange, vm::forge::Request};
 use rizzdaw_cli::forge::{PendingPrint, ProjectForge};
 
 // Hold the exact cache used for decode. Reset replaces the session's cache
@@ -21,18 +22,35 @@ impl Drop for Cached {
 }
 
 type Output = Result<(Arc<Track>, Decoded, PendingPrint, Cached), String>;
+type Touch = (TrackId, rizz_core::DeviceId, &'static str);
+
+// Only the UI thread resolves a ticket (on close or during poll). The worker
+// still owns the print, and dropping a ticket never detaches or joins it.
+pub(crate) type PatchTicket = Arc<std::sync::OnceLock<PatchOutcome>>;
+
+pub(crate) enum PatchOutcome {
+    Published,
+    Cancelled,
+    Failed(String),
+}
 
 pub(super) struct Job {
     original: Arc<Document>,
     generation: u64,
     project: PathBuf,
     cancelled: bool,
+    change: ForgeChange,
+    conversion_touch: Option<Touch>,
+    ticket: Option<PatchTicket>,
     worker: JoinHandle<Output>,
 }
 
 impl Job {
     pub(super) fn cancel(&mut self) {
         self.cancelled = true;
+        if let Some(ticket) = &self.ticket {
+            let _ = ticket.set(PatchOutcome::Cancelled);
+        }
     }
 }
 
@@ -45,6 +63,103 @@ impl Media {
         owner: TrackId,
         lanes: Lanes,
     ) -> Result<(), String> {
+        self.start_forge(
+            editor,
+            audio,
+            project,
+            owner,
+            ForgeChange::Automation,
+            move |host, doc| host.automate(doc, owner, &lanes).map_err(|e| e.to_string()),
+        )
+    }
+
+    pub(crate) fn print_forge_patch(
+        &mut self,
+        editor: &DocumentController,
+        audio: &Audio,
+        project: PathBuf,
+        request: Request,
+        convert: bool,
+    ) -> Result<PatchTicket, String> {
+        let target = request.target;
+        let conversion_touch = request
+            .last_touched
+            .filter(|_| convert)
+            .map(|key| (target.track, target.slot, key));
+        if editor.edit_generation() != Some(target.revision) {
+            return Err("The project changed. Reopen Forge to edit this track.".into());
+        }
+        let track = editor
+            .document()
+            .track(target.track)
+            .ok_or("Missing Forge track")?;
+        rizz_engine::freeze::ensure_editable(track)?;
+        let shaper = if let Some(grit) = request.grit {
+            rizzdaw_cli::forge_edit::shaper_grit(track, grit)?.and_then(|updated| {
+                updated
+                    .devices()
+                    .iter()
+                    .zip(track.devices())
+                    .find_map(|(new, old)| {
+                        if old == new {
+                            return None;
+                        }
+                        Some((new.id(), new.params().get("drive_db")?))
+                    })
+            })
+        } else {
+            None
+        };
+        let change = ForgeChange::Patch {
+            slot: target.slot,
+            convert,
+            shaper,
+        };
+        let rate = audio.rate();
+        self.start_forge(
+            editor,
+            audio,
+            project,
+            target.track,
+            change,
+            move |host, doc| {
+                if convert {
+                    let slot = NativeInstrumentSlot {
+                        id: target.slot,
+                        enabled: true,
+                        patch_json: rizzdaw_cli::forge_edit::patch(None, &request.body)?,
+                    };
+                    host.stage_conversion(doc, target.track, slot, rate)
+                } else {
+                    host.stage_patch(
+                        doc,
+                        target.track,
+                        target.slot,
+                        &request.body,
+                        request.replace,
+                    )
+                }
+                .map_err(|e| e.to_string())
+            },
+        )?;
+        let job = self.forge.as_mut().ok_or("Missing Forge print job")?;
+        job.conversion_touch = conversion_touch;
+        let ticket = PatchTicket::default();
+        job.ticket = Some(ticket.clone());
+        Ok(ticket)
+    }
+
+    fn start_forge(
+        &mut self,
+        editor: &DocumentController,
+        audio: &Audio,
+        project: PathBuf,
+        owner: TrackId,
+        change: ForgeChange,
+        stage: impl FnOnce(&ProjectForge<'_>, &Document) -> Result<(Document, PendingPrint), String>
+        + Send
+        + 'static,
+    ) -> Result<(), String> {
         if self.pending() != 0 || editor.undo_stack().in_gesture() {
             return Err("Finish the current media operation or edit first".into());
         }
@@ -54,14 +169,14 @@ impl Media {
         let peaks = self.peaks.clone();
         let cache = audio.cache.clone();
         let rate = audio.rate();
+        #[cfg(test)]
+        let fail_after_decode = self.fail_after_forge_decode.take();
         let worker = thread::Builder::new()
-            .name("forge-automation".into())
+            .name("forge-print".into())
             .spawn(move || {
                 let dsp = DspProcessorFactory::new();
                 let host = ProjectForge::new(&path, &rizz_persist::NoCodec, &dsp);
-                let (result, pending) = host
-                    .automate(&doc, owner, &lanes)
-                    .map_err(|e| e.to_string())?;
+                let (result, pending) = stage(&host, &doc)?;
                 let track = result.track(owner).ok_or("Missing rendered track")?;
                 let [wrapper] = track.clips() else {
                     return Err("Missing printed score".into());
@@ -82,6 +197,11 @@ impl Media {
                     cache,
                     unpublished: Some(media.id()),
                 };
+                #[cfg(test)]
+                if let Some(tx) = fail_after_decode {
+                    let _ = tx.send(media.id());
+                    return Err("Injected failure after Forge decode".into());
+                }
                 // Retain the print's verified relative path for Save As and Collect.
                 decoded.media = (**media).clone();
                 Ok((track.clone(), decoded, pending, cached))
@@ -91,6 +211,9 @@ impl Media {
             original: editor.document().clone(),
             generation,
             project,
+            change,
+            conversion_touch: None,
+            ticket: None,
             cancelled: false,
             worker,
         });
@@ -102,17 +225,19 @@ impl Media {
         editor: &mut DocumentController,
         audio: &mut Audio,
         project: Option<&Path>,
-    ) {
-        let Some(job) = self.forge.as_mut() else {
-            return;
-        };
-        job.cancelled |= project != Some(job.project.as_path())
+    ) -> Option<Touch> {
+        let job = self.forge.as_mut()?;
+        if project != Some(job.project.as_path())
             || editor.edit_generation() != Some(job.generation)
-            || !Arc::ptr_eq(editor.document(), &job.original);
-        if !job.worker.is_finished() || editor.undo_stack().in_gesture() {
-            return;
+            || !Arc::ptr_eq(editor.document(), &job.original)
+            || job.ticket.as_ref().is_some_and(|t| t.get().is_some())
+        {
+            job.cancel();
         }
-        let Some(job) = self.forge.take() else { return };
+        if !job.worker.is_finished() || editor.undo_stack().in_gesture() {
+            return None;
+        }
+        let job = self.forge.take()?;
         let result = job
             .worker
             .join()
@@ -121,12 +246,21 @@ impl Media {
             Ok(pair) => pair,
             Err(e) => {
                 if !job.cancelled {
+                    if let Some(ticket) = job.ticket {
+                        let _ = ticket.set(PatchOutcome::Failed(e.clone()));
+                    }
                     self.notices.push(format!("Forge edit cancelled · {e}"));
                 }
-                return;
+                return None;
             }
         };
-        let commit = if job.cancelled || !Arc::ptr_eq(&cached.cache, &audio.cache) {
+        if job.cancelled && job.ticket.is_some() {
+            // The panel was dismissed or its binding was invalidated. Drop the
+            // unpublished cache and receipt without notifying a new project.
+            return None;
+        }
+        let stale = job.cancelled || !Arc::ptr_eq(&cached.cache, &audio.cache);
+        let commit = if stale {
             Err("Project changed during Forge render".into())
         } else if !pending.current() {
             Err("Forge media changed during render · original edit retained".into())
@@ -136,17 +270,30 @@ impl Media {
                 job.generation,
                 &track,
                 &file.media,
-                "Edit Forge Automation",
+                job.change,
             )
         };
         if let Err(e) = commit {
+            if let Some(ticket) = job.ticket {
+                let _ = ticket.set(if stale {
+                    PatchOutcome::Cancelled
+                } else {
+                    PatchOutcome::Failed(e.clone())
+                });
+            }
             self.notices.push(e);
-            return;
+            return None;
         }
         pending.keep();
         cached.unpublished = None;
         self.register(editor, audio, file, false, false);
         self.resample(editor.document(), audio);
+        if let Some(ticket) = job.ticket {
+            let _ = ticket.set(PatchOutcome::Published);
+            self.notices
+                .push("Forge edit applied · Undo restores the previous track.".into());
+        }
+        job.conversion_touch
     }
 
     #[cfg(test)]

@@ -287,7 +287,47 @@ def preview_section():
     <p class="intro">Play 104 new synth presets, build a beat from your own samples and piece together a vocal from multiple takes. Explore three new songs you can edit track by track.</p>
     <div class="ctas"><a class="btn" href="inspire.html">Tour the preview {icon('arrow')}</a><a class="text-link" href="showcase.html">Hear the songs {icon('play')}</a></div>
     <p class="status">Preview through 0.7 · Source only. The Windows ZIP is v{VERSION}.</p></div>
-    {picture(PREVIEW[0])}</div><div class="topics">{preview_links()}</div></section>'''
+    {picture(PREVIEW[0])}</div><div class="topics">{preview_links()}</div>
+    <div class="ctas"><a class="text-link" href="wobble.html">NL1 preview · Make it wobble {icon('arrow')}</a></div></section>'''
+
+
+def wobble_page():
+    # Equal beat widths. Each complete curve represents one filter cycle.
+    beats = ''
+    for count, division in enumerate(('1/4', '1/8', '1/8T', '1/16'), 1):
+        curve = 'c 12 0 12 -48 24 -48 s 12 48 24 48 ' * count
+        beats += f'''<li><span>Beat {count}</span><strong>{division}</strong>
+        <svg aria-hidden="true" viewBox="0 0 {48*count} 60" preserveAspectRatio="none">
+        <path d="M0 54 {curve}" vector-effect="non-scaling-stroke"/></svg>
+        <span>{count} {'cycle' if count == 1 else 'cycles'}</span></li>'''
+    publish('wobble.html', 'Make it wobble — RizzDAW NL1 preview',
+        'Count a four-beat bass pattern, route a Forge filter sweep and follow the first drop in the Pressure Lock starter. An NL1 development preview.', f'''
+    <div class="wrap tour wobble"><div class="tour-head">
+    <a class="back" href="./#new">{icon('arrow')} RizzDAW home</a>
+    <div class="eyebrow">NL1 · Development preview</div><h1>Make it wobble</h1>
+    <p class="intro">Hold one bass note. Tap four steady beats. Now fit one sweep into the first beat, two into the next, three into the third and four into the last.</p>
+    <p class="status">This walkthrough needs an NL1 development build. The <a href="./#get">v{VERSION} Windows download</a> doesn’t include NL1.</p>
+    <ol class="pulse-grid" aria-label="One bar of filter motion">{beats}</ol>
+    <p class="status">Rhythm diagram · Each rise and fall opens and closes the filter. At 140 BPM the triplets run at 7 Hz.</p>
+    <div class="topics"><a href="#patch">Choose a sound</a><a href="#pattern">Set the rhythm</a><a href="#drop">Follow the drop</a></div></div>
+    <section class="tour-row" id="patch"><div><div class="eyebrow">01 · Forge</div><h2>Give the filter something to bite into</h2></div>
+    <div class="tour-copy"><p>In MIDI Studio, put a sustained synth note on its own track. Save the project. In <strong>Files</strong>, search for <code>type:forge bank:wobble</code>. Click <strong>Wobble 1/8T</strong> to audition it. Drop the preset on the synth track to open a Forge draft.</p>
+    <p>Choose <strong>Apply</strong> and play the phrase. Keep tapping quarter notes. Listen for three bright pulses between each tap and the next.</p>
+    <p class="prompt">Too subtle? Reopen <strong>Project → Forge instrument…</strong>, choose the track and try a lower <strong>Cutoff</strong> on <strong>Filter</strong>. Apply and replay the same note.</p></div></section>
+    <section class="tour-row" id="pattern"><div><div class="eyebrow">02 · Modulation</div><h2>Speed up without changing tempo</h2></div>
+    <div class="tour-copy"><p>In Forge, open <strong>Mod</strong>. Find the route from <code>lfo1</code> to <code>filter1.cutoff</code>. The oscillator sets the pace. <strong>Depth</strong> sets how far the filter travels.</p>
+    <p>Choose <strong>LFO 1 → Rate pattern → Start pattern</strong>. The four rates match the diagram. Each step lasts half a bar. Change each <strong>Length</strong> to <strong>1/4</strong> to fit all four into one bar. Apply, then play.</p>
+    <details><summary>What if I want a pause?</summary><p>Set one step’s <strong>Rate</strong> to <strong>hold</strong> to freeze the sweep while the note continues. Choosing a fixed <strong>Wobble Rate</strong> on Simple clears the pattern.</p></details></div></section>
+    <section class="tour-row" id="drop"><div><div class="eyebrow">03 · Pressure Lock</div><h2>Hear the same idea over four bars</h2></div>
+    <div class="tour-copy"><p>Save your work first. In <strong>Files → Styles</strong>, focus <strong>Dubstep · Pressure Lock</strong>. Space auditions this 140 BPM starter. Enter creates a new song. Both need the matching command-line tool beside the app.</p>
+    <p>Play from bar 24. Listen for the gap in the snare roll. When the bass arrives, count the diagram again, this time giving each speed a whole bar. Bar 25 has one sweep per beat. By bar 28 there are four.</p>
+    <p class="prompt">At bar 29, keep tapping. Can you hear the mid bass switch between three and four sweeps while the low note holds its place?</p>
+    <details><summary>Check the rhythm with the CLI</summary><p>From the starter’s folder, run:</p>
+    <code class="listen-command">rizzdaw-cli listen Song.rizz --track bass --range 25:30</code>
+    <p>Compare <code>journey.rate_hz</code> in <code>per_bar</code> for bars 25–28. Switch to <code>per_beat</code> for bars 29–30. A missing rate is inconclusive.</p></details></div></section>
+    <div class="tour-end"><div class="eyebrow">NL1 preview · Practice</div><h2>Try it in reverse</h2>
+    <p>Return to your saved phrase. Reverse the four rates, leave every length alone and listen to the last beat. Does the slower sweep make room for the next downbeat?</p>
+    <div class="ctas"><a href="#main" class="text-link">Back to the diagram ↑</a><a href="./#tutorials" class="text-link">Browse release tutorials {icon('arrow')}</a></div></div></div>''')
 
 
 def guide_link(name, title):
@@ -356,6 +396,7 @@ def build():
         project_pack(folder)
     shutil.copy(ROOT.parent/'examples/glass-ferry.json',OUT/'media/audio')
     preview_page()
+    wobble_page()
     showcase_page()
     faq=''.join(f'<details><summary>{q}<span></span></summary><p>{a}</p></details>' for q,a in FAQ)
     publish('index.html','RizzDAW — Free, open-source music production','Compose, record and mix in RizzDAW, a free, open-source digital audio workstation for Windows and Linux. Hear the demos and learn with editable projects.',f'''
@@ -371,7 +412,7 @@ def build():
     <section id="tutorials" class="block wrap"><div class="eyebrow">Tutorials · {TAG}</div><h2>Learn by making music</h2><p class="intro">Start with a guided tour of Night Market, or pick a skill below. Each lesson includes a project you can open and screenshots you can enlarge.</p><div class="lessons">{tutorials()}</div></section>
     <section id="faq" class="block wrap"><div><div class="eyebrow">FAQ</div><h2>Questions?</h2></div><div>{faq}</div></section>
     <section id="get" class="wrap end"><div class="eyebrow">{PACKAGE_INFO}</div><h2>Get RizzDAW {VERSION}</h2><p>Includes the app, command-line tools, illustrated guides and two editable projects.<br>Extract the entire folder and run <strong>rizzdaw.exe</strong>.</p>{download_links()}<div class="release-links"><a href="{RELEASE}">Release notes</a><a href="{SOURCE_ZIP}">Source ZIP</a><a href="{BUILD}">Linux build guide</a></div></section>''')
-    urls=['','inspire.html','showcase.html']+[x['slug']+'.html' for x in GUIDES]
+    urls=['','inspire.html','wobble.html','showcase.html']+[x['slug']+'.html' for x in GUIDES]
     (OUT/'sitemap.xml').write_text('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+''.join(f'<url><loc>{HOST}/{u}</loc></url>' for u in urls)+'</urlset>')
     (OUT/'robots.txt').write_text('User-agent: *\nAllow: /\nSitemap: '+HOST+'/sitemap.xml\n')
 

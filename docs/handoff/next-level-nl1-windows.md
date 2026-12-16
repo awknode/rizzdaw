@@ -4,6 +4,194 @@ The integrated SHA, final task list, [Linux evidence](../evidence/next-level-nl1
 and completed acceptance runs must accompany the eventual handoff. This
 worksheet collects native checks while the preview is still being built.
 
+For a later candidate, use the exact SHA in its handoff, and record the
+last verified baseline separately. The [frontend consumption matrix](../next-level/frontend-consumption.md)
+lists shared entry points and the capture and score-wire constraints for Rune.
+Run the standalone preview before combining histories in the Windows worktree.
+
+## Published Linux checkpoint · `800e9fbf` · 58/64
+
+Use [this exact preview](https://github.com/mojomast/rizzdaw/commit/800e9fbf20a73d8aadee2c6e47810e0ecf88c982)
+when comparing with the [33-stage run](../next-level/ledger.md#published-800e9fbf--5864-nl1--2026-12-15).
+This checkpoint adds A9, V10 and U2 and includes the Pressure Lock starter.
+Record Windows outcomes separately, including native device and DPI evidence.
+
+- Run `cargo test --locked --release -p rizzdaw-cli --test forge_presets -- --include-ignored --nocapture --test-threads=1`.
+  Check all 128 presets at C1, C3 and C5. Compare 384 audible, unclipped bars
+  with the [bank measurements](../evidence/T-282-review-linux.md). Check the
+  48 mapped presets in `actions`. On Crosswalk verify that setting M1 to
+  0.75 removes the rate pattern and selects 1/16 after save/reopen.
+- On a copy of the trusted rate-pattern project below, add a Flow curve for
+  `forge.filter1.cutoff`. Edit a point, play through a wrap, undo, redo and
+  save. Reopen via trusted open and ordinary Open. Compare both stereo
+  renders; retain the saved file and its relative backing directory together.
+  Compare [the M4 evidence](../evidence/T-283-review-linux.md).
+- Run the [A7 fixtures](../evidence/T-285-review-linux.md) at both tempi.
+  Record the first activation beat separately from complete interior bars.
+  Check the riser ending and the first clean sample after a bounded effect.
+
+Use this same SHA for the V10 editor, U2 Forge audition and G1 Pressure
+Lock checks below. For device sign-off retain both Q2 slopes, the
+Q5 hardware soak, and J8 captures at each display scale. The real plugin
+sidechain matrix is tracked under NL2 in Routing below.
+
+## Editor, browser and review checks at `800e9fbf`
+
+Use the published preview containing each indicated change. Record `git rev-parse HEAD`
+and verify ancestry before each group. Stop on a failed check. Keep the
+desktop executable and its release CLI together. Use a disposable folder
+and a new profile for Welcome.
+
+```powershell
+cargo build --locked --release -p rizzdaw -p rizzdaw-cli
+if ($LASTEXITCODE) { throw 'Build failed' }
+$cli = (Resolve-Path 'target/release/rizzdaw-cli.exe').Path
+$run = Join-Path $env:TEMP ('nl1-' + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $run -ErrorAction Stop | Out-Null
+git rev-parse HEAD
+Get-FileHash -Algorithm SHA256 -LiteralPath $cli
+```
+
+**V10 `e4c97ece`.** Open a trusted project with a saved synth. Compare
+[all four pages](../evidence/T-284-review-linux.md) at 1280×720 and again
+after moving to a higher-DPI monitor. In Simple, try Crosswalk, change the
+rate, cancel and check that the original sound remains. Apply one change,
+undo, redo and reopen. On Filter, use unlike filters and check each curve.
+Leave a new edit unapplied. Try a second preset, switching projects and
+closing the app. Resolve the draft, make another change and verify a fresh
+close prompt. Record focus, narration, keyboard traversal and live audio.
+
+**U2 `159aa785`.** Use Files to audition a tagged tonal loop with a changed
+tonic and **Sync loops**. Compare its duration and pitch with the original
+import. On a regular track, check MIDI Enter at the playhead, lane drop at
+the snapped tick and **+** on a new track. Press Escape during import and
+verify no new clip or Recent entry. Load a Forge preset with Enter and then
+by lane drop. Check that each reaches the intended draft before Apply.
+
+On previews containing `159aa785`, run `cargo test --locked -p rizz-media --test decode`.
+Try a complete loop and a truncated copy with a declared WAV or FLAC frame
+count. Only the complete loop should start and enter Recent. For a long
+one-shot, compare the six-second audition with a full original import.
+Test a nonfinite float WAV in a disposable folder with null audio. Confirm
+it does not produce a waveform or a successful-use receipt. See [audio
+preview limits](../inspire-browser.md#audio-preview-limits) and the
+[Linux browser results](../evidence/T-269-review-linux.md).
+
+**D1 `0f2b4f39`.** Follow the [Forge](../forge.md) and [bass](../sound-bass.md)
+guides. Capture the Simple and Mod pages, Files with the Wobble bank, and
+the Pressure Lock arrangement at the drop on the same preview. Include the
+commit, monitor scale and pixel dimensions. Verify Space auditions a focused
+chain and Enter inserts it in one undo step. These captures are for the
+development tour. The G7 showcase remains separate.
+
+**A9 `a39a63ca`.** Run with the matching CLI. Confirm `rizz_listen` and
+`rizz_critique` require `--allow-review` independently of write permission.
+Record NTFS junction, reparse-point and same-path replacement results,
+including any skipped checks. Verify the saved project bytes after review.
+
+```powershell
+git merge-base --is-ancestor a39a63ca HEAD
+if ($LASTEXITCODE) { throw 'A9 required' }
+$priorCli = $env:RIZZ_TEST_CLI
+try {
+    $env:RIZZ_TEST_CLI = $cli
+    python -B tools/test_workshop_review.py
+    if ($LASTEXITCODE) { throw 'Workshop review failed' }
+    python -B scripts/check-mcp.py --cli $cli
+    if ($LASTEXITCODE) { throw 'MCP checks failed' }
+    cargo test --locked --release -p rizzdaw-cli --test workshop_report
+    if ($LASTEXITCODE) { throw 'Workshop admission failed' }
+} finally { $env:RIZZ_TEST_CLI = $priorCli }
+```
+
+**G1 `ba57369b`.** Choose **Welcome → Start from a style → Dubstep**.
+Check the ten-second preview starts at the first drop (bar 25). Switch to
+Glass Orchard while preparing; verify no late audio. Hold **Cancel preparation**
+during generation and release it after completion. Verify the project hasn't
+changed. Then create and reopen Pressure Lock. Listen to both builds, the
+one-beat handoff into each drop, kick/sub separation and bass movement on
+speakers. Retain the 64-bar projects, drop excerpts, reports and a listening
+verdict. Compare [the nine J2 measurements](../evidence/T-286-pressure-linux.md)
+per drop and confirm both local master hashes agree.
+
+```powershell
+git merge-base --is-ancestor ba57369b HEAD
+if ($LASTEXITCODE) { throw 'G1 required' }
+python -B examples/styles/dubstep/check_j2.py $cli (Join-Path $run 'j2')
+if ($LASTEXITCODE) { throw 'Check j2/metrics.json' }
+```
+
+**Offline J3 and J7 controls `d16fb0d8` with G1.** Keep `bootstrap.json`,
+`record.json` and `j7/steady/receipts.json`. Compare the seven-call Drop
+and the [four-call routing controls](../evidence/T-287-routing-linux.md),
+including release after each Ghost burst. `model_gate` must be null. Live
+model trials need owner authorization.
+
+```powershell
+git merge-base --is-ancestor d16fb0d8 HEAD
+if ($LASTEXITCODE) { throw 'A6 offline controls required' }
+python -B -m unittest discover -s tools/agent-eval
+if ($LASTEXITCODE) { throw 'Offline grading failed' }
+python -B tools/agent-eval/check_j3.py $cli (Join-Path $run 'j3')
+if ($LASTEXITCODE) { throw 'J3 bootstrap failed' }
+python -B tools/agent-eval/check_j7.py $cli (Join-Path $run 'j7')
+if ($LASTEXITCODE) { throw 'J7 controls failed' }
+```
+
+## Rune compatibility checkpoint for the Windows owner
+
+Static comparison only: [Rune `313d8294`](https://github.com/mojomast/rizzdaw/commit/313d829441b8411d6cf64678cfe27f8248bc0969)
+already includes v0.9.0 (`745e4ab7`). The Rune campaign's 184 tests and
+8/8 scenarios cover an earlier build. Record the actual local Rune commit,
+including any work since the tag merge. Preserve the checkpoint, local edits,
+unpublished commits and running jobs. Verify Studio there before joining it
+with `800e9fbf` in a separate test worktree. Keep Windows results for the
+unmodified NL1 checkout, Rune baseline and combined build under their own
+SHAs. Use separate Cargo targets. [U9](../next-level/u-ux.md#u9--rune-adapters-astra-conditional)
+requires the owner's R5 decision.
+
+Check these first on the combined tree. Line references use the Rune pin:
+
+1. Reconcile `experimental/rune/Cargo.lock` against the local path crates.
+   The independent lock lacks `rizz-score-wire` and new engine, DSP and
+   persistence edges. Inspect the lock diff before running locked gates.
+2. [Studio pedals](https://github.com/mojomast/rizzdaw/blob/313d829441b8411d6cf64678cfe27f8248bc0969/experimental/rune/src/studio/fx.rs#L272):
+   `pedal_colors`, `pedal_motif` and `pedal_content` match only 16 kinds
+   (lines 275, 662 and 2050). Handle all eight new identities. At line 1006
+   enumerate `rizz_dsp::available_builtins()`; enforce availability in
+   `controller/fx.rs::insert_builtin` too. At this NL1 pin 21 of 24 kinds
+   are available, including Squash, Shaper, Crush, Auto Filter and Pump.
+   FreqShift, Transient and Formant have empty parameter tables. Never
+   send them to `find_desc` (`params[0]`) or silently substitute another
+   control for a missing key. Preserve unavailable slots read-only. Leave
+   clocked devices on the engine's transport-aware factory path.
+3. [Recording adapter](https://github.com/mojomast/rizzdaw/blob/313d829441b8411d6cf64678cfe27f8248bc0969/experimental/rune/src/controller/record/native.rs#L13):
+   the path-imported desktop worker now checks `cfg(feature = "journey-capture")`.
+   Check the native Studio build and strict Clippy for unexpected cfgs. Keep
+   the test input disabled in Studio. Rune library tests use injected input;
+   verify real start, cancellation and device loss separately.
+4. `controller/routing.rs` and `studio/routing.rs` use legacy `mix::Patch`.
+   `Patch::read` explicitly rejects v2. Preserve v1; use `mix::v2::Patch`
+   for inspecting v2 or refuse unsupported edits. Check a pre-fader send,
+   Return, duck timing and insert key through save-as/reopen. Check the
+   same workflow with a Forge compatibility print and opaque score. Keep
+   the verified source and its WAVs together. Never infer native activation
+   consent from an ordinary project open.
+5. For a later preview including `159aa785`, reconcile **both** sets of
+   decoder changes in `crates/rizz-media/src/decode.rs`. The NL1 Files
+   browser calls `decode_preview` for capped one-shots or complete loops.
+   Retain Rune's bounded decoder contracts and rerun its importer and
+   audition tests. Check ordinary full-length imports and verified playback
+   separately from short browser previews.
+
+Run `cargo fmt`, strict Clippy, tests and a release `studio` build against
+`--manifest-path experimental/rune/Cargo.toml` (`--check` for formatting,
+`--locked` for builds and tests). Pass the actual release executable to
+`python -B experimental/rune/tools/acceptance.py --studio PATH`. Exercise
+both compact and full pedal layouts, drag/reorder/undo, menu navigation,
+edge trimming and the cross-display cases in J8. Log the selected GPU and
+physical device period alongside each capture.
+
 ## Reproduce the gate
 
 Record the exact preview SHA, MSVC toolchain, OS build, active endpoints,
@@ -12,16 +200,34 @@ same SHA for the app, scanner, CLI, test plugin and fixture generator.
 
 ```powershell
 git rev-parse HEAD
+rustc -vV
+$env:CARGO_TARGET_DIR = Join-Path (Get-Location).Path 'target'
+cargo check --locked --workspace --all-targets
+if ($LASTEXITCODE -ne 0) { throw 'Native production/test compilation failed' }
+cargo test --locked -p rizz-audio-io --lib windows_process:: -- --nocapture
+if ($LASTEXITCODE -ne 0) { throw 'Win32 diagnostics failed' }
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1
 cargo test --locked -p rizz-persist --features fault-injection
 cargo test --locked --manifest-path benches/perf/Cargo.toml
-cargo test --locked --manifest-path tests/journeys/Cargo.toml --features gui
+cargo build --locked -p rizzdaw-cli -p rizz-test-plugin
+if ($LASTEXITCODE -ne 0) { throw 'Build the debug scanner and test plugin before journeys' }
+cargo test --locked --manifest-path tests/journeys/Cargo.toml --features gui -- --nocapture
+if ($LASTEXITCODE -ne 0) { throw 'Inspect the journey fixture, registry and scan cache' }
 cargo build --release --locked -p rizzdaw -p rizzdaw-cli -p rizz-test-plugin
 python -B examples/styles/check.py target/release/rizzdaw-cli.exe
 python tools/check-cpal.py
 ```
 
-Stop on any failed command and retain its logs. The standalone regression
+Stop on any failed command and retain its logs. Follow the [journeys README](../../tests/journeys/README.md):
+the runner loads **debug** artifacts, including `rizzdaw-cli.exe` and
+`rizz_test_plugin.dll`. Use a dedicated checkout and a single absolute target
+directory for the entire run. On builds containing `a5f84cdf`, confirm the
+process probe actually ran one test. If an ICE recurs, retain the full
+compiler output, `rustc-ice-*.txt`, flags, toolchain, failing crate and exact
+command. Repeat only that command in a fresh target with `CARGO_INCREMENTAL=0`
+and `-j 1` to investigate the ICE independently of the extern fix.
+
+The standalone regression
 suite does not substitute for [NL1 journeys](../next-level/acceptance.md)
 J1, J2, J3, J7 (built-ins) and J8. Listen to J1/J2 on real speakers. Measure
 Forge CPU at the actual device period; record callback time, overruns and
@@ -340,8 +546,10 @@ sample rate, compiler and commit. One release invocation measures all five
 workloads three times. Retain all 15 rows, including maxima.
 
 ```powershell
-git merge-base --is-ancestor 886d48b HEAD
-if ($LASTEXITCODE -ne 0) { throw 'V13 live fixture required' }
+git merge-base --is-ancestor 7bf7a39abef988e65567d14f7cb309b649037cb8 HEAD
+if ($LASTEXITCODE -ne 0) { throw 'V13 live fixture with tail metrics required' }
+cargo test --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf nearest_rank -- --test-threads=1
+if ($LASTEXITCODE -ne 0) { throw 'Callback rank tests failed' }
 $log = Join-Path $env:TEMP ('rizz-forge-' + [guid]::NewGuid() + '.txt')
 cargo run --locked --release --manifest-path benches/perf/Cargo.toml -- forge | Tee-Object -FilePath $log
 if ($LASTEXITCODE -ne 0) { throw 'Forge measurement failed' }
@@ -351,6 +559,18 @@ if ($cases.Count -ne 5 -or @($cases | Where-Object Count -ne 3).Count -gt 0) {
     throw 'Expected three passes for each of five workloads'
 }
 Get-FileHash -LiteralPath $log -Algorithm SHA256
+if (@($rows | Where-Object { $_ -notmatch 'p95=.*p99=.*p99\.9=.*ge10ms=\d+ samples=600 ' }).Count) {
+    throw 'Missing per-window statistics'
+}
+$tail = "$log.tail.txt"
+cargo test --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf forge_callback_tail -- --ignored --nocapture --test-threads=1 | Tee-Object -FilePath $tail
+if ($LASTEXITCODE -ne 0) { throw 'Callback tail diagnostic failed' }
+foreach ($fixture in 'J1','heavy','dry') {
+    if (@(Select-String -LiteralPath $tail -Pattern "^forge-tail case=$fixture .*samples=12000 ").Count -ne 1) {
+        throw "Missing pooled result: $fixture"
+    }
+}
+Get-FileHash -LiteralPath $tail -Algorithm SHA256
 ```
 
 The J1 workload holds four notes at 48 kHz / 480 frames. Compare offline
@@ -358,6 +578,12 @@ throughput with **≥40×** and mean callback time with **≤0.5 ms** (5% of
 the 10 ms period). The command can exit successfully even when these
 targets fail. Report the eight-track workload separately, including any
 10 ms deadline misses. Also record real WASAPI callback and dropout evidence.
+
+Report p95, p99, p99.9, maximum, number at or above 10 ms and worst pass,
+block and frame. At 600 samples nearest-rank p99.9 equals the maximum.
+The separate diagnostic pools 20 fresh windows per fixture (12,000 callback
+times each). Compare Heavy against dry and inspect repeated worst-frame
+locations. An offline speed or low mean alone cannot establish deadline safety.
 
 ## Q2 / Q3 · WASAPI stream ownership
 
@@ -382,6 +608,15 @@ play** and **after input** runs. Retain the two 50/150 slopes, plus the
 number of stops before the first packet. A zero-frame cancellation is valid
 only for the immediate stop after successful play. The second run requires
 nonempty input and checks each finalized WAV against the captured frame count.
+
+Record endpoint availability and permissions before each probe. An unavailable
+device blocks that hardware check. After a successful open, distinguish no
+callback (timeout) from a callback delivering silent PCM (frames present,
+signal unverified). Use a known non-sensitive signal for the audible test.
+Report stream faults, invalid WAVs, failed joins and slopes above ±2 as
+failures. Retain the raw counts even on failure. Record alternate settling
+times or longer runs as diagnostics; any proposed threshold change requires
+separate approval.
 
 For input and output independently, test MMCSS success, fallback success
 and forced denial of both. Only the last should report one `RealtimeDenied`

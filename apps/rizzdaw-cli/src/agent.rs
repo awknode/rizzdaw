@@ -8,7 +8,18 @@ mod overview;
 mod rack;
 
 pub(crate) use batch::route_is_valid;
-pub(crate) use edit::{clip_index, track_index};
+pub(crate) use edit::{clip_index, style_cutoff, track_index};
+
+/// Pack validation and arrangement share the recipe decoder, slot limits
+/// and registry checks. No insert or external track inputs are accepted.
+pub(crate) fn style_motion(
+    doc: &rizz_core::Document,
+    track: &rizz_core::Track,
+    action: &serde_json::Value,
+) -> std::result::Result<rizz_core::Track, String> {
+    catalog::check("modulate", action)?;
+    edit::style_motion(doc, track, action)
+}
 
 use std::ffi::OsString;
 use std::fs::File;
