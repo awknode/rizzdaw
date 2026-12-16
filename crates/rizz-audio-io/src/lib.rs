@@ -39,7 +39,7 @@ pub mod periods;
 mod renderer;
 mod settings;
 mod timing;
-pub use timing::{CallbackSummary, CallbackTiming, FRAME_BIN_MAX};
+pub use timing::{CallbackSummary, CallbackTiming, FRAME_BIN_MAX, NullTimerResets};
 
 pub use backend::{
     AudioBackend, BackendStream, DeviceInfo, DeviceState, STANDARD_RATES, StreamCallbacks,

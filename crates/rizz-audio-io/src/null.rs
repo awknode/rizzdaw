@@ -15,9 +15,9 @@ use crate::renderer::AudioRenderer;
 /// A timer thread that calls the renderer every `block / sample_rate`
 /// seconds and discards the output.
 ///
-/// Deadlines are absolute (`start + n * period`), so the average cadence is
-/// exact even with coarse sleeps. If the thread falls more than one period
-/// behind, it counts an xrun in `EngineStatus` (R-RT-04) and resynchronises
+/// Deadlines are absolute between resets (`start + n * period`).
+/// If the thread falls more than one period behind, it counts an xrun in
+/// `EngineStatus` (R-RT-04) and resynchronises
 /// instead of rendering a burst. Stopping (or dropping) joins the thread.
 pub struct NullDriver {
     pub(crate) signals: Arc<StreamSignals>,
@@ -114,6 +114,11 @@ impl Drop for NullDriver {
     }
 }
 
+fn reset_lateness(now: Instant, next: Instant, period: Duration) -> Option<Duration> {
+    let late = now.saturating_duration_since(next);
+    (late > period).then_some(late)
+}
+
 fn run(
     slot: &RenderSlot,
     status: &EngineStatus,
@@ -124,24 +129,33 @@ fn run(
     signals: &StreamSignals,
 ) {
     let mut next = Instant::now() + period;
+    let mut slept = false;
     while !stop.load(Ordering::Relaxed) {
         let now = Instant::now();
         if now < next {
+            slept = true;
             std::thread::sleep(next - now);
             continue;
         }
-        if now > next + period {
+        let reset = reset_lateness(now, next, period);
+        if reset.is_some() {
             status.add_xrun();
             next = now;
         }
         if slot
-            .try_with(|b| b.render_discard(block as usize))
+            .try_with(|b| {
+                b.render_discard(block as usize);
+                if let (Some(late), Some(timing)) = (reset, &b.timing) {
+                    timing.record_null_reset(slept, late);
+                }
+            })
             .is_some()
         {
             frames.fetch_add(u64::from(block), Ordering::Relaxed);
         } else {
             signals.skipped.fetch_add(1, Ordering::Relaxed);
         }
+        slept = false;
         next += period;
     }
 }
@@ -150,6 +164,40 @@ fn run(
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn reset_counts_full_lateness_only_beyond_one_period() {
+        use crate::{CallbackTiming, NullTimerResets};
+
+        let timing = CallbackTiming::default();
+        assert_eq!(timing.null_timer_resets(), None);
+        assert!(timing.bind(1, 48_000, true, Arc::default()));
+        assert_eq!(timing.null_timer_resets(), Some(NullTimerResets::default()));
+        let next = Instant::now();
+        let period = Duration::from_millis(10);
+        // Exactly one period late is still recoverable without a reset.
+        assert_eq!(reset_lateness(next, next, period), None);
+        assert_eq!(reset_lateness(next + period, next, period), None);
+        for (slept, ns) in [(true, 10_000_001), (false, 35_500_000), (true, 22_000_000)] {
+            let now = next + Duration::from_nanos(ns);
+            let late = reset_lateness(now, next, period).unwrap();
+            timing.record_null_reset(slept, late);
+        }
+        assert_eq!(
+            timing.null_timer_resets(),
+            Some(NullTimerResets {
+                after_sleep_count: 2,
+                after_sleep_ns: 32_000_001,
+                immediate_count: 1,
+                immediate_ns: 35_500_000,
+            })
+        );
+        // A timer reset is not a measured service-time overrun.
+        assert_eq!(timing.summary().deadline_misses, 0);
+        let physical = CallbackTiming::default();
+        assert!(physical.bind(2, 48_000, false, Arc::default()));
+        assert_eq!(physical.null_timer_resets(), None);
+    }
 
     struct Counter(Arc<AtomicUsize>);
     impl AudioRenderer for Counter {
