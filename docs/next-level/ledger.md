@@ -364,7 +364,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | G3 | T-292 | Studio + lead | Audio | review | NL2 `3cfc64a9` from `800e9fbf`. House, techno and UK garage. K7 schedules, generation, blank inserts and repeated renders passed at `ac5f9ca7` |
 | G4 | T-293 | Effects + lead | Audio | review | NL2 `a65a2d7c` from `800e9fbf`. Trap and future bass, pitch steps before K4. Generation, blank inserts and repeated renders passed at `ac5f9ca7` |
 | K5 | T-294 | Audio + lead | Studio + Effects | review | NL2 `e41d94d6` passed the [targeted rerun and linked worker checks](#k5--private-nl2-verification), including stereo replay, incompatible edges and substituted WAV rejection |
-| K4 | T-295 | Studio + lead | Audio | review | NL2 `4dbb8d4d` → `7075de11`. Independently reviewed draft and test-only pattern v2 wire validator. 16 offline, 12 prototype, three catalog and 14 synth cases. Production admission, ownership, playback and editing pending |
+| K4 | T-295 | Studio + lead | Audio | review | NL2 `4dbb8d4d` → `7075de11` → `2fa5666d`. Independently reviewed draft and test-only pattern v2 wire validator. 16 offline, 12 prototype, three catalog, 14 synth and six persistence cases. Production admission, ownership, playback and editing pending |
 | G5 | T-296 | Effects | Audio | active | NL2 `8c09c4cf`: [six masters and 48 backing files](#g5--master-and-backing-comparison) matched. Shared Keys processing, stochastic noise, K5 Arp and listening pending |
 
 ### Effects and styles design, routing graph · local acceptance
@@ -1827,3 +1827,26 @@ of two retained runs. Eight older folders also hold a later `Edited.rizz`.
 Each extra WAV matched that edit's published media ID and reopened project.
 Audit SHA-256 `e17bf852fa5620a8ce453bbc4851755db3c589a463f59958ba31433ccad65494`.
 Listening and the remaining G5 arrangement requirements are open.
+
+### K4 · persistence experiment · 2026-12-16
+
+Published `task/T-295-nl-k4` at `2fa5666d31c17a89f2b5527a82ae0f25237a682c`.
+The [test-only guard](https://github.com/mojomast/rizzdaw/blob/2fa5666d/crates/rizz-persist/tests/k4/owners.rs)
+binds pattern tokens to project, track, clip and live/frozen status. For an
+opaque nested source it retains the entire keyed Forge score. Tests cover
+`.rizz` and `.rizz.json` title edits, equal values with distinct wire spelling
+across a track reorder, refused owner/key changes and escaped duplicates,
+131,072-byte entries, 1,048,576-byte scores, 256 sources and a current v1
+writer byte comparison. No catalog lookup occurs in persistence.
+
+`nl2-k4owners-cb1dd59123`: `cargo test --locked -p rizz-persist --test
+k4_owners --test native_slot --test passthrough --no-fail-fast --
+--test-threads=1` passed 5/6, 9/9 and 5/5. The first expectation counted the
+fixture's final LF after the token. `2fa5666d` explicitly supplies that
+separator outside the expected bytes. `cargo test --locked -p rizz-persist
+--test k4_owners -- --test-threads=1` passed 6/6. `cargo fmt --all -- --check`
+and `cargo clippy --locked -p rizz-persist --test k4_owners -- -D warnings`
+passed (four existing unused dependency warnings in the workspace manifest).
+Final log SHA-256 `66ed1b7d14d350bae1934eff7e6208e2851b986769bbeb8032c8661d889bf750`.
+Production needs bounded project and extra-field scanning, exact preservation
+or pre-replacement refusal, historical writer goldens and verified reprints.
