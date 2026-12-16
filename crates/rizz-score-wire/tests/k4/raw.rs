@@ -18,11 +18,21 @@ pub(super) fn token(bytes: &[u8], inner: bool) -> Check<&str> {
     if text.len() > MAX_BYTES {
         return Err(Invalid);
     }
-    let mut compact = if inner {
+    let overhead = if inner {
         r#"{"version":2,"instrument":"synth","midi":}"#.len()
     } else {
         0
     };
+    if layout(text, 16 - usize::from(inner))? > MAX_BYTES - overhead {
+        return Err(Invalid);
+    }
+    inspect(text)?;
+    Ok(text)
+}
+
+// A streaming upper-depth check. No syntax or version decisions here.
+pub(crate) fn layout(text: &str, limit: usize) -> Check<usize> {
+    let mut compact = 0;
     let mut depth = 0_usize;
     let mut quoted = false;
     let mut escaped = false;
@@ -41,7 +51,7 @@ pub(super) fn token(bytes: &[u8], inner: bool) -> Check<&str> {
                 b'"' => quoted = true,
                 b'[' | b'{' => {
                     depth += 1;
-                    if depth + usize::from(inner) > 16 {
+                    if depth > limit {
                         return Err(Invalid);
                     }
                 }
@@ -51,11 +61,10 @@ pub(super) fn token(bytes: &[u8], inner: bool) -> Check<&str> {
         }
         compact += 1;
     }
-    if quoted || depth != 0 || compact > MAX_BYTES {
+    if quoted || depth != 0 {
         return Err(Invalid);
     }
-    inspect(text)?;
-    Ok(text)
+    Ok(compact)
 }
 
 fn take<'a, T: DeserializeOwned>(rest: &mut &'a str) -> Check<(T, &'a str)> {
@@ -67,23 +76,25 @@ fn take<'a, T: DeserializeOwned>(rest: &mut &'a str) -> Check<(T, &'a str)> {
     Ok((parsed, span))
 }
 
-// Like score-wire field(), but check *every* decoded name and borrow all
-// values in this scope. Never overwrite an earlier occurrence.
-pub(super) fn object(text: &str) -> Check<Fields<'_>> {
+// Preserve the encoded key, colon whitespace and value as one member.
+// The caller decides which decoded names are relevant in the current scope.
+pub(crate) fn members<'a>(
+    text: &'a str,
+    mut visit: impl FnMut(String, &'a str, &'a str) -> Check<()>,
+) -> Check<()> {
     let mut rest = text
         .strip_prefix('{')
         .ok_or(Invalid)?
         .trim_start_matches(SPACE);
-    let mut fields = Fields::new();
     if !rest.starts_with('}') {
         loop {
+            let member = rest.trim_start_matches(SPACE);
             let (key, _) = take::<String>(&mut rest)?;
             rest = rest.strip_prefix(':').ok_or(Invalid)?;
+            let value = rest.trim_start_matches(SPACE);
             let (_, span) = take::<IgnoredAny>(&mut rest)?;
-            let Entry::Vacant(slot) = fields.entry(key) else {
-                return Err(Invalid);
-            };
-            slot.insert(span);
+            let end = member.len() - value.len() + span.len();
+            visit(key, &member[..end], span)?;
             let Some(next) = rest.strip_prefix(',') else {
                 break;
             };
@@ -93,6 +104,20 @@ pub(super) fn object(text: &str) -> Check<Fields<'_>> {
     if rest != "}" {
         return Err(Invalid);
     }
+    Ok(())
+}
+
+// Like score-wire field(), but check *every* decoded name and borrow all
+// values in this scope. Never overwrite an earlier occurrence.
+pub(super) fn object(text: &str) -> Check<Fields<'_>> {
+    let mut fields = Fields::new();
+    members(text, |key, _, span| {
+        let Entry::Vacant(slot) = fields.entry(key) else {
+            return Err(Invalid);
+        };
+        slot.insert(span);
+        Ok(())
+    })?;
     Ok(fields)
 }
 

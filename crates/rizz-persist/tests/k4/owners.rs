@@ -2,7 +2,7 @@
 //! Bind raw tokens before deserializing the project. No catalog here: v2 is
 //! opaque. A score with an opaque source is one indivisible, keyed record.
 use super::k4;
-use rizz_score_wire::{Invalid, KEY, elements, entries, field};
+use rizz_score_wire::{Invalid, KEY, MAX_BYTES, elements, entries, field};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
@@ -40,6 +40,44 @@ fn opaque(raw: &str) -> Result<bool, Invalid> {
     Ok(matches!(status, k4::Status::Opaque(_)))
 }
 
+// CR-002 flattens ClipV1.extra on disk. Exclude only the DTO's modeled
+// members. The full encoded key (including escapes) belongs to the budget.
+fn flattened(clip: &str) -> Result<(), Invalid> {
+    let mut remaining = MAX_BYTES - 2; // braces
+    let mut comma = 0;
+    k4::raw::members(clip, |name, member, value| {
+        if matches!(
+            name.as_str(),
+            "id" | "media"
+                | "name"
+                | "color"
+                | "start_ticks"
+                | "length_ticks"
+                | "source_offset_frames"
+                | "gain_db"
+                | "fade_in_ticks"
+                | "fade_out_ticks"
+                | "fade_shape"
+        ) {
+            return Ok(());
+        }
+        remaining = remaining.checked_sub(comma + member.len()).ok_or(Invalid)?;
+        comma = 1;
+        k4::raw::layout(value, 31)?; // extra fields object is level one
+        Ok(())
+    })
+}
+
+// In-memory and nested passthrough already have their own braces. Their
+// padding counts too; no parse and reserialization before this check.
+pub fn passthrough(text: &str) -> Result<(), Invalid> {
+    if text.len() > MAX_BYTES {
+        return Err(Invalid);
+    }
+    k4::raw::layout(text, 32)?;
+    Ok(())
+}
+
 fn score_owner(score: &str) -> Result<Option<Kind>, Invalid> {
     let device = id(score, "device")?;
     let _: rizz_core::document::Blake3Hex =
@@ -58,12 +96,18 @@ fn score_owner(score: &str) -> Result<Option<Kind>, Invalid> {
             return Err(Invalid);
         }
         // Keep checking later entries even after the first opaque source.
-        retain |= opaque(required(fields, LIVE)?)?;
+        if opaque(required(fields, LIVE)?)? {
+            passthrough(fields)?;
+            retain = true;
+        }
     }
     Ok(retain.then_some(Kind::Score(device)))
 }
 
 pub fn tokens(text: &str) -> Result<Tokens<'_>, Invalid> {
+    // Determine the envelope bound without allocating. Enforce it only
+    // when dispatch actually finds a K4 owner, never on v1-only data.
+    let project_layout = k4::raw::layout(text, 64);
     let project = required(text, "project")?;
     let project_id = id(project, "id")?;
     let mut tracks = BTreeSet::new();
@@ -87,6 +131,10 @@ pub fn tokens(text: &str) -> Result<Tokens<'_>, Invalid> {
                 _ => return Err(Invalid),
             };
             if let Some(kind) = kind {
+                project_layout?;
+                if matches!(kind, Kind::Live | Kind::Frozen) {
+                    flattened(clip)?;
+                }
                 found.insert((project_id, track_id, clip_id, kind), raw);
             }
             Ok(())

@@ -224,6 +224,75 @@ fn whole_forge_entry_and_score_limits_precede_compaction() {
 }
 
 #[test]
+fn flattened_metadata_charges_wire_bytes_but_not_modeled_fields_or_separators() {
+    for name in [r#"org.rizzdaw.patt\u0065rn"#, FROZEN] {
+        // Include the key spelling, colon padding, raw vendor value and
+        // comma. The surrounding document's indentation is not a member.
+        let prefix = format!(r#""{name}" : {FUTURE}"#);
+        let vendor = r#""vendor" : "🎹""#;
+        let used = 2 + prefix.len() + 1 + vendor.len();
+        for (bytes, expected) in [(1_048_576, Ok(1)), (1_048_577, Err(Invalid))] {
+            let padded = vendor.replacen(':', &format!(":{}", " ".repeat(bytes - used)), 1);
+            let fields = format!("\n  {prefix}  , \n {padded}\t ");
+            let input = project(&fields, r#""vendor":null"#).replacen(
+                r#""name":"Kick 1""#,
+                r#""n\u0061me":"Kick 1""#,
+                1,
+            );
+            assert!(input.contains(r#""n\u0061me":"Kick 1""#));
+            assert_eq!(tokens(&input).map(|m| m.len()), expected);
+            let memory = format!("{{{prefix},{padded}}}");
+            assert_eq!(memory.len(), bytes);
+            assert_eq!(owners::passthrough(&memory), expected.map(|_| ()));
+        }
+    }
+}
+
+fn nested(n: usize) -> String {
+    // Delimiters and an escaped quote inside a string do not change depth.
+    format!(r#"{}"[\"{{}}]"{}"#, "[".repeat(n), "]".repeat(n))
+}
+
+#[test]
+fn project_and_passthrough_depth_include_their_own_root_containers() {
+    for (n, expected) in [(31, Ok(1)), (32, Err(Invalid))] {
+        let vendor = format!(r#""vendor":{}"#, nested(n));
+        let fields = format!(r#""{LIVE}":{FUTURE},{vendor}"#);
+        let source = entry(55, FUTURE).replace(FUTURE, &format!("{FUTURE},{vendor}"));
+        let wrapper = format!(r#""{KEY}":{}"#, score(&source));
+        for raw in [&fields, &wrapper] {
+            let text = project(raw, r#""other":null"#);
+            assert_eq!(tokens(&text).map(|m| m.len()), expected);
+        }
+    }
+    for (n, expected) in [(63, Ok(1)), (64, Err(Invalid))] {
+        let text = project(&format!(r#""{FROZEN}":{FUTURE}"#), r#""other":null"#);
+        let input = format!(r#"{{"vendor":{},{}"#, nested(n), &text[1..]);
+        assert_eq!(tokens(&input).map(|m| m.len()), expected);
+        let v1 = input.replace(
+            FUTURE,
+            r#"{"version":1,"instrument":"synth","midi":{"version":1}}"#,
+        );
+        assert!(tokens(&v1).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn restored_spelling_must_still_fit_the_edited_clip() {
+    let original = pad(FUTURE, 1_048_500);
+    let source = project(&format!(r#""{LIVE}":{original}"#), r#""other":null"#);
+    let compact = r#"{"other":["a",100.0],"version":3}"#;
+    let candidate = source.replace(
+        &original,
+        &format!(r#"{compact},"vendor":"{}""#, "x".repeat(80)),
+    );
+    assert_eq!(tokens(&source).unwrap().len(), 1);
+    assert_eq!(tokens(&candidate).unwrap().len(), 1);
+    // The original token and new vendor data would overflow together.
+    assert_eq!(restore(&source, &candidate), Err(Invalid));
+}
+
+#[test]
 fn v1_writer_bytes_pass_through_the_guard_unchanged() {
     let old = r#"{"version":1,"instrument":"synth","midi":{"version":1,"bars":1,"step":240,"root":0,"scale":"Minor","tone":"Hollow","notes":[]}}"#;
     let input = project(

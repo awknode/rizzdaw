@@ -1,5 +1,5 @@
 //! Test-only experiment for CR-draft-T-295. No mutation or publication.
-mod raw;
+pub(crate) mod raw;
 mod tone;
 
 use raw::{Check, get, integer, object, string, token, version};
