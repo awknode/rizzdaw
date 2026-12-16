@@ -761,3 +761,31 @@ better isolates the Shaper change. Heavy still missed in every ordinary pass.
 J1 runs without inserts and needs a separate throughput improvement. All
 three passes met the ≤5% mean budget; none reached 40× offline. V13 stays
 open. Measurements SHA-256 `7271835e63caa75b579b7e6e7574301eefdf9cbc0190e5ddb0ab011ea49be108`.
+
+## J1 sample checks · isolated `7607e14c` · 2026-12-16
+
+**Reject both changes.** `nl1-j1-limits-7607e14c52` tried a fast in-range
+branch before the prepared low-pass limiter (`low`) and bit-based classification
+of stereo samples in Forge (`clean`). The standalone release comparison
+visited all 4,294,967,296 binary32 encodings, pairing each with its bitwise
+complement. Output bits and invalid-sample counters matched the original
+functions. The counter started at 10 or `u64::MAX - 1` depending on input.
+
+Four isolated release builds ran the ignored `j1_focus` test on CPU 3. Each
+build occupied each position once and each ordered pair of distinct builds
+occurred once as neighbors within a pass. Rechecked 23 log hashes, all 1,296
+stereo fingerprints and cutoff readings against `7dd1a3c7`, 144 case medians
+and five paired timing contrasts. J1 values below are medians of nine direct
+measurements per pass in µs per 480 frames. The paired column is the median
+of the four differences from the baseline in the same pass.
+
+| Build | Pass 1 | Pass 2 | Pass 3 | Pass 4 | Paired Δ µs | Faster |
+|---|---:|---:|---:|---:|---:|---:|
+| Base | 242.9561 | 236.8096 | 240.2794 | 233.9087 | — | — |
+| Low | 232.5140 | 237.1385 | 275.7090 | 232.3744 | −0.60270 | 2/4 |
+| Clean | 241.1808 | 240.7762 | 241.0178 | 236.2991 | +1.56440 | 1/4 |
+| Both | 254.1365 | 253.7712 | 253.1791 | 254.0726 | +14.93065 | 0/4 |
+
+The combined path exceeded the entire 250 µs budget for 40× in every pass
+before host overhead. Neither individual change gave consistent savings.
+Summary SHA-256 `f68b98ef8a857de7430788c32df14fe51289a7b282b7f4f64ee0295a5dafd747`.
