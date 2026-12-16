@@ -1,0 +1,578 @@
+//! Forge instrument pedal. Every visible control maps to a verified patch,
+//! rack macro, or source-selection edit; rendering happens in the controller's
+//! print worker and is committed as one undoable document replacement.
+
+use std::rc::Rc;
+
+use rizz_core::TrackId;
+use rizzdaw_rune::controller::forge::{self as model, ForgeEdit, ForgeEditPoll};
+use rizzdaw_rune::design::{CAPTION, Direction, LABEL, NUMBER, SECTION, Tokens};
+use rune::{Color, El, Phase, col, el, row, spacer, text};
+
+use super::{
+    Studio,
+    art::Style,
+    fx::{self, PedalColors},
+};
+
+pub struct State {
+    pub open: bool,
+    cutoff_draft: Option<(TrackId, f32)>,
+    macro_draft: Option<(TrackId, usize, f32)>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            open: true,
+            cutoff_draft: None,
+            macro_draft: None,
+        }
+    }
+}
+
+fn colors() -> PedalColors {
+    let enclosure = Color::srgb(0x252049);
+    PedalColors {
+        enclosure,
+        edge: enclosure.mix(Color::BLACK, 0.48),
+        accent: Color::srgb(0x9d8cff),
+        ink: Color::srgb(0xf2edff),
+        metal: Color::srgb(0xa9adb8),
+    }
+}
+
+fn descriptor(key: &str) -> &'static rizz_dsp::forge::params::Descriptor {
+    rizz_dsp::forge::params::DESCRIPTORS
+        .iter()
+        .find(|d| d.key == key)
+        .unwrap_or(&rizz_dsp::forge::params::DESCRIPTORS[0])
+}
+
+fn cutoff_readout(normalized: f32) -> String {
+    let desc = descriptor("filter1.cutoff");
+    let hz = desc.denormalize(f64::from(normalized)).unwrap_or(1000.0);
+    if hz >= 1000.0 {
+        format!("{:.2} kHz", hz / 1000.0)
+    } else {
+        format!("{hz:.0} Hz")
+    }
+}
+
+fn shell(label: &str, readout: String, face: El, width: f32, ink: Color) -> El {
+    col()
+        .items_center()
+        .justify_center()
+        .w(width)
+        .gap(2.0)
+        .child(text(label.to_owned()).font(CAPTION).color(ink).max_lines(1))
+        .child(face)
+        .child(text(readout).font(NUMBER).color(ink).max_lines(1))
+}
+
+type DraftCallback = Rc<dyn Fn(&mut Studio, Option<f32>)>;
+type CommitCallback = Rc<dyn Fn(&mut Studio, f32)>;
+
+struct ControlSpec {
+    t: Tokens,
+    colors: PedalColors,
+    key: String,
+    label: String,
+    size: f32,
+    value: f32,
+    reset: f32,
+    enabled: bool,
+    draft: DraftCallback,
+    commit: CommitCallback,
+}
+
+fn normalized_control(spec: ControlSpec) -> El {
+    let ControlSpec {
+        t,
+        colors,
+        key,
+        label,
+        size,
+        value,
+        reset,
+        enabled,
+        draft,
+        commit,
+    } = spec;
+    let control = fx::knob_face(size, value, colors, enabled, None)
+        .key(key)
+        .role("slider")
+        .label(label.clone())
+        .range_value(f64::from(value), 0.0, 1.0)
+        .a11y_value(format!("{:.0}%", value * 100.0))
+        .help(format!(
+            "{label}. Drag vertically; the verified print is rendered when you release. Focused arrows or wheel step the value."
+        ));
+    if !enabled {
+        return control.disabled(true);
+    }
+    let step_commit = commit.clone();
+    let limit_commit = commit.clone();
+    let set_commit = commit.clone();
+    let reset_commit = commit.clone();
+    let wheel_commit = commit.clone();
+    let drag_commit = commit.clone();
+    control
+        .focusable(true)
+        .focus_ring(2., 1., t.text)
+        .on_step(move |s: &mut Studio, delta, _| {
+            let next = (value + delta as f32 / 100.0).clamp(0.0, 1.0);
+            if next != value {
+                step_commit(s, next);
+            }
+        })
+        .on_step_limit(move |s: &mut Studio, end, _| {
+            limit_commit(s, if end { 1.0 } else { 0.0 });
+        })
+        .on_set_value(move |s: &mut Studio, v, _| {
+            if v.is_finite() {
+                set_commit(s, (v as f32).clamp(0.0, 1.0));
+            }
+        })
+        .on_double_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+            if reset != value {
+                reset_commit(s, reset);
+            }
+            tx.instant();
+        })
+        .on_wheel(move |s: &mut Studio, wheel, tx| {
+            if wheel.cancelled || wheel.momentum || wheel.mods.cmd || wheel.mods.alt {
+                return true;
+            }
+            let ticks = -wheel
+                .ticks
+                .unwrap_or_else(|| wheel.unrouted_dy.unwrap_or(wheel.dy) / 40.0);
+            if ticks == 0.0 || !ticks.is_finite() {
+                return false;
+            }
+            let amount = ticks / if wheel.mods.shift { 1000.0 } else { 100.0 };
+            let next = (value + amount).clamp(0.0, 1.0);
+            if next != value {
+                wheel_commit(s, next);
+                tx.instant();
+            }
+            true
+        })
+        .on_drag(move |s: &mut Studio, d, tx| {
+            if d.phase == Phase::Down {
+                d.data = value;
+                draft(s, Some(value));
+                return;
+            }
+            if d.cancelled() {
+                draft(s, None);
+                return;
+            }
+            let dominant = if d.dx.abs() > d.dy.abs() { d.dx } else { -d.dy };
+            let fine = if d.press_mods().shift { 10.0 } else { 1.0 };
+            let next = (d.data + dominant / (180.0 * fine)).clamp(0.0, 1.0);
+            if d.phase == Phase::Up {
+                draft(s, None);
+                if next != value {
+                    drag_commit(s, next);
+                }
+            } else {
+                draft(s, Some(next));
+                tx.instant();
+            }
+        })
+}
+
+fn footswitch(
+    t: Tokens,
+    colors: PedalColors,
+    track: TrackId,
+    enabled: bool,
+    audible_live: bool,
+    movable: bool,
+    compact: bool,
+) -> El {
+    let (w, h) = if compact { (60.0, 32.0) } else { (76.0, 44.0) };
+    let led = el()
+        .size(
+            if compact { 8.0 } else { 10.0 },
+            if compact { 8.0 } else { 10.0 },
+        )
+        .radius(if compact { 4.0 } else { 5.0 })
+        .fill(if enabled {
+            colors.accent
+        } else {
+            fx::dark(colors.edge, 0.30)
+        })
+        .shadow(
+            0.0,
+            if enabled { 13.0 } else { 0.0 },
+            colors.accent.alpha(if enabled { 0.82 } else { 0.0 }),
+        );
+    let cap = if compact { 19.0 } else { 26.0 };
+    let switch = el()
+        .key("forge-enabled")
+        .role("switch")
+        .label(if enabled {
+            "Forge enabled"
+        } else {
+            "Forge compatibility print"
+        })
+        .checked(enabled)
+        .size(w, h)
+        .center()
+        .radius(9.0)
+        .fill(Color::BLACK.alpha(0.36))
+        .border(1.2, colors.edge)
+        .shadow(2.0, 6.0, Color::BLACK.alpha(0.38))
+        .child(
+            el().size(cap, cap)
+                .radius(cap / 2.0)
+                .fill(if enabled {
+                    fx::light(colors.metal, 0.10)
+                } else {
+                    fx::dark(colors.metal, 0.30)
+                })
+                .gradient(fx::light(colors.metal, 0.34), fx::dark(colors.metal, 0.42))
+                .border(1.0, Color::BLACK.alpha(0.58))
+                .shadow(1.0, 3.0, Color::BLACK.alpha(0.45)),
+        );
+    let switch = if movable {
+        switch
+            .focusable(true)
+            .focus_ring(2., 1., t.text)
+            .hover_border(colors.ink)
+            .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+                s.run(|c| c.set_forge_enabled(track, !enabled));
+                tx.instant();
+            })
+    } else {
+        switch.disabled(true)
+    };
+    row().center_y().gap(8.0).child(led).child(switch).child(
+        text(if audible_live { "LIVE" } else { "PRINT" })
+            .font(CAPTION)
+            .color(colors.ink),
+    )
+}
+
+fn empty_panel(t: Tokens, w: f32, h: f32, message: &'static str) -> El {
+    el().size(w, h)
+        .fill(t.panel)
+        .radius(t.panel_radius)
+        .center()
+        .child(text(message).font(SECTION).color(t.secondary))
+}
+
+pub fn view(s: &Studio, w: f32, h: f32) -> El {
+    let t = match s.style {
+        Style::Precision => Direction::Precision,
+        Style::Instrument => Direction::Instrument,
+        Style::Minimal => Direction::Technical,
+    }
+    .tokens();
+    let Some(track) = s.song.doc().tracks().get(s.track) else {
+        return empty_panel(t, w, h, "Select a track");
+    };
+    let slot = match model::read_forge_slot(track) {
+        Ok(Some(slot)) => slot,
+        Ok(None) => return empty_panel(t, w, h, "No Forge instrument on this track"),
+        Err(_error) => {
+            return empty_panel(t, w, h, "Unsupported Forge instrument · original preserved");
+        }
+    };
+    let compact = h < 480.0;
+    let colors = colors();
+    let locked = rizz_engine::freeze::is_frozen(track);
+    let busy = s.song.ctl.forge_edit_active();
+    let track_id = track.id();
+    let panel = el().size(w, h).fill(t.panel).radius(t.panel_radius);
+    let inset = if compact { 6.0 } else { 10.0 };
+    let pedal_w = (w - 2.0 * inset)
+        .max(1.0)
+        .min(if compact { 980.0 } else { 900.0 });
+    let pedal_h = (h - 2.0 * inset).clamp(1.0, 640.0);
+    let pedal_x = (w - pedal_w) / 2.0;
+    let pedal_y = (h - pedal_h) / 2.0;
+    let header_h = if compact { 30.0 } else { 38.0 };
+    let footer_h = if compact { 34.0 } else { 44.0 };
+
+    let preset = model::patch_preset(&slot.patch_json).unwrap_or_else(|| "Custom patch".into());
+    let state = if busy {
+        ("Rendering verified print…", t.warning)
+    } else if slot.opaque {
+        ("Compatibility print / unverified source", t.warning)
+    } else if slot.enabled {
+        ("Live Forge / verified print", colors.accent)
+    } else {
+        ("Compatibility print / Forge bypassed", t.warning)
+    };
+    let header = row()
+        .h(header_h)
+        .center_y()
+        .gap(if compact { 6.0 } else { 10.0 })
+        .child(
+            text("RIZZ")
+                .font(CAPTION)
+                .color(colors.ink.mix(colors.enclosure, 0.25)),
+        )
+        .child(
+            text("FORGE")
+                .font(SECTION)
+                .color(if slot.enabled { colors.ink } else { t.warning }),
+        )
+        .child(text(preset).font(LABEL).color(colors.accent).max_lines(1))
+        .child(spacer())
+        .child(text(state.0).font(CAPTION).color(state.1).max_lines(1))
+        .child(
+            fx::button(
+                t,
+                "forge-open-inserts",
+                "Inserts",
+                if compact { 54.0 } else { 64.0 },
+                false,
+                true,
+                |s| {
+                    s.forge.open = false;
+                },
+            )
+            .h(24.0),
+        );
+
+    let editable = slot.enabled && !slot.opaque && !locked && !busy;
+    let base_cutoff =
+        model::patch_control(&slot.patch_json, "filter1.cutoff").unwrap_or_else(|| {
+            descriptor("filter1.cutoff")
+                .normalize(1000.0)
+                .unwrap_or(0.5)
+        }) as f32;
+    let cutoff = s
+        .forge
+        .cutoff_draft
+        .filter(|(id, _)| *id == track_id)
+        .map_or(base_cutoff, |(_, value)| value);
+    let cutoff_commit = Rc::new(move |s: &mut Studio, value: f32| {
+        s.run(|c| {
+            c.start_forge_edit(
+                track_id,
+                ForgeEdit::SetPatchValue {
+                    key: "filter1.cutoff".into(),
+                    value: f64::from(value),
+                },
+            )
+        });
+    });
+    let cutoff_draft = Rc::new(move |s: &mut Studio, value: Option<f32>| {
+        s.forge.cutoff_draft = value.map(|v| (track_id, v));
+    });
+    let cutoff_reset = descriptor("filter1.cutoff")
+        .normalize(1000.0)
+        .unwrap_or(0.5) as f32;
+    let hero = shell(
+        "CUTOFF",
+        cutoff_readout(cutoff),
+        normalized_control(ControlSpec {
+            t,
+            colors,
+            key: "forge-cutoff".into(),
+            label: "Forge filter cutoff".into(),
+            size: if compact { 58.0 } else { 104.0 },
+            value: cutoff,
+            reset: cutoff_reset,
+            enabled: editable,
+            draft: cutoff_draft,
+            commit: cutoff_commit,
+        }),
+        if compact { 78.0 } else { 132.0 },
+        colors.ink,
+    );
+
+    let rack = model::forge_rack(track).ok().flatten();
+    let mut macros = row()
+        .center_y()
+        .justify_center()
+        .gap(if compact { 3.0 } else { 7.0 });
+    for index in 0..8 {
+        let (label, base, mapped) =
+            rack.as_ref()
+                .map_or((format!("M{}", index + 1), 0.0, false), |rack| {
+                    (
+                        rack.labels[index].clone(),
+                        rack.macros[index],
+                        rack.mapped[index],
+                    )
+                });
+        let value = s
+            .forge
+            .macro_draft
+            .filter(|(id, macro_index, _)| *id == track_id && *macro_index == index)
+            .map_or(base, |(_, _, value)| value);
+        let commit = Rc::new(move |s: &mut Studio, value: f32| {
+            s.run(|c| c.start_forge_edit(track_id, ForgeEdit::SetMacro { index, value }));
+        });
+        let draft = Rc::new(move |s: &mut Studio, value: Option<f32>| {
+            s.forge.macro_draft = value.map(|v| (track_id, index, v));
+        });
+        let short = if label.len() > 8 {
+            format!("M{}", index + 1)
+        } else {
+            label.clone()
+        };
+        macros = macros.child(shell(
+            &short,
+            if mapped {
+                format!("{:.0}%", value * 100.0)
+            } else {
+                "—".into()
+            },
+            normalized_control(ControlSpec {
+                t,
+                colors,
+                key: format!("forge-macro-{}", index + 1),
+                label: if label.is_empty() {
+                    format!("Forge macro {}", index + 1)
+                } else {
+                    format!("Forge macro {label}")
+                },
+                size: if compact { 31.0 } else { 45.0 },
+                value,
+                reset: 0.0,
+                enabled: editable && mapped,
+                draft,
+                commit,
+            }),
+            if compact { 48.0 } else { 68.0 },
+            if mapped {
+                colors.ink
+            } else {
+                colors.ink.alpha(0.34)
+            },
+        ));
+    }
+
+    let content = if compact {
+        row()
+            .center_y()
+            .justify_center()
+            .gap(12.0)
+            .child(hero)
+            .child(macros)
+            .grow(1.0)
+            .min_h(0.0)
+    } else {
+        col()
+            .items_center()
+            .justify_center()
+            .gap(12.0)
+            .child(hero)
+            .child(macros)
+            .grow(1.0)
+            .min_h(0.0)
+    };
+
+    let print = if track.clips().len() == 1 {
+        track.clips()[0].name().to_owned()
+    } else {
+        "No single compatibility print".into()
+    };
+    let footer = row()
+        .h(footer_h)
+        .center_y()
+        .gap(8.0)
+        .child(
+            text(if slot.enabled && !slot.opaque {
+                "LIVE SOURCE"
+            } else {
+                "PRINT SOURCE"
+            })
+            .font(CAPTION)
+            .color(if slot.enabled && !slot.opaque {
+                colors.accent
+            } else {
+                t.warning
+            }),
+        )
+        .child(
+            text(print)
+                .font(CAPTION)
+                .color(colors.ink.mix(colors.enclosure, 0.20))
+                .max_lines(1),
+        )
+        .child(spacer())
+        .child(
+            text(if locked || slot.opaque {
+                "PRINT ONLY"
+            } else if busy {
+                "PRINTING"
+            } else {
+                "REPRINT ON RELEASE"
+            })
+            .font(CAPTION)
+            .color(colors.ink.mix(colors.enclosure, 0.25)),
+        )
+        .child(footswitch(
+            t,
+            colors,
+            track_id,
+            slot.enabled,
+            slot.enabled && !slot.opaque,
+            !locked && !busy,
+            compact,
+        ));
+
+    let pedal = col()
+        .key("forge-pedal")
+        .role("group")
+        .label("Forge synthesizer instrument")
+        .size(pedal_w, pedal_h)
+        .padding(if compact { 8.0 } else { 14.0 })
+        .gap(if compact { 3.0 } else { 8.0 })
+        .fill(colors.enclosure)
+        .gradient(
+            fx::light(colors.enclosure, 0.07),
+            fx::dark(colors.enclosure, 0.38),
+        )
+        .radius(if compact { 14.0 } else { 20.0 })
+        .border(1.4, colors.edge)
+        .shadow(7.0, 22.0, Color::BLACK.alpha(0.48))
+        .clip_rounded(if compact { 14.0 } else { 20.0 })
+        .child(header)
+        .child(content)
+        .child(footer)
+        .child(fx::screw(7.0, 7.0, colors))
+        .child(fx::screw(pedal_w - 15.0, 7.0, colors))
+        .child(fx::screw(7.0, pedal_h - 15.0, colors))
+        .child(fx::screw(pedal_w - 15.0, pedal_h - 15.0, colors));
+    panel.child(pedal.absolute(pedal_x, pedal_y))
+}
+
+pub fn poll(s: &mut Studio, tx: &mut rune::Tx) -> bool {
+    match s.song.ctl.poll_forge_edit() {
+        ForgeEditPoll::None => false,
+        ForgeEditPoll::Running => {
+            tx.wake_after(std::time::Duration::from_millis(16));
+            false
+        }
+        ForgeEditPoll::Finished(Ok(done)) => {
+            let lane = s
+                .song
+                .doc()
+                .tracks()
+                .iter()
+                .position(|track| track.id() == done.track);
+            s.song.reindex();
+            if let Some(lane) = lane {
+                s.select_clip(lane, 0);
+            }
+            s.forge.open = true;
+            s.notice = format!("{} / verified print ready", done.label);
+            s.pending = 6;
+            true
+        }
+        ForgeEditPoll::Finished(Err(error)) => {
+            s.notice = error;
+            s.pending = 6;
+            true
+        }
+    }
+}

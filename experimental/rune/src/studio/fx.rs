@@ -63,7 +63,7 @@ impl State {
     }
 }
 
-fn button(
+pub(super) fn button(
     t: Tokens,
     key: impl Into<String>,
     name: &str,
@@ -454,6 +454,7 @@ struct Rack<'a> {
     index: usize,
     locked: bool,
     compact: bool,
+    forge: bool,
 }
 
 pub fn view(s: &Studio, w: f32, h: f32) -> El {
@@ -477,6 +478,9 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .iter()
         .position(|d| Some(d.id()) == s.fx.device)
         .unwrap_or(0);
+    let forge = !s.fx.master
+        && s.forge.open
+        && track.is_some_and(|track| rizzdaw_rune::controller::forge::has_forge(track));
     let rack = Rack {
         t,
         target,
@@ -484,8 +488,11 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         index,
         locked,
         compact: h < 480.0,
+        forge,
     };
     let master = target == DeviceTarget::Master;
+    let forge_available =
+        !master && track.is_some_and(|track| rizzdaw_rune::controller::forge::has_forge(track));
     let title = if master {
         "Master output".to_owned()
     } else {
@@ -527,10 +534,25 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             .absolute(100., chrome_y),
         )
         .child(
+            button(
+                t,
+                "fx-forge",
+                "Forge",
+                62.,
+                s.forge.open && forge_available,
+                forge_available,
+                |s| {
+                    s.forge.open = !s.forge.open;
+                },
+            )
+            .h(control_h)
+            .absolute(370., chrome_y),
+        )
+        .child(
             text(title)
                 .font(SECTION)
                 .color(t.text)
-                .absolute(382., chrome_y + 5.0),
+                .absolute(442., chrome_y + 5.0),
         );
     for (key, name, x, dest) in [
         ("fx-prev-track", "‹ Track", 196., s.track.checked_sub(1)),
@@ -843,7 +865,7 @@ fn pointer_shape(size: f32, value: f32, color: Color) -> Shape {
     )
 }
 
-fn knob_face(
+pub(super) fn knob_face(
     size: f32,
     normalized: f32,
     colors: PedalColors,
@@ -1645,7 +1667,7 @@ fn pedal_motif(kind: BuiltinKind, colors: PedalColors, pedal_w: f32, pedal_h: f3
         .a11y_hidden()
 }
 
-fn screw(x: f32, y: f32, colors: PedalColors) -> El {
+pub(super) fn screw(x: f32, y: f32, colors: PedalColors) -> El {
     el().size(8.0, 8.0)
         .absolute(x, y)
         .radius(4.0)
@@ -3923,6 +3945,9 @@ impl Rack<'_> {
     }
 
     fn inspector(&self, s: &Studio, w: f32, h: f32) -> El {
+        if self.forge {
+            return super::forge::view(s, w, h);
+        }
         let t = self.t;
         let panel = el().size(w, h).fill(t.panel).radius(t.panel_radius);
         let i = self.index;

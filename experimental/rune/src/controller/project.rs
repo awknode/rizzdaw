@@ -8,7 +8,7 @@ use rizz_media::{ImportOptions, MediaCache, import::VerifiedSnapshot};
 use rizz_persist::paths::{MediaLocation, canonical_path, resolve_verified_media};
 use rizz_persist::{Extensions, LoadedProject, ParamCodec, SaveOptions, open_project, save_atomic};
 
-struct Builtins;
+pub(super) struct Builtins;
 
 impl ParamCodec for Builtins {
     fn models_number(&self, ty: &str, key: &str) -> bool {
@@ -31,8 +31,11 @@ pub(super) fn load(source: &Path) -> Result<LoadedProject> {
 }
 
 pub(super) fn read_preserving(source: &Path) -> Result<LoadedProject> {
+    let codec = Builtins;
+    let processors = rizz_engine::DspProcessorFactory::new();
+    let forge = rizzdaw_cli::forge::ProjectForge::new(source, &codec, &processors);
     let loaded =
-        open_project(source, &Builtins).with_context(|| format!("opening {}", source.display()))?;
+        open_project(source, &forge).with_context(|| format!("opening {}", source.display()))?;
     ensure!(!loaded.read_only, "{}", rizz_persist::READ_ONLY_BANNER);
     Ok(loaded)
 }
@@ -166,7 +169,10 @@ pub(super) fn publish(
     fs::create_dir(&stage).context("creating copy staging directory")?;
     let file = stage.join("verified.rizz");
     let result = (|| -> Result<()> {
-        save_atomic(&file, doc, extensions, &Builtins, &SaveOptions::default())?;
+        let codec = Builtins;
+        let processors = rizz_engine::DspProcessorFactory::new();
+        let forge = rizzdaw_cli::forge::ProjectForge::new(source, &codec, &processors);
+        save_atomic(&file, doc, extensions, &forge, &SaveOptions::default())?;
         fs::hard_link(&file, &target)
             .with_context(|| format!("publishing {}", target.display()))?;
         Ok(())

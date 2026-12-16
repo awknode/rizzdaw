@@ -29,12 +29,19 @@ enum Mode {
     Files,
     Library,
     Project,
+    Forge,
 }
 
 /// Typed in-app payload carried by browser rows.
 #[derive(Clone, Debug)]
 pub struct BrowserFileDrag {
     pub path: PathBuf,
+}
+
+/// Typed in-app payload carrying one static Forge factory preset name.
+#[derive(Clone, Debug)]
+pub struct BrowserForgeDrag {
+    pub preset: &'static str,
 }
 
 /// Where a browser import is intended to be used. Direct pad mapping is not yet
@@ -59,10 +66,43 @@ pub struct State {
     polled_row: isize,
     selected_path: Option<PathBuf>,
     selected_media: Option<MediaId>,
+    selected_forge: Option<&'static str>,
+    forge_bank: String,
+    forge_genre: String,
+    forge_character: String,
     import_destination: ImportDestination,
 }
 
+pub fn open_forge(s: &mut Studio) {
+    s.browser.mode = Mode::Forge;
+    s.browser.row_scroll.set(0.0);
+    s.browser.polled_row = 0;
+    if let Some((index, preset)) = rizz_dsp::forge::presets::ALL
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| a.name.cmp(b.name))
+    {
+        s.browser.selected_path = Some(PathBuf::from(format!("forge/{index:03}-{}", preset.name)));
+        s.browser.selected_media = None;
+        s.browser.selected_forge = Some(preset.name);
+        let key = super::browser_forge::audition_key(preset, "");
+        let tempo = s.song.doc().tempo().get();
+        s.browser
+            .preview
+            .select_forge_preset(preset.name, tempo, key, !s.null);
+    }
+    s.switch(super::Page::Browser);
+}
+
 impl State {
+    /// Whether browser-owned background metadata, decode, or preset rendering
+    /// is still producing the visible state.
+    pub fn work_active(&self) -> bool {
+        self.preview.is_busy()
+            || self.core.is_scanning()
+            || matches!(self.core.list_status(), ListStatus::Loading)
+    }
+
     pub fn new(config_dir: &Path) -> Self {
         let core = BrowserLibrary::new(config_dir);
         let preview = BrowserPreview::new(config_dir.join("browser"));
@@ -79,6 +119,10 @@ impl State {
             polled_row: 0,
             selected_path: None,
             selected_media: None,
+            selected_forge: None,
+            forge_bank: String::new(),
+            forge_genre: String::new(),
+            forge_character: String::new(),
             import_destination: ImportDestination::Arrange,
         };
         state.preview.set_volume(volume);
@@ -99,10 +143,14 @@ struct Row {
     size: u64,
     modified_ms: u64,
     duration_seconds: Option<f64>,
+    size_label: String,
+    length_label: String,
+    bpm_label: String,
     bpm: Option<f64>,
     musical_key: Option<String>,
     is_dir: bool,
     media: Option<MediaId>,
+    forge: Option<&'static str>,
 }
 
 impl Row {
@@ -175,10 +223,14 @@ fn item_row(item: &BrowserItem) -> Row {
         size: item.size,
         modified_ms: item.modified_ms,
         duration_seconds: item.duration_seconds,
+        size_label: String::new(),
+        length_label: String::new(),
+        bpm_label: String::new(),
         bpm: item.bpm,
         musical_key: item.key.clone(),
         is_dir: false,
         media: None,
+        forge: None,
     }
 }
 
@@ -234,10 +286,14 @@ fn entry_row(entry: &FsEntry) -> Row {
         size: entry.size,
         modified_ms: entry.modified_ms,
         duration_seconds: None,
+        size_label: String::new(),
+        length_label: String::new(),
+        bpm_label: String::new(),
         bpm: None,
         musical_key: None,
         is_dir: entry.is_dir,
         media: None,
+        forge: None,
     }
 }
 
@@ -261,11 +317,44 @@ fn project_row(media: &MediaRef) -> Row {
         size: media.length_frames() * u64::from(media.channels()) * 4,
         modified_ms: 0,
         duration_seconds: Some(media.length_frames() as f64 / f64::from(media.native_rate())),
+        size_label: String::new(),
+        length_label: String::new(),
+        bpm_label: String::new(),
         bpm: None,
         musical_key: None,
         is_dir: false,
         media: Some(media.id()),
+        forge: None,
         path,
+    }
+}
+
+fn forge_row(index: usize, preset: &'static rizz_dsp::forge::presets::Preset) -> Row {
+    Row {
+        path: PathBuf::from(format!("forge/{index:03}-{}", preset.name)),
+        name: preset.name.into(),
+        directory: preset.bank.into(),
+        extension: preset.genre.into(),
+        kind: ItemKind::Other,
+        size: 0,
+        modified_ms: 0,
+        duration_seconds: None,
+        size_label: preset.character.into(),
+        length_label: if preset.rates.len() == 1 {
+            preset.rates[0].into()
+        } else {
+            format!("{} +{}", preset.rates[0], preset.rates.len() - 1)
+        },
+        bpm_label: if preset.has_macros() {
+            "M1–M4".into()
+        } else {
+            "fixed".into()
+        },
+        bpm: None,
+        musical_key: Some(super::browser_forge::key_range_name(preset)),
+        is_dir: false,
+        media: None,
+        forge: Some(preset.name),
     }
 }
 
@@ -352,6 +441,30 @@ fn option_cmp<T: PartialOrd>(a: Option<T>, b: Option<T>) -> std::cmp::Ordering {
 fn collect_rows_window(s: &Studio, first: usize, visible: usize) -> (usize, Vec<(usize, Row)>) {
     let text = s.browser.search.text.clone();
     match s.browser.mode {
+        Mode::Forge => {
+            let presets = super::browser_forge::filtered(
+                &text,
+                &s.browser.forge_bank,
+                &s.browser.forge_genre,
+                &s.browser.forge_character,
+                &s.browser.query.key,
+            );
+            let mut rows = presets
+                .iter()
+                .enumerate()
+                .map(|(index, preset)| forge_row(index, preset))
+                .collect::<Vec<_>>();
+            rows.sort_by(|a, b| compare_rows(a, b, &s.browser.query));
+            let total = rows.len();
+            let first = first.min(total.saturating_sub(visible));
+            let rows = rows
+                .into_iter()
+                .enumerate()
+                .skip(first)
+                .take(visible)
+                .collect();
+            (total, rows)
+        }
         Mode::Project => {
             let needle = browser_index::normalize(&text);
             let refs = s
@@ -427,6 +540,18 @@ fn select_row(s: &mut Studio, row: &Row) {
     }
     s.browser.selected_path = Some(row.path.clone());
     s.browser.selected_media = row.media;
+    if let Some(preset_name) = row.forge {
+        s.browser.selected_forge = Some(preset_name);
+        if let Some(preset) = rizz_dsp::forge::presets::find(preset_name) {
+            let key = super::browser_forge::audition_key(preset, &s.browser.query.key);
+            let tempo = s.song.doc().tempo().get();
+            s.browser
+                .preview
+                .select_forge_preset(preset_name, tempo, key, !s.null);
+        }
+        return;
+    }
+    s.browser.selected_forge = None;
     if row.audio() {
         s.browser
             .preview
@@ -633,6 +758,9 @@ fn mode_button(p: &Palette, mode: Mode, current: Mode, name: &str, width: f32) -
         mode == current,
         move |s| {
             s.browser.mode = mode;
+            if mode != Mode::Forge {
+                s.browser.selected_forge = None;
+            }
             s.browser.row_scroll.set(0.0);
             s.browser.polled_row = 0;
         },
@@ -709,6 +837,13 @@ fn sidebar(s: &Studio, p: &Palette, width: f32, height: f32) -> El {
                     "Project",
                     66.,
                 )),
+        )
+        .child(
+            row()
+                .gap(4. * u)
+                .h(30. * u)
+                .child(mode_button(p, Mode::Forge, s.browser.mode, "Forge", 66.))
+                .child(p.label("factory presets", 10.5, 520., p.dim)),
         )
         .child(p.label("PLACES", 10.5, 760., p.dim).h(18. * u));
     for (index, path) in browser_index::system_locations().into_iter().enumerate() {
@@ -968,6 +1103,7 @@ fn row_view(
     let click = row.clone();
     let double = row.clone();
     let context = row.clone();
+    let keyboard = row.clone();
     let mut element = el()
         .key(format!("browser-row-{index}"))
         .size(width, row_height)
@@ -989,6 +1125,9 @@ fn row_view(
             // primary-button in-app file drags keep their existing behavior.
         })
         .on_secondary_press_local(move |s: &mut Studio, point, tx| {
+            if context.forge.is_some() {
+                return;
+            }
             s.browser.selected_path = Some(context.path.clone());
             s.browser.selected_media = context.media;
             let scroll = s.browser.row_scroll.get();
@@ -1010,11 +1149,29 @@ fn row_view(
             tx.instant();
         })
         .on_double_press(move |s: &mut Studio, tx: &mut Tx| {
-            if double.audio() {
+            if let Some(preset) = double.forge {
+                super::browser_forge::apply(s, preset, s.track);
+                tx.instant();
+            } else if double.audio() {
                 let tick = s.position;
                 start_file_import(s, &double.path, None, tick, s.browser.import_destination);
                 tx.instant();
             }
+        })
+        .on_key(move |s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx| {
+            if event.key != rune::Key::Enter {
+                return false;
+            }
+            if let Some(preset) = keyboard.forge {
+                super::browser_forge::apply(s, preset, s.track);
+            } else if keyboard.audio() {
+                let tick = s.position;
+                start_file_import(s, &keyboard.path, None, tick, s.browser.import_destination);
+            } else {
+                return false;
+            }
+            tx.instant();
+            true
         })
         .child(
             p.label(
@@ -1041,6 +1198,8 @@ fn row_view(
             p.label(
                 if row.is_dir {
                     "—".into()
+                } else if !row.size_label.is_empty() {
+                    row.size_label.clone()
                 } else {
                     format_size(row.size)
                 },
@@ -1051,12 +1210,25 @@ fn row_view(
             .absolute(size_x, 9. * u),
         )
         .child(
-            p.label(format_duration(row.duration_seconds), 10.5, 560., p.dim)
-                .absolute(len_x, 9. * u),
+            p.label(
+                if row.length_label.is_empty() {
+                    format_duration(row.duration_seconds)
+                } else {
+                    row.length_label.clone()
+                },
+                10.5,
+                560.,
+                p.dim,
+            )
+            .absolute(len_x, 9. * u),
         )
         .child(
             p.label(
-                row.bpm.map_or("—".into(), |bpm| format!("{bpm:.0}")),
+                if !row.bpm_label.is_empty() {
+                    row.bpm_label.clone()
+                } else {
+                    row.bpm.map_or("—".into(), |bpm| format!("{bpm:.0}"))
+                },
                 10.5,
                 560.,
                 p.dim,
@@ -1072,7 +1244,9 @@ fn row_view(
             )
             .absolute(key_x, 9. * u),
         );
-    if row.audio() {
+    if let Some(preset) = row.forge {
+        element = element.drag_payload(BrowserForgeDrag { preset });
+    } else if row.audio() {
         element = element.drag_payload(BrowserFileDrag {
             path: row.path.clone(),
         });
@@ -1158,13 +1332,21 @@ fn preview_panel(s: &Studio, p: &Palette, x: f32, width: f32, height: f32) -> El
     let wave_h = 148. * u;
     let name = s
         .browser
-        .preview
-        .current()
-        .map(|data| path_name(&data.key.path))
+        .selected_forge
+        .map(str::to_owned)
+        .or_else(|| {
+            s.browser
+                .preview
+                .current()
+                .map(|data| path_name(&data.key.path))
+        })
         .or_else(|| s.browser.preview.selected_path().map(path_name))
         .unwrap_or_else(|| "No file selected".into());
     let status = match s.browser.preview.status() {
-        PreviewStatus::Idle => "Select an audio file".into(),
+        PreviewStatus::Idle => "Select an audio file or Forge preset".into(),
+        PreviewStatus::Loading(progress) if s.browser.selected_forge.is_some() => {
+            format!("Rendering Forge preview {:.0}%", progress * 100.)
+        }
         PreviewStatus::Loading(progress) => format!("Decoding preview {:.0}%", progress * 100.),
         PreviewStatus::Ready => s
             .browser
@@ -1274,6 +1456,7 @@ fn preview_panel(s: &Studio, p: &Palette, x: f32, width: f32, height: f32) -> El
                 s.browser.preview.clear();
                 s.browser.selected_path = None;
                 s.browser.selected_media = None;
+                s.browser.selected_forge = None;
             })
             .absolute(142. * u, controls_y),
         );
@@ -1346,6 +1529,48 @@ fn preview_panel(s: &Studio, p: &Palette, x: f32, width: f32, height: f32) -> El
             )
             .absolute(152. * u, destination_y + 20. * u),
         );
+    if let Some(preset) = s.browser.selected_forge {
+        let target = s
+            .song
+            .doc()
+            .tracks()
+            .get(s.track)
+            .map(|track| track.name().chars().take(18).collect::<String>())
+            .unwrap_or_else(|| "No track".into());
+        panel = panel.child(
+            el().size(inner + 16. * u, 82. * u)
+                .absolute(8. * u, destination_y - 4. * u)
+                .fill(p.bg)
+                .child(
+                    p.label("APPLY FORGE PRESET", 10., 720., p.dim)
+                        .absolute(4. * u, 0.),
+                )
+                .child(
+                    p.control(
+                        "browser-apply-preset",
+                        "Apply to track",
+                        116.,
+                        false,
+                        move |s| super::browser_forge::apply(s, preset, s.track),
+                    )
+                    .label(format!("Apply Forge preset {preset} to the selected track"))
+                    .absolute(4. * u, 22. * u),
+                )
+                .child(
+                    p.label(format!("Target: {}", short(&target, 20)), 10.5, 520., p.dim)
+                        .absolute(128. * u, 30. * u),
+                )
+                .child(
+                    p.label(
+                        "Synth-pattern clips are required for first conversion",
+                        9.5,
+                        480.,
+                        p.dim,
+                    )
+                    .absolute(4. * u, 58. * u),
+                ),
+        );
+    }
     if let Some(error) = s.browser.preview.playback_error() {
         panel = panel.child(
             p.label(
@@ -1475,66 +1700,167 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 },
             )
             .absolute(list_x + 114. * u, filter_y),
-        )
-        .child(
-            p.control(
-                "browser-type-filter",
-                filter_name(s.browser.query.type_filter),
-                88.,
-                false,
-                |s| {
-                    s.browser.query.type_filter = cycle_type(s.browser.query.type_filter);
-                    persist_query(s);
-                },
-            )
-            .absolute(list_x + 154. * u, filter_y),
-        )
-        .child(
-            p.control(
-                "browser-length-filter",
-                length_name(s.browser.query.length_filter),
-                88.,
-                false,
-                |s| {
-                    s.browser.query.length_filter = cycle_length(s.browser.query.length_filter);
-                    persist_query(s);
-                },
-            )
-            .absolute(list_x + 248. * u, filter_y),
-        )
-        .child(
-            p.control(
-                "browser-bpm-filter",
-                bpm_name(s.browser.query.bpm_filter),
-                82.,
-                false,
-                |s| {
-                    s.browser.query.bpm_filter = cycle_bpm(s.browser.query.bpm_filter);
-                    persist_query(s);
-                },
-            )
-            .absolute(list_x + 342. * u, filter_y),
-        )
-        .child(
-            p.control(
-                "browser-key-filter",
-                &format!(
-                    "Key: {}",
-                    if s.browser.query.key.is_empty() {
-                        "Any"
-                    } else {
-                        s.browser.query.key.as_str()
-                    }
-                ),
-                76.,
-                false,
-                |s| {
-                    s.browser.query.key = cycle_key_filter(&s.browser.query.key);
-                    persist_query(s);
-                },
-            )
-            .absolute(list_x + 430. * u, filter_y),
         );
+    if s.browser.mode == Mode::Forge {
+        tree = tree
+            .child(
+                p.control(
+                    "browser-forge-bank-filter",
+                    &format!(
+                        "Bank: {}",
+                        if s.browser.forge_bank.is_empty() {
+                            "Any"
+                        } else {
+                            s.browser.forge_bank.as_str()
+                        }
+                    ),
+                    118.,
+                    false,
+                    |s| {
+                        s.browser.forge_bank = super::browser_forge::cycle_option(
+                            &super::browser_forge::banks(),
+                            &s.browser.forge_bank,
+                        );
+                        s.browser.row_scroll.set(0.0);
+                        s.browser.polled_row = 0;
+                    },
+                )
+                .absolute(list_x + 154. * u, filter_y),
+            )
+            .child(
+                p.control(
+                    "browser-forge-genre-filter",
+                    &format!(
+                        "Genre: {}",
+                        if s.browser.forge_genre.is_empty() {
+                            "Any"
+                        } else {
+                            s.browser.forge_genre.as_str()
+                        }
+                    ),
+                    118.,
+                    false,
+                    |s| {
+                        s.browser.forge_genre = super::browser_forge::cycle_option(
+                            &super::browser_forge::genres(),
+                            &s.browser.forge_genre,
+                        );
+                        s.browser.row_scroll.set(0.0);
+                        s.browser.polled_row = 0;
+                    },
+                )
+                .absolute(list_x + 278. * u, filter_y),
+            )
+            .child(
+                p.control(
+                    "browser-forge-character-filter",
+                    &format!(
+                        "Character: {}",
+                        if s.browser.forge_character.is_empty() {
+                            "Any"
+                        } else {
+                            s.browser.forge_character.as_str()
+                        }
+                    ),
+                    132.,
+                    false,
+                    |s| {
+                        s.browser.forge_character = super::browser_forge::cycle_option(
+                            &super::browser_forge::characters(),
+                            &s.browser.forge_character,
+                        );
+                        s.browser.row_scroll.set(0.0);
+                        s.browser.polled_row = 0;
+                    },
+                )
+                .absolute(list_x + 402. * u, filter_y),
+            )
+            .child(
+                p.control(
+                    "browser-key-filter",
+                    &format!(
+                        "Key: {}",
+                        if s.browser.query.key.is_empty() {
+                            "Any"
+                        } else {
+                            s.browser.query.key.as_str()
+                        }
+                    ),
+                    76.,
+                    false,
+                    |s| {
+                        s.browser.query.key = cycle_key_filter(&s.browser.query.key);
+                        persist_query(s);
+                        s.browser.row_scroll.set(0.0);
+                        s.browser.polled_row = 0;
+                    },
+                )
+                .absolute(list_x + 540. * u, filter_y),
+            );
+    } else {
+        tree = tree
+            .child(
+                p.control(
+                    "browser-type-filter",
+                    filter_name(s.browser.query.type_filter),
+                    88.,
+                    false,
+                    |s| {
+                        s.browser.query.type_filter = cycle_type(s.browser.query.type_filter);
+                        persist_query(s);
+                    },
+                )
+                .absolute(list_x + 154. * u, filter_y),
+            )
+            .child(
+                p.control(
+                    "browser-length-filter",
+                    length_name(s.browser.query.length_filter),
+                    88.,
+                    false,
+                    |s| {
+                        s.browser.query.length_filter = cycle_length(s.browser.query.length_filter);
+                        persist_query(s);
+                    },
+                )
+                .absolute(list_x + 248. * u, filter_y),
+            )
+            .child(
+                p.control(
+                    "browser-bpm-filter",
+                    bpm_name(s.browser.query.bpm_filter),
+                    82.,
+                    false,
+                    |s| {
+                        s.browser.query.bpm_filter = cycle_bpm(s.browser.query.bpm_filter);
+                        persist_query(s);
+                    },
+                )
+                .absolute(list_x + 342. * u, filter_y),
+            )
+            .child(
+                p.control(
+                    "browser-key-filter",
+                    &format!(
+                        "Key: {}",
+                        if s.browser.query.key.is_empty() {
+                            "Any"
+                        } else {
+                            s.browser.query.key.as_str()
+                        }
+                    ),
+                    76.,
+                    false,
+                    |s| {
+                        s.browser.query.key = cycle_key_filter(&s.browser.query.key);
+                        persist_query(s);
+                        s.browser.row_scroll.set(0.0);
+                        s.browser.polled_row = 0;
+                    },
+                )
+                .absolute(list_x + 430. * u, filter_y),
+            );
+    }
     let x_name = list_x + 8. * u;
     let x_dir = list_x + list_w * 0.36;
     let x_type = list_x + list_w * 0.61;
@@ -1543,41 +1869,47 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let x_bpm = list_x + list_w * 0.87;
     let x_key = list_x + list_w * 0.94;
     let header_y = 124. * u;
+    let forge_headers = s.browser.mode == Mode::Forge;
     for (x, title) in [
         (x_name, "NAME"),
-        (x_dir, "LOCATION"),
-        (x_type, "TYPE"),
-        (x_size, "SIZE"),
-        (x_len, "LEN"),
-        (x_bpm, "BPM"),
+        (x_dir, if forge_headers { "BANK" } else { "LOCATION" }),
+        (x_type, if forge_headers { "GENRE" } else { "TYPE" }),
+        (x_size, if forge_headers { "CHARACTER" } else { "SIZE" }),
+        (x_len, if forge_headers { "RATE" } else { "LEN" }),
+        (x_bpm, if forge_headers { "MACRO" } else { "BPM" }),
         (x_key, "KEY"),
     ] {
         tree = tree.child(p.label(title, 9.5, 760., p.dim).absolute(x, header_y));
     }
-    let status = match s.browser.core.scan_status() {
-        ScanStatus::Idle => match s.browser.mode {
-            Mode::Library => format!("{} indexed files", total_rows),
-            Mode::Project => format!("{} project media files", total_rows),
-            Mode::Files => format!("{} entries", total_rows),
-        },
-        ScanStatus::Running { files, entries } => {
-            format!("Scanning: {files} files / {entries} entries")
-        }
-        ScanStatus::Ready {
-            files,
-            entries,
-            partial,
-            errors,
-        } => format!(
-            "Indexed {files} files / {entries} entries{}{}",
-            if *partial { " / partial" } else { "" },
-            if errors.is_empty() {
-                String::new()
-            } else {
-                format!(" / {} unreadable", errors.len())
+    let status = if s.browser.mode == Mode::Forge {
+        format!("{} Forge factory presets", total_rows)
+    } else {
+        match s.browser.core.scan_status() {
+            ScanStatus::Idle => match s.browser.mode {
+                Mode::Library => format!("{} indexed files", total_rows),
+                Mode::Project => format!("{} project media files", total_rows),
+                Mode::Forge => format!("{} Forge factory presets", total_rows),
+                Mode::Files => format!("{} entries", total_rows),
+            },
+            ScanStatus::Running { files, entries } => {
+                format!("Scanning: {files} files / {entries} entries")
             }
-        ),
-        ScanStatus::Cancelled => "Scan cancelled".into(),
+            ScanStatus::Ready {
+                files,
+                entries,
+                partial,
+                errors,
+            } => format!(
+                "Indexed {files} files / {entries} entries{}{}",
+                if *partial { " / partial" } else { "" },
+                if errors.is_empty() {
+                    String::new()
+                } else {
+                    format!(" / {} unreadable", errors.len())
+                }
+            ),
+            ScanStatus::Cancelled => "Scan cancelled".into(),
+        }
     };
     tree = tree
         .child(
@@ -1673,18 +2005,23 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         Mode::Files => "Files",
         Mode::Library => "Library",
         Mode::Project => "Project",
+        Mode::Forge => "Forge",
     };
     tree = tree.child(
         p.control("browser-mode-cycle", mode_name, 66., false, |s| {
             s.browser.mode = match s.browser.mode {
                 Mode::Files => Mode::Library,
                 Mode::Library => Mode::Project,
-                Mode::Project => Mode::Files,
+                Mode::Project => Mode::Forge,
+                Mode::Forge => Mode::Files,
             };
+            if s.browser.mode != Mode::Forge {
+                s.browser.selected_forge = None;
+            }
             s.browser.row_scroll.set(0.0);
             s.browser.polled_row = 0;
         })
-        .label("Switch browser mode: files, indexed library, project media")
+        .label("Switch browser mode: files, indexed library, project media, Forge presets")
         .absolute(124. * u, 6. * u),
     );
     tree = tree
@@ -1774,66 +2111,158 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 },
             )
             .absolute(112. * u, fy1),
-        )
-        .child(
-            p.control(
-                "browser-type-filter",
-                filter_name(s.browser.query.type_filter),
-                76.,
-                false,
-                |s| {
-                    s.browser.query.type_filter = cycle_type(s.browser.query.type_filter);
-                    persist_query(s);
-                },
-            )
-            .absolute(146. * u, fy1),
-        )
-        .child(
-            p.control(
-                "browser-length-filter",
-                length_name(s.browser.query.length_filter),
-                76.,
-                false,
-                |s| {
-                    s.browser.query.length_filter = cycle_length(s.browser.query.length_filter);
-                    persist_query(s);
-                },
-            )
-            .absolute(8. * u, fy2),
-        )
-        .child(
-            p.control(
-                "browser-bpm-filter",
-                bpm_name(s.browser.query.bpm_filter),
-                72.,
-                false,
-                |s| {
-                    s.browser.query.bpm_filter = cycle_bpm(s.browser.query.bpm_filter);
-                    persist_query(s);
-                },
-            )
-            .absolute(88. * u, fy2),
-        )
-        .child(
-            p.control(
-                "browser-key-filter",
-                &format!(
-                    "Key: {}",
-                    if s.browser.query.key.is_empty() {
-                        "Any"
-                    } else {
-                        s.browser.query.key.as_str()
-                    }
-                ),
-                64.,
-                false,
-                |s| {
-                    s.browser.query.key = cycle_key_filter(&s.browser.query.key);
-                    persist_query(s);
-                },
-            )
-            .absolute(164. * u, fy2),
         );
+    if s.browser.mode == Mode::Forge {
+        tree = tree
+            .child(
+                p.control(
+                    "browser-forge-bank-filter",
+                    &if s.browser.forge_bank.is_empty() {
+                        "Bank: Any".into()
+                    } else {
+                        format!("Bank: {}", s.browser.forge_bank)
+                    },
+                    100.,
+                    false,
+                    |s| {
+                        s.browser.forge_bank = super::browser_forge::cycle_option(
+                            &super::browser_forge::banks(),
+                            &s.browser.forge_bank,
+                        );
+                        s.browser.row_scroll.set(0.0);
+                        s.browser.polled_row = 0;
+                    },
+                )
+                .absolute(146. * u, fy1),
+            )
+            .child(
+                p.control(
+                    "browser-forge-genre-filter",
+                    &if s.browser.forge_genre.is_empty() {
+                        "Genre: Any".into()
+                    } else {
+                        format!("Genre: {}", s.browser.forge_genre)
+                    },
+                    96.,
+                    false,
+                    |s| {
+                        s.browser.forge_genre = super::browser_forge::cycle_option(
+                            &super::browser_forge::genres(),
+                            &s.browser.forge_genre,
+                        );
+                        s.browser.row_scroll.set(0.0);
+                        s.browser.polled_row = 0;
+                    },
+                )
+                .absolute(8. * u, fy2),
+            )
+            .child(
+                p.control(
+                    "browser-forge-character-filter",
+                    &if s.browser.forge_character.is_empty() {
+                        "Char: Any".into()
+                    } else {
+                        format!("Char: {}", s.browser.forge_character)
+                    },
+                    100.,
+                    false,
+                    |s| {
+                        s.browser.forge_character = super::browser_forge::cycle_option(
+                            &super::browser_forge::characters(),
+                            &s.browser.forge_character,
+                        );
+                        s.browser.row_scroll.set(0.0);
+                        s.browser.polled_row = 0;
+                    },
+                )
+                .absolute(108. * u, fy2),
+            )
+            .child(
+                p.control(
+                    "browser-key-filter",
+                    &format!(
+                        "Key: {}",
+                        if s.browser.query.key.is_empty() {
+                            "Any"
+                        } else {
+                            s.browser.query.key.as_str()
+                        }
+                    ),
+                    64.,
+                    false,
+                    |s| {
+                        s.browser.query.key = cycle_key_filter(&s.browser.query.key);
+                        persist_query(s);
+                        s.browser.row_scroll.set(0.0);
+                        s.browser.polled_row = 0;
+                    },
+                )
+                .absolute(212. * u, fy2),
+            );
+    } else {
+        tree = tree
+            .child(
+                p.control(
+                    "browser-type-filter",
+                    filter_name(s.browser.query.type_filter),
+                    76.,
+                    false,
+                    |s| {
+                        s.browser.query.type_filter = cycle_type(s.browser.query.type_filter);
+                        persist_query(s);
+                    },
+                )
+                .absolute(146. * u, fy1),
+            )
+            .child(
+                p.control(
+                    "browser-length-filter",
+                    length_name(s.browser.query.length_filter),
+                    76.,
+                    false,
+                    |s| {
+                        s.browser.query.length_filter = cycle_length(s.browser.query.length_filter);
+                        persist_query(s);
+                    },
+                )
+                .absolute(8. * u, fy2),
+            )
+            .child(
+                p.control(
+                    "browser-bpm-filter",
+                    bpm_name(s.browser.query.bpm_filter),
+                    72.,
+                    false,
+                    |s| {
+                        s.browser.query.bpm_filter = cycle_bpm(s.browser.query.bpm_filter);
+                        persist_query(s);
+                    },
+                )
+                .absolute(88. * u, fy2),
+            )
+            .child(
+                p.control(
+                    "browser-key-filter",
+                    &format!(
+                        "Key: {}",
+                        if s.browser.query.key.is_empty() {
+                            "Any"
+                        } else {
+                            s.browser.query.key.as_str()
+                        }
+                    ),
+                    64.,
+                    false,
+                    |s| {
+                        s.browser.query.key = cycle_key_filter(&s.browser.query.key);
+                        persist_query(s);
+                        s.browser.row_scroll.set(0.0);
+                        s.browser.polled_row = 0;
+                    },
+                )
+                .absolute(164. * u, fy2),
+            );
+    }
     // Rows.
     let total_h = (total_rows as f32 * row_h).max(rows_h);
     let mut content = el().key("browser-row-content").size(list_w, total_h);
@@ -1859,30 +2288,35 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .child(content),
     );
     // Status line tucked above the preview.
-    let status = match s.browser.core.scan_status() {
-        ScanStatus::Idle => match s.browser.mode {
-            Mode::Library => format!("{} indexed files", total_rows),
-            Mode::Project => format!("{} project media files", total_rows),
-            Mode::Files => format!("{} entries", total_rows),
-        },
-        ScanStatus::Running { files, entries } => {
-            format!("Scanning: {files} files / {entries} entries")
-        }
-        ScanStatus::Ready {
-            files,
-            entries,
-            partial,
-            errors,
-        } => format!(
-            "Indexed {files} files / {entries} entries{}{}",
-            if *partial { " / partial" } else { "" },
-            if errors.is_empty() {
-                String::new()
-            } else {
-                format!(" / {} unreadable", errors.len())
+    let status = if s.browser.mode == Mode::Forge {
+        format!("{} Forge factory presets", total_rows)
+    } else {
+        match s.browser.core.scan_status() {
+            ScanStatus::Idle => match s.browser.mode {
+                Mode::Library => format!("{} indexed files", total_rows),
+                Mode::Project => format!("{} project media files", total_rows),
+                Mode::Forge => format!("{} Forge factory presets", total_rows),
+                Mode::Files => format!("{} entries", total_rows),
+            },
+            ScanStatus::Running { files, entries } => {
+                format!("Scanning: {files} files / {entries} entries")
             }
-        ),
-        ScanStatus::Cancelled => "Scan cancelled".into(),
+            ScanStatus::Ready {
+                files,
+                entries,
+                partial,
+                errors,
+            } => format!(
+                "Indexed {files} files / {entries} entries{}{}",
+                if *partial { " / partial" } else { "" },
+                if errors.is_empty() {
+                    String::new()
+                } else {
+                    format!(" / {} unreadable", errors.len())
+                }
+            ),
+            ScanStatus::Cancelled => "Scan cancelled".into(),
+        }
     };
     tree = tree.child(
         p.label(short(&status, 40), 10., 560., p.dim)
@@ -1927,10 +2361,15 @@ fn compact_row_view(
     let click = row.clone();
     let double = row.clone();
     let context = row.clone();
+    let keyboard = row.clone();
     let meta = if row.is_dir {
         "folder".to_owned()
     } else {
-        let mut parts = vec![format_size(row.size)];
+        let mut parts = vec![if row.size_label.is_empty() {
+            format_size(row.size)
+        } else {
+            row.size_label.clone()
+        }];
         if let Some(bpm) = row.bpm {
             parts.push(format!("{bpm:.0}"));
         }
@@ -1962,6 +2401,9 @@ fn compact_row_view(
             // primary-button in-app file drags keep their existing behavior.
         })
         .on_secondary_press_local(move |s: &mut Studio, point, tx| {
+            if context.forge.is_some() {
+                return;
+            }
             s.browser.selected_path = Some(context.path.clone());
             s.browser.selected_media = context.media;
             let scroll = s.browser.row_scroll.get();
@@ -1983,11 +2425,29 @@ fn compact_row_view(
             tx.instant();
         })
         .on_double_press(move |s: &mut Studio, tx: &mut Tx| {
-            if double.audio() {
+            if let Some(preset) = double.forge {
+                super::browser_forge::apply(s, preset, s.track);
+                tx.instant();
+            } else if double.audio() {
                 let tick = s.position;
                 start_file_import(s, &double.path, None, tick, s.browser.import_destination);
                 tx.instant();
             }
+        })
+        .on_key(move |s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx| {
+            if event.key != rune::Key::Enter {
+                return false;
+            }
+            if let Some(preset) = keyboard.forge {
+                super::browser_forge::apply(s, preset, s.track);
+            } else if keyboard.audio() {
+                let tick = s.position;
+                start_file_import(s, &keyboard.path, None, tick, s.browser.import_destination);
+            } else {
+                return false;
+            }
+            tx.instant();
+            true
         })
         .child(
             p.label(
@@ -2006,7 +2466,9 @@ fn compact_row_view(
             p.label(meta, 9.5, 520., p.dim)
                 .absolute((width - meta_w - 4. * u).max(width * 0.5), 11. * u),
         );
-    if row.audio() {
+    if let Some(preset) = row.forge {
+        element = element.drag_payload(BrowserForgeDrag { preset });
+    } else if row.audio() {
         element = element.drag_payload(BrowserFileDrag {
             path: row.path.clone(),
         });
@@ -2119,6 +2581,62 @@ mod tests {
             rt.state.notice
         );
         assert!(matches!(rt.state.page, crate::Page::Arrange));
+        Ok(())
+    }
+
+    #[test]
+    fn forge_mode_lists_factory_presets_and_selects_real_audition() -> anyhow::Result<()> {
+        let (mut rt, _config) = isolated_runtime()?;
+        rt.state.browser.mode = Mode::Forge;
+        rt.state.page = crate::Page::Browser;
+        rt.frame(0.);
+        assert!(rt.find("browser-row-0").is_some(), "Forge rows render");
+        assert!(rt.find("browser-forge-bank-filter").is_some());
+        assert!(rt.find("browser-forge-genre-filter").is_some());
+        assert!(rt.find("browser-forge-character-filter").is_some());
+
+        rt.click("browser-forge-bank-filter");
+        rt.frame(0.016);
+        assert!(
+            !rt.state.browser.forge_bank.is_empty(),
+            "bank filter cycles through real preset metadata"
+        );
+        rt.click("browser-forge-bank-filter");
+        rt.frame(0.016);
+        rt.click("browser-row-0");
+        rt.frame(0.016);
+        assert!(rt.state.browser.selected_forge.is_some());
+        assert!(rt.find("browser-apply-preset").is_some());
+        assert!(rt.state.browser.preview.is_busy());
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while rt.state.browser.preview.is_busy() && std::time::Instant::now() < deadline {
+            rt.state.browser.preview.poll();
+            rt.frame(0.016);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(
+            rt.state.browser.preview.status(),
+            &rizzdaw_rune::controller::browser_preview::PreviewStatus::Ready,
+            "factory preset audition renders offline"
+        );
+
+        let (x, y) = rt.find("browser-row-0").expect("Forge row still exists");
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(0.016);
+        assert!(
+            rt.find("ctx-menu-popup").is_none(),
+            "factory rows do not offer file operations"
+        );
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 22., y + 2.);
+        assert!(
+            rt.is_app_dragging(),
+            "factory rows carry a typed drag payload"
+        );
+        rt.cancel_pointer();
+        rt.frame(0.016);
         Ok(())
     }
 

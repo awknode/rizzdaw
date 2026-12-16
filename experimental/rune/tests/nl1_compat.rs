@@ -51,6 +51,64 @@ fn opaque_json(pass: &rizz_core::Passthrough) -> Value {
 }
 
 #[test]
+fn opaque_forge_enable_toggle_is_undoable_and_preserves_wire_shape() -> Result<()> {
+    let scratch = Scratch::new("forge-toggle")?;
+    let source = scratch.0.join("song.rizz.json");
+    fs::write(&source, include_str!("fixtures/nl1-forge-mapped.rizz.json"))?;
+    copy_forge_media(&scratch.0)?;
+
+    let mut ctl = Controller::open(&source, true)?;
+    let track_id = ctl.project().tracks()[0].id();
+    assert!(rizzdaw_rune::controller::forge::has_forge(
+        &ctl.project().tracks()[0]
+    ));
+    assert!(ctl.project().tracks()[0].native_instrument().is_none());
+    let original_passthrough = ctl.project().tracks()[0].passthrough().clone();
+
+    let err = ctl
+        .start_forge_edit(
+            track_id,
+            rizzdaw_rune::controller::forge::ForgeEdit::SetMacro {
+                index: 0,
+                value: 0.5,
+            },
+        )
+        .expect_err("opaque verification failures are not reprintable");
+    assert!(
+        err.to_string().contains("cannot be reprinted"),
+        "unexpected error: {err:#}"
+    );
+    assert!(!ctl.forge_edit_active());
+
+    ctl.set_forge_enabled(track_id, false)?;
+    let disabled = opaque_json(ctl.project().tracks()[0].passthrough());
+    assert_eq!(disabled["org.rizzdaw.forge"]["enabled"], false);
+    assert_eq!(
+        disabled["org.rizzdaw.forge-rack"],
+        opaque_json(&original_passthrough)["org.rizzdaw.forge-rack"]
+    );
+
+    assert!(ctl.undo()?);
+    let enabled = opaque_json(ctl.project().tracks()[0].passthrough());
+    assert_eq!(enabled["org.rizzdaw.forge"]["enabled"], true);
+    assert!(ctl.redo()?);
+    let copy = ctl.save_copy()?;
+    let wire_json = container::decode(&fs::read(&copy)?)?;
+    let wire: Value = serde_json::from_slice(&wire_json)?;
+    assert_eq!(
+        wire["project"]["tracks"][0]["org.rizzdaw.forge"]["enabled"],
+        false
+    );
+    assert!(
+        wire["project"]["tracks"][0]
+            .get("org.rizzdaw.forge-rack")
+            .is_some(),
+        "toggle rewrites only the opaque enabled flag"
+    );
+    Ok(())
+}
+
+#[test]
 fn forge_modulation_and_unknown_extensions_survive_a_rune_save_copy() -> Result<()> {
     let scratch = Scratch::new("forge")?;
     let source = scratch.0.join("song.rizz.json");
@@ -62,9 +120,10 @@ fn forge_modulation_and_unknown_extensions_survive_a_rune_save_copy() -> Result<
     let before_track = before_doc.tracks()[0].clone();
     let before_clip = before_track.clips()[0].clone();
 
-    // CR-014 is deliberately conservative in this host: Rune does not claim
-    // trusted-print verification yet, so persistence keeps the whole native
-    // slot opaque instead of lifting it into a typed NativeInstrumentSlot.
+    // Trusted verification is deliberately conservative. This captured file's
+    // print media were replaced by small donor WAVs, so exact verification must
+    // fail and persistence keeps the whole native slot opaque rather than
+    // lifting it into a typed NativeInstrumentSlot.
     assert!(before_track.native_instrument().is_none());
 
     let track_opaque = opaque_json(before_track.passthrough());

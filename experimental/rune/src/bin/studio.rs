@@ -27,6 +27,8 @@ mod bottom;
 mod bounce;
 #[path = "../studio/browser.rs"]
 mod browser;
+#[path = "../studio/browser_forge.rs"]
+mod browser_forge;
 #[path = "../studio/collect.rs"]
 mod collect;
 #[path = "../studio/commands.rs"]
@@ -37,6 +39,8 @@ mod comp;
 mod drums;
 #[path = "../studio/edit.rs"]
 mod edit;
+#[path = "../studio/forge.rs"]
+mod forge;
 #[path = "../studio/fx.rs"]
 mod fx;
 #[path = "../studio/ideas.rs"]
@@ -107,6 +111,7 @@ pub struct Studio {
     output: output::State,
     mix: mix::State,
     fx: fx::State,
+    forge: forge::State,
     page: Page,
     prompt: Option<Transition>,
     allow_close: bool,
@@ -194,6 +199,7 @@ impl Studio {
             output: Default::default(),
             mix: Default::default(),
             fx: Default::default(),
+            forge: Default::default(),
             page: Page::Arrange,
             prompt: None,
             allow_close: false,
@@ -430,6 +436,7 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     finished |= link::poll(s, tx);
     finished |= plugins::poll(s, tx);
     finished |= record::poll(s, tx);
+    finished |= forge::poll(s, tx);
     if !cfg!(test) {
         float::restore_floats(s, tx);
     }
@@ -884,6 +891,7 @@ fn main() -> anyhow::Result<()> {
             ("styles", dock::styles),
             ("diagnostics", dock::diagnostics),
             ("browser", |s| s.switch(Page::Browser)),
+            ("forge-browser", browser::open_forge),
             ("routing", |s| s.switch(Page::Routing)),
             ("sampler", |s| s.switch(Page::Sampler)),
             ("export", |s| s.switch(Page::Output)),
@@ -909,6 +917,11 @@ fn main() -> anyhow::Result<()> {
     // necessary because focused controls otherwise consume Space before AppSpec::on_key.
     let mut app = app
         .on_key_capture(studio_key_capture)
+        .settle_ready(std::time::Duration::from_secs(10), |s: &Studio| {
+            !s.browser.work_active()
+                && !s.song.ctl.browser_import_active()
+                && !s.song.ctl.forge_edit_active()
+        })
         .modifier_keys()
         .on_placement(float::record_placement)
         .on_close_request(session::close_request)

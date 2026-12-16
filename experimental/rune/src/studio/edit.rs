@@ -24,12 +24,21 @@ pub struct State {
     pub file_drop: Option<FileDropTarget>,
 }
 
+/// Whether the hovered browser payload becomes a timed clip or applies to the
+/// instrument already on a lane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileDropKind {
+    Audio,
+    ForgePreset,
+}
+
 /// Where dropping the hovered browser file would place its clip. `lane == None`
-/// is meaningful: the import completion appends a new track.
+/// is meaningful for audio: the import completion appends a new track.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileDropTarget {
     pub lane: Option<usize>,
     pub tick: i64,
+    pub kind: FileDropKind,
 }
 
 pub(super) struct ClipDrag {
