@@ -27,8 +27,13 @@ slot, score, edited patch, fader, drum and MIDI edits and the `fx` cutoff lane.
 The prior `fb7cff5f` run stopped before generation: the fixture had not created
 the output parent. Reproduced CLI exit 4 without it and exit 0 with it.
 Corrected results SHA-256 `f16408573ae2ffd8f60161a319ee0b9bbb970a3919828d71b986e10806b775b5`.
-[Windows reproduction](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7770343871)
-and the manual playback checks remain open.
+[Windows reproduced the edit and reopen check](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7785933472)
+at `5cb2f0dc` with the matching release CLI. The reported native edit test
+passed in 49.18 s; the Welcome browser drop and staging cleanup test passed
+in 6.96 s. The CLI used release mode; the posted test commands used the
+default test profile. These automated checks leave the interactive playback
+and retained-project checks on the Windows worksheet open. The owner's genre
+approval for both drops is already recorded.
 
 ## Reading the project length · `7607e14c` · 2026-12-16
 

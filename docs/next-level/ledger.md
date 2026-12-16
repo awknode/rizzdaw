@@ -2075,3 +2075,16 @@ The library passed 435 tests together, with one failure in isolation for
 `docked_files_drag_and_replace_guard`. Rune reports 155 library passes and
 strict lint at `bc4b14cd`. The latest update describes the Pressure Lock CLI
 build as in flight. [Requested the exact pin and shared two Rune follow-ups](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7785458596).
+
+### Rune macro capture and standalone edit evidence · 2026-12-16
+
+[Windows confirmed](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7785933472)
+the matching `5cb2f0dc` release CLI and two passing Pressure Lock regressions.
+Report SHA-256 `dc8ffbc14de447c84a6dc34ed5a91adddb3ec7d1193f55a03e2f54003eb37819`.
+`e2e869382a37f866cf225667c768d9186c199d82` adds one commit to `bc4b14cd`.
+Reviewed three changed Rune files: the host drives shared `capture::Pass`,
+clears monitoring on finish, validates the snapshot and rebuilds before
+history publication. Windows reported 156 library and 121 Studio passes.
+One UI edge remains: Retry calls `finish` even on an unmergeable pass.
+If `merged` is absent, this takes the pass and drops it. Offer only Discard
+in that case and retain Retry when a merged lane failed to publish.
