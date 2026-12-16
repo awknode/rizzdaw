@@ -4500,10 +4500,14 @@ mod tests {
     fn nl1_bespoke_pedals_render_and_hero_controls_edit() -> anyhow::Result<()> {
         let mut rt = test_runtime()?;
         rt.click("fx-next-track");
-        // Reserved NL2 wire identities stay out of the insertion library until
-        // their processors and descriptor tables are integrated.
-        for reserved in ["fx-add-freq_shift", "fx-add-transient", "fx-add-formant"] {
-            assert!(rt.find(reserved).is_none(), "{reserved} should be hidden");
+        // The nl2-effects feature is enabled on the combined branch: the
+        // former reserved wire identities are integrated devices and appear
+        // in the insertion library.
+        for integrated in ["fx-add-freq_shift", "fx-add-transient", "fx-add-formant"] {
+            assert!(
+                rt.find(integrated).is_some(),
+                "{integrated} should be listed"
+            );
         }
         let devices: Vec<(&str, BuiltinKind, &str, &str, Vec<&str>)> = vec![
             (
@@ -4683,8 +4687,7 @@ mod tests {
     }
 
     #[test]
-    fn nl1_reserved_effects_stay_project_placeholders_until_dsp_registration() -> anyhow::Result<()>
-    {
+    fn nl2_effects_render_editable_processor_controls() -> anyhow::Result<()> {
         let mut rt = test_runtime()?;
         rt.click("fx-next-track");
         for kind in [
@@ -4701,11 +4704,15 @@ mod tests {
             rt.frame(0.016);
             assert!(
                 rect(&rt, &format!("fx-pedal-{}", kind.type_str())).is_some(),
-                "reserved {kind:?} should keep its project pedal shell"
+                "{kind:?} should render its pedal shell"
             );
+            let first = rizz_dsp::builtin_params(kind)
+                .first()
+                .unwrap_or_else(|| panic!("{kind:?} descriptor populated"))
+                .key;
             assert!(
-                rt.find("fx-param-mode").is_none() && rt.find("fx-param-shift_hz").is_none(),
-                "reserved {kind:?} must not fake editable processor controls"
+                rt.find(&format!("fx-param-{first}")).is_some(),
+                "{kind:?} renders editable processor controls"
             );
             rt.click("fx-remove");
         }

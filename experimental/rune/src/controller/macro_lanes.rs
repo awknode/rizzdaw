@@ -7,7 +7,7 @@ use std::sync::Arc;
 use anyhow::{Context, Error, Result, ensure};
 use rizz_core::{Document, Passthrough, TrackId};
 use rizz_engine::{
-    automation::{Point, Shape},
+    automation::Point,
     mix::MusicRack,
     rack::macro_lanes::{self, Lane, Lanes},
 };
@@ -35,43 +35,6 @@ fn target(index: usize) -> Result<String> {
 
 fn valid_point(point: &Point) -> bool {
     point.tick >= 0 && (0.0..=1.).contains(&point.value)
-}
-
-/// Punch a monotonic captured range into the owner's previous lane. Guard
-/// points immediately outside the range restore the old curve; points inside
-/// the range are replaced. This mirrors the NL1 rack-lane write pass exactly.
-fn merge_pass(original: &Lane, written: &Lane) -> Result<Lane> {
-    ensure!(
-        original.target == written.target,
-        "Macro lane changed during pass"
-    );
-    let mut lane = original.clone();
-    let points = &written.points;
-    let (Some(first), Some(last)) = (points.first(), points.last()) else {
-        return Ok(lane);
-    };
-    lane.points
-        .retain(|p| p.tick < first.tick || p.tick > last.tick);
-    for tick in [first.tick - 1, last.tick.saturating_add(1)] {
-        if tick >= 0 && tick != last.tick && !lane.points.iter().any(|p| p.tick == tick) {
-            let shape = original
-                .points
-                .iter()
-                .rev()
-                .find(|p| p.tick <= tick)
-                .map_or(Shape::Step, |p| p.shape);
-            lane.put(Point {
-                tick,
-                value: original.at(tick).context("Missing macro lane")?,
-                shape,
-            })
-            .map_err(Error::msg)?;
-        }
-    }
-    for &point in points {
-        lane.put(point).map_err(Error::msg)?;
-    }
-    Ok(lane)
 }
 
 struct Resolved {
@@ -195,14 +158,16 @@ impl DocumentController {
             .preview_macro(track, target, value.map(|v| v as f32));
     }
 
-    /// Commit a completed write pass as exactly one document edit. The snapshot
-    /// must still be current, so undo, offline edits or a project change cancel
-    /// rather than overwrite concurrent work.
-    pub fn record_rack_macro(
+    /// Commit a completed write pass as exactly one document edit. The lane
+    /// arrives already merged by `rizz_engine::rack::macro_lanes::capture`:
+    /// guard points and curved-segment refusals are decided inside the shared
+    /// pass, never here. The snapshot must still be current, so undo, offline
+    /// edits or a project change cancel rather than overwrite concurrent work.
+    pub fn commit_rack_macro_pass(
         &mut self,
         snapshot: &Arc<Document>,
         track: TrackId,
-        written: &Lane,
+        merged: &Lane,
     ) -> Result<()> {
         ensure!(
             Arc::ptr_eq(snapshot, self.project()),
@@ -212,22 +177,21 @@ impl DocumentController {
             !self.history.in_gesture(),
             "Finish the current gesture first"
         );
-        let index = macro_lanes::index(&written.target).map_err(Error::msg)? + 1;
+        let index = macro_lanes::index(&merged.target).map_err(Error::msg)? + 1;
         let Resolved { lane, .. } = self.resolve_macro_lane(track, index)?;
         ensure!(
-            lane.target == written.target && !lane.points.is_empty(),
+            lane.target == merged.target && !lane.points.is_empty(),
             "Create a macro automation lane first"
         );
         ensure!(
-            written.points.windows(2).all(|w| w[0].tick < w[1].tick)
-                && written.points.iter().all(valid_point),
+            merged.points.windows(2).all(|w| w[0].tick < w[1].tick)
+                && merged.points.iter().all(valid_point),
             "Invalid macro automation pass"
         );
-        let merged = merge_pass(&lane, written)?;
-        if merged == lane {
+        if *merged == lane {
             return self.audio.ensure_ready();
         }
-        self.store_macro_lane(track, merged, "Record rack macro automation")
+        self.store_macro_lane(track, merged.clone(), "Record rack macro automation")
     }
 
     fn store_macro_lane(&mut self, id: TrackId, lane: Lane, label: &'static str) -> Result<()> {
@@ -262,6 +226,7 @@ impl DocumentController {
 mod tests {
     use super::*;
     use rizz_core::{BuiltinKind, ProjectId, Rgb, Track};
+    use rizz_engine::automation::Shape;
     use rizz_engine::mix::{RackChain, RackControl, RackStage};
     use serde_json::json;
     use std::{fs, path::PathBuf};
@@ -484,15 +449,38 @@ mod tests {
 
     #[test]
     fn punch_merge_restores_edges_and_commits_once() -> Result<()> {
+        // The shared capture pass owns merging: a write over the interior of
+        // an existing lane restores the original curve at guard ticks just
+        // outside the punch and commits as exactly one undoable edit.
+        use rizz_engine::rack::macro_lanes::capture::{Action, Mode, Outcome, Pass};
         let original = Lane {
             target: "rack.macro.1".into(),
             points: vec![point(0, 0.), point(100, 1.)],
         };
-        let written = Lane {
-            target: original.target.clone(),
-            points: vec![point(25, 0.75), point(50, 0.75)],
+        let owner = TrackId::new();
+        let frame = |tick, value, playing| Action::Frame {
+            mode: Mode::Write,
+            point: point(tick, value),
+            playing,
+            touched: true,
         };
-        let merged = merge_pass(&original, &written)?;
+        // Drive the shared pass: two streamed samples preview, the stop
+        // finishes the pass without sampling the terminating point.
+        let merged = {
+            let mut slot = None;
+            for (tick, value) in [(25, 0.75), (50, 0.75)] {
+                let outcome =
+                    Pass::update(&mut slot, owner, 1, &original, frame(tick, value, true))
+                        .map_err(Error::msg)?;
+                assert!(matches!(outcome, Outcome::Preview(v) if v == 0.75));
+            }
+            let outcome = Pass::update(&mut slot, owner, 1, &original, frame(51, 0.75, false))
+                .map_err(Error::msg)?;
+            let Outcome::Commit(lane) = outcome else {
+                panic!("stop must commit the pass");
+            };
+            lane
+        };
         assert_eq!(merged.at(24), Some(0.24));
         assert_eq!(merged.at(40), Some(0.75));
         assert_eq!(merged.at(51), Some(0.51));
@@ -502,18 +490,56 @@ mod tests {
         ctl.edit_rack_macro_lane(id, 1, None, Some(point(100, 1.)))?;
         let depth = ctl.undo_stack().undo_len();
         let snapshot = ctl.project().clone();
-        ctl.record_rack_macro(&snapshot, id, &written)?;
+        ctl.commit_rack_macro_pass(&snapshot, id, &merged)?;
         assert_eq!(ctl.undo_stack().undo_len(), depth + 1);
         let recorded = lane(&ctl, id, 1)?;
         assert_eq!(recorded.at(24), Some(0.24));
         assert_eq!(recorded.at(40), Some(0.75));
         assert_eq!(recorded.at(51), Some(0.51));
-        assert!(ctl.record_rack_macro(&snapshot, id, &written).is_err());
+        assert!(ctl.commit_rack_macro_pass(&snapshot, id, &merged).is_err());
         assert!(ctl.undo()?);
         assert_eq!(lane(&ctl, id, 1)?.points, original.points);
         assert!(ctl.redo()?);
         let reopened = DocumentController::open(ctl.save_copy()?, true)?;
         assert_eq!(lane(&reopened, id, 1)?, recorded);
+        Ok(())
+    }
+
+    #[test]
+    fn curved_segment_punch_is_refused_without_reshaping() -> Result<()> {
+        // A punch whose guard tick would split a changing Curved segment must
+        // be refused: the pass stays available for discard and the original
+        // lane is never reshaped.
+        use rizz_engine::rack::macro_lanes::capture::{Action, Mode, Outcome, Pass};
+        let curved = Lane {
+            target: "rack.macro.1".into(),
+            points: vec![
+                Point {
+                    tick: 0,
+                    value: 0.,
+                    shape: Shape::Curved,
+                },
+                point(100, 1.),
+            ],
+        };
+        let owner = TrackId::new();
+        let mut slot = None;
+        let frame = |tick, value, playing| Action::Frame {
+            mode: Mode::Write,
+            point: point(tick, value),
+            playing,
+            touched: true,
+        };
+        let outcome = Pass::update(&mut slot, owner, 1, &curved, frame(40, 0.5, true));
+        assert!(matches!(outcome, Ok(Outcome::Preview(_))));
+        // The stop attempts the commit; the merge must refuse the split.
+        let outcome = Pass::update(&mut slot, owner, 1, &curved, frame(60, 0.5, false));
+        let Err(error) = outcome else {
+            panic!("curved-splitting punch must be refused");
+        };
+        assert!(error.contains("Curved"), "unexpected refusal: {error}");
+        // Unmergeable passes stay available for discard: the slot is retained.
+        assert!(slot.is_some());
         Ok(())
     }
 
@@ -533,7 +559,7 @@ mod tests {
                 target: "rack.macro.1".into(),
                 points,
             };
-            assert!(ctl.record_rack_macro(&snapshot, id, &written).is_err());
+            assert!(ctl.commit_rack_macro_pass(&snapshot, id, &written).is_err());
             assert!(Arc::ptr_eq(&snapshot, ctl.project()));
         }
         Ok(())

@@ -4,7 +4,10 @@ use super::{Page, Palette, Studio, automation};
 use rizz_core::{Document, PPQ, TrackId};
 use rizz_engine::{
     automation::{Point, Shape},
-    rack::macro_lanes::Lane,
+    rack::macro_lanes::{
+        Lane,
+        capture::{self, Outcome},
+    },
 };
 use rune::{El, Phase, Tx, canvas, el};
 use std::sync::Arc;
@@ -37,7 +40,14 @@ struct Pass {
     track: TrackId,
     index: usize,
     mode: Mode,
-    written: Lane,
+    // The shared capture state machine. Sample validity, flat-hold collapse,
+    // rewind, guard ticks and curved-segment refusal all live in
+    // `rizz_engine::rack::macro_lanes::capture`; this shell owns only the
+    // control value, touch state and failure presentation.
+    slot: Option<capture::Pass>,
+    // The merged lane at the first Commit outcome, retained so a controller
+    // refusal can be retried without recapturing.
+    merged: Option<Lane>,
     value: f64,
     touching: bool,
     played: bool,
@@ -45,43 +55,57 @@ struct Pass {
 }
 
 impl Pass {
-    // Return true at a transport boundary. Never write the rewound stop
-    // position or the first tick of the next loop into this pass.
-    fn advance(&mut self, playing: bool, tick: i64) -> Result<bool, String> {
-        if !playing {
-            return Ok(self.played);
+    fn capture_mode(mode: Mode) -> capture::Mode {
+        match mode {
+            Mode::Touch => capture::Mode::Touch,
+            Mode::Latch => capture::Mode::Latch,
+            Mode::Write => capture::Mode::Write,
         }
-        self.played = true;
-        let points = &mut self.written.points;
-        if points.last().is_some_and(|p| p.tick > tick) {
-            return Ok(true);
+    }
+
+    // Drive the shared capture with one transport frame. True at a commit
+    // outcome: the pass is complete and `merged` carries the lane to publish.
+    // Never write the rewound stop position or the first tick of the next
+    // loop into this pass: the shared machine ends the pass before sampling
+    // the terminating point.
+    fn advance(
+        &mut self,
+        playing: bool,
+        tick: i64,
+        generation: u64,
+        lane: &Lane,
+    ) -> Result<bool, String> {
+        if playing {
+            self.played = true;
         }
-        if !self.touching && self.mode != Mode::Write && points.is_empty() {
-            return Ok(false);
+        let outcome = capture::Pass::update(
+            &mut self.slot,
+            self.track,
+            generation,
+            lane,
+            capture::Action::Frame {
+                mode: Self::capture_mode(self.mode),
+                point: Point {
+                    tick,
+                    value: self.value,
+                    shape: Shape::Linear,
+                },
+                playing,
+                touched: self.touching,
+            },
+        )?;
+        match outcome {
+            Outcome::Idle | Outcome::Preview(_) => Ok(false),
+            Outcome::Commit(lane) => {
+                self.merged = Some(lane);
+                Ok(true)
+            }
         }
-        if !self.touching && self.mode == Mode::Touch {
-            return Ok(true);
-        }
-        // A flat hold needs just its endpoints. Don't collapse a hold when
-        // replacing its final tick with a new control value.
-        if let [.., a, b] = points.as_slice()
-            && a.value == self.value
-            && b.value == self.value
-            && tick > b.tick
-        {
-            points.pop();
-        }
-        self.written.put(Point {
-            tick,
-            value: self.value,
-            shape: Shape::Linear,
-        })?;
-        Ok(false)
     }
 }
 
 fn monitor(ctl: &rizzdaw_rune::controller::Controller, pass: &Pass, value: Option<f64>) {
-    ctl.monitor_rack_macro(pass.track, &pass.written.target, value);
+    ctl.monitor_rack_macro(pass.track, &format!("rack.macro.{}", pass.index), value);
 }
 
 pub fn cancel(s: &mut Studio) {
@@ -95,9 +119,11 @@ fn finish(s: &mut Studio) {
         return;
     };
     monitor(&s.song.ctl, &pass, None);
-    if !pass.written.points.is_empty() {
-        s.run(|ctl| ctl.record_rack_macro(&pass.doc, pass.track, &pass.written));
+    if let Some(merged) = pass.merged.clone() {
+        s.run(|ctl| ctl.commit_rack_macro_pass(&pass.doc, pass.track, &merged));
         if !s.notice.is_empty() {
+            // The merge is valid; only the host commit failed. Keep the merged
+            // lane so Retry can republish without recapturing.
             pass.failure = Some(s.notice.clone());
             pass.touching = false;
             s.automation.macro_lanes.pass = Some(pass);
@@ -131,15 +157,25 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    match pass.advance(s.playing, s.position.max(0)) {
+    let generation = s.song.ctl.document_revision();
+    let lane = s.song.ctl.rack_macro_lane(pass.track, pass.index).ok();
+    let Some(lane) = lane else {
+        cancel(s);
+        return true;
+    };
+    let playing = s.playing;
+    let tick = s.position.max(0);
+    match pass.advance(playing, tick, generation, &lane) {
         Err(e) => {
             monitor(&s.song.ctl, pass, None);
             pass.touching = false;
-            pass.failure = Some(format!("{e} · Retry saves only the captured points"));
+            // An unmergeable pass stays available for discard; its captured
+            // points are never published, and Retry cannot reshape the lane.
+            pass.failure = Some(e);
         }
         Ok(true) => finish(s),
         Ok(false) => {
-            if pass.written.points.is_empty() {
+            if pass.slot.is_none() {
                 return false;
             }
             let value = pass.value;
@@ -189,10 +225,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .fill(p.bg)
             .child(
                 p.label(
-                    format!(
-                        "Macro pass stopped · {} points retained",
-                        pass.written.points.len()
-                    ),
+                    match &pass.merged {
+                        Some(lane) => {
+                            format!("Macro pass stopped · {} points retained", lane.points.len())
+                        }
+                        None => "Macro pass stopped".to_owned(),
+                    },
                     16.,
                     700.,
                     p.accent,
@@ -365,7 +403,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         |pt| format!("Tick {}    /    {}", pt.tick, percent(pt.value)),
     );
     let hint = match &state.pass {
-        Some(pass) if !pass.written.points.is_empty() => format!(
+        Some(pass) if pass.slot.is_some() => format!(
             "Recording  ·  {}  ·  tick {}",
             percent(pass.value),
             s.position
@@ -488,15 +526,6 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             103. * u,
         ));
     }
-    if let Some(pass) = &state.pass
-        && let (Some(a), Some(b)) = (pass.written.points.first(), pass.written.points.last())
-    {
-        lane.points
-            .retain(|pt| pt.tick < a.tick || pt.tick > b.tick);
-        for pt in &pass.written.points {
-            let _ = lane.put(*pt);
-        }
-    }
     panel = panel.child(
         graph
             .draw(p, lane, selected, base, s.position.max(0))
@@ -525,14 +554,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     if s.lost || s.automation.active() || !Arc::ptr_eq(&snapshot, s.song.doc()) {
                         return;
                     }
-                    let Ok(mut written) = s.song.ctl.rack_macro_lane(id, index + 1) else {
+                    let Ok(lane) = s.song.ctl.rack_macro_lane(id, index + 1) else {
                         return;
                     };
-                    let Some(value) = written.at(s.position.max(0)) else {
+                    let Some(value) = lane.at(s.position.max(0)) else {
                         s.notice = "Move the playhead onto the lane before arming".into();
                         return;
                     };
-                    written.points.clear();
                     s.automation.macro_lanes.index = index;
                     s.automation.macro_lanes.tick = None;
                     s.automation.macro_lanes.drag = None;
@@ -541,7 +569,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         track: id,
                         index: index + 1,
                         mode,
-                        written,
+                        slot: None,
+                        merged: None,
                         value,
                         touching: false,
                         played: false,
@@ -607,17 +636,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                             return;
                         }
                         pass.value = (d.x / width).clamp(0., 1.).into();
-                        pass.touching = true;
+                        pass.touching = d.phase != Phase::Up;
                         poll(s, tx);
-                        if d.phase == Phase::Up
-                            && let Some(pass) = &mut s.automation.macro_lanes.pass
-                            && pass.failure.is_none()
-                        {
-                            pass.touching = false;
-                            if pass.mode == Mode::Touch && !pass.written.points.is_empty() {
-                                finish(s);
-                            }
-                        }
                     }),
             );
     }
@@ -852,6 +872,24 @@ mod tests {
     use super::*;
     use rizz_core::{ProjectId, ProjectMeta};
 
+    fn lane() -> Lane {
+        Lane {
+            target: "rack.macro.1".into(),
+            points: vec![
+                Point {
+                    tick: 0,
+                    value: 0.,
+                    shape: Shape::Linear,
+                },
+                Point {
+                    tick: 1000,
+                    value: 1.,
+                    shape: Shape::Linear,
+                },
+            ],
+        }
+    }
+
     fn armed(mode: Mode) -> Pass {
         Pass {
             doc: Document::new(ProjectMeta::new(
@@ -864,10 +902,8 @@ mod tests {
             track: TrackId::new(),
             index: 1,
             mode,
-            written: Lane {
-                target: "rack.macro.1".into(),
-                points: vec![],
-            },
+            slot: None,
+            merged: None,
             value: 0.5,
             touching: false,
             played: false,
@@ -879,21 +915,35 @@ mod tests {
     fn touch_ends_on_release_latch_holds_until_stop() -> Result<(), String> {
         for mode in [Mode::Touch, Mode::Latch] {
             let mut p = armed(mode);
-            assert!(!p.advance(true, 10)?);
-            assert!(p.written.points.is_empty());
+            // Untouched frames in Touch or Latch never start the capture.
+            assert!(!p.advance(true, 10, 1, &lane())?);
+            assert!(p.slot.is_none());
             p.touching = true;
-            assert!(!p.advance(true, 20)?);
+            assert!(!p.advance(true, 20, 1, &lane())?);
+            assert!(p.slot.is_some());
             p.value = 0.75;
-            assert!(!p.advance(true, 20)?);
+            assert!(!p.advance(true, 20, 1, &lane())?);
             p.touching = false;
-            assert_eq!(p.advance(true, 30)?, mode == Mode::Touch);
-            assert!(p.advance(false, 0)?);
-            assert_eq!(
-                p.written.points.len(),
-                if mode == Mode::Latch { 2 } else { 1 }
-            );
-            assert_eq!(p.written.points[0].value, 0.75);
-            assert_eq!(p.written.points[0].tick, 20);
+            // Release ends a Touch pass on the frame itself; Latch holds.
+            assert_eq!(p.advance(true, 30, 1, &lane())?, mode == Mode::Touch);
+            let close = |lane: &Lane, tick: i64, expect: f64| {
+                lane.at(tick).is_some_and(|v| (v - expect).abs() < 1e-9)
+            };
+            if mode == Mode::Touch {
+                let merged = p.merged.clone().expect("touch commit");
+                assert_eq!(merged.at(20), Some(0.75));
+                // Guard ticks restore the untouched original curve.
+                assert!(close(&merged, 19, 0.019));
+                assert!(close(&merged, 30, 0.03));
+            } else {
+                assert!(p.merged.is_none());
+                assert!(p.advance(false, 0, 1, &lane())?);
+                let merged = p.merged.clone().expect("latch commit at stop");
+                assert_eq!(merged.at(20), Some(0.75));
+                assert_eq!(merged.at(30), Some(0.75));
+                // The released hold ends at the guard after its last sample.
+                assert!(close(&merged, 31, 0.031));
+            }
         }
         Ok(())
     }
@@ -901,15 +951,22 @@ mod tests {
     #[test]
     fn write_starts_on_play_and_stops_before_wrap() -> Result<(), String> {
         let mut p = armed(Mode::Write);
-        assert!(!p.advance(false, 0)?);
+        // A stopped transport never creates the pass.
+        assert!(!p.advance(false, 0, 1, &lane())?);
+        assert!(p.slot.is_none());
         for tick in [240, 480, 720, 960] {
-            assert!(!p.advance(true, tick)?);
+            assert!(!p.advance(true, tick, 1, &lane())?);
         }
-        assert!(p.advance(true, 120)?);
-        assert_eq!(
-            p.written.points.iter().map(|p| p.tick).collect::<Vec<_>>(),
-            [240, 960]
-        );
+        // The rewind commits before the wrapped tick is sampled.
+        assert!(p.advance(true, 120, 1, &lane())?);
+        let merged = p.merged.expect("rewind commit");
+        let written: Vec<_> = merged
+            .points
+            .iter()
+            .filter(|p| (240..=960).contains(&p.tick))
+            .map(|p| p.tick)
+            .collect();
+        assert_eq!(written, [240, 960]);
         Ok(())
     }
 }
