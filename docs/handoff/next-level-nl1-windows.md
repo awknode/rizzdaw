@@ -712,6 +712,44 @@ per worker with both errors. Check sustained streaming, normal stop, restart
 and stable handles in each case. Record any condition the host could not
 exercise. The IAudioClient3 decision remains separate.
 
+### Follow-up to the first Windows report
+
+At `a2d29feb` the quiet, sequenced immediate-stop slope was −3 and the
+isolated slope was 0. In the T-211 follow-up `ddb24a7c`, use the same raw
+command above. Confirm four distinct child processes completed. Keep the
+four sets of cycle 50/150 counts, including any declining slope. The new
+test retains the 1–32 channel search and adds 33 and 64 channels plus
+1,000 and 768,000 Hz at the default channel count. Only a real WASAPI
+worker `Initialize` unsupported-format error qualifies. Save the selected
+format, rejection diagnostic and same-device recovery result. If none
+qualify, return the candidate log and keep the case open.
+
+The T-212 priority follow-up `9e555638` uses a disposable Git export and a
+private Cargo target. It checks the vendor register and pins the worker
+source before wrapping the two priority calls in the exported copy. Use a
+safe default WASAPI input, a short writable path, Python 3.11+ and an
+unused evidence directory. The command requires a committed checkout.
+
+```powershell
+py -3 -B tools/wasapi_priority.py C:\Temp\q3-worker --live
+if ($LASTEXITCODE -ne 0) { throw 'Q3 priority probe failed; retain all logs' }
+```
+
+Return `pin`, both build logs and the six direction/mode logs. Every worker
+must deliver at least eight nonempty callbacks and join. Each case uses five
+warmups plus 150 measured cycles with a fresh process per case. Verify:
+
+| Mode | MMCSS attempts | Fallback attempts | `RealtimeDenied` per worker |
+|---|---:|---:|---:|
+| Normal | 155 real | 0 | 0 |
+| Fallback | 155 injected failures | 155 real, priority 15 | 0 |
+| Denied | 155 injected failures | 155 injected failures | 1 with both causes |
+
+The priority histogram covers the 150 measured cycles. Input samples are
+counted by packet and discarded; the output is silence. This exercises the
+worker and its error callback. Keep the app-level lifecycle and recorder
+checks above as separate evidence.
+
 ## Q7 · Punch and overdub
 
 ```powershell

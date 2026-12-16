@@ -30,6 +30,19 @@ The only textual conflict with `51553838` is `crates/rizz-media/src/decode.rs`.
 Windows owns the resolution and the separate Rune lockfile. Run the native
 focus-budget check separately from the controller tests.
 
+**Reproduce the 101/24 focus failure.** `capture.py` inherits the caller's
+profile. `Studio::new` loads `RizzDAW-Rune/layout.json` from `LOCALAPPDATA`
+outside unit tests, including captures. `--scene precision` sets the style;
+it does not reset the layout. Run `127a1e9c` and `e6e51f4a` against the same
+Night Market project, size 1280×720, scale 1, audio off, with fresh private
+`LOCALAPPDATA` directories for each Studio child. Then repeat with only a
+copy of the failing layout. Keep paired `--tree` and `--snap` outputs outside
+the screenshot directory. Run `tools/tree_check.py` from the Rune project
+with its default budget. Count `focusable && !inert` by path: exactly one
+arrangement stop and zero descendants are required. The global total also
+includes browser and bottom-dock controls. Report the first added keys and
+their paths; the global count alone cannot identify a per-clip regression.
+
 ### Shared crate migration
 
 Merge the matching engine and VM history together: `InsertRoute` and
