@@ -984,8 +984,10 @@ uses the public `7607e14c` benchmark. The Linux audit validated the 15
 ordinary measurement rows, including count, rank, load and worst-frame
 checks. J1 passed both targets on all three runs. Heavy saw 0/1,800
 ordinary misses and 3/12,000 pooled (previously 35/12,000 at `a505d58a`).
-The three pooled summaries omit p95, p99 and some worst-block details;
-[requested from the retained log](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7779606267).
+The [retained log](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7780072007)
+supplied the full pooled rows. Worst pass / zero-based block / start frame:
+J1 18/36/32640, Heavy 15/546/277440, Dry 4/177/100320. All three reconcile
+with the original summary and the 32-block warmup.
 
 | Fixture / pass | Offline × | Core % | Mean ms | p95 ms | p99 ms | p99.9 ms | Max ms | ≥10 ms |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -995,9 +997,10 @@ The three pooled summaries omit p95, p99 and some worst-block details;
 | Heavy / 1 | 2.287 | 45.591 | 4.559093 | 5.118900 | 6.614900 | 8.385800 | 8.385800 | 0 |
 | Heavy / 2 | 2.282 | 43.817 | 4.381739 | 4.645000 | 4.887900 | 5.922700 | 5.922700 | 0 |
 | Heavy / 3 | 2.280 | 44.152 | 4.415175 | 4.785800 | 5.076100 | 6.747400 | 6.747400 | 0 |
-| J1 / pooled | — | — | — | — | — | 0.3901 | 1.2773 | 0 |
-| Heavy / pooled | — | — | — | — | — | 7.4937 | 13.6984 | 3 |
-| Dry / pooled | — | — | — | — | — | 3.9183 | 4.3451 | 0 |
+| J1 / pooled | — | — | — | 0.140800 | 0.208800 | 0.390100 | 1.277300 | 0 |
+| Heavy / pooled | — | — | — | 4.844200 | 5.541200 | 7.493700 | 13.698400 | 3 |
+| Dry / pooled | — | — | — | 2.774700 | 3.130400 | 3.918300 | 4.345100 | 0 |
 
 PR body SHA-256 `b5c4ccf38d144ee593972cb0291c936b08c6fbefc84f31d24edc2f6adf37c119`;
 parsed receipt `f8d5c494a6c2c80b1cacdebc8b1e248dc485943b63c2c617607e820d1bb91e7d`.
+Full pooled and snapshot audit `38b2e8970e74c9a378d7c6c0d836970c1294ff79b46767387647ff1734c8ce32`.

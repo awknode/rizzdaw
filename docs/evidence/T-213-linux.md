@@ -74,6 +74,29 @@ Retained SHA-256:
 - `performance.json`: `9ed15d99de4c1957db8beb940862a687fafe30a3127c4b3682a47719db5e55f2`
 - `complete.json`: `cca1b5e59085a05d3ea713763aaa7183093fc8dfd38e0ac418b67d849e01d01f`
 
+## Windows reported rows · `bb4a8f88` · 2026-12-16
+
+The [18 native-host measurements](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7780181452)
+all satisfy `abs(16 / elapsed_s - realtime_x) < 0.001`. Each triplet uses
+the same 256-frame benchmark. The three showcase block sizes belong to a
+different step. The second pass was faster for every mode. Use all six
+measurements, with the cost ratio computed from elapsed medians.
+
+| Mode | Forward median s | Reverse median s | Overall median s | Median × | Added time |
+|---|---:|---:|---:|---:|---:|
+| Native | 5.151827 | 1.916785 | 3.3613485 | 5.630 | — |
+| Arch | 7.458320 | 2.897082 | 3.7502755 | 4.387 | 11.57% |
+| Soft | 6.468968 | 2.877691 | 3.8397810 | 4.401 | 14.23% |
+
+Reparsed all six archived Linux portable WAVs. The reported Windows data
+hashes match both Linux modes for Gravity and Neon Cathedral. For Paper
+Lanterns the reported Windows hash for both modes is
+`78233490660a9f30fc82c3ba4aca3c8334e2fe5d86b9c97a2e7e63cbab21889f`,
+different from the Linux `a9806815…` above. [Requested the original MSVC
+capture](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7780236719)
+to check project identity and localize the discrepancy. Receipt SHA-256
+`ab9fa59b55712fd65bac1e3df8cf48f1696b0001f7d8a13a7bf1c3ee793d317c`.
+
 ## Next checks and owner decision
 
 Use the [matching MSVC capture](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7757286185)

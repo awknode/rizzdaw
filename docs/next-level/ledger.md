@@ -88,7 +88,7 @@ scheduled separately, at most four jobs across the host.
 | Q1 | T-210 | I | A | accepted | [Independent review](../evidence/T-210-review-linux.md) `a94ba05` → `b4f9aca` + locks `f7741f7`; both locked gates check the separate manifests; 6 perf tests and 16 standalone journeys passed |
 | Q2 | T-211 | F → A | A | review | [Windows `a2d29feb`](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7755802716): controller and recorder passed. Sequenced raw immediate-stop −3, isolated 0. Worker Initialize rejection still required. |
 | Q3 | T-212 | F | A | accepted | Linux: `28743e5`, pins `bf13256`, [approval](../evidence/T-212-review-linux.md) `215cd3a`; 74 pristine, 9 pinned at `fa8e817`. Native WASAPI priority checks remain open |
-| Q4 | T-213 | A | A | active | [Isolated Linux capture](../evidence/T-213-linux.md) `bb4a8f88`: both portable modes agree but miss cost targets. Windows comparison pending. Q8 and hash changes remain gated. |
+| Q4 | T-213 | A | A | active | [Isolated capture](../evidence/T-213-linux.md) `bb4a8f88`: both modes exceed the cost target on both hosts. Paper Lanterns hashes differ in the Windows report. Raw comparison pending. |
 | Q5 | T-214 | F | F | accepted | Instrumentation: `41eb63e`, help `20c6107`, [real report](../evidence/T-214-linux.md) `a507d16`, [re-review](../evidence/T-214-review-linux.md) `88bf824` → `f0fe11f`. Null run correctly rejected. Physical WASAPI gate open |
 | Q7 | T-215 | F → A | F + A | accepted | Recorder and saved-take journey `28f3cfb`; [approval](../evidence/T-215-review-linux.md) `1f55cfb`, merged `fad2df8`. Merged GUI journeys passed 18/18 at `fa8e817`, including both Q7 cases |
 | V0 | T-216 | A | A | accepted | [Sign-off](../evidence/T-216-review-linux.md) `9092e50`, `4d8ebd5` + `9425809`; [CR-014](../changes/CR-014.md) |
@@ -2009,13 +2009,19 @@ all 19 stages following `check.ps1` passed. GUI journeys 19/19, plus exact
 `j3_save_guard_and_reopen` and `j5_clap_controls_and_state` passes, confirm
 the mixed-path fixes on Windows. The report includes fault injection,
 release build, three `rizz-vm` configurations and both Forge measurements.
-The Linux audit reconciled all 15 ordinary Forge rows and the available
-fields of three pooled summaries. [Results and trial measurements](../evidence/T-277-review-linux.md#native-windows--7607e14c--2026-12-16).
+The Linux audit reconciled all 15 ordinary and three complete pooled
+Forge rows. [Results and trial measurements](../evidence/T-277-review-linux.md#native-windows--7607e14c--2026-12-16).
 
 The [one-image approval was reconfirmed](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7779606267).
-Standalone `check.ps1` still needs the matching native capture, separate
-Devices commit and ordinary comparisons. The Windows lane reports starting
-the Rune merge. Track that result separately from the standalone checkout.
+Verified [Windows' two commits](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7780072007)
+on `task/windows-nl1-verification`: `fd411a330c98979194ca2f343ac8690b23d78086`
+changed exactly the seven W2 PNGs, `0e26e5e33114a150c0e9836e7fb3bc28c307a238`
+only Devices. The new PNG matches the reviewed bytes and decoded RGBA.
+Windows [reported](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7780181452)
+the exact Devices and compressor layout tests plus 19/19 shell tests passed
+with updates disabled. Standalone `check.ps1` pending. The Windows lane
+is investigating a separate main-thread stack overflow while creating a
+floating Rune window before first render, reproducible on mixer and browser.
 The `5cb2f0dc` Pressure Lock regression postdates this gate. Remain at 58/64
 NL1, 58/98 overall: the two journey fixes confirm existing work. Heavy
 still has deadline misses. Q2, Q4, G1, A6 and D1 need separate evidence.
