@@ -56,7 +56,7 @@ mod tests {
         assert_eq!(size_of::<Counters>(), 8 + 9 * size_of::<usize>());
         assert_eq!(
             std::mem::offset_of!(Counters, private_usage),
-            8 + 8 * size_of::<usize>()
+            8 + size_of::<[usize; 8]>()
         );
         assert!(private_bytes().unwrap() > 0);
         assert!(handle_count().unwrap() > 0);
