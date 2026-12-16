@@ -24,6 +24,7 @@ LABEL = r'[A-Za-z0-9][A-Za-z0-9 _-]{0,62}'
 WAV = r'[a-zA-Z0-9_-]{1,64}\.wav'
 MAX_ARGS = 65536
 CLI_TIMEOUT = 180
+RANGE_ERROR = '--range: expected complete bars inside the source'
 
 
 def demand(ok, reason='invalid_arguments'):
@@ -276,6 +277,15 @@ class Workspace:
                 demand(errors.tell() <= 16384, 'error_limit')
                 errors.seek(0)
                 raw = errors.read()
+            if proc.returncode and not raw and argv[0] in ('listen', 'critique') and len(argv) >= 2:
+                # Recognize only the CLI's exact range diagnostic. Never send
+                # stderr or the local project name to the provider.
+                verb = 'listen to' if argv[0] == 'listen' else 'critique'
+                expected = f'Cannot {verb} {argv[1]}: {RANGE_ERROR}'.encode()
+                if errors.tell() in (len(expected) + 1, len(expected) + 2):
+                    errors.seek(0)
+                    if errors.read() in (expected + b'\n', expected + b'\r\n'):
+                        return {'ok': False, 'code': argv[0] + '_failed', 'message': RANGE_ERROR}
             if not raw:
                 raise ValueError(argv[0] + '_failed')
             result = decode(raw)

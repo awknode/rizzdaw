@@ -461,6 +461,30 @@ class Replay(unittest.TestCase):
         self.assertNotIn('marker', encode(nested))
         self.assertEqual(nested['preset'], 'Wobble 1/8T')
 
+    def test_only_exact_range_diagnostic_reaches_the_agent(self):
+        ws = Workspace.__new__(Workspace)
+        ws.root, ws.cli = Path('private'), Path('cli')
+        message = '--range: expected complete bars inside the source'
+
+        def invoke(tool, stderr):
+            def fail(*args, **kwargs):
+                kwargs['stderr'].write(stderr)
+                return Mock(returncode=1)
+
+            with patch('workspace.tempfile.TemporaryFile', side_effect=lambda **kw: BytesIO()), \
+                 patch('workspace.subprocess.run', side_effect=fail):
+                return ws.invoke([tool, 'private.rizz'])
+
+        for tool, verb in [('listen', 'listen to'), ('critique', 'critique')]:
+            diagnostic = f'Cannot {verb} private.rizz: {message}'.encode()
+            for end in (b'\n', b'\r\n'):
+                self.assertEqual(invoke(tool, diagnostic + end),
+                                 dict(ok=False, code=tool + '_failed', message=message))
+            for other in (diagnostic.replace(b'private', b'secrets') + b'\n',
+                          diagnostic + b'\nprivate error\n', b'private error\n'):
+                with self.assertRaisesRegex(ValueError, '^' + tool + '_failed$'):
+                    invoke(tool, other)
+
     def test_replay_tool_turns_and_budget(self):
         class Stub:
             assets = set()

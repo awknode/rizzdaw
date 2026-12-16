@@ -271,6 +271,11 @@ check the weakest hit, read `kicks[].dip_db` on the processed Bass tap.
 If the list is absent, request shorter ranges. A null dip is unmeasured.
 The judge measures the full range independently of this compact reply.
 
+If `listen` or `critique` reports `--range: expected complete bars inside
+the source`, check the actual clip ends. Set tempo **before** importing
+audio so its duration in ticks uses the intended grid. The adapter recognizes
+this specific CLI failure without forwarding the local path or stderr.
+
 Each attempt has an independent temporary directory and message history.
 The private working copy is `Song.rizz` so pre-edit listens accept its suffix.
 `apply` explicitly writes `edit-N.rizz.json`. The CLI selects output format
