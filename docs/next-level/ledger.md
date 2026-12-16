@@ -346,7 +346,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
 | X10 | T-275 | F → A | lead | review | NL2 `5021ff4` verified [live mixer readings](../evidence/nl2-effects-review-linux.md) for six dynamics types, including keyed and prepared playback. 336 passed, one ignored |
 | V9 | T-276 | F → A | Effects + Audio | accepted | [Review](../evidence/T-276-review-linux.md): 66 registry tests, 209 combined passes at `2d5d355`, 170 CLI passes and both MCP probes at `6bfc35a`. Saved edits and reprints, all controls, rack mappings and graph guards |
-| V13 | T-277 | A | Audio + Studio | active | [Integrated timing](../evidence/T-277-review-linux.md#pressure-lock-preview--5cb2f0dc) `5cb2f0dc`: J1 median 41.190×, Heavy ≥10 ms on 1,259/12,000 pooled callbacks. Automation, scalar and stereo regression checks passed. |
+| V13 | T-277 | A | Audio + Studio | active | [Native `7607e14c`](../evidence/T-277-review-linux.md#native-windows--7607e14c--2026-12-16): J1 median 87.020×; Heavy 3/12,000 pooled misses. [Linux `5cb2f0dc`](../evidence/T-277-review-linux.md#pressure-lock-preview--5cb2f0dc): 41.190×; 1,259/12,000. Private Linux trials pending review. |
 | K2 | T-278 | F → A | Studio | review | NL2 `8021bdc` scale lock, raw releases, fold, degree transpose and medium-width Generate access |
 | K3 | T-279 | F → A | Studio | review | NL2 `90bfdf7` chord stamps, pentatonic triads, progressions and strum |
 | K6 | T-280 | F → A | Studio | review | NL2 `167700d` step editing, project-scoped drafts and round trip. Slide waits on K4 |
@@ -364,7 +364,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | G3 | T-292 | Studio + lead | Audio | review | NL2 `3cfc64a9` from `800e9fbf`. House, techno and UK garage. K7 schedules, generation, blank inserts and repeated renders passed at `ac5f9ca7` |
 | G4 | T-293 | Effects + lead | Audio | review | NL2 `a65a2d7c` from `800e9fbf`. Trap and future bass, pitch steps before K4. Generation, blank inserts and repeated renders passed at `ac5f9ca7` |
 | K5 | T-294 | Audio + lead | Studio + Effects | review | NL2 `e41d94d6` passed the [targeted rerun and linked worker checks](#k5--private-nl2-verification), including stereo replay, incompatible edges and substituted WAV rejection |
-| K4 | T-295 | Studio + lead | Audio | review | NL2 `23c9ba26`. [Historical v1 writers](#k4--historical-v1-writers--2026-12-16), [verified reprints](#k4--verified-reprints--2026-12-16) and test-only v2 validation: 13 wire, four catalog and 12 owner tests passed. Production admission, ownership, playback and editing pending |
+| K4 | T-295 | Studio + lead | Audio | review | NL2 `0ef99903`. [Historical v1 writers](#k4--historical-v1-writers--2026-12-16), [verified reprints](#k4--verified-reprints--2026-12-16) and test-only legato clocks. Production admission, ownership, playback and editing pending |
 | G5 | T-296 | Effects | Audio | active | NL2 `8c09c4cf`: [six masters and 48 backing files](#g5--master-and-backing-comparison) matched. Shared Keys processing, stochastic noise, K5 Arp and listening pending |
 
 ### Effects and styles design, routing graph · local acceptance
@@ -1986,3 +1986,36 @@ cargo clippy --locked -p rizz-engine --test k4_catalog -- -D warnings
 Run logs SHA-256 `d853be71ce4f2c485b353648017c0546375f31308089b2044bf7ed307864a56e`
 and `e4a8663bda6cd8aecdce76b5035cab7f3ef8af327c5e83f2c3d78f8d6121f842`.
 Live branch verification receipt `90376f150917552845af68a19dd71efb0fc270f3feacbf54e0507805053c892e`.
+
+### K4 · isolated legato clock · 2026-12-16
+
+`task/T-295-nl-k4` fast-forwarded to `0ef99903af767492888e589eb13f69e18ceb5dcc`.
+The [test-only schedule](https://github.com/mojomast/rizzdaw/blob/0ef99903/crates/rizz-engine/tests/k4/legato.rs)
+uses the validated wire fixture and real V5 gate identity. An isolated
+24→31 glide starts at frame 24000, reaches 27.5 at 28800, 29.25 at 31200
+and 31 at 33600. The left trim retained B's clock after A ended. Tests also
+check fractional knots, interruption without bend carryover and refusal of
+held-note returns. No live voice override or expressive playback is enabled.
+
+`cargo fmt --all -- --check`, `cargo test --locked -p rizz-engine --test
+k4_catalog -- legato:: --test-threads=1` (3 passed, 4 filtered) and `cargo
+clippy --locked -p rizz-engine --test k4_catalog -- -D warnings` passed.
+Log SHA-256 `77d8c23b452c3122cd7c21a1872d9f0c25ebac66f94a239eb22cee7ad6c2dd52`.
+
+### Native verification · `7607e14c` · 2026-12-16
+
+[Windows reported](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7779542130)
+all 19 stages following `check.ps1` passed. GUI journeys 19/19, plus exact
+`j3_save_guard_and_reopen` and `j5_clap_controls_and_state` passes, confirm
+the mixed-path fixes on Windows. The report includes fault injection,
+release build, three `rizz-vm` configurations and both Forge measurements.
+The Linux audit reconciled all 15 ordinary Forge rows and the available
+fields of three pooled summaries. [Results and trial measurements](../evidence/T-277-review-linux.md#native-windows--7607e14c--2026-12-16).
+
+The [one-image approval was reconfirmed](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7779606267).
+Standalone `check.ps1` still needs the matching native capture, separate
+Devices commit and ordinary comparisons. The Windows lane reports starting
+the Rune merge. Track that result separately from the standalone checkout.
+The `5cb2f0dc` Pressure Lock regression postdates this gate. Remain at 58/64
+NL1, 58/98 overall: the two journey fixes confirm existing work. Heavy
+still has deadline misses. Q2, Q4, G1, A6 and D1 need separate evidence.
