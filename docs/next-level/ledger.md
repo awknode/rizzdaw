@@ -1870,3 +1870,34 @@ or pre-replacement refusal, historical writer goldens and verified reprints.
   `291424068c436fcc8f8184abab5b269373201d2049c9c2c52de2c88ab90a58df`.
   The 18-stage continuation starts with a fresh release companion at the
   same source tree, including the separately invoked Pressure Lock edit test.
+
+### Published NL1 · `5cb2f0dc` · 2026-12-16
+
+Fast-forwarded `preview/next-level-nl1` from `7607e14c` to
+`5cb2f0dc7fa280cbd8cff3dc77cfc32a75288f28`, tree
+`1ddf30433dd01c1d170b399f8b4a2892708a21f7`. Verified the preview, main
+`745e4ab7` and the three live task heads before and after publication.
+The [Windows handoff](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7773042100)
+matches the audited body, SHA-256
+`1559c477156297e014a3421efcaabf75d4be1777a1b574b4517d46ea82ad17b1`.
+
+- All 43 stages passed, keeping the original 25 receipts. The 18 remaining
+  stages ran in a fresh target after rebuilding the companion. Results:
+  `749d741cfaf830f293f0d114806d8da94fdef2b03bcc55b652497be18e9563bc`;
+  54-file audit manifest including interruption records:
+  `cfc33a2a03090e2ad831e38a2213d04822a83b5876f6a6e38b0984cb9208126f`.
+- T-286 `adcffbc0` adds the desktop Pressure Lock regression. T-287
+  `1970180e` and T-288 `5a8b9e14` improve evaluation feedback and the
+  guide. No production DSP, file-format or frontend API change. Verified
+  [97 WAVs](../evidence/next-level-nl1-linux.md#audio-comparison--7607e14c--5cb2f0dc--2026-12-16)
+  and both scripted grades against the preceding preview.
+- V13: J1 met both budgets 3/3 this time. Heavy missed 540/1,800 ordinary
+  and 1,259/12,000 pooled callbacks. Keep the original thresholds.
+- 58/64 NL1 and 58/98 overall. Q2, Q4, V13, G1, A6 and D1 remain open.
+  Await native logs, cross-host math comparison, Pressure Lock edit and
+  playback results, approved model access, G7 and Windows captures.
+- The released T-286 and T-287 checkouts retain their branches. Reversible
+  tracked asset exclusions recorded under `sparse-5cb2f0dc-published/`
+  freed 319,975,472 bytes. Zero-only block reclamation on completed WAVs
+  freed 252,932,096 bytes, skipping both masters. Verified all 97 files
+  against the pre-existing audio inventory after reclamation.

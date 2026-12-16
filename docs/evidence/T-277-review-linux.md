@@ -789,3 +789,28 @@ of the four differences from the baseline in the same pass.
 The combined path exceeded the entire 250 µs budget for 40× in every pass
 before host overhead. Neither individual change gave consistent savings.
 Summary SHA-256 `f68b98ef8a857de7430788c32df14fe51289a7b282b7f4f64ee0295a5dafd747`.
+
+## Pressure Lock preview · `5cb2f0dc`
+
+All three J1 windows met both targets. Heavy exceeded the 10 ms deadline
+in each ordinary window and in 1,259/12,000 pooled callbacks. This pin
+uses the same production engine as `7607e14c`; the timing change is run
+variation. [All 18 measurements](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7773042100)
+include the worst pass, block and frame. Commands at 48 kHz / 480 frames:
+
+```sh
+cargo run --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf -- forge
+cargo test --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf forge_callback_tail -- --ignored --nocapture --test-threads=1
+```
+
+| Window | Offline × | Mean ms | Core % | p95 ms | p99 ms | p99.9 ms | Max ms | ≥10 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| J1 1 | 41.190 | 0.238478 | 2.385 | 0.272799 | 0.300040 | 0.433779 | 0.433779 | 0/600 |
+| J1 2 | 40.953 | 0.240517 | 2.405 | 0.274561 | 0.302593 | 0.317192 | 0.317192 | 0/600 |
+| J1 3 | 41.594 | 0.245603 | 2.456 | 0.290792 | 0.316901 | 0.463483 | 0.463483 | 0/600 |
+| Heavy 1 | 0.993 | 10.609358 | 106.094 | 13.269002 | 17.679715 | 27.732011 | 27.732011 | 325/600 |
+| Heavy 2 | 0.934 | 10.423802 | 104.238 | 14.181233 | 21.930688 | 63.139057 | 63.139057 | 163/600 |
+| Heavy 3 | 1.049 | 9.403332 | 94.033 | 11.502368 | 16.690879 | 22.966417 | 22.966417 | 52/600 |
+| J1 pooled | — | — | — | 0.300349 | 0.354560 | 0.812534 | 5.701507 | 0/12000 |
+| Heavy pooled | — | — | — | 11.005252 | 13.809418 | 20.550081 | 38.575267 | 1259/12000 |
+| Dry pooled | — | — | — | 6.257673 | 8.654439 | 14.556840 | 31.712866 | 61/12000 |

@@ -1362,3 +1362,30 @@ calibration controls. They are in `j7/steady/receipts.json`; the top-level
 The corrected read-only comparison passed on the original captures.
 Inventory `audio-7607e14c-5cb2f0dc.json` SHA-256
 `c495cd507a2f322b9adbe22ffaf0fc374d46f12ca977e8066ba2d56a20f11eb7`.
+
+### Published preview · `5cb2f0dc` · 2026-12-16
+
+The [handoff and full table](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7773042100)
+cover `5cb2f0dc7fa280cbd8cff3dc77cfc32a75288f28`. All 43 stages passed.
+The same workspace, fault, perf, journey, lint, content and target checks
+as `7607e14c` ran with an additional release desktop test. Workspace
+2,118 passed / 37 ignored, fault injection 86 passed, perf 14 passed /
+two ignored, GUI journeys 18 passed. The 4 GiB storage reserve stopped
+the first job at `site`. Verified and retained all 25 completed logs and
+the parity report, rebuilt the release companion from the exact pin in
+a fresh target, then ran the remaining 18 stages. All 54 files in the
+final audit manifest matched.
+
+```sh
+export RIZZ_TEST_CLI="$CARGO_TARGET_DIR/release/rizzdaw-cli"
+cargo test --release --locked -p rizzdaw --lib -- studio::tests::pressure_lock::pressure_lock_native_edits_survive_save_as --exact --ignored --test-threads=1
+python3 -B -m unittest discover -s tools/agent-eval -v
+```
+
+The named release regression passed, 1/1 in 16.59 s. Offline evaluator
+38/38. J1 measured 7.00/7.50 Hz at 140/150 BPM with ≥23.58 dB swing.
+The 24 spectral comparisons measured 16.82–55.67 dB alias reduction
+with ≤0.20 dB harmonic change. All four Windows metadata checks passed
+on Linux. Native execution, the hour soak and live evaluation have
+separate requirements. [V13](T-277-review-linux.md#pressure-lock-preview--5cb2f0dc)
+remains open.
