@@ -83,3 +83,38 @@ is diagnostic. To investigate cost, isolate the per-sample compressor
 detector and gain conversion from coefficient and table preparation. This
 run does not attribute overhead to individual calls. Q8 production activation
 and any reference replacement require a separate owner decision.
+
+## Linux compressor attribution · `bb4a8f88` · 2026-12-16
+
+In a disposable export with the same 137 substitutions, restore just the
+compressor detector `level.log10()` and/or output gain conversion
+`10f32.powf((self.gain_db + makeup) / 20.0)`. Other uses of `db_to_lin`
+stay portable. This isolates two per-sample calls on R-PERF-01.
+
+Ten balanced passes, five builds per pass, three timings per build. Every
+build occupied each position twice and every directed pair of neighbors
+occurred twice. Rechecked all 150 timing rows against the raw logs, verified
+the 16-second throughput relation and all eight paired contrasts for both
+elapsed and CPU time. All five audio fingerprints were stable and distinct.
+
+| Build | Median seconds | Median × |
+|---|---:|---:|
+| Native | 1.693969 | 9.4450 |
+| Portable arch | 3.310056 | 4.8340 |
+| Portable arch, native detector only | 3.308744 | 4.8355 |
+| Portable arch, native gain conversion only | 2.047902 | 7.8130 |
+| Portable arch, both restored | 1.706173 | 9.3780 |
+
+Within each pass, subtract medians of three elapsed times. Report the median
+of those ten differences. Full arch cost +1.634333 s over native. Restoring
+gain conversion saved 1.287139 s with the portable detector, or 1.613099 s
+with the native detector, positive in 10/10 passes each. Restoring just the
+detector with portable gain saved 0.006359 s (5/10 positive). The interaction
+is −0.327871 s, so single-site costs cannot simply be added. Restoring both
+saved 1.607785 s wall time and 1.587053 s batch CPU per render (including
+launch, load and verification). The paired elapsed residual was +0.019826 s.
+
+The gain conversion is the primary cost on this workload. The fast hybrid
+has different output bytes and no proof of cross-host identity. Production
+adoption still requires a separate decision. `nl1-q4-sites-bb4a8f88d9`
+summary SHA-256 `9a0b977b27cca818b7d9f22dacb776cdb0ff0c354e01014f54683474a4d91aa4`.

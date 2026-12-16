@@ -1284,3 +1284,47 @@ one engine xrun, zero backend xruns, missed plans or clips. Counts may
 overlap. This sample did not exercise a real clock reset or meet the
 physical soak requirement. Report SHA-256:
 `b3db9e87d73af6d36f60667c9b672c00feb23c60cf827ed97b7a07685e46b7ab`.
+
+## Published `7607e14c` · 2026-12-16 · 58/64 NL1
+
+`7607e14c528c69b017ae8433ca3b172952c82e58` (tree
+`d258fffd8b3b7fe68e4e863880db166d6e091357`) advanced the preview from
+`a505d58a5874388354e960f6a8b01bfc0d49461a`. The [Windows handoff and all
+18 timing rows](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7758547168)
+cover the shared model migration and native follow-up. The feature matrix
+above was run at `51553838`. The integrated gate used desktop defaults.
+
+Linux batch `nl1-gate-7607e14c52` completed 42/42 stages in 1:02:33.
+Ordered result SHA-256 `f14f8198b82c11575907b9f27fe497c8333f7ffe2d6373fc29d7d469206dca8c`;
+47-file audit manifest SHA-256 `2f7ba51446102a336a304111c1a69dfc00c0ac3ca74dd568eb88fcd27eefcb75`.
+All pins, protected routing blobs and live ancestry verified. Key checks:
+
+```sh
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo build --locked -p rizzdaw-cli -p rizz-test-plugin
+RIZZ_TEST_CLI="$CARGO_TARGET_DIR/debug/rizzdaw-cli" cargo test --locked --workspace --no-fail-fast
+cargo test --locked -p rizz-persist --features fault-injection
+cargo test --locked --manifest-path tests/journeys/Cargo.toml --features gui
+cargo clippy --locked --manifest-path tests/journeys/Cargo.toml --features gui --all-targets -- -D warnings
+bash scripts/check-windows-targets.sh
+```
+
+- Workspace 2,118 passed / 36 ignored. Persistence 86 passed including
+  the JSON marker regression. Perf 14 passed / two ignored. All 18 GUI
+  journeys passed, including strict J3 and J5 document recall. The Windows
+  path-spelling regression requires native execution. Cross compilation
+  covered the MSVC subset, GNU workspace, perf and GUI journeys.
+- Both MCP probes, 24 workshop tests, 12 saved-copy tests, 11 Welcome tests,
+  six style guards, Afterglow, showcase, factory, styles, guides, packed
+  sessions, 80 parity renders and 120 comparisons passed. Five release Forge
+  tests included 384 preset renders. Motion profiling passed. The release
+  spectral suite reported 16.82–55.67 dB alias reduction with ≤0.20 dB
+  harmonic change across 24 comparisons. Prism Relay reopened successfully.
+- J1 measured 7.00 and 7.50 Hz at 140 and 150 BPM, minimum 23.58 dB swing.
+  Nine J2 judge tests passed. Both drops met all nine checks, source intact.
+  Both PCM24 masters matched `2912c7679eb3d5efaad7c4b30a65bd4d2930f0299a90b432d4a37568b2749f4e`.
+  All 35 offline evaluator tests passed. Scripted J3 and J7 passed technical
+  and musical checks with `model_gate: null` for both.
+- [V13](T-277-review-linux.md#shared-frontend-checkpoint--7607e14c) remains
+  open. The one-hour null run, hardware measurements and live evaluations
+  have separate receipts and are outside the 42 stages.

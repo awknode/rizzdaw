@@ -6,7 +6,7 @@ import struct
 import unittest
 from unittest.mock import Mock, patch
 
-from evaluate import clean, configuration, recipe_hash, report, run_session, score, selected_tasks
+from evaluate import clean, compact, configuration, recipe_hash, report, run_session, score, selected_tasks
 from grading import TASKS, grade, kick_grid
 from workspace import STEMS, Workspace, decode, encode, rendered_wav, schemas, validate
 
@@ -374,23 +374,49 @@ class Replay(unittest.TestCase):
         tracks['Space']['devices'].reverse()
         r['observations']['parallel']['summary']['sample_peak_dbfs'] = None
         self.assertTrue({'compressor_key', 'drums_send_db', 'pad_depth_db', 'return_order',
-                         'parallel_peak_dbfs'} <= set(score(r)['failures']))
+                          'parallel_peak_dbfs'} <= set(score(r)['failures']))
+
+    def test_long_listen_keeps_complete_tap_dips_or_no_prefix(self):
+        kicks = [dict(at_sample=i * 24000, dip_db=6.0) for i in range(72)]
+        kicks[1]['dip_db'] = None
+        kicks[-1]['dip_db'] = 2.4
+        original = dict(tap='track_post_fader', track='Bass', sample_rate_hz=48000,
+                        summary={'sidechain_dip_db': 6.0}, kicks=kicks,
+                        per_bar=[{}] * 32, per_beat=[{'details': 'x' * 300}] * 128)
+        before = deepcopy(original)
+        answer = compact(original)
+        self.assertTrue(answer['truncated'])
+        self.assertLessEqual(len(encode(answer)), 32000)
+        for key in ('tap', 'track', 'sample_rate_hz', 'summary', 'kicks'):
+            self.assertEqual(answer[key], before[key])
+        self.assertEqual(original, before)
+        oversized = compact({**original, 'kicks': kicks * 20})
+        self.assertTrue(oversized['truncated'])
+        self.assertNotIn('kicks', oversized)
+        self.assertEqual(oversized['summary'], before['summary'])
 
     def test_five_attempt_thresholds(self):
         group = [drop() for _ in range(5)]
         group[0]['blocked'] = 'endpoint_failure'
         self.assertIsNone(report(group, 'deepseek-flash')['summary']['j3']['gate'])
         self.assertTrue(report(group, 'deepseek-flash', True)['summary']['j3']['gate'])
-        self.assertFalse(report(group, 'astra', True)['summary']['j3']['gate'])
+        self.assertIsNone(report(group, 'custom', True)['summary']['j3']['gate'])
         self.assertFalse(report(group[1:], 'deepseek-flash', True)['summary']['j3']['gate'])
 
     def test_nl1_scope_excludes_unrelated_trials(self):
         self.assertEqual(selected_tasks('nl1', 'deepseek-flash'), ['j3', 'j7'])
-        self.assertEqual(selected_tasks('nl1', 'astra'), ['j3'])
-        with self.assertRaisesRegex(ValueError, 'no_nl1_gate_for_profile'):
-            selected_tasks('nl1', 'custom')
+        for profile in ('astra', 'custom'):
+            with self.assertRaisesRegex(ValueError, 'no_nl1_gate_for_profile'):
+                selected_tasks('nl1', profile)
         self.assertEqual(selected_tasks('j3', 'deepseek-flash'), ['j3'])
         self.assertEqual(selected_tasks('all', 'custom'), list(TASKS))
+
+    def test_retired_profile_replays_without_a_live_gate(self):
+        group = [drop() for _ in range(5)]
+        summary = report(group, 'astra')['summary']['j3']
+        self.assertEqual(summary, dict(passed=5, runs=5, required_of_five=None, gate=None))
+        with self.assertRaisesRegex(ValueError, 'unsupported_live_profile'):
+            configuration('astra', True, {'RIZZ_EVAL_LIVE': 'I_AUTHORIZE_MODEL_CALLS'})
 
     def test_same_archive_scores_each_journey_separately(self):
         group = [drop() for _ in range(5)] + [routing()[0] for _ in range(5)]
@@ -434,6 +460,30 @@ class Replay(unittest.TestCase):
                         'args':[{'accessToken':'marker'}], 'preset':'Wobble 1/8T'})
         self.assertNotIn('marker', encode(nested))
         self.assertEqual(nested['preset'], 'Wobble 1/8T')
+
+    def test_only_exact_range_diagnostic_reaches_the_agent(self):
+        ws = Workspace.__new__(Workspace)
+        ws.root, ws.cli = Path('private'), Path('cli')
+        message = '--range: expected complete bars inside the source'
+
+        def invoke(tool, stderr):
+            def fail(*args, **kwargs):
+                kwargs['stderr'].write(stderr)
+                return Mock(returncode=1)
+
+            with patch('workspace.tempfile.TemporaryFile', side_effect=lambda **kw: BytesIO()), \
+                 patch('workspace.subprocess.run', side_effect=fail):
+                return ws.invoke([tool, 'private.rizz'])
+
+        for tool, verb in [('listen', 'listen to'), ('critique', 'critique')]:
+            diagnostic = f'Cannot {verb} private.rizz: {message}'.encode()
+            for end in (b'\n', b'\r\n'):
+                self.assertEqual(invoke(tool, diagnostic + end),
+                                 dict(ok=False, code=tool + '_failed', message=message))
+            for other in (diagnostic.replace(b'private', b'secrets') + b'\n',
+                          diagnostic + b'\nprivate error\n', b'private error\n'):
+                with self.assertRaisesRegex(ValueError, '^' + tool + '_failed$'):
+                    invoke(tool, other)
 
     def test_replay_tool_turns_and_budget(self):
         class Stub:

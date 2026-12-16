@@ -355,8 +355,8 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | M4 | T-283 | lead | Studio | accepted | [Desktop automation](../evidence/T-283-review-linux.md) `54e29ea` → `500b861`: 108 tests passed. Selector, interpolation, verified print and undo, reopen, replacement and cache reclamation covered |
 | V10 | T-284 | F → A | lead | accepted | `3af998cc` → `26f2a919`. [Four reviewed pages and guarded drafts](../evidence/T-284-review-linux.md) passed; 135 host checks passed on `901a40a5`, two external fixtures ignored |
 | A7 | T-285 | lead | Audio | accepted | [Sound design review](../evidence/T-285-review-linux.md) `a9c84a4`: 154 passed, one ignored. All eight interior rates passed. Activation beat diagnostic remains biased. |
-| G1 | T-286 | Studio + lead | A | review | `ba57369b` → `58ca3a32`. [Both J2 drops](../evidence/T-286-pressure-linux.md) passed, repeated masters identical. Welcome preview and cancellation passed on `901a40a5`. Owner confirmed the genre for both drops. Native editability check pending. |
-| A6 | T-287 | Studio → Effects | lead + Audio | active | `d16fb0d8` → `cde7f81d`. Scripted [J3](../evidence/T-286-pressure-linux.md) and [J7](../evidence/T-287-routing-linux.md) passed. `c20431bc` → `03eea8da`: 35 offline tests; one NL1 archive per profile. Actual model trials outstanding |
+| G1 | T-286 | Studio + lead | A | review | `ba57369b` → `58ca3a32`. [Both J2 drops](../evidence/T-286-pressure-linux.md) passed, repeated masters identical. Welcome preview and cancellation passed on `901a40a5`. Owner confirmed the genre for both drops. Desktop edit regression `adcffbc0` → `e4a856d9` passed on Linux. Windows playback and edits pending. |
+| A6 | T-287 | Studio → Effects | lead + Audio | active | `d16fb0d8` → `cde7f81d`. Scripted [J3](../evidence/T-286-pressure-linux.md) and [J7](../evidence/T-287-routing-linux.md) passed. `c20431bc` → `03eea8da`: 35 offline tests. [50 comparative attempts](https://github.com/mojomast/rizzdaw/pull/5) rescored; official Flash pending. |
 | A9 | T-288 | F → A | lead | accepted | [CR-018](../changes/CR-018.md) `a39a63ca` → `9ce1b459`. [Saved-copy review](../evidence/T-288-review-linux.md): 24 Python tests, 7 release workshop tests, both real stdio probes and stale suggestion checks passed |
 | A8 | T-289 | Effects + lead | Audio + Studio | review | NL2 only, `95f6477a` from `068d7811`. Eight dry-run plans matched the fixture; all eight compressed copies reopened as no-ops on `1825da79` |
 | G2 | T-290 | Audio + lead | Effects | review | NL2 only, `54944bd5` from `ba57369b`. Glass Viaduct: compiled registration, Roller insertion, repeated seed 7 masters and Reese movement passed on `1825da79` |
@@ -364,7 +364,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | G3 | T-292 | Studio + lead | Audio | review | NL2 `3cfc64a9` from `800e9fbf`. House, techno and UK garage. K7 schedules, generation, blank inserts and repeated renders passed at `ac5f9ca7` |
 | G4 | T-293 | Effects + lead | Audio | review | NL2 `a65a2d7c` from `800e9fbf`. Trap and future bass, pitch steps before K4. Generation, blank inserts and repeated renders passed at `ac5f9ca7` |
 | K5 | T-294 | Audio + lead | Studio + Effects | review | NL2 `e41d94d6` passed the [targeted rerun and linked worker checks](#k5--private-nl2-verification), including stereo replay, incompatible edges and substituted WAV rejection |
-| K4 | T-295 | Studio + lead | Audio | review | NL2 `4dbb8d4d` from `800e9fbf`. Independently reviewed draft and test-only pattern v2 wire validator. 16 offline and 12 prototype cases. Production admission, ownership, playback and editing pending |
+| K4 | T-295 | Studio + lead | Audio | review | NL2 `4dbb8d4d` → `7075de11`. Independently reviewed draft and test-only pattern v2 wire validator. 16 offline, 12 prototype, three catalog and 14 synth cases. Production admission, ownership, playback and editing pending |
 | G5 | T-296 | Effects | Audio | active | NL2 `8c09c4cf`: [six masters and 48 backing files](#g5--master-and-backing-comparison) matched. Shared Keys processing, stochastic noise, K5 Arp and listening pending |
 
 ### Effects and styles design, routing graph · local acceptance
@@ -1618,3 +1618,212 @@ passed `winprobe-ddb24a7c-9e555638`, five stages, results SHA-256
   disposable worker export, strict Clippy, 74 pristine and nine pinned files.
   Both tasks checked `x86_64-pc-windows-msvc` and `x86_64-pc-windows-gnu`
   with `RUSTFLAGS=-Dclashing_extern_declarations`. Native execution is pending.
+
+### Shared preview published · `7607e14c` · 2026-12-16
+
+After independent review and [42 Linux stages](../evidence/next-level-nl1-linux.md#published-7607e14c--2026-12-16--5864-nl1),
+`preview/next-level-nl1` advanced from `a505d58a` to
+`7607e14c528c69b017ae8433ca3b172952c82e58` together with `task/T-210-nl-q1`
+at `7bbf4d24368c23df73c450f387a33bfbb90f76fe`. Both refs verified on origin.
+`main` remains `745e4ab7`. [Native handoff](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7758547168).
+58/64 NL1, 58/98 overall. Q2, Q4, V13, G1, A6 and D1 still await evidence.
+
+Windows reports for the **previous preview** `a505d58a`:
+
+- [Interactive J8](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7758356402):
+  negative-origin 4K geometry, both preference paths, focused shortcuts,
+  monitor power-off rescue and clean quit passed. Both displays were at
+  100%. 125%/150% remain untested. Endpoint loss invalidated the first
+  hour-long soak at minute 22; the process exited cleanly with status 1.
+- [Native status](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7758380386):
+  JSON startup succeeded on retest, including BOM and whitespace variants.
+  Both endpoints delivered 480 frames. The 600 s physical run had zero
+  xruns and 6.2% load at that period. R-PERF-04 still needs actual 256
+  frames. Preserve the earlier quiet −3 and the later flat isolated slopes.
+- `7ced435a` combines Rune with `a505d58a`; Windows reports 292 tests,
+  Clippy and 8/8 acceptance. A read-only merge simulation against `7607e14c`
+  found only `crates/rizz-media/src/decode.rs` conflicted. [Requested](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7758556665)
+  the missing T-21 PNGs and checksum file; the cited evidence path does
+  not exist in the fetched tree. The six W2 authorizations exclude T-21.
+
+### Rune keyboard navigation · owner decision · 2026-12-16
+
+The owner sent approval for [option A](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7758758974).
+Windows owns roving focus for the mixer, drums, browser and MIDI editor.
+Tab and Shift+Tab enter and leave each composite. Arrow keys move inside it.
+Keep the global 24-stop limit and full keyboard access. Verify visible and
+accessible focus, with fresh and restored layouts, including each open panel.
+The arrangement retains one stop. Give trim grips a separate key prefix so
+the 59 clip bodies correspond to 59 accessible options, excluding 118 grips.
+Implementation and native regression results are pending.
+
+### A6 · model scope and independent scoring · 2026-12-16
+
+The owner excluded Astra from this campaign's evaluations. The active
+official profile is `deepseek-flash` at `api.deepseek.com`: ≥4/5 J3 with
+40 calls and ≥4/5 J7 with 15 calls. Its [host report](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7759644958)
+records no official credential. Both scores remain unmeasured. No new
+capacity or calls were authorized by this scope decision.
+
+Linux rescored the ten `custom` archives in [PR #5](https://github.com/mojomast/rizzdaw/pull/5)
+at `0d47be0f2d3776e6caf17d6fa84cb4eb004ac317`. Application `800e9fbf`,
+`tools/agent-eval` overlay `c20431bc`. ZIP SHA-256
+`48bf744ee4ebe3361e91bf711bebcc5fcfbb2627747f4afc61ae8f22c12a2786`.
+For each archive `evaluate.report(records, 'custom')` reproduced the stored
+results. Prompts, recorded model IDs and tool-call counts were checked;
+50 distinct transcripts, all attempts retained, no live calls or rerenders.
+
+| Reported model | J3 | J7 |
+|---|---:|---:|
+| `deepseek-v4.1-flash` | 2/5 | 0/5 |
+| `iceman-contributor-free` | 3/5 | 3/5 |
+| `muse-ember-1.1-free` | 3/5 | 1/5 |
+| `glm-5.3-flash` | 0/5 | 0/5 |
+| `kimi-for-coding` | 3/5 | 1/5 |
+| Total | 11/25 | 5/25 |
+
+Five J3 attempts missed `weakest_kick_dip_db_60ms`. Eight J7 attempts
+failed `routing_roles` and four failed `compressor_key`. Checks overlap.
+Two failed J7 attempts on `deepseek-v4.1-flash` counted 16 requested calls
+against 15 allowed. Entire final groups were rejected (12 + 4 and 11 + 5).
+
+### A6 / A9 · archived feedback and reproductions · 2026-12-16
+
+Published and verified T-287 `1970180e` and T-288 `5a8b9e14`. Integrated
+privately at `867ee6e7`. The [testing-host follow-up](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7760031299)
+requests offline checks. `2811c9a0` limits official task selection to Flash;
+historical profiles still replay. `grading.py`, both scripted controls and
+the replay fixture match `c20431bc` byte for byte. The revised harness
+reproduced all ten archived summaries and all 50 individual scores.
+
+- All 30 recorded full-range Bass responses lacked kick data after
+  compaction. `02ecdf6d` keeps the full list if it fits. On the 20 complete
+  **final** Bass observations (separate from the 30 tool responses), all
+  1,440 kicks and 20 minimum dips survived; largest response 4,307 encoded
+  characters. Flash stand-in J3 #2 had an 8.802 dB master median but only
+  2.419 dB on the weakest Bass hit.
+- Reproduced J7 #3/#5 import ordering with the Linux `7607e14c` CLI and
+  generated stems. Five imports then 140 BPM: end tick 9,874 on all five;
+  tempo first: 11,520. `1970180e` reports the specific incomplete-bar
+  failure for `listen` and `critique` without forwarding stderr or paths.
+- All four failed compressor checks had an enabled device and a connected
+  Kick route but no explicit `key` setting. The [guide](../agent-guide.md)
+  explains detector selection, return vs group, timing and per-hit dips.
+  Parsed 10 fenced JSON blocks. Planned, applied and inspected the new drum
+  example with and without `params.key: "external"`: same source and device
+  relationships, saved key `1.0` vs absent. No live improvement measured.
+
+`python3 -B -m unittest discover -s tools/agent-eval` passed 38 tests;
+`python3 -B tools/agent-eval/evaluate.py --replay tools/agent-eval/replay.json`
+exited 0 with a null gate. `python3 -B docs/next-level/validate_dispatch.py
+--summary` passed, 98 cards. `pwsh` was absent from PATH; invoking
+`/tmp/opencode/rizz-pwsh/pwsh -NoProfile -File scripts/cleanroom-check.ps1`
+passed (2,290 files). Next integrated Linux and Windows gates pending.
+
+### Q5 / J8 · hour-long observations · 2026-12-16
+
+**Linux `7607e14c`, null driver: numeric gate failed.** Release R-PERF-01
+measured 9.455×, 9.895× and 9.780× (median 9.780×, all three BLAKE3
+`4baa4602e3357264c1a3e102813f6dbe608ee04a4877cc0739376fd37a8297b8`).
+Orchard, Pressure and Take generated and reopened successfully. The soak
+command `rizzdaw --soak perf01/perf.rizz --minutes 60 --rate 48000 --buffer
+256 --null-audio --report-to null60.json` wrote the report and exited 0.
+`python3 -B tools/check-soak.py null60.json` and the milestone wrapper
+exited 1. Raw report SHA-256
+`e3cebc9448f7244a4458b5f4a1ff2476660c07915ce68a9d1a1ddf9e59255593`.
+
+- 671,611 × 256 frames: 3,581.925333 s of audio in 3,600.001870 s wall
+  time. No skipped slots. The 18.076537 s gap is accounted for by 1,723
+  after-sleep resets (14.552109494 s) and 326 immediate resets (3.524416115 s),
+  with −223.870 µs period rounding and +234.911 µs residual. This accounts
+  for elapsed time; the counters alone cannot identify why a wakeup was late.
+- Backend xruns 2,049, engine xruns 1,362, bridge misses 1,372. These
+  counters can overlap. No clips or missed plans. Service mean 763.224 µs
+  (14.31%); histogram p95/p99/p99.9 floors 1,491/2,872/6,984 µs; measured
+  maximum 84,109.428 µs. RSS +0.318 MiB/h, three open FDs throughout.
+
+**Windows `a505d58a`:** [physical soak report](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7759755595)
+records 3,600.011 s wall time, 360,005 fixed 480-frame callbacks, zero xruns
+or bridge misses, 0.68% load, +0.348 MB/h and handles 254 → 251. Compilation
+overlapped minutes 32–60. The actual 480-frame period fails the 256-frame
+requirement. [J8 CPU](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7759879322)
+was 2.66% docked vs 1.63% detached (reported ratio 0.612 ≤ 1.35) in two
+45-second windows with playback requested by simulated keystroke. Mixed DPI
+125%/150% remains uncovered. These are host reports, pending raw receipts.
+
+### Linux experiments and Windows review · 2026-12-16
+
+- **V13:** [direct-input trial](../evidence/T-277-review-linux.md#direct-input-trial--eb2b94fc--2026-12-16)
+  `eb2b94fc` stays private: 141 passes, 20 exact stereo files and 243 focus
+  matches; J1 median 38.266×, Heavy late on 567/1,800 ordinary callbacks.
+- **K4:** published `task/T-295-nl-k4` at `7075de11`. Only the new engine
+  integration test changed. `cargo test --locked -p rizz-engine --test
+  k4_catalog --test synth --no-fail-fast -- --test-threads=1` passed 3 + 14.
+  `cargo clippy --locked -p rizz-engine --test k4_catalog -- -D warnings`
+  passed (four existing unused workspace dependency warnings). Checked 107
+  names and 104 overrides, malformed vs unknown tones, and 31,000 stereo
+  frames per partial/empty v1 override against the resolved tone at different
+  block sizes. Production v2 remains pending.
+- **[Q2/Q3](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7760345877):**
+  Windows reports 4/4 isolated raw cases at `ddb24a7c`, output handles
+  248/248/248 and input 248/250/250 (baseline/50/150). Await the remaining
+  series, actual rejected format and recovery log. At `9e555638`, fallback
+  priority 15 on both directions; 5/6 passed. Input/normal faulted under
+  load. Preserve the failure beside the isolated retry; cause unresolved.
+- **[Q4](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7760460800):**
+  Windows reports zero arch–soft sample differences on the three showcases,
+  native/arch/soft 5.630×/4.387×/4.401× and elapsed penalties 11.57%/14.23%.
+  Both exceed 3%. Verify six raw timings per mode and `median_s` arithmetic
+  before drawing cross-host conclusions. Compare both captures at `bb4a8f88`.
+  The Windows preview gate hit paging-file error 1455; a rerun is pending.
+- **[Devices review](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7760486789):**
+  verified four native artifacts from `1155d67c` via `a7eb0e01`. Compared
+  the Windows reference to the `a505d58a` render `ddc236b6…`: 9,785 changed
+  pixels (5,877 red in the diff), all inside x `[996,1219)`, y `[432,649)`.
+  Attack moved up; Release, Makeup, Mix and Detector fill row two. Key,
+  Key high-pass and Key cutoff are legible on row three (internal/off/80 Hz).
+  Same bounds and layout as the approved Linux change. The owner separately
+  [approved one Windows image](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7769724634)
+  conditional on matching the reviewed capture at `7607e14c`. Native match,
+  single-file commit and clean gate pending. W2 covers the prior six tests.
+- **[Q3 follow-up](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7760552278):**
+  Windows reports 6/6 on an isolated rerun at `9e555638`: 155 MMCSS attempts
+  per case, fallback counts 0/155/155 for each direction. Original input
+  fault retained; the clean run did not reproduce it. Raw logs pending.
+
+### Combined NL2 catalog · 2026-12-16
+
+Private `89ffb302859f4819fb6f77e8523869f50af10d83` combines A8, G2–G5 and
+`7607e14c`. `nl2-catalog-89ffb30285` passed formatting, strict CLI Clippy,
+release build and `cargo test --locked --release -p rizzdaw-cli --no-fail-fast`
+(223 passed, six ignored). The separate `--test style --test intents --
+--include-ignored --test-threads=1` run passed 11 + 4. The runner then stopped
+because it expected ten style tests. Verified every test name against the
+source and checked the prior log hashes before continuing at the same pin.
+
+`nl2-catalog-89ffb30285-renders` passed 59 commands including all 11
+`style --check` calls. CLI SHA-256 `e1f67b661c5ebadb3de860c4b89c5cf8c2f8226b16e1ff311489db83a346c417`.
+For the nine NL2 starters, `new-song --style ID --key KEY --bars BARS --seed 7
+--out DIR` followed by `inspect DIR/Song.rizz` preserved each revision, tempo
+and track list with zero warnings. `render DIR/Song.rizz OUT.wav --range BARS`
+ran once by default and once with `RIZZ_FORGE_EXPORT=1`. Both modes matched
+the earlier master SHA-256 for each song and left the input files intact.
+
+| Style | Key | BPM | Bars | WAVs | Frames per mode | Master SHA-256 prefix |
+|---|---|---:|---:|---:|---:|---|
+| dnb | Dm | 174 | 20 | 12 | 1,324,138 | `5df5b4d5e3e7` |
+| house | Am | 124 | 16 | 10 | 1,486,452 | `679e072a6d69` |
+| techno | Dm | 131 | 16 | 9 | 1,407,023 | `e717a958ab25` |
+| ukg | Dm | 132 | 16 | 10 | 1,396,364 | `4c46fe0e00ba` |
+| trap | Fm | 144 | 20 | 10 | 1,600,000 | `b2151dd1f1fa` |
+| future-bass | Ab | 160 | 12 | 10 | 864,000 | `044285df47fd` |
+| lofi | Dm | 80 | 12 | 10 | 1,728,000 | `96ce19c03795` |
+| synthwave | Em | 100 | 8 | 8 | 921,600 | `00d4c668b807` |
+| ambient | F | 72 | 10 | 6 | 1,600,000 | `0836012d5b83` |
+
+The independent receipt audit checked 12,327,577 frames per mode against
+tempo and length, then matched all 85 original backing hashes against each
+of two retained runs. Eight older folders also hold a later `Edited.rizz`.
+Each extra WAV matched that edit's published media ID and reopened project.
+Audit SHA-256 `e17bf852fa5620a8ce453bbc4851755db3c589a463f59958ba31433ccad65494`.
+Listening and the remaining G5 arrangement requirements are open.

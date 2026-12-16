@@ -122,9 +122,9 @@ a clean project gives no `missing` or `high` findings.
 Depends on A5, A7 and G6. Owns `tools/agent-eval/`. The scripts in
 `scripts/` stay integrator-owned.
 
-- **A model-agnostic loop** against any OpenAI-compatible endpoint. Its
-  configuration selects `deepseek-flash` at `https://api.deepseek.com`, or
-  the Astra endpoint. Keys come from the environment only.
+- **A model-agnostic loop** against an OpenAI-compatible endpoint. For NL1
+  use `deepseek-flash` at `https://api.deepseek.com`. Use `custom` for
+  comparisons. Keys come from the environment only.
 - **Tools mapped to the CLI:** `actions`, `inspect`, `plan`, `apply`,
   `render`, `listen`, `critique`, `style`. Every run happens in a temporary
   copy, with no network access except the model endpoint.
@@ -137,9 +137,10 @@ Depends on A5, A7 and G6. Owns `tools/agent-eval/`. The scripts in
   redacted of keys.
 - **Replay mode:** recorded transcripts make the harness testable in CI
   without a key. Its unit tests use replay only.
-- **Bar for NL1:** J3 passes in ≥ 4/5 runs with DeepSeek Flash as the
-  agent. If Flash fails, the eval output must show *which* measurement or
-  op blocked it. Those findings become new cards, not excuses.
+- **Bar for NL1:** DeepSeek Flash must pass J3 and J7 separately in ≥ 4/5
+  runs each, within 40 and 15 tool calls respectively. Record the measurement
+  or operation that blocked each failed run. See [acceptance](acceptance.md)
+  for the current model scope.
 
 ## A7 — Sound-design ops: `wobble` and `riser` (Flash)
 

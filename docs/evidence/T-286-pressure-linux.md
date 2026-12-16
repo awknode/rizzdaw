@@ -1,5 +1,65 @@
 # Pressure Lock · native drop and offline operator evidence
 
+## Desktop edits and Save As · `adcffbc0` · 2026-12-16
+
+Linux `nl1-edit-adcffbc0e4` used the release CLI from `7607e14c` (SHA-256
+`c5189c34bba9885f5c93f653c71b8811504eeec63e3c0b7b10caffe81e64e376`).
+The two files added or changed since that preview contain only tests. With
+`RIZZ_TEST_CLI` set to the absolute companion path and release debug info off:
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --release -p rizzdaw --lib --tests -- -D warnings
+cargo test --release --locked -p rizzdaw --lib -- studio::tests::pressure_lock::pressure_lock_native_edits_survive_save_as --exact --ignored --test-threads=1
+```
+
+All three commands passed. The [regression](../../apps/rizzdaw/src/studio/tests/pressure_lock.rs)
+ran once in 16.59 s under Xvfb with null audio. It generated the 64-bar
+starter, changed snare velocity 48 → 72 and lead velocity 104 → 83, rotated the
+24-step bass pattern by four steps, set wavetable position to 0.25 and matrix
+depth to +0.5, then moved the bass fader to −3 dB. The patch edit created a
+different print and occupied one undo step. Undo and redo restored the exact
+document instances. Save As left the original project bytes intact.
+
+Ordinary reopen loaded the new bass media ID and its file matched the edited
+hash. Trusted reopen restored all three native instruments, the same bass
+slot, score, edited patch, fader, drum and MIDI edits and the `fx` cutoff lane.
+The prior `fb7cff5f` run stopped before generation: the fixture had not created
+the output parent. Reproduced CLI exit 4 without it and exit 0 with it.
+Corrected results SHA-256 `f16408573ae2ffd8f60161a319ee0b9bbb970a3919828d71b986e10806b775b5`.
+[Windows reproduction](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7770343871)
+and the manual playback checks remain open.
+
+## Reading the project length · `7607e14c` · 2026-12-16
+
+`nl1-milestone-7607e14c52` generated the F minor starter and the E minor
+variation with the verified release companion. Both reopened at 140 BPM
+with eight tracks and zero `inspect` warnings. To reproduce in new folders:
+
+```sh
+"$CLI" new-song --style dubstep --key Fm --bars 64 --seed 7 --out "$OUT/Pressure"
+"$CLI" inspect "$OUT/Pressure/Song.rizz"
+"$CLI" style dubstep --out "$OUT/Take" --key Em --seed 8
+"$CLI" inspect "$OUT/Take/Song.rizz"
+```
+
+The seed 7 song has 64 arranged bars. `inspect` reports 312,576 ticks,
+or 82 bars rounded up, because [overview](../../apps/rizzdaw-cli/src/agent/overview.rs)
+counts the full span of every clip. [Forge prints](../../crates/rizz-engine/src/forge_print.rs)
+reserve 30 seconds after the last note-off, rounding up to a tick. Release
+audio occupies part of that time. At 48 kHz the last nonzero stereo frame
+of each dry compatibility WAV was measured by scanning back from its end:
+
+| F minor part | Total frames | End of nonzero audio (exclusive) | Trailing zero seconds |
+|---|---:|---:|---:|
+| `sub` | 6,698,057 | 5,522,990 | 24.481 |
+| `bass` | 6,698,057 | 5,404,299 | 26.953 |
+| `fx` | 6,039,771 | 4,622,048 | 29.536 |
+
+The [J2 export](../../examples/styles/dubstep/check_j2.py) uses
+`--range 64 --rate 48000 --block 512 --pcm24` (5,266,286 frames).
+For manual edits and reopen checks see the [Windows worksheet](../handoff/next-level-nl1-windows.md).
+
 ## Revised sub and generated builds · 2026-12-15
 
 `nl1-pressure-b5569fcea2` tested [G1 `a2388d9f`](https://github.com/mojomast/rizzdaw/tree/a2388d9fd70a18d9c0aedaaf2def73870d913d11/examples/styles/dubstep)

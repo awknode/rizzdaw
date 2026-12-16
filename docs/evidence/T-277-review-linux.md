@@ -619,3 +619,145 @@ Each fixture has 20 fresh windows of 32 warm-up and 600 measured callbacks.
 
 The counts include equality. The production deadline uses a strict comparison.
 These are elapsed times, not measurements of device xruns. V13 remains open.
+
+### Windows comparison at the same revision · `a505d58a`
+
+The [Windows operator's 15 ordinary and three pooled rows](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7758734653)
+were collected on Windows 11 build 26300, i7-14650HX, rustc 1.100.1 MSVC,
+release, with compilation idle. Linux re-parsed both hosts' rows using the
+same fixture, window size, nearest-rank, deadline-count, mean/core and
+worst-frame checks. This is a review of the supplied measurements.
+
+| Windows J1 pass | Offline | Mean ms | Core | ≥10 ms / 600 |
+|---|---:|---:|---:|---:|
+| 1 | 51.351× | 0.149291 | 1.493% | 0 |
+| 2 | 50.413× | 0.168764 | 1.688% | 0 |
+| 3 | 60.601× | 0.154372 | 1.544% | 0 |
+
+| Windows pooled | p95 ms | p99 ms | p99.9 ms | Max ms | ≥10 ms / 12,000 |
+|---|---:|---:|---:|---:|---:|
+| J1 | 0.212800 | 0.295300 | 0.510900 | 0.885100 | 0 |
+| Heavy | 6.963900 | 8.812800 | 10.521000 | 13.275200 | 35 |
+| Dry | 4.068600 | 5.651900 | 6.828600 | 7.230500 | 0 |
+
+Windows J1 met both performance targets in 3/3 ordinary windows. Heavy's
+ordinary means were 5.996180, 5.698641 and 6.067614 ms, with one deadline
+miss in 1,800 calls. The separate pooled miss rates were 0.292% on Windows
+and 19.867% on Linux. Hardware and runtime conditions differ. The Heavy
+deadline remains open. These harness timings do not measure physical audio
+delivery. The later `7607e14c` build needs its own Windows measurements.
+
+SHA-256 of the two verbatim fenced blocks, LF endings including final LF:
+ordinary `a635b3a5c79f62615b3db5cfcfbfc9f196ef627e70c6682cdad603441d32e02b`;
+pooled `84cbedb997bd519f9383e72f888ca79db68f33bad1812f92038d0ca02d65b15f`.
+
+## Shared frontend checkpoint · `7607e14c`
+
+Linux, 48 kHz, 480 frames per callback. The [18 ordinary and pooled
+rows](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7758547168)
+used the two release commands above. J1 offline 38.746× / 41.098× / 39.967×,
+mean core 2.465% / 2.901% / 2.478%. One run reached both targets. Heavy
+reached 10 ms on 181 / 217 / 210 of 600 calls (608/1,800).
+
+| Fixture | p95 ms | p99 ms | p99.9 ms | Max ms | ≥10 ms / 12,000 |
+|---|---:|---:|---:|---:|---:|
+| J1 | 0.323565 | 0.482950 | 3.399114 | 9.435413 | 0 |
+| Heavy | 14.830055 | 23.279300 | 43.581077 | 67.370516 | 4,065 |
+| Dry | 7.702272 | 12.598105 | 25.060107 | 59.883941 | 239 |
+
+These are independent elapsed-time windows. The 39.967× median remains
+below 40×. Heavy misses the deadline even on average in all three ordinary
+windows. Neither private optimization trial is included in this pin.
+
+## Direct-input trial · `eb2b94fc` · 2026-12-16
+
+**Keep private.** In the three ordinary release runs J1 met the ≤5% core
+budget each time but missed 40× each time. Heavy averaged more than the
+10 ms deadline in all three runs. The elapsed windows below are independent
+of the `7607e14c` windows and do not establish a speedup.
+
+| Fixture / pass | Offline × | Mean ms | Core % | p95 ms | p99 ms | p99.9 ms | Max ms | ≥10 ms / 600 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| J1 / 1 | 35.933 | 0.297009 | 2.970 | 0.388144 | 1.247543 | 4.375001 | 4.375001 | 0 |
+| J1 / 2 | 38.266 | 0.407392 | 4.074 | 0.723708 | 3.612370 | 15.292682 | 15.292682 | 2 |
+| J1 / 3 | 39.798 | 0.241776 | 2.418 | 0.271665 | 0.300961 | 0.579328 | 0.579328 | 0 |
+| Heavy / 1 | 1.002 | 10.286619 | 102.866 | 14.382897 | 18.036783 | 28.152801 | 28.152801 | 184 |
+| Heavy / 2 | 0.995 | 10.485809 | 104.858 | 16.188573 | 22.171338 | 34.686595 | 34.686595 | 192 |
+| Heavy / 3 | 0.925 | 10.467638 | 104.676 | 15.061524 | 22.451832 | 39.690560 | 39.690560 | 191 |
+
+Pooled diagnostics, 20 × 600 callbacks each, nearest rank:
+
+| Fixture | p95 ms | p99 ms | p99.9 ms | Max ms | ≥10 ms / 12,000 |
+|---|---:|---:|---:|---:|---:|
+| J1 | 0.335035 | 0.643550 | 3.833113 | 8.467919 | 0 |
+| Heavy | 13.327917 | 18.230774 | 27.577238 | 48.102854 | 2,798 |
+| Dry | 7.845158 | 11.510070 | 18.579462 | 45.676299 | 205 |
+
+`nl1-directmask-dcfec209be` on tree `bb48311f6eeb0a5be261fde55d6449d8a716225a`:
+141 test executions passed, three ignored. Engine and perf strict Clippy,
+debug and release Forge nodes, automation, host handover, stereo, RT safety,
+transport, routing time and rate-pattern checks passed. The 20 stereo files
+and all 243 focus identities matched. Log SHA-256
+`aecf22250f3e8767d0d76bba4fed921496ce0c80eaa30f2f11bc83a6dd42b2a2`.
+
+## Packet Shaper diagnostic · `143d989b` · 2026-12-16
+
+Compared `7607e14c` → packet → packet → `7607e14c` with an instrumented
+engine. Each pass has 3,000 observations per fixture. The independent audit
+recomputed the quantiles and counters from all 60,000 observations; all five
+stereo fingerprints matched across four passes. Receipt SHA-256
+`d43c216dbf4bcf928795136d0fae09a660dc9c8a899de67468f9c70002ab987a`.
+
+| Fixture / build | Mean ms | p95 ms | p99 ms | p99.9 ms | Max ms | Wall ≥10 ms / 6,000 | CPU ≥10 ms / 6,000 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Chain / base | 9.370031 | 10.705199 | 13.571832 | 20.310529 | 26.630574 | 547 | 354 |
+| Chain / packet | 7.726979 | 8.740538 | 11.303478 | 15.991482 | 23.419551 | 130 | 73 |
+| J1 / base | 0.247206 | 0.287526 | 0.320869 | 0.428550 | 2.319398 | 0 | 0 |
+| J1 / packet | 0.284397 | 0.316751 | 0.899478 | 6.541687 | 18.128437 | 2 | 0 |
+
+Chain mean wall time fell 17.54%, with 76.23% fewer misses. The two J1
+misses in the candidate windows both used less than 10 ms of thread CPU.
+The two chain-only comparisons after subtracting Squash improved by median
+1.554005 and 1.564516 ms wall time. Keep the packet trial private pending
+uninstrumented release windows, engine regressions and review. Heavy still
+needs consistent deadline compliance.
+
+### Uninstrumented release check · `143d989b` · 2026-12-16
+
+`nl1-packet-accept-143d989ba2` used a clean archive of `143d989ba2a016838f6f79c4f8f74d6227018de7`
+on `7607e14c`, rustc `20ddd017`, `CARGO_PROFILE_RELEASE_DEBUG=0`. Release
+Clippy (`-p rizz-dsp -p rizz-engine --all-targets -- -D warnings`) passed.
+The Shaper, oscillator and wavetable tests passed 30/30. The engine tests
+`bass_effects`, `modulation_inserts`, `wobble_inserts`, `forge_wobble`,
+`rt_safety`, `routing_time` and `transport` passed 77 with one ignored cost
+profile. The external `forge_ab` probe passed and all 20 stereo files matched
+the frozen reference above (432,416 channel samples). The pooled timing test
+also passed its measurement checks. Totals: 109 passed, 0 failed, 1 ignored.
+
+```sh
+cargo run --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf -- forge
+cargo test --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf forge_callback_tail -- --ignored --nocapture --test-threads=1
+```
+
+48 kHz, 480 frames, 32 warmups, nearest rank. Each ordinary row measures
+600 callbacks. Pooled rows use 20 separate 600-callback windows each.
+
+| Fixture / pass | Offline × | Core % | Mean ms | p95 ms | p99 ms | p99.9 ms | Max ms | ≥10 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| J1 / 1 | 39.300 | 2.546 | 0.254604 | 0.317311 | 0.365199 | 0.482858 | 0.482858 | 0 |
+| J1 / 2 | 39.853 | 2.457 | 0.245744 | 0.292019 | 0.400792 | 0.773602 | 0.773602 | 0 |
+| J1 / 3 | 30.694 | 2.670 | 0.267012 | 0.350747 | 1.003962 | 1.552852 | 1.552852 | 0 |
+| Heavy / 1 | 1.182 | 83.248 | 8.324779 | 11.158497 | 15.275516 | 22.416890 | 22.416890 | 51 |
+| Heavy / 2 | 1.112 | 81.954 | 8.195412 | 10.531946 | 13.006478 | 18.073874 | 18.073874 | 46 |
+| Heavy / 3 | 1.184 | 84.671 | 8.467098 | 12.402894 | 18.798654 | 28.992848 | 28.992848 | 68 |
+| J1 / pooled | — | — | — | 0.328836 | 0.702255 | 3.865760 | 7.108723 | 0 |
+| Heavy / pooled | — | — | — | 11.164991 | 15.529105 | 25.369162 | 55.316975 | 988 |
+| Dry / pooled | — | — | — | 7.527460 | 10.800982 | 21.829148 | 31.597092 | 166 |
+
+Compared with the earlier `7607e14c` gate, Heavy misses fell from 608 to
+165 per 1,800 ordinary callbacks and from 4,065 to 988 per 12,000 pooled
+callbacks. These runs occurred at different times; the ABBA comparison above
+better isolates the Shaper change. Heavy still missed in every ordinary pass.
+J1 runs without inserts and needs a separate throughput improvement. All
+three passes met the ≤5% mean budget; none reached 40× offline. V13 stays
+open. Measurements SHA-256 `7271835e63caa75b579b7e6e7574301eefdf9cbc0190e5ddb0ab011ea49be108`.
