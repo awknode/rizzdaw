@@ -88,7 +88,7 @@ scheduled separately, at most four jobs across the host.
 | Q1 | T-210 | I | A | accepted | [Independent review](../evidence/T-210-review-linux.md) `a94ba05` → `b4f9aca` + locks `f7741f7`; both locked gates check the separate manifests; 6 perf tests and 16 standalone journeys passed |
 | Q2 | T-211 | F → A | A | review | [Windows `a2d29feb`](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7755802716): controller and recorder passed. Sequenced raw immediate-stop −3, isolated 0. Worker Initialize rejection still required. |
 | Q3 | T-212 | F | A | accepted | Linux: `28743e5`, pins `bf13256`, [approval](../evidence/T-212-review-linux.md) `215cd3a`; 74 pristine, 9 pinned at `fa8e817`. Native WASAPI priority checks remain open |
-| Q4 | T-213 | A | A | active | Owner authorized the isolated experiment in [draft T-213](https://github.com/mojomast/rizzdaw/blob/d5a202d6273ce5c79196dd8a6ec57c0fc591a62f/docs/changes/CR-draft-T-213.md). Q8 and hash changes remain gated. |
+| Q4 | T-213 | A | A | active | [Isolated Linux capture](../evidence/T-213-linux.md) `bb4a8f88`: both portable modes agree but miss cost targets. Windows comparison pending. Q8 and hash changes remain gated. |
 | Q5 | T-214 | F | F | accepted | Instrumentation: `41eb63e`, help `20c6107`, [real report](../evidence/T-214-linux.md) `a507d16`, [re-review](../evidence/T-214-review-linux.md) `88bf824` → `f0fe11f`. Null run correctly rejected. Physical WASAPI gate open |
 | Q7 | T-215 | F → A | F + A | accepted | Recorder and saved-take journey `28f3cfb`; [approval](../evidence/T-215-review-linux.md) `1f55cfb`, merged `fad2df8`. Merged GUI journeys passed 18/18 at `fa8e817`, including both Q7 cases |
 | V0 | T-216 | A | A | accepted | [Sign-off](../evidence/T-216-review-linux.md) `9092e50`, `4d8ebd5` + `9425809`; [CR-014](../changes/CR-014.md) |
@@ -1588,3 +1588,33 @@ raw slope (−3) alongside the isolated and warm results (0). All tested
 counts 1–32 failed to elicit worker Initialize rejection. MMCSS succeeded;
 fallback and dual denial need verification. Both endpoints delivered 480
 frames for 256 requested at 48 kHz. Physical 256-frame R-PERF-04 remains open.
+
+### Windows standalone gate and follow-ups · 2026-12-16
+
+[Windows at `a505d58a`](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7756737088)
+reported a failed native `check.ps1`: `manual_bits` on the Win32 ABI check
+and seven failing snapshot tests. Six tests have targeted authorization;
+`snapshot_devices_dock_1280x720` needs [separate image review](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7757074402).
+Fault injection passed 85/85. GUI journeys passed 16/18; J3 and J5 showed
+different path separators on exact document comparison. T-210 `7bbf4d24`
+resolves the private fixture root before import and tests Windows spelling.
+Repeat both saves with the original forward-slash target and a native one.
+
+Windows J1 offline 51.4×/50.4×/60.6×, mean core 1.49–1.69%, zero ≥10 ms
+in each 600-call window. Heavy reached ≥10 ms on 35/12,000 pooled calls,
+p99.9 10.52 ms. V13 remains open. Raw handles were flat when warm but the
+required Initialize rejection was still absent. Recorder after-input delivered
+150/150 nonzero takes. Neither result cancels the earlier quiet failure.
+
+The first cross-check `winprobe-12503b33-298a9971` failed `manual_bits` on
+both Windows targets. The revised [Q2/Q3 tasks](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7757286185)
+passed `winprobe-ddb24a7c-9e555638`, five stages, results SHA-256
+`81231aff334f5e737ed0853c1ee0c64cd01f409604641ed464ae2c4156e87f85`:
+
+- T-211 `ddb24a7c99205cd2aa4e077915a047d111923f63`: `cargo clippy --locked --target <target> -p rizz-audio-io --all-targets -- -D warnings`;
+  `cargo test --locked -p rizz-audio-io --no-fail-fast` on Linux passed 70,
+  one ignored. Each raw test now runs in a separate process.
+- T-212 `9e5556386e9b0abaf60b6777b48d7a298217d2f1`: `python3 -B tools/wasapi_priority.py <new-dir> --check <target>`;
+  disposable worker export, strict Clippy, 74 pristine and nine pinned files.
+  Both tasks checked `x86_64-pc-windows-msvc` and `x86_64-pc-windows-gnu`
+  with `RUSTFLAGS=-Dclashing_extern_declarations`. Native execution is pending.
