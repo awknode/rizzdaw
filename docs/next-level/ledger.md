@@ -364,7 +364,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | G3 | T-292 | Studio + lead | Audio | review | NL2 `3cfc64a9` from `800e9fbf`. House, techno and UK garage. K7 schedules, generation, blank inserts and repeated renders passed at `ac5f9ca7` |
 | G4 | T-293 | Effects + lead | Audio | review | NL2 `a65a2d7c` from `800e9fbf`. Trap and future bass, pitch steps before K4. Generation, blank inserts and repeated renders passed at `ac5f9ca7` |
 | K5 | T-294 | Audio + lead | Studio + Effects | review | NL2 `e41d94d6` passed the [targeted rerun and linked worker checks](#k5--private-nl2-verification), including stereo replay, incompatible edges and substituted WAV rejection |
-| K4 | T-295 | Studio + lead | Audio | review | NL2 `7d51f5cb`. [Historical v1 writer checks](#k4--historical-v1-writers--2026-12-16) and test-only v2 validation: 13 wire, three catalog and 12 owner tests passed. Production admission, ownership, playback and editing pending |
+| K4 | T-295 | Studio + lead | Audio | review | NL2 `23c9ba26`. [Historical v1 writers](#k4--historical-v1-writers--2026-12-16), [verified reprints](#k4--verified-reprints--2026-12-16) and test-only v2 validation: 13 wire, four catalog and 12 owner tests passed. Production admission, ownership, playback and editing pending |
 | G5 | T-296 | Effects | Audio | active | NL2 `8c09c4cf`: [six masters and 48 backing files](#g5--master-and-backing-comparison) matched. Shared Keys processing, stochastic noise, K5 Arp and listening pending |
 
 ### Effects and styles design, routing graph · local acceptance
@@ -1951,3 +1951,38 @@ The first local receipt checker excluded digits from filenames and stopped
 at `project_v1.rs`. Replacing that pattern with the exact nine paths let
 the audit check the original receipts. Production ownership, reprinting
 and expression scheduling still need integration and review.
+
+### K4 · verified reprints · 2026-12-16
+
+Fast-forwarded `task/T-295-nl-k4` through `3160216a` to
+`23c9ba26cdf3c03f5c4ca89a782614b7f1b55f55` (tree
+`47323ee27a71fff8661ed7a2b28a17a0ff885419`). Two engine test files changed.
+The [test](https://github.com/mojomast/rizzdaw/blob/23c9ba26/crates/rizz-engine/tests/k4/print.rs)
+projects an unkeyed, unexpressed recipe before binding. It matches a
+separately written v1 score, key and note span `[0,24000)`. A keyed wrapper
+with a substituted future recipe, unexpressed v2 or changed v1 note was
+refused before serialization completed. Both saved files retained their
+original bytes. The test also rejected a collision at the old WAV path.
+
+For the edit from MIDI 60 to 67 the worker produced a distinct key and WAV.
+Removing the new WAV before project save left the prior slot and backing
+usable in both containers. Restoring it allowed replacement; ordinary open
+found the edited backing, and verified open recovered the native slot,
+wrapper ID, source and vendor fields. This exercises worker and persistence
+boundaries in a test fixture. It does not enable production v2 or implement
+an editor transaction. Key and media verification are separate checks;
+the publisher must keep the pair returned by the same `BoundSource` job.
+
+```sh
+# 3160216a: 1 passed, 3 filtered
+cargo test --locked -p rizz-engine --test k4_catalog -- --exact print::project_before_binding_and_refuse_an_in_place_score_rewrite --test-threads=1
+# 23c9ba26: 4 catalog and 8 Forge print tests passed, none ignored
+cargo test --locked -p rizz-engine --test k4_catalog --test forge_print --no-fail-fast -- --test-threads=1
+# Passed at both pins
+cargo fmt --all -- --check
+cargo clippy --locked -p rizz-engine --test k4_catalog -- -D warnings
+```
+
+Run logs SHA-256 `d853be71ce4f2c485b353648017c0546375f31308089b2044bf7ed307864a56e`
+and `e4a8663bda6cd8aecdce76b5035cab7f3ef8af327c5e83f2c3d78f8d6121f842`.
+Live branch verification receipt `90376f150917552845af68a19dd71efb0fc270f3feacbf54e0507805053c892e`.
