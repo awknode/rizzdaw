@@ -431,6 +431,8 @@ struct Slot {
 }
 
 struct State {
+    #[cfg(test)]
+    sustained_frames: usize,
     cutoff_bases: [LogBase; 2],
     last_targets: [Option<f64>; CONTROLS],
     // Include every slot gated since the last chase, even after release:
@@ -657,6 +659,8 @@ impl ForgeNode {
             })
             .collect();
         let state = Box::new(State {
+            #[cfg(test)]
+            sustained_frames: 0,
             cutoff_bases: Default::default(),
             last_targets: [None; CONTROLS],
             used: 0,

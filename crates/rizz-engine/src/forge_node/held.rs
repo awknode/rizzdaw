@@ -81,6 +81,10 @@ impl ForgeNode {
         gains: &[(VoiceId, f32); SLOTS],
     ) {
         let refresh = self.dependencies.routed;
+        #[cfg(test)]
+        {
+            self.state.sustained_frames += positions.len();
+        }
         for ((&at, l), r) in positions.iter().zip(left).zip(right) {
             let changed = if refresh == 0 {
                 0
