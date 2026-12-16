@@ -1,0 +1,299 @@
+"""T-213: measure two isolated math backends in a disposable Git export."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import shutil
+import statistics
+import struct
+import subprocess
+import tempfile
+import zipfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+BASE = 'a505d58a5874388354e960f6a8b01bfc0d49461a'
+MODES = {'native': None, 'arch': 'q4-experiment', 'soft': 'q4-soft'}
+SONGS = ('Gravity', 'Neon Cathedral', 'Paper Lanterns')
+EXE = '.exe' if os.name == 'nt' else ''
+# Reviewed line numbers in BASE. Includes table generation and real-time DSP,
+# excludes test stimuli, meters-only analysis modules and all regression oracles.
+SITES = {
+    'dsp': {
+        'auto_filter': [387, 388, 578], 'chorus': [43], 'compressor': [197, 430],
+        'crush': [288], 'delay': [85, 97, 311], 'distortion': [27],
+        'equalizer': [183, 185], 'filter': [129, 131], 'forge/matrix': [316, 320],
+        'forge/osc': [82, 83, 295], 'forge/osc_extras': [228, 229, 302],
+        'forge/recipes': [107, 127, 128, 146, 160, 171, 177, 200],
+        'forge/tables': [79, 86, 282], 'forge/voice': [519, 585],
+        'gain_pan': [24, 135, 136], 'imager': [96], 'key': [116], 'limiter': [43, 44],
+        'motion/follower': [37, 39, 87], 'motion/lfo': [119], 'phaser': [78, 79],
+        'pump': [319, 412, 519, 521], 'reverb': [187, 203, 211, 212],
+        'saturation': [183, 184], 'shaper': [128, 130, 131, 152, 157, 293, 352],
+        'smoother': [137, 151, 154, 163], 'util': [10, 17], 'zdf/low_pair': [24, 87],
+        'zdf/mod': [126, 147, 167, 206, 269, 273, 277],
+    },
+    'engine': {
+        'forge_node': [147, 461, 468, 916, 1034], 'forge_patch': [257, 318, 329, 355, 384],
+        'inspire/voice': [47, 135, 140, 143], 'key_peak': [19],
+        'mix/dsp/filter': [24, 30, 55], 'mix/dsp/wet': [78, 110],
+        'plan': [84, 370, 378], 'render': [100], 'rt': [406, 512], 'synth': [170, 249],
+    },
+}
+METHODS = 'sin cos sin_cos tan exp exp2 exp_m1 ln ln_1p log2 log10 powf tanh'.split()
+CALL = re.compile(r'\.(' + '|'.join(METHODS) + r')\(')
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def git(*args):
+    return subprocess.check_output(['git', '--no-replace-objects', *args], cwd=ROOT, text=True).strip()
+
+
+def digest(path):
+    with path.open('rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def dispatch():
+    # Rename only method tokens. No reordering, duplicated evaluations or casts.
+    lines = ['pub trait Q4Math: Sized {']
+    for ty, module in [(None, None), ('f32', 'single'), ('f64', 'double')]:
+        if ty:
+            lines.append(f'impl Q4Math for {ty} {{')
+        for op in METHODS:
+            args = ', y: Self' if op == 'powf' else ''
+            result = '(Self, Self)' if op == 'sin_cos' else 'Self'
+            sig = f'fn q4_{op}(self{args}) -> {result}'
+            if ty:
+                params = 'self, y' if args else 'self'
+                lines.append(f'#[inline] {sig} {{ {module}::{op}({params}) }}')
+            else:
+                lines.append(sig + ';')
+        lines.append('}')
+    return '\n'.join(lines) + '\n'
+
+
+def substitute(src):
+    log = []
+    for package, inventory in SITES.items():
+        root = src / 'crates' / ('rizz-' + package) / 'src'
+        prefix = 'crate' if package == 'dsp' else 'rizz_dsp'
+        for module, numbers in inventory.items():
+            path = root / (module + '.rs')
+            rel = path.relative_to(src).as_posix()
+            lines = path.read_text(encoding='utf-8').splitlines()
+            for line in numbers:
+                code = lines[line - 1]
+                hits = CALL.findall(code)
+                require(hits and '//' not in code, f'wrong input {rel}:{line}')
+                log.append([rel, line, hits])
+                lines[line - 1] = CALL.sub(r'.q4_\1(', code)
+            lines.append(f'use {prefix}::math::Q4Math as _;')
+            path.write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
+    require(sum(len(row[2]) for row in log) == 122, 'unexpected site count')
+    with (src / 'crates/rizz-dsp/src/math.rs').open('a', encoding='utf-8', newline='\n') as f:
+        f.write('\n' + dispatch())
+    return log
+
+
+def export(pin, tmp):
+    git('merge-base', '--is-ancestor', BASE, pin)
+    # A change to the compared sources needs a fresh review of the line map.
+    git('diff', '--exit-code', '--quiet', BASE, pin, '--', 'crates/rizz-engine/src',
+        'crates/rizz-dsp/src', ':(exclude)crates/rizz-dsp/src/lib.rs',
+        ':(exclude)crates/rizz-dsp/src/math.rs')
+    archive = tmp / 'probe.zip'
+    git('archive', '--format=zip', '-o', str(archive), pin)
+    src = tmp / 'snapshot'
+    with zipfile.ZipFile(archive) as z:
+        z.extractall(src)
+    require((src / 'tools/q4_probe.py').read_text(encoding='utf-8') ==
+            Path(__file__).read_text(encoding='utf-8'), 'wrong probe revision')
+    return src
+
+
+def difference(left, right):
+    """Count differing sample bits even for +0/-0. Report first stereo coordinate."""
+    require(len(left) == len(right) and len(left) % 8 == 0, 'incompatible sample geometry')
+    first, count, maximum = None, 0, 0.0
+    if left != right:
+        for i, (a, b) in enumerate(zip(struct.iter_unpack('<I', left), struct.iter_unpack('<I', right))):
+            if a != b:
+                if first is None:
+                    first = {'frame': i // 2, 'channel': i % 2, 'bits': [a[0], b[0]]}
+                count += 1
+                x = struct.unpack_from('<f', left, 4 * i)[0]
+                y = struct.unpack_from('<f', right, 4 * i)[0]
+                maximum = max(maximum, abs(x - y))
+    return dict(different_samples=count, first=first, max_abs=maximum)
+
+
+def save(path, value):
+    with path.open('x', encoding='utf-8') as f:
+        json.dump(value, f, allow_nan=False, indent=2)
+        f.write('\n')
+
+
+def build(src, run, tmp, out):
+    target = tmp / 'target' / 'release'
+    run('bench', 'cargo', 'build', '--locked', '--release', '--manifest-path',
+        'benches/perf/Cargo.toml', '--bin', 'rizz-perf')
+    bench = target / ('rizz-perf' + EXE)
+    programs = {}
+    for mode, feature in MODES.items():
+        if mode == 'arch':
+            save(out / 'sites.json', substitute(src))
+        flags = ['--features', 'rizz-dsp/' + feature] if feature else []
+        run('build-' + mode, 'cargo', 'build', '--locked', '--release', '-p', 'rizzdaw-cli', *flags)
+        binary = tmp / (mode + EXE)
+        shutil.copy2(target / ('rizzdaw-cli' + EXE), binary)
+        programs[mode] = binary
+    save(out / 'binaries.json', {k: digest(v) for k, v in dict(programs, bench=bench).items()})
+    return bench, programs
+
+
+def performance(run, tmp, bench, programs):
+    project = tmp / 'fixture'
+    run('generate', bench, 'generate', project)
+    records = {mode: [] for mode in programs}
+    # Reverse the order to expose warm-cache and frequency drift.
+    for i, order in enumerate([list(programs), list(reversed(programs))]):
+        for mode in order:
+            text = run(f'perf-{i}-{mode}', bench, 'render', project, programs[mode])
+            rows = re.findall(r'^run=(\d+) elapsed_s=([\d.]+) realtime_x=([\d.]+) blake3=([a-f0-9]{64})$', text, re.M)
+            require([r[0] for r in rows] == ['1', '2', '3'], 'missing benchmark runs')
+            for _, elapsed, speed, audio in rows:
+                require(float(elapsed) > 0 and float(speed) > 0, 'invalid timing')
+                records[mode].append(dict(seconds=float(elapsed), speed=float(speed), hash=audio))
+    result = {}
+    for mode, rows in records.items():
+        require(len({row['hash'] for row in rows}) == 1, 'unstable perf output: ' + mode)
+        seconds = statistics.median(row['seconds'] for row in rows)
+        speed = statistics.median(row['speed'] for row in rows)
+        result[mode] = dict(rows=rows, median_s=seconds, median_x=speed, meets_8x=speed >= 8)
+    for summary in result.values():
+        summary['added_time_pct'] = 100 * (summary['median_s'] / result['native']['median_s'] - 1)
+    return result
+
+
+def showcase(src, run, tmp, out, programs):
+    parse = runpy.run_path(str(src / 'tools/render-parity.py'))['parse']
+    for index, title in enumerate(SONGS):
+        project, = (src / 'examples/showcase').glob('*/' + title + '.rizz.json')
+        result = {'title': title, 'project': digest(project), 'modes': {}}
+        waves = {}
+        for mode, cli in programs.items():
+            for block in (512, 4096):
+                tag = f'{index}-{mode}-{block}'
+                path = (out if block == 512 else tmp) / (tag + '.wav')
+                text = run(tag, cli, 'render', project, path, '--block', block, '--rate', 48000)
+                frames, = re.findall(r'^rendered (\d+) frames at 48000 Hz to ', text, re.M)
+                wave = parse(path.read_bytes(), int(frames))
+                if block == 512:
+                    waves[mode] = wave.data
+                    result['modes'][mode] = wave.stats
+                else:
+                    require(wave.data == waves[mode], 'block-dependent audio: ' + tag)
+                    path.unlink()
+                del wave
+        result['differences'] = {f'{a}-{b}': difference(waves[a], waves[b]) for a, b in
+                                 [('native', 'arch'), ('native', 'soft'), ('arch', 'soft')]}
+        save(out / f'{index}.json', result)
+        print(title, result['differences'], flush=True)
+
+
+def compare(out, other):
+    """Require identical experimental payloads on the two hosts; report native drift."""
+    def read(folder, name):
+        return json.loads((folder / name).read_bytes())
+
+    require(out != other, 'supply two independent captures')
+    hosts = set()
+    for folder in (out, other):
+        compiler = (folder / 'compiler.log').read_text(encoding='utf-8')
+        host, = re.findall(r'^host: (\S+)$', compiler, re.M)
+        hosts.add(host)
+    require(hosts == {'x86_64-unknown-linux-gnu', 'x86_64-pc-windows-msvc'},
+            'expected Linux and Windows MSVC captures')
+    parse = runpy.run_path(str(ROOT / 'tools/render-parity.py'))['parse']
+    for name in ('revision.json', 'sites.json'):
+        require(read(out, name) == read(other, name), 'different inputs: ' + name)
+    failures = []
+    for index, title in enumerate(SONGS):
+        require(read(out, f'{index}.json')['project'] == read(other, f'{index}.json')['project'],
+                'different input projects: ' + title)
+        for mode in MODES:
+            samples = []
+            for folder in (out, other):
+                summary = read(folder, f'{index}.json')
+                require(summary['title'] == title, 'unexpected project')
+                stats = summary['modes'][mode]
+                path = folder / f'{index}-{mode}-512.wav'
+                wave = parse(path.read_bytes(), stats['frames'])
+                require(stats == wave.stats, 'changed render: ' + str(path))
+                samples.append(wave.data)
+            delta = difference(*samples)
+            print(title, mode, delta, flush=True)
+            if mode != 'native' and delta['different_samples']:
+                failures.append((title, mode))
+    require(not failures, f'cross-host mismatches: {failures}')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('out', type=Path, help='new evidence directory, or first capture for --compare')
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--compare', type=Path, help='second host capture; no compilation')
+    group.add_argument('--preflight', action='store_true', help='verify the substitution map without compiling')
+    args = parser.parse_args()
+    out = args.out.resolve()
+    if args.compare:
+        return compare(out, args.compare.resolve())
+    pin = git('rev-parse', 'HEAD')
+    out.mkdir(mode=0o700, parents=True)
+    save(out / 'revision.json', {'pin': pin, 'tree': git('rev-parse', pin + '^{tree}'), 'base': BASE})
+    scratch = Path(os.environ.get('CARGO_TARGET_DIR') or out)
+    scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=scratch) as folder:
+        tmp = Path(folder).resolve()
+        src = export(pin, tmp)
+        if args.preflight:
+            save(out / 'sites.json', substitute(src))
+            print('Verified 122 calls in 39 files at', pin)
+            return
+        env = {k: v for k, v in os.environ.items() if not k.startswith('RIZZ_')}
+        env.update(CARGO_TARGET_DIR=str(tmp / 'target'), CARGO_PROFILE_RELEASE_DEBUG='0',
+                   TMPDIR=str(tmp), TMP=str(tmp), TEMP=str(tmp))
+
+        def run(label, *cmd):
+            print(label, *cmd, flush=True)
+            with (out / (label + '.err')).open('xb') as err:
+                result = subprocess.run(cmd, cwd=src, env=env, stdout=subprocess.PIPE, stderr=err)
+            (out / (label + '.log')).write_bytes(result.stdout)
+            result.check_returncode()
+            return result.stdout.decode('utf-8')
+
+        run('compiler', 'rustc', '-vV')
+        for mode, feature in MODES.items():
+            if feature:
+                text = run('vectors-' + mode, 'cargo', 'test', '--locked', '--release', '-p',
+                           'rizz-dsp', '--features', feature, '--lib', '--', 'math::tests::')
+                for name in ('portable_reference_bits', 'signed_zero_subnormal_edges_and_saturation'):
+                    require(f'test math::tests::{name} ... ok' in text, 'missing vector test: ' + name)
+        bench, programs = build(src, run, tmp, out)
+        perf = performance(run, tmp, bench, programs)
+        save(out / 'performance.json', perf)
+        showcase(src, run, tmp, out, programs)
+        for mode, data in perf.items():
+            print(mode, 'median x', data['median_x'], 'added time %', data['added_time_pct'])
+
+
+if __name__ == '__main__':
+    main()
