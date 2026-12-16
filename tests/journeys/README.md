@@ -30,8 +30,10 @@ over 30 seconds for the app kill case: it waits a full autosave interval.
 
 The runner uses `target/debug` for the native CLI and test plugin. For an
 isolated build, export one absolute `CARGO_TARGET_DIR` for the whole batch
-and omit `--target-dir target` in all commands. The runner uses that root
-for both binaries and temporary cases. By default it writes
+and omit `--target-dir target` in all commands. The runner looks up binaries
+under that root and resolves the fixture directory before creating media.
+This lets `C:/...` and `C:\...` target spellings use the same Windows media
+paths, with exact document equality still checked after saving. By default it writes
 to unique subfolders of `target/journeys` and removes them on success. Set
 `RIZZ_JOURNEYS_KEEP=1` and append `-- --nocapture` to the test command to
 keep the generated fixtures and print their locations. No third-party audio,
