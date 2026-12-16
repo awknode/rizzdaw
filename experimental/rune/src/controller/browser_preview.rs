@@ -1010,10 +1010,7 @@ mod tests {
         // decodes it, then rehashes before caching. A replacement in between
         // must fall back to transient peaks and never publish the decoded
         // file's peaks under the replacement's content hash.
-        let base = std::env::temp_dir().join(format!(
-            "rune-preview-race-{}",
-            std::process::id()
-        ));
+        let base = std::env::temp_dir().join(format!("rune-preview-race-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let source = base.join("source.wav");

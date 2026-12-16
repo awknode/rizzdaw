@@ -27,7 +27,8 @@ png = "0.18"
 serde_json = "1"
 rizz-core = { path = "../../crates/rizz-core" }
 rizz-engine = { path = "../../crates/rizz-engine" }
-rizz-dsp = { path = "../../crates/rizz-dsp" }
+rizz-dsp = { path = "../../crates/rizz-dsp", features = ["nl2-effects"] }
+rizz-vm = { path = "../../crates/rizz-vm", features = ["engine"] }
 rizz-media = { path = "../../crates/rizz-media" }
 rizz-persist = { path = "../../crates/rizz-persist" }
 rizz-plugin = { path = "../../crates/rizz-plugin" }

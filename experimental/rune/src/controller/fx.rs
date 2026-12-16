@@ -109,6 +109,14 @@ impl DocumentController {
         index: usize,
         kind: BuiltinKind,
     ) -> Result<DeviceId> {
+        // Reserved wire IDs have no processor in this build configuration.
+        // The menu filters them through available_builtins; reject them here
+        // as well so browser drops, agent edits and any non-menu path cannot
+        // insert a device that can never render.
+        ensure!(
+            !rizz_dsp::builtin_params(kind).is_empty(),
+            "Device is not available in this build"
+        );
         self.editable_chain(target)?;
         let id = DeviceId::new();
         self.edit(EditCommand::AddDevice {
@@ -276,6 +284,50 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn nl2_effects_edit_and_compressed_recall_roundtrip() -> Result<()> {
+        // The nl2-effects feature is enabled for Rune: all 24 descriptors
+        // must be populated, inserts accepted through the availability guard,
+        // edits applied live, and everything recalled through a compressed
+        // save/reopen.
+        assert_eq!(
+            rizz_dsp::available_builtins().count(),
+            24,
+            "the combined branch exposes all 24 devices"
+        );
+        let (_dir, mut ctl) = afterglow_controller()?;
+        let master = DeviceTarget::Master;
+        let mut inserted = Vec::new();
+        for kind in [
+            BuiltinKind::FreqShift,
+            BuiltinKind::Transient,
+            BuiltinKind::Formant,
+        ] {
+            let id = ctl.insert_builtin(master, 0, kind)?;
+            let desc = rizz_dsp::builtin_params(kind);
+            assert!(!desc.is_empty(), "{kind:?} descriptor populated");
+            ctl.set_builtin_param(master, id, desc[0].key, desc[0].default)?;
+            inserted.push((kind, desc[0].key, desc[0].default));
+        }
+        let before = ctl.project().clone();
+        let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        assert_eq!(reopened.project().master(), before.master());
+        let kinds: Vec<_> = reopened
+            .project()
+            .master()
+            .devices()
+            .iter()
+            .filter_map(|slot| match slot.kind() {
+                DeviceKind::Builtin(kind) => Some(kind),
+                _ => None,
+            })
+            .collect();
+        for (kind, ..) in &inserted {
+            assert!(kinds.contains(&kind), "{kind:?} survived compressed recall");
+        }
+        Ok(())
     }
 
     #[test]

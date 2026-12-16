@@ -1,35 +1,13 @@
 //! Mix Map changes are one validated document + plan swap, including bus creation.
 use super::DocumentController;
-use crate::mixer::{Action, Duck, Intent, ReturnKind, SendSlot, Strip};
+use crate::mixer::{Intent, ReturnKind, Strip};
 use anyhow::{Context, Error, Result, bail, ensure};
 use rizz_core::{BuiltinKind, DeviceKind, DeviceSlot, Document, ParamValues, Rgb, Track, TrackId};
-use rizz_engine::mix::{Patch, Role, v2, validate_graph};
+use rizz_engine::mix::{Role, v2, validate_graph};
 use serde_json::Value;
 use std::sync::Arc;
 
-/// Downconvert the routing v2 patch to the fields understood by the original
-/// Mix Map. The full v2 patch remains authoritative; this is display and
-/// legacy-editor compatibility only.
-pub fn map_fields(p: &v2::Patch) -> Patch {
-    Patch {
-        role: match p.role {
-            v2::Role::Track => Role::Track,
-            v2::Role::Room => Role::Room,
-            v2::Role::Echo => Role::Echo,
-            v2::Role::Group | v2::Role::Return => Role::Group,
-        },
-        output: p.output,
-        send: p.sends.first().map(|s| s.target),
-        send_db: p.sends.first().map_or(p.idle_send_db, |s| s.db),
-        duck_from: p.duck_from,
-        duck_db: p.duck.amount_db,
-        volume: p.volume.clone(),
-        pan: p.pan.clone(),
-        cutoff: p.cutoff.clone(),
-        position: p.position,
-        ..Default::default()
-    }
-}
+pub use rizz_vm::mixer::routing::map_fields;
 
 impl DocumentController {
     fn commit_routing(&mut self, label: &str, next: Document) -> Result<()> {
@@ -46,62 +24,7 @@ impl DocumentController {
     /// Decode routing patches once per document revision for mixer strips.
     /// Destination and source lists are shared by every strip projection.
     pub fn mixer_strips(&self) -> Vec<Strip> {
-        let revision = self.document_revision();
-        let patches: Vec<_> = self
-            .project()
-            .tracks()
-            .iter()
-            .filter_map(|t| Some((t, v2::Patch::read(t).ok()?)))
-            .collect();
-        let sources: Arc<[_]> = patches
-            .iter()
-            .map(|(t, _)| (t.id(), t.name().to_owned()))
-            .collect();
-        let destinations: Arc<[_]> = patches
-            .iter()
-            .filter(|(_, p)| p.role != v2::Role::Track)
-            .map(|(t, _)| (t.id(), t.name().to_owned()))
-            .collect();
-        patches
-            .into_iter()
-            .map(|(t, p)| Strip {
-                revision,
-                track: t.id(),
-                output: p.output,
-                sends: p
-                    .sends
-                    .iter()
-                    .map(|s| SendSlot {
-                        target: s.target,
-                        db: s.db,
-                        pre: s.tap == v2::Tap::PreFader,
-                    })
-                    .collect(),
-                duck: Duck {
-                    source: p.duck_from,
-                    amount_db: p.duck.amount_db,
-                    attack_ms: p.duck.attack_ms,
-                    release_ms: p.duck.release_ms,
-                    muted_trigger: p.duck.key_tap == v2::Tap::PreFader,
-                },
-                keys: t
-                    .devices()
-                    .iter()
-                    .filter_map(|d| match d.kind() {
-                        DeviceKind::Builtin(kind) if rizz_dsp::key::supports_key(*kind) => Some((
-                            d.id(),
-                            p.device_keys
-                                .iter()
-                                .find(|k| k.device == d.id())
-                                .map(|k| k.source),
-                        )),
-                        _ => None,
-                    })
-                    .collect(),
-                sources: sources.clone(),
-                destinations: destinations.clone(),
-            })
-            .collect()
+        rizz_vm::mixer::routing::strips(self.project(), self.document_revision())
     }
 
     fn editable_route_track(&self, id: TrackId) -> Result<usize> {
@@ -132,82 +55,29 @@ impl DocumentController {
     /// against the same live revision immediately before merging, so undo,
     /// redo or any unrelated document edit makes a stale control inert.
     pub fn apply_mixer_intent(&mut self, intent: Intent) -> Result<()> {
-        ensure!(
-            self.document_revision() == intent.revision
-                && self
-                    .mixer_strips()
-                    .iter()
-                    .any(|s| s.track == intent.track && s.accepts(intent)),
-            "Routing changed; reopen the mixer controls and retry"
-        );
-        if let Action::Add(kind) = intent.action {
-            return self.add_return(kind).map(drop);
-        }
-        let id = intent.track;
-        let index = self.editable_route_track(id)?;
+        // Shared semantic planning: the projection and intent are re-checked
+        // against the same immutable document snapshot and live revision, so
+        // undo, redo or any unrelated document edit makes a stale control inert.
         let doc = self.project().clone();
-        let track = &doc.tracks()[index];
-        let mut p = v2::Patch::read(track).map_err(Error::msg)?;
-        let tap = |pre| {
-            if pre {
-                v2::Tap::PreFader
-            } else {
-                v2::Tap::PostFader
+        let edit = rizz_vm::mixer::routing::plan(&doc, Some(self.document_revision()), intent)
+            .map_err(Error::msg)?;
+        match edit {
+            // Rune assigns return identities and builds the modern dry return
+            // with its explicit wet insert.
+            rizz_vm::mixer::routing::Edit::Add(kind) => self.add_return(kind).map(drop),
+            rizz_vm::mixer::routing::Edit::Replace { label, track } => {
+                // Host guards the shared planner cannot own: lock and legacy
+                // metadata editability on the exact target track.
+                let index = self.editable_route_track(intent.track)?;
+                let mut tracks = doc.tracks().to_vec();
+                tracks[index] = track;
+                let next = doc.as_ref().clone().with_tracks(tracks);
+                // commit_routing validates the completed graph, performs the
+                // audio rebuild before the history entry (failed-swap guard)
+                // and refuses mid-gesture edits (Undo/Redo guard).
+                self.commit_routing(label, next)
             }
-        };
-        let label = match intent.action {
-            Action::Add(_) => unreachable!("add returns before patch merge"),
-            Action::Send { index, value } => {
-                if let Some(s) = value {
-                    let send = v2::Send {
-                        target: s.target,
-                        db: s.db,
-                        tap: tap(s.pre),
-                    };
-                    if index == p.sends.len() {
-                        p.sends.push(send);
-                    } else {
-                        ensure!(index < p.sends.len(), "Send no longer exists");
-                        p.sends[index] = send;
-                    }
-                } else {
-                    ensure!(index < p.sends.len(), "Send no longer exists");
-                    let removed = p.sends.remove(index);
-                    if p.sends.is_empty() {
-                        p.idle_send_db = removed.db.min(0.);
-                    }
-                }
-                "Edit Send"
-            }
-            Action::Duck(d) => {
-                p.duck_from = d.source;
-                p.duck.amount_db = d.amount_db;
-                p.duck.attack_ms = d.attack_ms;
-                p.duck.release_ms = d.release_ms;
-                p.duck.key_tap = tap(d.muted_trigger);
-                "Edit Duck"
-            }
-            Action::Key { device, source } => {
-                if let Some(source) = source {
-                    if let Some(k) = p.device_keys.iter_mut().find(|k| k.device == device) {
-                        k.source = source;
-                    } else {
-                        p.device_keys.push(v2::DeviceKey {
-                            device,
-                            source,
-                            tap: v2::Tap::PostFader,
-                        });
-                    }
-                } else {
-                    p.device_keys.retain(|k| k.device != device);
-                }
-                "Edit Device Key"
-            }
-        };
-        let mut tracks = doc.tracks().to_vec();
-        tracks[index] = p.apply(track).map_err(Error::msg)?.into();
-        let next = doc.as_ref().clone().with_tracks(tracks);
-        self.commit_routing(label, next)
+        }
     }
 
     pub fn add_mix_bus(&mut self, role: Role) -> Result<TrackId> {
@@ -360,8 +230,9 @@ impl DocumentController {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mixer::{Action, Duck, SendSlot};
     use rizz_core::Passthrough;
-    use rizz_engine::mix::Point;
+    use rizz_engine::mix::{Patch, Point};
     use std::{fs, path::PathBuf};
 
     struct Folder(PathBuf);
