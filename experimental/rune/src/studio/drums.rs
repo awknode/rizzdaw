@@ -840,7 +840,7 @@ mod tests {
 
     #[test]
     fn drum_grid_is_one_keyboard_stop_with_roving_cell_activation() -> anyhow::Result<()> {
-        let mut rt = studio_runtime()?;
+        let (mut rt, _project) = studio_runtime()?;
         rt.frame(0.0);
         let (_, _, id) = drum_clip(&rt.state).expect("drum clip");
         let cell = rt

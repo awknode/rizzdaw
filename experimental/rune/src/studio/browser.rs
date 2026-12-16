@@ -861,7 +861,7 @@ fn mode_button(p: &Palette, mode: Mode, current: Mode, name: &str, width: f32) -
         move |s| {
             s.browser.mode = mode;
             if mode != Mode::Forge {
-            s.browser.selected_forge = None;
+                s.browser.selected_forge = None;
             }
             reset_row_position(s);
         },
@@ -2137,7 +2137,7 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 Mode::Forge => Mode::Files,
             };
             if s.browser.mode != Mode::Forge {
-            s.browser.selected_forge = None;
+                s.browser.selected_forge = None;
             }
             reset_row_position(s);
         })

@@ -398,9 +398,13 @@ impl Control {
 /// dispatcher is a Copy closure `Fn(&mut App, Input, &mut rune::Tx)`; see
 /// docs/rune/controls.md for polling, text entry and undo. Resolving Rune at
 /// the call site also lets the state machine run standalone without a GUI.
+/// The optional seventh argument names a composite ancestor that owns keyboard
+/// focus while this control is one of its roving items, so wheel gestures over
+/// the item still reach the same state machine.
 #[macro_export]
 macro_rules! bind_rune_control {
-    ($el:expr, $control:expr, $key:expr, $label:expr, $state:ty, $dispatch:expr) => {{
+    ($el:expr, $control:expr, $key:expr, $label:expr, $state:ty, $dispatch:expr) => {{ $crate::bind_rune_control!($el, $control, $key, $label, $state, $dispatch, "") }};
+    ($el:expr, $control:expr, $key:expr, $label:expr, $state:ty, $dispatch:expr, $composite_focus:expr) => {{
         use ::rune::{GesturePhase, Key, Mods, Phase, Tx};
         use $crate::controls::{Input, WHEEL_IDLE};
         let control = $control;
@@ -443,7 +447,11 @@ macro_rules! bind_rune_control {
                 ($dispatch)(s, action, tx);
             })
             .on_wheel(move |s: &mut $state, w, tx| {
-                if tx.focused() != Some(key.as_str()) || w.mods.cmd || w.mods.alt || w.touch {
+                if (tx.focused() != Some(key.as_str()) && tx.focused() != Some($composite_focus))
+                    || w.mods.cmd
+                    || w.mods.alt
+                    || w.touch
+                {
                     return false;
                 }
                 if w.momentum {
