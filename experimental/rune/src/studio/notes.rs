@@ -220,6 +220,126 @@ fn neighbors(
     ]
 }
 
+fn selected_note_index(s: &Studio, clip: &Arc<Clip>) -> Option<usize> {
+    s.notes
+        .selected
+        .as_ref()
+        .and_then(|(source, i)| Arc::ptr_eq(&source.upgrade()?, clip).then_some(*i))
+}
+
+fn choose_note(s: &mut Studio, tx: &mut rune::Tx, index: usize) -> bool {
+    let Some((id, start, key)) = current(s).and_then(|clip| {
+        Controller::midi_grid(clip)
+            .ok()
+            .and_then(|grid| grid.notes.get(index).copied())
+            .map(|note| (clip.id(), note.start, note.key))
+    }) else {
+        return false;
+    };
+    s.notes.window = Some((id, start / BAR, key / 12 * 12));
+    select(s, index);
+    tx.instant();
+    true
+}
+
+fn ordered_note(s: &Studio, pitch_order: bool, forward: bool) -> Option<usize> {
+    let clip = current(s)?;
+    let grid = Controller::midi_grid(clip).ok()?;
+    if grid.notes.is_empty() {
+        return None;
+    }
+    let selected = selected_note_index(s, clip);
+    let mut order: Vec<(i64, i64, usize)> = grid
+        .notes
+        .iter()
+        .enumerate()
+        .map(|(i, note)| {
+            if pitch_order {
+                (i64::from(note.key), note.start, i)
+            } else {
+                (note.start, i64::from(note.key), i)
+            }
+        })
+        .collect();
+    order.sort_unstable();
+    let len = order.len();
+    let pos = order.iter().position(|&(_, _, i)| Some(i) == selected);
+    let next = if forward {
+        pos.map_or(0, |i| (i + 1) % len)
+    } else {
+        pos.map_or(len - 1, |i| (i + len - 1) % len)
+    };
+    order.get(next).map(|&(_, _, i)| i)
+}
+
+fn edge_note(s: &Studio, last: bool) -> Option<usize> {
+    let clip = current(s)?;
+    let grid = Controller::midi_grid(clip).ok()?;
+    let notes = grid.notes.iter().enumerate();
+    if last {
+        notes.max_by_key(|(_, note)| (note.start, note.key))
+    } else {
+        notes.min_by_key(|(_, note)| (note.start, note.key))
+    }
+    .map(|(i, _)| i)
+}
+
+fn activate_note(s: &mut Studio, tx: &mut rune::Tx) -> bool {
+    let Some((clip, index)) =
+        current(s).and_then(|clip| selected_note_index(s, clip).map(|index| (clip.clone(), index)))
+    else {
+        return false;
+    };
+    let Some(note) = Controller::midi_grid(&clip)
+        .ok()
+        .and_then(|grid| grid.notes.get(index).copied())
+    else {
+        return false;
+    };
+    s.seek(clip.start().get() + note.start);
+    tx.instant();
+    true
+}
+
+fn note_cell_key(id: ClipId, key: u8, start: i64, base: i64, step: i64) -> String {
+    let column = ((start - base).max(0) / step) * step;
+    format!("notes-cell-{id}-{key}-{}", base + column)
+}
+
+fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
+    if event.mods.cmd || event.mods.alt || event.mods.ctrl || event.mods.logo || event.mods.shift {
+        return false;
+    }
+    let target = match event.key {
+        rune::Key::Left => ordered_note(s, false, false),
+        rune::Key::Right => ordered_note(s, false, true),
+        rune::Key::Down => ordered_note(s, true, false),
+        rune::Key::Up => ordered_note(s, true, true),
+        rune::Key::Home => edge_note(s, false),
+        rune::Key::End => edge_note(s, true),
+        rune::Key::Enter => return activate_note(s, tx),
+        rune::Key::Text(ref key) if key == " " => return activate_note(s, tx),
+        rune::Key::Delete | rune::Key::Backspace => {
+            let Some((weak, i)) = s.notes.selected.clone() else {
+                return false;
+            };
+            let Some(source) = weak.upgrade() else {
+                return false;
+            };
+            if current(s).is_none_or(|c| !Arc::ptr_eq(c, &source))
+                || !Controller::midi_grid(&source).is_ok_and(|g| i < g.notes.len())
+            {
+                return false;
+            }
+            s.run(|ctl| ctl.remove_note(&source, i));
+            tx.instant();
+            return true;
+        }
+        _ => return false,
+    };
+    target.is_some_and(|index| choose_note(s, tx, index))
+}
+
 fn pitch(key: u8) -> String {
     let names = [
         "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
@@ -229,35 +349,9 @@ fn pitch(key: u8) -> String {
 
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let u = p.scale;
-    // Focusable like the arrangement and the mixer bank: clicking any cell
-    // focuses the editor, so Delete and Backspace act on the selection.
-    let mut panel = el()
-        .key("notes-editor")
-        .size(w, h)
-        .fill(p.bg)
-        .focusable(true)
-        .focus_ring(2., -2., p.accent)
-        .on_key(
-            |s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx| {
-                if !matches!(event.key, rune::Key::Delete | rune::Key::Backspace) {
-                    return false;
-                }
-                let Some((weak, i)) = s.notes.selected.clone() else {
-                    return false;
-                };
-                let Some(source) = weak.upgrade() else {
-                    return false;
-                };
-                if current(s).is_none_or(|c| !Arc::ptr_eq(c, &source))
-                    || !Controller::midi_grid(&source).is_ok_and(|g| i < g.notes.len())
-                {
-                    return false;
-                }
-                s.run(|ctl| ctl.remove_note(&source, i));
-                tx.instant();
-                true
-            },
-        );
+    // The piano-roll cells form one composite keyboard stop. Toolbar actions
+    // remain separate controls; note navigation lives on `notes-grid` below.
+    let mut panel = el().key("notes-editor").size(w, h).fill(p.bg);
     let Some(track) = s.song.doc().tracks().get(s.track) else {
         return panel.child(
             p.label("Add a track to create MIDI", 15., 600., p.dim)
@@ -520,6 +614,28 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             }
         }
     }
+    let active_cell = selected
+        .and_then(|i| grid.notes.get(i))
+        .filter(|note| (low..low + 12).contains(&note.key))
+        .filter(|note| (base..base + BAR).contains(&note.start))
+        .map(|note| note_cell_key(id, note.key, note.start, base, grid.step));
+    let mut note_grid = el()
+        .key("notes-grid")
+        .role("grid")
+        .label(format!(
+            "Piano roll for {}. Arrow keys move between notes; Enter or Space seeks to the selected note; Delete erases it.",
+            clip.name()
+        ))
+        .row_count(12)
+        .column_count(cols as usize)
+        .focusable(true)
+        .focus_ring(2., -2., p.accent)
+        .on_key(grid_key)
+        .size(cell_w * cols as f32, row_h * 12.)
+        .absolute(left, top);
+    if let Some(key) = active_cell {
+        note_grid = note_grid.active_descendant(key);
+    }
     for col in 0..cols {
         let x = left + cell_w * col as f32;
         let beat = col % (cols / 4) == 0;
@@ -595,7 +711,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .radius(2.)
                 .fill(fill)
                 .hover_fill(fill.mix(p.accent, 0.5))
-                .role("button")
+                .role("gridcell")
+                .focusable(false)
+                .focus_selected(active)
+                .row_index(usize::from(row) + 1)
+                .column_index(col as usize + 1)
                 .label(format!(
                     "{} · tick {tick} · {}",
                     pitch(key),
@@ -754,9 +874,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         }
                     });
             }
-            panel = panel.child(cell.absolute(x, y));
+            if active {
+                cell = cell.focus_ring_for("notes-grid", 2., 1., p.ink);
+            }
+            note_grid = note_grid.child(cell.absolute(x - left, y - top));
         }
     }
+    panel = panel.child(note_grid);
     // Paint every visible attack in a column together, including chords.
     // The preview lives only in Studio; publish once at pointer-up.
     let lane_y = h - 90. * u - lane_h;
@@ -1079,6 +1203,63 @@ mod tests {
             .iter()
             .find(|n| n.key == key && n.start == start)
             .map(|n| (n.duration, grid.step))
+    }
+
+    fn focused_key(rt: &Runtime<Studio>) -> Option<String> {
+        let tree = rt.accessibility_tree();
+        tree.nodes
+            .iter()
+            .find(|(id, _)| *id == tree.focus)
+            .and_then(|(_, node)| node.author_id().map(str::to_owned))
+    }
+
+    fn key(rt: &mut Runtime<Studio>, key: rune::Key) {
+        let event = rune::KeyEvent::from(key);
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+    }
+
+    #[test]
+    fn note_grid_is_one_keyboard_stop_and_arrows_move_between_notes() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.0);
+        let first = cell_key(&rt.state, 64, 240);
+        let cell = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(first.as_str()))
+            .expect("piano-roll cell");
+        assert_eq!(cell.role, "gridcell");
+        assert!(!cell.focusable, "cells are not independent tab stops");
+        assert!(
+            rt.elements()
+                .into_iter()
+                .any(|element| element.key.as_deref() == Some("notes-grid") && element.focusable)
+        );
+
+        rt.click(&first);
+        rt.frame(0.016);
+        assert_eq!(focused_key(&rt).as_deref(), Some("notes-grid"));
+        let selected_start = |rt: &Runtime<Studio>| {
+            let clip = &rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip];
+            let grid = Controller::midi_grid(clip).expect("midi clip");
+            rt.state
+                .notes
+                .selected
+                .as_ref()
+                .and_then(|(_, i)| grid.notes.get(*i))
+                .map(|note| note.start)
+        };
+        assert_eq!(selected_start(&rt), Some(240));
+
+        key(&mut rt, rune::Key::Right);
+        assert_eq!(selected_start(&rt), Some(720));
+        key(&mut rt, rune::Key::Left);
+        assert_eq!(selected_start(&rt), Some(240));
+        key(&mut rt, rune::Key::Enter);
+        assert_eq!(focused_key(&rt).as_deref(), Some("notes-grid"));
+        Ok(())
     }
 
     #[test]
