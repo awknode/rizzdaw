@@ -6,7 +6,31 @@ feature adds routing and telemetry. Both configurations are headless. The
 [desktop facade](../../crates/rizz-ui/src/vm/mod.rs) re-exports the same
 types. Private application methods below identify host integration points.
 
-### Rune migration from `a7c2bc47`
+### Rune wave 3 · `e6e51f4a`
+
+The Windows [wave 3 report](https://github.com/mojomast/rizzdaw/blob/e6e51f4af7eaf31c0ea4d3143bda26d58e1cbae6/docs/rune/windows-campaign.md)
+supersedes the earlier surface inventory. Keep the existing pedal, macro
+lane and preset UI. The shared controller migration points are now:
+
+- `controller/fx.rs`: `builtin_modulation_range` supplies the travel arc.
+  Use the acknowledged plan for an observed marker. Test two successive
+  edits before one callback and a seek within the same generation.
+- `controller/macro_lanes.rs`: replace `merge_pass` and the local recorder
+  state machine with the shared capture flow below. Verify that the guard
+  ticks of a punch inside a changing Curved segment cannot reshape the
+  untouched part of that curve. Keep the original lane on refusal.
+- `controller/forge.rs`: attach the deep editor to the existing asynchronous
+  publication path. Test a stale worker after undo and a replacement draft.
+- `controller/browser_preview.rs`: lines 493–506 decode before hashing the
+  path. Replacing A with B in between can cache A's peaks under B's hash.
+  Bind the bytes and digest to the same immutable source, or keep the peaks
+  in memory. Inject the replacement between decode and hash in a regression.
+
+The only textual conflict with `51553838` is `crates/rizz-media/src/decode.rs`.
+Windows owns the resolution and the separate Rune lockfile. Run the native
+focus-budget check separately from the controller tests.
+
+### Shared crate migration
 
 Merge the matching engine and VM history together: `InsertRoute` and
 `RenderPlan::modulation_reading` require `720e8c06` or later. Add the following

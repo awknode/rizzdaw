@@ -346,7 +346,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
 | X10 | T-275 | F → A | lead | review | NL2 `5021ff4` verified [live mixer readings](../evidence/nl2-effects-review-linux.md) for six dynamics types, including keyed and prepared playback. 336 passed, one ignored |
 | V9 | T-276 | F → A | Effects + Audio | accepted | [Review](../evidence/T-276-review-linux.md): 66 registry tests, 209 combined passes at `2d5d355`, 170 CLI passes and both MCP probes at `6bfc35a`. Saved edits and reprints, all controls, rack mappings and graph guards |
-| V13 | T-277 | A | Audio + Studio | active | [Low pair](../evidence/T-277-review-linux.md) `80450411`: J1 median 40.756×, 2.441% core, one miss; Heavy max 29.066 ms. 20 stereo files and 243 hashes identical. Combined tail benchmark, automation guard and stereo tests at `65353cb6` await verification |
+| V13 | T-277 | A | Audio + Studio | active | [Integrated timing](../evidence/T-277-review-linux.md#combined-aa-checkpoint--a505d58a) `a505d58a`: J1 median 37.434×, Heavy ≥10 ms on 2,384/12,000 pooled callbacks. Automation, scalar and stereo regression checks passed. |
 | K2 | T-278 | F → A | Studio | review | NL2 `8021bdc` scale lock, raw releases, fold, degree transpose and medium-width Generate access |
 | K3 | T-279 | F → A | Studio | review | NL2 `90bfdf7` chord stamps, pentatonic triads, progressions and strum |
 | K6 | T-280 | F → A | Studio | review | NL2 `167700d` step editing, project-scoped drafts and round trip. Slide waits on K4 |
@@ -1535,3 +1535,27 @@ need the corrected UI and strict lint results before handoff.
 - The Windows host has physical output, a safe test input, two displays and
   a human helper. MIDI hardware is unconfirmed. The owner requested a separate
   host for model testing with its usual models. Paid trials were not authorized.
+
+### Published `a505d58a` · 58/64 NL1 · 2026-12-16
+
+The [Linux gate](../evidence/next-level-nl1-linux.md#published-a505d58a--2026-12-16--5864-nl1)
+passed 42/42 stages at `a505d58a5874388354e960f6a8b01bfc0d49461a`.
+The live preview advanced from `09e71a72` by fast-forward. `main` remains
+`745e4ab7`. Native verification can start on this [exact pin](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7755731599).
+V13 remains open against both the J1 offline target and the Heavy deadline.
+
+### Shared frontend verification · private integration
+
+The `3447e6de` check passed 23 default VM tests, 24 each in the engine and
+engine + NL2 configurations, both CLI registry checks, eight engine and 72
+desktop tests. The debug receipt batch passed 51 (one ignored), including
+all four installation cases; the release run passed all four. Clippy and
+UI compilation still failed at the previously noted Formant and shelf sites.
+
+`nl1-vmprism-3447e6de7a` used the combined export `22ca17abefa7ef9c1612ef544d2ff3efc6e61364`.
+The external `forge_prism.rs` regression
+`prism_edits_keep_oscillator_identity_and_signed_matrix_overrides` and strict
+Clippy passed. `51553838` brings the published preview into this integration.
+Two earlier jobs targeting `f50b1679` and `58258561` were deferred before
+compilation at the disk admission check. The combined verification at
+`51553838` supersedes those submissions.

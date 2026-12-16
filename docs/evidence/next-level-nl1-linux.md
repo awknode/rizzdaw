@@ -1204,3 +1204,39 @@ and physical verification. The committed JSON shortens the absolute project
 path to `perf01/perf.rizz` and folds numeric pairs onto single lines. All
 other fields compare equal to the retained original, SHA-256
 `c985a421defe0143ef7493b2627331c532900046ee5143422feed88edb4b74f4`.
+
+## Published `a505d58a` · 2026-12-16 · 58/64 NL1
+
+The [published revision](https://github.com/mojomast/rizzdaw/tree/a505d58a5874388354e960f6a8b01bfc0d49461a)
+has tree `72dcf020611cc72486aeb9ccb2b67e6bdf3a0b56`. The preview advanced
+from the PR #4 merge `09e71a720fa12858677ab83a4be4e24de1e01beb` by
+fast-forward. Previous verified checkpoint: `800e9fbf`. The
+[native handoff](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7755731599)
+includes exact commands, fixture setup, snapshot scope and all 18 Forge rows.
+
+`nl1-gate-a505d58a58` stopped during Windows metadata compilation at the
+4 GiB disk reserve. The continuation validated all 34 finished stage logs,
+the partial result, parity report and runner by SHA-256. It rebuilt the
+release helper and ran the remaining eight stages on the same checkout.
+The final audit matched the pinned source, all three protected blobs, both
+live parent histories and all 42 ordered successful results. Results SHA-256:
+`9231255ea83d5c7bf8d4395d4ca463987d6926c651ba4d6e167da1e540dd0b47`.
+
+- Workspace: 2,080 passes, 36 ignored. Separate runs: 85 persistence fault,
+  14 performance (two ignored), 18 GUI journeys, five release Forge, one
+  modulation profile, 12 saved-copy, 11 Welcome and six style guard tests.
+- Both MCP probes, 24 workshop tests, 384 preset renders, Afterglow,
+  showcase, 80 renders / 120 parity comparisons, factory, styles, packed
+  sessions and site checks passed. The 33 offline agent tests and scripted
+  J3 and J7 controls passed. Both `model_gate` values were null.
+- J2: both drops passed all nine checks. The owner confirmed the genre of
+  both drops of seed 7. Two stereo PCM24 masters matched SHA-256
+  `2912c7679eb3d5efaad7c4b30a65bd4d2930f0299a90b432d4a37568b2749f4e`.
+- `bash scripts/check-windows-targets.sh` passed all four cross-target
+  checks. Windows owns MSVC execution, audio hardware and mixed-DPI checks.
+- Release automation and stereo oracles, scalar Low, both AA warp modes
+  and Prism Relay passed. The 24 stationary FFT cases showed 16.82–55.67 dB
+  alias reduction, at most 0.20 dB change in the measured harmonic level.
+
+The [live Forge measurements](T-277-review-linux.md#combined-aa-checkpoint--a505d58a)
+missed V13 targets. The failed null-soak evidence above is for `800e9fbf`.

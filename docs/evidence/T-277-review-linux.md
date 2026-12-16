@@ -593,3 +593,29 @@ isolate the effect of clearing history in place. V13 remains open.
 
 Probe SHA-256: `bc5b160259193e88e04a618bebc5ea29348bcf34a39dc6f124cd15090e4dbd9b`.
 Raw log SHA-256: `1ef614886e5bda8ff15e9d0116932e87c8ca7dc42fa41c5005cb5e65f14c62ee`.
+
+## Combined AA checkpoint · `a505d58a`
+
+`a505d58a5874388354e960f6a8b01bfc0d49461a` includes both PR #4 and the
+V13 Low pair. All three J1 windows met the 5% mean-core limit. None met
+the 40× offline requirement: 38.114×, 37.328× and 37.434×. Heavy reached
+10 ms on 90, 54 and 354 of the respective 600 calls (498/1,800). The
+[full table](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7755731599)
+includes dry, single-unison, four-per-track and the worst callback positions.
+
+```sh
+cargo run --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf -- forge
+cargo test --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf forge_callback_tail -- --ignored --nocapture --test-threads=1
+```
+
+Separate pooled diagnostic at 48 kHz / 480 frames, nearest rank in ms.
+Each fixture has 20 fresh windows of 32 warm-up and 600 measured callbacks.
+
+| Fixture | p95 | p99 | p99.9 | Max | ≥10 ms / 12,000 |
+|---|---:|---:|---:|---:|---:|
+| J1 | 0.331960 | 0.725883 | 4.490226 | 22.084580 | 2 |
+| Heavy | 12.785934 | 20.194316 | 33.471989 | 50.293521 | 2,384 |
+| Dry | 7.468715 | 11.861725 | 19.753827 | 67.211309 | 220 |
+
+The counts include equality. The production deadline uses a strict comparison.
+These are elapsed times, not measurements of device xruns. V13 remains open.
