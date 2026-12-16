@@ -1098,3 +1098,31 @@ with the original summary and the 32-block warmup.
 PR body SHA-256 `b5c4ccf38d144ee593972cb0291c936b08c6fbefc84f31d24edc2f6adf37c119`;
 parsed receipt `f8d5c494a6c2c80b1cacdebc8b1e248dc485943b63c2c617607e820d1bb91e7d`.
 Full pooled and snapshot audit `38b2e8970e74c9a378d7c6c0d836970c1294ff79b46767387647ff1734c8ce32`.
+
+## AVX packet trial · `72fd2c21` · 2026-12-16
+
+Private diagnostic only. `nl1-wide-probe-72fd2c217c` compared `386acf27`
+with constructor-selected AVX packets in baseline/trial/trial/baseline order.
+`wide_probe.py` and `audit_wide.py` verified 60,000 callback records, all
+100 stereo fingerprints and both executable hashes. Release DSP tests
+passed 32/32, including the forced fallback transition oracle. Release
+Clippy and `bash scripts/check-windows-targets.sh msvc` passed. Disassembly
+showed 16 YMM `vmulpd` and 22 YMM `vaddpd` sites, no fused multiply-add.
+This shows the kernel exists; there was no dynamic branch counter.
+
+| Case | Mean wall ms | Mean CPU ms | Wall p95 ms | p99 | p99.9 | Max | Wall ≥10 ms / 6,000 | CPU ≥10 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Heavy baseline | 11.417005 | 7.180400 | 28.091282 | 49.289410 | 95.558533 | 123.613871 | 1893 | 240 |
+| Heavy trial | 9.832348 | 6.915118 | 21.216597 | 35.389925 | 49.253605 | 52.915824 | 1673 | 240 |
+| J1 baseline | 0.319621 | 0.244401 | 0.422264 | 2.579884 | 10.617556 | 16.702754 | 7 | 2 |
+| J1 trial | 0.306281 | 0.245285 | 0.390857 | 2.251456 | 8.153044 | 25.365785 | 4 | 1 |
+
+CPU cost of Shaper minus Dry fell in 10/10 paired windows (median change
+−0.229666 ms). Heavy minus Squash fell in 8/10 CPU windows (−0.127372 ms)
+but only 5/10 wall windows. Heavy wall misses rose through the four runs:
+105, 365, 1,308, 1,788 per 3,000. The same baseline varied too much to
+credit a reliable deadline improvement. J1 has no Shaper. No promotion.
+
+Measurements SHA-256 `a1024035fb4c8dfc0673feabc5c9c9f70748eb89ac79cd19d77278717b4c6b51`;
+audit `e489120b3d9de3d03e7ce419d44d7dc32ba9ebb7bfdf5a925a7a9e1ee2f5d02a`;
+MSVC log `16d5ddbe8c43229d8c3a0c8f9b2c4443447f2cc79a8829c6932b4e06480c446c`.
