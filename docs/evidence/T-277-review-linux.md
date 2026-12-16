@@ -552,3 +552,44 @@ supports further evaluation. Keep the revision private: the extra history
 requires 10,320 bytes per stereo instance, and both upper CPU and wall
 percentiles still exceed the period. A separate in-place reset trial at
 `383a2add` covers the ring boundary and first block after a reset.
+
+## Reset cost and stereo replay · private `383a2add`
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/focus_check.py reset 383a2add1411dcab316c847f9742d90ffe7363a6`
+completed as `nl1-reset-383a2add14` (tree `9f4d013c9ad9b793e38e0f94d0e335f3ea1f4948`).
+Both Shaper suites passed 16/16, including resets after 160, 161 and 162
+samples. Strict Clippy passed. The last command used a disposable archive
+with the `d6006efb` Shaper as the reference and an injected release probe.
+
+```sh
+cargo test --locked -p rizz-dsp --lib -- shaper:: --include-ignored --test-threads=1
+cargo test --locked --release -p rizz-dsp --lib -- shaper:: --include-ignored --test-threads=1
+cargo clippy --locked -p rizz-dsp --all-targets -- -D warnings
+cargo test --release --locked -p rizz-dsp --lib -- shaper_reset::reset_then_replay --exact --nocapture --test-threads=1
+```
+
+The paired test passed in both bank construction orders. Each order had
+32 warmups and 512 measured pairs. Reset and processing order alternated
+independently. Each bank contained eight stereo processors at 48 kHz, with
+480 frames per block and default parameters. Including warmups, all
+4,177,920 stereo frames matched the reference bit for bit and were finite.
+Object size rose from 16,936 to 27,256 bytes per processor (+82,560 bytes
+across the bank). Times are elapsed, nearest rank over 1,024 pairs.
+
+| Eight processors | p50 | p95 | p99 | p99.9 | Max |
+|---|---:|---:|---:|---:|---:|
+| Reference reset (µs) | 2.565 | 7.734 | 11.130 | 20.479 | 30.658 |
+| Mirrored reset (µs) | 4.428 | 13.484 | 20.879 | 44.644 | 243.544 |
+| Reference first block (ms) | 3.203000 | 4.698393 | 10.299800 | 16.901447 | 20.600453 |
+| Mirrored first block (ms) | 2.860412 | 4.181287 | 9.339037 | 18.488079 | 29.292904 |
+
+Mirrored resets were slower in 869 pairs (median added cost 1.722 µs).
+The first block was faster in 466/512 and 463/512 pairs respectively
+(pooled median saving 0.339448 ms), but still reached 10 ms eight times
+versus eleven on the reference. The worse maximum and p99.9, reset outlier
+and extra memory warrant keeping this change private. These measurements
+compare the entire mirrored change against the original, so they cannot
+isolate the effect of clearing history in place. V13 remains open.
+
+Probe SHA-256: `bc5b160259193e88e04a618bebc5ea29348bcf34a39dc6f124cd15090e4dbd9b`.
+Raw log SHA-256: `1ef614886e5bda8ff15e9d0116932e87c8ca7dc42fa41c5005cb5e65f14c62ee`.
