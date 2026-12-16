@@ -154,6 +154,27 @@ row comparison `c9a33dfbdfd78ebb67bfcb86ef7021c8ad5a43e79944abb87419331c6d800090
 The Windows report contains verbatim media rows and a test summary. This
 comparison used those rows; the native test log has not been audited.
 
+### Coefficients and accumulation · `bb4a8f88` · 2026-12-16
+
+The [second media probe](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7786103134)
+uses the locked rubato 5.1.0 interpolators directly. It compares a 256×256
+Blackman-Harris² table with the scalar implementation and measures 256 dot
+products with independent dyadic taps, then another 256 using the table.
+On Linux all five source rates select AVX and produce the same table as
+scalar. Cutoff bits `3f72722d`, table BLAKE3
+`fc55b255adf297c1874627fc0c0f0d958366e5c788ee26ce1822b4270abec3d5`.
+
+Fixed-tap dot products differ between scalar and AVX on this host:
+`117293056db22fe4521536f3c4edf5225bfd0009b3c29eca16fd87cd7d685b0f`
+versus `f623880fbff1d1be90baf2a2a0a82fbe8d007c80e37e7d845af442c06adb12cc`.
+This is a local arithmetic control. Compare like implementations on both
+hosts before attributing any inter-host drift to a particular backend.
+
+`cargo test --locked --release -p rizz-media --test q4_sinc -- --nocapture --test-threads=1`
+passed 1/1. `cargo clippy --locked --release -p rizz-media --test q4_sinc -- -D warnings`
+passed. Log SHA-256 `dd5d8ad56110b7e60905d1a5e688654a50444cefa96a701f6415504c89d07dc2`;
+audit `a0f54e076bcf55b65ad8c56ac400cffda5cafbc5bf9d11ee4ee8b6d45666a21a`.
+
 ## Next checks and owner decision
 
 Use the [matching MSVC capture](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7757286185)
