@@ -29,9 +29,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--soak")) {
         return rizzdaw::soak::run(std::env::args_os().skip(2));
     }
+    // Startup can fail before eframe constructs a window. Explorer launches
+    // have no visible stderr. Keep automation and child protocols nonmodal.
+    let result = match desktop_options(std::env::args_os().skip(1)) {
+        Ok(Some((options, mix_map))) => launch(options, mix_map),
+        Ok(None) => return Ok(()),
+        Err(error) => Err(error.into()),
+    };
+    result.inspect_err(|error| {
+        tracing::error!(%error, "RizzDAW could not start");
+        #[cfg(windows)]
+        if startup_dialog_allowed(std::env::args_os().skip(1)) {
+            rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Error)
+                .set_title("RizzDAW could not start")
+                .set_description(error.to_string())
+                .show();
+        }
+    })
+}
+
+// Check the complete argument list: option parsing may have failed before
+// reaching the automation flag. This policy affects only the error dialog.
+#[cfg(any(windows, test))]
+fn startup_dialog_allowed(mut args: impl Iterator<Item = std::ffi::OsString>) -> bool {
+    !args.any(|arg| {
+        matches!(
+            arg.to_str(),
+            Some("--no-start-dialog" | "--recovery=defer" | "--null-audio")
+        )
+    })
+}
+
+fn desktop_options(
+    args: impl Iterator<Item = std::ffi::OsString>,
+) -> Result<Option<(AppOptions, bool)>, String> {
     let mut options = AppOptions::default();
     let mut mix_map = false;
-    for arg in std::env::args_os().skip(1) {
+    for arg in args {
         match arg.to_str() {
             Some("--no-start-dialog") => options.no_start_dialog = true,
             Some(s) if s.starts_with("--recovery=") => {
@@ -52,18 +87,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "rizzdaw --soak PROJECT (--report-to NEW.json | --report NEW.json) [--minutes 10] [--rate 48000] [--buffer 256] [--device default | --null-audio]"
                 );
                 println!(
-                    "rizzdaw [--null-audio] [--dev-gallery] [--mix-map] [--no-start-dialog] [--recovery=ask|restore|defer|discard] [project.rizz]"
+                    "rizzdaw [--null-audio] [--dev-gallery] [--mix-map] [--no-start-dialog] [--recovery=ask|restore|defer|discard] [project.rizz | project.rizz.json]"
                 );
                 println!(
                     "restore/discard act on the newest recovery offer, even if unrelated to the project argument. Use defer for automation."
                 );
-                return Ok(());
+                return Ok(None);
             }
-            Some(s) if s.starts_with('-') => return Err(format!("Unknown option: {s}").into()),
+            Some(s) if s.starts_with('-') => return Err(format!("Unknown option: {s}")),
             _ if options.project.is_none() => options.project = Some(arg.into()),
-            _ => return Err("Please open one project at a time".into()),
+            _ => {
+                return Err(
+                    "Open one project at a time. Put quotes around paths containing spaces.".into(),
+                );
+            }
         }
     }
+    Ok(Some((options, mix_map)))
+}
+
+fn launch(mut options: AppOptions, mix_map: bool) -> Result<(), Box<dyn std::error::Error>> {
     let paths = AppPaths::system()?;
     let dir = paths.local.join("logs");
     if std::fs::create_dir_all(&dir).is_ok() {
@@ -132,4 +175,72 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }),
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+    use rizz_ui::model::UiModel;
+
+    #[test]
+    fn startup_errors_respect_automation_even_after_option_failure() {
+        for flag in ["--no-start-dialog", "--recovery=defer", "--null-audio"] {
+            for args in [[flag, "--bad"], ["--bad", flag]] {
+                let args = args.map(std::ffi::OsString::from);
+                assert!(desktop_options(args.clone().into_iter()).is_err());
+                assert!(!startup_dialog_allowed(args.into_iter()));
+            }
+            let args = [flag, "Missing Project.rizz.json"].map(Into::into);
+            assert!(desktop_options(args.clone().into_iter()).unwrap().is_some());
+            assert!(!startup_dialog_allowed(args.into_iter()));
+        }
+        for arg in ["Missing Project.rizz.json", "--bad", "--recovery=ask"] {
+            assert!(startup_dialog_allowed(std::iter::once(arg.into())));
+        }
+    }
+
+    #[test]
+    fn split_project_path_is_an_error_instead_of_opening_the_first_word() {
+        let args = ["Night", "Market.rizz.json"].map(Into::into);
+        assert!(
+            desktop_options(args.into_iter())
+                .unwrap_err()
+                .contains("quotes")
+        );
+    }
+
+    #[test]
+    fn spaced_json_project_reaches_the_editor_and_bad_input_reports_the_path() {
+        let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+        let path = dir.path().join("Afterglow Mix.rizz.json");
+        let args = [
+            "--null-audio".into(),
+            "--recovery=defer".into(),
+            path.clone().into_os_string(),
+        ];
+        let (mut options, _) = desktop_options(args.into_iter()).unwrap().unwrap();
+        options.paths = Some(AppPaths::under(dir.path()));
+        options.scanner = Some(std::env::current_exe().unwrap());
+        options.isolated_clap_files = Some(vec![]);
+        let open = || RizzApp::new(&egui::Context::default(), options.clone());
+        for contents in [None, Some(b"{broken".as_slice())] {
+            if let Some(bytes) = contents {
+                std::fs::write(&path, bytes).unwrap();
+            }
+            let Err(message) = open() else {
+                panic!("opened a missing or corrupt project")
+            };
+            assert!(message.contains("Afterglow Mix.rizz.json"), "{message}");
+        }
+        let json = include_str!("../../../examples/afterglow/Afterglow-Mix.rizz.json");
+        let marked = format!("\u{feff}\r\n{json}");
+        std::fs::write(&path, &marked).unwrap();
+        let app = open().unwrap();
+        assert_eq!(
+            app.session.document().meta().id.to_string(),
+            "f4837b1d-c232-51d0-a04b-e1a16b0427e8"
+        );
+        assert!(!app.session.is_dirty());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), marked);
+    }
 }

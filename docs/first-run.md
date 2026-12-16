@@ -32,3 +32,10 @@ The CLI has no welcome step. Passing a project, `--no-start-dialog`,
 `defer`, `restore` or `discard` bypasses the automatic chooser without marking
 the tour complete. Recovery is separate: use `--recovery=defer` to leave
 recovery offers untouched during automation.
+
+You can also launch the editor with a quoted project path, for example
+`rizzdaw.exe "D:\Songs\First Take.rizz.json"`. This uses ordinary Open.
+Windows displays an error if the editor cannot start. `--no-start-dialog`,
+`--recovery=defer` and `--null-audio` each suppress that error dialog;
+the process still reports the error on stderr and exits unsuccessfully.
+For unattended runs use `--no-start-dialog --recovery=defer` together.
