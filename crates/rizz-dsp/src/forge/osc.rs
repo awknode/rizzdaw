@@ -38,6 +38,9 @@ pub trait Oscillator: Send {
 pub struct Osc {
     morph: MorphCache,
     phases: [f64; 16],
+    // A solo passage shares the phase of lane 0, but must not overwrite
+    // its cached detuned rate or dirty any of the held stack's state.
+    solo: Mip,
     mips: [Mip; 16],
     stack: Stack,
     starting: bool,
@@ -45,9 +48,8 @@ pub struct Osc {
     mixed_energy: f64,
 }
 
-// Coefficients only. Phase, carrier step, scatter and normalization history
-// stay live. The arrays keep independent lane arithmetic contiguous without
-// reordering the floating-point stereo or power sums.
+// Coefficients and the key for shared reads. Phase, scatter and normalization
+// history stay live. Keep stereo and power sums in the original lane order.
 #[derive(Default)]
 struct Stack {
     key: Option<[u32; 5]>,
@@ -203,13 +205,12 @@ impl Oscillator for Osc {
         self.scatter(p.random);
         let n = p.unison.clamp(1, 16) as usize;
         if n == 1 {
-            self.stack.paired_step = 0.; // mip 0 can now diverge
             let rate = step.clamp(-0.5, 0.5);
             let phase = self.phases[0];
             self.phases[0] = advance_phase(phase, rate);
             let morph = self.morph.resolve(tables, p.pos);
             let sample = if matches!(p.warp, Warp::None) {
-                tables.read_carrier(phase, morph, rate, &mut self.mips[0])
+                tables.read_solo(phase, morph, rate, &mut self.solo)
             } else {
                 read_warped(
                     tables,
@@ -218,7 +219,7 @@ impl Oscillator for Osc {
                     p.warp,
                     f64::from(unit(p.amount)),
                     morph,
-                    &mut self.mips[0],
+                    &mut self.solo,
                 )
             };
             return [sample; 2];
@@ -432,6 +433,7 @@ mod tests {
                 }
                 let rate = if i % 53 < 11 { -0.008 } else { 0.002 };
                 reference.morph = MorphCache::default();
+                reference.solo = Mip::default();
                 let expected = reference.next(bank, rate, p);
                 if i % 79 < 15 {
                     osc.advance_silent(bank, rate, p);
@@ -456,7 +458,6 @@ mod tests {
             Tables::build(&vec![a; 13]).unwrap(), // four-tap fallback
         ];
         let (mut osc, mut reference) = (Osc::default(), Osc::default());
-        let mut hits = 0;
         let mut stereo = false;
         crate::alloc_guard::assert_no_alloc(|| {
             for i in 0_usize..16384 {
@@ -471,7 +472,7 @@ mod tests {
                 let bank = &banks[(i / 23) % banks.len()];
                 let step = [0.003, -0.0049, 0.125, -0., 0.0017, -0.25, 0.46][(i / 203) % 7];
                 let p = OscParams {
-                    unison: if i.is_multiple_of(37) {
+                    unison: if i % 37 < 5 {
                         1
                     } else {
                         [2, 7, 16][(i / 113) % 3]
@@ -487,19 +488,15 @@ mod tests {
                     detune_cents: [7., 0., 100.][(i / 59) % 3],
                     ..P
                 };
-                if osc.stack.paired_step == step
-                    && step != 0.
-                    && p.unison > 1
-                    && matches!(p.warp, Warp::None)
-                    && !i.is_multiple_of(113)
-                    && !i.is_multiple_of(59)
-                    && bank
-                        .carrier_pair(MorphCache::default().resolve(bank, p.pos), &osc.mips[0])
-                        .is_some()
-                {
-                    hits += 1;
+                // The first two-lane passage starts at frame 5. The same
+                // held pair survives a bank change and a solo interval.
+                if matches!(i, 8 | 23 | 42) {
+                    assert_eq!(osc.stack.paired_step, step);
+                    let morph = MorphCache::default().resolve(bank, p.pos);
+                    assert!(bank.carrier_pair(morph, &osc.mips[0]).is_some());
                 }
                 reference.stack.paired_step = 0.;
+                reference.solo = Mip::default();
                 let expected = reference.next(bank, step, p);
                 if i % 31 < 6 {
                     osc.advance_silent(bank, step, p);
@@ -519,7 +516,7 @@ mod tests {
                 );
             }
         });
-        assert!(stereo && hits > 1000);
+        assert!(stereo);
     }
 
     #[test]
@@ -552,6 +549,7 @@ mod tests {
                 reference.stack.key = None;
                 reference.morph = MorphCache::default();
                 reference.mips.fill(Mip::default());
+                reference.solo = Mip::default();
                 let expected = reference.next(&bank, step, p);
                 if i % 137 < 71 {
                     fast.advance_silent(&bank, step, p);

@@ -301,6 +301,20 @@ impl Tables {
         rows.as_chunks::<CYCLE>().0.get(first..)?.first_chunk::<2>()
     }
 
+    /// A held, unwarped carrier can take the same two-row path as a stack.
+    /// Use the ordinary path for rate changes, exact mips and morph blends.
+    #[inline]
+    pub(super) fn read_solo(&self, phase: f64, morph: Morph, rate: f64, mip: &mut Mip) -> f32 {
+        if mip.valid
+            && mip.rate == rate
+            && mip.mix != 0.
+            && let Some(pair) = self.carrier_pair(morph, mip)
+        {
+            return mip.read_pair(pair, phase).0;
+        }
+        self.read_carrier(phase, morph, rate, mip)
+    }
+
     #[inline]
     pub(super) fn read(
         &self,
