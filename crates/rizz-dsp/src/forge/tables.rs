@@ -37,6 +37,42 @@ pub(super) struct Mip {
     valid: bool,
 }
 
+type Coefficients = [f32; 4];
+type Pair = [[Coefficients; CYCLE]; 2];
+
+#[inline]
+fn polynomial([b, p, q, r]: Coefficients, t: f32) -> f32 {
+    b + 0.5 * t * (p + t * (q + t * r))
+}
+
+#[inline]
+fn coordinate(phase: f64) -> (usize, f32) {
+    let x = phase * CYCLE as f64;
+    let index = x as u32;
+    // Round trips exactly. abs makes -0.fract() = +0; rem_euclid can
+    // round a tiny negative phase up to exactly one.
+    (index as usize % CYCLE, (x.abs() - f64::from(index)) as f32)
+}
+
+impl Mip {
+    // Test only after all carriers have run the ordinary unwarped path.
+    #[inline]
+    pub(super) fn common_pair(&self, lanes: &[Self]) -> bool {
+        lanes
+            .iter()
+            .all(|lane| lane.level == self.level && lane.mix != 0.)
+    }
+
+    #[inline]
+    pub(super) fn read_pair(&self, pair: &Pair, phase: f64) -> (f32, f64) {
+        let (cell, t) = coordinate(phase);
+        let a = polynomial(pair[0][cell], t);
+        let b = polynomial(pair[1][cell], t);
+        let y = a + self.mix * (b - a);
+        (if y.is_normal() { y } else { 0. }, self.rate)
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct Morph {
     base: usize,
@@ -251,6 +287,20 @@ impl Tables {
         }
     }
 
+    // Reborrow from the current bank every sample, even when the new bank
+    // has the same dimensions and the pitch and position did not move.
+    #[inline]
+    pub(super) fn carrier_pair(&self, morph: Morph, mip: &Mip) -> Option<&Pair> {
+        let Storage::Polynomials(rows) = &self.storage else {
+            return None;
+        };
+        if morph.mix != 0. {
+            return None;
+        }
+        let first = morph.base + usize::from(mip.level);
+        rows.as_chunks::<CYCLE>().0.get(first..)?.first_chunk::<2>()
+    }
+
     #[inline]
     pub(super) fn read(
         &self,
@@ -291,18 +341,9 @@ impl Tables {
         }
         let level = usize::from(mip.level);
         let mix = mip.mix;
-        let x = phase * CYCLE as f64;
-        // Both coordinates are nonnegative and bounded by CYCLE or MAX_FRAMES.
-        // Their integer parts round-trip exactly. abs makes -0.fract() = +0.
-        let index = x as u32;
-        let t = (x.abs() - f64::from(index)) as f32;
-        // rem_euclid can round a tiny negative phase up to exactly one.
-        let cell = index as usize % CYCLE;
+        let (cell, t) = coordinate(phase);
         let tap = |base: usize| match &self.storage {
-            Storage::Polynomials(rows) => {
-                let [b, p, q, r] = rows[base * CYCLE + cell];
-                b + 0.5 * t * (p + t * (q + t * r))
-            }
+            Storage::Polynomials(rows) => polynomial(rows[base * CYCLE + cell], t),
             Storage::Samples(cycles) => cubic(&cycles[base], cell, t),
         };
         let read = |base: usize| {

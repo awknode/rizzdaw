@@ -51,6 +51,9 @@ pub struct Osc {
 #[derive(Default)]
 struct Stack {
     key: Option<[u32; 5]>,
+    // Nonzero only for unwarped lanes on one common mip pair. Then the
+    // previous mip rates are also the exact phase increments for this step.
+    paired_step: f64,
     ratios: [f64; 16],
     gains: [f32; 16],
     left: [f32; 16],
@@ -72,6 +75,7 @@ impl Stack {
             return;
         }
         self.key = Some(key);
+        self.paired_step = 0.;
         let cents = 100. * unit(p.detune_cents / 100.);
         let curve = p.curve.max(0.25).clamp(0.25, 4.);
         let blend = unit(p.blend);
@@ -199,6 +203,7 @@ impl Oscillator for Osc {
         self.scatter(p.random);
         let n = p.unison.clamp(1, 16) as usize;
         if n == 1 {
+            self.stack.paired_step = 0.; // mip 0 can now diverge
             let rate = step.clamp(-0.5, 0.5);
             let phase = self.phases[0];
             self.phases[0] = advance_phase(phase, rate);
@@ -239,26 +244,46 @@ impl Osc {
         let morph = self.morph.resolve(tables, p.pos);
         let mut out = [0.; 2];
         let mut separate = 0.;
-        for (i, phase) in self.phases[..n].iter_mut().enumerate() {
-            let rate = (step * self.stack.ratios[i]).clamp(-0.5, 0.5);
-            let sample = if WARPED {
-                read_warped(
-                    tables,
-                    *phase,
-                    rate,
-                    p.warp,
-                    amount,
-                    morph,
-                    &mut self.mips[i],
-                )
-            } else {
-                tables.read_carrier(*phase, morph, rate, &mut self.mips[i])
-            };
-            *phase = advance_phase(*phase, rate);
+        let mut add = |i: usize, sample: f32| {
             let gain = self.stack.gains[i];
             out[0] += self.stack.left[i] * sample;
             out[1] += self.stack.right[i] * sample;
             separate += (f64::from(gain) * f64::from(sample)).powi(2);
+        };
+        if !WARPED
+            && step != 0.
+            && self.stack.paired_step == step
+            && let Some(pair) = tables.carrier_pair(morph, &self.mips[0])
+        {
+            for (i, phase) in self.phases[..n].iter_mut().enumerate() {
+                let (sample, rate) = self.mips[i].read_pair(pair, *phase);
+                *phase = advance_phase(*phase, rate);
+                add(i, sample);
+            }
+        } else {
+            for (i, phase) in self.phases[..n].iter_mut().enumerate() {
+                let rate = (step * self.stack.ratios[i]).clamp(-0.5, 0.5);
+                let sample = if WARPED {
+                    read_warped(
+                        tables,
+                        *phase,
+                        rate,
+                        p.warp,
+                        amount,
+                        morph,
+                        &mut self.mips[i],
+                    )
+                } else {
+                    tables.read_carrier(*phase, morph, rate, &mut self.mips[i])
+                };
+                *phase = advance_phase(*phase, rate);
+                add(i, sample);
+            }
+            self.stack.paired_step = if !WARPED && self.mips[0].common_pair(&self.mips[..n]) {
+                step
+            } else {
+                0.
+            };
         }
         // Compare the actual stereo sum with the same voices in isolation.
         // Three carrier cycles average the waveform but follow slow beating.
@@ -418,6 +443,83 @@ mod tests {
                 }
             }
         });
+    }
+
+    #[test]
+    fn shared_mip_pair_tracks_current_bank_warp_step_and_lanes() {
+        let a = sine();
+        let b = a.map(|x| -x);
+        let banks = [
+            Tables::build(&[a, b, a]).unwrap(),
+            Tables::build(&[b, a, b]).unwrap(),
+            Tables::build(&[a, b]).unwrap(),
+            Tables::build(&vec![a; 13]).unwrap(), // four-tap fallback
+        ];
+        let (mut osc, mut reference) = (Osc::default(), Osc::default());
+        let mut hits = 0;
+        let mut stereo = false;
+        crate::alloc_guard::assert_no_alloc(|| {
+            for i in 0_usize..16384 {
+                if i.is_multiple_of(1013) {
+                    let seed = Seed {
+                        note_tick: i as i64,
+                        key: 31,
+                    };
+                    osc.reset(seed);
+                    reference.reset(seed);
+                }
+                let bank = &banks[(i / 23) % banks.len()];
+                let step = [0.003, -0.0049, 0.125, -0., 0.0017, -0.25, 0.46][(i / 203) % 7];
+                let p = OscParams {
+                    unison: if i.is_multiple_of(37) {
+                        1
+                    } else {
+                        [2, 7, 16][(i / 113) % 3]
+                    },
+                    random: 0.75,
+                    warp: match i % 43 {
+                        0 => Warp::SyncAa,
+                        1 => Warp::Bend,
+                        _ => Warp::None,
+                    },
+                    amount: 0.6,
+                    pos: [0.5, 1., 0.123, 0.][(i / 67) % 4],
+                    detune_cents: [7., 0., 100.][(i / 59) % 3],
+                    ..P
+                };
+                if osc.stack.paired_step == step
+                    && step != 0.
+                    && p.unison > 1
+                    && matches!(p.warp, Warp::None)
+                    && !i.is_multiple_of(113)
+                    && !i.is_multiple_of(59)
+                    && bank
+                        .carrier_pair(MorphCache::default().resolve(bank, p.pos), &osc.mips[0])
+                        .is_some()
+                {
+                    hits += 1;
+                }
+                reference.stack.paired_step = 0.;
+                let expected = reference.next(bank, step, p);
+                if i % 31 < 6 {
+                    osc.advance_silent(bank, step, p);
+                } else {
+                    let actual = osc.next(bank, step, p);
+                    stereo |= actual[0] != actual[1];
+                    assert_eq!(actual.map(f32::to_bits), expected.map(f32::to_bits));
+                }
+                assert_eq!(
+                    osc.phases.map(f64::to_bits),
+                    reference.phases.map(f64::to_bits)
+                );
+                assert_eq!(osc.mixed_energy.to_bits(), reference.mixed_energy.to_bits());
+                assert_eq!(
+                    osc.separate_energy.to_bits(),
+                    reference.separate_energy.to_bits()
+                );
+            }
+        });
+        assert!(stereo && hits > 1000);
     }
 
     #[test]
