@@ -2088,3 +2088,27 @@ history publication. Windows reported 156 library and 121 Studio passes.
 One UI edge remains: Retry calls `finish` even on an unmergeable pass.
 If `merged` is absent, this takes the pass and drops it. Offer only Discard
 in that case and retain Retry when a merged lane failed to publish.
+
+### K4 and K5 · joint stage probe · 2026-12-16
+
+`git merge-tree --write-tree 56b5a2d7 e41d94d6` produced the private
+`97db7a219b2670187db8ecf4fb0eb7cecff688c0` export. Added a test-only
+instantiation of the actual K5 stage with a tagged note and one pre-sort
+emission stamp at fill time. The ordinary chain in the same executable
+served as the independent output and error reference. The decoder, transform
+implementation, saved note type and project files in the export are original.
+
+`nl2-k4-stages-b9f1154466` passed `cargo test --locked -p rizz-engine --test
+k4_catalog -- --test-threads=1` (14/14) and `cargo clippy --locked -p
+rizz-engine --test k4_catalog -- -D warnings`. The four joint tests cover
+all six Arp modes with indistinguishable parents, octave copies, Chord,
+Scale, Velocity, Humanize, Ratchet, a second-stage restamp, empty chains,
+the 128/129 held-note limit and the 4,096-note limit. The audit stripped
+the probe stamp and import adjustment and recovered the K5 source exactly.
+The first harness `968eaa918e` failed at compile time because a local
+`division` parameter shadowed the function; `self::division` fixed that.
+The experiment exercises worker-side lineage. Live expression, playback and
+the production contract remain open.
+
+Results SHA-256 `459e384ec4612130ad3516a525d9efda1f47b50b22f45b6a3faa54d4d59189e3`;
+audit `6ab16472be8335d91fa093b64c79d28a0ebfc4f2f70f4e739bf6fcd95f6b52e4`.
