@@ -2,8 +2,9 @@
 
 ## Status
 
-Draft, 2026-12-16. Owner decision requested on [PR #2](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7708935107).
-**Recommend authorizing the Q4 experiment only.** Q8 activation and a
+Draft, 2026-12-16. The owner approved the **isolated Q4 experiment only**
+following the [PR #2 request](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7708935107).
+Q8 activation and a
 one-time reference change require a second decision after measurements.
 
 ## Reason
@@ -83,4 +84,33 @@ After authorization, run `bash scripts/check-linux.sh`, native
 Include the scalar and stereo oracles, allocation guard, routing v1,
 block/seek parity, factory, showcase, J1, J2 and the R-PERF-01 and Forge
 measurements. Record exact pins, flags, compilers, feature graphs and
-per-host artifacts. No experimental math or render results exist yet.
+per-host artifacts.
+
+## Reproducing the isolated comparison
+
+Use Python 3.11+, a fresh evidence directory, Git and the pinned native
+toolchain. On Windows use a short local path. From the T-213 checkout:
+
+```sh
+python -B tools/q4_probe.py ../q4-preflight --preflight
+python -B tools/q4_probe.py ../q4-capture
+python -B tools/q4_probe.py ../q4-linux --compare ../q4-windows
+```
+
+Linux runs the second command inside the serialized build slot. Copy each
+complete capture to the comparison host and run the last command from the
+exact same commit. The probe builds the control CLI and benchmark before
+changing 124 calls in 41 source files in a disposable Git export. Four calls
+are in core: clip gain and the logarithmic parameter mappings. The temporary
+core dependency resolves the same library as DSP. Neither feature by itself
+substitutes audio calls in a normal checkout.
+
+The first variant uses the library's default architecture features, the
+second requests forced software math. The archive retains vector logs,
+compiler and build options, substitution sites, Float32 WAVs, hashes and
+six R-PERF-01 timings per variant. Listen for artifacts separately. Each
+variant must return the same sample bits at blocks 512 and 4096. The
+comparison reports platform drift in the control, and fails if either
+experimental sample payload differs across hosts. Check the 8× throughput
+and added-time figures independently; the comparison exit code covers
+audio parity, not performance or callback safety.
