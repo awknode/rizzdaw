@@ -140,49 +140,51 @@ if ($LASTEXITCODE) { throw 'J7 controls failed' }
 
 ## Rune compatibility checkpoint for the Windows owner
 
-Static comparison only: [Rune `313d8294`](https://github.com/mojomast/rizzdaw/commit/313d829441b8411d6cf64678cfe27f8248bc0969)
-already includes v0.9.0 (`745e4ab7`). The Rune campaign's 184 tests and
-8/8 scenarios cover an earlier build. Record the actual local Rune commit,
-including any work since the tag merge. Preserve the checkpoint, local edits,
-unpublished commits and running jobs. Verify Studio there before joining it
-with `800e9fbf` in a separate test worktree. Keep Windows results for the
-unmodified NL1 checkout, Rune baseline and combined build under their own
-SHAs. Use separate Cargo targets. [U9](../next-level/u-ux.md#u9--rune-adapters-astra-conditional)
-requires the owner's R5 decision.
+Static comparison: [Rune `a7c2bc47`](https://github.com/mojomast/rizzdaw/commit/a7c2bc47f977505c674e70aefbac37e58607f305)
+already includes the upstream Windows process probes, score-wire, routing
+v2 strips and the new pedal artwork. The earlier Windows verification used
+`068d7811` with a local process fix. Record the SHA, toolchain and results
+for standalone NL1, the current Windows baseline and the joined build in
+separate checkouts with separate Cargo targets. Windows owns the merge,
+its lockfile and the native evidence. Preserve local edits and unpublished
+commits. Use the [frontend migration guide](../next-level/frontend-consumption.md)
+once the matching shared model and engine commits are available. Track the
+owner's R5 decision separately for [U9](../next-level/u-ux.md#u9--rune-adapters-astra-conditional).
 
-Check these first on the combined tree. Line references use the Rune pin:
-
-1. Reconcile `experimental/rune/Cargo.lock` against the local path crates.
-   The independent lock lacks `rizz-score-wire` and new engine, DSP and
-   persistence edges. Inspect the lock diff before running locked gates.
-2. [Studio pedals](https://github.com/mojomast/rizzdaw/blob/313d829441b8411d6cf64678cfe27f8248bc0969/experimental/rune/src/studio/fx.rs#L272):
-   `pedal_colors`, `pedal_motif` and `pedal_content` match only 16 kinds
-   (lines 275, 662 and 2050). Handle all eight new identities. At line 1006
-   enumerate `rizz_dsp::available_builtins()`; enforce availability in
-   `controller/fx.rs::insert_builtin` too. At this NL1 pin 21 of 24 kinds
-   are available, including Squash, Shaper, Crush, Auto Filter and Pump.
-   FreqShift, Transient and Formant have empty parameter tables. Never
-   send them to `find_desc` (`params[0]`) or silently substitute another
-   control for a missing key. Preserve unavailable slots read-only. Leave
-   clocked devices on the engine's transport-aware factory path.
-3. [Recording adapter](https://github.com/mojomast/rizzdaw/blob/313d829441b8411d6cf64678cfe27f8248bc0969/experimental/rune/src/controller/record/native.rs#L13):
-   the path-imported desktop worker now checks `cfg(feature = "journey-capture")`.
-   Check the native Studio build and strict Clippy for unexpected cfgs. Keep
-   the test input disabled in Studio. Rune library tests use injected input;
-   verify real start, cancellation and device loss separately.
-4. `controller/routing.rs` and `studio/routing.rs` use legacy `mix::Patch`.
-   `Patch::read` explicitly rejects v2. Preserve v1; use `mix::v2::Patch`
-   for inspecting v2 or refuse unsupported edits. Check a pre-fader send,
-   Return, duck timing and insert key through save-as/reopen. Check the
-   same workflow with a Forge compatibility print and opaque score. Keep
-   the verified source and its WAVs together. Never infer native activation
-   consent from an ordinary project open.
-5. For a later preview including `159aa785`, reconcile **both** sets of
-   decoder changes in `crates/rizz-media/src/decode.rs`. The NL1 Files
-   browser calls `decode_preview` for capped one-shots or complete loops.
-   Retain Rune's bounded decoder contracts and rerun its importer and
-   audition tests. Check ordinary full-length imports and verified playback
-   separately from short browser previews.
+1. **Decoder conflict.** `git merge-tree` against `a7c2bc47` found just
+   `crates/rizz-media/src/decode.rs` at both `a505d58a` and `3447e6de`.
+   The former has the desktop preview API only. The latter includes
+   `22f82272`, whose decoder blob `05787ef8ab571b03c7d290c39da94210f379b8a2`
+   implements **both** preview APIs. Review any newer changes before resolving.
+   Retain the shared exports and tests. Keep the desktop six-second one-shot
+   and complete-loop checks, plus Rune's 1,411,200-frame / 2,048-packet cap.
+   Run `cargo test --locked -p rizz-media` and Rune's `browser_preview` tests.
+   Check cancellation at the final progress callback, corrupt packets and
+   ordinary full imports. Never import a preview prefix.
+2. **Peak cache.** [Rune's preview worker](https://github.com/mojomast/rizzdaw/blob/a7c2bc47f977505c674e70aefbac37e58607f305/experimental/rune/src/controller/browser_preview.rs#L414-L432)
+   reads the path again for a hash after decoding. Replace A with B between
+   those steps and verify B never receives A's peaks. Keep peaks transient
+   unless hash and decode share one immutable complete input. A `false`
+   truncation flag alone cannot establish that identity.
+3. **Shared model.** Resolve `rizz-vm` with `engine` in the separate Rune
+   workspace, retaining its patches. Replace the copied mixer and route
+   projection with `rizz_vm::mixer` and `mixer::routing`. Test pre-fader and
+   extra sends, dry Return with wet insert, duck timing and keyed devices
+   through Undo and Save As/reopen. Keep v1 and opaque scores readable.
+   Test Forge edits on a trusted copy and ordinary Open on its backing WAV.
+4. **Pedals.** The menu enumerates `available_builtins()`. Add the same
+   availability guard to `controller/fx.rs::insert_builtin` before editing.
+   In the standard 21-device build, retain the three reserved slots read-only.
+   With T-297, enable `rizz-dsp/nl2-effects` and check all 24 devices. Adapt
+   `nl1_reserved_effects_stay_project_placeholders_until_dsp_registration`
+   for each configuration. Verify parameter keys, live edits and compressed
+   recall. Test an external Squash key in both configurations.
+5. **Recording and metering.** Rune declares `journey-capture` for the
+   [six desktop capture imports](https://github.com/mojomast/rizzdaw/blob/a7c2bc47f977505c674e70aefbac37e58607f305/experimental/rune/src/controller/record/native.rs#L14-L25).
+   Use native input in Studio. Verify cancellation, device loss, heard macro
+   monitoring and a single Undo after a pass. Invalidate stale macro passes
+   on plugin checkpoint changes. Drive rings from acknowledged installations;
+   test pending and replaced graphs and hide old readings after seeks.
 
 Run `cargo fmt`, strict Clippy, tests and a release `studio` build against
 `--manifest-path experimental/rune/Cargo.toml` (`--check` for formatting,
