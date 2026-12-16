@@ -6,7 +6,7 @@ import struct
 import unittest
 from unittest.mock import Mock, patch
 
-from evaluate import clean, configuration, recipe_hash, report, run_session, score, selected_tasks
+from evaluate import clean, compact, configuration, recipe_hash, report, run_session, score, selected_tasks
 from grading import TASKS, grade, kick_grid
 from workspace import STEMS, Workspace, decode, encode, rendered_wav, schemas, validate
 
@@ -374,7 +374,26 @@ class Replay(unittest.TestCase):
         tracks['Space']['devices'].reverse()
         r['observations']['parallel']['summary']['sample_peak_dbfs'] = None
         self.assertTrue({'compressor_key', 'drums_send_db', 'pad_depth_db', 'return_order',
-                         'parallel_peak_dbfs'} <= set(score(r)['failures']))
+                          'parallel_peak_dbfs'} <= set(score(r)['failures']))
+
+    def test_long_listen_keeps_complete_tap_dips_or_no_prefix(self):
+        kicks = [dict(at_sample=i * 24000, dip_db=6.0) for i in range(72)]
+        kicks[1]['dip_db'] = None
+        kicks[-1]['dip_db'] = 2.4
+        original = dict(tap='track_post_fader', track='Bass', sample_rate_hz=48000,
+                        summary={'sidechain_dip_db': 6.0}, kicks=kicks,
+                        per_bar=[{}] * 32, per_beat=[{'details': 'x' * 300}] * 128)
+        before = deepcopy(original)
+        answer = compact(original)
+        self.assertTrue(answer['truncated'])
+        self.assertLessEqual(len(encode(answer)), 32000)
+        for key in ('tap', 'track', 'sample_rate_hz', 'summary', 'kicks'):
+            self.assertEqual(answer[key], before[key])
+        self.assertEqual(original, before)
+        oversized = compact({**original, 'kicks': kicks * 20})
+        self.assertTrue(oversized['truncated'])
+        self.assertNotIn('kicks', oversized)
+        self.assertEqual(oversized['summary'], before['summary'])
 
     def test_five_attempt_thresholds(self):
         group = [drop() for _ in range(5)]
