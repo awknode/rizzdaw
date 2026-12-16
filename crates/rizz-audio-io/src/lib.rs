@@ -41,7 +41,7 @@ mod settings;
 mod timing;
 #[cfg(windows)]
 pub mod windows_process;
-pub use timing::{CallbackSummary, CallbackTiming, FRAME_BIN_MAX};
+pub use timing::{CallbackSummary, CallbackTiming, FRAME_BIN_MAX, NullTimerResets};
 
 pub use backend::{
     AudioBackend, BackendStream, DeviceInfo, DeviceState, STANDARD_RATES, StreamCallbacks,

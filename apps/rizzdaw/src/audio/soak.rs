@@ -320,7 +320,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ResultOf<()> {
         .map(|(i, n)| (i, n.load(Relaxed)))
         .filter(|(_, n)| *n > 0)
         .collect();
-    let report = json!({"project":o.project,"elapsed_s":elapsed.as_secs_f64(),"frames":summary.frames,
+    let mut report = json!({"project":o.project,"elapsed_s":elapsed.as_secs_f64(),"frames":summary.frames,
         "requested":{"rate":o.rate,"buffer":o.buffer,"device":o.device},
         "actual":{"rate":rate,"buffer":timing.last_frames.load(Relaxed),"device":name,"channels":channels,"sample_format":sample,
             "null":summary.null,"format_generation":summary.generation,"fixed_buffer":summary.fixed_size()},
@@ -334,6 +334,13 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ResultOf<()> {
         "xrun_count":count,"xruns_ms_delta":xruns,
         "process_metrics":{"platform":PROCESS_METRICS.0,"memory_metric":PROCESS_METRICS.1,
             "handle_metric":PROCESS_METRICS.2,"interval_ms":10000,"samples":metrics}});
+    if let Some(resets) = timing.null_timer_resets() {
+        report["null_timer_resets"] = json!({
+            "scope": "measured render slots only; excludes skipped slots",
+            "after_sleep": {"count": resets.after_sleep_count, "discarded_ns": resets.after_sleep_ns},
+            "immediate": {"count": resets.immediate_count, "discarded_ns": resets.immediate_ns},
+        });
+    }
     if let Some(parent) = o.report.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }

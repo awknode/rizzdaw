@@ -7,6 +7,24 @@ use std::time::Duration;
 /// Largest exact frame bin; larger callbacks still contribute to all totals.
 pub const FRAME_BIN_MAX: usize = 8192;
 
+/// Null-driver resynchronizations seen by the measured render slot. Each
+/// duration is the full discarded lateness, including the first period.
+/// A sleep means at least one timer sleep since the preceding attempt;
+/// neither bucket identifies the cause of a delay.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct NullTimerResets {
+    pub after_sleep_count: u64,
+    pub after_sleep_ns: u64,
+    pub immediate_count: u64,
+    pub immediate_ns: u64,
+}
+
+#[derive(Default)]
+struct ResetTotals {
+    count: AtomicU64,
+    ns: AtomicU64,
+}
+
 #[derive(Default)]
 struct Format {
     signals: Arc<StreamSignals>,
@@ -56,6 +74,8 @@ impl CallbackSummary {
 
 pub struct CallbackTiming {
     format: OnceLock<Format>,
+    after_sleep: ResetTotals,
+    immediate: ResetTotals,
     interrupted: AtomicBool,
     frame_bins: Box<[AtomicU64]>,
     overflow: AtomicU64,
@@ -73,6 +93,8 @@ impl Default for CallbackTiming {
     fn default() -> Self {
         Self {
             format: OnceLock::new(),
+            after_sleep: ResetTotals::default(),
+            immediate: ResetTotals::default(),
             interrupted: AtomicBool::new(false),
             frame_bins: (0..=FRAME_BIN_MAX).map(|_| AtomicU64::new(0)).collect(),
             overflow: AtomicU64::new(0),
@@ -119,6 +141,28 @@ impl CallbackTiming {
                 f.signals.stream_failed.load(Relaxed)
                     || f.signals.renderer_failed_generation.load(Relaxed) == f.generation
             })
+    }
+
+    pub(crate) fn record_null_reset(&self, slept: bool, lateness: Duration) {
+        let bucket = if slept {
+            &self.after_sleep
+        } else {
+            &self.immediate
+        };
+        let ns = lateness.as_nanos().min(u128::from(u64::MAX)) as u64;
+        bucket.count.fetch_add(1, Relaxed);
+        bucket.ns.fetch_add(ns, Relaxed);
+    }
+
+    /// Read after teardown. A busy render slot cannot report its timer reset;
+    /// consult `summary().skipped` before reconciling with the backend count.
+    pub fn null_timer_resets(&self) -> Option<NullTimerResets> {
+        self.format.get()?.null.then(|| NullTimerResets {
+            after_sleep_count: self.after_sleep.count.load(Relaxed),
+            after_sleep_ns: self.after_sleep.ns.load(Relaxed),
+            immediate_count: self.immediate.count.load(Relaxed),
+            immediate_ns: self.immediate.ns.load(Relaxed),
+        })
     }
 
     pub(crate) fn record(&self, frames: usize, rate: u32, elapsed: Duration) {
