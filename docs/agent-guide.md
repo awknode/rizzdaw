@@ -244,9 +244,11 @@ rizzdaw-cli critique Drop.rizz --style dubstep --range 1:32 --section Drop
 
 `--section Drop` schedules all five roles across those 32 bars. Compare the
 measured tempo, snare on beat three, loudness, sub correlation and clipping
-on the master. Use the bass tap for `journey` rates and dips at each master
-kick. Follow the [measurement rules](listen-design.md) before adjusting gain
-or changing the patch. The recipe is a starting point.
+on the master. Use the processed bass tap for `journey` rates and inspect
+`kicks[].dip_db` at every master kick. For this drop, even the weakest hit
+needs a 3 dB dip within 60 ms. `critique` can report an in-range master
+median while individual bass dips fall short. Check for missing kicks and
+null dips before adjusting the patch. See the [measurement rules](listen-design.md).
 
 ## Genre cookbooks
 
@@ -402,7 +404,9 @@ is not the master. Use `actions` to discover individual processor controls.
 4–16 pads and up to 64 steps](performance.md#render-the-same-pattern-from-the-cli). It changes
 the draft, so use `beat` and `audio` as well if you need sound in the mix.
 Sample paths are never part of a drum draft. `audio` uses a WAV beside
-the project and accepts a bare filename. Set tempo before attaching audio.
+the project and accepts a bare filename. Set tempo **before** attaching audio:
+clip ends use the tempo at import. A later tempo change can leave your last
+bar incomplete. Check `tracks[].clips[].end_ticks` in `inspect`.
 For a printed drum WAV, include the recipe that produced it, for example
 `{"op":"audio","file":"Breaks.wav","name":"Kit","repeat":4,"rack":"breaks"}`.
 The optional `rack` field tags each clip separately so a click can open its
@@ -444,6 +448,25 @@ Create a return bus whose insert chain is the effect with `add_return`:
 start 100% wet so they can feed a send directly; add EQ or compression after
 them with `insert` or `device`. Classic `room` and `echo` buses remain
 unchanged. Routing version 2 requires a newer build than 0.9.0.
+
+For parallel processing, send a copy to a **return** (`add_return`, with
+`effect:"none"` for a custom chain). To combine dry outputs, route them to a
+**group** (`bus` with `role:"group"`). An insert key needs two settings:
+select the external detector on the insert, then route a source to it.
+For example, with existing Kick and Drums tracks:
+
+```json
+{"version":1,"actions":[
+  {"op":"bus","name":"Drum bus","role":"group"},
+  {"op":"insert","track":"Drum bus","type":"builtin.compressor","params":{"key":"external"}},
+  {"op":"route","track":"Drum bus","key":[{"device":"builtin.compressor","from":"Kick","tap":"pre"}]},
+  {"op":"route","track":"Drums","output":"Drum bus"}
+]}
+```
+
+In `inspect`, match the compressor ID in `devices` to `mix.device_keys` on
+the group, and check `params.key` is `1` (external). A connected cable alone
+leaves the default internal detector listening to the group itself.
 
 Operations run in order. A later action can reference a group by its new
 name. The batch limit is 128 actions, with a 1 MiB recipe and a 32 MiB
