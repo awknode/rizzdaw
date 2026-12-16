@@ -17,6 +17,7 @@ from grading import TASKS, grade, number
 from workspace import ROOT, TOOLS, Workspace, allowed, decode, demand, encode, schemas, validate
 
 USAGE = ('prompt_tokens', 'completion_tokens', 'total_tokens')
+COMPACT_LIMIT = 32000
 NL1 = {'deepseek-flash': {'j3': 4, 'j7': 4}}
 PROFILES = (*NL1, 'custom')
 
@@ -98,8 +99,15 @@ def error_code(exc):
 
 
 def compact(value):
-    if len(encode(value)) < 32000:
+    if len(encode(value)) <= COMPACT_LIMIT:
         return value
+    if 'tap' in value and 'kicks' in value:
+        # The summary is a median. Keep the complete event list, including
+        # unknown dips, so a late or weak kick isn't hidden by compaction.
+        events = {k: v for k, v in value.items() if k not in ('per_bar', 'per_beat')}
+        events['truncated'] = True
+        if len(encode(events)) <= COMPACT_LIMIT:
+            return events
     if 'state' in value:
         value = {**value, 'state': compact(value['state'])}
     if 'tracks' in value:
@@ -107,7 +115,7 @@ def compact(value):
                   for row in value['tracks'][:64]]
         value = {k: v for k, v in value.items() if k not in ('tracks', 'media')}
         value['tracks'] = tracks
-    if len(encode(value)) > 32000:
+    if len(encode(value)) > COMPACT_LIMIT:
         value = {k: v for k, v in value.items() if k in (
             'summary', 'ok', 'revision', 'error', 'source_revision', 'dry_run', 'changed', 'actions')
             and (k != 'actions' or type(v) is int)}
