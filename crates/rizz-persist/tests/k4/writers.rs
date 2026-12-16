@@ -2,10 +2,58 @@
 //! replacement. They encode the same project but can order keys differently.
 use super::common::{TempDir, TestCodec, dir_entries};
 use super::{FROZEN, LIVE, k4, legacy, project_v1, tokens};
-use rizz_persist::{FileFormat, SaveOptions, decode_any, encode, open_project, save_atomic};
+use rizz_persist::{
+    FileFormat, SaveOptions, container, decode_any, encode, open_project, save_atomic,
+};
 use rizz_score_wire::Invalid;
 use serde_json::{Value, json};
 use std::fs;
+
+// Captured independently from archived 800e9fbf20a73d8aadee2c6e47810e0ecf88c982
+// using legacy.rs. The DTO encoder and save_atomic's Value encoder produce
+// distinct bytes, even when the compact and pretty lengths happen to match.
+fn check_previous(format: FileFormat, export: &[u8], saved: &[u8]) {
+    let check = |bytes: &[u8], length: usize, digest: &str| {
+        assert_eq!(bytes.len(), length);
+        assert_eq!(blake3::hash(bytes).to_hex().as_str(), digest);
+    };
+    match format {
+        FileFormat::Json => {
+            check(
+                export,
+                5315,
+                "d3f6353d6b52e756de2e1496778b01725ed43af13bf6b7f714cb39bf700cb2f0",
+            );
+            check(
+                saved,
+                5315,
+                "56106da981610cccda2c36337d76c99e494dfd4c8a1744ada3c84b2779f77809",
+            );
+        }
+        FileFormat::Rizz => {
+            check(
+                export,
+                1131,
+                "a3c1d08c9fd7c43d7413fc8ab542f78efe1300d1b032432df3c19a329e1cc4cd",
+            );
+            check(
+                saved,
+                1139,
+                "6f3e3bfd33a1917b67546c593fedc6dd1ce7ad96670474b2755c4540a96933b3",
+            );
+            check(
+                &container::decode(export).unwrap(),
+                2812,
+                "36e44ecfe2d7d3f848746f2082574374a78c48ef8705d5c13ab6b092336f46db",
+            );
+            check(
+                &container::decode(saved).unwrap(),
+                2812,
+                "d33461f7d850d499427c1d133d96bebce27a34db3d70076a700833793588d1fb",
+            );
+        }
+    }
+}
 
 #[test]
 fn clearing_expression_round_trips_the_live_and_frozen_v1_snapshot() {
@@ -65,6 +113,7 @@ fn clearing_expression_round_trips_the_live_and_frozen_v1_snapshot() {
         )
         .unwrap();
         let bytes = fs::read(&target).unwrap();
+        check_previous(format, &exported, &bytes);
         let loaded = open_project(&target, &TestCodec).unwrap();
         assert_eq!(loaded.document, input.document);
         assert_eq!(loaded.extensions, input.extensions);
