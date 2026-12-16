@@ -1126,3 +1126,31 @@ credit a reliable deadline improvement. J1 has no Shaper. No promotion.
 Measurements SHA-256 `a1024035fb4c8dfc0673feabc5c9c9f70748eb89ac79cd19d77278717b4c6b51`;
 audit `e489120b3d9de3d03e7ce419d44d7dc32ba9ebb7bfdf5a925a7a9e1ee2f5d02a`;
 MSVC log `16d5ddbe8c43229d8c3a0c8f9b2c4443447f2cc79a8829c6932b4e06480c446c`.
+
+## Sustained voices · `dcba9176` · 2026-12-16
+
+`nl1-held-pairs-dcba917644` used `386acf27` as its baseline. The trial
+combines the voice passes after the first frame of eligible direct blocks.
+Glide and level must be settled. Every oscillator, cutoff ramp, filter
+and fade still advances per sample. Both builds used the same packet Shaper.
+
+`held_probe.py` ran release `rizz-engine --lib -- forge_node::` tests
+(18 passed), release DSP oscillator and table tests (15 passed), strict
+Clippy on both crates and six paired offline windows per fixture. The
+independent `audit_held.py` check matched 43 log hashes, all 24 spectral
+pairs and all 132 stereo fingerprints. Median µs per 480 frames below;
+paired differences are medians of the six within-pair differences.
+
+| Fixture | Wall base → trial | Paired wall | Faster | Thread CPU base → trial | Paired CPU | Faster |
+|---|---:|---:|---:|---:|---:|---:|
+| J1 | 659.276 → 606.979 | −35.274 | 4/6 | 255.680 → 227.798 | −28.410 | 6/6 |
+| Dry | 12595.818 → 11312.234 | −173.952 | 3/6 | 4592.198 → 4282.851 | −327.227 | 5/6 |
+| Heavy | 22139.742 → 19256.934 | −2882.808 | 5/6 | 7765.474 → 7272.645 | −420.072 | 6/6 |
+
+J1's elapsed median exceeded the 250 µs budget despite a CPU median below
+it. These windows time whole renders. The gap between clocks does not
+identify a cause, and this probe cannot establish callback percentiles.
+Keep private pending the uninstrumented release suite and native checks.
+
+Summary SHA-256 `699fe11afdff7a3011cfe03343c9d1bca27d10e9e1462470ca6b58f609f475f8`;
+audit `77e6c25d469089d21faa851ed01370fab7e33a085e32c67f89d0b8cc348bea62`.

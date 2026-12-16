@@ -2067,3 +2067,11 @@ consumption). Static review only. Windows [reported](https://github.com/mojomast
 the native Pressure Lock regression passed. Its later report describes storage
 exhaustion in the full gate and a serialized retry. Interactive playback
 evidence and the retry result remain outstanding.
+
+[Serialized retry](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7785369952):
+Windows reports the workspace still compares red on the old shell references
+at the exact Linux pin. Fresh captures match the approved Windows images.
+The library passed 435 tests together, with one failure in isolation for
+`docked_files_drag_and_replace_guard`. Rune reports 155 library passes and
+strict lint at `bc4b14cd`. The latest update describes the Pressure Lock CLI
+build as in flight. [Requested the exact pin and shared two Rune follow-ups](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7785458596).
