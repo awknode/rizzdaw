@@ -167,42 +167,32 @@ impl Filters {
         let down = std::array::from_fn(|i| 0.25 * tap(i as f64 * 0.25, 80., 0.95));
         Self { up, down }
     }
-
-    #[inline]
-    fn decimate(&self, channels: &[Channel; 2], weights: [f32; 3]) -> [f64; 2] {
-        // Share each tap across stereo, preserving four separate ordered sums.
-        let [left, right] = channels.each_ref().map(|ch| &ch.shaped);
-        let mut even_l = left[323] * self.down[0];
-        let mut even_r = right[323] * self.down[0];
-        let mut odd_l = 0.;
-        let mut odd_r = 0.;
-        for i in 1..=160 {
-            let d = 2 * i;
-            even_l += self.down[d] * (left[323 - d] + left[323 + d]);
-            even_r += self.down[d] * (right[323 - d] + right[323 + d]);
-            odd_l += self.down[d - 1] * (left[324 - d] + left[322 + d]);
-            odd_r += self.down[d - 1] * (right[324 - d] + right[322 + d]);
-        }
-        let [a, b, c] = weights.map(f64::from);
-        let blend = |one, even, odd| a * one + b * (2. * even) + c * (even + odd);
-        [
-            blend(left[323], even_l, odd_l),
-            blend(right[323], even_r, odd_r),
-        ]
-    }
 }
 
+const PACKET: usize = 8;
+
+struct Frame {
+    drive: f64,
+    bias: f64,
+    offset: f64,
+    output: f64,
+    mix: f64,
+    weights: [f64; 3],
+}
+
+// Store the four phases separately, newest frame first. Each lane computes
+// one output frame in the original tap order, never part of a reduction.
 struct Channel {
-    input: [f64; 121],
-    shaped: [f64; 644],
+    input: [f64; 120 + PACKET],
+    shaped: [[f64; 160 + PACKET]; 4],
     dc: f64,
 }
 
 impl Channel {
     fn new() -> Self {
         Self {
-            input: [0.; 121],
-            shaped: [0.; 644],
+            input: [0.; 120 + PACKET],
+            shaped: [[0.; 160 + PACKET]; 4],
             dc: 0.,
         }
     }
@@ -211,40 +201,80 @@ impl Channel {
         *self = Self::new();
     }
 
-    #[inline]
-    fn push(&mut self, x: f32, filters: &Filters, shape: impl Fn(f64) -> f64) {
-        self.input.rotate_right(1);
-        self.input[0] = f64::from(x);
-        // Newest first. Integer phase is exact; 2x uses integer and half
-        // phases. Store once, so even a mid-fade reversal has full history.
-        self.shaped.rotate_right(4);
-        self.shaped[3] = shape(self.input[40]);
-        // Interleave independent phases, never partial sums of one phase.
-        // Keep Iterator::sum's signed-zero seed and ascending tap order.
-        let [quarter, half, three_quarters] = &filters.up;
-        let mut phase = [std::iter::empty::<f64>().sum::<f64>(); 3];
-        for (i, &v) in self.input.iter().take(80).enumerate() {
-            phase[0] += quarter[i] * v;
-            phase[1] += half[i] * v;
-            phase[2] += three_quarters[i] * v;
+    fn process<const N: usize>(
+        &mut self,
+        audio: &mut [f32; N],
+        params: &[Frame; N],
+        filters: &Filters,
+        curve: usize,
+        hp_a: f64,
+    ) {
+        const { assert!(N > 0 && N <= PACKET) };
+        self.input.copy_within(..120, N);
+        for (dst, &sample) in self.input.iter_mut().zip(audio.iter().rev()) {
+            *dst = if sample.is_finite() {
+                f64::from(sample)
+            } else {
+                0.
+            };
         }
-        for (slot, v) in self.shaped[..3].iter_mut().rev().zip(phase) {
-            *slot = shape(v);
+        let mut sums = [[std::iter::empty::<f64>().sum::<f64>(); N]; 3];
+        for (row, taps) in sums.iter_mut().zip(&filters.up) {
+            for (i, &tap) in taps.iter().enumerate() {
+                for (k, sum) in row.iter_mut().enumerate() {
+                    *sum += tap * self.input[i + k];
+                }
+            }
+        }
+        for phase in &mut self.shaped {
+            phase.copy_within(..160, N);
+        }
+        for (k, p) in params.iter().rev().enumerate() {
+            let shape = |x| transfer(curve, p.drive * x, p.bias) - p.offset;
+            self.shaped[3][k] = shape(self.input[40 + k]);
+            for (dest, sum) in self.shaped[..3].iter_mut().rev().zip(&sums) {
+                dest[k] = shape(sum[k]);
+            }
+        }
+
+        // Scalar centre 323 is phase 3, frame 80. Expand offsets 4j-3,
+        // 4j-2, 4j-1, 4j in pairs, retaining both ordered sums per lane.
+        let [three_quarters, half, quarter, whole] = &self.shaped;
+        let down = &filters.down;
+        let mut even: [f64; N] = std::array::from_fn(|k| whole[80 + k] * down[0]);
+        let mut odd = [0.; N];
+        for j in 1..=80 {
+            let a = 80 - j;
+            let b = 80 + j;
+            for k in 0..N {
+                even[k] += down[4 * j - 2] * (half[a + 1 + k] + half[b + k]);
+                odd[k] += down[4 * j - 3] * (quarter[a + 1 + k] + three_quarters[b + k]);
+                even[k] += down[4 * j] * (whole[a + k] + whole[b + k]);
+                odd[k] += down[4 * j - 1] * (three_quarters[a + 1 + k] + quarter[b + k]);
+            }
+        }
+        // Only the DC blocker feeds back. Advance it in chronological order.
+        for ((dst, p), k) in audio.iter_mut().zip(params).zip((0..N).rev()) {
+            let [a, b, c] = p.weights;
+            let wet = a * whole[80 + k] + b * (2. * even[k]) + c * (even[k] + odd[k]);
+            let high = Self::output(&mut self.dc, wet, hp_a);
+            let y = self.input[120 + k] * (1. - p.mix) + high * p.output * p.mix;
+            *dst = y.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32;
         }
     }
 
     #[inline]
-    fn output(&mut self, wet: f64, hp_a: f64) -> (f64, f64) {
+    fn output(dc: &mut f64, wet: f64, hp_a: f64) -> f64 {
         // Equivalent one-pole in DC-estimate form. Don't integrate corrupt
         // spikes above the f32 power range into a seconds-long DC tail.
-        let high = hp_a * (wet - self.dc);
+        let high = hp_a * (wet - *dc);
         if wet * wet <= f64::from(f32::MAX) {
-            self.dc = wet - high;
+            *dc = wet - high;
         }
-        if self.dc.abs() < 1e-30 {
-            self.dc = 0.;
+        if dc.abs() < 1e-30 {
+            *dc = 0.;
         }
-        (high, self.input[120])
+        high
     }
 }
 
@@ -281,6 +311,29 @@ fn new_shaper() -> Shaper {
     };
     shaper.set_sample_rate(DEFAULT_SAMPLE_RATE, 0);
     shaper
+}
+
+impl Shaper {
+    fn packet<const N: usize>(&mut self, left: &mut [f32; N], right: &mut [f32; N], curve: usize) {
+        let params: [Frame; N] = std::array::from_fn(|_| {
+            let bias = f64::from(self.bias.next_value());
+            Frame {
+                drive: f64::from(self.drive.next_value()),
+                bias,
+                offset: if curve == 3 { bias.tanh() } else { 0. },
+                output: f64::from(self.output.next_value()),
+                mix: f64::from(self.mix.next_value()),
+                weights: self
+                    .weights
+                    .each_mut()
+                    .map(Smoother::next_value)
+                    .map(f64::from),
+            }
+        });
+        for (channel, audio) in self.channels.iter_mut().zip([left, right]) {
+            channel.process(audio, &params, &self.filters, curve, self.hp_a);
+        }
+    }
 }
 
 impl Processor for Shaper {
@@ -343,23 +396,13 @@ impl Processor for Shaper {
             self.mode = Some(mode);
         }
         let frames = frames.min(left.len()).min(right.len());
-        for (l, r) in left.iter_mut().zip(right).take(frames) {
-            let drive = f64::from(self.drive.next_value());
-            let bias = f64::from(self.bias.next_value());
-            let output = self.output.next_value();
-            let mix = self.mix.next_value();
-            let weights = self.weights.each_mut().map(Smoother::next_value);
-            let offset = if curve == 3 { bias.tanh() } else { 0. };
-            let shape = |v| transfer(curve, drive * v, bias) - offset;
-            for (x, channel) in [*l, *r].into_iter().zip(&mut self.channels) {
-                channel.push(if x.is_finite() { x } else { 0.0 }, &self.filters, shape);
-            }
-            let pair = self.filters.decimate(&self.channels, weights);
-            for ((sample, channel), wet) in [l, r].into_iter().zip(&mut self.channels).zip(pair) {
-                let (wet, dry) = channel.output(wet, self.hp_a);
-                let y = dry * (1.0 - f64::from(mix)) + wet * f64::from(output) * f64::from(mix);
-                *sample = y.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32;
-            }
+        let (left, tail_l) = left[..frames].as_chunks_mut::<PACKET>();
+        let (right, tail_r) = right[..frames].as_chunks_mut::<PACKET>();
+        for (l, r) in left.iter_mut().zip(right) {
+            self.packet(l, r, curve);
+        }
+        for (l, r) in tail_l.iter_mut().zip(tail_r) {
+            self.packet(std::array::from_mut(l), std::array::from_mut(r), curve);
         }
     }
 }
