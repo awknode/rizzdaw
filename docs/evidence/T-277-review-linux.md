@@ -619,3 +619,21 @@ Each fixture has 20 fresh windows of 32 warm-up and 600 measured callbacks.
 
 The counts include equality. The production deadline uses a strict comparison.
 These are elapsed times, not measurements of device xruns. V13 remains open.
+
+## Shared frontend checkpoint · `7607e14c`
+
+Linux, 48 kHz, 480 frames per callback. The [18 ordinary and pooled
+rows](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7758547168)
+used the two release commands above. J1 offline 38.746× / 41.098× / 39.967×,
+mean core 2.465% / 2.901% / 2.478%. One run reached both targets. Heavy
+reached 10 ms on 181 / 217 / 210 of 600 calls (608/1,800).
+
+| Fixture | p95 ms | p99 ms | p99.9 ms | Max ms | ≥10 ms / 12,000 |
+|---|---:|---:|---:|---:|---:|
+| J1 | 0.323565 | 0.482950 | 3.399114 | 9.435413 | 0 |
+| Heavy | 14.830055 | 23.279300 | 43.581077 | 67.370516 | 4,065 |
+| Dry | 7.702272 | 12.598105 | 25.060107 | 59.883941 | 239 |
+
+These are independent elapsed-time windows. The 39.967× median remains
+below 40×. Heavy misses the deadline even on average in all three ordinary
+windows. Neither private optimization trial is included in this pin.

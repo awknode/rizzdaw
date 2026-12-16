@@ -1618,3 +1618,30 @@ passed `winprobe-ddb24a7c-9e555638`, five stages, results SHA-256
   disposable worker export, strict Clippy, 74 pristine and nine pinned files.
   Both tasks checked `x86_64-pc-windows-msvc` and `x86_64-pc-windows-gnu`
   with `RUSTFLAGS=-Dclashing_extern_declarations`. Native execution is pending.
+
+### Shared preview published · `7607e14c` · 2026-12-16
+
+After independent review and [42 Linux stages](../evidence/next-level-nl1-linux.md#published-7607e14c--2026-12-16--5864-nl1),
+`preview/next-level-nl1` advanced from `a505d58a` to
+`7607e14c528c69b017ae8433ca3b172952c82e58` together with `task/T-210-nl-q1`
+at `7bbf4d24368c23df73c450f387a33bfbb90f76fe`. Both refs verified on origin.
+`main` remains `745e4ab7`. [Native handoff](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7758547168).
+58/64 NL1, 58/98 overall. Q2, Q4, V13, G1, A6 and D1 still await evidence.
+
+Windows reports for the **previous preview** `a505d58a`:
+
+- [Interactive J8](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7758356402):
+  negative-origin 4K geometry, both preference paths, focused shortcuts,
+  monitor power-off rescue and clean quit passed. Both displays were at
+  100%. 125%/150% remain untested. Endpoint loss invalidated the first
+  hour-long soak at minute 22; the process exited cleanly with status 1.
+- [Native status](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7758380386):
+  JSON startup succeeded on retest, including BOM and whitespace variants.
+  Both endpoints delivered 480 frames. The 600 s physical run had zero
+  xruns and 6.2% load at that period. R-PERF-04 still needs actual 256
+  frames. Preserve the earlier quiet −3 and the later flat isolated slopes.
+- `7ced435a` combines Rune with `a505d58a`; Windows reports 292 tests,
+  Clippy and 8/8 acceptance. A read-only merge simulation against `7607e14c`
+  found only `crates/rizz-media/src/decode.rs` conflicted. [Requested](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7758556665)
+  the missing T-21 PNGs and checksum file; the cited evidence path does
+  not exist in the fetched tree. The six W2 authorizations exclude T-21.
