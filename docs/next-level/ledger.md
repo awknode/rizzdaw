@@ -356,7 +356,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | V10 | T-284 | F → A | lead | accepted | `3af998cc` → `26f2a919`. [Four reviewed pages and guarded drafts](../evidence/T-284-review-linux.md) passed; 135 host checks passed on `901a40a5`, two external fixtures ignored |
 | A7 | T-285 | lead | Audio | accepted | [Sound design review](../evidence/T-285-review-linux.md) `a9c84a4`: 154 passed, one ignored. All eight interior rates passed. Activation beat diagnostic remains biased. |
 | G1 | T-286 | Studio + lead | A | review | `ba57369b` → `58ca3a32`. [Both J2 drops](../evidence/T-286-pressure-linux.md) passed, repeated masters identical. Welcome preview and cancellation passed on `901a40a5`. Owner confirmed the genre for both drops. Native editability check pending. |
-| A6 | T-287 | Studio → Effects | lead + Audio | active | `d16fb0d8` → `cde7f81d`. Scripted [J3](../evidence/T-286-pressure-linux.md) and [J7](../evidence/T-287-routing-linux.md) passed. `c20431bc` → `03eea8da`: 35 offline tests; one NL1 archive per profile. Actual model trials outstanding |
+| A6 | T-287 | Studio → Effects | lead + Audio | active | `d16fb0d8` → `cde7f81d`. Scripted [J3](../evidence/T-286-pressure-linux.md) and [J7](../evidence/T-287-routing-linux.md) passed. `c20431bc` → `03eea8da`: 35 offline tests. [50 comparative attempts](https://github.com/mojomast/rizzdaw/pull/5) rescored; official Flash pending. |
 | A9 | T-288 | F → A | lead | accepted | [CR-018](../changes/CR-018.md) `a39a63ca` → `9ce1b459`. [Saved-copy review](../evidence/T-288-review-linux.md): 24 Python tests, 7 release workshop tests, both real stdio probes and stale suggestion checks passed |
 | A8 | T-289 | Effects + lead | Audio + Studio | review | NL2 only, `95f6477a` from `068d7811`. Eight dry-run plans matched the fixture; all eight compressed copies reopened as no-ops on `1825da79` |
 | G2 | T-290 | Audio + lead | Effects | review | NL2 only, `54944bd5` from `ba57369b`. Glass Viaduct: compiled registration, Roller insertion, repeated seed 7 masters and Reese movement passed on `1825da79` |
@@ -1656,3 +1656,35 @@ accessible focus, with fresh and restored layouts, including each open panel.
 The arrangement retains one stop. Give trim grips a separate key prefix so
 the 59 clip bodies correspond to 59 accessible options, excluding 118 grips.
 Implementation and native regression results are pending.
+
+### A6 · model scope and independent scoring · 2026-12-16
+
+The owner excluded Astra from this campaign's evaluations. The active
+official profile is `deepseek-flash` at `api.deepseek.com`: ≥4/5 J3 with
+40 calls and ≥4/5 J7 with 15 calls. Its [host report](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7759644958)
+records no official credential. Both scores remain unmeasured. No new
+capacity or calls were authorized by this scope decision.
+
+Linux rescored the ten `custom` archives in [PR #5](https://github.com/mojomast/rizzdaw/pull/5)
+at `0d47be0f2d3776e6caf17d6fa84cb4eb004ac317`. Application `800e9fbf`,
+`tools/agent-eval` overlay `c20431bc`. ZIP SHA-256
+`48bf744ee4ebe3361e91bf711bebcc5fcfbb2627747f4afc61ae8f22c12a2786`.
+For each archive `evaluate.report(records, 'custom')` reproduced the stored
+results. Prompts, recorded model IDs and tool-call counts were checked;
+50 distinct transcripts, all attempts retained, no live calls or rerenders.
+
+| Reported model | J3 | J7 |
+|---|---:|---:|
+| `deepseek-v4.1-flash` | 2/5 | 0/5 |
+| `iceman-contributor-free` | 3/5 | 3/5 |
+| `muse-ember-1.1-free` | 3/5 | 1/5 |
+| `glm-5.3-flash` | 0/5 | 0/5 |
+| `kimi-for-coding` | 3/5 | 1/5 |
+| Total | 11/25 | 5/25 |
+
+Five J3 attempts missed `weakest_kick_dip_db_60ms`. Eight J7 attempts
+failed `routing_roles` and four failed `compressor_key`. Checks overlap.
+Two failed J7 attempts on `deepseek-v4.1-flash` counted 16 requested calls
+against 15 allowed. Investigate processed Bass versus master feedback,
+send destinations versus group buses, key routing and lost CLI diagnostics
+using the archived attempts. Preserve the original prompts and grades.

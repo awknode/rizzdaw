@@ -237,23 +237,21 @@ an argument, repository file or transcript. Both the environment consent
 and an explicit `--live` profile are required. No discovery or probing.
 
 * `deepseek-flash`: fixed model `deepseek-flash`, base `https://api.deepseek.com`.
-* `astra` or `custom`: set `RIZZ_EVAL_BASE_URL` (HTTPS API base, include
-  `/v1` if needed, no userinfo/query/fragment) and `RIZZ_EVAL_MODEL` to the
-  owner-approved model ID. Use `astra` only for an actual Astra deployment.
+* `custom`: set `RIZZ_EVAL_BASE_URL` (HTTPS API base, include `/v1` if needed,
+  no userinfo/query/fragment) and `RIZZ_EVAL_MODEL` to the owner-approved
+  comparison model ID.
 
-For the NL1 gates, use **one invocation per authorized profile**. The daily
-archive is exclusive, so separate J3 and J7 invocations on Flash would need
-different UTC dates. `--task nl1` selects both in one archive on Flash and
-only J3 on Astra. `--runs 5` means five fresh attempts **per task**: ten on
-Flash, five on Astra. They run sequentially; the two Flash scores have
-separate denominators and call budgets. No other fixtures are needed.
+For this NL1 campaign use **one authorized Flash invocation**. The owner
+excluded Astra on 2026-12-16. The daily archive is exclusive, so separate
+J3 and J7 invocations on Flash would need different UTC dates. `--task nl1`
+selects both in one archive. `--runs 5` means five fresh attempts **per task**:
+ten sequential attempts with separate denominators and budgets. No other
+fixtures are needed.
 
-After explicit authorization, with `CLI` pointing at a trusted executable,
-run each command only in its own profile's configured environment:
+After explicit authorization, with `CLI` pointing at a trusted executable:
 
 ```sh
 python3 -B tools/agent-eval/evaluate.py --live deepseek-flash --task nl1 --runs 5 --cli "$CLI"
-python3 -B tools/agent-eval/evaluate.py --live astra --task nl1 --runs 5 --cli "$CLI"
 ```
 
 For J3 alone use `--task j3` (the default). `custom` has no NL1 gate and
@@ -294,6 +292,6 @@ an existing report blocks another run with that profile that day. The report
 records bounded/redacted turn content, arguments, results, endpoint-reported
 token fields (null when absent), total wall time including judging, and final
 observations. Pass the archive to `--replay` to rescore. Review before sharing.
-J3 requires ≥4/5 Flash or 5/5 Astra; J7 requires ≥4/5 Flash. Other sample sizes
+J3 and J7 each require ≥4/5 on official Flash. Other sample sizes
 cannot pass these gates. A failed endpoint or unavailable tool remains in the
 denominator. No live score is implied by the offline fixture.

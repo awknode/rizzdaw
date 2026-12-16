@@ -74,7 +74,10 @@ of times within 40 tool calls.
 - the final project meets the J2 drop criteria;
 - `critique` reports no "missing" findings;
 - it does so in ≥ 4 of 5 runs with **DeepSeek Flash as the agent model**
-  (the weak-agent bar), and in 5 of 5 with Astra.
+  (`deepseek-flash` at `api.deepseek.com`).
+
+Owner decision, 2026-12-16: Astra is outside this campaign's model tests.
+Other deployments are comparative. A missing official run remains unscored.
 
 Store transcripts and metrics as evidence. This journey is what "achievable
 easily out of the box" means.
