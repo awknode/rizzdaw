@@ -224,6 +224,34 @@ fn whole_forge_entry_and_score_limits_precede_compaction() {
 }
 
 #[test]
+fn mixed_score_counts_all_known_notes_and_never_interprets_future_bodies() {
+    let source = |id, version, n| {
+        let note = json!({"start":0,"duration":1,"key":31,"velocity":100});
+        let recipe = json!({"version":version,"instrument":"synth","midi":{
+            "version":version,"bars":1,"step":240,"root":0,"scale":"Minor",
+            "tone":"Hollow","notes":vec![note;n]
+        }});
+        let raw = entry(id, &recipe.to_string());
+        assert!(raw.len() < 131_072);
+        raw
+    };
+    let future = entry(90, r#"{"version":3,"midi":"different format"}"#);
+    for (last, expected) in [(1024, Ok(1)), (1025, Err(Invalid))] {
+        let clips = [
+            source(51, 1, 1024),
+            source(52, 2, 1024),
+            future.clone(),
+            source(53, 2, 1024),
+            source(54, 1, last),
+        ];
+        let raw = score(&clips.join(","));
+        assert!(raw.len() < 1_048_576);
+        let text = project(&format!(r#""{KEY}":{raw}"#), r#""other":null"#);
+        assert_eq!(tokens(&text).map(|m| m.len()), expected);
+    }
+}
+
+#[test]
 fn flattened_metadata_charges_wire_bytes_but_not_modeled_fields_or_separators() {
     for name in [r#"org.rizzdaw.patt\u0065rn"#, FROZEN] {
         // Include the key spelling, colon padding, raw vendor value and

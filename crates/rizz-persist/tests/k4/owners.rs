@@ -87,7 +87,8 @@ fn score_owner(score: &str) -> Result<Option<Kind>, Invalid> {
     }
     let mut sources = BTreeSet::new();
     let mut retain = false;
-    for entry in entries(score)? {
+    let clips = entries(score)?;
+    for entry in &clips {
         let fields = required(entry, "passthrough")?;
         if !sources.insert(id(entry, "id")?)
             || field(fields, KEY)?.is_some()
@@ -101,7 +102,24 @@ fn score_owner(score: &str) -> Result<Option<Kind>, Invalid> {
             retain = true;
         }
     }
-    Ok(retain.then_some(Kind::Score(device)))
+    if !retain {
+        return Ok(None);
+    }
+    // A single Forge score can contain both legacy and expressive sources.
+    // Charge the wire notes before any trimming. Future bodies are opaque:
+    // never assume that a key named "midi" there has today's meaning.
+    let mut remaining = 4096_usize;
+    for entry in clips {
+        let recipe = required(required(entry, "passthrough")?, LIVE)?;
+        if matches!(required(recipe, "version")?, "1" | "2") {
+            let notes = required(required(recipe, "midi")?, "notes")?;
+            elements(notes, |_| {
+                remaining = remaining.checked_sub(1).ok_or(Invalid)?;
+                Ok(())
+            })?;
+        }
+    }
+    Ok(Some(Kind::Score(device)))
 }
 
 pub fn tokens(text: &str) -> Result<Tokens<'_>, Invalid> {
