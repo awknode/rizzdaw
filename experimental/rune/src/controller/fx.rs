@@ -267,6 +267,26 @@ impl DocumentController {
     pub fn builtin_modulation_range(&self, device: DeviceId, key: &str) -> Option<[f32; 3]> {
         self.audio.plan.modulation_range(device, key)
     }
+
+    /// Last observed normalized modulation target, or `None` whenever the
+    /// reading cannot represent audible playback: the playback engine has not
+    /// acknowledged the pinned plan's generation (never rendered, mid-edit
+    /// submission, or replacement in flight), the device is bypassed or has no
+    /// live instance, the span is invalid, or no target was ever rendered at
+    /// the current base. This is a *last observed* marker — a seek within one
+    /// generation can leave it stale during compensation padding — so the
+    /// caller must additionally hide it across stop and transport jumps.
+    /// Submission of a plan is never sufficient for display.
+    pub fn builtin_modulation_observed(&self, device: DeviceId, key: &str) -> Option<f32> {
+        let installed = self.audio.handle.installed_generation()?;
+        let plan = &self.audio.plan;
+        if plan.generation() != installed {
+            return None;
+        }
+        let reading = plan.modulation_reading(device, key)?;
+        let plain = reading.target_plain?;
+        plain.is_finite().then(|| reading.desc.normalize(plain))
+    }
 }
 
 #[cfg(test)]
@@ -284,6 +304,68 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn modulation_observed_requires_an_acknowledged_rendered_plan() -> Result<()> {
+        // The observed marker is generation-correlated: it must never appear
+        // before the playback engine acknowledges the pinned plan, and once
+        // the engine renders the modulated target the reading is present.
+        let dir =
+            Folder(std::env::temp_dir().join(format!("fx-obs-{}", rizz_core::ProjectId::new())));
+        fs::create_dir(&dir.0)?;
+        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/afterglow");
+        for file in [
+            "Afterglow.rizz.json",
+            "break.wav",
+            "sub.wav",
+            "chords.wav",
+            "glass.wav",
+        ] {
+            fs::copy(example.join(file), dir.0.join(file))?;
+        }
+        let path = dir.0.join("Afterglow.rizz.json");
+        let mut file: Value = serde_json::from_slice(&fs::read(&path)?)?;
+        let device = DeviceId::new();
+        file["project"]["tracks"][1]["devices"] = json!([{
+            "type": "builtin.compressor",
+            "enabled": true,
+            "id": device.to_string(),
+        }]);
+        file["project"]["tracks"][1][rizz_engine::modulators::KEY] = json!({
+            "version": 1,
+            "modulators": [{
+                "slot": 0,
+                "source": { "type": "lfo", "sync": "1/4", "retrigger": "transport", "shape": "sine" },
+                "targets": [{ "device": device.to_string(), "param": "threshold_db", "depth": 0.25, "polarity": "bipolar" }],
+            }],
+        });
+        fs::write(&path, serde_json::to_vec(&file)?)?;
+        let mut ctl = DocumentController::open(&path, true)?;
+        // The travel arc is pinned-plan metadata and is available immediately;
+        // the observed marker additionally needs playback to actually render.
+        assert!(
+            ctl.builtin_modulation_range(device, "threshold_db")
+                .is_some()
+        );
+        ctl.play()?;
+        // The null driver pumps at device cadence: within a short settle the
+        // engine acknowledges the plan and renders the LFO target. Absence
+        // after that window means the generation or transport guard is wrong.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let observed = loop {
+            if let Some(v) = ctl.builtin_modulation_observed(device, "threshold_db") {
+                break Some(v);
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "observed marker never appeared on the acknowledged plan"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let value = observed.expect("polled above");
+        assert!((0.0..=1.0).contains(&value), "normalized reading in range");
+        Ok(())
     }
 
     #[test]

@@ -758,7 +758,13 @@ fn radial_arc_segment(
 /// face: the manual pointer, value arc and hit target remain unchanged, while
 /// the control-voltage range reads as a separate outer control input rather
 /// than another value track.
-fn modulation_ring_shape(size: f32, [low, base, high]: [f32; 3], arc: Color, tick: Color) -> Shape {
+fn modulation_ring_shape(
+    size: f32,
+    [low, base, high]: [f32; 3],
+    arc: Color,
+    tick: Color,
+    observed: Option<f32>,
+) -> Shape {
     let stroke = (size * 0.035).clamp(1.6, 2.5);
     let inset = stroke / 2.0 + 0.9;
     let mut shape = Shape::new();
@@ -774,6 +780,14 @@ fn modulation_ring_shape(size: f32, [low, base, high]: [f32; 3], arc: Color, tic
     for value in [low, high] {
         let (a, b) = radial_arc_segment(size, inset, value, 3.4, 1.3);
         shape = shape.segment(a, b, (stroke * 0.72).max(1.2), LineCap::Round, tick);
+    }
+    // The observed marker is the engine's last rendered pre-smoothing target
+    // at the current base, drawn as a hollow pip distinct from the base dot.
+    // It only arrives here when the playback engine has acknowledged the
+    // pinned plan's generation; it is absent rather than stale otherwise.
+    if let Some(position) = observed {
+        let (a, b) = radial_arc_segment(size, inset, position.clamp(0.0, 1.0), 1.2, 2.6);
+        shape = shape.segment(a, b, (stroke * 0.9).max(1.6), LineCap::Round, arc);
     }
     // Unlike the manual pointer this dot follows the render plan's applied
     // base, so automation can move it independently without making the manual
@@ -870,7 +884,7 @@ pub(super) fn knob_face(
     normalized: f32,
     colors: PedalColors,
     enabled: bool,
-    modulation: Option<([f32; 3], &str)>,
+    modulation: Option<([f32; 3], &str, Option<f32>)>,
 ) -> El {
     let track_color = Color::BLACK.alpha(if enabled { 0.42 } else { 0.25 });
     let arc_color = if enabled {
@@ -905,16 +919,18 @@ pub(super) fn knob_face(
         .radius(size / 2.0)
         .fill(colors.shadow())
         .shadow(2.0, 8.0, Color::BLACK.alpha(0.34));
-    if let Some((range, key)) = modulation {
+    if let Some((range, key, observed)) = modulation {
         let ring_size = size + 8.0;
         let ring_arc = light(colors.accent, 0.28).alpha(if enabled { 0.92 } else { 0.42 });
         let ring_tick = colors.ink.alpha(if enabled { 0.88 } else { 0.38 });
         out = out.child(
-            canvas(modulation_ring_shape(ring_size, range, ring_arc, ring_tick))
-                .key(format!("fx-mod-ring-{key}"))
-                .size(ring_size, ring_size)
-                .absolute(-4.0, -4.0)
-                .a11y_hidden(),
+            canvas(modulation_ring_shape(
+                ring_size, range, ring_arc, ring_tick, observed,
+            ))
+            .key(format!("fx-mod-ring-{key}"))
+            .size(ring_size, ring_size)
+            .absolute(-4.0, -4.0)
+            .a11y_hidden(),
         );
     }
     out.child(canvas(track).size(size, size).absolute(0.0, 0.0))
@@ -1834,12 +1850,15 @@ impl Rack<'_> {
             .filter(|&[low, base, high]| {
                 !desc.is_discrete() && 0.0 <= low && low <= base && base <= high && high <= 1.0
             });
+        let observed = (enabled && s.playing)
+            .then(|| s.song.ctl.builtin_modulation_observed(device, key))
+            .flatten();
         let face = knob_face(
             size,
             normalized,
             colors,
             enabled,
-            range.map(|range| (range, key)),
+            range.map(|range| (range, key, observed)),
         );
         let face = wire_parameter_control(
             face,
