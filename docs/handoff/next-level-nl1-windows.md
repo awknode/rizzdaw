@@ -402,6 +402,19 @@ Confirm six tests ran during capture and rerun the ordinary Windows gate.
 The T-21 devices dock, galleries, spikes and Linux references are outside
 this authorization. Native images and a clean comparison remain required.
 
+### Separate owner approval: T-21 Devices, Windows only
+
+[Decision and native checks](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7769724634).
+Capture `snapshot_devices_dock_1280x720` on `7607e14c` with updates disabled.
+The owner approved replacing **only**
+`crates/rizz-ui/tests/snapshots/t21_devices_dock_1280x720.png` if it matches
+the [reviewed capture](https://github.com/mojomast/rizzdaw/blob/1155d67c/docs/evidence/nl1-windows/t21-devices-dock/t21_devices_dock_1280x720.new.png)
+(`ddc236b623a7b140c1b57f74e0f907110b4f42f78c31f1fd8c4176e73c52b012`).
+If only encoding differs, verify exact 1280×720 RGBA equality and retain both
+hashes. Hold any pixel discrepancy. Commit the matching Windows image alone,
+then rerun the exact test, `compressor_key_controls_fit`, all of `shell` and
+`scripts/check.ps1` with updates disabled. Report the native SHA and results.
+
 ## Follow-up checks for the next preview
 
 These commands require the later J1 test, B7 recipes and W2 mixer.

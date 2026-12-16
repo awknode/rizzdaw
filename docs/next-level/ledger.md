@@ -1782,6 +1782,11 @@ was 2.66% docked vs 1.63% detached (reported ratio 0.612 ≤ 1.35) in two
   pixels (5,877 red in the diff), all inside x `[996,1219)`, y `[432,649)`.
   Attack moved up; Release, Makeup, Mix and Detector fill row two. Key,
   Key high-pass and Key cutoff are legible on row three (internal/off/80 Hz).
-  Same bounds and layout as the approved Linux change. Recommend a separate
-  one-image Windows decision after matching the current pin. W2 scope still
-  covers only the prior six tests.
+  Same bounds and layout as the approved Linux change. The owner separately
+  [approved one Windows image](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7769724634)
+  conditional on matching the reviewed capture at `7607e14c`. Native match,
+  single-file commit and clean gate pending. W2 covers the prior six tests.
+- **[Q3 follow-up](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7760552278):**
+  Windows reports 6/6 on an isolated rerun at `9e555638`: 155 MMCSS attempts
+  per case, fallback counts 0/155/155 for each direction. Original input
+  fault retained; the clean run did not reproduce it. Raw logs pending.
