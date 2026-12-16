@@ -35,7 +35,11 @@ fn registered_formant_tracks_synced_morph_across_host_block_sizes() {
     p.replace_track(modulated(owner, vec![slot(1, &[id], "morph", 0.5)]));
     let swept = play(&p, 256);
     assert!(swept.iter().all(|x| x.is_finite()));
-    for (a, b) in swept.chunks_exact(1500).zip(dry.chunks_exact(1500)) {
+    let (windows, tail) = swept.as_chunks::<1500>();
+    let (reference, dry_tail) = dry.as_chunks::<1500>();
+    assert!(tail.is_empty() && dry_tail.is_empty());
+    assert_eq!((windows.len(), reference.len()), (16, 16));
+    for (a, b) in windows.iter().zip(reference) {
         assert!(a.iter().zip(b).any(|(x, y)| (x - y).abs() > 0.001));
     }
     for block in [64, 480, 512, 4096] {
