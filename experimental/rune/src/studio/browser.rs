@@ -270,6 +270,10 @@ fn entry_matches(entry: &FsEntry, text: &str, query: &BrowserQuery) -> bool {
         channels: None,
         bpm: None,
         key: None,
+        // Folder navigation carries no scan metadata; facet terms simply
+        // match nothing until the library scan covers the file.
+        genre: String::new(),
+        character: String::new(),
         search: browser_index::normalize(&format!("{} {}", entry.name, entry.path.display())),
         tags,
     };

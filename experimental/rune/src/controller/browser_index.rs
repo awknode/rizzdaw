@@ -58,6 +58,13 @@ pub struct BrowserItem {
     pub channels: Option<u16>,
     pub bpm: Option<f64>,
     pub key: Option<String>,
+    /// Genre/character facets inferred by the shared catalogue model from
+    /// scoped tags, filenames and directories. They back `genre:`/`character:`
+    /// search terms; they are not display strings.
+    #[serde(default)]
+    pub genre: String,
+    #[serde(default)]
+    pub character: String,
     pub tags: Vec<String>,
     pub search: String,
 }
@@ -178,12 +185,50 @@ impl BrowserQuery {
         {
             return false;
         }
-        let text = normalize(text);
+        let text = normalize(&text.replace('♯', "#").replace('♭', "b"));
         if text.is_empty() {
             return true;
         }
         text.split_whitespace()
-            .all(|token| item.search.contains(token))
+            .all(|token| matches_term(item, token))
+    }
+}
+
+/// Scoped-term search with the shared rizz-vm catalogue semantics: a term
+/// carrying a recognized `field:` prefix matches the facet as a word set,
+/// `key:` compares whole key words (accidentals already normalized to ASCII
+/// on both sides), `type:` maps onto kind/category, and anything else -
+/// including unknown fields - falls back to free corpus containment exactly
+/// like the shared matcher.
+fn matches_term(item: &BrowserItem, term: &str) -> bool {
+    let Some((field, query)) = term.split_once(':') else {
+        return item.search.contains(term);
+    };
+    if query.is_empty() {
+        return item.search.contains(term);
+    }
+    let word_match = |values: &str| {
+        values
+            .split([' ', ',', ';'])
+            .any(|word| word.eq_ignore_ascii_case(query))
+    };
+    match field {
+        "key" => item.key.as_deref().is_some_and(word_match),
+        "genre" => !item.genre.is_empty() && word_match(&item.genre),
+        "character" => !item.character.is_empty() && word_match(&item.character),
+        "type" => {
+            let kind = query.strip_suffix('s').unwrap_or(query);
+            match kind {
+                "audio" => item.kind == ItemKind::Audio,
+                "loop" => item.kind == ItemKind::Audio && item.category == Category::Loop,
+                "oneshot" => item.kind == ItemKind::Audio && item.category == Category::OneShot,
+                "sample" => item.kind == ItemKind::Audio,
+                "midi" => item.kind == ItemKind::Midi,
+                "project" | "song" | "template" => item.kind == ItemKind::Project,
+                _ => item.search.contains(term),
+            }
+        }
+        _ => item.search.contains(term),
     }
 }
 
@@ -729,10 +774,12 @@ fn kind_for(path: &Path) -> ItemKind {
     }
 }
 
+/// Search normalization keeps `#` (key accidentals) and `:` (scoped query
+/// terms like `key:f#`); every other non-alphanumeric becomes a word break.
 pub fn normalize(text: &str) -> String {
     text.chars()
         .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '#' {
+            if c.is_ascii_alphanumeric() || c == '#' || c == ':' {
                 c.to_ascii_lowercase()
             } else {
                 ' '
@@ -751,15 +798,30 @@ pub fn normalize(text: &str) -> String {
 /// the scan root. Rune's OneShot category then derives from the shared
 /// unpitchedness judgment (`tuning` -> Unpitched): percussive filenames and
 /// kit folders are one-shots, everything else stays a plain sample.
-fn metadata_from_path(path: &Path, root: &Path) -> (Category, Option<f64>, Option<String>) {
+struct NameMetadata {
+    category: Category,
+    bpm: Option<f64>,
+    key: Option<String>,
+    genre: String,
+    character: String,
+}
+
+fn metadata_from_path(path: &Path, root: &Path) -> NameMetadata {
     let relative = path
         .strip_prefix(root)
         .unwrap_or(path)
         .to_string_lossy()
         .into_owned();
     let absolute = path.to_string_lossy().into_owned();
+    let fallback = |key, bpm| NameMetadata {
+        category: Category::Sample,
+        bpm,
+        key,
+        genre: String::new(),
+        character: String::new(),
+    };
     let Some(sample) = rizz_vm::browser::catalog::file(&absolute, &relative, false) else {
-        return (Category::Sample, None, None);
+        return fallback(None, None);
     };
     let category = if sample.category == "Loops" {
         Category::Loop
@@ -770,8 +832,13 @@ fn metadata_from_path(path: &Path, root: &Path) -> (Category, Option<f64>, Optio
     } else {
         Category::Sample
     };
-    let key = (!sample.key.is_empty()).then_some(sample.key);
-    (category, sample.bpm, key)
+    NameMetadata {
+        category,
+        bpm: sample.bpm,
+        key: (!sample.key.is_empty()).then_some(sample.key),
+        genre: sample.genre,
+        character: sample.character,
+    }
 }
 
 fn file_time_ms(metadata: &fs::Metadata) -> u64 {
@@ -797,7 +864,12 @@ fn make_item(path: PathBuf, metadata: &fs::Metadata, root: &Path) -> BrowserItem
         .map(|p| p.display().to_string())
         .unwrap_or_default();
     let kind = kind_for(&path);
-    let (category, bpm, key) = metadata_from_path(&path, root);
+    let metadata_extract = metadata_from_path(&path, root);
+    let (category, bpm, key) = (
+        metadata_extract.category,
+        metadata_extract.bpm,
+        metadata_extract.key,
+    );
     let mut item = BrowserItem {
         path,
         name,
@@ -812,6 +884,8 @@ fn make_item(path: PathBuf, metadata: &fs::Metadata, root: &Path) -> BrowserItem
         channels: None,
         bpm,
         key,
+        genre: metadata_extract.genre,
+        character: metadata_extract.character,
         tags: Vec::new(),
         search: String::new(),
     };
@@ -822,13 +896,17 @@ fn make_item(path: PathBuf, metadata: &fs::Metadata, root: &Path) -> BrowserItem
         item.sample_rate = Some(probe.sample_rate);
         item.channels = Some(probe.channels);
     }
-    item.search = normalize(&format!(
-        "{} {} {} {}",
-        item.name,
-        item.directory,
-        item.extension,
-        item.key.as_deref().unwrap_or_default(),
-    ));
+    item.search = normalize(
+        &format!(
+            "{} {} {} {}",
+            item.name,
+            item.directory,
+            item.extension,
+            item.key.as_deref().unwrap_or_default(),
+        )
+        .replace('♯', "#")
+        .replace('♭', "b"),
+    );
     item
 }
 
@@ -1214,31 +1292,33 @@ mod tests {
         let root = Path::new("/library");
         let extract = |relative: &str| metadata_from_path(&root.join(relative), root);
         // Shared extraction: BPM affixes, ASCII and Unicode keys, loop words.
-        let (category, bpm, key) = extract("Night Pad 128bpm C#m loop.wav");
-        assert_eq!(
-            (category, bpm, key.as_deref()),
-            (Category::Loop, Some(128.0), Some("C#m"))
-        );
+        let meta = extract("Night Pad 128bpm C#m loop.wav");
+        assert_eq!(meta.category, Category::Loop);
+        assert_eq!(meta.bpm, Some(128.0));
+        assert_eq!(meta.key.as_deref(), Some("C#m"));
         // Percussive filenames are one-shots through the shared unpitchedness
         // judgment, even without any Rune-specific token list.
-        assert_eq!(extract("Snare hit 03.wav").0, Category::OneShot);
+        assert_eq!(extract("Snare hit 03.wav").category, Category::OneShot);
         // Kit folders route through the shared Kits category to one-shots;
         // note the shared model matches whole words: "Kits" qualifies, a
         // pluralized "Kicks" directory does not - consistent everywhere.
-        assert_eq!(extract("Kits/Deep 808.wav").0, Category::OneShot);
-        assert_eq!(extract("Snare/Kicks Deep 808.wav").0, Category::OneShot);
+        assert_eq!(extract("Kits/Deep 808.wav").category, Category::OneShot);
+        assert_eq!(
+            extract("Snare/Kicks Deep 808.wav").category,
+            Category::OneShot
+        );
         // Loop categorization comes from the path, not only the file name.
-        assert_eq!(extract("Loops/Atmos Texture.wav").0, Category::Loop);
+        assert_eq!(extract("Loops/Atmos Texture.wav").category, Category::Loop);
         // Unicode accidentals survive; ambiguous multi-key names drop the key.
-        let (_, _, key) = extract("Pads/95bpm Bbm Glass loop.wav");
-        assert_eq!(key.as_deref(), Some("Bbm"));
-        let (_, _, key) = extract("Pads/Cm Fm Gm ambiguous.wav");
-        assert_eq!(key, None);
+        assert_eq!(
+            extract("Pads/95bpm Bbm Glass loop.wav").key.as_deref(),
+            Some("Bbm")
+        );
+        assert_eq!(extract("Pads/Cm Fm Gm ambiguous.wav").key, None);
         // The shared BPM window is wider than the legacy 40-240 clamp.
-        assert_eq!(extract("75bpm half-time loop.wav").1, Some(75.0));
+        assert_eq!(extract("75bpm half-time loop.wav").bpm, Some(75.0));
         // A pithed but keyless file stays an uncategorized sample, not a one-shot.
-        let (category, _, _) = extract("Pads/Atmos Pad.wav");
-        assert_eq!(category, Category::Sample);
+        assert_eq!(extract("Pads/Atmos Pad.wav").category, Category::Sample);
     }
 
     #[test]
@@ -1268,6 +1348,73 @@ mod tests {
         let mut items = vec![&item];
         sort_refs(&mut items, SortKey::Size, true);
         assert_eq!(items[0].size, 12);
+    }
+
+    #[test]
+    fn scoped_query_terms_use_shared_catalogue_semantics() {
+        let item =
+            |name: &str, key: &str, category: Category, genre: &str, character: &str| BrowserItem {
+                path: PathBuf::from(format!("/library/{name}")),
+                name: name.into(),
+                directory: "/library".into(),
+                extension: "wav".into(),
+                kind: ItemKind::Audio,
+                category,
+                bpm: Some(128.0),
+                key: (!key.is_empty()).then(|| key.to_owned()),
+                genre: genre.into(),
+                character: character.into(),
+                search: normalize(&format!("{name} /library wav {key}")),
+                ..Default::default()
+            };
+        let query = BrowserQuery::default();
+        let pad = item(
+            "glass pad 128bpm.wav",
+            "F#m",
+            Category::Loop,
+            "ambient",
+            "wide warm",
+        );
+        // key:/genre:/character: match as word sets, case-insensitively.
+        assert!(query.matches(&pad, "key:f#m"));
+        assert!(query.matches(&pad, "key:F#M"));
+        assert!(query.matches(&pad, "genre:ambient"));
+        assert!(query.matches(&pad, "character:wide"));
+        assert!(query.matches(&pad, "character:warm"));
+        // Word-set semantics are exact-word, not substring.
+        assert!(!query.matches(&pad, "key:f"));
+        assert!(!query.matches(&pad, "key:f#"));
+        assert!(!query.matches(&pad, "genre:ambi"));
+        // Unicode accidentals in the query normalize onto ASCII keys.
+        assert!(query.matches(&pad, "key:f♯m"));
+        // type: maps onto kind and category, plurals strip.
+        assert!(query.matches(&pad, "type:loop"));
+        assert!(query.matches(&pad, "type:loops"));
+        assert!(query.matches(&pad, "type:audio"));
+        assert!(!query.matches(&pad, "type:oneshot"));
+        let snare = item("snare hit.wav", "", Category::OneShot, "", "");
+        assert!(query.matches(&snare, "type:oneshot"));
+        assert!(query.matches(&snare, "type:oneshots"));
+        // Scoped terms compose conjunctively with free text.
+        assert!(query.matches(&pad, "glass key:f#m genre:ambient"));
+        assert!(!query.matches(&pad, "glass key:f#m genre:techno"));
+        // Unknown fields fall back to corpus containment, exactly like the
+        // shared matcher - they never silently match everything.
+        assert!(!query.matches(&pad, "bogusfield:glass"));
+        // Facet-less items simply do not match facet terms.
+        assert!(!query.matches(&snare, "genre:ambient"));
+    }
+
+    #[test]
+    fn scan_populates_facets_from_the_shared_model() {
+        let root = Path::new("/library");
+        let meta = metadata_from_path(
+            &root.join("Loops/ambient dusty glass 128bpm loop.wav"),
+            root,
+        );
+        assert_eq!(meta.category, Category::Loop);
+        assert!(meta.genre.split_whitespace().any(|w| w == "ambient"));
+        assert!(meta.character.split_whitespace().any(|w| w == "dusty"));
     }
 
     fn write_test_wav(path: &Path, frames: usize) {
