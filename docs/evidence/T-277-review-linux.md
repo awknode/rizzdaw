@@ -1154,3 +1154,13 @@ Keep private pending the uninstrumented release suite and native checks.
 
 Summary SHA-256 `699fe11afdff7a3011cfe03343c9d1bca27d10e9e1462470ca6b58f609f475f8`;
 audit `77e6c25d469089d21faa851ed01370fab7e33a085e32c67f89d0b8cc348bea62`.
+
+Test-only follow-up `c6595415` measures actual entry into the sustained
+loop. It exercises same-ID legato velocity changes, a 256-frame glide that
+finishes on the first or second sample of a block, a 328-frame unmute after
+a compatible swap and note-offs at either block edge. `cargo test --locked
+-p rizz-engine --lib -- forge_node:: --test-threads=1` passed 19/19 and
+`cargo clippy --locked -p rizz-engine --lib --tests -- -D warnings` passed.
+`bash scripts/check-windows-targets.sh msvc` also passed on Linux. Log
+SHA-256 values: `62d9730a6612190afe5ae4bedf01c172340f8f3d2001fc4a16ad2f0d7a54a471`
+and `49760b8bc1d63c91db8a2aa4d952b0fd58f02c563e92dfba1f1250eae085bc29`.
