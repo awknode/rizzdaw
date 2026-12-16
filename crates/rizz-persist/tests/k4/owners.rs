@@ -1,0 +1,129 @@
+//! Test-only guard for an unrelated save of a synth fixture (CR-draft-T-295).
+//! Bind raw tokens before deserializing the project. No catalog here: v2 is
+//! opaque. A score with an opaque source is one indivisible, keyed record.
+use super::k4;
+use rizz_score_wire::{Invalid, KEY, elements, entries, field};
+use std::collections::{BTreeMap, BTreeSet};
+use uuid::Uuid;
+
+pub const LIVE: &str = "org.rizzdaw.pattern";
+pub const FROZEN: &str = "org.rizzdaw.freeze";
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    Live,
+    Frozen,
+    Score(Uuid),
+}
+
+type Tokens<'a> = BTreeMap<(Uuid, Uuid, Uuid, Kind), &'a str>;
+
+fn required<'a>(object: &'a str, name: &str) -> Result<&'a str, Invalid> {
+    field(object, name)?.ok_or(Invalid)
+}
+
+fn id(object: &str, name: &str) -> Result<Uuid, Invalid> {
+    serde_json::from_str(required(object, name)?).map_err(|_| Invalid)
+}
+
+fn opaque(raw: &str) -> Result<bool, Invalid> {
+    if required(raw, "version")? == "1" {
+        // Leave v1 bodies to the existing reader. Do not impose K4 budgets.
+        if let Some(midi) = field(raw, "midi")?
+            && required(midi, "version")? != "1"
+        {
+            return Err(Invalid);
+        }
+        return Ok(false);
+    }
+    let status = k4::outer(raw.as_bytes(), |_| Ok(k4::Tone::Unknown))?;
+    Ok(matches!(status, k4::Status::Opaque(_)))
+}
+
+fn score_owner(score: &str) -> Result<Option<Kind>, Invalid> {
+    let device = id(score, "device")?;
+    let _: rizz_core::document::Blake3Hex =
+        serde_json::from_str(required(score, "renderKey")?).map_err(|_| Invalid)?;
+    if required(score, "version")? != "1" {
+        return Err(Invalid);
+    }
+    let mut sources = BTreeSet::new();
+    let mut retain = false;
+    for entry in entries(score)? {
+        let fields = required(entry, "passthrough")?;
+        if !sources.insert(id(entry, "id")?)
+            || field(fields, KEY)?.is_some()
+            || field(fields, FROZEN)?.is_some()
+        {
+            return Err(Invalid);
+        }
+        // Keep checking later entries even after the first opaque source.
+        retain |= opaque(required(fields, LIVE)?)?;
+    }
+    Ok(retain.then_some(Kind::Score(device)))
+}
+
+pub fn tokens(text: &str) -> Result<Tokens<'_>, Invalid> {
+    let project = required(text, "project")?;
+    let project_id = id(project, "id")?;
+    let mut tracks = BTreeSet::new();
+    let mut clips = BTreeSet::new();
+    let mut found = Tokens::new();
+    elements(required(project, "tracks")?, |track| {
+        let track_id = id(track, "id")?;
+        if !tracks.insert(track_id) {
+            return Err(Invalid);
+        }
+        elements(required(track, "clips")?, |clip| {
+            let clip_id = id(clip, "id")?;
+            if !clips.insert(clip_id) {
+                return Err(Invalid);
+            }
+            let (kind, raw) = match (field(clip, LIVE)?, field(clip, FROZEN)?, field(clip, KEY)?) {
+                (None, None, None) => return Ok(()),
+                (Some(raw), None, None) => (opaque(raw)?.then_some(Kind::Live), raw),
+                (None, Some(raw), None) => (opaque(raw)?.then_some(Kind::Frozen), raw),
+                (None, None, Some(raw)) => (score_owner(raw)?, raw),
+                _ => return Err(Invalid),
+            };
+            if let Some(kind) = kind {
+                found.insert((project_id, track_id, clip_id, kind), raw);
+            }
+            Ok(())
+        })
+    })?;
+    Ok(found)
+}
+
+// Restore only semantically untouched data and verify the actual output.
+// Never use byte offsets from the source or match repeated values by text.
+pub fn restore(source: &str, candidate: &str) -> Result<String, Invalid> {
+    let originals = tokens(source)?;
+    let current = tokens(candidate)?;
+    if !originals.keys().eq(current.keys()) {
+        return Err(Invalid);
+    }
+    let mut spans = Vec::new();
+    for (owner, span) in current {
+        let raw = originals[&owner];
+        let value = |s: &str| serde_json::from_str::<serde_json::Value>(s).map_err(|_| Invalid);
+        if value(raw)? != value(span)? {
+            return Err(Invalid);
+        }
+        let start = span.as_ptr().addr() - candidate.as_ptr().addr();
+        spans.push((start, span.len(), raw));
+    }
+    spans.sort_unstable_by_key(|&(start, _, _)| start);
+    let mut result = String::with_capacity(candidate.len());
+    let mut cursor = 0;
+    for (start, len, raw) in spans {
+        result.push_str(candidate.get(cursor..start).ok_or(Invalid)?);
+        result.push_str(raw);
+        cursor = start + len;
+    }
+    result.push_str(&candidate[cursor..]);
+    if tokens(&result)? != originals {
+        return Err(Invalid);
+    }
+    Ok(result)
+}
