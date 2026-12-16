@@ -1164,3 +1164,46 @@ a compatible swap and note-offs at either block edge. `cargo test --locked
 `bash scripts/check-windows-targets.sh msvc` also passed on Linux. Log
 SHA-256 values: `62d9730a6612190afe5ae4bedf01c172340f8f3d2001fc4a16ad2f0d7a54a471`
 and `49760b8bc1d63c91db8a2aa4d952b0fd58f02c563e92dfba1f1250eae085bc29`.
+
+## Sustained voices · release `c6595415` · 2026-12-16
+
+`nl1-held-release-c65954157e` ran all nine commands from `386acf27` on
+`c65954157eaba64563c5e9c65a127c99681bad56`, tree
+`749b1e89d64490cceeb832ccf68f2e80d152c038`. The frame counter compiles
+only into unit tests. The unchanged release benchmark ran with 48 kHz,
+480-frame blocks and 32 warmups. `cargo fmt --all -- --check` and
+`cargo clippy --locked --release -p rizz-dsp -p rizz-engine --all-targets -- -D warnings`
+passed. DSP 43, Forge node 19, engine integration 77, stereo and partition
+checks 2, pooled tail 1: 142 passed, one unrelated profiling test ignored.
+All 24 alias results matched `386acf27`. All 432,416 frozen channel samples
+and 20 allocation-guarded partitions matched their reference bytes.
+
+`cargo run --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf -- forge`
+produced 600 callbacks per row. Durations below are wall milliseconds.
+
+| Fixture / pass | Offline × | Core % | Mean | p95 | p99 | p99.9 | Max | ≥10 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| J1 1 | 45.402 | 2.118 | 0.211788 | 0.258081 | 0.321650 | 0.774165 | 0.774165 | 0 |
+| J1 2 | 27.521 | 2.993 | 0.299348 | 0.287266 | 4.256510 | 12.233973 | 12.233973 | 1 |
+| J1 3 | 41.928 | 2.384 | 0.238430 | 0.282798 | 0.562729 | 4.764658 | 4.764658 | 0 |
+| Heavy 1 | 1.425 | 76.469 | 7.646933 | 14.320825 | 21.223172 | 31.927623 | 31.927623 | 69 |
+| Heavy 2 | 1.454 | 73.350 | 7.335021 | 10.543840 | 16.369938 | 27.178794 | 27.178794 | 38 |
+| Heavy 3 | 1.446 | 74.701 | 7.470087 | 11.695608 | 17.723654 | 32.042536 | 32.042536 | 56 |
+
+`cargo test --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf forge_callback_tail -- --ignored --nocapture --test-threads=1`
+pooled 20 windows separately for each fixture. Nearest-rank percentiles:
+
+| Fixture | p95 ms | p99 ms | p99.9 ms | Max ms | ≥10 ms / 12,000 |
+|---|---:|---:|---:|---:|---:|
+| J1 | 0.273499 | 1.186653 | 5.894496 | 15.875975 | 3 |
+| Heavy | 10.447138 | 16.559219 | 28.891062 | 43.871705 | 709 |
+| Dry | 6.240831 | 10.192634 | 21.401162 | 37.799333 | 126 |
+
+J1 met the 5% mean core budget 3/3 and the 40× throughput target 2/3.
+Heavy missed 163/1,800 ordinary and 709/12,000 pooled callbacks. The prior
+`386acf27` measurements were 77 and 179. The runs were not interleaved, so
+those differences cannot isolate a cause. All three ordinary Heavy windows
+exceeded the deadline at p95. Keep this trial private; V13 remains open.
+
+Measurements SHA-256 `6c3c69f6254d6cc66bde63a911d60774492f82d0f29124d4c98e8cfd944e4ba6`;
+audit `ce53a97c3d5a34b4b0e161c74b07163a724a2ca8f672e775c663277c4c7f8c88`.
