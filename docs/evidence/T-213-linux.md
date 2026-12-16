@@ -97,6 +97,22 @@ capture](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7780236719)
 to check project identity and localize the discrepancy. Receipt SHA-256
 `ab9fa59b55712fd65bac1e3df8cf48f1696b0001f7d8a13a7bf1c3ee793d317c`.
 
+### Paper Lanterns input isolation
+
+The pinned `df1138e6086970f08d5e6d0d6720a3231d2ad3cb5ad4e5a9c13c30ea423136be`
+project distinguishes this song from both matching controls. Counting
+placements without `org.rizzdaw.pattern` gives 857/857 at 48 kHz in Gravity
+and 334/334 in Neon Cathedral. For Paper Lanterns all 36 such placements
+use other rates: 15 at 22,050 Hz, six at 18,000, seven at 16,200 and eight
+at 19,200. The first piano placement starts at tick zero (`Felt 01.wav`).
+
+The 25 original files are mono PCM16, 11,418,103 input frames total. At
+48 kHz the sum of the individually rounded-up lengths is 35,367,624 frames.
+The experiment's substitutions cover `rizz-dsp` and `rizz-engine`. Sample
+rate conversion in `rizz-media` uses a separate sinc implementation. Compare
+file, decoded PCM and resampled PCM digests before attributing any drift to
+the conversion stage.
+
 ## Next checks and owner decision
 
 Use the [matching MSVC capture](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7757286185)
