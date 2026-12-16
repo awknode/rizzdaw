@@ -3,8 +3,15 @@
 use super::*;
 use crate::alloc_guard::assert_no_alloc;
 
+// Preserve the flat history of the original scalar implementation.
+struct Reference {
+    input: [f64; 121],
+    shaped: [f64; 644],
+    dc: f64,
+}
+
 fn scalar(
-    ch: &mut Channel,
+    ch: &mut Reference,
     x: f32,
     filters: &Filters,
     block: &ParamBlock,
@@ -66,9 +73,13 @@ fn stereo_bits_and_history_across_all_quality_transitions() {
     let filters = Filters::new();
     // All six directed transitions, including reversals inside the 240-frame
     // fade. Reset with both a live tail and an unfinished fade on each pass.
-    for chunk in [31, 1, 257] {
+    for chunk in [31, 1, 257, 7, 8, 9, 480] {
         assert_no_alloc(|| p.reset());
-        let mut reference = [Channel::new(), Channel::new()];
+        let mut reference: [Reference; 2] = std::array::from_fn(|_| Reference {
+            input: [0.; 121],
+            shaped: [0.; 644],
+            dc: 0.,
+        });
         let mut weights = [Smoother::new(0., 240); 3];
         let mut start = 0;
         for (curve, (mode, len)) in [
@@ -112,11 +123,12 @@ fn stereo_bits_and_history_across_all_quality_transitions() {
             }
             for (ch, expected) in p.channels.iter().zip(&reference) {
                 assert_eq!(ch.dc.to_bits(), expected.dc.to_bits());
-                assert_eq!(ch.input.map(f64::to_bits), expected.input.map(f64::to_bits));
-                assert_eq!(
-                    ch.shaped.map(f64::to_bits),
-                    expected.shaped.map(f64::to_bits)
-                );
+                for (i, &sample) in expected.input.iter().enumerate() {
+                    assert_eq!(ch.input[i].to_bits(), sample.to_bits());
+                }
+                for (i, &sample) in expected.shaped.iter().enumerate() {
+                    assert_eq!(ch.shaped[i % 4][i / 4].to_bits(), sample.to_bits());
+                }
             }
             assert_eq!(p.weights, weights);
             start += len;
