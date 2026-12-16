@@ -6,7 +6,7 @@ import struct
 import unittest
 from unittest.mock import Mock, patch
 
-from evaluate import clean, configuration, recipe_hash, report, run_session, score
+from evaluate import clean, configuration, recipe_hash, report, run_session, score, selected_tasks
 from grading import TASKS, grade, kick_grid
 from workspace import STEMS, Workspace, decode, encode, rendered_wav, schemas, validate
 
@@ -383,6 +383,28 @@ class Replay(unittest.TestCase):
         self.assertTrue(report(group, 'deepseek-flash', True)['summary']['j3']['gate'])
         self.assertFalse(report(group, 'astra', True)['summary']['j3']['gate'])
         self.assertFalse(report(group[1:], 'deepseek-flash', True)['summary']['j3']['gate'])
+
+    def test_nl1_scope_excludes_unrelated_trials(self):
+        self.assertEqual(selected_tasks('nl1', 'deepseek-flash'), ['j3', 'j7'])
+        self.assertEqual(selected_tasks('nl1', 'astra'), ['j3'])
+        with self.assertRaisesRegex(ValueError, 'no_nl1_gate_for_profile'):
+            selected_tasks('nl1', 'custom')
+        self.assertEqual(selected_tasks('j3', 'deepseek-flash'), ['j3'])
+        self.assertEqual(selected_tasks('all', 'custom'), list(TASKS))
+
+    def test_same_archive_scores_each_journey_separately(self):
+        group = [drop() for _ in range(5)] + [routing()[0] for _ in range(5)]
+        group[0]['blocked'] = group[5]['blocked'] = 'endpoint_failure'
+        summary = report(group, 'deepseek-flash', True)['summary']
+        self.assertEqual({k: (v['passed'], v['runs'], v['gate']) for k, v in summary.items()},
+                         {'j3': (4, 5, True), 'j7': (4, 5, True)})
+        group[6]['blocked'] = 'endpoint_failure'
+        summary = report(group, 'deepseek-flash', True)['summary']
+        self.assertTrue(summary['j3']['gate'])
+        self.assertFalse(summary['j7']['gate'])
+        replay = report(group, 'deepseek-flash')['summary']
+        self.assertIsNone(replay['j3']['gate'])
+        self.assertIsNone(replay['j7']['gate'])
 
     def test_bounded_arguments(self):
         files = {'Kick.wav'}
