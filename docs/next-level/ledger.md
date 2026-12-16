@@ -11,9 +11,10 @@ The diff consists of 18 files under `docs/next-level/` only.
 
 The owner approved CR **scope** for V0 (Forge placement), M0 (modulators),
 X0 (built-in batch), K4 (pattern v2) and G0 (style packs). Each still needs
-its draft, review, checks and integration record. Q4/Q8, Q6, T1, T3 and U9
-require separate owner decisions on PR #2. Q4 is draft only. U9 remains
-parked; the Windows agent owns Rune.
+its draft, review, checks and integration record. On 2026-12-16 the owner
+approved the Q4 experiment only and Q6 hardware probes only. Q8, a change
+to reference hashes, driver changes, T1 and T3 require separate approval.
+The Windows agent owns Rune.
 
 ### Baseline on 8894eaf, before any card
 
@@ -87,7 +88,7 @@ scheduled separately, at most four jobs across the host.
 | Q1 | T-210 | I | A | accepted | [Independent review](../evidence/T-210-review-linux.md) `a94ba05` → `b4f9aca` + locks `f7741f7`; both locked gates check the separate manifests; 6 perf tests and 16 standalone journeys passed |
 | Q2 | T-211 | F → A | A | review | [Re-review](../evidence/T-211-review-linux.md) `b204ff3` separate post-play and first-packet slopes. Shared process probes `a5f84cdf`, output callback and PCM validation `a2d29feb` → `ff8524f5`. Both 150-cycle runs require WASAPI evidence |
 | Q3 | T-212 | F | A | accepted | Linux: `28743e5`, pins `bf13256`, [approval](../evidence/T-212-review-linux.md) `215cd3a`; 74 pristine, 9 pinned at `fa8e817`. Native WASAPI priority checks remain open |
-| Q4 | T-213 | A | A | blocked | Math policy proposed; awaiting owner decision |
+| Q4 | T-213 | A | A | active | Owner authorized the isolated experiment in [draft T-213](https://github.com/mojomast/rizzdaw/blob/d5a202d6273ce5c79196dd8a6ec57c0fc591a62f/docs/changes/CR-draft-T-213.md). Q8 and hash changes remain gated. |
 | Q5 | T-214 | F | F | accepted | Instrumentation: `41eb63e`, help `20c6107`, [real report](../evidence/T-214-linux.md) `a507d16`, [re-review](../evidence/T-214-review-linux.md) `88bf824` → `f0fe11f`. Null run correctly rejected. Physical WASAPI gate open |
 | Q7 | T-215 | F → A | F + A | accepted | Recorder and saved-take journey `28f3cfb`; [approval](../evidence/T-215-review-linux.md) `1f55cfb`, merged `fad2df8`. Merged GUI journeys passed 18/18 at `fa8e817`, including both Q7 cases |
 | V0 | T-216 | A | A | accepted | [Sign-off](../evidence/T-216-review-linux.md) `9092e50`, `4d8ebd5` + `9425809`; [CR-014](../changes/CR-014.md) |
@@ -354,7 +355,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | M4 | T-283 | lead | Studio | accepted | [Desktop automation](../evidence/T-283-review-linux.md) `54e29ea` → `500b861`: 108 tests passed. Selector, interpolation, verified print and undo, reopen, replacement and cache reclamation covered |
 | V10 | T-284 | F → A | lead | accepted | `3af998cc` → `26f2a919`. [Four reviewed pages and guarded drafts](../evidence/T-284-review-linux.md) passed; 135 host checks passed on `901a40a5`, two external fixtures ignored |
 | A7 | T-285 | lead | Audio | accepted | [Sound design review](../evidence/T-285-review-linux.md) `a9c84a4`: 154 passed, one ignored. All eight interior rates passed. Activation beat diagnostic remains biased. |
-| G1 | T-286 | Studio + lead | A | active | `ba57369b` → `58ca3a32`. [Both J2 drops](../evidence/T-286-pressure-linux.md) passed, repeated masters identical. Welcome preview and cancellation passed on `901a40a5`. Human genre listening pending |
+| G1 | T-286 | Studio + lead | A | review | `ba57369b` → `58ca3a32`. [Both J2 drops](../evidence/T-286-pressure-linux.md) passed, repeated masters identical. Welcome preview and cancellation passed on `901a40a5`. Owner confirmed the genre for both drops. Native editability check pending. |
 | A6 | T-287 | Studio → Effects | lead + Audio | active | `d16fb0d8` → `cde7f81d`. Scripted [J3](../evidence/T-286-pressure-linux.md) and [J7](../evidence/T-287-routing-linux.md) passed. `c20431bc` → `03eea8da`: 35 offline tests; one NL1 archive per profile. Actual model trials outstanding |
 | A9 | T-288 | F → A | lead | accepted | [CR-018](../changes/CR-018.md) `a39a63ca` → `9ce1b459`. [Saved-copy review](../evidence/T-288-review-linux.md): 24 Python tests, 7 release workshop tests, both real stdio probes and stale suggestion checks passed |
 | A8 | T-289 | Effects + lead | Audio + Studio | review | NL2 only, `95f6477a` from `068d7811`. Eight dry-run plans matched the fixture; all eight compressed copies reopened as no-ops on `1825da79` |
@@ -1521,3 +1522,16 @@ referred to `normalize` after extraction. `2f9285eb` → `58258561` compares
 both complete orderings of 128 presets independently. Effects reviewed the
 test; formatting and `git diff --check` passed. Both registry configurations
 need the corrected UI and strict lint results before handoff.
+
+### Owner decisions · 2026-12-16
+
+- G1: the owner confirmed both drops of Pressure Lock, seed 7, PCM24 SHA-256
+  `2912c7679eb3d5efaad7c4b30a65bd4d2930f0299a90b432d4a37568b2749f4e`.
+  Windows should verify that patterns, Forge patches, modulators and the mix
+  remain editable through save and reopen.
+- Q4: compare an isolated experiment against the baseline on Linux and
+  Windows. Retain all production math and render references. Q6: probe the
+  current device path only; a 480-frame result cannot pass the 256-frame gate.
+- The Windows host has physical output, a safe test input, two displays and
+  a human helper. MIDI hardware is unconfirmed. The owner requested a separate
+  host for model testing with its usual models. Paid trials were not authorized.
