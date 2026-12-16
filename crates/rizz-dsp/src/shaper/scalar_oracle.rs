@@ -14,13 +14,12 @@ fn scalar(
     ch: &mut Reference,
     x: f32,
     filters: &Filters,
-    block: &ParamBlock,
+    curve: usize,
+    controls: [f32; 4],
     weights: [f32; 3],
     hp_a: f64,
 ) -> f32 {
-    let curve = block.get(CURVE) as usize;
-    let drive = f64::from(db_to_lin(block.get(DRIVE)));
-    let bias = f64::from(block.get(BIAS));
+    let [drive, bias, output, mix] = controls.map(f64::from);
     let offset = if curve == 3 { bias.tanh() } else { 0. };
     let shape = |v: f64| transfer(curve, drive * v, bias) - offset;
     ch.input.rotate_right(1);
@@ -47,8 +46,8 @@ fn scalar(
     if ch.dc.abs() < 1e-30 {
         ch.dc = 0.;
     }
-    // 75% wet, unity output.
-    (ch.input[120] * 0.25 + high * 0.75).clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32
+    (ch.input[120] * (1. - mix) + high * output * mix)
+        .clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32
 }
 
 fn signal(n: usize) -> f32 {
@@ -113,7 +112,8 @@ fn stereo_bits_and_history_across_all_quality_transitions() {
                     .iter_mut()
                     .zip([(signal(n), l), (signal(3 * n + 17), r)])
                 {
-                    let expected = scalar(ch, input, &filters, &block, w, p.hp_a);
+                    let controls = [db_to_lin(block.get(DRIVE)), 0.375, 1., 0.75];
+                    let expected = scalar(ch, input, &filters, curve, controls, w, p.hp_a);
                     assert_eq!(
                         actual.to_bits(),
                         expected.to_bits(),
@@ -133,5 +133,51 @@ fn stereo_bits_and_history_across_all_quality_transitions() {
             assert_eq!(p.weights, weights);
             start += len;
         }
+    }
+}
+
+#[test]
+fn interrupted_controls_match_scalar_across_packet_edges() {
+    let mut p = new_shaper();
+    p.set_sample_rate(48_000, 480);
+    let block = ParamBlock::from_descs(params());
+    block.set(CURVE, 3.);
+    let mut reference: [Reference; 2] = std::array::from_fn(|_| Reference {
+        input: [0.; 121],
+        shaped: [0.; 644],
+        dc: 0.,
+    });
+    let filters = Filters::new();
+    // 20 ms ramps at 48 kHz. Exercise the asymmetric bias offset while
+    // interrupting all four controls, then let the last ramp finish.
+    let mut ramps = [Smoother::new(0., 960); 4];
+    let mut start = 0;
+    let lengths = [247, 7, 8, 9, 15, 16, 17, 31, 481, 1133];
+    for (i, len) in lengths.into_iter().enumerate() {
+        let targets = if i % 2 == 0 {
+            [3., -0.75, -9., 27.]
+        } else {
+            [14., 0.5, 3., 93.]
+        };
+        for (index, value) in [DRIVE, BIAS, OUTPUT, MIX].into_iter().zip(targets) {
+            block.set(index, value);
+        }
+        let [drive, bias, output, mix] = targets;
+        let linear = [db_to_lin(drive), bias, db_to_lin(output), mix * 0.01];
+        for (ramp, value) in ramps.iter_mut().zip(linear) {
+            ramp.set_target(value);
+        }
+        let mut left: Vec<_> = (start..start + len).map(signal).collect();
+        let mut right: Vec<_> = (start..start + len).map(|n| signal(3 * n + 7)).collect();
+        assert_no_alloc(|| p.process(&mut left, &mut right, len, &block));
+        for (n, (l, r)) in (start..).zip(left.into_iter().zip(right)) {
+            let controls = ramps.each_mut().map(Smoother::next_value);
+            let pair = [(signal(n), l), (signal(3 * n + 7), r)];
+            for (ch, (input, sample)) in reference.iter_mut().zip(pair) {
+                let expected = scalar(ch, input, &filters, 3, controls, [0., 0., 1.], p.hp_a);
+                assert_eq!(sample.to_bits(), expected.to_bits(), "frame {n}");
+            }
+        }
+        start += len;
     }
 }
