@@ -2139,3 +2139,12 @@ The published `5cb2f0dc` predates this follow-up. U2 remains one accepted card.
 the same `8c8452d5` tree, five isolated passes and two grouped passes. This
 closes the Sampler test follow-up. The same-generation seek issue is separate:
 Windows confirmed that transport position advances during compensation padding.
+
+### V13 · sustained voices release · 2026-12-16
+
+The [private release trial](../evidence/T-277-review-linux.md) at `c6595415`
+passed 142 tests with one ignored, all stereo and alias comparisons, and the
+four Windows-target compilation checks on Linux. J1 reached 40× offline in
+two of three runs. Heavy exceeded the 10 ms budget in 163/1,800 ordinary and
+709/12,000 pooled callbacks. V13 stays open. The verified preview remains
+`5cb2f0dc` at 58/64 NL1 cards.

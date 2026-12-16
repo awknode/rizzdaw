@@ -1207,3 +1207,10 @@ exceeded the deadline at p95. Keep this trial private; V13 remains open.
 
 Measurements SHA-256 `6c3c69f6254d6cc66bde63a911d60774492f82d0f29124d4c98e8cfd944e4ba6`;
 audit `ce53a97c3d5a34b4b0e161c74b07163a724a2ca8f672e775c663277c4c7f8c88`.
+
+`bash scripts/check-windows-targets.sh gnu` passed all three Linux-hosted
+Windows GNU checks: workspace, performance harness and GUI journeys, each
+with `--all-targets`. Together with the MSVC subset above, all four metadata
+checks passed at `c6595415`. Native execution of this private trial is unverified.
+GNU log SHA-256 `e2ead93e6f9ad60b955cae090f9e9c88f8bfa19f79ae96539043fc381ee8ca82`;
+joint audit `edd83fa4d779049542d334277b9e142cf58b3c550e2aa54fe87fe0a95e204bd1`.
