@@ -17,12 +17,22 @@ For [Tidal Glass](ambient/README.md), [Receipt Drawer](lofi/README.md) and
 CLI built from the same checkout. Seed 8 exercises the alternate phrases.
 
 ```sh
-python3 -B examples/styles/check_g5.py "$CLI" --seed 7
-python3 -B examples/styles/check_g5.py "$CLI" --directory --seed 8
+python3 -B examples/styles/check_g5.py "$CLI" --compare --seed 7
+python3 -B examples/styles/check_g5.py "$CLI" --compare --seed 8
 ```
 
-The default uses the embedded packs; `--directory` rebuilds from `style.json`.
-Both check the master span, integrated loudness, peak ceiling, clipping,
+`--compare` builds each song twice: once with `new-song` and once from
+`style.json` using `generate.py`'s `--unity-backing` option. It checks the
+complete set of backing WAVs by content, then compares the master bytes over
+the authored bars. To build just the directory version with matching dry
+levels, use `python3 -B examples/styles/generate.py "$CLI" examples/styles/lofi Drawer --seed 7 --unity-backing`.
+The original directory generator prints mono synth parts through a centered
+track. That lowers the fallback WAV by 3.01 dB per channel. Unity mode prints
+each side at full level so the song applies its own pan law once.
+
+Without `--compare`, the checker uses the embedded packs by default;
+`--directory` checks the original directory rendering. All modes check
+the master span, integrated loudness, peak ceiling, clipping,
 spectral tilt and sub correlation. The last uses the same 20–120 Hz band as
 `critique`, an approximation for the 90/100 Hz targets. The printed dip
 estimate needs separate review: Tidal Glass has no drums, Receipt Drawer has

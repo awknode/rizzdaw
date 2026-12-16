@@ -46,7 +46,7 @@ def canonical(doc, seed):
     return replace(doc)
 
 
-def build(cli, pack_dir, seed, folder):
+def build(cli, pack_dir, seed, folder, *, unity_backing=False):
     plan = json.loads(run(cli, 'style', '--generate', pack_dir, '--seed', str(seed)))
     pack = plan['pack']
     bpm = pack['meta']['bpm']['default']
@@ -99,8 +99,14 @@ def build(cli, pack_dir, seed, folder):
             wav.setparams((1, 2, 48000, 0, 'NONE', ''))
             wav.writeframes(bytes(frames * 2))
         media, _ = probe(tmp)
-        solo = track('Solo', [clip(row, media, ticks, 0)])
-        path = write('solo', project([solo], [media]))
+        if unity_backing:
+            # The synth is mono. Render one copy at unity on each side so the
+            # real track, like new-song, applies the pan law just once.
+            voices = [dict(track(name, [clip(row, media, ticks, 0)]), pan=pan)
+                      for name, pan in [('Left', -1), ('Right', 1)]]
+        else:
+            voices = [track('Solo', [clip(row, media, ticks, 0)])]
+        path = write('solo', project(voices, [media]))
         run(cli, 'render', path, file, '--rate', '48000')
         path.unlink()
         tmp.unlink()
@@ -184,5 +190,7 @@ if __name__ == '__main__':
     parser.add_argument('pack', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--seed', type=int, default=0)
+    parser.add_argument('--unity-backing', action='store_true',
+                        help='print dry stereo synth backings at the same level as new-song')
     args = parser.parse_args()
-    print(build(args.cli, args.pack, args.seed, args.output))
+    print(build(args.cli, args.pack, args.seed, args.output, unity_backing=args.unity_backing))
