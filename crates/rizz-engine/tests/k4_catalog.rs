@@ -3,6 +3,8 @@
 mod common;
 #[path = "../../rizz-score-wire/tests/k4/mod.rs"]
 mod k4;
+#[path = "../../rizz-score-wire/tests/k4/project_v1.rs"]
+mod project_v1;
 
 use common::*;
 use k4::Status;
@@ -86,6 +88,7 @@ fn opaque_is_reserved_for_structurally_valid_missing_names() {
         );
         let midi = rizz_score_wire::field(&outer, "midi").unwrap().unwrap();
         assert_eq!(k4::inner(midi.as_bytes(), resolve), Err(Invalid));
+        assert_eq!(project_v1::unexpressed(outer.as_bytes(), resolve), Ok(None));
     }
     for tone in [
         r#"{"preset":"Silk","patch":{}}"#,
@@ -144,9 +147,12 @@ fn partial_and_empty_overrides_keep_wire_shape_and_v1_audio() {
             runtime = nova.edited(patch).unwrap();
         }
         // Explicit v1 compatibility projection, before any render key exists.
-        let mut projected: Value = serde_json::from_str(token).unwrap();
-        projected["version"] = json!(1);
-        projected["midi"]["version"] = json!(1);
+        let v1 = project_v1::unexpressed(token.as_bytes(), resolve)
+            .unwrap()
+            .unwrap();
+        let projected: Value = serde_json::from_str(&v1).unwrap();
+        assert_eq!(projected["version"], 1);
+        assert_eq!(projected["midi"]["version"], 1);
         assert_eq!(
             projected["midi"]["tone"],
             serde_json::from_str::<Value>(raw).unwrap()

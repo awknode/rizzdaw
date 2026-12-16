@@ -1,5 +1,7 @@
 //! Isolated wire experiment. Hook outcomes are supplied by each case, not a catalog.
 mod k4;
+#[path = "k4/project_v1.rs"]
+mod project_v1;
 
 use k4::{Status, Tone, inner, outer};
 use rizz_score_wire::Invalid;
@@ -95,6 +97,49 @@ fn only_validated_expression_free_midi_can_downgrade() {
         r#""pressure":[{"tick":0,"value":0}]"#,
     ] {
         assert_eq!(decision(&with(zero)), Ok(false));
+    }
+}
+
+#[test]
+fn v1_projection_changes_only_the_two_version_spans() {
+    use project_v1::unexpressed;
+    let shape = |v| {
+        format!(
+            r#"{{ "midi":{{"tone":{{"preset":"N\u006fva","patch":{{"cutoff":2}}}},
+            "bars":2,"step":240,"root":2,"scale":"Minor","notes":[{NOTE}],
+            "v\u0065rsion" : {v}}}, "instrument":"synth", "version":{v} }}"#
+        )
+    };
+    let input = shape(2);
+    assert_eq!(
+        unexpressed(input.as_bytes(), |_| Ok(Tone::Validated)),
+        Ok(Some(shape(1)))
+    );
+    assert_eq!(
+        unexpressed(input.as_bytes(), |_| Ok(Tone::Unknown)),
+        Ok(None)
+    );
+    assert_eq!(
+        unexpressed(input.as_bytes(), |_| Err(Invalid)),
+        Err(Invalid)
+    );
+    assert_eq!(
+        unexpressed(SLIDE.as_bytes(), |_| Ok(Tone::Validated)),
+        Ok(None)
+    );
+    assert_eq!(
+        unexpressed(shape(3).as_bytes(), |_| unreachable!()),
+        Ok(None)
+    );
+    for extra in [
+        r#""pressure":[{"tick":0,"value":0}]"#,
+        r#""pitch":[{"tick":2,"cents":0}]"#,
+    ] {
+        let expressed = input.replace(NOTE, &with(extra));
+        assert_eq!(
+            unexpressed(expressed.as_bytes(), |_| Ok(Tone::Validated)),
+            Ok(None)
+        );
     }
 }
 
