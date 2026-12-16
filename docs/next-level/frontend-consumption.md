@@ -83,6 +83,32 @@ failed apply. Recheck the target at `request()` and at completion, verify
 the shadow print and publish the audio and patch together. Ordinary Open
 still plays the compatibility backing; native playback requires trust.
 
+**Applying a prepared Forge edit.** Follow the [worker](../../apps/rizzdaw-cli/src/forge.rs)
+and [completion handler](../../apps/rizzdaw/src/media/forge.rs) when adapting
+`controller/forge.rs`:
+
+1. Capture the project path, document snapshot, edit generation, view ticket
+   and media cache identity. Resolve the verified original, then render to
+   a fresh path on a worker. Keep the score, render key, new media ID, WAV
+   hash and decoded audio from **one** publication. A matching filename,
+   duration or hash alone cannot bind audio to an edited score.
+2. Keep the wrapper clip ID, name, color and unrelated extensions. When
+   the worker finishes, wait for the active undo gesture to end. Reject
+   a closed ticket, a changed binding or cache, or a stale input/output
+   [receipt](../../apps/rizzdaw-cli/src/forge/receipt.rs). Cancellation can
+   invalidate a result immediately even while a file read is in progress.
+3. Commit the track and media together as one history entry. Only a successful
+   commit takes ownership of the WAV and its cache entry. Keep the old media
+   available for undo. On failure keep the user's draft and prior playback.
+
+Test a missing new WAV between worker completion and save, an edit during
+render, a cancelled ticket and an existing destination. Check the previous
+project bytes and backing, then retry and reopen through both trust modes.
+The [current receipt limitations](../evidence/T-284-review-linux.md#scope)
+matter for cleanup: an error acquiring a receipt can leave an orphan, and
+the identity check and unlink are separate. Use a trusted project folder
+and never delete a path solely because its name resembles a generated print.
+
 | Feature | Existing projection | Semantic actions and identity | Desktop controller path | Status, coupling and integration dependencies |
 |---|---|---|---|---|
 | Forge editor and presets | [forge](../../crates/rizz-vm/src/forge.rs): `Draft`, `Inputs`, `Preset`, `Mapping`; [analysis](../../crates/rizz-vm/src/forge/analysis.rs) `Frames`, `Response` | `Draft::select`, `set_plain`, `performance`, `wobble_rate` edit a draft. `Action::Apply(Request)` carries `Target { track: TrackId, slot: DeviceId, revision }`, body, replace flag, last touch and optional grit; `Cancel` discards work before publication. | [Panel](../../apps/rizzdaw/src/windows/forge.rs) `choose_preset` / `resolve_apply` → [Session::commit_forge_patch](../../apps/rizzdaw/src/session.rs) → [print_forge_patch / poll_forge](../../apps/rizzdaw/src/media/forge.rs) | **Draft reusable.** Window binding, preview cache and replacement guards are app-owned. Requires registry/patch validation, saved editable project, verified media and `PatchTicket`; retain draft on failure, Undo after publication. |
