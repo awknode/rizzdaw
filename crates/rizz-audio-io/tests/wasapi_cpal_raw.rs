@@ -3,6 +3,8 @@
 //! with no rizz-audio-io controller, null driver or renderer involvement.
 //! A leak here is inside vendored cpal (or the OS); a clean result points at
 //! the controller layer.
+//! Each case runs in a fresh process: closing handles from a preceding
+//! test can move a process-wide count in either direction during a run.
 //!
 //! ```sh
 //! cargo test -p rizz-audio-io --test wasapi_cpal_raw -- --ignored --nocapture --test-threads=1
@@ -17,6 +19,48 @@ use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{InputCallbackInfo, SampleFormat, SizedSample, Stream, StreamConfig};
+
+fn isolated(name: &str, measure: impl FnOnce()) {
+    use std::process::{Command, Stdio};
+
+    const CHILD: &str = "RIZZ_T211_RAW_CHILD";
+    let receipt = format!("completed {name}");
+    if let Some(selected) = std::env::var_os(CHILD) {
+        assert_eq!(selected, name, "unexpected raw probe in child");
+        eprintln!("{name}: isolated process {}", std::process::id());
+        measure();
+        println!("{receipt}");
+        return;
+    }
+
+    // Leave diagnostics on inherited stderr. Require a completion marker:
+    // the Rust test runner also returns success when an exact filter misses.
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            name,
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CHILD, name)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() >= Duration::from_secs(300) {
+            let _ = child.kill();
+            child.wait().unwrap();
+            panic!("{name}: worker lifecycle timed out");
+        }
+        sleep(Duration::from_millis(50));
+    }
+    let output = child.wait_with_output().unwrap();
+    let log = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{name}: {}\n{log}", output.status);
+    assert!(log.contains(&receipt), "{name}: missing completion\n{log}");
+}
 
 fn handle_count() -> u32 {
     rizz_audio_io::windows_process::handle_count().expect("GetProcessHandleCount")
@@ -208,30 +252,42 @@ fn input_cycles(label: &str, settle: bool) {
 #[test]
 #[ignore]
 fn cpal_raw_cycles_shared_host() {
-    let host = cpal::host_from_id(cpal::HostId::Wasapi).expect("wasapi host");
-    measure_two_phase("raw output cycles", || one_cycle(&host));
+    isolated("cpal_raw_cycles_shared_host", || {
+        let host = cpal::host_from_id(cpal::HostId::Wasapi).expect("wasapi host");
+        measure_two_phase("raw output cycles", || one_cycle(&host));
+    });
 }
 
 /// Input-direction counterpart of `cpal_raw_cycles_shared_host`.
 #[test]
 #[ignore]
 fn cpal_raw_input_cycles_shared_host() {
-    input_cycles("raw input cycles", true);
+    isolated("cpal_raw_input_cycles_shared_host", || {
+        input_cycles("raw input cycles", true);
+    });
 }
 
 /// Capture start-then-immediate-stop cycles (input direction).
 #[test]
 #[ignore]
 fn cpal_raw_input_start_immediate_stop_cycles() {
-    input_cycles("capture immediate-stop after first packet", false);
+    isolated("cpal_raw_input_start_immediate_stop_cycles", || {
+        input_cycles("capture immediate-stop after first packet", false);
+    });
 }
 
 /// A rejected capture configuration that passes cpal's front-door validation
-/// and reaches `IAudioClient::Initialize` inside the WASAPI worker: the
-/// shared-mode capture stream refuses the unsupported channel count.
+/// and reaches `IAudioClient::Initialize` inside the WASAPI worker.
 #[test]
 #[ignore]
 fn cpal_raw_rejected_capture_config_initializes_in_worker() {
+    isolated(
+        "cpal_raw_rejected_capture_config_initializes_in_worker",
+        rejected_capture_cycles,
+    );
+}
+
+fn rejected_capture_cycles() {
     let host = cpal::host_from_id(cpal::HostId::Wasapi).expect("wasapi host");
     let (device, supported) = default_input(&host);
     let format = supported.sample_format();
@@ -241,26 +297,44 @@ fn cpal_raw_rejected_capture_config_initializes_in_worker() {
                 .message()
                 .is_some_and(|m| m.contains("Failed to initialize audio client"))
     };
-    let rejected = (1..=32)
-        .filter(|&channels| channels != supported.channels())
-        .find_map(|channels| {
+    // Shared-mode conversion can accept every count through 32. Probe
+    // wider layouts and rates outside common converters' ranges as well.
+    // All are positive, with representable WAVEFORMATEX byte rates.
+    let channels = (1..=32)
+        .chain([33, 64])
+        .map(|n| (n, supported.sample_rate()));
+    let rates = [1_000, 768_000].map(|hz| (supported.channels(), hz));
+    let rejected = channels
+        .chain(rates)
+        .filter(|&pair| pair != (supported.channels(), supported.sample_rate()))
+        .find_map(|(channels, rate)| {
+            let bytes = u32::try_from(format.sample_size()).ok()?;
+            let stride = u32::from(channels).checked_mul(bytes)?;
+            u16::try_from(stride).ok()?;
+            stride.checked_mul(rate)?;
             let mut config = supported.config();
             config.channels = channels;
+            config.sample_rate = rate;
             match build_capture(&device, config, format) {
-                Err(error) if initialize_failure(&error) => Some(config),
+                Err(error) if initialize_failure(&error) => {
+                    eprintln!("{channels} ch at {rate} Hz: worker Initialize rejected: {error}");
+                    Some(config)
+                }
                 Err(error) => {
-                    eprintln!("{channels} channels: not a worker Initialize rejection: {error}");
+                    eprintln!("{channels} ch at {rate} Hz: not an Initialize rejection: {error}");
                     None
                 }
-                Ok(_) => None,
+                Ok(_) => {
+                    eprintln!("{channels} ch at {rate} Hz: accepted");
+                    None
+                }
             }
         })
-        .expect("no 1..=32 channel candidate produced UnsupportedConfig in worker Initialize");
-    eprintln!("worker Initialize rejects {} channels", rejected.channels);
+        .expect("no channel/rate candidate produced UnsupportedConfig in worker Initialize");
     measure_two_phase("rejected capture Initialize", || {
         let error = build_capture(&device, rejected, format)
             .err()
-            .expect("unsupported capture channels must fail in worker Initialize");
+            .expect("unsupported capture format must fail in worker Initialize");
         assert!(
             initialize_failure(&error),
             "expected worker Initialize failure, got {error}"
