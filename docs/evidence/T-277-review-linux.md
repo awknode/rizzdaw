@@ -699,3 +699,25 @@ debug and release Forge nodes, automation, host handover, stereo, RT safety,
 transport, routing time and rate-pattern checks passed. The 20 stereo files
 and all 243 focus identities matched. Log SHA-256
 `aecf22250f3e8767d0d76bba4fed921496ce0c80eaa30f2f11bc83a6dd42b2a2`.
+
+## Packet Shaper diagnostic · `143d989b` · 2026-12-16
+
+Compared `7607e14c` → packet → packet → `7607e14c` with an instrumented
+engine. Each pass has 3,000 observations per fixture. The independent audit
+recomputed the quantiles and counters from all 60,000 observations; all five
+stereo fingerprints matched across four passes. Receipt SHA-256
+`d43c216dbf4bcf928795136d0fae09a660dc9c8a899de67468f9c70002ab987a`.
+
+| Fixture / build | Mean ms | p95 ms | p99 ms | p99.9 ms | Max ms | Wall ≥10 ms / 6,000 | CPU ≥10 ms / 6,000 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Chain / base | 9.370031 | 10.705199 | 13.571832 | 20.310529 | 26.630574 | 547 | 354 |
+| Chain / packet | 7.726979 | 8.740538 | 11.303478 | 15.991482 | 23.419551 | 130 | 73 |
+| J1 / base | 0.247206 | 0.287526 | 0.320869 | 0.428550 | 2.319398 | 0 | 0 |
+| J1 / packet | 0.284397 | 0.316751 | 0.899478 | 6.541687 | 18.128437 | 2 | 0 |
+
+Chain mean wall time fell 17.54%, with 76.23% fewer misses. The two J1
+misses in the candidate windows both used less than 10 ms of thread CPU.
+The two chain-only comparisons after subtracting Squash improved by median
+1.554005 and 1.564516 ms wall time. Keep the packet trial private pending
+uninstrumented release windows, engine regressions and review. Heavy still
+needs consistent deadline compliance.
