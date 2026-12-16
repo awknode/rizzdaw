@@ -191,6 +191,14 @@ impl BrowserPreview {
         self.playback_error = None;
         self.start_fraction = 0.0;
         self.wants_play = true;
+        // Audition policy is the shared rizz-vm semantics: files the catalogue
+        // model recognizes as loops start out looping, everything else starts
+        // one-shot. The toggle remains live after selection, so this is only
+        // the fresh default for a newly chosen file.
+        let display = key.path.to_string_lossy().into_owned();
+        let looped = rizz_vm::browser::catalog::file(&display, &display, false)
+            .is_some_and(|sample| sample.category == "Loops");
+        self.set_looping(looped);
         let stamped = key.size != 0 || key.modified_ms != 0;
         if stamped && let Some(data) = self.cache.get(&key).cloned() {
             self.current = Some(data);
@@ -972,6 +980,35 @@ mod tests {
         assert_eq!(cursor.next(0.5), [0.0, 0.125]);
         assert_eq!(cursor.next(0.5), [0.25, 0.25]);
         assert_eq!(cursor.next(0.5), [0.5, -0.5]);
+    }
+
+    #[test]
+    fn selection_defaults_looping_from_shared_catalogue_semantics() {
+        let base = std::env::temp_dir().join(format!(
+            "rune-preview-audition-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(base.join("Loops")).unwrap();
+        let config = base.join("config");
+        fs::create_dir_all(&config).unwrap();
+        let mut preview = BrowserPreview::new(&config);
+        let pick = |preview: &mut BrowserPreview, path: &Path| {
+            preview.select_with_output(path.to_path_buf(), 0, 0, false);
+            preview.looping()
+        };
+        // Loop categorization is path-driven in the shared model.
+        assert!(pick(&mut preview, &base.join("Loops/125bpm glass.wav")));
+        // One-shots, plain samples and unrecognized files start one-shot even
+        // when the previous selection left looping enabled.
+        assert!(!pick(&mut preview, &base.join("snare hit.wav")));
+        assert!(!pick(&mut preview, &base.join("atmos pad.wav")));
+        // A loop word in the file name itself also qualifies.
+        assert!(pick(&mut preview, &base.join("guitar loop 90bpm.wav")));
+        let _ = fs::remove_dir_all(base);
     }
 
     fn write_preview_wav(path: &Path, frames: usize) {
