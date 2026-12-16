@@ -9,6 +9,8 @@ mod legato;
 mod print;
 #[path = "../../rizz-score-wire/tests/k4/project_v1.rs"]
 mod project_v1;
+#[path = "k4/projection.rs"]
+mod projection;
 
 use common::*;
 use k4::Status;
