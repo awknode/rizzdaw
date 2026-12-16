@@ -1287,7 +1287,7 @@ impl Palette {
                         (rizz_core::edit::TrimEdge::End, "end", cw - grip),
                     ] {
                         item = item.child(
-                            el().key(format!("clip-{}-trim-{suffix}", c.id()))
+                            el().key(format!("trim-clip-{}-{suffix}", c.id()))
                                 .absolute(edge_x, 0.)
                                 .size(grip, ch)
                                 .hit()
