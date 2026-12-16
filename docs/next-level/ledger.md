@@ -364,7 +364,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | G3 | T-292 | Studio + lead | Audio | review | NL2 `3cfc64a9` from `800e9fbf`. House, techno and UK garage. K7 schedules, generation, blank inserts and repeated renders passed at `ac5f9ca7` |
 | G4 | T-293 | Effects + lead | Audio | review | NL2 `a65a2d7c` from `800e9fbf`. Trap and future bass, pitch steps before K4. Generation, blank inserts and repeated renders passed at `ac5f9ca7` |
 | K5 | T-294 | Audio + lead | Studio + Effects | review | NL2 `e41d94d6` passed the [targeted rerun and linked worker checks](#k5--private-nl2-verification), including stereo replay, incompatible edges and substituted WAV rejection |
-| K4 | T-295 | Studio + lead | Audio | review | NL2 `0ef99903`. [Historical v1 writers](#k4--historical-v1-writers--2026-12-16), [verified reprints](#k4--verified-reprints--2026-12-16) and test-only legato clocks. Production admission, ownership, playback and editing pending |
+| K4 | T-295 | Studio + lead | Audio | review | NL2 `56b5a2d7`. [Historical v1 writers](#k4--historical-v1-writers--2026-12-16), [verified reprints](#k4--verified-reprints--2026-12-16), test-only legato clocks and slide projection. Production admission, ownership, playback and editing pending |
 | G5 | T-296 | Effects | Audio | active | NL2 `8c09c4cf`: [six masters and 48 backing files](#g5--master-and-backing-comparison) matched. Shared Keys processing, stochastic noise, K5 Arp and listening pending |
 
 ### Effects and styles design, routing graph · local acceptance
@@ -2001,6 +2001,20 @@ held-note returns. No live voice override or expressive playback is enabled.
 k4_catalog -- legato:: --test-threads=1` (3 passed, 4 filtered) and `cargo
 clippy --locked -p rizz-engine --test k4_catalog -- -D warnings` passed.
 Log SHA-256 `77d8c23b452c3122cd7c21a1872d9f0c25ebac66f94a239eb22cee7ad6c2dd52`.
+
+### K4 · test-only slide projection · 2026-12-16
+
+`56b5a2d757d05b97d5190665638eced2f344759f` binds slide endpoints by
+original wire ordinal before filtering. The [projection tests](https://github.com/mojomast/rizzdaw/blob/56b5a2d7/crates/rizz-engine/tests/k4/projection.rs)
+exercise missing and duplicated destinations, onset ties, reordered and
+shortened gates, cross-track/layer/clip substitutions and fan-out pruned
+to one survivor. Inputs simulate the final emitted rows. The actual K5
+transforms still need to carry tags through each stage.
+
+`cargo fmt --all -- --check`, `cargo test --locked -p rizz-engine --test
+k4_catalog -- --test-threads=1` (10 passed) and `cargo clippy --locked
+-p rizz-engine --test k4_catalog -- -D warnings` passed. Log SHA-256
+`1f0956ce2dcb134742f8e7ea08ed5bcf7c69f99cea43a91f8247902f5777d891`.
 
 ### Native verification · `7607e14c` · 2026-12-16
 

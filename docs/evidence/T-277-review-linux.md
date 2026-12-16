@@ -1036,6 +1036,12 @@ pass and all tail samples. The combined trial remains private.
 Measurements SHA-256 `4062811ce0b515246d067625453cbfcafe5510f13993072cb94ec6572b5d2b44`;
 audit `f1f994e8afb3cdda57c3b7a8cbc4574710ec7c045018c46896f02bd583e0fee6`.
 
+Linux `bash scripts/check-windows-targets.sh all` passed on this same pin.
+Four `cargo check --locked --all-targets` batches covered the MSVC subset,
+GNU workspace, performance harness and GUI journeys with clashing externs
+denied. No compiler ICE. `nl1-win-all-386acf273c/run.log` SHA-256
+`cccab2e3399c441489de1673a5cdafe4db82a7a5f3c47bcda0ebfbf78d1b00ee`.
+
 ## Native Windows · `7607e14c` · 2026-12-16
 
 The [native report](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7779542130)
