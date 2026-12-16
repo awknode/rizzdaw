@@ -14,6 +14,70 @@ use crate::validate::{has_errors, validate};
 const RATE: u32 = 44_100;
 const MEDIA_FRAMES: u64 = 10 * RATE as u64;
 
+#[test]
+fn native_slot_preserves_identity_and_undo_is_atomic() {
+    use crate::NativeInstrumentSlot;
+    let f = fx();
+    let id = DeviceId::new();
+    let patch = r#"{"version":1,"set":{}}"#;
+    let set = |track, id, enabled, text: &str| EditCommand::SetNativeInstrument {
+        track,
+        slot: Some(NativeInstrumentSlot {
+            id,
+            enabled,
+            patch_json: text.to_owned(),
+        }),
+    };
+    let mut history = UndoStack::new(f.doc.clone());
+    for cmd in [
+        set(f.t1, id, true, patch),
+        set(f.t1, id, false, patch),
+        EditCommand::SetNativeInstrument {
+            track: f.t1,
+            slot: None,
+        },
+    ] {
+        history.push(cmd.label(), apply(history.current(), &cmd).unwrap());
+    }
+    let slot = |d: &Document| d.track(f.t1).unwrap().native_instrument().cloned();
+    assert!(slot(history.current()).is_none());
+    let disabled = slot(&history.undo().unwrap()).unwrap();
+    assert_eq!(disabled.id, id);
+    assert!(!disabled.enabled);
+    let live = history.undo().unwrap();
+    assert!(slot(&live).unwrap().enabled);
+    assert_eq!(slot(&history.redo().unwrap()), Some(disabled));
+    assert!(slot(&history.redo().unwrap()).is_none());
+    assert_eq!(
+        serde_json::from_str::<Document>(&serde_json::to_string(&live).unwrap()).unwrap(),
+        *live
+    );
+    assert!(apply(&live, &set(f.t1, DeviceId::new(), true, patch)).is_err());
+    assert!(apply(&live, &set(f.t2, id, true, patch)).is_err());
+    assert!(apply(&f.doc, &set(f.t2, f.dev, true, patch)).is_err());
+    assert!(
+        apply(
+            &live,
+            &EditCommand::AddDevice {
+                target: DeviceTarget::Master,
+                index: 0,
+                id,
+                kind: DeviceKind::Builtin(BuiltinKind::Gate),
+            }
+        )
+        .is_err()
+    );
+    assert!(apply(&live, &set(f.t1, id, true, &"é".repeat(65537))).is_err());
+    let duplicate = (**live.track(f.t2).unwrap())
+        .clone()
+        .with_native_instrument(slot(&live));
+    let broken = (*live)
+        .clone()
+        .with_tracks(vec![live.tracks()[0].clone(), Arc::new(duplicate)]);
+    assert!(has_errors(&validate(&broken)));
+    assert!(!has_errors(&validate(&live)));
+}
+
 struct Fx {
     doc: Arc<Document>,
     media: MediaId,

@@ -8,7 +8,7 @@
 use egui::{Color32, Pos2, Rect, Stroke, StrokeKind, Ui};
 
 use rizz_core::params::ParamDesc;
-use rizz_dsp::{FilterMode, FilterSettings, Slope, static_curve_gain_db};
+use rizz_dsp::{FilterSettings, static_curve_gain_db};
 
 use super::data::{CompressorLiveData, DeviceParamData};
 use crate::theme::{
@@ -16,41 +16,12 @@ use crate::theme::{
     lerp_color,
 };
 
-/// Lowest display frequency (R-DSP-02 range).
-pub const FILTER_MIN_HZ: f32 = 20.0;
-/// Highest display frequency (R-DSP-02 range).
-pub const FILTER_MAX_HZ: f32 = 20_000.0;
-/// Top of the filter gain display in dB.
-pub const FILTER_MAX_DB: f32 = 24.0;
-/// Bottom of the filter gain display in dB.
-pub const FILTER_MIN_DB: f32 = -24.0;
+pub use crate::vm::filter::{
+    FILTER_MAX_HZ, FILTER_MIN_HZ, filter_curve_samples, filter_db_to_y, filter_uses_gain,
+    filter_y_to_db, freq_to_norm, norm_to_freq,
+};
 /// Maximum gain reduction shown by the compressor meter.
 pub const GR_METER_MAX_DB: f32 = 24.0;
-
-/// Log-frequency normalized position, 0 at 20 Hz and 1 at 20 kHz.
-#[must_use]
-pub fn freq_to_norm(freq_hz: f32) -> f32 {
-    (freq_hz.clamp(FILTER_MIN_HZ, FILTER_MAX_HZ) / FILTER_MIN_HZ).log2()
-        / (FILTER_MAX_HZ / FILTER_MIN_HZ).log2()
-}
-
-/// Inverse of [`freq_to_norm`].
-#[must_use]
-pub fn norm_to_freq(t: f32) -> f32 {
-    FILTER_MIN_HZ * (FILTER_MAX_HZ / FILTER_MIN_HZ).powf(t.clamp(0.0, 1.0))
-}
-
-/// Maps filter dB to a normalized graph y coordinate (0 = top, 1 = bottom).
-#[must_use]
-pub fn filter_db_to_y(db: f32) -> f32 {
-    (FILTER_MAX_DB - db.clamp(FILTER_MIN_DB, FILTER_MAX_DB)) / (FILTER_MAX_DB - FILTER_MIN_DB)
-}
-
-/// Inverse of [`filter_db_to_y`].
-#[must_use]
-pub fn filter_y_to_db(y: f32) -> f32 {
-    FILTER_MAX_DB - y.clamp(0.0, 1.0) * (FILTER_MAX_DB - FILTER_MIN_DB)
-}
 
 /// Finds a parameter value by key, falling back to its descriptor default.
 #[must_use]
@@ -67,23 +38,7 @@ fn value_or_default(descs: &'static [ParamDesc], params: &[DeviceParamData], key
 /// Builds filter settings from card parameter data.
 #[must_use]
 pub fn filter_settings(params: &[DeviceParamData]) -> FilterSettings {
-    let descs = rizz_dsp::filter_params();
-    FilterSettings {
-        mode: FilterMode::from_index(value_or_default(descs, params, "mode")),
-        freq_hz: value_or_default(descs, params, "freq_hz"),
-        q: value_or_default(descs, params, "q"),
-        gain_db: value_or_default(descs, params, "gain_db"),
-        slope: Slope::from_index(value_or_default(descs, params, "slope")),
-    }
-}
-
-/// Whether the current filter mode uses its `gain_db` parameter.
-#[must_use]
-pub fn filter_uses_gain(mode: FilterMode) -> bool {
-    matches!(
-        mode,
-        FilterMode::Peak | FilterMode::LowShelf | FilterMode::HighShelf
-    )
+    crate::vm::filter::settings_from(|key| param_value(params, key))
 }
 
 /// The exact magnitude used by the filter response curve at `freq_hz`.
@@ -94,26 +49,6 @@ pub fn filter_uses_gain(mode: FilterMode) -> bool {
 #[must_use]
 pub fn filter_curve_db(settings: &FilterSettings, freq_hz: f32, sample_rate: u32) -> f32 {
     settings.magnitude_db(freq_hz, sample_rate.max(1))
-}
-
-/// Samples the filter response curve at `count` log-spaced frequencies.
-///
-/// Returned tuples are `(frequency_hz, exact_db, x_norm, y_norm)`.
-#[must_use]
-pub fn filter_curve_samples(
-    settings: &FilterSettings,
-    sample_rate: u32,
-    count: usize,
-) -> Vec<(f32, f32, f32, f32)> {
-    let count = count.max(2);
-    (0..count)
-        .map(|i| {
-            let x = i as f32 / (count - 1) as f32;
-            let f = norm_to_freq(x);
-            let db = filter_curve_db(settings, f, sample_rate);
-            (f, db, x, filter_db_to_y(db))
-        })
-        .collect()
 }
 
 /// Normalized filter handle position: horizontal = frequency, vertical = gain.
@@ -324,6 +259,7 @@ pub fn paint_compressor_visual(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rizz_dsp::{FilterMode, Slope};
 
     #[test]
     fn log_frequency_mapping_round_trips() {

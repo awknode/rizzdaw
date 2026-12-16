@@ -2,6 +2,7 @@
 
 use rizz_ui::keymap::CommandId;
 use rizzdaw::{AppOptions, AppPaths, RizzApp};
+mod welcome;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args_os().nth(1).as_deref()
@@ -48,7 +49,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some("--mix-map") => mix_map = true,
             Some("--help" | "-h") => {
                 println!(
-                    "rizzdaw --soak PROJECT --report NEW.json [--minutes 10] [--rate 48000] [--buffer 256] [--device default | --null-audio]"
+                    "rizzdaw --soak PROJECT (--report-to NEW.json | --report NEW.json) [--minutes 10] [--rate 48000] [--buffer 256] [--device default | --null-audio]"
                 );
                 println!(
                     "rizzdaw [--null-audio] [--dev-gallery] [--mix-map] [--no-start-dialog] [--recovery=ask|restore|defer|discard] [project.rizz]"
@@ -108,6 +109,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let native = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
+            .with_icon(rizz_ui::app_shell::detached::app_icon())
             .with_inner_size([1440., 900.])
             .with_min_inner_size([1280., 720.]),
         ..Default::default()
@@ -120,11 +122,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 rizz_ui::widgets::waveform::install(rs);
                 rizz_ui::views::visualizer::install(rs);
             }
+            let welcome = welcome::Welcome::new(&options, mix_map);
             let mut app = RizzApp::new(&cc.egui_ctx, options)?;
+            welcome.connect_browser(&mut app);
             if mix_map {
                 app.command(CommandId::MixMap);
             }
-            Ok(Box::new(app))
+            Ok(Box::new(welcome::Desktop { app, welcome }))
         }),
     )?;
     Ok(())

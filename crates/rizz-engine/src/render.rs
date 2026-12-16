@@ -159,11 +159,14 @@ pub(crate) fn render_clips(
 fn run_chain(
     infos: &[DeviceInfo],
     rts: &mut [DeviceRt],
-    l: &mut [f32],
-    r: &mut [f32],
+    [l, r]: [&mut [f32]; 2],
     positions: &[i64],
-    time: PluginTransport,
-    history: &crate::rt::PositionHistory,
+    (time, map): (PluginTransport, &rizz_core::ConstantTempoMap),
+    (history, mut modulation): (
+        &crate::rt::PositionHistory,
+        Option<&mut crate::modulators::Plan>,
+    ),
+    mut sources: Option<(&[TrackRt], &mut MasterRt)>,
 ) -> bool {
     let mut monitor = false;
     let n = l.len();
@@ -185,18 +188,57 @@ fn run_chain(
             }
             continue;
         }
+        if let Some(plan) = modulation.as_deref_mut()
+            && let Some((_, delay)) = plan.delays.iter_mut().find(|(id, _)| *id == info.id)
+        {
+            delay.process(l, r);
+        }
+        // Advance both histories even while bypassed. The master's scratch
+        // is free again as soon as this insert finishes its synchronous call.
+        let key = match (&mut d.key, &mut sources) {
+            (Some(edge), Some((done, scratch))) => {
+                edge.main_delay.process(l, r);
+                let input = read_input(&mut edge.input, edge.tap, done, scratch, n);
+                if let Some(meter) = &info.key_peak {
+                    meter.observe(input.0, input.1);
+                }
+                Some(input)
+            }
+            _ => None,
+        };
         d.bypass.process(info.enabled, l, r, |l, r| {
+            let controls = crate::modulators::inserts::Controls {
+                scratch: &d.automation,
+                plan: modulation.as_deref(),
+            };
             match &mut d.proc {
                 None | Some(DeviceProc::Instrument(_)) => {}
-                Some(DeviceProc::Builtin(p)) if !info.curves.is_empty() => {
-                    crate::automation::builtin(
+                Some(DeviceProc::Clocked(p)) => {
+                    crate::automation::clocked(
+                        p,
+                        info,
+                        controls,
+                        [l, r],
+                        history.clocked(info.arrival, positions, map.tempo()),
+                        map,
+                        key,
+                    );
+                }
+                Some(DeviceProc::Builtin(p))
+                    if !info.curves.is_empty() || !info.modulation.is_empty() =>
+                {
+                    crate::automation::builtin_timed(
                         p.as_mut(),
                         info,
-                        &d.automation,
+                        controls,
                         l,
                         r,
-                        history.delayed(info.arrival, positions),
+                        (history.clocked(info.arrival, positions, map.tempo()), map),
+                        key,
                     );
+                }
+                Some(DeviceProc::Builtin(p)) if key.is_some() => {
+                    p.process_with_key(l, r, n, &info.params, key);
                 }
                 Some(DeviceProc::Builtin(p)) => p.process(l, r, n, &info.params),
                 Some(DeviceProc::Plugin(p)) => {
@@ -231,12 +273,18 @@ fn run_chain(
 /// directly on zero-delay edges, otherwise reuse that scratch for one read.
 fn read_input<'a>(
     input: &mut Input,
+    tap: crate::mix::v2::Tap,
     done: &'a [TrackRt],
     scratch: &'a mut MasterRt,
     n: usize,
 ) -> (&'a [f32], &'a [f32]) {
     let source = &done[input.source];
-    let (l, r) = (&source.l[..n], &source.r[..n]);
+    let start = if tap == crate::mix::v2::Tap::PreFader {
+        source.l.len() / 2
+    } else {
+        0
+    };
+    let (l, r) = (&source.l[start..start + n], &source.r[start..start + n]);
     if input.delay.is_empty() {
         return (l, r);
     }
@@ -257,6 +305,7 @@ pub(crate) fn process_graph(
     tgain: &[f32],
     meters: &mut rtrb::Producer<MeterFrame>,
     time: PluginTransport,
+    capture: Option<(usize, &mut [[f32; 2]])>,
 ) {
     let master = &mut rt.master;
     let mut monitor = false;
@@ -264,13 +313,67 @@ pub(crate) fn process_graph(
     // The schedule guarantees all incoming edges point into `done`.
     for (i, info) in plan.tracks.iter().enumerate() {
         let (done, rest) = rt.tracks.split_at_mut(i);
-        let t = &mut rest[0];
+        let (current, later) = rest.split_at_mut(1);
+        let t = &mut current[0];
+        let mut rack = crate::modulators::inserts::rack_owner(info)
+            .and_then(|owner| owner.checked_sub(i + 1))
+            .and_then(|j| later.get_mut(j))
+            .and_then(|parent| parent.modulation.as_deref_mut());
         let (l, r) = (&mut t.l[..n], &mut t.r[..n]);
-        if !info.clips.is_empty() {
+        if let Some(plan) = rack.as_deref_mut() {
+            crate::modulators::inserts::advance(plan, positions, &rt.history, done, true);
+        }
+        if let Some(modulation) = &mut t.modulation {
+            crate::modulators::inserts::advance(modulation, positions, &rt.history, done, false);
+        }
+        if let (Some(state), Some(source)) = (&mut t.forge, &info.forge) {
+            let node = &mut state.node;
+            let before = node.invalid_samples();
+            if let Some(plan) = t.modulation.as_deref() {
+                let delay = source.input_delay;
+                let clock = if delay == 0 {
+                    positions
+                } else {
+                    let clock = &mut state.clock[..n];
+                    for (dst, at) in clock.iter_mut().zip(rt.history.delayed(delay, positions)) {
+                        *dst = *at;
+                    }
+                    &*clock
+                };
+                // Unprimed PDC frames aren't a transport stop. Keep the
+                // initial voice state untouched until its first real sample.
+                let skip = if delay > 0 && positions.first().is_some_and(|&p| p >= 0) {
+                    clock.iter().take_while(|&&p| p < 0).count()
+                } else {
+                    0
+                };
+                l[..skip].fill(0.);
+                r[..skip].fill(0.);
+                node.render_with(
+                    &clock[skip..],
+                    &mut l[skip..],
+                    &mut r[skip..],
+                    &mut crate::modulators::inserts::GlobalInputs {
+                        plan,
+                        positions: clock.iter(),
+                        delay,
+                    },
+                );
+            } else {
+                node.render(positions, l, r);
+            }
+            let invalid = node.invalid_samples().saturating_sub(before);
+            if invalid != 0 {
+                source
+                    .nonfinite
+                    .fetch_add(invalid, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        if !info.clips.is_empty() || info.forge.is_some() {
             t.clip_delay.process(l, r);
         }
-        for input in &mut t.inputs {
-            let (a, b) = read_input(input, done, master, n);
+        for (input, send) in t.inputs.iter_mut().zip(&info.sends) {
+            let (a, b) = read_input(input, send.unwrap_or_default(), done, master, n);
             for (dest, src) in l.iter_mut().zip(a) {
                 *dest += src * input.gain;
             }
@@ -281,22 +384,35 @@ pub(crate) fn process_graph(
         monitor |= run_chain(
             &info.devices,
             &mut t.devices,
-            l,
-            r,
+            [l, r],
             positions,
-            time,
-            &rt.history,
+            (time, plan.time_map()),
+            (&rt.history, rack.or(t.modulation.as_deref_mut())),
+            Some((done, master)),
         );
         if let Some(channel) = &mut t.channel {
             let side = t
                 .side
                 .as_mut()
-                .map(|input| read_input(input, done, master, n));
+                .map(|input| read_input(input, info.side_tap, done, master, n));
             t.signal_delay.process(l, r);
             let positions = rt.history.delayed(info.departure, &rt.positions[..n]);
             channel.process(l, r, side, positions);
         }
+        if info.pre {
+            t.l.copy_within(..n, plan.config.max_block);
+            t.r.copy_within(..n, plan.config.max_block);
+        }
         mix_track(info, t, n, meters);
+    }
+    // Read the same post-fader planes as sends and keys. Final-mix PDC
+    // below mutates these buffers in-place, so capture before that step.
+    if let Some((index, dst)) = capture
+        && let Some(track) = rt.tracks.get(index)
+    {
+        for (pair, (&l, &r)) in dst.iter_mut().zip(track.l.iter().zip(&track.r)) {
+            *pair = [l, r];
+        }
     }
     master.l[..n].fill(0.0);
     master.r[..n].fill(0.0);
@@ -319,13 +435,13 @@ pub(crate) fn process_graph(
     run_chain(
         &plan.master.devices,
         &mut master.devices,
-        l,
-        r,
+        [l, r],
         positions,
-        time,
-        &rt.history,
+        (time, plan.time_map()),
+        (&rt.history, None),
+        None,
     );
-    rt.history.record(positions);
+    rt.history.record(positions, plan.time_map().tempo());
     master
         .vol
         .set_target(volume_to_linear(plan.master.mix.get(MIX_VOLUME_SLOT)));
@@ -391,31 +507,54 @@ pub(crate) fn hand_over(
     new_plan: &RenderPlan,
     new: &mut RtState,
 ) {
-    new.history.swap_if_same_len(&mut old.history);
+    new.history
+        .carry(&mut old.history, old_plan.time_map().tempo());
     for (ti, info) in new_plan.tracks.iter().enumerate() {
         let Some(oi) = old_plan.find_track(info.id) else {
             continue;
         };
         let (o, nt) = (&mut old.tracks[oi], &mut new.tracks[ti]);
+        if let (Some(current), Some(previous)) = (&mut nt.modulation, &mut o.modulation) {
+            current.transfer(previous);
+        }
         nt.vol.continue_from(&o.vol);
+        let old_info = &old_plan.tracks[oi];
+        if let (Some(current), Some(previous), Some(new), Some(old)) =
+            (&info.forge, &old_info.forge, &mut nt.forge, &mut o.forge)
+            && current.id == previous.id
+            && current.input_delay == previous.input_delay
+        {
+            new.node.transfer_from(&mut old.node);
+        }
+        if info.pre && old_info.pre && new_plan.config.max_block == old_plan.config.max_block {
+            std::mem::swap(&mut nt.l, &mut o.l);
+            std::mem::swap(&mut nt.r, &mut o.r);
+        }
         nt.pan.continue_from(&o.pan);
-        nt.audible.continue_from(&o.audible);
-        nt.pdc.swap_if_same_len(&mut o.pdc);
+        // A hidden reader-only source can have unity gain and pending dry
+        // samples. Don't fade those into a newly connected but silent path.
+        // Previously connected paths still carry their normal fade-out.
+        if old_info.to_master || !info.to_master || info.audible {
+            nt.audible.continue_from(&o.audible);
+            nt.pdc.swap_if_same_len(&mut o.pdc);
+        }
         nt.clip_delay.swap_if_same_len(&mut o.clip_delay);
         nt.signal_delay.swap_if_same_len(&mut o.signal_delay);
         if let (Some(new), Some(old)) = (&mut nt.channel, &mut o.channel) {
             new.carry(old);
         }
         if let (Some(new), Some(old)) = (&mut nt.side, &mut o.side)
+            && info.side_tap == old_info.side_tap
             && new_plan.tracks[new.source].id == old_plan.tracks[old.source].id
         {
             new.delay.swap_if_same_len(&mut old.delay);
         }
-        for input in &mut nt.inputs {
+        for (input, send) in nt.inputs.iter_mut().zip(&info.sends) {
             // Input lists are in predecessor order, not display order.
             if !input.delay.is_empty()
                 && let Some(source) = old_plan.find_track(new_plan.tracks[input.source].id)
                 && let Ok(i) = o.inputs.binary_search_by_key(&source, |edge| edge.source)
+                && *send == old_info.sends[i]
             {
                 input.delay.swap_if_same_len(&mut o.inputs[i].delay);
             }
@@ -443,6 +582,7 @@ fn compatible_owner(from: &RenderPlan, to: &RenderPlan, loc: DevLoc) -> Option<D
     let source = from.device_info(old_loc);
     (source.has_instance
         && source.sig == target.sig
+        && source.crush_owner == target.crush_owner
         && source.latency == target.latency
         && source.descs == target.descs)
         .then_some(old_loc)
@@ -485,9 +625,36 @@ pub(crate) fn carry_devices(
             continue;
         };
         let od = device_rt(old, oloc);
+        // Delays advance during bypass, but the detector does not. Reuse
+        // pending input on re-enable without replaying stale filter memory.
+        let reset_detector = match (&mut nd.key, &mut od.key) {
+            (None, None) => false,
+            (Some(key), Some(prev))
+                if key.tap == prev.tap
+                    && new_plan.tracks[key.input.source].id
+                        == old_plan.tracks[prev.input.source].id
+                    && loc.track.map(|i| new_plan.tracks[i].id)
+                        == oloc.track.map(|i| old_plan.tracks[i].id)
+                    && key.main_delay.same_len(&prev.main_delay)
+                    && key.input.delay.same_len(&prev.input.delay) =>
+            {
+                if audible {
+                    key.main_delay.swap_if_same_len(&mut prev.main_delay);
+                    key.input.delay.swap_if_same_len(&mut prev.input.delay);
+                }
+                new_plan.device_info(loc).enabled && !old_plan.device_info(oloc).enabled
+            }
+            _ => true,
+        };
         if od.proc.is_some() {
             std::mem::swap(&mut od.proc, &mut nd.proc);
             std::mem::swap(&mut od.bypass, &mut nd.bypass);
+            if audible
+                && reset_detector
+                && let Some(p) = &mut nd.proc
+            {
+                p.reset_detector();
+            }
         }
     }
 }

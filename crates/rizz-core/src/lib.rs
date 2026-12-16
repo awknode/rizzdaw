@@ -28,7 +28,7 @@ pub mod validate;
 
 pub use document::{
     BuiltinKind, Clip, Db, DeviceKind, DeviceSlot, Document, FadeShape, MasterBus, MediaRef,
-    ParamValues, Passthrough, ProjectMeta, Rgb, Track, TrackKind,
+    NativeInstrumentSlot, ParamValues, Passthrough, ProjectMeta, Rgb, Track, TrackKind,
 };
 pub use ids::{ClipId, DeviceId, MediaId, PluginInstanceId, ProjectId, TrackId};
 pub use time::{ConstantTempoMap, PPQ, Samples, TempoBpm, Ticks, TimeMap};

@@ -132,7 +132,7 @@ pub(super) fn strip(
     active_studio: Option<CommandId>,
     waveform_only: &mut bool,
     inspector_open: bool,
-) -> Option<PathBuf> {
+) -> Option<(PathBuf, bool)> {
     let mut sample = None;
     egui::Panel::top("studio-strip")
         .exact_size(44.)
@@ -195,7 +195,7 @@ fn studio_tools(
     ui: &mut Ui,
     intents: &mut Intents,
     active_studio: Option<CommandId>,
-) -> Option<PathBuf> {
+) -> Option<(PathBuf, bool)> {
     let width = ui.available_width();
     let compact = width < 1160.;
     let mut sample = None;

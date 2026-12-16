@@ -7,7 +7,19 @@ mod edit;
 mod overview;
 mod rack;
 
-pub(crate) use edit::{clip_index, track_index};
+pub(crate) use batch::route_is_valid;
+pub(crate) use edit::{clip_index, style_cutoff, track_index};
+
+/// Pack validation and arrangement share the recipe decoder, slot limits
+/// and registry checks. No insert or external track inputs are accepted.
+pub(crate) fn style_motion(
+    doc: &rizz_core::Document,
+    track: &rizz_core::Track,
+    action: &serde_json::Value,
+) -> std::result::Result<rizz_core::Track, String> {
+    catalog::check("modulate", action)?;
+    edit::style_motion(doc, track, action)
+}
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -15,7 +27,7 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 
 use rizz_core::{Document, PPQ};
-use rizz_engine::mix::{Patch, validate_graph};
+use rizz_engine::mix::{Patch, v2, validate_graph};
 use rizz_persist::{Extensions, LoadedProject, container};
 use serde_json::{Value, json};
 
@@ -76,6 +88,10 @@ fn read_file(path: &Path, limit: u64) -> Result<Vec<u8>> {
 }
 
 fn load(path: &Path) -> Result<(String, LoadedProject)> {
+    load_with(path, &BuiltinParamCodec)
+}
+
+fn load_with(path: &Path, codec: &dyn rizz_persist::ParamCodec) -> Result<(String, LoadedProject)> {
     let bytes = read_file(path, PROJECT_LIMIT)?;
     if container::has_magic(&bytes)
         && container::read_header(&bytes)
@@ -85,7 +101,7 @@ fn load(path: &Path) -> Result<(String, LoadedProject)> {
     {
         return Err(Failure::project("expanded project exceeds 32 MiB"));
     }
-    let loaded = rizz_persist::decode_any(&bytes, &BuiltinParamCodec).map_err(Failure::project)?;
+    let loaded = rizz_persist::decode_any(&bytes, codec).map_err(Failure::project)?;
     validate_graph(&loaded.document).map_err(Failure::project)?;
     Ok((blake3::hash(&bytes).to_string(), loaded))
 }
@@ -101,10 +117,39 @@ fn state(doc: &Document, extensions: &Extensions) -> Result<Value> {
     });
     for (i, track) in doc.tracks().iter().enumerate() {
         let row = &mut view["tracks"][i];
-        let patch = Patch::read(track).map_err(Failure::project)?;
-        row["mix"] = json!(patch);
+        // Inspection describes saved settings only. It neither promotes the
+        // native slot nor opens the project's media to verify live playback.
+        if let Some(raw) = track.passthrough().as_json()
+            && let Ok(mut fields) = serde_json::from_str::<Value>(raw)
+        {
+            if let Some(saved) = fields.get_mut("org.rizzdaw.forge")
+                && saved["version"] == 1
+                && saved["patch"]["version"] == 1
+                && saved["patch"]["set"].is_object()
+            {
+                row["forge"] = saved.take();
+            }
+            if let Some(lanes) = fields.get_mut(rizz_engine::forge_node::lanes::KEY) {
+                row["forge_lanes"] = lanes.take();
+            }
+            if fields
+                .get(rizz_engine::forge_node::lanes::RACK_KEY)
+                .is_some()
+                && let Ok(Some(rack)) = rizz_engine::forge_node::lanes::RackInputs::read(track)
+            {
+                row["forge_rack"] = json!(rack);
+            }
+        }
+        // Keep the legacy state shape for v1 consumers. A v2 track exposes
+        // every send, detector and insert key without projecting to slot zero.
+        row["mix"] = match Patch::read(track) {
+            Ok(patch) => json!(patch),
+            Err(_) => json!(v2::Patch::read(track).map_err(Failure::project)?),
+        };
         // Bypass is an explicit empty curve even on projects predating cutoff.
-        row["mix"]["cutoff"] = json!(patch.cutoff);
+        if row["mix"].get("cutoff").is_none() {
+            row["mix"]["cutoff"] = json!([]);
+        }
         for (j, clip) in track.clips().iter().enumerate() {
             let item = &mut row["clips"][j];
             item["name"] = json!(clip.name());

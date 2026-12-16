@@ -1,9 +1,11 @@
 //! Local saved-revision policy. No export worker, plugin host, cache or temporary files.
 mod common;
+pub(crate) mod listen;
 mod media;
 mod render;
 #[cfg(test)]
 mod tests;
+pub(crate) mod workshop;
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -88,26 +90,8 @@ impl<'a> Request<'a> {
 
     fn execute(&self, cancel: &mut Cancel<'_>) -> Result<Value> {
         let bytes = self.bytes(cancel)?;
-        if container::has_magic(&bytes)
-            && container::read_header(&bytes)
-                .map_err(|_| INVALID)?
-                .uncompressed_len
-                > PROJECT_BYTES
-        {
-            return Err(limit("Expanded project exceeds 2 MiB"));
-        }
-        let loaded = rizz_persist::decode_any(&bytes, &BuiltinParamCodec).map_err(|_| INVALID)?;
-        let doc = (*loaded.document)
-            .clone()
-            .with_loop(None, false)
-            .map_err(|_| INVALID)?;
+        let doc = linear_document(&bytes)?;
         let selection = render::Selection::new(&doc, &self.ticks, &self.tracks)?;
-        if loaded.read_only || !loaded.warnings.is_empty() {
-            return Err(Error(
-                "unsupported_project",
-                "Resolve project version or load warnings before review",
-            ));
-        }
         let snapshot =
             media::Snapshot::capture(self.project, self.revision, &doc, &selection, cancel)?;
         let audio = selection.render(&doc, &snapshot.provider, cancel)?;
@@ -139,6 +123,28 @@ impl<'a> Request<'a> {
         check(cancel)?;
         Ok(reply)
     }
+}
+
+fn linear_document(bytes: &[u8]) -> Result<rizz_core::Document> {
+    if container::has_magic(bytes)
+        && container::read_header(bytes)
+            .map_err(|_| INVALID)?
+            .uncompressed_len
+            > PROJECT_BYTES
+    {
+        return Err(limit("Expanded project exceeds 2 MiB"));
+    }
+    let loaded = rizz_persist::decode_any(bytes, &BuiltinParamCodec).map_err(|_| INVALID)?;
+    if loaded.read_only || !loaded.warnings.is_empty() {
+        return Err(Error(
+            "unsupported_project",
+            "Resolve project version or load warnings before review",
+        ));
+    }
+    (*loaded.document)
+        .clone()
+        .with_loop(None, false)
+        .map_err(|_| INVALID)
 }
 
 pub(super) fn run(args: &[OsString]) -> u8 {

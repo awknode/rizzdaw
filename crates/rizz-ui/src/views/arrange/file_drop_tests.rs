@@ -33,6 +33,116 @@ fn draw(ctx: &Context, mut input: RawInput, show: impl FnMut(&mut Ui)) -> egui::
 }
 
 #[test]
+fn browser_midi_lane_uses_the_arrange_grid_and_never_imports_audio() {
+    use crate::app_shell::docks::{MidiDestination, MidiPlacement, MidiSource};
+    let ctx = Context::default();
+    crate::theme::install(&ctx);
+    let mut view = ArrangeView::default();
+    view.set_view(0.05, 0.);
+    let mut model = DocumentController::empty();
+    let id = TrackId::new();
+    model
+        .edit(EditCommand::AddTrack {
+            id,
+            name: "Keys".into(),
+            color: Rgb::new(20, 70, 100),
+            index: None,
+        })
+        .unwrap();
+    let mut intents = Intents::default();
+    draw(&ctx, RawInput::default(), |ui| {
+        view.show(ui, ui.max_rect(), &model, &mut intents)
+    });
+    for (modifiers, expected) in [(egui::Modifiers::NONE, 960), (egui::Modifiers::ALT, 1060)] {
+        let pos = pos2(HEADER_WIDTH + 53., RULER_HEIGHT + 20.);
+        egui::DragAndDrop::set_payload(
+            &ctx,
+            MidiSource {
+                path: "Bass.mid".into(),
+                catalog: Default::default(),
+                epoch: 7,
+                generation: 11,
+            },
+        );
+        let mut received = None;
+        draw(
+            &ctx,
+            RawInput {
+                events: vec![
+                    Event::ModifiersChanged(modifiers),
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers,
+                    },
+                ],
+                ..Default::default()
+            },
+            |ui| {
+                view.show(ui, ui.max_rect(), &model, &mut intents);
+                if let Some(p) = MidiPlacement::take(&ctx) {
+                    received = Some(p);
+                }
+                assert!(MidiPlacement::take(&ctx).is_none());
+            },
+        );
+        let p = received.unwrap();
+        assert_eq!(p.destination, MidiDestination::Lane(id, expected));
+        assert_eq!((p.source.epoch, p.source.generation), (7, 11));
+        assert!(intents.actions.is_empty());
+    }
+}
+
+#[test]
+fn browser_chain_drop_resolves_actual_lane_without_importing_files() {
+    use crate::app_shell::docks::{LibraryAction, LibraryTarget, SoundKind};
+    let ctx = Context::default();
+    crate::theme::install(&ctx);
+    let mut view = ArrangeView::default();
+    let mut model = DocumentController::empty();
+    let track = TrackId::new();
+    model
+        .edit(EditCommand::AddTrack {
+            id: track,
+            name: "Bass".into(),
+            color: Rgb::new(100, 120, 130),
+            index: None,
+        })
+        .unwrap();
+    let mut intents = Intents::default();
+    let mut received = None;
+    let mut frame = |input| {
+        draw(&ctx, input, |ui| {
+            view.show(ui, ui.max_rect(), &model, &mut intents);
+            if let Some(action) = LibraryAction::take(&ctx) {
+                received = Some(action);
+            }
+        });
+    };
+    frame(RawInput::default());
+    egui::DragAndDrop::set_payload(&ctx, SoundKind::Chain("Slate Punch"));
+    let pos = pos2(HEADER_WIDTH + 53., RULER_HEIGHT + 20.);
+    frame(RawInput {
+        events: vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            },
+        ],
+        ..Default::default()
+    });
+    assert!(
+        matches!(received,Some(LibraryAction{kind:SoundKind::Chain("Slate Punch"),target:LibraryTarget::Track(id)}) if id==track)
+    );
+    assert!(intents.actions.is_empty());
+}
+
+#[test]
 fn shell_dialogs_block_os_drops_until_dismissed() {
     for unsaved in [false, true] {
         let ctx = Context::default();
@@ -174,8 +284,8 @@ fn browser_release_over_empty_space_keeps_alt_timing() {
     });
     assert_eq!(
         intents.actions,
-        [ModelAction::ImportFiles {
-            paths: vec!["kick.wav".into()],
+        [ModelAction::ImportBrowserAudio {
+            path: "kick.wav".into(),
             track: None,
             at_ticks: 1060,
         }]

@@ -57,6 +57,8 @@ pub struct TransportBar {
 /// Application-only commands outside the shared keymap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppMenu {
+    OpenTrustedForge,
+    Forge,
     MidiStudio,
     FollowClip(rizz_core::ClipId),
     Drums,
@@ -165,6 +167,8 @@ impl TransportBar {
                 if self.native {
                     ui.menu_button("Project", |ui| {
                         for (title, command) in [
+                            ("Open trusted Forge project…", AppMenu::OpenTrustedForge),
+                            ("Forge instrument…", AppMenu::Forge),
                             ("Add audio track", AppMenu::AddTrack),
                             ("Collect and Save…", AppMenu::Collect),
                             ("Export WAV…", AppMenu::ExportWav),

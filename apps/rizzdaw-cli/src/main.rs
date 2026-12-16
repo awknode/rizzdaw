@@ -8,6 +8,7 @@ mod agent;
 mod alignment;
 mod analyze;
 mod args;
+mod critique;
 mod new_song;
 mod project;
 mod rack;
@@ -15,6 +16,7 @@ mod render;
 mod review;
 mod scan;
 mod studio;
+mod style;
 mod wav;
 
 use std::process::ExitCode;
@@ -36,12 +38,20 @@ pub(crate) const EXIT_USAGE: u8 = 64;
 const HELP: &str = r##"RizzDAW headless tools
 
 USAGE:
+    rizzdaw-cli style list
+    rizzdaw-cli style --check DIR
+    rizzdaw-cli style --generate DIR --seed N
     rizzdaw-cli beat <pulse|breaks|house|empty|rack.json|-> <new.wav> [--bpm N] [--sample audio] [--pad N]
+        [--euclid PAD:K/N/ROT:VEL] [--fill snare|tom|kick:1|2] [--build 4|8] [--half-time]
     rizzdaw-cli chains ["Factory name" ["Track name"]]
     rizzdaw-cli analyze <audio.wav>
+    rizzdaw-cli listen <project.rizz|audio.wav> [--range FIRST:LAST] [--track NAME | --bpm BPM]
+    rizzdaw-cli critique <project.rizz> --style STYLE [--range FIRST:LAST]
     rizzdaw-cli review <project> --revision HASH --start TICKS --end TICKS [--track ID ...] [--cancel-file PATH]
     rizzdaw-cli align <reference.wav> <recorded.wav>
     rizzdaw-cli new-song <new-folder> [--bars N] [--bpm N] [--root N] [--scale major|minor] [--swing N]
+    rizzdaw-cli new-song --style ID [--key KEY] [--bars N] [--seed N] --out <new-folder>
+    rizzdaw-cli style dubstep --out <new-folder> [--key Fm|Em|Gm] [--seed N]
     rizzdaw-cli render <project.rizz> <out.wav> [--block N] [--rate R] [--range BARS] [--pcm24] [--plugin-cache FILE]
     rizzdaw-cli validate <project.rizz>
     rizzdaw-cli info <project.rizz>
@@ -55,9 +65,13 @@ USAGE:
     rizzdaw-cli --version
 
 RHYTHM AND ANALYSIS:
+    style checks a directory containing style.json or prints a seeded recipe as JSON.
     beat prints the complete Studio drum rack. Use - for a rack on stdin.
+    An eight-bar build uses two four-bar rack patterns in one audio file.
     chains lists native settings or emits a plan/apply recipe (default: master).
     analyze reads a WAV and reports measured audio levels as JSON.
+    listen measures spectrum, rhythm, wobble, ducking, levels and key. Bars are
+    inclusive from 1. --track selects a post-fader project track; --bpm sets a WAV grid.
     align compares the first two seconds of same-rate WAVs (8–192 kHz).
     Use one distinct hit and a common start. Positive lag means late;
     correction_ms is a proposed offset for future takes (within ±1000 ms).
@@ -73,7 +87,7 @@ REVIEW (local, read-only; JSON on stdout, errors on stderr):
 
 NEW SONG:
     Creates Song.rizz with editable Chords, Bass and Lead plus their WAVs.
-    Choose a new folder, 1-16 bars, MIDI root 24-84 and swing 0-60 percent.
+    Choose a new folder, 1-64 bars, MIDI root 24-84 and swing 0-60 percent.
 
 RENDER:
     Opens the project with rizz-persist, blocking-imports all referenced
@@ -120,6 +134,8 @@ SCAN-PLUGINS:
     Without arguments, scans the standard CLAP search paths using the scan
     cache and prints a summary. The --one/--out form is the crash-isolated
     child probe protocol and normally is launched by the parent scanner.
+    --isolated-file ABSOLUTE_MODULE --cache ABSOLUTE_PRIVATE_CACHE.json
+    scans only that binary. Use a separate cache: unrelated entries are pruned.
 
 EXIT CODES:
     0   success
@@ -161,7 +177,11 @@ fn run() -> u8 {
             return EXIT_USAGE;
         }
         Some("analyze") => return analyze::run(&argv[1..]),
+        Some("listen") => return review::listen::run(&argv[1..]),
+        Some("workshop-report") => return review::workshop::run(&argv[1..]),
+        Some("critique") => return critique::run(&argv[1..]),
         Some("review") => return review::run(&argv[1..]),
+        Some("style") => return style::run(&argv[1..]),
         Some("align") => return alignment::run(&argv[1..]),
         _ => {}
     }

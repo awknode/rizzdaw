@@ -142,6 +142,7 @@ pub struct Session {
     studio_epoch: u64,
     failed_rebuild: Option<u64>,
     lanes: lanes::Editor,
+    last_forge: Option<lanes::ForgeId>,
     source: Option<PathBuf>,
     saved: Option<Arc<Document>>,
     read_only: bool,
@@ -158,6 +159,11 @@ pub struct Session {
 
 impl Session {
     pub fn new(options: &AppOptions) -> Result<Self, String> {
+        if options.isolated_clap_files.is_some()
+            && (options.paths.is_none() || options.scanner.is_none())
+        {
+            return Err("Isolated scanning requires a private profile and scanner".into());
+        }
         let paths = match &options.paths {
             Some(paths) => paths.clone(),
             None => AppPaths::system()?,
@@ -169,10 +175,11 @@ impl Session {
                 .with_file_name(format!("rizzdaw-cli{}", std::env::consts::EXE_SUFFIX))
         });
         let plugins = Plugins::new(
-            paths.local.join("plugins/clap-cache.json"),
+            paths.local.join("plugins"),
             scanner,
             &settings.plugin_folders,
-        );
+            options.isolated_clap_files.clone(),
+        )?;
         let audio = Audio::new(options.null_audio, &settings.audio)?;
         let media = Media::new(paths.local.join("cache/peaks"));
         let doc = project::untitled();
@@ -196,6 +203,7 @@ impl Session {
             studio_epoch: 1,
             failed_rebuild: None,
             lanes: lanes::Editor::default(),
+            last_forge: None,
             source: None,
             saved: Some(doc),
             read_only: false,
@@ -243,6 +251,22 @@ impl Session {
 
     pub(crate) fn edit_generation(&self) -> Option<u64> {
         self.editor.edit_generation()
+    }
+
+    pub(crate) fn commit_forge_patch(
+        &mut self,
+        request: rizz_ui::vm::forge::Request,
+        convert: bool,
+    ) -> Result<crate::media::PatchTicket, String> {
+        if self.read_only() || self.is_saving() || self.waiting_on_plugins() {
+            return Err("Finish saving or open an editable project to edit Forge".into());
+        }
+        let path = self
+            .project_path()
+            .ok_or("Save the project before editing Forge")?
+            .to_owned();
+        self.media
+            .print_forge_patch(&self.editor, &self.audio, path, request, convert)
     }
 
     pub(crate) fn paged_source(
@@ -357,6 +381,7 @@ impl Session {
             data.remove("org.rizzdaw.mix");
             data.remove(track_tone::KEY);
             data.remove(rizz_engine::mix::MusicRack::KEY);
+            data.remove(rizz_engine::rack::macro_lanes::KEY);
         }
         // Snapshot-owned removals must survive a subsequent save.
         for data in ext.clips.values_mut() {
@@ -378,6 +403,7 @@ impl Session {
         self.extensions = Arc::new(ext);
         self.saved_extensions = self.extensions.clone();
         self.studio_epoch += 1;
+        self.last_forge = None;
         self.stretch_panel = Default::default();
         self.saved = (!recovered).then(|| doc.clone());
         self.editor = DocumentController::new(doc);
@@ -413,6 +439,38 @@ impl Session {
         )?;
         self.editor_recovery.origin_hash = Some(origin_hash);
         Ok(())
+    }
+
+    /// Consume a verified snapshot in the same turn as the final revision
+    /// check. A normal open here would reread the project in compatibility mode.
+    pub(crate) fn poll_trusted_open(
+        &mut self,
+        pending: &project::trusted::Pending,
+    ) -> Result<bool, String> {
+        if self.waiting_on_plugins() || self.editor.undo_stack().in_gesture() {
+            return Err("Finish editing before opening a trusted Forge project".into());
+        }
+        let Some(project::trusted::Verified {
+            path,
+            origin_hash,
+            loaded,
+        }) = pending.poll(self)?
+        else {
+            return Ok(false);
+        };
+        for warning in &loaded.warnings {
+            tracing::warn!(?warning);
+        }
+        self.reset(
+            loaded.document,
+            loaded.extensions,
+            Some(path.clone()),
+            false,
+            loaded.read_only,
+        )?;
+        self.editor_recovery.origin_hash = Some(origin_hash);
+        self.settings.remember(&path);
+        Ok(true)
     }
 
     pub(crate) fn new_confirmed(&mut self) -> Result<(), String> {
@@ -627,6 +685,7 @@ impl Session {
                     }
                 }
             }
+            self.audio.cancel_playback();
             self.media.rebind_collected(rebind, &self.audio);
         }
         if saved.kind != SaveKind::Autosave {
@@ -688,7 +747,18 @@ impl Session {
         let previous_missing = self.media.missing.len();
         let generation = self.paged_generation();
         self.refresh_stretch();
+        if self.media.pending() > 0 {
+            self.audio.cancel_playback();
+        }
         self.media.poll(&mut self.editor, &mut self.audio)?;
+        let allow_forge = !self.read_only && !self.is_saving() && !self.waiting_on_plugins();
+        if let Some((owner, slot, key)) = self.media.poll_forge(
+            &mut self.editor,
+            &mut self.audio,
+            self.source.as_deref().filter(|_| allow_forge),
+        ) {
+            self.touch_forge_control(owner, slot, key);
+        }
         if self.paged_generation() != generation
             && self
                 .editor
@@ -737,8 +807,16 @@ impl Session {
             self.plugins.reconcile(doc);
         }
         let transition = self.plugins.transition(doc);
+        self.audio.playback_inputs(
+            self.editor.edit_generation(),
+            self.media.pending() > 0 || transition.is_some(),
+        );
         self.audio
-            .flush(transition.as_ref().unwrap_or(doc), &self.plugins.host)
+            .flush_project(
+                transition.as_ref().unwrap_or(doc),
+                &self.plugins.host,
+                self.source.as_deref(),
+            )
             .inspect_err(|_| self.failed_rebuild = self.editor.edit_generation())
     }
 
@@ -786,7 +864,9 @@ impl Session {
     }
 
     fn insert(&self, name: &str) -> Result<EditCommand, String> {
-        let kind = match BuiltinKind::from_label(name) {
+        let kind = match BuiltinKind::from_label(name)
+            .filter(|&kind| !rizz_dsp::builtin_params(kind).is_empty())
+        {
             Some(kind) => DeviceKind::Builtin(kind),
             None => {
                 let plugin = self
@@ -914,6 +994,21 @@ impl UiModel for Session {
         names
     }
     fn apply(&mut self, action: ModelAction) -> ActionResult {
+        if let ModelAction::ImportBrowserAudio {
+            path,
+            track,
+            at_ticks,
+        } = action
+        {
+            return self.apply_with_source(
+                ModelAction::ImportFiles {
+                    paths: vec![(&path).into()],
+                    track,
+                    at_ticks,
+                },
+                crate::media::ImportSource::Browser(path),
+            );
+        }
         self.apply_with_source(action, crate::media::ImportSource::File)
     }
 }
@@ -991,6 +1086,7 @@ impl Session {
             }
             A::InsertDevice(name) => A::Edit(self.insert(&name)?),
             A::OpenRecent(_)
+            | A::OpenBrowserSong(_)
             | A::Command(
                 CommandId::NewProject
                 | CommandId::OpenProject
@@ -1019,6 +1115,7 @@ impl Session {
             return Err("Wait for pending plugin edits to finish".into());
         }
         if let A::Command(CommandId::Consolidate) = action {
+            self.audio.cancel_playback();
             self.media
                 .consolidate(&self.editor, self.paths.local.join("Prints"), &self.audio)?;
             return Ok(None);
@@ -1032,6 +1129,7 @@ impl Session {
             if let Some(track) = track.and_then(|id| self.document().track(id)) {
                 rizz_engine::freeze::ensure_editable(track)?;
             }
+            self.audio.cancel_playback();
             self.media
                 .import(paths, track, at_ticks, source, &self.audio);
             return Ok(None);
@@ -1106,7 +1204,10 @@ impl Session {
         if let A::Edit(EditCommand::AddDevice { kind, .. }) = &action {
             self.plugins.prepare_insert(kind)?;
         }
-        let result = track_tone::apply(&mut self.editor, &action).inspect_err(|_| {
+        if matches!(&action, A::Edit(_) | A::Undo | A::Redo) {
+            self.audio.cancel_playback();
+        }
+        let result = mix::apply_edit(&mut self.editor, &action).inspect_err(|_| {
             // A rejected AddDevice must not leave an unreferenced instance.
             self.plugins.reconcile(&old);
         })?;

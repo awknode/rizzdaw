@@ -6,6 +6,191 @@ use rizz_engine::alloc_guard::{self, assert_no_alloc};
 #[global_allocator]
 static ALLOC: alloc_guard::CountingAllocator = alloc_guard::CountingAllocator;
 
+/// cargo test -p rizzdaw --lib wasapi_recorder_cycles -- --ignored --nocapture --test-threads=1
+#[cfg(windows)]
+#[test]
+#[ignore = "records the default WASAPI input into temporary WAVs"]
+fn wasapi_recorder_cycles() {
+    use std::thread::sleep;
+    use std::time::{Duration, Instant};
+
+    fn handles() -> u32 {
+        rizz_audio_io::windows_process::handle_count().expect("GetProcessHandleCount")
+    }
+
+    // Isolate process-wide counts. A wedged supervisor would also wedge
+    // Recorder::drop during unwinding, so the parent owns cleanup and a hard
+    // deadline. Only the child command receives the scratch directory.
+    let folder = std::env::current_dir().unwrap();
+    if !folder.join(".t211-recorder-child").is_file() {
+        let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+        std::fs::File::create_new(dir.path().join(".t211-recorder-child")).unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "capture::tests::wasapi_recorder_cycles",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .current_dir(dir.path())
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success(), "Recorder cycles failed: {status}");
+                assert!(dir.path().join("completed").is_file(), "no cycles ran");
+                return;
+            }
+            if start.elapsed() >= Duration::from_secs(300) {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("Recorder cycles hung during startup or teardown");
+            }
+            sleep(Duration::from_millis(100));
+        }
+    }
+
+    // Ignore persisted device, channel, count-in and duration preferences.
+    // A manual, mono take on channel zero starts with the first packet.
+    let mut recorder = Recorder::default();
+    recorder.prefs.clone_from(&Preferences::default());
+    // Measure the two lifetimes separately. A first-packet wait masks
+    // cancellation races, while immediate stops alone cannot prove input.
+    for immediate in [true, false] {
+        let mode = if immediate {
+            "after play"
+        } else {
+            "after input"
+        };
+        let mut after_50 = 0u32;
+        let mut cancelled = 0;
+        let mut silent = 0;
+        for cycle in 1..=150 {
+            let take = folder.join(format!("{mode}-{cycle}"));
+            std::fs::create_dir(&take).unwrap();
+            recorder.start(take.clone(), 120., 0);
+            let start = Instant::now();
+            while !recorder
+                .live
+                .play_ack
+                .load(std::sync::atomic::Ordering::Acquire)
+                || (!immediate && recorder.live.frames.load(Relaxed) == 0)
+            {
+                recorder.poll();
+                assert!(
+                    recorder.active(),
+                    "cycle {cycle} ({mode}): stopped early: {}",
+                    recorder.notice
+                );
+                assert!(
+                    start.elapsed() < Duration::from_secs(10),
+                    "cycle {cycle} ({mode}): timeout: play_ack={}, received={}, frames={}, failed={}",
+                    recorder.live.play_ack.load(Relaxed),
+                    recorder.live.received.load(Relaxed),
+                    recorder.live.frames.load(Relaxed),
+                    recorder.live.failed.load(Relaxed)
+                );
+                sleep(Duration::from_millis(1));
+            }
+            recorder.stop();
+            let stop = Instant::now();
+            // poll joins the writer after Playing has joined its supervisor.
+            while recorder.active() {
+                recorder.poll();
+                assert!(
+                    stop.elapsed() < Duration::from_secs(10),
+                    "cycle {cycle} ({mode}): stop hung"
+                );
+                sleep(Duration::from_millis(1));
+            }
+            // Sample after the writer has joined, before inspecting the WAV or
+            // asserting delivery, so a failed checkpoint retains its raw count.
+            let checkpoint = matches!(cycle, 50 | 150).then(|| {
+                sleep(Duration::from_millis(300));
+                let count = handles();
+                eprintln!("Recorder {mode}, cycle {cycle}: {count} handles");
+                count
+            });
+            let delivery = recorder.take_finished().expect("writer delivered a result");
+            let live = &recorder.live;
+            let xruns = live.input_xruns.load(Relaxed);
+            let loss = live.first_loss.load(Relaxed);
+            assert!(
+                !live.failed.load(Relaxed),
+                "cycle {cycle} ({mode}): input callback failed: {delivery:?}"
+            );
+            assert!(
+                xruns == 0
+                    && loss == 0
+                    && !live.overflow.load(Relaxed)
+                    && !live.discontinuity.load(Relaxed),
+                "cycle {cycle} ({mode}): input loss: xruns={xruns}, first_loss={loss}, {delivery:?}"
+            );
+            let frames = recorder.live.frames.load(Relaxed);
+            if immediate && frames == 0 {
+                // Only a clean cancellation may finish without a WAV.
+                assert_eq!(
+                    live.phase.load(Relaxed),
+                    CANCELLED,
+                    "cycle {cycle}: zero frames without cancellation"
+                );
+                let error = delivery.unwrap_err();
+                assert!(
+                    matches!(error.as_str(), "Recording cancelled" | "No frames recorded"),
+                    "cycle {cycle}: {error}"
+                );
+                assert!(
+                    std::fs::read_dir(&take).unwrap().next().is_none(),
+                    "cycle {cycle}: cancelled take left files"
+                );
+                cancelled += 1;
+            } else {
+                let (path, _) =
+                    delivery.unwrap_or_else(|error| panic!("cycle {cycle} ({mode}): {error}"));
+                assert!(
+                    frames > 0 && live.received.load(Relaxed) > 0,
+                    "cycle {cycle} ({mode}): no input frames"
+                );
+                assert_eq!(live.phase.load(Relaxed), TAKING);
+                let mut wav = hound::WavReader::open(path).expect("finalized take");
+                assert_eq!(wav.spec().channels, 1);
+                assert_eq!(u64::from(wav.duration()), frames);
+                // Silence is valid hardware delivery. Inspect every finalized
+                // sample off the callback; a header alone cannot prove data.
+                let mut signal = false;
+                let mut read = 0_u64;
+                for sample in wav.samples::<f32>() {
+                    let sample = sample.expect("read take PCM");
+                    assert!(sample.is_finite(), "cycle {cycle} ({mode}): nonfinite PCM");
+                    signal |= sample != 0.;
+                    read += 1;
+                }
+                assert_eq!(read, frames);
+                if !signal {
+                    silent += 1;
+                }
+            }
+            if let Some(count) = checkpoint {
+                eprintln!(
+                    "Recorder {mode}, cycle {cycle}: {cancelled} cancelled, {silent} silent, {} nonzero",
+                    cycle - cancelled - silent
+                );
+                if cycle == 50 {
+                    after_50 = count;
+                } else {
+                    assert!(
+                        after_50.abs_diff(count) <= 2,
+                        "handles {after_50} -> {count}"
+                    );
+                }
+            }
+        }
+    }
+    std::fs::File::create_new(folder.join("completed")).unwrap();
+}
+
 #[test]
 fn fractional_beats_land_on_absolute_frames_through_128_bars() {
     let map = ConstantTempoMap::new(TempoBpm::new(137.5).unwrap(), 44100).unwrap();

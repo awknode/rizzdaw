@@ -272,7 +272,7 @@ impl ProcessorFactory for TestFactory {
             BuiltinKind::GainPan => Box::new(GainProc::new()),
             BuiltinKind::Filter => Box::new(OnePoleProc::new(50.0)),
             BuiltinKind::Compressor => Box::new(LatencyProc::new(64)),
-            other => rizz_dsp::create_builtin(other),
+            other => rizz_dsp::create_builtin(other)?,
         })
     }
 }

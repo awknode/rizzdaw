@@ -1,0 +1,136 @@
+use super::{Draft, RATE_PATTERNS, Taper, V1, Value, json};
+use rizz_dsp::motion::rate_pattern::MAX_STEPS;
+
+pub const SOURCES: [&str; 22] = [
+    "lfo1", "lfo2", "lfo3", "lfo4", "env1", "env2", "env3", "velocity", "key", "wheel", "random",
+    "pressure", "bend", "constant", "macro1", "macro2", "macro3", "macro4", "macro5", "macro6",
+    "macro7", "macro8",
+];
+
+pub(super) fn depth_slot(key: &str) -> Option<u64> {
+    key.strip_prefix("matrix.")?
+        .strip_suffix(".depth")?
+        .parse()
+        .ok()
+}
+
+pub fn divisions() -> &'static [&'static str] {
+    match V1::get("lfo1.sync").map(|d| d.taper) {
+        Some(Taper::Choice(items)) => &items[1..],
+        _ => &[],
+    }
+}
+
+fn pattern_valid(v: &Value) -> bool {
+    let division = |v: &Value| v.as_str().is_some_and(|s| divisions().contains(&s));
+    v.as_object()
+        .is_some_and(|m| m.keys().all(|k| matches!(k.as_str(), "mode" | "steps")))
+        && v.get("mode")
+            .is_none_or(|mode| mode == "reset" || mode == "continuous")
+        && v["steps"].as_array().is_some_and(|steps| {
+            (1..=MAX_STEPS).contains(&steps.len())
+                && steps.iter().all(|s| {
+                    s.as_object().is_some_and(|m| m.len() == 2)
+                        && division(&s["length"])
+                        && (s["rate"] == "hold" || division(&s["rate"]))
+                })
+        })
+}
+
+pub(super) fn check(p: &Value) -> Result<(), String> {
+    let set = &p["set"];
+    for key in RATE_PATTERNS {
+        let lfo = key.trim_end_matches(".pattern");
+        let free = set[format!("{lfo}.sync")] == "free";
+        let origin = set
+            .get(format!("{lfo}.origin"))
+            .and_then(Value::as_str)
+            .unwrap_or("transport");
+        if set.get(key).is_some_and(|v| !pattern_valid(v) || free) {
+            return Err(format!(
+                "{lfo}: clear the rate pattern before choosing free speed"
+            ));
+        }
+        if (!free && origin == "free")
+            || (origin != "transport" && set[format!("{lfo}.global")] == true)
+        {
+            return Err(format!(
+                "{lfo}: choose transport origin for shared or synced playback"
+            ));
+        }
+    }
+    let mut occupied = [false; 16];
+    if let Some(rows) = p.get("route") {
+        for row in rows.as_array().ok_or("Expected matrix rows")? {
+            let slot = row["slot"]
+                .as_u64()
+                .filter(|n| (1..=16).contains(n))
+                .ok_or("Invalid matrix slot")?;
+            let source = |s: &Value| s.as_str().is_some_and(|k| SOURCES.contains(&k));
+            if occupied[slot as usize - 1]
+                || row.as_object().is_none_or(|m| {
+                    m.keys().any(|k| {
+                        !matches!(k.as_str(), "slot" | "source" | "via" | "dest" | "depth")
+                    })
+                })
+                || !source(&row["source"])
+                || !row.get("via").is_none_or(source)
+                || row["dest"].as_str().and_then(V1::destination).is_none()
+                || !row["depth"]
+                    .as_f64()
+                    .is_some_and(|v| (-1.0..=1.).contains(&v))
+            {
+                return Err(format!("Invalid or duplicate matrix route {slot}"));
+            }
+            occupied[slot as usize - 1] = true;
+        }
+    }
+    for (i, active) in occupied.iter().enumerate() {
+        if !active && set.get(format!("matrix.{}.depth", i + 1)).is_some() {
+            return Err("Choose a populated matrix slot for depth".into());
+        }
+    }
+    Ok(())
+}
+
+impl Draft {
+    pub fn pattern(&mut self, key: &str, pattern: Option<Value>) -> Result<(), String> {
+        if !RATE_PATTERNS.contains(&key) {
+            return Err("Expected a rate pattern".into());
+        }
+        let mut next = self.current.clone();
+        if let Some(v) = pattern {
+            next["set"][key] = v;
+        } else if let Some(map) = next["set"].as_object_mut() {
+            map.remove(key);
+        }
+        check(&next)?;
+        self.current = next;
+        Ok(())
+    }
+    pub fn routes(&self) -> &[Value] {
+        self.current["route"].as_array().map_or(&[], Vec::as_slice)
+    }
+    /// Topology edits preserve the existing override; deletion clears only its own override.
+    pub fn route(&mut self, slot: u64, row: Option<Value>) -> Result<(), String> {
+        if !(1..=16).contains(&slot) {
+            return Err("Choose slot 1–16".into());
+        }
+        let mut next = self.current.clone();
+        let mut rows = self.routes().to_vec();
+        rows.retain(|r| r["slot"] != slot);
+        if let Some(v) = row {
+            if v["slot"] != slot {
+                return Err("Matrix slot changed".into());
+            }
+            rows.push(v);
+        } else if let Some(map) = next["set"].as_object_mut() {
+            map.remove(&format!("matrix.{slot}.depth"));
+        }
+        rows.sort_by_key(|r| r["slot"].as_u64());
+        next["route"] = json!(rows);
+        check(&next)?;
+        self.current = next;
+        Ok(())
+    }
+}

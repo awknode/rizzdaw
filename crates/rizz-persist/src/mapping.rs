@@ -25,6 +25,7 @@ use crate::dto::{
 };
 use crate::error::{LoadWarning, PersistError};
 
+mod native;
 mod passthrough;
 
 /// The JSON `schema_version` this build writes (R-FILE-04).
@@ -38,6 +39,18 @@ pub const CLAP_TYPE: &str = "clap";
 /// Wave 2 provides an implementation backed by the `rizz-dsp` descriptors.
 /// When no entry is known, values are written as numbers.
 pub trait ParamCodec {
+    /// CR-014: opt in only after checking the patch registry, source score,
+    /// and compatibility print. Older hosts preserve the entire extension.
+    /// The supplied track has its score clip but no modeled source yet on load.
+    fn accepts_forge(
+        &self,
+        _doc: &Document,
+        _track: &Track,
+        _slot: &rizz_core::NativeInstrumentSlot,
+    ) -> bool {
+        false
+    }
+
     /// Choice tokens for parameter `key` of device type `device_type`
     /// (`builtin.filter`, ...), or `None` for continuous/unknown parameters.
     fn choices(&self, device_type: &str, key: &str) -> Option<&'static [&'static str]>;
@@ -194,6 +207,10 @@ pub fn to_dto(
         .collect();
     let mut tracks = Vec::with_capacity(doc.tracks().len());
     for t in doc.tracks() {
+        let mut extra = ext.tracks.remove(&t.id()).unwrap_or_default();
+        if let Some(slot) = t.native_instrument() {
+            native::store(doc, t, slot, codec, &mut extra)?;
+        }
         let clips = t
             .clips()
             .iter()
@@ -223,7 +240,7 @@ pub fn to_dto(
             solo: t.solo(),
             clips,
             devices: devices_to_dto(t.devices(), &mut ext, codec)?,
-            extra: ext.tracks.remove(&t.id()).unwrap_or_default(),
+            extra,
         });
     }
     Ok(ProjectFileV1 {
@@ -516,7 +533,7 @@ pub fn from_dto(dto: ProjectFileV1, codec: &dyn ParamCodec) -> Result<Decoded, P
     let doc = if ext.is_empty() {
         doc
     } else {
-        passthrough::attach(doc, &ext)?
+        native::lift(passthrough::attach(doc, &ext)?, &mut ext, codec)?
     };
     Ok(Decoded {
         document: doc,

@@ -116,6 +116,46 @@ impl OfflineRenderer {
         }
     }
 
+    /// Render simultaneous master and post-fader track audio into equal length
+    /// slices. Keeps all sends, sidechains, mute and solo decisions live. The
+    /// track is tapped before parent summation and final-mix compensation.
+    ///
+    /// # Errors
+    /// Discard both outputs on empty buffers, a length mismatch, missing track, fault, or a
+    /// paged replacement plan, which requires the paged driver.
+    pub fn render_with_track_into(
+        &mut self,
+        track: rizz_core::TrackId,
+        left: &mut [f32],
+        right: &mut [f32],
+        post: &mut [[f32; 2]],
+    ) -> Result<(), &'static str> {
+        if left.is_empty() {
+            return Err("Empty track capture");
+        }
+        if left.len() != right.len() || left.len() != post.len() {
+            return Err("Mismatched capture lengths");
+        }
+        for ((l, r), dst) in left
+            .chunks_mut(self.block)
+            .zip(right.chunks_mut(self.block))
+            .zip(post.chunks_mut(self.block))
+        {
+            let n = dst.len();
+            self.engine
+                .process_with_tap(&mut [l, r], n, Some((track, dst)));
+            if self.engine.is_faulted()
+                || self
+                    .engine
+                    .active_plan()
+                    .is_none_or(|p| p.has_paged_media() || p.find_track(track).is_none())
+            {
+                return Err("Post-fader capture unavailable");
+            }
+        }
+        Ok(())
+    }
+
     /// Renders `frames` frames into new buffers `(left, right)`.
     #[must_use]
     pub fn render(&mut self, frames: usize) -> (Vec<f32>, Vec<f32>) {
@@ -169,29 +209,69 @@ impl PagedRenderer {
 
     /// Worker-only. On any error discard the output and this renderer.
     pub fn render_into(&mut self, left: &mut [f32], right: &mut [f32]) -> Result<(), Error> {
+        self.render(left, right, None)
+    }
+
+    /// Worker-only simultaneous master and post-fader stem, including all
+    /// routed detector inputs. Requires nonempty buffers: a fresh plan is
+    /// installed by the first block. Discard both outputs on any error.
+    pub fn render_with_track_into(
+        &mut self,
+        track: rizz_core::TrackId,
+        left: &mut [f32],
+        right: &mut [f32],
+        post: &mut [[f32; 2]],
+    ) -> Result<(), Error> {
+        if left.is_empty() || left.len() != post.len() {
+            return Err(Error::Range);
+        }
+        self.render(left, right, Some((track, post)))
+    }
+
+    /// Inspect device health after processing without exposing transport or
+    /// plan swaps that could bypass the verified page worker.
+    pub fn active_plan(&self) -> Option<&RenderPlan> {
+        self.inner.engine.active_plan().map(Arc::as_ref)
+    }
+
+    fn render(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        mut tap: Option<(rizz_core::TrackId, &mut [[f32; 2]])>,
+    ) -> Result<(), Error> {
         if left.len() != right.len() {
             return Err(Error::Range);
         }
         let r = &mut self.inner;
+        let mut offset = 0;
         for (lout, rout) in left.chunks_mut(r.block).zip(right.chunks_mut(r.block)) {
             let n = lout.len();
-            self.worker.offline(
-                r.engine.position_samples(),
-                self.range,
-                n,
-                std::mem::take(&mut self.seek),
-            )?;
+            let before = r.engine.position_samples();
+            self.worker
+                .offline(before, self.range, n, std::mem::take(&mut self.seek))?;
+            let stem = tap
+                .as_mut()
+                .map(|(id, out)| (*id, &mut out[offset..offset + n]));
             r.engine
-                .process_block(&mut [&mut r.buf_l[..n], &mut r.buf_r[..n]], n);
+                .process_with_tap(&mut [&mut r.buf_l[..n], &mut r.buf_r[..n]], n, stem);
+            // Don't let the next page demand silently follow a stalled or
+            // misadvanced linear clock. A loop can legitimately wrap here.
             if r.engine.is_faulted()
-                || r.engine
-                    .active_plan()
-                    .is_none_or(|p| p.stream_stats().missing_frames != 0)
+                || (self.range.is_none()
+                    && before.checked_add(n as i64) != Some(r.engine.position_samples()))
+                || r.engine.active_plan().is_none_or(|p| {
+                    p.stream_stats().missing_frames != 0
+                        || tap
+                            .as_ref()
+                            .is_some_and(|(id, _)| p.find_track(*id).is_none())
+                })
             {
                 return Err(Error::Invalid("incomplete paged render"));
             }
             lout.copy_from_slice(&r.buf_l[..n]);
             rout.copy_from_slice(&r.buf_r[..n]);
+            offset += n;
         }
         Ok(())
     }

@@ -75,9 +75,16 @@ synthesizer built for bass music, and good for everything else too.
 **Acceptance:** an Astra reviewer signs off the design. Downstream packets
 reference real type names, and the red tests compile and fail.
 
+V1–V5: read [the accepted interfaces](../forge-design.md#interfaces-and-wiring).
+Use `cargo test --locked -p rizz-dsp --features forge-contracts --test forge_contracts`
+with your module filter; keep the V0 cases. `crate::alloc_guard::assert_no_alloc`
+is available in this target. Do not skip tests or wire placeholders into playback.
+
 ## V1 — Wavetable oscillator core (Astra)
 
 Owns `crates/rizz-dsp/src/forge/osc.rs` and `forge/tables.rs`.
+Implement `TableBank` for `Tables` and `Oscillator` for `Osc` with `OscParams`,
+`Warp` and `forge::Seed`. Test filter: `forge::osc::` and `forge::tables::`.
 
 - **Tables:**
   - 2,048-sample single cycles, up to 256 frames per table;
@@ -106,6 +113,8 @@ Owns `crates/rizz-dsp/src/forge/osc.rs` and `forge/tables.rs`.
 ## V2 — Zero-delay-feedback filters (Astra)
 
 Owns `crates/rizz-dsp/src/zdf/`.
+The seam is now in `zdf/mod.rs`. Implement `Filter` for `Zdf` with
+`FilterParams` and `Mode` (one instance per channel). Test filter: `zdf::`.
 
 Topology-preserving (trapezoidal) designs:
 - a state-variable filter with LP, BP, HP, notch and peak outputs at
@@ -134,6 +143,8 @@ Tests:
 ## V3 — Envelopes (Flash)
 
 Owns `crates/rizz-dsp/src/forge/env.rs`. Follow the V0 interface.
+Implement `Envelope` for `Env` with `Adsr` and `Retrigger`; curves are
+attack, decay, release in order. Test filter: `forge::env::`.
 
 - ADSR with separate attack/decay/release curve controls (−100 to +100,
   from log through linear to exponential);
@@ -151,6 +162,9 @@ Tests use the spec numbers above:
 ## V4 — Tempo-aware LFO library (Flash, Astra review)
 
 Owns `crates/rizz-dsp/src/motion/lfo.rs`. Uses `motion/division.rs` from V0.
+Implement `Modulator` for `Lfo`, taking `Clock` and `LfoParams` (`Shape`,
+`Rate`, `Origin`). Follow [grid rounding and the M7 phase contract](../forge-design.md#v4-grid-and-m7-handoff).
+Test filter: `lfo::`.
 
 - **Shapes:** sine, triangle, saw up, saw down, square, pulse (width), sample
   & hold, smooth random, and a user step table of 2–32 steps with per-step
@@ -176,6 +190,9 @@ Tests:
 ## V5 — Modulation matrix and voice manager (Astra)
 
 Owns `forge/matrix.rs` and `forge/voice.rs`.
+Use `ModMatrix`, `ScopeCheck`, `TrackInput`, `Destination`, `VoiceManager`,
+`Gate` and generation-tagged `VoiceId`. Follow [CR-013](../changes/CR-013.md):
+combine track and voice offsets before one clamp, taper and smoothing stage.
 
 - **Matrix:** 16 slots of source → destination × depth (bipolar), each with
   an optional **via** source that scales depth (e.g. mod wheel × LFO).

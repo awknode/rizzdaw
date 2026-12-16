@@ -67,6 +67,7 @@ pub enum CommandId {
     ToggleBrowser,
     ToggleInspector,
     ShowMixer,
+    ToggleMixerWindow,
     ShowDevices,
     ZoomIn,
     ZoomOut,
@@ -443,6 +444,13 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd!(ShowMixer, "Show Mixer", View, None, "channels faders"),
     cmd!(
+        ToggleMixerWindow,
+        "Mixer in separate window",
+        View,
+        sc(CTRL_SHIFT, Key::M),
+        "detach pop out bring back dock"
+    ),
+    cmd!(
         ToggleInspector,
         "Toggle Inspector",
         View,
@@ -657,6 +665,22 @@ pub fn pressed_commands(ctx: &Context) -> Vec<CommandId> {
         });
         for c in rows {
             let Some(sc) = c.shortcut else { continue };
+            // A held chord must not repeatedly create and destroy the child.
+            // Like the child viewport, match the exact registered modifiers.
+            if c.id == CommandId::ToggleMixerWindow {
+                if i.focused && !editor_blocked {
+                    let before = i.events.len();
+                    i.events.retain(|event| {
+                        !matches!(event, egui::Event::Key {
+                            key, modifiers, pressed: true, repeat: false, ..
+                        } if *key == sc.logical_key && modifiers.matches_exact(sc.modifiers))
+                    });
+                    if i.events.len() != before {
+                        out.push(c.id);
+                    }
+                }
+                continue;
+            }
             if matches!(c.id, CommandId::EditSelectedClip | CommandId::Consolidate)
                 && editor_blocked
             {
@@ -680,6 +704,50 @@ pub fn pressed_commands(ctx: &Context) -> Vec<CommandId> {
     out
 }
 
+/// A native mixer viewport owns a separate input stream. Do not take
+/// timeline shortcuts or eat events destined for a text editor or popup.
+pub(crate) fn mixer_commands(ctx: &Context) -> Vec<CommandId> {
+    use CommandId::*;
+    if ctx.text_edit_focused()
+        || ctx.any_popup_open()
+        || egui::Popup::is_any_open(ctx)
+        || ctx.memory(|m| m.top_modal_layer().is_some())
+    {
+        return Vec::new();
+    }
+    let mut commands = Vec::new();
+    ctx.input_mut(|i| {
+        if !i.focused {
+            return;
+        }
+        i.events.retain(|event| {
+            let egui::Event::Key {
+                key,
+                pressed: true,
+                repeat: false,
+                modifiers,
+                ..
+            } = event
+            else {
+                return true;
+            };
+            if let Some(row) = COMMANDS.iter().find(|row| {
+                matches!(
+                    row.id,
+                    PlayStop | Undo | Redo | Save | SaveAs | ToggleMixerWindow
+                ) && row.shortcut.is_some_and(|sc| {
+                    sc.logical_key == *key && modifiers.matches_exact(sc.modifiers)
+                })
+            }) {
+                commands.push(row.id);
+                return false;
+            }
+            true
+        });
+    });
+    commands
+}
+
 fn navigation_key(c: &CommandSpec) -> bool {
     use CommandId::*;
     c.group == Group::Navigate
@@ -698,6 +766,61 @@ mod tests {
     fn every_command_has_one_row() {
         let ids: HashSet<_> = COMMANDS.iter().map(|c| c.id).collect();
         assert_eq!(ids.len(), COMMANDS.len());
+    }
+
+    #[test]
+    fn root_mixer_toggle_requires_focus_and_exact_nonrepeated_chord() {
+        let ctx = Context::default();
+        ctx.input_mut(|i| {
+            i.focused = false;
+            for (modifiers, repeat) in [
+                (CTRL_SHIFT | ALT, false),
+                (CTRL_SHIFT, true),
+                (CTRL_SHIFT, false),
+            ] {
+                i.events.push(egui::Event::Key {
+                    key: Key::M,
+                    physical_key: None,
+                    modifiers,
+                    pressed: true,
+                    repeat,
+                });
+            }
+        });
+        assert!(pressed_commands(&ctx).is_empty());
+        ctx.input_mut(|i| i.focused = true);
+        assert_eq!(pressed_commands(&ctx), [CommandId::ToggleMixerWindow]);
+        assert!(pressed_commands(&ctx).is_empty());
+        assert_eq!(ctx.input(|i| i.events.len()), 2);
+    }
+
+    #[test]
+    fn child_matches_only_global_chords_and_consumes_them_once() {
+        let ctx = Context::default();
+        ctx.input_mut(|i| {
+            i.focused = false;
+            for (key, modifiers) in [
+                (Key::M, CTRL_SHIFT),
+                (Key::Space, NONE),
+                (Key::ArrowLeft, ALT),
+                (Key::S, CTRL_SHIFT),
+                (Key::M, CTRL_SHIFT | ALT),
+            ] {
+                i.events.push(egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    modifiers,
+                    pressed: true,
+                    repeat: false,
+                });
+            }
+        });
+        assert!(mixer_commands(&ctx).is_empty());
+        ctx.input_mut(|i| i.focused = true);
+        use CommandId::*;
+        assert_eq!(mixer_commands(&ctx), [ToggleMixerWindow, PlayStop, SaveAs]);
+        assert!(mixer_commands(&ctx).is_empty());
+        assert_eq!(ctx.input(|i| i.events.len()), 2);
     }
 
     #[test]

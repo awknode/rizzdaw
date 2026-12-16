@@ -1,5 +1,8 @@
 //! Folder indexing and preview decoding run independently of UI and engine.
+mod actions;
+mod audition;
 mod index;
+mod racks;
 #[cfg(test)]
 mod tests;
 
@@ -16,6 +19,22 @@ use crate::{midi::MidiStudio, studio::pattern};
 use rizz_ui::app_shell::docks::{LibraryView, SoundKind, Wave};
 
 type Job<T> = Box<dyn FnOnce(&AtomicBool) -> Result<T, String> + Send>;
+type StylePreview =
+    Arc<dyn Fn(crate::Starter, &AtomicBool) -> Result<Vec<[f32; 2]>, String> + Send + Sync>;
+
+impl crate::RizzApp {
+    /// Share the native first-run preview worker with the browser. The
+    /// renderer runs on the same cancellable queue as other auditions.
+    pub fn set_style_preview(
+        &mut self,
+        render: impl Fn(crate::Starter, &AtomicBool) -> Result<Vec<[f32; 2]>, String>
+        + Send
+        + Sync
+        + 'static,
+    ) {
+        self.files.style_preview = Some(Arc::new(render));
+    }
+}
 
 /// One worker and at most one pending replacement. Even a completed result
 /// is stale if a stop/replacement was requested before the UI collected it.
@@ -79,8 +98,11 @@ impl<T> Drop for Latest<T> {
 }
 
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
-const MAX_PACKETS: usize = 1024;
 const MAX_SECONDS: usize = 6;
+// Allow modest overs on floating-point sources; existing sample preview gain
+// halves this to full scale. Rendered mixes and sinc ringing get more headroom.
+const SOURCE_LIMIT: f32 = 2.;
+const OUTPUT_LIMIT: f32 = 4.;
 struct Audio {
     frames: Vec<[f32; 2]>,
     rate: u32,
@@ -89,42 +111,76 @@ struct Audio {
 }
 
 impl Audio {
-    fn new(frames: Vec<[f32; 2]>, rate: u32, repeat: bool, title: String) -> Self {
+    fn new(frames: Vec<[f32; 2]>, rate: u32, repeat: bool, title: String) -> Result<Self, String> {
+        // Validate while reducing on the worker. f32::max alone can hide NaNs.
         let peaks = frames
             .chunks(frames.len().div_ceil(160).max(1))
             .map(|chunk| {
-                chunk
-                    .iter()
-                    .flatten()
-                    .fold(0f32, |peak, v| peak.max(v.abs()))
+                chunk.iter().flatten().try_fold(0f32, |peak, v| {
+                    if !v.is_finite() || v.abs() > OUTPUT_LIMIT {
+                        return Err("Invalid preview output");
+                    }
+                    Ok(peak.max(v.abs()))
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
         let wave = Wave {
             title,
             peaks,
             frames: frames.len(),
             seconds: frames.len() as f32 / rate as f32,
         };
-        Self {
+        Ok(Self {
             frames,
             rate,
             repeat,
             wave,
-        }
+        })
     }
+}
+
+#[derive(Default, Clone, Copy)]
+enum Tuning {
+    #[default]
+    Unknown,
+    Unpitched,
+    Shift(i8),
 }
 
 #[derive(Default)]
 struct Recipe {
+    style: Option<(&'static str, Option<StylePreview>)>,
+    effect: Option<(SoundKind, u8)>,
+    preset: Option<(&'static str, u8)>,
     title: String,
     midi: bool,
     rack: bool,
     looped: bool,
     sync_from: Option<f64>,
+    tuning: Tuning,
     tempo: f64,
 }
 
 fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, String> {
+    if let Some((id, render)) = recipe.style {
+        let style = crate::Starter::lookup(id).ok_or("Unknown style")?;
+        let render = render.ok_or("Style preview requires the desktop companion CLI")?;
+        return Audio::new(render(style, cancel)?, 48000, false, recipe.title);
+    }
+    if let Some((kind, key)) = recipe.effect {
+        if let SoundKind::Forge(name) = kind {
+            return audition::forge(name, key, recipe.tempo, cancel);
+        }
+        if matches!(kind, SoundKind::MusicRack(_) | SoundKind::DrumKit(_)) {
+            return racks::preview(kind, key, recipe.tempo, recipe.title, cancel);
+        }
+        return audition::effect(kind, key, recipe.tempo, recipe.title, cancel);
+    }
+    if let Some((name, key)) = recipe.preset {
+        let tone = crate::midi::Tone::named(name).ok_or("Unknown Inspire preset")?;
+        let frames = crate::midi::synth::audition(tone, key, 100, 24000, recipe.tempo);
+        return Audio::new(frames, 24000, false, recipe.title);
+    }
     let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if !meta.is_file() || meta.len() > MAX_BYTES {
         return Err("Preview requires a regular file up to 8 MiB".into());
@@ -132,66 +188,112 @@ fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, Str
     if recipe.rack {
         let rate = 24000;
         let frames = crate::studio::read_kit(path)?.render(recipe.tempo, rate, None)?;
-        return Ok(Audio::new(frames, rate, false, recipe.title));
+        return Audio::new(frames, rate, false, recipe.title);
     }
     if recipe.midi {
         let mut roll = MidiStudio::default();
         roll.import_path(path)?;
         let rate = 24000;
         let frames = roll.render(recipe.tempo, rate)?;
-        return Ok(Audio::new(frames, rate, false, recipe.title));
+        return Audio::new(frames, rate, false, recipe.title);
     }
-    let mut packets = 0;
-    let audio = rizz_media::decode_file_with_progress(path, &mut |_| {
-        packets += 1;
-        packets <= MAX_PACKETS && !cancel.load(Relaxed)
-    })
-    .map_err(|e| {
-        if packets > MAX_PACKETS {
-            "Sample too long for preview".into()
-        } else {
-            e.to_string()
-        }
-    })?;
+    use rizz_media::decode::{Preview, decode_preview};
+    let mode = if recipe.looped {
+        Preview::Loop
+    } else {
+        Preview::OneShot
+    };
+    let audio = decode_preview(path, mode, cancel).map_err(|e| e.to_string())?;
     let rate = audio.native_rate();
-    if !(8000..=192000).contains(&rate) {
-        return Err("Unsupported preview sample rate".into());
-    }
     let left = audio.buffer.channel(0);
     let right = if audio.buffer.num_channels() > 1 {
         audio.buffer.channel(1)
     } else {
         left
     };
-    if recipe.looped && left.len() > rate as usize * 24 {
-        return Err("Use loops up to 24 seconds for preview".into());
+    if cancel.load(Relaxed) {
+        return Err("Preview cancelled".into());
     }
-    let mut frames = left
-        .iter()
-        .zip(right)
-        .take(rate as usize * if recipe.looped { 24 } else { MAX_SECONDS })
-        .map(|(&l, &r)| [l * 0.5, r * 0.5])
-        .collect();
-    let mut title = recipe.title;
-    if let Some(source) = recipe.sync_from {
-        frames = crate::sampler::fit_loop(frames, rate, source / recipe.tempo)?;
-        title = format!("{} BPM · {title}", recipe.tempo);
+    let mut frames = Vec::with_capacity(left.len());
+    for (l, r) in left.chunks(4096).zip(right.chunks(4096)) {
+        if cancel.load(Relaxed) {
+            return Err("Preview cancelled".into());
+        }
+        for (&l, &r) in l.iter().zip(r) {
+            if !l.is_finite() || !r.is_finite() || l.abs() > SOURCE_LIMIT || r.abs() > SOURCE_LIMIT
+            {
+                return Err("Invalid preview sample: expected finite PCM within ±2".into());
+            }
+            frames.push([l * 0.5, r * 0.5]);
+        }
     }
-    Ok(Audio::new(frames, rate, recipe.looped, title))
+    drop(audio);
+    if cancel.load(Relaxed) {
+        return Err("Preview cancelled".into());
+    }
+    let tuning = match recipe.tuning {
+        Tuning::Shift(_) if !crate::sampler::tonal(&frames, rate) => Tuning::Unpitched,
+        other => other,
+    };
+    let shift = match tuning {
+        Tuning::Shift(n) => n,
+        _ => 0,
+    };
+    let ratio = recipe.sync_from.map_or(1., |source| source / recipe.tempo);
+    let (frames, applied) = crate::sampler::fit_loop(frames, rate, ratio, shift, cancel)?;
+    let pitch = match tuning {
+        Tuning::Unknown => "Original pitch · key unclear".into(),
+        Tuning::Unpitched => "Original pitch · unpitched".into(),
+        Tuning::Shift(0) => "Original pitch · in key".into(),
+        Tuning::Shift(_) if applied == 0 => "Original pitch · fit limit".into(),
+        Tuning::Shift(_) => format!("{applied:+} st"),
+    };
+    let title = if recipe.sync_from.is_some() {
+        format!("{pitch} · {} BPM · {}", recipe.tempo, recipe.title)
+    } else {
+        format!("{pitch} · {}", recipe.title)
+    };
+    Audio::new(frames, rate, recipe.looped, title)
+}
+
+struct PendingMidi {
+    target: Option<rizz_core::TrackId>,
+    reply: pattern::Pending,
+    _permit: Arc<()>,
+    path: String,
+    epoch: u64,
 }
 
 pub(super) struct Library {
+    escape_frame: Option<u64>,
+    forge: Option<actions::PendingForge>,
+    epoch: Option<u64>,
+    style_preview: Option<StylePreview>,
+    style: Option<actions::PendingStyle>,
+    key: u8,
+    keyed_preview: bool,
     pub view: LibraryView,
     scan: Latest<index::Index>,
     decode: Latest<Audio>,
     player: Audition,
     silent: bool,
-    midi: Option<pattern::Pending>,
+    midi: Option<PendingMidi>,
 }
 
 impl Library {
+    pub(super) fn creating_song(&self) -> bool {
+        self.style.is_some()
+    }
+
     pub fn new(root: Option<&Path>) -> Self {
         let mut library = Self {
+            escape_frame: None,
+            forge: None,
+            epoch: None,
+            style_preview: None,
+            style: None,
+            key: 60,
+            keyed_preview: false,
             view: LibraryView {
                 sync: true,
                 tempo: 120.,
@@ -208,6 +310,7 @@ impl Library {
     }
 
     pub fn refresh(&mut self, root: Option<&Path>) {
+        self.forge = None;
         self.stop();
         self.view.wave = None;
         self.view.folder = root.map(|p| p.to_string_lossy().into_owned().into());
@@ -229,13 +332,37 @@ impl Library {
         };
         if let Some(item) = self.view.samples.iter().find(|s| s.path == path) {
             recipe.title = item.name.clone();
+            if let SoundKind::Style(id) = item.kind {
+                recipe.style = Some((id, self.style_preview.clone()));
+            }
+            if let SoundKind::Inspire(name) = item.kind {
+                recipe.preset = Some((name, self.key));
+            }
+            if matches!(
+                item.kind,
+                SoundKind::Device(_)
+                    | SoundKind::Forge(_)
+                    | SoundKind::Chain(_)
+                    | SoundKind::MusicRack(_)
+                    | SoundKind::DrumKit(_)
+            ) {
+                recipe.effect = Some((item.kind, self.key));
+            }
             recipe.midi = item.kind == SoundKind::Midi;
             recipe.rack = item.kind == SoundKind::Rack;
             recipe.looped = item.category == "Loops";
+            if item.kind == SoundKind::Audio {
+                recipe.tuning = index::tuning(item, self.key);
+            }
             if self.view.sync && recipe.looped {
                 recipe.sync_from = item.bpm;
             }
         }
+        self.keyed_preview = recipe.preset.is_some()
+            || recipe
+                .effect
+                .is_some_and(|(kind, _)| !matches!(kind, SoundKind::DrumKit(_)))
+            || matches!(recipe.tuning, Tuning::Shift(_));
         let file = PathBuf::from(&path);
         self.decode
             .request(Box::new(move |cancel| decode(&file, cancel, recipe)));
@@ -244,6 +371,7 @@ impl Library {
     }
 
     pub fn stop(&mut self) {
+        self.keyed_preview = false;
         self.decode.cancel();
         self.player.stop();
         self.view.preview = None;
@@ -252,6 +380,9 @@ impl Library {
     }
 
     pub fn remember(&mut self, path: &str) {
+        if path.is_empty() || self.view.recent.first().is_some_and(|p| p == path) {
+            return;
+        }
         let recent = Arc::make_mut(&mut self.view.recent);
         recent.retain(|p| p != path);
         recent.insert(0, path.to_owned());
@@ -267,25 +398,104 @@ impl Library {
         }
     }
 
-    pub fn add_midi(
+    pub(super) fn capture_escape(&mut self, ctx: &egui::Context) {
+        // Raw events survive egui's drag cancellation. Keep the veto across
+        // layout retries of this frame, even when the retry has no events.
+        if ctx.input(|i| {
+            i.raw.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key {
+                        key: egui::Key::Escape,
+                        pressed: true,
+                        ..
+                    }
+                )
+            })
+        }) {
+            self.escape_frame = Some(ctx.cumulative_frame_nr());
+        }
+    }
+
+    pub(super) fn escape_pressed(&self, ctx: &egui::Context) -> bool {
+        self.escape_frame == Some(ctx.cumulative_frame_nr())
+    }
+
+    pub(super) fn cancel_midi(&mut self) {
+        self.midi = None;
+    }
+
+    pub(super) fn guard_midi_publication(&mut self, ctx: &egui::Context, session: &crate::Session) {
+        self.check_midi_epoch(session.studio_epoch());
+        // A local rack draft doesn't advance the document generation.
+        if self.escape_pressed(ctx)
+            || self
+                .midi
+                .as_ref()
+                .and_then(|m| m.target)
+                .is_some_and(|id| session.rack_draft_pending(ctx, id))
+        {
+            self.cancel_midi();
+        }
+    }
+
+    pub(super) fn check_midi_epoch(&mut self, epoch: u64) {
+        if self.midi.as_ref().is_some_and(|m| m.epoch != epoch) {
+            self.cancel_midi();
+        }
+    }
+
+    fn place_midi(
         &mut self,
         session: &mut crate::Session,
         path: &str,
         at: i64,
+        target: Option<rizz_core::TrackId>,
     ) -> Result<(), String> {
-        if self.midi.is_some() || session.media.importing() || session.is_saving() {
+        if self.midi.is_some()
+            || self.style.is_some()
+            || session.media.importing()
+            || session.is_saving()
+            || session.recovery_path().is_some()
+        {
             return Err("Finish saving or importing first".into());
         }
         let mut roll = MidiStudio::default();
         roll.import_path(Path::new(path))?;
-        let edit = pattern::Edit::recorded(
-            session,
-            rizz_core::Ticks(at),
-            roll.save(),
-            roll.length_ticks(),
-        );
-        self.midi = Some(session.import_pattern(edit)?);
-        self.remember(path);
+        let permit = Arc::new(());
+        let edit = pattern::Edit::browser(session, rizz_core::Ticks(at), &roll, target, &permit)?;
+        self.midi = Some(PendingMidi {
+            target,
+            reply: session.import_pattern(edit)?,
+            _permit: permit,
+            epoch: session.studio_epoch(),
+            path: path.to_owned(),
+        });
+        Ok(())
+    }
+
+    pub(super) fn sync_tonic(&mut self, ctx: &egui::Context) {
+        let key = SoundKind::audition_key(ctx);
+        if key != self.key && self.keyed_preview {
+            self.stop();
+            self.view.wave = None;
+        }
+        self.key = key;
+    }
+
+    pub(super) fn poll_midi(&mut self, ctx: &egui::Context, epoch: u64) -> Result<(), String> {
+        self.check_midi_epoch(epoch);
+        if let Some(pending) = self.midi.take() {
+            match pending.reply.try_recv() {
+                Ok(Ok(_)) => {
+                    self.remember(&pending.path);
+                    ctx.request_repaint();
+                }
+                Ok(Err(e)) => return Err(e),
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.midi = Some(pending),
+                Err(_) => return Err("MIDI import interrupted".into()),
+            }
+        }
         Ok(())
     }
 
@@ -296,16 +506,9 @@ impl Library {
         visible: bool,
     ) -> Result<(), String> {
         self.view.null_audio = null_audio;
+        self.sync_tonic(ctx);
         if (null_audio && !self.silent) || !visible {
             self.stop();
-        }
-        if let Some(reply) = self.midi.take() {
-            match reply.try_recv() {
-                Ok(Ok(_)) => ctx.request_repaint(),
-                Ok(Err(e)) => return Err(e),
-                Err(std::sync::mpsc::TryRecvError::Empty) => self.midi = Some(reply),
-                Err(_) => return Err("MIDI import interrupted".into()),
-            }
         }
         if let Some(result) = self.scan.poll() {
             ctx.request_repaint();
@@ -326,14 +529,20 @@ impl Library {
             self.view.loading = false;
             ctx.request_repaint();
             if let Err(error) = result.and_then(|audio| {
-                self.view.wave = Some(Arc::new(audio.wave));
-                if self.silent {
-                    return Ok(());
+                if audio.frames.is_empty() {
+                    return Err("Empty preview".into());
                 }
-                self.player.play(audio.frames, audio.rate, audio.repeat)
+                if !self.silent {
+                    self.player.play(audio.frames, audio.rate, audio.repeat)?;
+                }
+                self.view.wave = Some(Arc::new(audio.wave));
+                Ok::<(), String>(())
             }) {
                 self.stop();
                 return Err(format!("Preview: {error}"));
+            }
+            if let Some(path) = self.view.preview.clone() {
+                self.remember(&path);
             }
         }
         if let Some(wave) = &self.view.wave

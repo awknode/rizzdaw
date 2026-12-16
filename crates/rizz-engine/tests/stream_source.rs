@@ -103,13 +103,65 @@ fn offline_requires_checked_driver_and_matches_resident() {
             decoded.channels().iter().map(|c| c.to_vec()).collect(),
         )),
     );
-    p.add_track(track(vec![clip(id, 0, 1200)]));
+    let track_id = p.add_track(track(vec![clip(id, 0, 1200)]));
     assert!(OfflineRenderer::new(Arc::new(paged(&p, id, &source, 512)), 512).is_err());
     let expected = render(p.compile(512), 512, 30100);
     let mut offline = PagedRenderer::new(paged(&p, id, &source, 512), 512, 4).unwrap();
     let mut actual = (vec![0.; 30100], vec![0.; 30100]);
     offline.render_into(&mut actual.0, &mut actual.1).unwrap();
     assert_eq!(actual, expected);
+
+    // Span three page boundaries and end mid-block. Check both tap channels
+    // independently from the master and refuse incorrect tap lengths/IDs.
+    let mut stream = PagedRenderer::new(paged(&p, id, &source, 512), 512, 4).unwrap();
+    let mut resident = OfflineRenderer::new(Arc::new(p.compile(512)), 512).unwrap();
+    let mut stem = vec![[0.; 2]; 30100];
+    let mut reference = stem.clone();
+    for id in [track_id, rizz_core::TrackId::new()] {
+        assert!(
+            stream
+                .render_with_track_into(id, &mut [], &mut [], &mut [])
+                .is_err()
+        );
+        assert!(
+            resident
+                .render_with_track_into(id, &mut [], &mut [], &mut [])
+                .is_err()
+        );
+    }
+    assert!(
+        stream
+            .render_with_track_into(track_id, &mut [0.; 2], &mut [0.; 2], &mut [[0.; 2]])
+            .is_err()
+    );
+    resident
+        .render_with_track_into(track_id, &mut actual.0, &mut actual.1, &mut reference)
+        .unwrap();
+    actual.0.fill(0.);
+    actual.1.fill(0.);
+    for range in [0..8191, 8191..8193, 8193..16385, 16385..30100] {
+        stream
+            .render_with_track_into(
+                track_id,
+                &mut actual.0[range.clone()],
+                &mut actual.1[range.clone()],
+                &mut stem[range],
+            )
+            .unwrap();
+    }
+    assert_eq!(actual, expected);
+    assert!(reference[8192][0] != 0. && reference[8192][1] != 0.);
+    assert_eq!(stem, reference);
+    assert!(
+        stream
+            .render_with_track_into(
+                rizz_core::TrackId::new(),
+                &mut [0.],
+                &mut [0.],
+                &mut [[0.; 2]]
+            )
+            .is_err()
+    );
 }
 
 #[test]

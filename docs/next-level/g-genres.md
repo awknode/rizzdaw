@@ -44,7 +44,12 @@ project JSON); the generated project renders.
 
 ## G1 — Dubstep pack, the flagship (Flash; Astra reviews the listening results)
 
-Depends on G0, V12 and M7.
+Depends on G0, V12, M7, K7 and K8. Follow [CR-017](../changes/CR-017.md)
+and the [64-bar recipe budget](../../examples/styles/README.md#authoring).
+Use four-bar synthesized racks where appropriate. Enable reserved Forge and
+modulator fields in the offline schema and both CLI paths together with the
+real operations; require an editable render and repeat-seed check. Never
+substitute a sample or a constant-rate LFO for a missing implementation.
 
 - **Meta:** 140 BPM, half-time feel, F/E/G minor.
 - **Drums:** a half-time kick and snare (snare on beat 3), shuffled

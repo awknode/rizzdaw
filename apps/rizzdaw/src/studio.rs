@@ -48,7 +48,7 @@ pub(crate) struct Studio {
     midi: MidiStudio,
     source: Option<pattern::Source>,
     replace_draft: Option<pattern::Replacement>,
-    replace_sample: Option<(PathBuf, u64)>,
+    replace_sample: Option<(PathBuf, u64, bool)>,
     pending_pattern: Option<pattern::Submission>,
     live: Option<live::Pass>,
     instrument_monitor: Option<(rizz_core::PluginInstanceId, [u8; 128])>,
@@ -76,6 +76,45 @@ pub(crate) struct Studio {
     status: String,
 }
 
+/// The null-output panel deliberately has no hardware Record button. Drive a
+/// scoped Studio against the harness Session, using the arrangement's target.
+#[cfg(feature = "journey-capture")]
+pub struct JourneyCapture(Studio);
+
+#[cfg(feature = "journey-capture")]
+impl JourneyCapture {
+    pub fn start(
+        session: &mut Session,
+        target: Option<rizz_ui::model::take::TakeTarget>,
+        input: crate::capture::JourneyInput,
+        count_bars: u8,
+        passes: u16,
+    ) -> Self {
+        assert!(session.audio.null && !session.busy() && !session.read_only());
+        let mut studio = Studio::default();
+        studio.poll(session);
+        studio.arm_take(session, target);
+        let punch = target.is_none().then(|| session.doc().loop_range.unwrap());
+        studio
+            .recorder
+            .configure_journey(input, punch, passes, count_bars);
+        let ready = studio.take_view(session).expect("ready to record");
+        studio.recorder.start_journey(
+            session.paths.local.join("Takes"),
+            session.doc().tempo_bpm,
+            ready.target.at,
+        );
+        assert!(studio.recorder.active());
+        studio.latch_take(session, ready.target);
+        Self(studio)
+    }
+
+    pub fn poll_finished(&mut self, session: &mut Session) -> bool {
+        self.0.poll(session);
+        !self.0.busy()
+    }
+}
+
 enum LocalAudio {
     Pattern,
     Keys(Vec<[f32; 2]>, u32),
@@ -89,7 +128,7 @@ struct Preview {
     silent: Option<(Instant, usize, bool)>,
 }
 
-fn cursor(session: &Session) -> i64 {
+pub(crate) fn cursor(session: &Session) -> i64 {
     let engine = session.engine();
     ConstantTempoMap::new(session.document().tempo(), engine.sample_rate).map_or(0, |map| {
         map.samples_to_ticks(Samples(engine.position_samples))
@@ -285,6 +324,17 @@ impl Studio {
 
     /// Browser, arrangement and take handoffs share the same replacement guard.
     pub fn open_sample(&mut self, path: PathBuf, session: &Session) {
+        self.open_sample_from(path, session, false);
+    }
+
+    pub(crate) fn take_browser_loads(&mut self) -> [Option<PathBuf>; 2] {
+        [
+            self.sampler.accepted_browser.take(),
+            self.drums.accepted_browser.take(),
+        ]
+    }
+
+    pub(crate) fn open_sample_from(&mut self, path: PathBuf, session: &Session, browser: bool) {
         if self.exclusive() || self.epoch != Some(session.studio_epoch()) {
             return;
         }
@@ -294,14 +344,14 @@ impl Studio {
         }
         // Even a saved or offline patch can have slices and timing worth keeping.
         if self.sampler.revision() != 0 {
-            self.replace_sample = Some((path, self.sampler.revision()));
+            self.replace_sample = Some((path, self.sampler.revision(), browser));
         } else {
-            self.sampler.load(path);
+            self.sampler.load_from(path, browser);
         }
     }
 
     fn confirm_sample(&mut self, session: &Session) {
-        let Some((path, revision)) = self.replace_sample.take() else {
+        let Some((path, revision, browser)) = self.replace_sample.take() else {
             return;
         };
         if self.tab != Some(Tab::Sampler)
@@ -315,7 +365,7 @@ impl Studio {
             return;
         }
         self.stop();
-        self.sampler.load(path);
+        self.sampler.load_from(path, browser);
     }
 
     fn render(&self, bpm: f64, rate: u32) -> Result<Vec<[f32; 2]>, String> {

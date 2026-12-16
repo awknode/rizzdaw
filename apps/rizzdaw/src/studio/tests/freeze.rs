@@ -50,6 +50,53 @@ fn arm_meter_releases_when_selection_changes_without_retargeting() {
 }
 
 #[test]
+fn browser_midi_refuses_score_only_wrapper_outside_placement_range() {
+    let (_case, mut s, studio) = setup();
+    let track = s.selection().track.unwrap();
+    let source = &s.document().track(track).unwrap().clips()[0];
+    let clip = (**source)
+        .clone()
+        .with_id(ClipId::new())
+        .with_passthrough(Passthrough::from_json(
+            json!({(rizz_engine::forge_score::KEY): {}}).to_string(),
+        ));
+    let at = clip.end();
+    s.apply(ModelAction::Edit(EditCommand::AddClip { track, clip }))
+        .unwrap();
+    let before = s.document().clone();
+    let selection = s.selection();
+    let depth = s.undo_len();
+    let result = pattern::Edit::browser(&s, at, &studio.midi, Some(track), &Arc::new(()));
+    assert!(matches!(result, Err(e) if e.contains("without a rack or Forge")));
+    assert!(!s.media.importing());
+    assert!(Arc::ptr_eq(s.document(), &before));
+    assert_eq!(s.selection(), selection);
+    assert_eq!(s.undo_len(), depth);
+}
+
+#[test]
+fn browser_midi_keeps_private_roll_and_declines_frozen_lane() {
+    let (_case, mut s, mut studio) = setup();
+    let id = s.selection().track.unwrap();
+    let draft = note(&mut studio, 73);
+    let mut imported = Studio::default();
+    note(&mut imported, 50);
+    let permit = Arc::new(());
+    let edit = pattern::Edit::browser(&s, Ticks(3840), &imported.midi, Some(id), &permit).unwrap();
+    let reply = s.import_pattern(edit).unwrap();
+    settle(&mut s, &mut studio);
+    reply.try_recv().unwrap().unwrap();
+    assert_eq!(studio.midi.save(), draft);
+    s.set_frozen(id, true).unwrap();
+    settle(&mut s, &mut studio);
+    assert!(is_frozen(s.document().track(id).unwrap()));
+    assert!(
+        matches!(pattern::Edit::browser(&s, Ticks(7680), &imported.midi, Some(id), &permit), Err(e) if e.contains("Frozen"))
+    );
+    assert_eq!(studio.midi.save(), draft);
+}
+
+#[test]
 fn arm_rejects_removed_and_frozen_tracks_and_drops_invalidated_destination() {
     let (_case, mut s, mut studio) = setup();
     let track = s.selection().track.unwrap();

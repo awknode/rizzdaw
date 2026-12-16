@@ -2,6 +2,7 @@
 //! operation, after the regular project writer has verified the result.
 
 mod action;
+mod forge;
 
 use std::fs;
 use std::io;
@@ -38,6 +39,15 @@ fn invalid(message: impl ToString) -> Failure {
     Failure::new("invalid_recipe", message, EXIT_USAGE)
 }
 
+fn invalid_action(index: usize, message: String) -> Failure {
+    Failure {
+        code: "invalid_action",
+        index: Some(index),
+        message,
+        exit: EXIT_USAGE,
+    }
+}
+
 fn recipe(path: &Path) -> Result<Recipe> {
     let bytes = if path == Path::new("-") {
         bounded(io::stdin().lock(), RECIPE_LIMIT)?
@@ -67,6 +77,10 @@ fn step(
         return Err(format!("duplicate field {key:?}"));
     }
     let next = edit::apply(doc, &action.value, audio, extensions)?;
+    checked(next)
+}
+
+fn checked(next: Arc<Document>) -> std::result::Result<Arc<Document>, String> {
     if let Some(issue) = validate(&next)
         .iter()
         .find(|i| i.severity == Severity::Error)
@@ -77,10 +91,29 @@ fn step(
     Ok(next)
 }
 
+/// Check a proposed critique route through the same selector, catalog and
+/// graph checks as `plan`. Only `route` is admitted; it never resolves files.
+pub(crate) fn route_is_valid(doc: &Arc<Document>, proposal: &Value) -> bool {
+    if proposal["op"] != "route" {
+        return false;
+    }
+    let Ok(action) = serde_json::from_value(proposal.clone()) else {
+        return false;
+    };
+    step(
+        doc,
+        &action,
+        &mut edit::AudioInputs::new(Path::new("")),
+        &mut Extensions::default(),
+    )
+    .is_ok()
+}
+
 pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Result<Value> {
     // Read stdin first so a slow producer cannot hold a stale source snapshot.
     let recipe = recipe(input)?;
-    let (revision, loaded) = load(source)?;
+    let saved = forge::Saved::default();
+    let (revision, loaded) = super::load_with(source, &saved)?;
     if loaded.read_only {
         return Err(Failure::project(rizz_persist::READ_ONLY_BANNER));
     }
@@ -100,12 +133,6 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
             EXIT_INVALID_PROJECT,
         ));
     }
-    let invalid_action = |index, message| Failure {
-        code: "invalid_action",
-        index: Some(index),
-        message,
-        exit: EXIT_USAGE,
-    };
     // As in the desktop session, detach only Studio: embedded values take
     // precedence over side-map edits on save. Other passthrough stays in place.
     let mut extensions = Extensions::default();
@@ -114,8 +141,127 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
         .map_err(Failure::project)?;
     let mut doc = original.clone();
     let mut audio = edit::AudioInputs::new(source);
+    let mut forge = forge::Drafts::new(saved, &original);
     let mut timing_change = None;
+    let mut tempo_change = None;
+    let mut remaining = ACTION_LIMIT;
     for (index, action) in recipe.actions.iter().enumerate() {
+        let cost = if action.value["op"] == "routing_recipe" {
+            rizzdaw_cli::patch::routing_recipe::cost(&action.value)
+                .map_err(|message| invalid_action(index, message))?
+        } else if action.value["op"] == "riser" {
+            // Track, patch, three curves, and any four-bar rack prints.
+            5 + if action.value["snare_roll"] == true {
+                if action.value["bars"] == 8 { 2 } else { 1 }
+            } else {
+                0
+            }
+        } else {
+            1
+        };
+        remaining = remaining.checked_sub(cost).ok_or_else(|| {
+            invalid_action(
+                index,
+                format!("Expanded recipe exceeds {ACTION_LIMIT} actions"),
+            )
+        })?;
+        if action.value["op"] == "style" {
+            if let Some(key) = &action.duplicate {
+                return Err(invalid_action(index, format!("duplicate field {key:?}")));
+            }
+            doc = super::catalog::check("style", &action.value)
+                .and_then(|()| forge.section(&doc, index, &action.value, &mut remaining))
+                .and_then(|next| checked(Arc::new(next)))
+                .map_err(|message| invalid_action(index, message))?;
+            timing_change = Some(index);
+            continue;
+        }
+        if action.value["op"] == "riser" {
+            if let Some(key) = &action.duplicate {
+                return Err(invalid_action(index, format!("duplicate field {key:?}")));
+            }
+            doc = super::catalog::check("riser", &action.value)
+                .and_then(|()| edit::riser::prepare(&doc, &action.value))
+                .and_then(|rise| forge.rise(index, rise))
+                .and_then(|next| checked(Arc::new(next)))
+                .map_err(|message| invalid_action(index, message))?;
+            timing_change = Some(index);
+            continue;
+        }
+        if action.value["op"] == "wobble" {
+            if let Some(key) = &action.duplicate {
+                return Err(invalid_action(index, format!("duplicate field {key:?}")));
+            }
+            doc = super::catalog::check("wobble", &action.value)
+                .and_then(|()| forge.instrument(&doc, index, &action.value))
+                .and_then(|instrument| {
+                    edit::wobble(&doc, &action.value, instrument, &mut remaining)
+                })
+                .and_then(checked)
+                .map_err(|message| invalid_action(index, message))?;
+            continue;
+        }
+        if action.value["op"] == "forge" {
+            if let Some(key) = &action.duplicate {
+                return Err(invalid_action(index, format!("duplicate field {key:?}")));
+            }
+            super::catalog::check("forge", &action.value)
+                .and_then(|()| forge.edit(&doc, index, &action.value))
+                .map_err(|message| invalid_action(index, message))?;
+            if let Some(grit) = action.value["macros"]["M3"].as_f64() {
+                let owner =
+                    edit::track_index(&doc, action.value["track"].as_str().unwrap_or_default())
+                        .map_err(|why| invalid_action(index, why))?;
+                if let Some(track) =
+                    rizzdaw_cli::forge_edit::shaper_grit(&doc.tracks()[owner], grit)
+                        .map_err(|why| invalid_action(index, why))?
+                {
+                    let mut tracks = doc.tracks().to_vec();
+                    tracks[owner] = track.into();
+                    doc = Arc::new((*doc).clone().with_tracks(tracks));
+                }
+            }
+            continue;
+        }
+        let forge_lane = action.value["op"] == "automate"
+            && action.value["target"]
+                .as_str()
+                .is_some_and(|key| key.starts_with("forge:"));
+        let forge_motion = action.value["op"] == "modulate"
+            && action.value["targets"].as_array().is_some_and(|targets| {
+                targets.iter().any(|t| {
+                    t["param"]
+                        .as_str()
+                        .is_some_and(|key| key.starts_with("forge:"))
+                })
+            });
+        let mapped_rack = if action.value["op"] == "automate"
+            && action.value["target"]
+                .as_str()
+                .is_some_and(|key| key.starts_with("rack:"))
+        {
+            let track = action.value["track"]
+                .as_str()
+                .and_then(|s| edit::track_index(&doc, s).ok());
+            track.is_some_and(|i| {
+                rizz_engine::forge_node::lanes::Mappings::read(&doc.tracks()[i])
+                    .is_ok_and(|m| m.is_some())
+            })
+        } else {
+            false
+        };
+        if forge_lane || forge_motion || mapped_rack || action.value["op"] == "forge_rack" {
+            forge
+                .require_owner(&doc, index, &action.value)
+                .map_err(|e| invalid_action(index, e))?;
+        }
+        match action.value["op"].as_str() {
+            Some("tempo") => tempo_change = Some(index),
+            Some("clip" | "trim" | "crossfade" | "uncrossfade" | "modulate") if !forge_motion => {
+                forge.protect_backing(&doc, index, &action.value)?
+            }
+            _ => {}
+        }
         doc = step(&doc, action, &mut audio, &mut extensions)
             .map_err(|message| invalid_action(index, message))?;
         // MIDI edits already validate the whole arrangement. Later moves,
@@ -139,6 +285,26 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
     if let Some(index) = timing_change {
         crate::studio::validate_budget(&doc).map_err(|message| invalid_action(index, message))?;
     }
+    let mut prints = None;
+    if let Some(index) = tempo_change {
+        forge.retime(&mut doc, index)?;
+    }
+    if forge.changed() {
+        forge.preflight(&doc, audio.remaining())?;
+        if let Some(path) = output {
+            let target = destination(source, path)?;
+            if target.try_exists().map_err(Failure::io)? {
+                return Err(Failure::new(
+                    "output_exists",
+                    "choose an unused output path",
+                    EXIT_IO_ERROR,
+                ));
+            }
+            let (rendered, bundle) = forge.render(&doc, &parent(source)?)?;
+            doc = Arc::new(rendered);
+            prints = Some(bundle);
+        }
+    }
     let warnings: Vec<_> = loaded
         .warnings
         .iter()
@@ -146,7 +312,8 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
         .map(crate::project::describe_load_warning)
         .chain(validate(&doc).iter().map(ToString::to_string))
         .collect();
-    let changed = doc != original
+    let changed = forge.changed()
+        || doc != original
         || extensions.extensions.get(rack::STUDIO)
             != loaded.extensions.extensions.get(rack::STUDIO);
     let mut result = json!({
@@ -155,8 +322,17 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
         "warnings":warnings
     });
     result["state"] = state(&doc, &extensions)?;
+    forge.project(&doc, &mut result["state"])?;
     if let Some(path) = output {
-        result["revision"] = json!(publish(source, path, &doc, &extensions, &revision)?);
+        let codec: &dyn rizz_persist::ParamCodec = match &prints {
+            Some(bundle) => bundle,
+            None => &BuiltinParamCodec,
+        };
+        let new_revision = publish(source, path, &doc, &extensions, &revision, codec)?;
+        if let Some(bundle) = prints.as_mut() {
+            bundle.published = true;
+        }
+        result["revision"] = json!(new_revision);
         result["output"] = json!(path.to_string_lossy());
     }
     Ok(result)
@@ -170,13 +346,7 @@ fn parent(path: &Path) -> Result<PathBuf> {
     dir.canonicalize().map_err(Failure::io)
 }
 
-fn publish(
-    source: &Path,
-    output: &Path,
-    doc: &Document,
-    extensions: &Extensions,
-    revision: &str,
-) -> Result<String> {
+fn destination(source: &Path, output: &Path) -> Result<PathBuf> {
     let dir = parent(source)?;
     if parent(output)? != dir {
         return Err(Failure::new(
@@ -196,7 +366,21 @@ fn publish(
             EXIT_USAGE,
         ));
     }
-    let target = dir.join(name);
+    Ok(dir.join(name))
+}
+
+fn publish(
+    source: &Path,
+    output: &Path,
+    doc: &Document,
+    extensions: &Extensions,
+    revision: &str,
+    codec: &dyn rizz_persist::ParamCodec,
+) -> Result<String> {
+    let target = destination(source, output)?;
+    let dir = target
+        .parent()
+        .ok_or_else(|| invalid("missing output directory"))?;
     let stage = dir.join(format!(".rizz-recipe-{}", ProjectId::new()));
     fs::create_dir(&stage).map_err(Failure::io)?;
     let file = stage.join("snapshot");
@@ -205,7 +389,7 @@ fn publish(
             &file,
             doc,
             extensions,
-            &BuiltinParamCodec,
+            codec,
             &SaveOptions::with_format(FileFormat::from_path(&target)),
         )
         .map_err(Failure::io)?;
