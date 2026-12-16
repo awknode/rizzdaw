@@ -238,6 +238,47 @@ new effects. Include the 60-minute soak report and the two perf fixtures
 separately. Identify every intentional reference change before updating a
 snapshot.
 
+## Reproduce a silent JSON launch · builds containing `f753334c`
+
+First capture the failing invocation, including executable and input SHA-256,
+working directory, exact quoting, flags, stderr, exit code and relevant Windows
+Application events. Use a copy with its original media. A marker followed by
+CRLF is a known regression fixture; the original Windows cause is still open.
+
+After building the release binaries above, run this from the checkout root.
+Close the valid editor without saving after checking the title and tracks.
+
+```powershell
+$exe = (Resolve-Path 'target/release/rizzdaw.exe').Path
+$root = (Get-Location).Path
+$case = Join-Path $env:TEMP ('rizz-launch-' + [guid]::NewGuid().ToString('N'))
+Copy-Item -LiteralPath 'examples/afterglow' -Destination $case -Recurse -ErrorAction Stop
+$src = Join-Path $case 'Afterglow-Mix.rizz.json'
+$marked = Join-Path $case 'Afterglow Mix.rizz.json'
+$broken = Join-Path $case 'Broken Mix.rizz.json'
+$utf8 = [Text.UTF8Encoding]::new($true)
+[IO.File]::WriteAllText($marked, "`r`n" + [IO.File]::ReadAllText($src), $utf8)
+[IO.File]::WriteAllText($broken, "`r`n{broken", $utf8)
+Get-FileHash -LiteralPath $exe, $marked, $broken -Algorithm SHA256
+foreach ($file in @($marked, $broken)) {
+    $before = (Get-FileHash -LiteralPath $file).Hash
+    $argv = '--null-audio --recovery=defer "' + $file + '"'
+    $log = $file + '.stderr.txt'
+    Write-Host $root $exe $argv
+    $p = Start-Process -FilePath $exe -ArgumentList $argv -WorkingDirectory $root -PassThru -Wait -RedirectStandardError $log
+    Write-Host 'Exit:' $p.ExitCode 'stderr:' $log
+    if ($before -ne (Get-FileHash -LiteralPath $file).Hash) { throw 'Startup changed input' }
+    if ($file -eq $marked -and $p.ExitCode -ne 0) { throw 'Valid marked JSON failed' }
+    if ($file -eq $broken -and ($p.ExitCode -eq 0 -or !(Select-String -LiteralPath $log -SimpleMatch 'Broken Mix.rizz.json' -Quiet))) {
+        throw 'Expected a nonzero exit and the broken project path on stderr'
+    }
+}
+```
+
+Neither automated launch should show an error dialog. On a clean test profile
+open the broken file interactively without automation flags and confirm the
+native error message is visible. Repeat the valid case with physical audio.
+
 ## Regression checks for the first expanded preview
 
 Run these on the published preview SHA that includes `3c0ff06`. Keep the
