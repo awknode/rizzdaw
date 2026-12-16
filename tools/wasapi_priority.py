@@ -78,7 +78,7 @@ def exercise(binary, out, env):
                     continue
             text = log.read_text(encoding='utf-8', errors='replace')
             print(text, flush=True)
-            expected = f'verified {case} promotions=155 fallbacks={0 if mode == "normal" else 155}'
+            expected = f'verified {case} mmcss_attempts=155 fallbacks={0 if mode == "normal" else 155}'
             if result.returncode or expected not in text or '1 passed; 0 failed' not in text:
                 failed.append(case)
     if failed:
