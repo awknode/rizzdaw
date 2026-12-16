@@ -78,12 +78,16 @@ fn unrelated_title_edit_preserves_opaque_owners_through_both_containers() {
             ..
         })
     ));
-    let unknown = SLIDE.replace("Hollow", "Unlisted Tone");
+    // The fixture's final line ending is a separator, outside the token.
+    // Exercise that distinction without trimming any interior whitespace.
+    let unknown = SLIDE
+        .trim_end_matches(['\r', '\n'])
+        .replace("Hollow", "Unlisted Tone");
     let nested = score(&format!("{},{}", entry(51, FUTURE), entry(52, &unknown)));
     for (owner, raw) in [(FROZEN, unknown.as_str()), (KEY, nested.as_str())] {
         let input = project(
             &format!(r#""{LIVE}":{FUTURE}"#),
-            &format!(r#""{owner}":{raw}"#),
+            &format!("\"{owner}\":{raw}\n"),
         );
         let original = tokens(&input).unwrap();
         assert_eq!(
