@@ -63,6 +63,9 @@ pub struct State {
     query: BrowserQuery,
     row_scroll: Rc<Cell<f32>>,
     row_height: Cell<f32>,
+    row_viewport: Cell<f32>,
+    row_count: Cell<usize>,
+    active_row: usize,
     polled_row: isize,
     selected_path: Option<PathBuf>,
     selected_media: Option<MediaId>,
@@ -116,6 +119,9 @@ impl State {
             query,
             row_scroll: Rc::new(Cell::new(0.0)),
             row_height: Cell::new(32.0),
+            row_viewport: Cell::new(32.0),
+            row_count: Cell::new(0),
+            active_row: 0,
             polled_row: 0,
             selected_path: None,
             selected_media: None,
@@ -211,6 +217,9 @@ fn persist_query(s: &mut Studio) {
     let query = s.browser.query.clone();
     let volume = s.browser.preview.volume();
     s.browser.core.set_query_options(query, volume);
+    s.browser.row_scroll.set(0.0);
+    s.browser.polled_row = 0;
+    s.browser.active_row = 0;
 }
 
 fn item_row(item: &BrowserItem) -> Row {
@@ -530,12 +539,105 @@ fn collect_rows_window(s: &Studio, first: usize, visible: usize) -> (usize, Vec<
     }
 }
 
+fn reset_row_position(s: &mut Studio) {
+    s.browser.row_scroll.set(0.0);
+    s.browser.polled_row = 0;
+    s.browser.active_row = 0;
+}
+
+fn row_at(s: &Studio, target: usize) -> Option<Row> {
+    collect_rows_window(s, target, 1)
+        .1
+        .into_iter()
+        .find_map(|(index, row)| (index == target).then_some(row))
+}
+
+fn reveal_row(s: &mut Studio, tx: &mut Tx, index: usize) {
+    let row_h = s.browser.row_height.get().max(1.0);
+    let viewport_h = s.browser.row_viewport.get().max(row_h);
+    let top = index as f32 * row_h;
+    let bottom = top + row_h;
+    let scroll = s.browser.row_scroll.get();
+    let next = if top < scroll {
+        Some(top)
+    } else if bottom > scroll + viewport_h {
+        Some(bottom - viewport_h)
+    } else {
+        None
+    };
+    if let Some(next) = next {
+        let total = s.browser.row_count.get() as f32 * row_h;
+        let next = next.clamp(0.0, (total - viewport_h).max(0.0));
+        s.browser.row_scroll.set(next);
+        tx.scroll_to_y("browser-rows-viewport", next);
+    }
+}
+
+fn move_row_focus(s: &mut Studio, tx: &mut Tx, target: usize) {
+    let total = s.browser.row_count.get();
+    if total == 0 {
+        return;
+    }
+    let next = target.min(total - 1);
+    if next != s.browser.active_row {
+        s.browser.active_row = next;
+    }
+    reveal_row(s, tx, next);
+    tx.instant();
+}
+
+fn activate_row(s: &mut Studio, tx: &mut Tx, import: bool) {
+    let index = s.browser.active_row;
+    let Some(row) = row_at(s, index) else {
+        return;
+    };
+    if import && row.audio() {
+        let tick = s.position;
+        start_file_import(s, &row.path, None, tick, s.browser.import_destination);
+    } else {
+        select_row(s, &row);
+    }
+    tx.instant();
+}
+
+fn rows_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    let total = s.browser.row_count.get();
+    if total == 0 {
+        return false;
+    }
+    if event.mods.cmd || event.mods.alt || event.mods.logo {
+        return false;
+    }
+    let current = s.browser.active_row.min(total - 1);
+    let page = (s.browser.row_viewport.get() / s.browser.row_height.get().max(1.0))
+        .floor()
+        .max(1.0) as usize;
+    let target = match event.key {
+        rune::Key::Up if !event.mods.ctrl => current.saturating_sub(1),
+        rune::Key::Down if !event.mods.ctrl => (current + 1).min(total - 1),
+        rune::Key::Home if !event.mods.ctrl => 0,
+        rune::Key::End if !event.mods.ctrl => total - 1,
+        rune::Key::PageUp if !event.mods.ctrl => current.saturating_sub(page),
+        rune::Key::PageDown if !event.mods.ctrl => (current + page).min(total - 1),
+        rune::Key::Enter => {
+            activate_row(s, tx, event.mods.ctrl);
+            return true;
+        }
+        rune::Key::Text(ref key) if key == " " && !event.mods.ctrl => {
+            activate_row(s, tx, false);
+            return true;
+        }
+        _ => return false,
+    };
+    move_row_focus(s, tx, target);
+    true
+}
+
 fn select_row(s: &mut Studio, row: &Row) {
     if row.is_dir {
         s.browser.mode = Mode::Files;
         s.browser.core.navigate_to(row.path.clone());
-        s.browser.row_scroll.set(0.0);
-        s.browser.polled_row = 0;
+        reset_row_position(s);
         return;
     }
     s.browser.selected_path = Some(row.path.clone());
@@ -759,10 +861,9 @@ fn mode_button(p: &Palette, mode: Mode, current: Mode, name: &str, width: f32) -
         move |s| {
             s.browser.mode = mode;
             if mode != Mode::Forge {
-                s.browser.selected_forge = None;
+            s.browser.selected_forge = None;
             }
-            s.browser.row_scroll.set(0.0);
-            s.browser.polled_row = 0;
+            reset_row_position(s);
         },
     )
 }
@@ -785,8 +886,7 @@ fn location_button(p: &Palette, key: String, path: PathBuf, width: f32) -> El {
             } else {
                 s.browser.mode = Mode::Files;
                 s.browser.core.navigate_to(path.clone());
-                s.browser.row_scroll.set(0.0);
-                s.browser.polled_row = 0;
+                reset_row_position(s);
             }
             tx.instant();
         })
@@ -1091,6 +1191,7 @@ fn row_view(
     let u = p.scale;
     let selected = s.browser.selected_path.as_ref() == Some(&row.path)
         || (s.browser.selected_media.is_some() && s.browser.selected_media == row.media);
+    let active = s.browser.active_row == index;
     let text_color = if row.is_dir { p.accent } else { p.ink };
     let name_x = 8. * u;
     let dir_x = width * 0.36;
@@ -1109,14 +1210,15 @@ fn row_view(
         .size(width, row_height)
         .absolute(0., row_y)
         .radius(3. * u)
-        .role("button")
+        .role("option")
         .label(if row.is_dir {
             format!("Open folder {}", row.name)
         } else {
             format!("Select {}", row.name)
         })
-        .focusable(true)
-        .focus_ring(1., 1., p.accent)
+        .focusable(false)
+        .focus_selected(selected)
+        .position_in_set(index + 1, s.browser.row_count.get())
         .fill(if selected { p.grid } else { p.panel })
         .hover_fill(p.grid.alpha(0.75))
         .pointer_buttons([rune::PointerButton::Secondary])
@@ -1128,6 +1230,7 @@ fn row_view(
             if context.forge.is_some() {
                 return;
             }
+            s.browser.active_row = index;
             s.browser.selected_path = Some(context.path.clone());
             s.browser.selected_media = context.media;
             let scroll = s.browser.row_scroll.get();
@@ -1145,10 +1248,12 @@ fn row_view(
             );
         })
         .on_press(move |s: &mut Studio, tx: &mut Tx| {
+            s.browser.active_row = index;
             select_row(s, &click);
             tx.instant();
         })
         .on_double_press(move |s: &mut Studio, tx: &mut Tx| {
+            s.browser.active_row = index;
             if let Some(preset) = double.forge {
                 super::browser_forge::apply(s, preset, s.track);
                 tx.instant();
@@ -1244,6 +1349,9 @@ fn row_view(
             )
             .absolute(key_x, 9. * u),
         );
+    if active {
+        element = element.focus_ring_for("browser-rows-viewport", 1., 1., p.accent);
+    }
     if let Some(preset) = row.forge {
         element = element.drag_payload(BrowserForgeDrag { preset });
     } else if row.audio() {
@@ -1278,13 +1386,25 @@ fn rows_viewport(
         ));
     }
     let scroll_state = s.browser.row_scroll.clone();
-    el().key("browser-rows-viewport")
+    let mut viewport = el()
+        .key("browser-rows-viewport")
         .size(width, height)
         .absolute(x, y)
         .clip_soft(0.)
+        .role("listbox")
+        .label("Browser files. Arrow keys move through rows; Enter selects or opens; Control+Enter imports audio.")
+        .focusable(true)
+        .focus_ring(1., 1., p.accent)
+        .on_key(rows_key)
         .scroll(ScrollSpec::default())
-        .on_scroll_offset(move |pos| scroll_state.set(pos.offset[1]))
-        .child(content)
+        .on_scroll_offset(move |pos| scroll_state.set(pos.offset[1]));
+    if total_rows > 0 {
+        viewport = viewport.active_descendant(format!(
+            "browser-row-{}",
+            s.browser.active_row.min(total_rows - 1)
+        ));
+    }
+    viewport.child(content)
 }
 
 fn draw_waveform(p: &Palette, data: &PreviewData, width: f32, height: f32, position: f64) -> Shape {
@@ -1599,6 +1719,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let visible_rows = (rows_h / row_h).ceil().max(1.) as usize + 2;
     let first_row = (s.browser.row_scroll.get() / row_h).floor().max(0.) as usize;
     let (total_rows, rows) = collect_rows_window(s, first_row, visible_rows);
+    s.browser.row_count.set(total_rows);
+    s.browser.row_viewport.set(rows_h);
     let mut tree = el()
         .key("production-browser")
         .size(w, h)
@@ -1608,8 +1730,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             p.control("browser-up", "Up", 42., false, |s| {
                 s.browser.mode = Mode::Files;
                 s.browser.core.navigate_up();
-                s.browser.row_scroll.set(0.0);
-                s.browser.polled_row = 0;
+                reset_row_position(s);
             })
             .absolute(list_x, 8. * u),
         )
@@ -1663,8 +1784,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .radius(4. * u)
             .focus_ring(1., 1., p.accent)
             .on_edit(|s: &mut Studio| {
-                s.browser.row_scroll.set(0.0);
-                s.browser.polled_row = 0;
+                reset_row_position(s);
                 &mut s.browser.search
             })
             .absolute(list_x, 48. * u),
@@ -1959,6 +2079,8 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let visible_rows = (rows_h / row_h).ceil().max(1.) as usize + 2;
     let first_row = (s.browser.row_scroll.get() / row_h).floor().max(0.) as usize;
     let (total_rows, rows) = collect_rows_window(s, first_row, visible_rows);
+    s.browser.row_count.set(total_rows);
+    s.browser.row_viewport.set(rows_h);
     let list_w = w - 4. * u;
 
     let mut tree = el()
@@ -1975,8 +2097,7 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             p.control("browser-up", "Up", 34., false, |s| {
                 s.browser.mode = Mode::Files;
                 s.browser.core.navigate_up();
-                s.browser.row_scroll.set(0.0);
-                s.browser.polled_row = 0;
+                reset_row_position(s);
             })
             .absolute(8. * u, 6. * u),
         )
@@ -2016,10 +2137,9 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 Mode::Forge => Mode::Files,
             };
             if s.browser.mode != Mode::Forge {
-                s.browser.selected_forge = None;
+            s.browser.selected_forge = None;
             }
-            s.browser.row_scroll.set(0.0);
-            s.browser.polled_row = 0;
+            reset_row_position(s);
         })
         .label("Switch browser mode: files, indexed library, project media, Forge presets")
         .absolute(124. * u, 6. * u),
@@ -2072,8 +2192,7 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .radius(4. * u)
             .focus_ring(1., 1., p.accent)
             .on_edit(|s: &mut Studio| {
-                s.browser.row_scroll.set(0.0);
-                s.browser.polled_row = 0;
+                reset_row_position(s);
                 &mut s.browser.search
             })
             .absolute(8. * u, 60. * u),
@@ -2278,15 +2397,25 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         ));
     }
     let scroll_state = s.browser.row_scroll.clone();
-    tree = tree.child(
-        el().key("browser-rows-viewport")
-            .size(list_w, rows_h)
-            .absolute(2. * u, rows_y)
-            .clip_soft(0.)
-            .scroll(ScrollSpec::default())
-            .on_scroll_offset(move |pos| scroll_state.set(pos.offset[1]))
-            .child(content),
-    );
+    let mut viewport = el()
+        .key("browser-rows-viewport")
+        .size(list_w, rows_h)
+        .absolute(2. * u, rows_y)
+        .clip_soft(0.)
+        .role("listbox")
+        .label("Browser files. Arrow keys move through rows; Enter selects or opens; Control+Enter imports audio.")
+        .focusable(true)
+        .focus_ring(1., 1., p.accent)
+        .on_key(rows_key)
+        .scroll(ScrollSpec::default())
+        .on_scroll_offset(move |pos| scroll_state.set(pos.offset[1]));
+    if total_rows > 0 {
+        viewport = viewport.active_descendant(format!(
+            "browser-row-{}",
+            s.browser.active_row.min(total_rows - 1)
+        ));
+    }
+    tree = tree.child(viewport.child(content));
     // Status line tucked above the preview.
     let status = if s.browser.mode == Mode::Forge {
         format!("{} Forge factory presets", total_rows)
@@ -2356,6 +2485,7 @@ fn compact_row_view(
     let u = p.scale;
     let selected = s.browser.selected_path.as_ref() == Some(&row.path)
         || (s.browser.selected_media.is_some() && s.browser.selected_media == row.media);
+    let active = s.browser.active_row == index;
     let text_color = if row.is_dir { p.accent } else { p.ink };
     let row_height = 34. * u;
     let click = row.clone();
@@ -2385,14 +2515,15 @@ fn compact_row_view(
         .size(width, row_height)
         .absolute(0., row_y)
         .radius(3. * u)
-        .role("button")
+        .role("option")
         .label(if row.is_dir {
             format!("Open folder {}", row.name)
         } else {
             format!("Select {}", row.name)
         })
-        .focusable(true)
-        .focus_ring(1., 1., p.accent)
+        .focusable(false)
+        .focus_selected(selected)
+        .position_in_set(index + 1, s.browser.row_count.get())
         .fill(if selected { p.grid } else { p.panel })
         .hover_fill(p.grid.alpha(0.75))
         .pointer_buttons([rune::PointerButton::Secondary])
@@ -2404,6 +2535,7 @@ fn compact_row_view(
             if context.forge.is_some() {
                 return;
             }
+            s.browser.active_row = index;
             s.browser.selected_path = Some(context.path.clone());
             s.browser.selected_media = context.media;
             let scroll = s.browser.row_scroll.get();
@@ -2421,10 +2553,12 @@ fn compact_row_view(
             );
         })
         .on_press(move |s: &mut Studio, tx: &mut Tx| {
+            s.browser.active_row = index;
             select_row(s, &click);
             tx.instant();
         })
         .on_double_press(move |s: &mut Studio, tx: &mut Tx| {
+            s.browser.active_row = index;
             if let Some(preset) = double.forge {
                 super::browser_forge::apply(s, preset, s.track);
                 tx.instant();
@@ -2466,6 +2600,9 @@ fn compact_row_view(
             p.label(meta, 9.5, 520., p.dim)
                 .absolute((width - meta_w - 4. * u).max(width * 0.5), 11. * u),
         );
+    if active {
+        element = element.focus_ring_for("browser-rows-viewport", 1., 1., p.accent);
+    }
     if let Some(preset) = row.forge {
         element = element.drag_payload(BrowserForgeDrag { preset });
     } else if row.audio() {
@@ -2507,6 +2644,100 @@ mod tests {
         rt.secondary_down(x, y);
         rt.secondary_up(x, y);
         rt.frame(0.016);
+    }
+
+    fn focused_key(rt: &Runtime<Studio>) -> Option<String> {
+        let tree = rt.accessibility_tree();
+        tree.nodes
+            .iter()
+            .find(|(id, _)| *id == tree.focus)
+            .and_then(|(_, node)| node.author_id().map(str::to_owned))
+    }
+
+    fn key(rt: &mut Runtime<Studio>, key: rune::Key) {
+        let event = rune::KeyEvent::from(key);
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+    }
+
+    fn pump_files(rt: &mut Runtime<Studio>) {
+        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow")
+            .canonicalize()
+            .expect("fixture folder");
+        rt.state.browser.mode = Mode::Files;
+        rt.state.browser.core.navigate_to(folder);
+        rt.state.page = crate::Page::Browser;
+        for _ in 0..120 {
+            if rt.state.browser.core.poll() {
+                rt.invalidate();
+            }
+            rt.frame(0.016);
+            if rt.find("browser-row-0").is_some() {
+                break;
+            }
+        }
+        assert!(rt.find("browser-row-0").is_some(), "filesystem rows render");
+    }
+
+    #[test]
+    fn browser_rows_form_one_listbox_stop_with_roving_activation() -> anyhow::Result<()> {
+        let (mut rt, _config) = isolated_runtime()?;
+        pump_files(&mut rt);
+        let (row_key, index) = rt
+            .elements()
+            .into_iter()
+            .find_map(|element| {
+                let key = element.key?;
+                (key.starts_with("browser-row-")
+                    && element
+                        .label
+                        .as_deref()
+                        .is_some_and(|label| label.ends_with(".wav")))
+                .then(|| {
+                    let index = key
+                        .trim_start_matches("browser-row-")
+                        .parse::<usize>()
+                        .unwrap_or(0);
+                    (key, index)
+                })
+            })
+            .expect("fixture folder contains a visible WAV row");
+        let row = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(row_key.as_str()))
+            .expect("row element");
+        assert_eq!(row.role, "option");
+        assert!(!row.focusable, "rows are not independent tab stops");
+        assert!(
+            rt.elements()
+                .into_iter()
+                .any(
+                    |element| element.key.as_deref() == Some("browser-rows-viewport")
+                        && element.focusable
+                )
+        );
+
+        rt.click(&row_key);
+        rt.frame(0.016);
+        assert_eq!(focused_key(&rt).as_deref(), Some("browser-rows-viewport"));
+        assert_eq!(rt.state.browser.active_row, index);
+        let expected = row_at(&rt.state, index).map(|row| row.path);
+        rt.state.browser.selected_path = None;
+        key(&mut rt, rune::Key::Enter);
+        assert_eq!(rt.state.browser.selected_path, expected);
+
+        key(&mut rt, rune::Key::Home);
+        assert_eq!(rt.state.browser.active_row, 0);
+        key(&mut rt, rune::Key::Down);
+        assert_eq!(
+            rt.state.browser.active_row,
+            (rt.state.browser.row_count.get() - 1).min(1)
+        );
+        assert_eq!(focused_key(&rt).as_deref(), Some("browser-rows-viewport"));
+        Ok(())
     }
 
     #[test]
