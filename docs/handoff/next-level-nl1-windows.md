@@ -140,49 +140,51 @@ if ($LASTEXITCODE) { throw 'J7 controls failed' }
 
 ## Rune compatibility checkpoint for the Windows owner
 
-Static comparison only: [Rune `313d8294`](https://github.com/mojomast/rizzdaw/commit/313d829441b8411d6cf64678cfe27f8248bc0969)
-already includes v0.9.0 (`745e4ab7`). The Rune campaign's 184 tests and
-8/8 scenarios cover an earlier build. Record the actual local Rune commit,
-including any work since the tag merge. Preserve the checkpoint, local edits,
-unpublished commits and running jobs. Verify Studio there before joining it
-with `800e9fbf` in a separate test worktree. Keep Windows results for the
-unmodified NL1 checkout, Rune baseline and combined build under their own
-SHAs. Use separate Cargo targets. [U9](../next-level/u-ux.md#u9--rune-adapters-astra-conditional)
-requires the owner's R5 decision.
+Static comparison: [Rune `a7c2bc47`](https://github.com/mojomast/rizzdaw/commit/a7c2bc47f977505c674e70aefbac37e58607f305)
+already includes the upstream Windows process probes, score-wire, routing
+v2 strips and the new pedal artwork. The earlier Windows verification used
+`068d7811` with a local process fix. Record the SHA, toolchain and results
+for standalone NL1, the current Windows baseline and the joined build in
+separate checkouts with separate Cargo targets. Windows owns the merge,
+its lockfile and the native evidence. Preserve local edits and unpublished
+commits. Use the [frontend migration guide](../next-level/frontend-consumption.md)
+once the matching shared model and engine commits are available. Track the
+owner's R5 decision separately for [U9](../next-level/u-ux.md#u9--rune-adapters-astra-conditional).
 
-Check these first on the combined tree. Line references use the Rune pin:
-
-1. Reconcile `experimental/rune/Cargo.lock` against the local path crates.
-   The independent lock lacks `rizz-score-wire` and new engine, DSP and
-   persistence edges. Inspect the lock diff before running locked gates.
-2. [Studio pedals](https://github.com/mojomast/rizzdaw/blob/313d829441b8411d6cf64678cfe27f8248bc0969/experimental/rune/src/studio/fx.rs#L272):
-   `pedal_colors`, `pedal_motif` and `pedal_content` match only 16 kinds
-   (lines 275, 662 and 2050). Handle all eight new identities. At line 1006
-   enumerate `rizz_dsp::available_builtins()`; enforce availability in
-   `controller/fx.rs::insert_builtin` too. At this NL1 pin 21 of 24 kinds
-   are available, including Squash, Shaper, Crush, Auto Filter and Pump.
-   FreqShift, Transient and Formant have empty parameter tables. Never
-   send them to `find_desc` (`params[0]`) or silently substitute another
-   control for a missing key. Preserve unavailable slots read-only. Leave
-   clocked devices on the engine's transport-aware factory path.
-3. [Recording adapter](https://github.com/mojomast/rizzdaw/blob/313d829441b8411d6cf64678cfe27f8248bc0969/experimental/rune/src/controller/record/native.rs#L13):
-   the path-imported desktop worker now checks `cfg(feature = "journey-capture")`.
-   Check the native Studio build and strict Clippy for unexpected cfgs. Keep
-   the test input disabled in Studio. Rune library tests use injected input;
-   verify real start, cancellation and device loss separately.
-4. `controller/routing.rs` and `studio/routing.rs` use legacy `mix::Patch`.
-   `Patch::read` explicitly rejects v2. Preserve v1; use `mix::v2::Patch`
-   for inspecting v2 or refuse unsupported edits. Check a pre-fader send,
-   Return, duck timing and insert key through save-as/reopen. Check the
-   same workflow with a Forge compatibility print and opaque score. Keep
-   the verified source and its WAVs together. Never infer native activation
-   consent from an ordinary project open.
-5. For a later preview including `159aa785`, reconcile **both** sets of
-   decoder changes in `crates/rizz-media/src/decode.rs`. The NL1 Files
-   browser calls `decode_preview` for capped one-shots or complete loops.
-   Retain Rune's bounded decoder contracts and rerun its importer and
-   audition tests. Check ordinary full-length imports and verified playback
-   separately from short browser previews.
+1. **Decoder conflict.** `git merge-tree` against `a7c2bc47` found just
+   `crates/rizz-media/src/decode.rs` at both `a505d58a` and `3447e6de`.
+   The former has the desktop preview API only. The latter includes
+   `22f82272`, whose decoder blob `05787ef8ab571b03c7d290c39da94210f379b8a2`
+   implements **both** preview APIs. Review any newer changes before resolving.
+   Retain the shared exports and tests. Keep the desktop six-second one-shot
+   and complete-loop checks, plus Rune's 1,411,200-frame / 2,048-packet cap.
+   Run `cargo test --locked -p rizz-media` and Rune's `browser_preview` tests.
+   Check cancellation at the final progress callback, corrupt packets and
+   ordinary full imports. Never import a preview prefix.
+2. **Peak cache.** [Rune's preview worker](https://github.com/mojomast/rizzdaw/blob/a7c2bc47f977505c674e70aefbac37e58607f305/experimental/rune/src/controller/browser_preview.rs#L414-L432)
+   reads the path again for a hash after decoding. Replace A with B between
+   those steps and verify B never receives A's peaks. Keep peaks transient
+   unless hash and decode share one immutable complete input. A `false`
+   truncation flag alone cannot establish that identity.
+3. **Shared model.** Resolve `rizz-vm` with `engine` in the separate Rune
+   workspace, retaining its patches. Replace the copied mixer and route
+   projection with `rizz_vm::mixer` and `mixer::routing`. Test pre-fader and
+   extra sends, dry Return with wet insert, duck timing and keyed devices
+   through Undo and Save As/reopen. Keep v1 and opaque scores readable.
+   Test Forge edits on a trusted copy and ordinary Open on its backing WAV.
+4. **Pedals.** The menu enumerates `available_builtins()`. Add the same
+   availability guard to `controller/fx.rs::insert_builtin` before editing.
+   In the standard 21-device build, retain the three reserved slots read-only.
+   With T-297, enable `rizz-dsp/nl2-effects` and check all 24 devices. Adapt
+   `nl1_reserved_effects_stay_project_placeholders_until_dsp_registration`
+   for each configuration. Verify parameter keys, live edits and compressed
+   recall. Test an external Squash key in both configurations.
+5. **Recording and metering.** Rune declares `journey-capture` for the
+   [six desktop capture imports](https://github.com/mojomast/rizzdaw/blob/a7c2bc47f977505c674e70aefbac37e58607f305/experimental/rune/src/controller/record/native.rs#L14-L25).
+   Use native input in Studio. Verify cancellation, device loss, heard macro
+   monitoring and a single Undo after a pass. Invalidate stale macro passes
+   on plugin checkpoint changes. Drive rings from acknowledged installations;
+   test pending and replaced graphs and hide old readings after seeks.
 
 Run `cargo fmt`, strict Clippy, tests and a release `studio` build against
 `--manifest-path experimental/rune/Cargo.toml` (`--check` for formatting,
@@ -235,6 +237,47 @@ dropouts. Exercise available MIDI hardware and hosted plugins alongside the
 new effects. Include the 60-minute soak report and the two perf fixtures
 separately. Identify every intentional reference change before updating a
 snapshot.
+
+## Reproduce a silent JSON launch · builds containing `f753334c`
+
+First capture the failing invocation, including executable and input SHA-256,
+working directory, exact quoting, flags, stderr, exit code and relevant Windows
+Application events. Use a copy with its original media. A marker followed by
+CRLF is a known regression fixture; the original Windows cause is still open.
+
+After building the release binaries above, run this from the checkout root.
+Close the valid editor without saving after checking the title and tracks.
+
+```powershell
+$exe = (Resolve-Path 'target/release/rizzdaw.exe').Path
+$root = (Get-Location).Path
+$case = Join-Path $env:TEMP ('rizz-launch-' + [guid]::NewGuid().ToString('N'))
+Copy-Item -LiteralPath 'examples/afterglow' -Destination $case -Recurse -ErrorAction Stop
+$src = Join-Path $case 'Afterglow-Mix.rizz.json'
+$marked = Join-Path $case 'Afterglow Mix.rizz.json'
+$broken = Join-Path $case 'Broken Mix.rizz.json'
+$utf8 = [Text.UTF8Encoding]::new($true)
+[IO.File]::WriteAllText($marked, "`r`n" + [IO.File]::ReadAllText($src), $utf8)
+[IO.File]::WriteAllText($broken, "`r`n{broken", $utf8)
+Get-FileHash -LiteralPath $exe, $marked, $broken -Algorithm SHA256
+foreach ($file in @($marked, $broken)) {
+    $before = (Get-FileHash -LiteralPath $file).Hash
+    $argv = '--null-audio --recovery=defer "' + $file + '"'
+    $log = $file + '.stderr.txt'
+    Write-Host $root $exe $argv
+    $p = Start-Process -FilePath $exe -ArgumentList $argv -WorkingDirectory $root -PassThru -Wait -RedirectStandardError $log
+    Write-Host 'Exit:' $p.ExitCode 'stderr:' $log
+    if ($before -ne (Get-FileHash -LiteralPath $file).Hash) { throw 'Startup changed input' }
+    if ($file -eq $marked -and $p.ExitCode -ne 0) { throw 'Valid marked JSON failed' }
+    if ($file -eq $broken -and ($p.ExitCode -eq 0 -or !(Select-String -LiteralPath $log -SimpleMatch 'Broken Mix.rizz.json' -Quiet))) {
+        throw 'Expected a nonzero exit and the broken project path on stderr'
+    }
+}
+```
+
+Neither automated launch should show an error dialog. On a clean test profile
+open the broken file interactively without automation flags and confirm the
+native error message is visible. Repeat the valid case with physical audio.
 
 ## Regression checks for the first expanded preview
 
@@ -292,6 +335,51 @@ cargo test --locked -p rizzdaw --lib -- session::mix mixer --test-threads=1
   sources during playback and confirm no stale peak, and no key in the mix.
   The scripted J7 fixture exercises four commands; record model trials and
   native listening results separately.
+
+## Windows shell references: targeted integrator decision
+
+Approve the intended detached mixer controls and Shortcuts layout **only**
+after checking the actual Windows renders against the following scope. Keep
+the two original failing runs. Capture the SHA, baseline, `.new.png` and
+`.diff.png` files before updating; the palette assertion can stop the test
+before it draws Shortcuts. Use a dedicated clean Windows checkout.
+
+The visual review used the stored Windows references and Linux renders
+before/after `ae3ff141` and `34fd1579`, as retained in `a505d58a`.
+The seven affected T-15 Linux references show:
+
+- Demo and empty, both sizes: **Pop out** before Full mixer and **Open mixer
+  detached on launch** after Clear peaks. Existing size controls shift right.
+  The strip fits at 1280 and 2560. Palette and unsaved dialog show the same
+  strip dimmed and partly occluded. On Linux, RGB deltas above 8 in these
+  six images are contained in x `[158,818)`, y `[414,442)` or `[1134,1162)`.
+  Those coordinates describe this comparison, not new test tolerances.
+- Shortcuts also adds **Mixer in separate window** (Ctrl+Shift+M) and grows
+  the dialog so **Zoom to Fit** and **Developer Overlay** fit inside. Check
+  the complete dialog even if the original failure only showed the palette.
+
+In PowerShell, after reviewing the native differences, update only the six
+named tests (seven images). Save the candidate PNGs for native review. A
+different toolbar, changed strips, new return controls or any other delta
+requires separate evidence. Do not stage unexpected changes.
+
+```powershell
+$cases = @('snapshot_demo_main_window_1280x720', 'snapshot_demo_main_window_2560x1440',
+           'snapshot_empty_main_window_1280x720', 'snapshot_empty_main_window_2560x1440',
+           'snapshot_palette_and_shortcuts', 'snapshot_unsaved_dialog')
+try {
+    $env:UPDATE_SNAPSHOTS = '1'
+    cargo test --locked -p rizz-ui --test shell -- --exact @cases --test-threads=1
+    if ($LASTEXITCODE -ne 0) { throw 'Targeted shell update failed' }
+} finally { Remove-Item Env:UPDATE_SNAPSHOTS -ErrorAction SilentlyContinue }
+git diff --stat -- crates/rizz-ui/tests
+cargo test --locked -p rizz-ui --test shell -- --test-threads=1
+if ($LASTEXITCODE -ne 0) { throw 'Shell comparison failed' }
+```
+
+Confirm six tests ran during capture and rerun the ordinary Windows gate.
+The T-21 devices dock, galleries, spikes and Linux references are outside
+this authorization. Native images and a clean comparison remain required.
 
 ## Follow-up checks for the next preview
 
@@ -623,6 +711,44 @@ and forced denial of both. Only the last should report one `RealtimeDenied`
 per worker with both errors. Check sustained streaming, normal stop, restart
 and stable handles in each case. Record any condition the host could not
 exercise. The IAudioClient3 decision remains separate.
+
+### Follow-up to the first Windows report
+
+At `a2d29feb` the quiet, sequenced immediate-stop slope was −3 and the
+isolated slope was 0. In the T-211 follow-up `ddb24a7c`, use the same raw
+command above. Confirm four distinct child processes completed. Keep the
+four sets of cycle 50/150 counts, including any declining slope. The new
+test retains the 1–32 channel search and adds 33 and 64 channels plus
+1,000 and 768,000 Hz at the default channel count. Only a real WASAPI
+worker `Initialize` unsupported-format error qualifies. Save the selected
+format, rejection diagnostic and same-device recovery result. If none
+qualify, return the candidate log and keep the case open.
+
+The T-212 priority follow-up `9e555638` uses a disposable Git export and a
+private Cargo target. It checks the vendor register and pins the worker
+source before wrapping the two priority calls in the exported copy. Use a
+safe default WASAPI input, a short writable path, Python 3.11+ and an
+unused evidence directory. The command requires a committed checkout.
+
+```powershell
+py -3 -B tools/wasapi_priority.py C:\Temp\q3-worker --live
+if ($LASTEXITCODE -ne 0) { throw 'Q3 priority probe failed; retain all logs' }
+```
+
+Return `pin`, both build logs and the six direction/mode logs. Every worker
+must deliver at least eight nonempty callbacks and join. Each case uses five
+warmups plus 150 measured cycles with a fresh process per case. Verify:
+
+| Mode | MMCSS attempts | Fallback attempts | `RealtimeDenied` per worker |
+|---|---:|---:|---:|
+| Normal | 155 real | 0 | 0 |
+| Fallback | 155 injected failures | 155 real, priority 15 | 0 |
+| Denied | 155 injected failures | 155 injected failures | 1 with both causes |
+
+The priority histogram covers the 150 measured cycles. Input samples are
+counted by packet and discarded; the output is silence. This exercises the
+worker and its error callback. Keep the app-level lifecycle and recorder
+checks above as separate evidence.
 
 ## Q7 · Punch and overdub
 

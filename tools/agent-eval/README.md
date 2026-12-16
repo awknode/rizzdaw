@@ -241,13 +241,24 @@ and an explicit `--live` profile are required. No discovery or probing.
   `/v1` if needed, no userinfo/query/fragment) and `RIZZ_EVAL_MODEL` to the
   owner-approved model ID. Use `astra` only for an actual Astra deployment.
 
-Example after authorization, with `CLI` pointing at a trusted executable:
+For the NL1 gates, use **one invocation per authorized profile**. The daily
+archive is exclusive, so separate J3 and J7 invocations on Flash would need
+different UTC dates. `--task nl1` selects both in one archive on Flash and
+only J3 on Astra. `--runs 5` means five fresh attempts **per task**: ten on
+Flash, five on Astra. They run sequentially; the two Flash scores have
+separate denominators and call budgets. No other fixtures are needed.
+
+After explicit authorization, with `CLI` pointing at a trusted executable,
+run each command only in its own profile's configured environment:
 
 ```sh
-python3 -B tools/agent-eval/evaluate.py --live deepseek-flash --task j3 --runs 5 --cli "$CLI"
+python3 -B tools/agent-eval/evaluate.py --live deepseek-flash --task nl1 --runs 5 --cli "$CLI"
+python3 -B tools/agent-eval/evaluate.py --live astra --task nl1 --runs 5 --cli "$CLI"
 ```
 
-`--task all` runs every prompt. For tasks other than J3/J7 supply
+For J3 alone use `--task j3` (the default). `custom` has no NL1 gate and
+requires a single prompt or `--task all`, which runs every prompt.
+For tasks other than J3/J7 supply
 `--fixtures DIR`, containing `<task>/Song.rizz.json` and referenced sibling
 WAVs only. Use trusted, non-sensitive, built-in-only v1 project exports with
 the indicated duration, role names and content. Supply the actual G7 excerpt

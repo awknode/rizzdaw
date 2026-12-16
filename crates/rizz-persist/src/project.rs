@@ -209,12 +209,11 @@ pub fn decode_any(bytes: &[u8], codec: &dyn ParamCodec) -> Result<LoadedProject,
     if container::has_magic(bytes) {
         decode_rizz(bytes, codec)
     } else {
-        let trimmed = bytes
-            .iter()
-            .position(|b| !b.is_ascii_whitespace())
-            .map_or(&bytes[..0], |i| &bytes[i..]);
+        let trimmed = bytes.trim_ascii_start();
         let trimmed = trimmed.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(trimmed);
-        if trimmed.first() == Some(&b'{') {
+        // A UTF-8 marker can precede the JSON document's own whitespace.
+        // Leave that whitespace for the parser to validate.
+        if trimmed.trim_ascii_start().first() == Some(&b'{') {
             decode_json(trimmed, codec)
         } else {
             // Neither a container nor JSON: report the container check.

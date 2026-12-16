@@ -2,76 +2,11 @@
 use super::{MusicRack, Session, TrackId};
 use rizz_engine::{
     automation::{Point, Shape},
-    rack::macro_lanes::{Lane, Lanes},
+    rack::macro_lanes::{
+        Lane, Lanes,
+        capture::{Action, Mode, Outcome, Pass},
+    },
 };
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum Mode {
-    #[default]
-    Read,
-    Touch,
-    Latch,
-    Write,
-}
-
-#[derive(Clone)]
-struct Pass {
-    generation: u64,
-    original: Lane,
-    written: Lane,
-}
-impl Pass {
-    fn new(generation: u64, lane: &Lane) -> Self {
-        Self {
-            generation,
-            original: lane.clone(),
-            written: Lane {
-                target: lane.target.clone(),
-                points: vec![],
-            },
-        }
-    }
-    fn sample(&mut self, p: Point) -> Result<(), String> {
-        let points = &mut self.written.points;
-        if let [.., a, b] = points.as_slice()
-            && a.value == p.value
-            && b.value == p.value
-            && p.tick > b.tick
-        {
-            points.pop();
-        }
-        self.written.put(p)
-    }
-    fn merged(&self) -> Result<Lane, String> {
-        let mut lane = self.original.clone();
-        let points = &self.written.points;
-        let (Some(first), Some(last)) = (points.first(), points.last()) else {
-            return Ok(lane);
-        };
-        lane.points
-            .retain(|p| p.tick < first.tick || p.tick > last.tick);
-        for tick in [first.tick - 1, last.tick.saturating_add(1)] {
-            if tick >= 0 && tick != last.tick && !lane.points.iter().any(|p| p.tick == tick) {
-                let shape = self
-                    .original
-                    .points
-                    .iter()
-                    .rev()
-                    .find(|p| p.tick <= tick)
-                    .map_or(Shape::Step, |p| p.shape);
-                lane.put(Point {
-                    tick,
-                    value: self.original.at(tick).ok_or("Missing macro lane")?,
-                    shape,
-                })?;
-            }
-        }
-        for &p in points {
-            lane.put(p)?;
-        }
-        Ok(lane)
-    }
-}
 
 fn commit(s: &mut Session, id: TrackId, generation: u64, lane: Lane) -> Result<(), String> {
     if s.edit_generation() != Some(generation) {
@@ -94,7 +29,7 @@ fn commit(s: &mut Session, id: TrackId, generation: u64, lane: Lane) -> Result<(
         return Ok(());
     }
     lanes.validate()?;
-    s.commit_mix("Rack macro automation", None, None, |track| {
+    s.commit_mix_at_generation("Rack macro automation", generation, |track| {
         if track.id() != id {
             return Ok(None);
         }
@@ -120,7 +55,7 @@ impl Editor {
     }
     fn discard(&mut self, s: &Session, id: TrackId) {
         if let Some(pass) = self.pass.take() {
-            self.monitor(s, id, &pass.original.target, None);
+            self.monitor(s, id, pass.target(), None);
         }
         self.mode = Mode::Read;
         self.value = None;
@@ -135,43 +70,34 @@ impl Editor {
         playing: bool,
         touched: bool,
     ) -> Result<(), String> {
-        if self.pass.is_none()
-            && playing
-            && (self.mode == Mode::Write || (self.mode != Mode::Read && touched))
-        {
-            self.pass = Some(Pass::new(
-                s.edit_generation().ok_or("Missing edit generation")?,
-                lane,
-            ));
-        }
-        let Some(pass) = &mut self.pass else {
-            return Ok(());
+        let generation = s.edit_generation().ok_or("Missing edit generation")?;
+        let action = Action::Frame {
+            mode: self.mode,
+            point: p,
+            playing,
+            touched,
         };
-        if pass.original != *lane || Some(pass.generation) != s.edit_generation() {
-            self.mode = Mode::Read;
-            self.monitor(s, id, &lane.target, None);
-            return Err("Project edited during pass · discard the pass".into());
-        }
-        let backwards = pass.written.points.last().is_some_and(|q| p.tick < q.tick);
-        if !playing
-            || backwards
-            || self.mode == Mode::Read
-            || (self.mode == Mode::Touch && !touched)
-        {
-            let generation = pass.generation;
-            let merged = pass.merged();
-            self.mode = Mode::Read;
-            self.monitor(s, id, &lane.target, None);
-            commit(s, id, generation, merged?)?;
-            self.pass = None;
-            self.value = None;
-        } else {
-            if let Err(e) = pass.sample(p) {
-                self.discard(s, id);
+        match Pass::update(&mut self.pass, id, generation, lane, action) {
+            Ok(Outcome::Idle) => {}
+            Ok(Outcome::Preview(value)) => {
+                self.value = Some(value);
+                self.monitor(s, id, &lane.target, self.value);
+            }
+            Ok(Outcome::Commit(merged)) => {
+                self.mode = Mode::Read;
+                self.monitor(s, id, &lane.target, None);
+                commit(s, id, generation, merged)?;
+                self.pass = None;
+                self.value = None;
+            }
+            Err(e) => {
+                self.mode = Mode::Read;
+                self.monitor(s, id, &lane.target, None);
+                if self.pass.is_none() {
+                    self.value = None;
+                }
                 return Err(e);
             }
-            self.value = Some(p.value);
-            self.monitor(s, id, &lane.target, Some(p.value));
         }
         Ok(())
     }
@@ -410,6 +336,21 @@ mod tests {
         let generation = s.edit_generation().unwrap();
         commit(&mut s, id, generation, lane.clone()).unwrap();
         let depth = s.undo_len();
+        // Exercise the publication guard directly, bypassing commit's early
+        // check. The preceding edit stands in for a checkpoint advancing the
+        // generation; its snapshot and history must survive the rejection.
+        let checkpoint = s.document().clone();
+        let current = s.edit_generation();
+        assert_ne!(current, Some(generation));
+        let err = s
+            .commit_mix_at_generation("Stale macro pass", generation, |_| {
+                panic!("stale edit reached track publication")
+            })
+            .unwrap_err();
+        assert!(err.contains("Project edited during pass"));
+        assert!(std::sync::Arc::ptr_eq(&checkpoint, s.document()));
+        assert_eq!(s.edit_generation(), current);
+        assert_eq!(s.undo_len(), depth);
         let mut editor = Editor::default();
         editor
             .record(&mut s, id, &lane, point(1, 0.4), true, true)

@@ -11,9 +11,10 @@ The diff consists of 18 files under `docs/next-level/` only.
 
 The owner approved CR **scope** for V0 (Forge placement), M0 (modulators),
 X0 (built-in batch), K4 (pattern v2) and G0 (style packs). Each still needs
-its draft, review, checks and integration record. Q4/Q8, Q6, T1, T3 and U9
-require separate owner decisions on PR #2. Q4 is draft only. U9 remains
-parked; the Windows agent owns Rune.
+its draft, review, checks and integration record. On 2026-12-16 the owner
+approved the Q4 experiment only and Q6 hardware probes only. Q8, a change
+to reference hashes, driver changes, T1 and T3 require separate approval.
+The Windows agent owns Rune.
 
 ### Baseline on 8894eaf, before any card
 
@@ -85,9 +86,9 @@ scheduled separately, at most four jobs across the host.
 | Card | Task | Builder | Review | State | Scope / evidence |
 |---|---|---|---|---|---|
 | Q1 | T-210 | I | A | accepted | [Independent review](../evidence/T-210-review-linux.md) `a94ba05` → `b4f9aca` + locks `f7741f7`; both locked gates check the separate manifests; 6 perf tests and 16 standalone journeys passed |
-| Q2 | T-211 | F → A | A | review | [Re-review](../evidence/T-211-review-linux.md) `b204ff3` separate post-play and first-packet slopes. Shared process probes `a5f84cdf`, output callback and PCM validation `a2d29feb` → `ff8524f5`. Both 150-cycle runs require WASAPI evidence |
+| Q2 | T-211 | F → A | A | review | [Windows `a2d29feb`](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7755802716): controller and recorder passed. Sequenced raw immediate-stop −3, isolated 0. Worker Initialize rejection still required. |
 | Q3 | T-212 | F | A | accepted | Linux: `28743e5`, pins `bf13256`, [approval](../evidence/T-212-review-linux.md) `215cd3a`; 74 pristine, 9 pinned at `fa8e817`. Native WASAPI priority checks remain open |
-| Q4 | T-213 | A | A | blocked | Math policy proposed; awaiting owner decision |
+| Q4 | T-213 | A | A | active | [Isolated Linux capture](../evidence/T-213-linux.md) `bb4a8f88`: both portable modes agree but miss cost targets. Windows comparison pending. Q8 and hash changes remain gated. |
 | Q5 | T-214 | F | F | accepted | Instrumentation: `41eb63e`, help `20c6107`, [real report](../evidence/T-214-linux.md) `a507d16`, [re-review](../evidence/T-214-review-linux.md) `88bf824` → `f0fe11f`. Null run correctly rejected. Physical WASAPI gate open |
 | Q7 | T-215 | F → A | F + A | accepted | Recorder and saved-take journey `28f3cfb`; [approval](../evidence/T-215-review-linux.md) `1f55cfb`, merged `fad2df8`. Merged GUI journeys passed 18/18 at `fa8e817`, including both Q7 cases |
 | V0 | T-216 | A | A | accepted | [Sign-off](../evidence/T-216-review-linux.md) `9092e50`, `4d8ebd5` + `9425809`; [CR-014](../changes/CR-014.md) |
@@ -149,9 +150,13 @@ Keep all four checks for a full pass. `--all-targets` typechecks tests,
 including ignored `cfg(windows)` cases. Conflicting externs are errors.
 
 `nl1-win-msvc-cabbce6317` passed the seven-package MSVC metadata subset at
-`cabbce63171f446a3b57c97339059ca143aa56dd`. The GNU workspace, perf and GUI
-journey checks cover packages requiring target C or assembly via `zstd-sys`
-and `blake3`. Native MSVC linking, execution, plugin windows, actual device
+`cabbce63171f446a3b57c97339059ca143aa56dd`. At that same revision,
+`nl1-win-gnu-cabbce6317` ran `bash scripts/check-windows-targets.sh gnu`
+with rustc 1.100.1 and MinGW-w64. All three `--all-targets` checks passed
+(workspace, perf, GUI journeys), including `zstd-sys` and `blake3`. Cargo
+reported four unused workspace dependencies; no extern conflict or compiler
+crash. This run predates recorder hardening and exact-file plugin discovery.
+Native MSVC linking, execution, plugin windows, actual device
 lifecycle, driver errors, display scaling and the physical soak still require
 the [Windows worksheet](../handoff/next-level-nl1-windows.md).
 
@@ -341,7 +346,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
 | X10 | T-275 | F → A | lead | review | NL2 `5021ff4` verified [live mixer readings](../evidence/nl2-effects-review-linux.md) for six dynamics types, including keyed and prepared playback. 336 passed, one ignored |
 | V9 | T-276 | F → A | Effects + Audio | accepted | [Review](../evidence/T-276-review-linux.md): 66 registry tests, 209 combined passes at `2d5d355`, 170 CLI passes and both MCP probes at `6bfc35a`. Saved edits and reprints, all controls, rack mappings and graph guards |
-| V13 | T-277 | A | Audio + Studio | active | [Low pair](../evidence/T-277-review-linux.md) `80450411`: J1 median 40.756×, 2.441% core, one miss; Heavy max 29.066 ms. 20 stereo files and 243 hashes identical. Combined tail benchmark, automation guard and stereo tests at `65353cb6` await verification |
+| V13 | T-277 | A | Audio + Studio | active | [Integrated timing](../evidence/T-277-review-linux.md#combined-aa-checkpoint--a505d58a) `a505d58a`: J1 median 37.434×, Heavy ≥10 ms on 2,384/12,000 pooled callbacks. Automation, scalar and stereo regression checks passed. |
 | K2 | T-278 | F → A | Studio | review | NL2 `8021bdc` scale lock, raw releases, fold, degree transpose and medium-width Generate access |
 | K3 | T-279 | F → A | Studio | review | NL2 `90bfdf7` chord stamps, pentatonic triads, progressions and strum |
 | K6 | T-280 | F → A | Studio | review | NL2 `167700d` step editing, project-scoped drafts and round trip. Slide waits on K4 |
@@ -350,17 +355,17 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | M4 | T-283 | lead | Studio | accepted | [Desktop automation](../evidence/T-283-review-linux.md) `54e29ea` → `500b861`: 108 tests passed. Selector, interpolation, verified print and undo, reopen, replacement and cache reclamation covered |
 | V10 | T-284 | F → A | lead | accepted | `3af998cc` → `26f2a919`. [Four reviewed pages and guarded drafts](../evidence/T-284-review-linux.md) passed; 135 host checks passed on `901a40a5`, two external fixtures ignored |
 | A7 | T-285 | lead | Audio | accepted | [Sound design review](../evidence/T-285-review-linux.md) `a9c84a4`: 154 passed, one ignored. All eight interior rates passed. Activation beat diagnostic remains biased. |
-| G1 | T-286 | Studio + lead | A | active | `ba57369b` → `58ca3a32`. [Both J2 drops](../evidence/T-286-pressure-linux.md) passed, repeated masters identical. Welcome preview and cancellation passed on `901a40a5`. Human genre listening pending |
-| A6 | T-287 | Studio → Effects | lead | active | `d16fb0d8` → `cde7f81d`. 33 offline tests; scripted [J3](../evidence/T-286-pressure-linux.md) and [J7](../evidence/T-287-routing-linux.md) passed. Actual model trials outstanding |
+| G1 | T-286 | Studio + lead | A | review | `ba57369b` → `58ca3a32`. [Both J2 drops](../evidence/T-286-pressure-linux.md) passed, repeated masters identical. Welcome preview and cancellation passed on `901a40a5`. Owner confirmed the genre for both drops. Native editability check pending. |
+| A6 | T-287 | Studio → Effects | lead + Audio | active | `d16fb0d8` → `cde7f81d`. Scripted [J3](../evidence/T-286-pressure-linux.md) and [J7](../evidence/T-287-routing-linux.md) passed. `c20431bc` → `03eea8da`: 35 offline tests; one NL1 archive per profile. Actual model trials outstanding |
 | A9 | T-288 | F → A | lead | accepted | [CR-018](../changes/CR-018.md) `a39a63ca` → `9ce1b459`. [Saved-copy review](../evidence/T-288-review-linux.md): 24 Python tests, 7 release workshop tests, both real stdio probes and stale suggestion checks passed |
 | A8 | T-289 | Effects + lead | Audio + Studio | review | NL2 only, `95f6477a` from `068d7811`. Eight dry-run plans matched the fixture; all eight compressed copies reopened as no-ops on `1825da79` |
 | G2 | T-290 | Audio + lead | Effects | review | NL2 only, `54944bd5` from `ba57369b`. Glass Viaduct: compiled registration, Roller insertion, repeated seed 7 masters and Reese movement passed on `1825da79` |
 | D1 | T-291 | Studio | Audio | review | `0f2b4f39` → `b2767967`. Five guides and the Make it wobble tour. Site build and keyboard checks passed. G7 showcase and Windows captures outstanding |
 | G3 | T-292 | Studio + lead | Audio | review | NL2 `3cfc64a9` from `800e9fbf`. House, techno and UK garage. K7 schedules, generation, blank inserts and repeated renders passed at `ac5f9ca7` |
 | G4 | T-293 | Effects + lead | Audio | review | NL2 `a65a2d7c` from `800e9fbf`. Trap and future bass, pitch steps before K4. Generation, blank inserts and repeated renders passed at `ac5f9ca7` |
-| K5 | T-294 | Audio + lead | Studio + Effects | active | NL2 `b19b1684` passed 86 persistence and 29 CLI agent tests. Desktop and engine test compilation failed. Linked media reference fix `3751c994` and test lifetime fix `70027cf4` in verification |
-| K4 | T-295 | Studio | Audio | review | NL2 `89531c3b` from `800e9fbf`. Pattern v2 draft, schema and fixture. 16 offline cases. Revised transition timing, ownership, downgrade and event budgets await review. Playback and editing pending |
-| G5 | T-296 | Effects | Audio | active | NL2 `cd981cf6` from `800e9fbf`. Lo-fi, synthwave and ambient studies reviewed. Keys bus, stochastic noise and K5 Arp support pending |
+| K5 | T-294 | Audio + lead | Studio + Effects | review | NL2 `e41d94d6` passed the [targeted rerun and linked worker checks](#k5--private-nl2-verification), including stereo replay, incompatible edges and substituted WAV rejection |
+| K4 | T-295 | Studio + lead | Audio | review | NL2 `4dbb8d4d` from `800e9fbf`. Independently reviewed draft and test-only pattern v2 wire validator. 16 offline and 12 prototype cases. Production admission, ownership, playback and editing pending |
+| G5 | T-296 | Effects | Audio | active | NL2 `8c09c4cf`: [six masters and 48 backing files](#g5--master-and-backing-comparison) matched. Shared Keys processing, stochastic noise, K5 Arp and listening pending |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -1248,3 +1253,368 @@ budget scope for complete songs are still open.
 Trap Porch also inserted at 2,560,136 bytes. All tested four-bar insertions
 were below 64 MiB. House and UK garage exceed that figure across the full
 native folder; a passing section test does not certify every placement.
+
+**Budget scope.** [Agent batch preflight](../../apps/rizzdaw-cli/src/agent/batch/forge.rs)
+charges inputs, generated sources and compatibility prints together per
+recipe, including the per-print allowance. [Directory generation](../../examples/styles/generate.py)
+applies each Forge owner and its motion in a separate transaction. Native
+[`new-song`](../../apps/rizzdaw-cli/src/new_song.rs) writes the arrangement
+and converts each instrument directly. The 64 MiB limit is per agent recipe,
+not an aggregate project directory quota. In `nl2-starters-ac5f9ca775`, the
+second native and directory outputs agreed on source totals and individual
+Forge WAV sizes. House: 23,783,776 source bytes plus 23,337,356 and
+23,402,388 print bytes. UK garage: 22,342,368 plus 22,621,156 and 22,683,524.
+These are disk sizes. A single agent recipe still needs its own preflight.
+
+### Follow-up checks · 2026-12-15
+
+- At published `800e9fbf`, `rizz-perf render` on the generated R-PERF-01
+  fixture returned 9.280×, 9.303× and 8.947× (median 9.280×, target 8×),
+  identical BLAKE3 `4baa4602e3357264c1a3e102813f6dbe608ee04a4877cc0739376fd37a8297b8`.
+  D1 Orchard and Pressure generated and reopened. The initial Take harness
+  put `--out` last (exit 64, `invalid_style`). The documented command
+  `rizzdaw-cli style dubstep --out Take --key Em --seed 8` succeeded with the
+  same binary in `nl1-guide-take-800e9fbf20`. `rizzdaw-cli inspect Take/Song.rizz`
+  reopened 64 bars, eight tracks, 140 BPM without warnings or file changes.
+- The [one-hour Linux null soak](../evidence/next-level-nl1-linux.md#release-performance-and-linux-null-soak)
+  at `800e9fbf` captured 361 RSS/FD samples. RSS slope −2.8492 MiB/h, FDs
+  constant at three. Timing failed: 3,364.581 s of audio, 5,515 callback
+  misses. Backend and engine counts may overlap. Physical checks remain open.
+- `nl1-motion-720e8c06b9` at `720e8c06` ran `cargo test --locked -p rizz-engine
+  --test modulation_inserts --test rt_safety --test transport --test routing_time
+  --no-fail-fast -- --test-threads=1`: 51 passed, zero failed, one ignored.
+  `cargo clippy --locked -p rizz-engine --lib --test modulation_inserts -- -D warnings`
+  passed. [Insert observations](frontend-consumption.md#what-can-be-displayed-today)
+  include route identity, paired base and processor target. The independent
+  review identified same-plan seek and A→B→A freshness limits. Both are now
+  tested. Private integration `ef0f5d65` follows candidate `d6006efb`.
+- `nl2-wire-4dbb8d4d2a` on T-295 ran `cargo test --locked -p rizz-score-wire
+  -- --test-threads=1` (two library tests and 12 test-only prototype cases)
+  and `cargo clippy --locked -p rizz-score-wire --all-targets -- -D warnings`.
+  Both passed. Actual catalog resolution, owner and nested score limits,
+  opaque persistence, pre-trim transition capacity and hosted event delivery
+  still need verification before enabling v2.
+
+### Shared browser and MIDI controls · private integration
+
+- Browser activation and insert planning `64823457` → `27303f5b` integrated
+  at `5e79fe08`. The review identified an equal-length reorder that retains
+  the adjacent device. Slot drops now also check the pre-paint epoch and
+  generation. `nl1-browser-27303f5b63` copied the unchanged VM file into
+  a temporary archive as `rizz-dsp/tests/frontend_browser.rs`. `cargo test
+  --locked -p rizz-dsp --test frontend_browser -- --test-threads=1` passed
+  three cases. `cargo clippy --locked -p rizz-dsp --test frontend_browser
+  -- -D warnings` passed.
+- V1 draft `434512ec` → `e7cd0014` integrated at `4975ccc0`. K1 parity
+  covered 7,680 pitch / root / scale combinations. The independent review
+  found desktop admission could interpret a positional note array or
+  object-form scale as a supported score. Both now refuse editing, as the
+  synth compiler already did. `nl1-pattern-e7cd0014ce`: `cargo test --locked
+  -p rizz-engine --lib -- music:: compose:: inspire:: --test-threads=1`
+  passed 17 cases and `cargo clippy --locked -p rizz-engine --lib --tests
+  -- -D warnings` passed. See [migration notes](frontend-consumption.md#midi-draft-integration).
+- Both follow the `d6006efb` verification pin. Integrated app, GUI and
+  Windows checks are still required for this work.
+
+### K5 · private NL2 verification
+
+`nl2-midifx-b19b168417` at `b19b168417d16940c082f2e9128674262e33013a`
+failed compilation on mixed linked-cache value types and overlapping test
+fixture borrows. `3751c994` and `70027cf4` changed only the desktop freeze
+worker and `tests/forge_print.rs`. Retain the earlier successful `cargo test
+--locked -p rizz-persist --no-fail-fast` (86), `cargo build --locked -p
+rizzdaw-cli` and `cargo test --locked -p rizzdaw-cli --test agent
+--no-fail-fast` (29), including six raw-wire cases and saved Forge rebind.
+
+`nl2-midifx-70027cf462` at `70027cf4623fadfcee1a851a463f94c9d2c69ea7`
+passed all five rerun stages. The test filters overlap.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked -p rizz-engine -p rizz-persist -p rizzdaw -p rizzdaw-cli --all-targets -- -D warnings
+cargo test --locked -p rizz-engine --lib --test synth --test forge_print --test forge_score --test transport --test rt_safety --test routing --test routing_time --test forge_wobble --no-fail-fast
+cargo test --locked -p rizzdaw --no-fail-fast -- freeze
+cargo test --locked -p rizz-engine --tests --no-fail-fast -- review rack
+```
+
+Engine: 235 passed, two diagnostics ignored. This covers the 5,143 vs
+5,142 frame linked-ratchet refusal, pre-trim expansion budgets, original
+Inspire and Forge scores, deterministic order and baked-audio comparison.
+Desktop: eight passed, two plugin journeys ignored. Review/rack: 37 passed.
+The engine link test left two desktop cache branches and refusal before
+publication to verify on the application worker.
+
+`nl2-linked-8d8bd4ba81` passed eight desktop freeze tests. After independent
+review `nl2-linked-e41d94d6a5` passed nine, none ignored, on
+`e41d94d6a5bbfd1fca8cffd32db4d6de1b4bb4d0` (task branch verified on origin).
+The two commits changed only `apps/rizzdaw/src/studio/tests/freeze.rs`.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked -p rizzdaw --all-targets -- -D warnings
+cargo test --locked -p rizzdaw --lib -- studio::tests::freeze:: --test-threads=1
+```
+
+Both stereo windows matched through frame 822,857 exclusive, including the
+second placement at 576,000 and silence between. Freeze, thaw and refreeze
+preserved playback, and all three Undo and Redo snapshots matched. Replacing
+the cached file with a valid dry WAV forced a fresh shared backing at a new
+path and left the substitute intact. The 19,200-tick incompatible peer was
+refused before writing or changing the initial history. This refusal fixture
+starts without a populated Redo branch.
+
+### Pre-PR verification and Forge warp merge · 2026-12-15
+
+`nl1-gate-d6006efb1b` completed all 40 Linux stages on
+`d6006efb1b93759949e127154b9ed372f43ab067`. The audit checked revision
+pins, protected files, isolated plugin fixtures, release automation, Low
+and stereo oracles, J5 and all four Windows metadata checks. Workspace:
+2,077 passed, 36 ignored; fault injection 85; performance tests 14, two
+ignored; GUI journeys 18; release Forge 5; motion 1; saved-copy 12;
+Welcome 11; style guards 6. All reported zero failures. The scripted J3
+and J7 exercises are distinct from model trials. [V13 timing](../evidence/T-277-review-linux.md#v13-integrated-linux-measurements--d6006efb--2026-12-15)
+missed both the J1 throughput and Heavy deadline targets.
+
+Publication stopped at the live ancestry check: the owner requested
+[PR #4](https://github.com/mojomast/rizzdaw/pull/4), merged to the preview
+as `09e71a720fa12858677ab83a4be4e24de1e01beb` over `800e9fbf`.
+Its tree matches the reviewed head `9167fd1a`. `cargo fmt --all -- --check`,
+asset, clean-room and patch schema checks passed there. An independent
+numerical check of the design reproduced the 24 stationary pairs. This
+is separate from the Rust test suite and any listening or timing claim.
+
+Candidate `a505d58a5874388354e960f6a8b01bfc0d49461a` integrates both
+histories. Single and stacked AA voices share the warped table lookup;
+the high-frequency dry fade uses a separate mip. Both new mode strings
+are opt-in. Existing mode indices and defaults are preserved. A fresh
+gate must cover this combined tree, including Prism Relay. Count: 58/64.
+
+### Parallel verification inputs · 2026-12-15
+
+The release DSP run on `9167fd1a` passed 257 tests. In a disposable
+archive of `a505d58a`, the oscillator and table differential suite passed
+24 tests including the side-by-side published source. It compared 59,046
+stereo frames exactly. All 24 stationary sync/mirror pairs had identical
+printed metrics for both implementations (16.82–55.67 dB improvement,
+at most 0.20 dB harmonic change at log precision). These are DSP checks;
+the full candidate gate and performance results are separate.
+
+The [frontend integration](frontend-consumption.md) at `3447e6de` joins
+`adf36bc4` (T-297), `de8a3059` (T-298), `35039e23` (T-299) and `87c47c73`
+(T-300). It is a separate private test input. Engine observers need the
+shared insert telemetry from `720e8c06`. Capture refuses invalid active
+frames, stale publication after a plugin checkpoint and a punch that would
+change a curved segment outside the recording. Independent review covered
+the VM migration, live capture, receipt and keyed device changes.
+
+`cargo tree --locked --offline -p rizz-vm --edges normal,build --prefix none`
+resolved 28 package names by default, 81 with `--features engine`, and 81
+with `--features engine,rizz-dsp/nl2-effects`. No egui, eframe, wgpu, winit
+or rizz-ui dependencies appeared. Both standalone lockfiles resolve with
+the GUI and performance UI features. Formatting, diff, asset and clean-room
+checks passed (2,283 files scanned); 19 Windows worksheet blocks parsed.
+`git merge-tree` joined this input and `a505d58a` cleanly. With Windows
+`a7c2bc47`, only `crates/rizz-media/src/decode.rs` conflicted. Use both
+contracts in the shared decoder, preserve Rune's selected-packet limit and
+rerun native preview, cancellation and full-import checks after integration.
+
+### Startup and performance follow-ups · 2026-12-16
+
+`nl1-launch-f753334c32` at `f753334c32696ca6f13d68498687ff745eeae06b`
+passed all five steps. Studio closed the option-order and source preservation
+findings. The earlier `2361ffff` ran 86 persistence and two desktop tests;
+this run passed 86 and three, including the new dialog guard. Integrated
+privately at `1e852b99`. The fixture starts with one UTF-8 marker and CRLF,
+has spaces in the path and opens without changing the file. Missing and
+malformed inputs fail with a path. The original Windows exit remains
+unexplained. See the [native reproduction](../handoff/next-level-nl1-windows.md#reproduce-a-silent-json-launch--builds-containing-f753334c).
+PowerShell parsed all 20 blocks; the two temporary fixture files were also
+checked on Linux. Windows dialog, stderr capture and native launch pending.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked -p rizz-persist -p rizzdaw --all-targets -- -D warnings
+cargo test --locked -p rizz-persist --features fault-injection --no-fail-fast
+cargo test --locked -p rizzdaw --bin rizzdaw -- startup_tests:: --test-threads=1
+cargo check --locked --target x86_64-pc-windows-gnu --all-targets -p rizzdaw -p rizz-persist
+```
+
+The [Shaper reset trial](../evidence/T-277-review-linux.md#reset-cost-and-stereo-replay--private-383a2add)
+confirmed exact stereo replay in both bank orders. At `383a2add` the first
+block still took up to 29.293 ms. The mirrored version stays private.
+
+### G5 · master and backing comparison
+
+`nl2-starters-192c3a7e4e` initially failed 7/157 checks. Five inventories
+treated the expected Keys group as an extra instrument. The revised check
+counts groups separately, verifies their role and resolves feed IDs. Both
+Ambient masters were below the −40 LUFS smoke floor at −44.315 LUFS.
+The original reports and masters remain available. `36b07652` changed the
+mix and added checks against the original targets. `nl2-starters-36b07652f9`
+passed 163/163 assertions, including section publication, protected existing
+files, seeded notes and repeated renders. The section tests verified that a
+recipient's single 440 Hz master filter survived the edit as its only device.
+
+Release CLI SHA-256 `42d2cc673ae479e8854fffea24cae5127b177ed00a5ff9ceb599191709d7608c`.
+Formatting, strict CLI Clippy, `cargo build --locked --release -p rizzdaw-cli`,
+`cargo test --locked --release -p rizzdaw-cli --no-fail-fast -- style` (9),
+`cargo test --locked --release -p rizzdaw-cli --test style --no-fail-fast`
+(7 passed, one ignored) and eight pack-specific Python tests passed. Seed 7
+matched on both paths including `RIZZ_FORGE_EXPORT=1`. A separate audit of
+seeds 7 and 8 confirmed matching schedules and authored-range master bytes.
+
+| Study | Seed 7 / 8 LUFS | Seed 7 / 8 dBTP | Backings per seed |
+|---|---|---|---:|
+| Tidal Glass | −24.086 / −24.092 | −9.807 / −9.806 | 6 |
+| Receipt Drawer | −20.232 / −20.227 | −5.363 / −5.425 | 10 |
+| Flyover Lights | −18.795 / −18.792 | −2.189 / −2.545 | 8 |
+
+All six measured masters had zero clips. The initial cross-path inventory
+comparison failed: 32 of 48 directory synth prints were exactly the native
+samples multiplied by the centered pan gain. `8c09c4cf` adds opt-in
+`--unity-backing` to `examples/styles/generate.py`. It renders the two
+hard-panned mono voices using the existing CLI. The three original seed-7
+inventories were rejected as negative controls. Audio reviewed the scripts.
+
+```sh
+python3 -B examples/styles/check_g5.py "$CLI" --compare --seed 7
+python3 -B examples/styles/check_g5.py "$CLI" --compare --seed 8
+```
+
+`nl2-g5-unity-e3e3af8ee6` used the same release CLI and exactly the two
+Python changes at `8c09c4cf`. Both comparisons passed. All 48 backing WAVs
+matched by content and multiplicity; all six masters retained their earlier
+hashes. Inventory parity does not prove per-clip media assignment. Sidechain
+dip estimates remain diagnostic. T-296 is backed up on its own branch;
+shared Keys inserts, stochastic crackle, stored Arp and listening remain open.
+
+### Acceptance checks in parallel · 2026-12-16
+
+The [Windows preflight](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7754887926)
+uses `a2d29feb`. Its lifecycle tests, capture sources, Win32 wrapper,
+toolchain and Cargo manifests and locks match `a505d58a`. The integrated
+renderer differs. Record native results under the SHA actually tested.
+
+T-287 `c20431bc` adds `--task nl1` to the [operator protocol](../../tools/agent-eval/README.md#operator-only-live-protocol).
+One exclusive Flash archive can hold J3 and J7 with independent five-run
+scores, avoiding a second UTC date or an unnecessary run of all prompts.
+Astra selects only J3. Audio reviewed the change. On the task tip:
+
+- `python3 -B -m unittest discover -s tools/agent-eval -v`: 35 passed.
+- `python3 -B tools/agent-eval/evaluate.py --replay tools/agent-eval/replay.json`:
+  one synthetic mastering pass, `gate: null`.
+- Offline invocation with configuration and attempts mocked: ten Flash and
+  five Astra records in the expected order. Reopening either existing path
+  refused the duplicate before any attempt. Replays awarded no gates.
+
+No live requests. T-287 is backed up; A6 still requires owner-authorized trials.
+
+T-297 `066be8ab` had one catalog failure (496 passed, one failed, two
+ignored): the test expected a mode name where inspect returns a choice
+index. `adf36bc4` fixes the expectations. The original reserved checks (2),
+engine (83, one ignored), persistence (85) and UI (4) passed. Clippy found
+two constant-chunk lints in the Formant test, addressed by `b10f6848`.
+
+The first private join `521f6c55` passed 21 tests per VM configuration,
+both CLI configurations, six engine tests and 72 desktop tests. Clippy and
+UI compilation failed: in addition to the Formant lint, the Forge shelf test
+referred to `normalize` after extraction. `2f9285eb` → `58258561` compares
+both complete orderings of 128 presets independently. Effects reviewed the
+test; formatting and `git diff --check` passed. Both registry configurations
+need the corrected UI and strict lint results before handoff.
+
+### Owner decisions · 2026-12-16
+
+- G1: the owner confirmed both drops of Pressure Lock, seed 7, PCM24 SHA-256
+  `2912c7679eb3d5efaad7c4b30a65bd4d2930f0299a90b432d4a37568b2749f4e`.
+  Windows should verify that patterns, Forge patches, modulators and the mix
+  remain editable through save and reopen.
+- Q4: compare an isolated experiment against the baseline on Linux and
+  Windows. Retain all production math and render references. Q6: probe the
+  current device path only; a 480-frame result cannot pass the 256-frame gate.
+- The Windows host has physical output, a safe test input, two displays and
+  a human helper. MIDI hardware is unconfirmed. The owner requested a separate
+  host for model testing with its usual models. Paid trials were not authorized.
+
+### Published `a505d58a` · 58/64 NL1 · 2026-12-16
+
+The [Linux gate](../evidence/next-level-nl1-linux.md#published-a505d58a--2026-12-16--5864-nl1)
+passed 42/42 stages at `a505d58a5874388354e960f6a8b01bfc0d49461a`.
+The live preview advanced from `09e71a72` by fast-forward. `main` remains
+`745e4ab7`. Native verification can start on this [exact pin](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7755731599).
+V13 remains open against both the J1 offline target and the Heavy deadline.
+
+### Shared frontend verification · private integration
+
+The `3447e6de` check passed 23 default VM tests, 24 each in the engine and
+engine + NL2 configurations, both CLI registry checks, eight engine and 72
+desktop tests. The debug receipt batch passed 51 (one ignored), including
+all four installation cases; the release run passed all four. Clippy and
+UI compilation still failed at the previously noted Formant and shelf sites.
+
+`nl1-vmprism-3447e6de7a` used the combined export `22ca17abefa7ef9c1612ef544d2ff3efc6e61364`.
+The external `forge_prism.rs` regression
+`prism_edits_keep_oscillator_identity_and_signed_matrix_overrides` and strict
+Clippy passed. `51553838` brings the published preview into this integration.
+Two earlier jobs targeting `f50b1679` and `58258561` were deferred before
+compilation at the disk admission check. The combined verification at
+`51553838` supersedes those submissions.
+
+### Shared task backups and Windows preflight · 2026-12-16
+
+`nl2-runeaa-51553838f8` passed [15 targeted stages](../evidence/next-level-nl1-linux.md#shared-frontend-integration--51553838).
+The corrected Formant lint and both Forge shelf orderings passed in the
+combined source. Task branches were pushed together and verified on origin:
+
+| Branch | Revision | Integration scope |
+|---|---|---|
+| `task/T-297-rune-effects` | `b10f6848d17bba0513ab28fbbf0e4a95dc5a0c59` | `rizz-dsp/nl2-effects` and Squash key capability |
+| `task/T-300-plan-receipt` | `87c47c73be5eea38d33d230fbf7e30938fab1a72` | Installed generation at a completed block |
+| `task/T-299-macro-capture` | `35039e236283236d3c20170f2fa47f115dba37c2` | Control-thread passes and guarded desktop commit |
+| `task/T-298-rizz-vm` | `2f9285eb570eba82f2f35cced67fdd0428be98ac` | Shared decoder, telemetry, headless models and host adapters |
+| `task/T-214-nl-q5` | `7da0d8644d081fc23e27399fa26d93c831afaadf` | Null clock diagnostics; integration also keeps the shared Win32 process probe |
+
+The combined source remains separate from the published `a505d58a` gate.
+Windows owns [Rune adoption](frontend-consumption.md), its separate lockfile,
+and resolution of the decoder overlap. Integrate the engine receipt and
+shared models before displaying an observed modulation marker.
+
+[Native preflight](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7755802716)
+at `a2d29feb65fa45b22886504823c3a407e79a808e`: output lifecycle 4/4, handles
+224 → 224. Recorder after-play 250 → 250 with 145 immediate cancellations
+and five nonempty takes; after-input 150/150 nonempty, finalized WAVs.
+The earlier cycle-19 failure did not recur. Retain the failed quiet-machine
+raw slope (−3) alongside the isolated and warm results (0). All tested
+counts 1–32 failed to elicit worker Initialize rejection. MMCSS succeeded;
+fallback and dual denial need verification. Both endpoints delivered 480
+frames for 256 requested at 48 kHz. Physical 256-frame R-PERF-04 remains open.
+
+### Windows standalone gate and follow-ups · 2026-12-16
+
+[Windows at `a505d58a`](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7756737088)
+reported a failed native `check.ps1`: `manual_bits` on the Win32 ABI check
+and seven failing snapshot tests. Six tests have targeted authorization;
+`snapshot_devices_dock_1280x720` needs [separate image review](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7757074402).
+Fault injection passed 85/85. GUI journeys passed 16/18; J3 and J5 showed
+different path separators on exact document comparison. T-210 `7bbf4d24`
+resolves the private fixture root before import and tests Windows spelling.
+Repeat both saves with the original forward-slash target and a native one.
+
+Windows J1 offline 51.4×/50.4×/60.6×, mean core 1.49–1.69%, zero ≥10 ms
+in each 600-call window. Heavy reached ≥10 ms on 35/12,000 pooled calls,
+p99.9 10.52 ms. V13 remains open. Raw handles were flat when warm but the
+required Initialize rejection was still absent. Recorder after-input delivered
+150/150 nonzero takes. Neither result cancels the earlier quiet failure.
+
+The first cross-check `winprobe-12503b33-298a9971` failed `manual_bits` on
+both Windows targets. The revised [Q2/Q3 tasks](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7757286185)
+passed `winprobe-ddb24a7c-9e555638`, five stages, results SHA-256
+`81231aff334f5e737ed0853c1ee0c64cd01f409604641ed464ae2c4156e87f85`:
+
+- T-211 `ddb24a7c99205cd2aa4e077915a047d111923f63`: `cargo clippy --locked --target <target> -p rizz-audio-io --all-targets -- -D warnings`;
+  `cargo test --locked -p rizz-audio-io --no-fail-fast` on Linux passed 70,
+  one ignored. Each raw test now runs in a separate process.
+- T-212 `9e5556386e9b0abaf60b6777b48d7a298217d2f1`: `python3 -B tools/wasapi_priority.py <new-dir> --check <target>`;
+  disposable worker export, strict Clippy, 74 pristine and nine pinned files.
+  Both tasks checked `x86_64-pc-windows-msvc` and `x86_64-pc-windows-gnu`
+  with `RUSTFLAGS=-Dclashing_extern_declarations`. Native execution is pending.

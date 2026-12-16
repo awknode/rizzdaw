@@ -4,7 +4,9 @@
 use super::*;
 use rizz_core::{Passthrough, Rgb, Track, TrackId};
 use rizz_engine::mix::{Patch, Role, v2, validate_graph};
-use rizz_ui::vm::mixer::{Action, Duck, Intent, ReturnKind, SendSlot, Strip};
+#[cfg(test)]
+use rizz_vm::mixer::{Action, Duck, SendSlot};
+use rizz_vm::mixer::{Intent, ReturnKind, Strip, routing};
 
 #[cfg(test)]
 mod tests;
@@ -52,139 +54,22 @@ pub(super) fn apply_edit(editor: &mut DocumentController, action: &ModelAction) 
 }
 
 impl Session {
-    /// Decode once per document revision. Share picker labels across channels.
     pub(crate) fn mixer_strips(&self) -> Vec<Strip> {
-        let Some(revision) = self.edit_generation() else {
-            return vec![];
-        };
-        let patches: Vec<_> = self
-            .document()
-            .tracks()
-            .iter()
-            .filter_map(|t| Some((t, v2::Patch::read(t).ok()?)))
-            .collect();
-        let sources: Arc<[_]> = patches
-            .iter()
-            .map(|(t, _)| (t.id(), t.name().to_owned()))
-            .collect();
-        let destinations: Arc<[_]> = patches
-            .iter()
-            .filter(|(_, p)| p.role != v2::Role::Track)
-            .map(|(t, _)| (t.id(), t.name().to_owned()))
-            .collect();
-        patches
-            .into_iter()
-            .map(|(t, p)| Strip {
-                revision,
-                track: t.id(),
-                output: p.output,
-                sends: p
-                    .sends
-                    .iter()
-                    .map(|s| SendSlot {
-                        target: s.target,
-                        db: s.db,
-                        pre: s.tap == v2::Tap::PreFader,
-                    })
-                    .collect(),
-                duck: Duck {
-                    source: p.duck_from,
-                    amount_db: p.duck.amount_db,
-                    attack_ms: p.duck.attack_ms,
-                    release_ms: p.duck.release_ms,
-                    muted_trigger: p.duck.key_tap == v2::Tap::PreFader,
-                },
-                keys: t
-                    .devices()
-                    .iter()
-                    .filter_map(|d| match d.kind() {
-                        DeviceKind::Builtin(kind) if rizz_dsp::key::supports_key(*kind) => Some((
-                            d.id(),
-                            p.device_keys
-                                .iter()
-                                .find(|k| k.device == d.id())
-                                .map(|k| k.source),
-                        )),
-                        _ => None,
-                    })
-                    .collect(),
-                sources: sources.clone(),
-                destinations: destinations.clone(),
-            })
-            .collect()
+        self.edit_generation().map_or_else(Vec::new, |revision| {
+            routing::strips(self.document(), revision)
+        })
     }
 
     pub(crate) fn apply_mixer_intent(&mut self, intent: Intent) -> Result<(), String> {
-        if self.edit_generation() != Some(intent.revision)
-            || !self
-                .mixer_strips()
-                .iter()
-                .any(|s| s.track == intent.track && s.accepts(intent))
-        {
-            return Err("Routing changed; reopen the mixer controls and retry".into());
+        self.prepare_mix_edit()?;
+        match routing::plan(self.document(), self.edit_generation(), intent)? {
+            routing::Edit::Add(kind) => self.add_prepared_return(kind).map(|_| ()),
+            routing::Edit::Replace { label, track } => {
+                self.commit_prepared_mix(label, None, None, |t| {
+                    Ok((t.id() == track.id()).then(|| track.passthrough().clone()))
+                })
+            }
         }
-        let id = intent.track;
-        let mut p = v2::Patch::read(self.document().track(id).ok_or("Missing channel")?)?;
-        let tap = |pre| {
-            if pre {
-                v2::Tap::PreFader
-            } else {
-                v2::Tap::PostFader
-            }
-        };
-        let label = match intent.action {
-            Action::Add(kind) => return self.add_return(kind).map(|_| ()),
-            Action::Send { index, value } => {
-                if let Some(s) = value {
-                    let send = v2::Send {
-                        target: s.target,
-                        db: s.db,
-                        tap: tap(s.pre),
-                    };
-                    if index == p.sends.len() {
-                        p.sends.push(send)
-                    } else {
-                        p.sends[index] = send
-                    }
-                } else {
-                    let removed = p.sends.remove(index);
-                    if p.sends.is_empty() {
-                        p.idle_send_db = removed.db.min(0.);
-                    }
-                }
-                "Edit Send"
-            }
-            Action::Duck(d) => {
-                p.duck_from = d.source;
-                p.duck.amount_db = d.amount_db;
-                p.duck.attack_ms = d.attack_ms;
-                p.duck.release_ms = d.release_ms;
-                p.duck.key_tap = tap(d.muted_trigger);
-                "Edit Duck"
-            }
-            Action::Key { device, source } => {
-                if let Some(source) = source {
-                    if let Some(k) = p.device_keys.iter_mut().find(|k| k.device == device) {
-                        k.source = source;
-                    } else {
-                        p.device_keys.push(v2::DeviceKey {
-                            device,
-                            source,
-                            tap: v2::Tap::PostFader,
-                        });
-                    }
-                } else {
-                    p.device_keys.retain(|k| k.device != device);
-                }
-                "Edit Device Key"
-            }
-        };
-        self.commit_mix(label, None, None, |t| {
-            if t.id() != id {
-                return Ok(None);
-            }
-            Ok(Some(p.apply(t)?.passthrough().clone()))
-        })
     }
 
     pub(super) fn commit_mix(
@@ -195,6 +80,16 @@ impl Session {
         edit: impl Fn(&Track) -> Result<Option<Passthrough>, String>,
     ) -> Result<(), String> {
         self.prepare_mix_edit()?;
+        self.commit_prepared_mix(label, add, rename, edit)
+    }
+
+    fn commit_prepared_mix(
+        &mut self,
+        label: &str,
+        add: Option<(TrackId, String, Rgb)>,
+        rename: Option<(TrackId, &str)>,
+        edit: impl Fn(&Track) -> Result<Option<Passthrough>, String>,
+    ) -> Result<(), String> {
         if self
             .editor
             .edit_track_data(label, add, rename, edit, validate_graph)?
@@ -202,6 +97,20 @@ impl Session {
             self.finish_mix_edit();
         }
         Ok(())
+    }
+
+    pub(super) fn commit_mix_at_generation(
+        &mut self,
+        label: &str,
+        generation: u64,
+        edit: impl Fn(&Track) -> Result<Option<Passthrough>, String>,
+    ) -> Result<(), String> {
+        // Preparation may checkpoint dirty plugin state into its own undo step.
+        self.prepare_mix_edit()?;
+        if self.edit_generation() != Some(generation) {
+            return Err("Project edited during pass · discard the pass".into());
+        }
+        self.commit_prepared_mix(label, None, None, edit)
     }
 
     pub(crate) fn apply_routing_recipe(
@@ -278,27 +187,8 @@ impl Session {
         self.commit_mix("Rename Track", None, Some((id, name)), |_| Ok(None))
     }
 
-    /// The existing map editor addresses only the first send. The full patch
-    /// remains authoritative, including extra sends, tap points and key routes.
     pub(crate) fn map_fields(p: &v2::Patch) -> Patch {
-        Patch {
-            role: match p.role {
-                v2::Role::Track => Role::Track,
-                v2::Role::Room => Role::Room,
-                v2::Role::Echo => Role::Echo,
-                v2::Role::Group | v2::Role::Return => Role::Group,
-            },
-            output: p.output,
-            send: p.sends.first().map(|s| s.target),
-            send_db: p.sends.first().map_or(p.idle_send_db, |s| s.db),
-            duck_from: p.duck_from,
-            duck_db: p.duck.amount_db,
-            volume: p.volume.clone(),
-            pan: p.pan.clone(),
-            cutoff: p.cutoff.clone(),
-            position: p.position,
-            ..Default::default()
-        }
+        routing::map_fields(p)
     }
 
     pub(crate) fn set_mix_patch(&mut self, id: TrackId, patch: Patch) -> Result<(), String> {
@@ -385,6 +275,11 @@ impl Session {
     }
 
     pub(crate) fn add_return(&mut self, kind: ReturnKind) -> Result<TrackId, String> {
+        self.prepare_mix_edit()?;
+        self.add_prepared_return(kind)
+    }
+
+    fn add_prepared_return(&mut self, kind: ReturnKind) -> Result<TrackId, String> {
         let (base, role) = match kind {
             ReturnKind::Reverb => ("Room", v2::Role::Room),
             ReturnKind::Delay => ("Echo", v2::Role::Echo),
@@ -404,7 +299,7 @@ impl Session {
             role,
             ..Default::default()
         };
-        self.commit_mix(&format!("Add {base}"), Some(add), None, |t| {
+        self.commit_prepared_mix(&format!("Add {base}"), Some(add), None, |t| {
             if t.id() != id {
                 return Ok(None);
             }

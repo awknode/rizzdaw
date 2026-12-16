@@ -59,10 +59,10 @@ pub struct Draft {
     grit: Option<f64>,
 }
 
-pub(crate) const WOBBLE_RATES: &[&str] = &["1/4", "1/8", "1/8T", "1/16"];
+pub const WOBBLE_RATES: &[&str] = &["1/4", "1/8", "1/8T", "1/16"];
 
 impl Mapping {
-    pub(crate) fn performance_max(&self) -> Option<f32> {
+    pub fn performance_max(&self) -> Option<f32> {
         match self.key.as_str() {
             "matrix.1.depth" => Some(0.5),
             "filter1.drive" => Some(18.),
@@ -131,11 +131,11 @@ impl Draft {
     pub fn dirty(&self) -> bool {
         self.grit.is_some() || self.preset.is_some() || self.current != self.original
     }
-    pub(crate) fn shaper_requested(&self) -> bool {
+    pub fn shaper_requested(&self) -> bool {
         self.grit.is_some()
     }
     /// Keep the edited filter drive, even when the host cannot choose a Shaper.
-    pub(crate) fn unlink_shaper(&mut self) {
+    pub fn unlink_shaper(&mut self) {
         self.grit = None;
     }
     pub fn last_touched(&self) -> Option<&'static str> {

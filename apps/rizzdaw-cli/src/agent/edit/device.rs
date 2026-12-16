@@ -70,6 +70,13 @@ pub fn edit(doc: &Document, a: &Value, op: &str) -> Result<Document, String> {
         )?
     };
     let mut slot = (*slots[index]).clone();
+    // The wire enum also recognizes preserved slots from newer builds.
+    // Don't create or edit one even if the request supplies no parameters.
+    if let DeviceKind::Builtin(kind) = slot.kind()
+        && rizz_dsp::builtin_params(*kind).is_empty()
+    {
+        return Err(format!("{} is unavailable in this build", kind.type_str()));
+    }
     if let Some(enabled) = a["enabled"].as_bool() {
         slot = slot.with_enabled(enabled);
     }

@@ -2,6 +2,14 @@ use super::*;
 use rizzdaw_cli::Staging;
 use std::fs;
 
+fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, String> {
+    render_preview(path, cancel, recipe, None)
+}
+
+fn file_recipe() -> Recipe {
+    Recipe::new(None, 60, 120., false)
+}
+
 #[test]
 fn browser_forge_worker_plays_selected_root_at_tempo_and_discards_late_audio() {
     let mut files = Library::new(None);
@@ -105,8 +113,9 @@ fn browser_real_presets_change_pitch_without_touching_disk() {
             &cancel,
             Recipe {
                 tempo: 114.,
-                preset: Some(("Prism", key)),
-                ..Default::default()
+                kind: SoundKind::Inspire("Prism"),
+                key,
+                ..file_recipe()
             },
         )
         .unwrap()
@@ -204,7 +213,9 @@ fn browser_unicode_keys_agree_for_user_files_and_factory_catalog() {
                 .find(|s| s.path.ends_with(file))
                 .unwrap();
             assert_eq!(item.key, key);
-            assert!(matches!(index::tuning(item, 60), Tuning::Shift(n) if n == shift));
+            assert!(
+                matches!(rizz_vm::browser::audition::tuning(item, 60), Tuning::Shift(n) if n == shift)
+            );
         }
     }
 }
@@ -276,7 +287,7 @@ fn user_loop_metadata_and_preview_fit_complete_not_truncated_cycles() {
             looped: true,
             tempo: 120.,
             sync_from: sample.bpm,
-            ..Default::default()
+            ..file_recipe()
         },
     )
     .unwrap();
@@ -453,9 +464,15 @@ fn browser_one_shots_keep_duration_and_require_unambiguous_tonal_metadata() {
 fn browser_catalog_tonic_requires_a_single_key_and_short_attacks_stay_dry() {
     let mut item = rizz_ui::app_shell::docks::Sample::new("bell.wav".into(), "bell.wav");
     item.key = "Bb minor".into();
-    assert!(matches!(index::tuning(&item, 60), Tuning::Shift(2)));
+    assert!(matches!(
+        rizz_vm::browser::audition::tuning(&item, 60),
+        Tuning::Shift(2)
+    ));
     item.key = "Dm Am".into();
-    assert!(matches!(index::tuning(&item, 60), Tuning::Unknown));
+    assert!(matches!(
+        rizz_vm::browser::audition::tuning(&item, 60),
+        Tuning::Unknown
+    ));
     let attack = vec![[0.1, -0.1]; 400];
     let (audio, applied) =
         crate::sampler::fit_loop(attack.clone(), 8000, 1., 3, &AtomicBool::default()).unwrap();
@@ -477,9 +494,9 @@ fn kit_file_previews_then_loads_into_studio() {
         &path,
         &cancel,
         Recipe {
-            rack: true,
+            kind: SoundKind::Rack,
             tempo: 120.,
-            ..Default::default()
+            ..file_recipe()
         },
     )
     .unwrap();
@@ -685,7 +702,7 @@ fn browser_float_preview_refuses_unsafe_pcm_before_fit_and_history() {
         wav.finalize().unwrap();
     };
     write(2.);
-    let audio = decode(&path, &cancel, Recipe::default()).unwrap();
+    let audio = decode(&path, &cancel, file_recipe()).unwrap();
     assert_eq!(audio.frames.len(), 8000);
     assert_eq!(audio.frames[0], [0.25, -0.125]);
     assert_eq!(audio.frames[7999], [-1., 1.]);
@@ -707,7 +724,7 @@ fn browser_float_preview_refuses_unsafe_pcm_before_fit_and_history() {
                 tempo: 120.,
                 sync_from: Some(90.),
                 tuning: Tuning::Shift(3),
-                ..Default::default()
+                ..file_recipe()
             },
         );
         assert!(
@@ -752,10 +769,10 @@ fn preview_boundaries_stop_and_null_audio() {
         writer.write_sample(16384i16).unwrap();
     }
     writer.finalize().unwrap();
-    let audio = decode(&path, &AtomicBool::default(), Recipe::default()).unwrap();
+    let audio = decode(&path, &AtomicBool::default(), file_recipe()).unwrap();
     assert_eq!(audio.frames.len(), 48000);
     assert_eq!(audio.frames[0], [0.25; 2]);
-    assert!(decode(&path, &AtomicBool::new(true), Recipe::default()).is_err());
+    assert!(decode(&path, &AtomicBool::new(true), file_recipe()).is_err());
     let mut library = Library::new(None);
     let ctx = egui::Context::default();
     let name = path.to_str().unwrap().to_owned();
@@ -781,7 +798,7 @@ fn preview_boundaries_stop_and_null_audio() {
         .set_len(8 * 1024 * 1024 + 1)
         .unwrap();
     assert!(
-        decode(&path, &AtomicBool::default(), Recipe::default())
+        decode(&path, &AtomicBool::default(), file_recipe())
             .err()
             .unwrap()
             .contains("8 MiB")

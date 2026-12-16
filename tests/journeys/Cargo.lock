@@ -3326,10 +3326,22 @@ dependencies = [
  "egui_extras",
  "rizz-core",
  "rizz-dsp",
+ "rizz-vm",
  "rustfft",
  "serde",
  "serde_json",
  "wgpu",
+]
+
+[[package]]
+name = "rizz-vm"
+version = "0.9.0"
+dependencies = [
+ "rizz-core",
+ "rizz-dsp",
+ "rizz-engine",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -3353,6 +3365,7 @@ dependencies = [
  "rizz-plugin",
  "rizz-plugin-clap",
  "rizz-ui",
+ "rizz-vm",
  "rizzdaw-cli",
  "rtrb",
  "serde",

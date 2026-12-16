@@ -1,0 +1,85 @@
+# T-213 · Portable math experiment · Linux · 2026-12-16
+
+**Keep the production renderer and reference hashes.** On Linux both portable
+modes produced identical samples on the measured material. Both missed the
+8× offline target and the <3% added-time criterion. Measuring a render does
+not establish a callback budget. Windows comparison is pending.
+
+## Reproduction
+
+Use the isolated [experiment](https://github.com/mojomast/rizzdaw/tree/bb4a8f88d9790b8dad9bae82f147be0182dc1583)
+at `bb4a8f88d9790b8dad9bae82f147be0182dc1583` (tree `857383cda002a5a8b14508fbc2ebc5cb5a5d4a64`).
+Its control uses the `a505d58a` renderer. Only disposable exports substitute
+137 calls in 45 files. The [draft](https://github.com/mojomast/rizzdaw/blob/bb4a8f88d9790b8dad9bae82f147be0182dc1583/docs/changes/CR-draft-T-213.md)
+describes the substitutions, independent vectors and proposed Q8 sequencing.
+
+```sh
+cargo clippy --locked -p rizz-dsp --all-targets --features q4-soft -- -D warnings
+python3 -B tools/test_q4_probe.py -v
+python3 -B tools/q4_probe.py ../q4-linux
+```
+
+All three passed. `nl1-q4-bb4a8f88d9` used rustc 1.100.1, commit
+`20ddd01716a87c0fcf06ae4752d85a4abc15bcdf`, x86_64 GNU, release debug=0.
+The CLI normal/build graphs show no `libm` for native, `libm` 0.2.16
+`arch,default` for arch and additionally `force-soft-floats` for soft.
+Selected environment options and graph logs do not capture every Cargo
+configuration. Both release vector suites passed (23 scalar pairs plus
+boundary cases), as did three negative controls. The clean-room check
+scanned 2,272 files.
+
+## Showcase audio
+
+Each mode was bit-identical across 512, 64 and 4096 frames at 48 kHz stereo
+Float32. The audit rechecked all 27 frame counts and diagnostics, the nine
+retained 512-frame-block WAVs and their difference records. Arch and soft
+matched in all 35,302,400 channel samples. No clipping or nonfinite samples.
+Differences below compare native to either experimental mode. Positions are
+zero-based and the maximum is absolute linear amplitude.
+
+| Project | Stereo frames | Different samples | Maximum | First frame/channel |
+|---|---:|---:|---:|---:|
+| Gravity | 5,440,000 | 6,096,291 | 1.616776e-6 | 131/0 |
+| Neon Cathedral | 6,451,200 | 9,403,255 | 2.130866e-6 | 128/0 |
+| Paper Lanterns | 5,760,000 | 8,442,140 | 2.078712e-6 | 7,839/0 |
+
+| Project | Native data SHA-256 | Arch and soft data SHA-256 |
+|---|---|---|
+| Gravity | `150f64dd2cd50dd00b4888f1db5fd92fdc68db04b57d6f4d3c70a9fbfb9aa4df` | `f622e32f9098bbcb30136f4717c2d99f75811ddf395bb35c9c221d5560eb341d` |
+| Neon Cathedral | `a0504743f4079da877e78de13ca88055a46cd2f0ab6d7970a7c24b754ea982d3` | `d6d4f11d04bab4a06b6c78c7b9a9b2737aa7162655781ecb55b39feaecd655f6` |
+| Paper Lanterns | `2be23be74eeba224db878515d8d2797ec2036425b813aa7ad276f964d2477d1e` | `a980681589260bbec753b16dadd3f7af76b16f2405dd0238bb7405a4412753bb` |
+
+## R-PERF-01
+
+Two batches of three measurements per mode, in forward then reverse mode
+order. Added time uses median elapsed seconds versus control. The control
+itself varied substantially and missed 8× in this completed capture.
+
+| Mode | Six measured speeds (×) | Median × | Added time |
+|---|---|---:|---:|
+| Native | 5.665, 5.292, 5.356, 8.263, 7.946, 8.869 | 6.8055 | — |
+| Arch | 2.792, 3.474, 3.119, 4.195, 4.309, 4.706 | 3.8345 | 74.05% |
+| Soft | 3.298, 2.855, 2.688, 3.914, 4.413, 4.500 | 3.6060 | 84.80% |
+
+Native BLAKE3: `4baa4602e3357264c1a3e102813f6dbe608ee04a4877cc0739376fd37a8297b8`.
+Arch and soft: `b9f13dd38e3abafc2d233f6f7dfa6778285a81cf68af3b77ebc88de45ba96246`.
+Earlier `c6b93dd0` measured 9.1935×, 4.7635× (+93.00%) and 4.7305× (+94.34%)
+respectively. A Python argument type error stopped that attempt before the
+showcase launches. `c66ecd2e` failed a binary64 vector. Neither constitutes
+a complete capture.
+
+Retained SHA-256:
+
+- `sites.json`: `a9c08719817a11f2850a29d98fb5e01b348f63bdeef39334f6bbb38e29b53cf9`
+- `performance.json`: `9ed15d99de4c1957db8beb940862a687fafe30a3127c4b3682a47719db5e55f2`
+- `complete.json`: `cca1b5e59085a05d3ea713763aaa7183093fc8dfd38e0ac418b67d849e01d01f`
+
+## Next checks and owner decision
+
+Use the [matching MSVC capture](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7757286185)
+then run `python3 -B tools/q4_probe.py ../q4-linux --compare ../q4-win` at
+the experiment pin. Compare each portable mode across hosts; native drift
+is diagnostic. To investigate cost, isolate the per-sample compressor
+detector and gain conversion from coefficient and table preparation. This
+run does not attribute overhead to individual calls. Q8 production activation
+and any reference replacement require a separate owner decision.

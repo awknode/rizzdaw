@@ -188,7 +188,11 @@ fn same(a: &[f32], b: &[f32]) {
 
 #[test]
 fn binding_an_internal_detector_preserves_audible_v1_audio() {
-    for kind in [BuiltinKind::Compressor, BuiltinKind::Gate] {
+    for kind in [
+        BuiltinKind::Compressor,
+        BuiltinKind::Gate,
+        BuiltinKind::Squash,
+    ] {
         let mut p = Proj::new();
         let key = audio(&mut p, dc(0., 24000), dc(0.8, 24000));
         let source = p.add_track(key.with_mute(true));
@@ -217,6 +221,63 @@ fn binding_an_internal_detector_preserves_audible_v1_audio() {
             let (l, r) = render(p.compile_with(&factory, block), block, 5000);
             same(&l, &reference.0);
             same(&r, &reference.1);
+        }
+    }
+}
+
+#[test]
+fn squash_external_key_reaches_the_low_detector_without_mixing_the_trigger() {
+    let mut p = Proj::new();
+    let key = audio(&mut p, dc(0., 24000), dc(1., 24000));
+    let source = p.add_track(key.with_mute(true));
+    let device = builtin(BuiltinKind::Squash)
+        .with_params(ParamValues::new().with("depth", 100.).with("key", 1.));
+    let id = device.id();
+    let main = hard_left(audio(&mut p, dc(0.1, 24000), dc(0., 24000)))
+        .with_devices(vec![Arc::new(device)]);
+    let factory = rizz_engine::DspProcessorFactory::new();
+    for tap in [Tap::PreFader, Tap::PostFader] {
+        let patch = Patch {
+            device_keys: vec![DeviceKey {
+                device: id,
+                source,
+                tap,
+            }],
+            ..Default::default()
+        };
+        let target = patch.apply(&main).unwrap();
+        if tap == Tap::PreFader {
+            p.add_track(target);
+        } else {
+            p.replace_track(target);
+        }
+        for block in BLOCKS {
+            let plan = Arc::new(
+                rizz_engine::compile(
+                    &p.doc,
+                    &p.media,
+                    &factory,
+                    &rizz_engine::NoPlugins,
+                    cfg(block),
+                )
+                .unwrap(),
+            );
+            assert_eq!(plan.device_available(id), Some(true));
+            let mut offline = OfflineRenderer::new(plan.clone(), block).unwrap();
+            let (mut l, mut r) = (vec![0.; 8192], vec![0.; 8192]);
+            assert_no_alloc(|| offline.render_into(&mut l, &mut r));
+            let pre = tap == Tap::PreFader;
+            assert_eq!(
+                plan.device_key_peak(id),
+                Some((source, if pre { 1. } else { 0. }))
+            );
+            assert!(r.iter().all(|x| *x == 0.));
+            let gain_db = 20. * (l[8191] / 0.1).log10();
+            if pre {
+                assert!((gain_db + 18.).abs() < 0.1, "{gain_db}");
+            } else {
+                assert!(gain_db > -0.1, "{gain_db}");
+            }
         }
     }
 }

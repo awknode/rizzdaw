@@ -21,6 +21,7 @@ pub struct EngineHandle {
     plans: Producer<Arc<RenderPlan>>,
     cmds: Producer<(u64, TransportCmd)>,
     submitted: u64,
+    receipt: Arc<AtomicU64>,
     status: Arc<EngineStatus>,
     meters: Consumer<MeterFrame>,
     scope: Consumer<ScopeSample>,
@@ -42,12 +43,14 @@ impl EngineHandle {
         status: Arc<EngineStatus>,
         meters: Consumer<MeterFrame>,
         scope: Consumer<ScopeSample>,
+        receipt: Arc<AtomicU64>,
     ) -> Self {
         Self {
             prepared,
             plans,
             cmds,
             submitted: 0,
+            receipt,
             status,
             meters,
             scope,
@@ -58,6 +61,20 @@ impl EngineHandle {
     #[must_use]
     pub fn status(&self) -> &Arc<EngineStatus> {
         &self.status
+    }
+
+    /// The [`RenderPlan::generation`] installed at the last completed block.
+    /// Returns `None` before installation, without a plan, on a fault or
+    /// when the engine has disconnected. Submission alone is not a receipt.
+    ///
+    /// Compare for equality with the plan whose telemetry you intend to read.
+    /// This is a snapshot, not a guarantee of transport or seek freshness:
+    /// even a stopped block can acknowledge a plan.
+    #[must_use]
+    pub fn installed_generation(&self) -> Option<u64> {
+        let generation = self.receipt.load(Ordering::Acquire);
+        // Plan generations start at one. Fail closed on the zero sentinel.
+        (generation != 0 && !self.plans.is_abandoned()).then_some(generation)
     }
 
     /// Pops one meter frame (`MeterQueue`, R-DSP-06).

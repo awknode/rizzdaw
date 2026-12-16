@@ -223,7 +223,7 @@ impl DeviceChainView {
                             .kind(ButtonKind::Secondary)
                             .min_size(Vec2::new(34.0, 34.0)),
                         );
-                        use crate::app_shell::docks::{LibraryAction, LibraryTarget, SoundKind};
+                        use crate::app_shell::docks::{LibraryMailbox, LibraryTarget, SoundKind};
                         if r.enabled()
                             && !ui.ctx().any_popup_open()
                             && ui.memory(|m| m.top_modal_layer().is_none())
@@ -237,7 +237,7 @@ impl DeviceChainView {
                                 StrokeKind::Inside,
                             );
                             if r.dnd_release_payload::<SoundKind>().is_some() {
-                                LibraryAction::send(
+                                LibraryMailbox::send(
                                     ui.ctx(),
                                     *kind,
                                     LibraryTarget::Slot(

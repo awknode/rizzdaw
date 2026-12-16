@@ -397,3 +397,225 @@ the dry case also exceeded it. The separate diagnostic full chain measured
 percentiles, stereo host handover tests `badc1fc0` and combined preview tree.
 Those changes joined the optimization at `90457467` and the integration
 candidate at `65353cb6`. Obtain fresh timing evidence for that combination.
+
+## Isolated Shaper history experiment · `c8e3e9c8`
+
+Private experiment from `90457467`. The shaped delay line is mirrored:
+write four new phases to both halves instead of rotating 644 doubles per
+channel per frame. The input history, decimation order and quality transitions
+are unchanged. Independent review identified 10,320 extra bytes per stereo
+instance on 64-bit builds, including both cursors. Reset clears the larger
+arrays. The scalar reference retains the original rotation and checks logical
+history plus the two copies, including signed zeros.
+
+`nl1-shaper-c8e3e9c868` ran `cargo test --locked -p rizz-dsp --lib -- shaper::
+--include-ignored --test-threads=1` in debug and with `--release`: 15/15 in
+each, including the alias floor, harmonics, 120-frame latency, partitioning,
+handover, fade and bitwise scalar checks. `cargo clippy --locked -p rizz-dsp
+--all-targets -- -D warnings` passed.
+
+`nl1-window-c8e3e9c868` compiled the baseline and candidate into the same
+release test executable in an isolated source archive. The private test
+`shaper_compare::compare_histories` used eight processors per variant at
+factory defaults, 48 kHz, 480 stereo frames, 32 warmup blocks, then 1,000
+paired blocks. The first variant alternated every block. Input synthesis,
+buffer copying and comparison were outside the timers. All 7,925,760 output
+samples per variant (including warmup) matched bit for bit.
+
+| Eight Shapers only | Median ms | p95 | p99 | p99.9 | Max |
+|---|---:|---:|---:|---:|---:|
+| Rotating | 3.236874 | 5.516052 | 8.004384 | 12.094335 | 15.483227 |
+| Mirrored | 2.894631 | 4.403475 | 7.083206 | 11.463576 | 11.756344 |
+
+The median paired saving was 0.319772 ms. Mirroring won 880/1,000 pairs:
+431/500 when measured second and 449/500 when first. Both variants reached
+10 ms even in isolation. This measures wall time for eight Shapers, without
+Forge, Squash, other graph work or device I/O. Private `2286dac7` adds just
+this experiment to the `d6006efb` source for full workload comparisons.
+
+## V13 integrated Linux measurements · `d6006efb` · 2026-12-15
+
+`nl1-gate-d6006efb1b` completed the two commands below at
+`d6006efb1b93759949e127154b9ed372f43ab067` **before** PR #4. This is the
+rotating Shaper. A successful diagnostic means the measurements were collected.
+**V13 remains open.** All three J1 passes missed 40× offline; each met the
+5% mean core target. The median was 32.321×. Heavy exceeded the 10 ms period
+even on average in each pass, with 774/1,800 callbacks at or above 10 ms.
+
+```sh
+cargo run --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf -- forge
+cargo test --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf forge_callback_tail -- --ignored --nocapture --test-threads=1
+```
+
+48 kHz stereo, 480 frames, 32 warm-up blocks per window. Each ordinary row
+contains 600 callbacks. All times in ms, nearest rank (p99.9 equals maximum
+at 600). The last three rows independently pool 20 fresh windows per fixture.
+
+| Case | Offline × | Mean | Core % | p95 | p99 | p99.9 | Max | ≥10 ms | Worst pass/block/frame |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| J1 1 | 32.321 | 0.298888 | 2.989 | 0.352788 | 1.779532 | 4.279325 | 4.279325 | 0 | 1/8/19200 |
+| Heavy 1 | 0.959 | 10.452010 | 104.520 | 14.917217 | 20.227466 | 36.279629 | 36.279629 | 213 | 1/19/24480 |
+| Dry 1 | 1.647 | 5.647172 | 56.472 | 7.208560 | 10.585211 | 12.208242 | 12.208242 | 8 | 1/88/57600 |
+| Single-unison 1 | 1.170 | 7.359658 | 73.597 | 10.498600 | 16.114239 | 21.257076 | 21.257076 | 38 | 1/236/128640 |
+| Four-per-track 1 | 1.095 | 7.860018 | 78.600 | 10.628042 | 16.592932 | 23.257629 | 23.257629 | 40 | 1/401/207840 |
+| J1 2 | 38.502 | 0.256741 | 2.567 | 0.298348 | 0.400808 | 0.666114 | 0.666114 | 0 | 2/143/84000 |
+| Heavy 2 | 0.885 | 11.945479 | 119.455 | 20.695498 | 38.191374 | 96.052881 | 96.052881 | 268 | 2/489/250080 |
+| Dry 2 | 1.833 | 5.620434 | 56.204 | 7.513649 | 10.479104 | 16.625873 | 16.625873 | 7 | 2/15/22560 |
+| Single-unison 2 | 1.204 | 7.348373 | 73.484 | 10.267439 | 14.648742 | 22.084036 | 22.084036 | 36 | 2/445/228960 |
+| Four-per-track 2 | 1.289 | 12.689695 | 126.897 | 25.457500 | 42.729680 | 98.472009 | 98.472009 | 326 | 2/571/289440 |
+| J1 3 | 31.402 | 0.295414 | 2.954 | 0.401018 | 0.993574 | 6.141758 | 6.141758 | 0 | 3/405/209760 |
+| Heavy 3 | 0.927 | 11.000828 | 110.008 | 16.532659 | 21.687617 | 31.767534 | 31.767534 | 293 | 3/423/218400 |
+| Dry 3 | 1.711 | 5.460036 | 54.600 | 7.300782 | 11.157328 | 15.999853 | 15.999853 | 8 | 3/167/95520 |
+| Single-unison 3 | 1.450 | 7.747799 | 77.478 | 11.830382 | 20.001751 | 34.840697 | 34.840697 | 52 | 3/219/120480 |
+| Four-per-track 3 | 1.317 | 8.279839 | 82.798 | 11.742820 | 16.500287 | 23.876699 | 23.876699 | 69 | 3/349/182880 |
+| J1 pooled | — | — | — | 0.404055 | 1.353395 | 4.466331 | 10.480452 | 2 | 4/142/83520 |
+| Heavy pooled | — | — | — | 15.083310 | 24.274155 | 44.186872 | 96.168526 | 3763 | 2/431/222240 |
+| Dry pooled | — | — | — | 9.068358 | 14.849160 | 30.567758 | 46.748383 | 421 | 7/574/290880 |
+
+Pass starts at one. Block starts at zero after warm-up. Frame starts at zero
+including warm-up. The inclusive count is diagnostic; production uses a
+strict deadline comparison. The dry outliers warrant separate investigation.
+Wall-clock samples alone cannot assign the excess to DSP or scheduling.
+
+## Heavy callback thread profile · `d6006efb` · Linux
+
+`nl1-thread-d6006efb1b` measured five rotated passes of `forge-profile`
+in a private release archive of the same revision. Each workload had 32
+warm-up blocks, then 600 timed calls per pass at 48 kHz / 480 frames.
+The probe sampled `CLOCK_THREAD_CPUTIME_ID` outside the `process_block`
+wall timer. `RUSAGE_THREAD` counters and endpoint CPU IDs bracketed both.
+The slightly wider CPU interval can give small negative wall-minus-CPU
+differences. These are instrumented diagnostics, separate from the gate.
+
+| Workload | Wall ≥10 ms | CPU ≥10 ms | Wall ≥10, CPU <10 | Both ≥10, no observed event |
+|---|---:|---:|---:|---:|
+| Dry | 42 | 3 | 39 | 0 |
+| Shaper | 139 | 70 | 69 | 28 |
+| Squash | 62 | 5 | 57 | 0 |
+| Full chain | 349 | 234 | 115 | 119 |
+| J1 | 0 | 0 | 0 | 0 |
+
+Each row covers 3,000 calls. Every wall-only overrun coincided with an
+involuntary switch. In 119 full-chain overruns the thread itself consumed
+at least 10 ms with no recorded context switch, page fault or change of CPU
+between observations. A scheduling fix alone would leave a processing-time
+problem on this host. The counters cannot exclude events outside the guest.
+
+| Full chain (ms) | p50 | p95 | p99 | p99.9 | Max |
+|---|---:|---:|---:|---:|---:|
+| Wall | 9.346001 | 10.709715 | 13.872684 | 33.862127 | 41.103674 |
+| Thread CPU | 9.322034 | 10.229570 | 11.902976 | 13.733508 | 14.843551 |
+
+The worst elapsed block (pass 5, block 380, frame 197760) used 10.104602 ms
+of CPU and recorded 12 involuntary switches. The worst CPU block was 382
+in the same pass. Median paired mean CPU differences versus Dry were
+3.092376 ms for Shaper, 1.132703 ms for Squash and 4.297704 ms for both.
+These include graph overhead. Each workload produced a single stereo hash
+across its five passes. The baseline trace SHA-256 is
+`40ae0120b145afe6e4000c904f61f5a7cf21830933d9de4000f697685efb23db`.
+
+## Full-engine mirrored history comparison · `2286dac7` · Linux
+
+`nl1-thread-2286dac7cb` used the same instrumentation, workload order and
+sample counts as `nl1-thread-d6006efb1b`. `trace_compare.py` rechecked both
+source trees, script and probe identities, regenerated both summaries and
+matched the five interleaved stereo BLAKE3 hashes across revisions. Each
+of the 25 windows per build also passed the engine's offline/live comparison.
+Trial trace SHA-256:
+`c22064f77c22bc20bc74fcdada4ade3db68b0fe4efb38e6e4363c2070d62186b`.
+
+| Workload | Wall ≥10 ms | CPU ≥10 ms | Wall ≥10, CPU <10 | Both ≥10, no observed event |
+|---|---:|---:|---:|---:|
+| Dry | 66 | 8 | 58 | 1 |
+| Shaper | 165 | 60 | 105 | 13 |
+| Squash | 53 | 3 | 50 | 0 |
+| Full chain | 283 | 83 | 200 | 42 |
+| J1 | 0 | 0 | 0 | 0 |
+
+| Full chain (ms) | p50 | p95 | p99 | p99.9 | Max |
+|---|---:|---:|---:|---:|---:|
+| Wall | 8.910494 | 11.066084 | 18.068573 | 35.645221 | 47.869543 |
+| Thread CPU | 8.872362 | 9.656904 | 11.332985 | 15.447001 | 17.541980 |
+
+Full-chain thread CPU reached 10 ms on 83/3,000 blocks, down from 234.
+Elapsed overruns fell from 349 to 283, but p99 wall time rose from 13.872684
+to 18.068573 ms. The worst elapsed block (pass 3, block 340, frame 178560)
+used 9.866604 ms CPU and registered five involuntary switches. Of 200
+wall-only overruns, 199 coincided with involuntary switches. The other
+(pass 1, block 372) registered five voluntary switches and five minor faults.
+The two full runs were sequential and even Dry changed from 42 to 66 wall
+overruns, so comparisons of the tails include host variation.
+
+Median paired CPU cost above Dry fell from 3.092376 to 2.694265 ms for
+Shaper and from 4.297704 to 3.831943 ms for the full chain. The CPU saving
+supports further evaluation. Keep the revision private: the extra history
+requires 10,320 bytes per stereo instance, and both upper CPU and wall
+percentiles still exceed the period. A separate in-place reset trial at
+`383a2add` covers the ring boundary and first block after a reset.
+
+## Reset cost and stereo replay · private `383a2add`
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/focus_check.py reset 383a2add1411dcab316c847f9742d90ffe7363a6`
+completed as `nl1-reset-383a2add14` (tree `9f4d013c9ad9b793e38e0f94d0e335f3ea1f4948`).
+Both Shaper suites passed 16/16, including resets after 160, 161 and 162
+samples. Strict Clippy passed. The last command used a disposable archive
+with the `d6006efb` Shaper as the reference and an injected release probe.
+
+```sh
+cargo test --locked -p rizz-dsp --lib -- shaper:: --include-ignored --test-threads=1
+cargo test --locked --release -p rizz-dsp --lib -- shaper:: --include-ignored --test-threads=1
+cargo clippy --locked -p rizz-dsp --all-targets -- -D warnings
+cargo test --release --locked -p rizz-dsp --lib -- shaper_reset::reset_then_replay --exact --nocapture --test-threads=1
+```
+
+The paired test passed in both bank construction orders. Each order had
+32 warmups and 512 measured pairs. Reset and processing order alternated
+independently. Each bank contained eight stereo processors at 48 kHz, with
+480 frames per block and default parameters. Including warmups, all
+4,177,920 stereo frames matched the reference bit for bit and were finite.
+Object size rose from 16,936 to 27,256 bytes per processor (+82,560 bytes
+across the bank). Times are elapsed, nearest rank over 1,024 pairs.
+
+| Eight processors | p50 | p95 | p99 | p99.9 | Max |
+|---|---:|---:|---:|---:|---:|
+| Reference reset (µs) | 2.565 | 7.734 | 11.130 | 20.479 | 30.658 |
+| Mirrored reset (µs) | 4.428 | 13.484 | 20.879 | 44.644 | 243.544 |
+| Reference first block (ms) | 3.203000 | 4.698393 | 10.299800 | 16.901447 | 20.600453 |
+| Mirrored first block (ms) | 2.860412 | 4.181287 | 9.339037 | 18.488079 | 29.292904 |
+
+Mirrored resets were slower in 869 pairs (median added cost 1.722 µs).
+The first block was faster in 466/512 and 463/512 pairs respectively
+(pooled median saving 0.339448 ms), but still reached 10 ms eight times
+versus eleven on the reference. The worse maximum and p99.9, reset outlier
+and extra memory warrant keeping this change private. These measurements
+compare the entire mirrored change against the original, so they cannot
+isolate the effect of clearing history in place. V13 remains open.
+
+Probe SHA-256: `bc5b160259193e88e04a618bebc5ea29348bcf34a39dc6f124cd15090e4dbd9b`.
+Raw log SHA-256: `1ef614886e5bda8ff15e9d0116932e87c8ca7dc42fa41c5005cb5e65f14c62ee`.
+
+## Combined AA checkpoint · `a505d58a`
+
+`a505d58a5874388354e960f6a8b01bfc0d49461a` includes both PR #4 and the
+V13 Low pair. All three J1 windows met the 5% mean-core limit. None met
+the 40× offline requirement: 38.114×, 37.328× and 37.434×. Heavy reached
+10 ms on 90, 54 and 354 of the respective 600 calls (498/1,800). The
+[full table](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7755731599)
+includes dry, single-unison, four-per-track and the worst callback positions.
+
+```sh
+cargo run --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf -- forge
+cargo test --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf forge_callback_tail -- --ignored --nocapture --test-threads=1
+```
+
+Separate pooled diagnostic at 48 kHz / 480 frames, nearest rank in ms.
+Each fixture has 20 fresh windows of 32 warm-up and 600 measured callbacks.
+
+| Fixture | p95 | p99 | p99.9 | Max | ≥10 ms / 12,000 |
+|---|---:|---:|---:|---:|---:|
+| J1 | 0.331960 | 0.725883 | 4.490226 | 22.084580 | 2 |
+| Heavy | 12.785934 | 20.194316 | 33.471989 | 50.293521 | 2,384 |
+| Dry | 7.468715 | 11.861725 | 19.753827 | 67.211309 | 220 |
+
+The counts include equality. The production deadline uses a strict comparison.
+These are elapsed times, not measurements of device xruns. V13 remains open.

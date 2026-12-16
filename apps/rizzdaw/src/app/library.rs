@@ -17,6 +17,7 @@ use std::time::Duration;
 use crate::capture::Audition;
 use crate::{midi::MidiStudio, studio::pattern};
 use rizz_ui::app_shell::docks::{LibraryView, SoundKind, Wave};
+use rizz_vm::browser::audition::{Plan as Recipe, Tuning};
 
 type Job<T> = Box<dyn FnOnce(&AtomicBool) -> Result<T, String> + Send>;
 type StylePreview =
@@ -139,58 +140,43 @@ impl Audio {
     }
 }
 
-#[derive(Default, Clone, Copy)]
-enum Tuning {
-    #[default]
-    Unknown,
-    Unpitched,
-    Shift(i8),
-}
-
-#[derive(Default)]
-struct Recipe {
-    style: Option<(&'static str, Option<StylePreview>)>,
-    effect: Option<(SoundKind, u8)>,
-    preset: Option<(&'static str, u8)>,
-    title: String,
-    midi: bool,
-    rack: bool,
-    looped: bool,
-    sync_from: Option<f64>,
-    tuning: Tuning,
-    tempo: f64,
-}
-
-fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, String> {
-    if let Some((id, render)) = recipe.style {
-        let style = crate::Starter::lookup(id).ok_or("Unknown style")?;
-        let render = render.ok_or("Style preview requires the desktop companion CLI")?;
-        return Audio::new(render(style, cancel)?, 48000, false, recipe.title);
-    }
-    if let Some((kind, key)) = recipe.effect {
-        if let SoundKind::Forge(name) = kind {
-            return audition::forge(name, key, recipe.tempo, cancel);
+fn render_preview(
+    path: &Path,
+    cancel: &AtomicBool,
+    recipe: Recipe,
+    style: Option<StylePreview>,
+) -> Result<Audio, String> {
+    let key = recipe.key;
+    match recipe.kind {
+        SoundKind::Style(id) => {
+            let item = crate::Starter::lookup(id).ok_or("Unknown style")?;
+            let render = style.ok_or("Style preview requires the desktop companion CLI")?;
+            return Audio::new(render(item, cancel)?, 48000, false, recipe.title);
         }
-        if matches!(kind, SoundKind::MusicRack(_) | SoundKind::DrumKit(_)) {
+        SoundKind::Forge(name) => return audition::forge(name, key, recipe.tempo, cancel),
+        kind @ (SoundKind::MusicRack(_) | SoundKind::DrumKit(_)) => {
             return racks::preview(kind, key, recipe.tempo, recipe.title, cancel);
         }
-        return audition::effect(kind, key, recipe.tempo, recipe.title, cancel);
-    }
-    if let Some((name, key)) = recipe.preset {
-        let tone = crate::midi::Tone::named(name).ok_or("Unknown Inspire preset")?;
-        let frames = crate::midi::synth::audition(tone, key, 100, 24000, recipe.tempo);
-        return Audio::new(frames, 24000, false, recipe.title);
+        kind @ (SoundKind::Device(_) | SoundKind::Chain(_)) => {
+            return audition::effect(kind, key, recipe.tempo, recipe.title, cancel);
+        }
+        SoundKind::Inspire(name) => {
+            let tone = crate::midi::Tone::named(name).ok_or("Unknown Inspire preset")?;
+            let frames = crate::midi::synth::audition(tone, key, 100, 24000, recipe.tempo);
+            return Audio::new(frames, 24000, false, recipe.title);
+        }
+        SoundKind::Audio | SoundKind::Midi | SoundKind::Rack | SoundKind::Project => {}
     }
     let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if !meta.is_file() || meta.len() > MAX_BYTES {
         return Err("Preview requires a regular file up to 8 MiB".into());
     }
-    if recipe.rack {
+    if recipe.kind == SoundKind::Rack {
         let rate = 24000;
         let frames = crate::studio::read_kit(path)?.render(recipe.tempo, rate, None)?;
         return Audio::new(frames, rate, false, recipe.title);
     }
-    if recipe.midi {
+    if recipe.kind == SoundKind::Midi {
         let mut roll = MidiStudio::default();
         roll.import_path(path)?;
         let rate = 24000;
@@ -326,46 +312,14 @@ impl Library {
         self.stop();
         self.view.wave = None;
         self.silent = silent;
-        let mut recipe = Recipe {
-            tempo: self.view.tempo,
-            ..Default::default()
-        };
-        if let Some(item) = self.view.samples.iter().find(|s| s.path == path) {
-            recipe.title = item.name.clone();
-            if let SoundKind::Style(id) = item.kind {
-                recipe.style = Some((id, self.style_preview.clone()));
-            }
-            if let SoundKind::Inspire(name) = item.kind {
-                recipe.preset = Some((name, self.key));
-            }
-            if matches!(
-                item.kind,
-                SoundKind::Device(_)
-                    | SoundKind::Forge(_)
-                    | SoundKind::Chain(_)
-                    | SoundKind::MusicRack(_)
-                    | SoundKind::DrumKit(_)
-            ) {
-                recipe.effect = Some((item.kind, self.key));
-            }
-            recipe.midi = item.kind == SoundKind::Midi;
-            recipe.rack = item.kind == SoundKind::Rack;
-            recipe.looped = item.category == "Loops";
-            if item.kind == SoundKind::Audio {
-                recipe.tuning = index::tuning(item, self.key);
-            }
-            if self.view.sync && recipe.looped {
-                recipe.sync_from = item.bpm;
-            }
-        }
-        self.keyed_preview = recipe.preset.is_some()
-            || recipe
-                .effect
-                .is_some_and(|(kind, _)| !matches!(kind, SoundKind::DrumKit(_)))
-            || matches!(recipe.tuning, Tuning::Shift(_));
+        let item = self.view.samples.iter().find(|s| s.path == path);
+        let recipe = Recipe::new(item, self.key, self.view.tempo, self.view.sync);
+        self.keyed_preview = recipe.keyed();
         let file = PathBuf::from(&path);
-        self.decode
-            .request(Box::new(move |cancel| decode(&file, cancel, recipe)));
+        let style = self.style_preview.clone();
+        self.decode.request(Box::new(move |cancel| {
+            render_preview(&file, cancel, recipe, style)
+        }));
         self.view.preview = Some(path.into());
         self.view.loading = true;
     }
@@ -380,13 +334,7 @@ impl Library {
     }
 
     pub fn remember(&mut self, path: &str) {
-        if path.is_empty() || self.view.recent.first().is_some_and(|p| p == path) {
-            return;
-        }
-        let recent = Arc::make_mut(&mut self.view.recent);
-        recent.retain(|p| p != path);
-        recent.insert(0, path.to_owned());
-        recent.truncate(64);
+        rizz_vm::browser::audition::remember(&mut self.view.recent, path);
     }
 
     pub fn favorite(&mut self, path: String) {
@@ -475,7 +423,7 @@ impl Library {
     }
 
     pub(super) fn sync_tonic(&mut self, ctx: &egui::Context) {
-        let key = SoundKind::audition_key(ctx);
+        let key = LibraryView::audition_key(ctx);
         if key != self.key && self.keyed_preview {
             self.stop();
             self.view.wave = None;

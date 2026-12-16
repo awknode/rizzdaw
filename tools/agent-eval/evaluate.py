@@ -18,6 +18,15 @@ from workspace import ROOT, TOOLS, Workspace, allowed, decode, demand, encode, s
 
 USAGE = ('prompt_tokens', 'completion_tokens', 'total_tokens')
 PROFILES = ('deepseek-flash', 'astra', 'custom')
+NL1 = {'deepseek-flash': {'j3': 4, 'j7': 4}, 'astra': {'j3': 5}}
+
+
+def selected_tasks(task, profile):
+    """One exclusive report per profile and day, even when two gates apply."""
+    if task == 'nl1':
+        demand(profile in NL1, 'no_nl1_gate_for_profile')
+        return list(NL1[profile])
+    return list(TASKS) if task == 'all' else [task]
 
 
 def recipe_hash(args):
@@ -268,7 +277,7 @@ def report(records, profile, live=False):
     for task in sorted({r['task'] for r in results}):
         group = [r for r in results if r['task'] == task]
         wins = sum(r['passed'] for r in group)
-        threshold = {('j3', 'deepseek-flash'): 4, ('j3', 'astra'): 5, ('j7', 'deepseek-flash'): 4}.get((task, profile))
+        threshold = NL1.get(profile, {}).get(task)
         summary[task] = dict(passed=wins, runs=len(group), required_of_five=threshold,
                              gate=(len(group) == 5 and wins >= threshold) if live and threshold else None)
     return dict(version=1, mode='live' if live else 'replay', profile=profile,
@@ -280,7 +289,8 @@ def main():
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument('--replay', type=Path)
     modes.add_argument('--live', choices=PROFILES)
-    parser.add_argument('--task', choices=[*TASKS, 'all'], default='j3')
+    parser.add_argument('--task', choices=[*TASKS, 'nl1', 'all'], default='j3',
+                        help='nl1: J3 and J7 on Flash, J3 on Astra. --runs is per task.')
     parser.add_argument('--runs', type=int, choices=range(1, 6), default=1)
     parser.add_argument('--cli', type=Path)
     parser.add_argument('--fixtures', type=Path)
@@ -291,6 +301,7 @@ def main():
         demand(archive['version'] == 1 and 1 <= len(archive['records']) <= 55, 'bad_replay')
         output = report(archive['records'], archive['profile'])
     else:
+        tasks = selected_tasks(args.task, args.live)
         config = configuration(args.live, bool(args.live), os.environ)
         demand(args.cli and args.cli.is_file(), 'missing_cli')
         directory = ROOT / 'docs/evidence/agent-eval'
@@ -298,7 +309,6 @@ def main():
         directory.mkdir(parents=True, exist_ok=True)
         date = datetime.now(timezone.utc).strftime('%Y-%m-%d')
         path = directory / f'{date}-{args.live}.json'
-        tasks = list(TASKS) if args.task == 'all' else [args.task]
         with path.open('x', encoding='utf-8') as out:
             records = [attempt(t, args.cli.resolve(), args.fixtures, config)
                        for t in tasks for _ in range(args.runs)]

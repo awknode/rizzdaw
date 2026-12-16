@@ -15,7 +15,7 @@ impl Session {
     /// Validate the complete browser drop before publishing a single undo record.
     pub(crate) fn apply_browser_insert(
         &mut self,
-        kind: rizz_ui::app_shell::docks::SoundKind,
+        kind: rizz_ui::vm::browser::SoundKind,
         target: DeviceTarget,
         slot: Option<(usize, Option<rizz_core::DeviceId>)>,
     ) -> Result<(), String> {
@@ -26,18 +26,14 @@ impl Session {
         {
             return Err("Finish the pending edit or open a writable project".into());
         }
-        let doc = self.document();
-        let devices = match target {
-            DeviceTarget::Track(id) => doc.track(id).ok_or("Track removed")?.devices(),
-            DeviceTarget::Master => doc.master().devices(),
-        };
-        let (index, next) = slot.unwrap_or((devices.len(), None));
-        if index > devices.len() || devices.get(index).map(|d| d.id()) != next {
-            return Err("Device order changed; drop again".into());
-        }
-        let commands = kind
-            .insert_at(target, index)
-            .ok_or("Cannot insert this item here")?;
+        use rizz_ui::vm::browser::InsertError;
+        let commands =
+            kind.plan_insert(self.document(), target, slot)
+                .map_err(|error| match error {
+                    InsertError::TrackRemoved => "Track removed",
+                    InsertError::OrderChanged => "Device order changed; drop again",
+                    InsertError::Unsupported => "Cannot insert this item here",
+                })?;
         for command in &commands {
             self.check_frozen(&ModelAction::Edit(command.clone()))?;
         }
