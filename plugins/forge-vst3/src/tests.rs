@@ -1130,6 +1130,55 @@ fn audio_callback_performs_no_heap_allocation_or_deallocation() {
 }
 
 #[test]
+fn prepared_handoff_is_applied_on_callback_and_retired_off_callback() {
+    unsafe {
+        let plugin = Plugin::new();
+        let mut setup: ProcessSetup = zeroed();
+        setup.symbolicSampleSize = FLOAT;
+        setup.maxSamplesPerBlock = 256;
+        setup.sampleRate = 48000.;
+        assert_eq!(plugin.setupProcessing(&mut setup), kResultOk);
+        assert!(!plugin.published.load(Relaxed).is_null());
+        assert_eq!(plugin.setActive(1), kResultOk);
+        assert_eq!(plugin.setProcessing(1), kResultOk);
+        let events = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let mut left = vec![0.; 256];
+        let mut right = vec![0.; 256];
+        let mut channels = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut output = bus(&mut channels);
+        let mut data = ProcessData {
+            numSamples: 256,
+            numOutputs: 1,
+            outputs: &mut output,
+            inputEvents: events.as_ptr(),
+            symbolicSampleSize: FLOAT,
+            ..zeroed()
+        };
+        rizz_engine::alloc_guard::assert_no_alloc(|| {
+            assert_eq!(plugin.process(&mut data), kResultOk);
+        });
+        assert!(plugin.published.load(Relaxed).is_null());
+        assert!(
+            plugin
+                .retired
+                .iter()
+                .any(|slot| !slot.load(Relaxed).is_null())
+        );
+        assert_eq!(plugin.setProcessing(0), kResultOk);
+        assert_eq!(plugin.setActive(0), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+        assert!(
+            plugin
+                .retired
+                .iter()
+                .all(|slot| slot.load(Relaxed).is_null())
+        );
+    }
+}
+
+#[test]
 fn processing_teardown_retires_held_notes_before_restart() {
     unsafe {
         let c = instance();
@@ -1202,6 +1251,34 @@ fn velocity_pitch_bend_work_and_voice_stealing_is_exercised() {
     }
 }
 
+fn current_target_dir() -> std::path::PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let profile = exe
+        .ancestors()
+        .find(|path| {
+            matches!(
+                path.file_name().and_then(|x| x.to_str()),
+                Some("debug" | "release")
+            )
+        })
+        .unwrap();
+    profile.parent().unwrap().to_path_buf()
+}
+
+fn nested_cargo_target_dir() -> std::path::PathBuf {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    if let Some(dir) = std::env::var_os("CARGO_TARGET_DIR") {
+        let dir = std::path::PathBuf::from(dir);
+        if dir.is_absolute() {
+            dir
+        } else {
+            manifest.join(dir)
+        }
+    } else {
+        current_target_dir()
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn rizzdaw_native_host_renders_actual_bundle() {
@@ -1216,9 +1293,10 @@ fn rizzdaw_native_host_renders_actual_bundle() {
         "cargo build failed: {}",
         String::from_utf8_lossy(&build.stderr)
     );
-    let binary = format!("{manifest}/target/Forge.vst3/Contents/x86_64-linux/Forge.so");
-    std::fs::create_dir_all(std::path::Path::new(&binary).parent().unwrap()).unwrap();
-    std::fs::copy(format!("{manifest}/target/debug/libforge_vst3.so"), &binary).unwrap();
+    let target = nested_cargo_target_dir();
+    let binary = target.join("Forge.vst3/Contents/x86_64-linux/Forge.so");
+    std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+    std::fs::copy(target.join("debug/libforge_vst3.so"), &binary).unwrap();
     let frames = rizz_plugin_clap::render_instrument(
         std::path::Path::new(&binary),
         "vst3:52495a5a464f52474553594e00000001",
@@ -1550,10 +1628,10 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "interpretation": "informational only; not release performance evidence"
         }]
     });
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/target/forge-parity-report.json"
-    );
-    std::fs::write(path, serde_json::to_string_pretty(&report).unwrap()).unwrap();
+    let path = current_target_dir()
+        .join("forge-parity-report.json")
+        .to_string_lossy()
+        .into_owned();
+    std::fs::write(&path, serde_json::to_string_pretty(&report).unwrap()).unwrap();
     eprintln!("wrote {path}");
 }

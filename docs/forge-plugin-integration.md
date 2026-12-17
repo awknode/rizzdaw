@@ -132,16 +132,19 @@ Current implementation rules:
 - event-to-lane conversion uses fixed arrays and bounded scans;
 - `ForgeNode` resources are constructed in `setupProcessing` or state restore,
   not in the audio callback;
-- the audio callback uses `try_lock` for the render state and emits silence for
-  that block rather than blocking if non-real-time state restoration owns the
-  mutex;
+- the audio callback owns its render state and never takes a mutex. Control
+  operations publish fully prepared replacement states through bounded atomic
+  ownership handoff; the previous state is moved to a bounded retirement ring
+  and destroyed later on a control thread;
 - live rendering does not sort or scan the compiled-score prefix on transport
   jumps;
 - no file, network or logging calls exist in the processor path.
 
 The allocator-guard test covers the audio callback with simultaneous note and
-automation input. This is necessary evidence but not a substitute for external
-host stress validation.
+automation input, including application of a prepared handoff. A teardown test
+verifies the retired state remains queued during the callback and is reclaimed
+by control-thread termination. This is necessary evidence but not a substitute
+for external host stress validation.
 
 ## Parity contract
 

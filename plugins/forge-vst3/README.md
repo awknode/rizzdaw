@@ -40,7 +40,7 @@ behavior, pitch bend, host tempo,
 sample-rate changes, offline mode, multiple instances, an allocation guard
 and a real render through RizzDAW's native VST3 instrument host.
 
-The suite writes `target/forge-parity-report.json`, an initial machine-readable
+The suite writes `forge-parity-report.json` in the active Cargo target directory (respecting `CARGO_TARGET_DIR`), an initial machine-readable
 registry/preset/parity/performance report. It is not yet the complete M3
 parity matrix or external-host validation evidence.
 

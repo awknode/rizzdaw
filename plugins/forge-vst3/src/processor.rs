@@ -391,33 +391,27 @@ impl IAudioProcessorTrait for Plugin {
         if !(44100..=192000).contains(&rate) || (setup.sampleRate - f64::from(rate)).abs() > 0.001 {
             return kResultFalse;
         }
-        let Ok(mut shared) = self.shared.lock() else {
+        self.reclaim_retired();
+        let Ok(mut control) = self.control.lock() else {
             return kResultFalse;
         };
-        if shared.sample_rate != rate {
-            shared.sample_rate = rate;
-            shared.dirty = true;
+        if control.sample_rate != rate {
+            control.sample_rate = rate;
+            control.dirty = true;
         }
-        shared
-            .render
-            .positions
-            .resize(setup.maxSamplesPerBlock as usize, 0);
-        if shared.dirty && shared.rebuild().is_err() {
+        control.maxblock = setup.maxSamplesPerBlock as usize;
+        let Ok(prepared) = control.prepare_render() else {
             return kResultFalse;
-        }
+        };
+        self.publish_render(prepared);
         self.tail.store(rate.saturating_mul(20), Relaxed);
         kResultOk
     }
 
     unsafe fn setProcessing(&self, state: TBool) -> tresult {
         self.processing.store(state != 0, Relaxed);
-        if state == 0
-            && let Ok(mut shared) = self.shared.lock()
-        {
-            shared.render.lanes.clear();
-            if let Some(node) = &mut shared.render.node {
-                node.reset_live();
-            }
+        if state == 0 {
+            self.request_live_reset();
         }
         kResultOk
     }
@@ -432,13 +426,19 @@ impl IAudioProcessorTrait for Plugin {
         if frames < 0 || data.symbolicSampleSize != FLOAT {
             return kInvalidArgument;
         }
+        self.apply_published();
+        let render = unsafe { &mut *self.render.get() };
+        let reset_generation = self.reset_generation.load(Relaxed);
+        if render.reset_generation != reset_generation {
+            render.lanes.clear();
+            if let Some(node) = &mut render.node {
+                node.reset_live();
+            }
+            render.reset_generation = reset_generation;
+        }
         if frames == 0 {
             // Hosts may flush parameter queues with a zero-frame, bufferless
             // process call. Consume that queue without requiring audio buses.
-            let Ok(mut shared) = self.shared.try_lock() else {
-                return kResultFalse;
-            };
-            let render = &mut shared.render;
             render.automation.reset(&self.params);
             unsafe { parse_automation(data.inputParameterChanges, &mut render.automation, 0) };
             for (index, param) in self.params.iter().enumerate() {
@@ -457,14 +457,6 @@ impl IAudioProcessorTrait for Plugin {
                 std::slice::from_raw_parts_mut(right_ptr, len),
             )
         };
-        let Ok(mut shared) = self.shared.try_lock() else {
-            left.fill(0.);
-            right.fill(0.);
-            unsafe { (*data.outputs).silenceFlags = 3 };
-            return kResultOk;
-        };
-        let dirty = shared.dirty;
-        let render = &mut shared.render;
         render.automation.reset(&self.params);
         unsafe { parse_automation(data.inputParameterChanges, &mut render.automation, frames) };
         if frames as usize > render.positions.len() {
@@ -472,8 +464,7 @@ impl IAudioProcessorTrait for Plugin {
         }
         let runnable = self.active.load(Relaxed)
             && self.processing.load(Relaxed)
-            && self.audio_out.load(Relaxed)
-            && !dirty;
+            && self.audio_out.load(Relaxed);
         if !runnable {
             left.fill(0.);
             right.fill(0.);

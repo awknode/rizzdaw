@@ -10,11 +10,15 @@ use rizz_engine::{
     forge_patch::RecipeBanks,
 };
 use std::{
+    cell::UnsafeCell,
     ffi::c_void,
     ptr::null_mut,
     sync::{
         Mutex,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed},
+        atomic::{
+            AtomicBool, AtomicPtr, AtomicU32, AtomicU64,
+            Ordering::{AcqRel, Acquire, Relaxed, Release},
+        },
     },
 };
 use vst3::{Class, ComPtr, ComRef, ComWrapper, Steinberg::Vst::*, Steinberg::*, uid};
@@ -393,6 +397,7 @@ struct RenderState {
     panic_level: bool,
     frame: i64,
     dropped_events: u64,
+    reset_generation: u64,
 }
 
 impl RenderState {
@@ -409,44 +414,61 @@ impl RenderState {
             panic_level: false,
             frame: 0,
             dropped_events: 0,
+            reset_generation: 0,
         }
+    }
+
+    fn prepared(node: ForgeNode, maxblock: usize) -> Self {
+        let mut state = Self::new();
+        state.node = Some(node);
+        state.positions.resize(maxblock, 0);
+        state
     }
 }
 
-struct Shared {
+struct ControlState {
     patch_json: String,
     banks: RecipeBanks,
     sample_rate: u32,
+    maxblock: usize,
     dirty: bool,
-    render: RenderState,
 }
 
-impl Shared {
+impl ControlState {
     fn new() -> Self {
         Self {
             patch_json: factory_patch(),
             banks: RecipeBanks::default(),
             sample_rate: 0,
+            maxblock: 0,
             dirty: true,
-            render: RenderState::new(),
         }
     }
 
-    fn rebuild(&mut self) -> Result<(), ()> {
-        if self.sample_rate == 0 {
+    fn prepare_render(&mut self) -> Result<Box<RenderState>, ()> {
+        if self.sample_rate == 0 || self.maxblock == 0 {
             return Err(());
         }
         let patch = self.banks.bind(&self.patch_json).map_err(|_| ())?;
         let map = ConstantTempoMap::new(TempoBpm::DEFAULT, self.sample_rate).map_err(|_| ())?;
-        self.render.node = Some(ForgeNode::prepare(map, patch, &[]).map_err(|_| ())?);
+        let node = ForgeNode::prepare(map, patch, &[]).map_err(|_| ())?;
         self.dirty = false;
-        Ok(())
+        Ok(Box::new(RenderState::prepared(node, self.maxblock)))
     }
 }
 
 struct Plugin {
     params: [AtomicU64; PARAM_COUNT],
-    shared: Mutex<Shared>,
+    // Control data is mutable only off the audio callback. The mutex is never
+    // taken by `process`.
+    control: Mutex<ControlState>,
+    // Audio-owned render state. VST3 host process calls are serialized; the
+    // control thread never touches this cell and only hands off fully prepared
+    // replacements through `published`.
+    render: UnsafeCell<RenderState>,
+    published: AtomicPtr<RenderState>,
+    retired: [AtomicPtr<RenderState>; 2],
+    reset_generation: AtomicU64,
     events_in: AtomicBool,
     audio_out: AtomicBool,
     active: AtomicBool,
@@ -454,15 +476,24 @@ struct Plugin {
     tail: AtomicU32,
 }
 
+// The host serializes audio processing for one component. Control-thread code
+// communicates only by atomics and ownership-transfer pointers, never by
+// accessing `render` directly.
+unsafe impl Sync for Plugin {}
+
 impl Plugin {
     fn new() -> Self {
         let patch = factory_patch();
         Self {
             params: std::array::from_fn(|i| AtomicU64::new(patch_parameters(&patch)[i].to_bits())),
-            shared: Mutex::new(Shared {
+            control: Mutex::new(ControlState {
                 patch_json: patch,
-                ..Shared::new()
+                ..ControlState::new()
             }),
+            render: UnsafeCell::new(RenderState::new()),
+            published: AtomicPtr::new(null_mut()),
+            retired: [AtomicPtr::new(null_mut()), AtomicPtr::new(null_mut())],
+            reset_generation: AtomicU64::new(0),
             events_in: AtomicBool::new(true),
             audio_out: AtomicBool::new(true),
             active: AtomicBool::new(false),
@@ -473,6 +504,57 @@ impl Plugin {
 
     fn value(&self, index: usize) -> f64 {
         f64::from_bits(self.params[index].load(Relaxed))
+    }
+
+    /// Publish a fully prepared render state. Runs off the audio thread; a
+    /// previously unconsumed prepared state is retired here because it never
+    /// entered the audio callback.
+    fn publish_render(&self, prepared: Box<RenderState>) {
+        let old = self.published.swap(Box::into_raw(prepared), AcqRel);
+        if !old.is_null() {
+            drop(unsafe { Box::from_raw(old) });
+        }
+    }
+
+    /// Reclaim audio-retired states on a control thread. This is the only
+    /// place heavyweight render resources are destroyed after a handoff.
+    fn reclaim_retired(&self) {
+        for slot in &self.retired {
+            let old = slot.swap(null_mut(), Acquire);
+            if !old.is_null() {
+                drop(unsafe { Box::from_raw(old) });
+            }
+        }
+    }
+
+    /// Apply a prepared state at an audio block boundary. Moves are bytewise
+    /// ownership transfers: no heap allocation, and the old heavyweight state
+    /// is queued for control-thread retirement rather than dropped here.
+    fn apply_published(&self) {
+        let prepared = self.published.swap(null_mut(), Acquire);
+        if prepared.is_null() {
+            return;
+        }
+        let mut prepared = unsafe { Box::from_raw(prepared) };
+        unsafe { std::ptr::swap(self.render.get(), &mut *prepared) };
+        let old = Box::into_raw(prepared);
+        for slot in &self.retired {
+            if slot
+                .compare_exchange(null_mut(), old, Release, Acquire)
+                .is_ok()
+            {
+                return;
+            }
+        }
+        // The two-slot retirement ring cannot fill while control operations
+        // are serialized and reclaim before publishing. If a nonconforming
+        // host violates that threading contract, leak the shell rather than
+        // deallocating heavyweight DSP state in the audio callback.
+        std::mem::forget(unsafe { Box::from_raw(old) });
+    }
+
+    fn request_live_reset(&self) {
+        self.reset_generation.fetch_add(1, Relaxed);
     }
 }
 
@@ -488,6 +570,11 @@ impl IPluginBaseTrait for Plugin {
         kResultOk
     }
     unsafe fn terminate(&self) -> tresult {
+        self.reclaim_retired();
+        let published = self.published.swap(null_mut(), Acquire);
+        if !published.is_null() {
+            drop(unsafe { Box::from_raw(published) });
+        }
         kResultOk
     }
 }

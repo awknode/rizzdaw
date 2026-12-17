@@ -5,16 +5,22 @@ impl Plugin {
         for (index, value) in params.into_iter().enumerate() {
             self.params[index].store(normalized(index, value).to_bits(), Relaxed);
         }
-        let Ok(mut shared) = self.shared.lock() else {
+        self.reclaim_retired();
+        let Ok(mut control) = self.control.lock() else {
             return false;
         };
-        shared.patch_json = patch;
-        shared.dirty = true;
-        shared.render.lanes.clear();
-        shared.render.all_notes_level = false;
-        shared.render.panic_level = false;
-        shared.render.frame = 0;
-        !(shared.sample_rate != 0 && shared.rebuild().is_err())
+        control.patch_json = patch;
+        control.dirty = true;
+        if control.sample_rate == 0 || control.maxblock == 0 {
+            return true;
+        }
+        match control.prepare_render() {
+            Ok(prepared) => {
+                self.publish_render(prepared);
+                true
+            }
+            Err(()) => false,
+        }
     }
 
     pub(super) fn save(&self, stream: Option<ComRef<'_, IBStream>>) -> tresult {
@@ -22,11 +28,12 @@ impl Plugin {
             return kInvalidArgument;
         };
         let params = std::array::from_fn::<f64, PARAM_COUNT, _>(|i| self.value(i));
-        let Ok(shared) = self.shared.lock() else {
+        let Ok(control) = self.control.lock() else {
             return kResultFalse;
         };
-        let patch = shared.patch_json.clone();
-        drop(shared);
+        let patch = control.patch_json.clone();
+        drop(control);
+        self.reclaim_retired();
         let state = serde_json::json!({
             "version": 1,
             "patch": patch,
@@ -98,9 +105,9 @@ impl Plugin {
         }
         // Validate through the canonical patch binder before changing any live state.
         let valid = self
-            .shared
+            .control
             .lock()
-            .map(|mut shared| shared.banks.bind(patch).is_ok())
+            .map(|mut control| control.banks.bind(patch).is_ok())
             .unwrap_or(false);
         if !valid {
             return kResultFalse;
@@ -178,13 +185,8 @@ impl IComponentTrait for Plugin {
             (EVENT, INPUT) => self.events_in.store(state != 0, Relaxed),
             _ => return kInvalidArgument,
         }
-        if state == 0
-            && let Ok(mut shared) = self.shared.lock()
-        {
-            shared.render.lanes.clear();
-            if let Some(node) = &mut shared.render.node {
-                node.reset_live();
-            }
+        if state == 0 {
+            self.request_live_reset();
         }
         kResultOk
     }
@@ -193,12 +195,7 @@ impl IComponentTrait for Plugin {
         self.active.store(state != 0, Relaxed);
         if state == 0 {
             self.processing.store(false, Relaxed);
-            if let Ok(mut shared) = self.shared.lock() {
-                shared.render.lanes.clear();
-                if let Some(node) = &mut shared.render.node {
-                    node.reset_live();
-                }
-            }
+            self.request_live_reset();
         }
         kResultOk
     }
@@ -253,9 +250,9 @@ impl IEditControllerTrait for Plugin {
             _ => unreachable!(),
         };
         let patch_default = if index <= 6 {
-            self.shared
+            self.control
                 .lock()
-                .map(|shared| patch_parameters(&shared.patch_json)[index])
+                .map(|control| patch_parameters(&control.patch_json)[index])
                 .unwrap_or_else(|_| default_normalized(index))
         } else {
             default_normalized(index)
