@@ -8,6 +8,7 @@ on what the card touched:
 | Touched | Minimum |
 |---|---|
 | Any Rust | `cargo fmt --check`; `cargo clippy --locked --workspace --all-targets -- -D warnings`; the tests of every crate the card changed |
+| Forge or a shared dependency affecting Forge | [Native and VST3 consumer gate](forge-consumers.md): coordinate runtime interfaces before changing them; include plugin parity status in the handoff |
 | `rizz-engine`, `rizz-dsp` or anything RT-reachable | Plus `cargo test --locked -p rizz-engine --test rt_safety --test routing_time --test transport`, with an allocation-guard test for the new path, and block-size invariance at 64/256/480/512/4096 |
 | Persistence or extensions | Plus `cargo test --locked -p rizz-persist --features fault-injection`, and a round trip of every example project |
 | CLI / agent ops | Plus `cargo test --locked -p rizzdaw-cli`, and `python3 scripts/check-mcp.py` when MCP descriptions change |
@@ -32,7 +33,10 @@ any Windows handoff. Record the results in
    it), the Forge fixture budget (V13), and a 60-minute null-audio soak with
    memory and handle samples (Q5 tooling);
 7. once A6 exists, the agent eval harness, with results stored next to the
-   evidence.
+    evidence;
+8. for Forge integrations, record the [consumer gate](forge-consumers.md)
+   on the integrated revision, including the plugin agent's parity results.
+   Repeat after any change affecting the tested combination.
 
 ## Real-time review checklist (Astra reviewers)
 

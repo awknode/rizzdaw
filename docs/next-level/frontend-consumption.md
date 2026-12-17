@@ -6,6 +6,10 @@ feature adds routing and telemetry. Both configurations are headless. The
 [desktop facade](../../crates/rizz-ui/src/vm/mod.rs) re-exports the same
 types. Private application methods below identify host integration points.
 
+Forge VST3 is also a consumer of the [shared editor and runtime](forge-consumers.md).
+Keep controls and edit semantics reusable. Supply host identity, transport,
+undo and publication through adapters.
+
 ### Live insert markers · T-300 `a7a4c77a`
 
 With `task/T-300-plan-receipt` merged, request the rolling marker from the

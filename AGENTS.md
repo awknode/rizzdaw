@@ -21,6 +21,14 @@ and `docs/STATUS.md` for what is done and what is next.
    `docs/changes/CR-draft-<name>.md` (see `docs/changes/README.md`) and flag it
    in your handoff instead of editing directly.
 
+## Forge consumers
+
+Native Forge and Forge VST3 must stay in parity. Before changing shared
+runtime interfaces, coordinate with the plugin agent (`task/forge-plugin`)
+using the [Forge integration gate](docs/next-level/forge-consumers.md).
+The plugin agent owns the external plugin and its parity tests. Keep DAW
+and plugin host dependencies out of reusable Forge code.
+
 ## Environment
 
 - Windows 10/11, MSVC build tools, Rust pinned by `rust-toolchain.toml`.

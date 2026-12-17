@@ -5,6 +5,10 @@ Read [README](README.md), [context.md](context.md) §1–2 and §4,
 **new** instrument. Inspire keeps its stateless voice and must stay
 bit-exact.
 
+Native Forge and Forge VST3 share one instrument. Apply the
+[consumer review and parity gate](forge-consumers.md) to every Forge change,
+including changes outside the V lane that affect its behavior.
+
 **The target sound:** a resonant, swept, driven filter on rich wavetables,
 moved by tempo-locked LFOs whose rate changes on the beat; mono legato with
 glide for basses; and unison stacks for leads. This is a sound-design
