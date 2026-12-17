@@ -1157,7 +1157,12 @@ impl Geometry {
         let button_gap = 5.0;
         let button_x = (width - (button_w * 2.0 + button_gap)) / 2.0;
         let fader_top = FADER_TOP + routing_height.max(0.0);
-        let fader_bottom = (height - BOTTOM_H).max(fader_top + MIN_FADER_TRAVEL);
+        // The fader must never reach past the bottom rows: when the strip is
+        // shorter than the useful minimum the travel compresses toward zero
+        // instead of overflowing into the readout and peak rows. Routing
+        // collapses first (see routing_layout), so this point is only reached
+        // in genuinely degenerate heights.
+        let fader_bottom = (height - BOTTOM_H).max(fader_top);
         Self {
             width,
             fader_top,
