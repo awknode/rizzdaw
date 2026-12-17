@@ -276,6 +276,67 @@ mod tests {
     }
 
     #[test]
+    fn reopened_original_respects_busy_writer_then_saves_and_reopens() -> Result<()> {
+        let folder = Folder::new()?;
+        let path = Controller::create(&folder.0.join("song.rizz"))?;
+        let original = fs::read(&path)?;
+        let mut ctl = Controller::open_preserving(&path, true)?;
+        let mut target = SaveTarget::adopt(&ctl)?;
+        ctl.set_pan(ctl.project().tracks()[0].id(), 0.5)?;
+        let digest = rizz_persist::paths::hash_file(&path)?;
+        let writer = rizz_persist::save::try_guard_replacement(&path, &digest)?;
+        assert!(target.save(&mut ctl).is_err(), "overrode the active writer");
+        assert!(ctl.undo_stack().is_dirty());
+        assert_eq!(fs::read(&path)?, original);
+        drop(writer);
+        target.save(&mut ctl)?;
+        assert!(!ctl.undo_stack().is_dirty());
+        assert_eq!(Controller::open(&path, true)?.project(), ctl.project());
+        assert!(ctl.save_as(&path).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn reopened_recovery_and_backup_inputs_are_never_save_targets() -> Result<()> {
+        let folder = Folder::new()?;
+        let path = Controller::create(&folder.0.join("song.rizz"))?;
+        let id = ProjectId::new();
+        for name in [
+            format!("song.rizz.rune_{id}_172800_{id}.rizz"),
+            format!("Rune Backup {id}.rizz"),
+            format!(".rune-save-{id}.rizz"),
+            "autosave-20261217T201500000Z.rizz".into(),
+        ] {
+            let copy = folder.0.join(&name);
+            fs::copy(&path, &copy)?;
+            let ctl = Controller::open_preserving(&copy, true)?;
+            assert!(SaveTarget::adopt(&ctl).is_err(), "adopted {name}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reopened_equal_document_different_bytes_does_not_gain_permission() -> Result<()> {
+        let folder = Folder::new()?;
+        let path = Controller::create(&folder.0.join("song.rizz"))?;
+        let original = fs::read(&path)?;
+        let ctl = Controller::open(&path, true)?;
+        let json = rizz_persist::project::to_json_bytes(
+            ctl.project(),
+            ctl.extensions(),
+            &super::super::project::Builtins,
+            true,
+        )?;
+        fs::write(&path, json)?;
+        let changed = Controller::open_preserving(&path, true)?;
+        assert_eq!(changed.project(), ctl.project());
+        assert!(SaveTarget::adopt(&ctl).is_err(), "adopted different bytes");
+        fs::write(&path, original)?;
+        assert!(SaveTarget::adopt(&changed).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn save_as_keeps_original_and_independent_backup_and_advances_history() -> Result<()> {
         let folder = Folder::new()?;
         let original = Controller::create(&folder.0.join("original.rizz"))?;
