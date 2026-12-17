@@ -60,3 +60,23 @@ cargo check --locked --target x86_64-pc-windows-gnu --all-targets $packages
 
 GNU was compile-only. Counts use the parent test harness; focused results are
 subsets. No MSVC, GPU, installed-package or live Windows DLL claims here.
+
+## Standalone Forge · actual module timing
+
+[Joint receipt](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7820380464).
+The [diagnostic](091-forge-step.rs.inc) is the exact archived source, SHA-256
+`63dffad65b61d00fa8e0c01efe37f7c51e4adbef3d0d7344aee91827d392eec5`.
+Use a disposable clone of `task/091-live-step` at `58f087c9` and append the
+diagnostic to `crates/rizz-engine/tests/live_instrument.rs` in that clone only.
+Set `FORGE_PROBE_BINARY` to the actual staged module binary. Keep its SHA-256
+fixed between host runs. The Linux joint included adapter `2085d9b4` and
+clock `3056b1c0`; record the exact build composition for any replication.
+
+```sh
+cargo test --locked -p rizz-engine --test live_instrument linux_staged_forge_authored_steps_match_aligned_blocks -- --exact --nocapture --test-threads=1
+```
+
+At blocks 64/128/256/512/1024, the `4fb31c19` host changed cutoff at frames
+48000/48000/47872/47616/47104, and bend at 48000/48000/47873/47617/47108.
+The corrected host changed both at frame 48000 for every block size with
+bitwise stereo equality to the aligned reference through frame 95999.
