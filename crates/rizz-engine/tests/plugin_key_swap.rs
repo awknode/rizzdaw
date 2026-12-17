@@ -166,9 +166,25 @@ fn refused_auxiliary_carries_unkeyed_processing_and_warning() {
     let (mut host, instance, p, _, _) = project(AUXES);
     let factory = TestFactory::default();
     let provider = ClapPluginProvider::new(&host);
-    let first = compile(&p.doc, &p.media, &factory, &provider, cfg(BLOCK)).unwrap();
-    let carried = recompile(&p.doc, &p.media, &factory, &provider, cfg(BLOCK), &first).unwrap();
-    for plan in [&first, &carried] {
+    let config = cfg(BLOCK);
+    let parts = Engine::create(config).unwrap();
+    let (mut engine, mut handle, mut retired) = (parts.engine, parts.handle, parts.retired);
+    let first = Arc::new(compile(&p.doc, &p.media, &factory, &provider, config).unwrap());
+    handle.submit_plan(first.clone()).unwrap();
+    engine.start_without_fade();
+    let check_block = |engine: &mut Engine| {
+        let (mut left, mut right) = ([0.; BLOCK], [0.; BLOCK]);
+        assert_no_alloc(|| engine.process_block(&mut [&mut left, &mut right], BLOCK));
+        assert_eq!(
+            left, [0.125; BLOCK],
+            "fallback must still process main audio"
+        );
+        assert_eq!(right, [0.; BLOCK]);
+    };
+    check_block(&mut engine);
+    // A pre-linked plan needs the installed predecessor to supply its processor.
+    let carried = recompile(&p.doc, &p.media, &factory, &provider, config, &first).unwrap();
+    for plan in [first.as_ref(), &carried] {
         assert!(
             plan.report().warnings.iter().any(|issue| {
                 let message = issue.message.to_ascii_lowercase();
@@ -178,14 +194,17 @@ fn refused_auxiliary_carries_unkeyed_processing_and_warning() {
             plan.report()
         );
     }
+    handle.submit_plan(Arc::new(carried)).unwrap();
     drop(first);
-    assert_eq!(host.checked_out_instances(), [instance]);
-    let (left, _) = render(carried, BLOCK, BLOCK);
-    assert_eq!(
-        left,
-        vec![0.125; BLOCK],
-        "fallback must still process main audio"
+    check_block(&mut engine);
+    assert_eq!(retired.drain(), 1);
+    assert!(
+        !host
+            .poll()
+            .contains(&PluginHostEvent::ProcessorReleased { instance })
     );
+    assert_eq!(host.checked_out_instances(), [instance]);
+    drop(engine);
     assert!(
         host.poll()
             .contains(&PluginHostEvent::ProcessorReleased { instance })
