@@ -8,7 +8,7 @@ on what the card touched:
 | Touched | Minimum |
 |---|---|
 | Any Rust | `cargo fmt --check`; `cargo clippy --locked --workspace --all-targets -- -D warnings`; the tests of every crate the card changed |
-| Forge or a shared dependency affecting Forge | [Native and VST3 consumer gate](forge-consumers.md): coordinate runtime interfaces before changing them; include plugin parity status in the handoff |
+| Forge or a shared dependency affecting Forge | [Native and VST3 consumer gate](forge-consumers.md): coordinate interfaces, run `python3 -B docs/handoff/check_forge_consumers.py "$native_sha" "$plugin_sha" "$new_evidence_dir"` on the combined tree, record native Windows evidence and parity status |
 | `rizz-engine`, `rizz-dsp` or anything RT-reachable | Plus `cargo test --locked -p rizz-engine --test rt_safety --test routing_time --test transport`, with an allocation-guard test for the new path, and block-size invariance at 64/256/480/512/4096 |
 | Persistence or extensions | Plus `cargo test --locked -p rizz-persist --features fault-injection`, and a round trip of every example project |
 | CLI / agent ops | Plus `cargo test --locked -p rizzdaw-cli`, and `python3 scripts/check-mcp.py` when MCP descriptions change |

@@ -8,8 +8,8 @@ including optimizations and changes to dependencies outside `forge/`.
 
 1. The change author posts the base SHA, old and proposed behavior, affected
    symbols, host implications, migration and test plan on
-   [PR #2](https://github.com/mojomast/rizzdaw/pull/2). Cross-link the
-   `task/forge-plugin` PR as soon as it exists. Include Windows and the
+   [PR #2](https://github.com/mojomast/rizzdaw/pull/2). Cross-link
+   [the plugin PR](https://github.com/mojomast/rizzdaw/pull/6). Include Windows and the
    plugin agent in review. Use the same process for plugin-originated needs.
 2. Agree on shared runtime changes and ownership with the plugin agent before
    landing them. Record the response in the handoff. Until then, keep existing
@@ -52,15 +52,38 @@ The plugin agent supplies the parity suite and its exact invocation. Cover:
   custom edits and prior versions. Check unsupported state fails safely.
   Compare the shared payload and resulting audio, not host container bytes.
 
-**Bootstrap:** until the plugin agent publishes a runnable target, record
-`pending — plugin suite unavailable` alongside native results. Native release
-work can proceed; pending is never a parity pass.
+## Active joint check · PR #6
 
-**Activation:** on the first runnable plugin handoff, the integrator adds the
-agent's command and required features/platforms to the standard Forge checks
-and links the first joint run here. From then on, require passing parity on
-the actual combined source for Forge integration. Missing, skipped, stale or
-failed checks block sign-off. A native-only build cannot stand in for the suite.
+The [first plugin handoff](https://github.com/mojomast/rizzdaw/pull/6)
+(`b26ac152` over `6196a06e`) activates the consumer check. For each Forge
+integration, check out the **actual combined commit** in a clean, disposable
+Git checkout. Include both reviewed histories. Keep `plugins/forge-vst3`
+identical to the reviewed plugin pin. On Linux x86_64 with Python 3.11+:
+
+```sh
+python3 -B docs/handoff/check_forge_consumers.py "$native_sha" "$plugin_sha" "$new_evidence_dir"
+```
+
+Use full commit IDs and a new output directory outside the checkout.
+The [checker](../handoff/check_forge_consumers.py) runs the headless editor
+test above and `cargo test --locked` from `plugins/forge-vst3` with default
+features. The plugin tests build and load the actual shared object, then
+stage it for the native host. The checker sets a fresh plugin-local target
+so nested Cargo builds and both loaders use the same binary. Preserve the
+two logs, `forge-parity-report.json` and `receipt.json`. Check the receipt
+against the reviewed combined tree. A failure, skipped test, absent or stale
+report, unexplained host ID change or missing suite blocks Forge sign-off.
+
+Run the same plugin command on Windows MSVC. The two Linux-only dynamic
+module tests require separate native Windows scan, playback, automation and
+reload evidence. [Windows coordination](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7815135453).
+
+The first report covers an initial factory comparison. Its debug timing is
+informational. Even passing this check does not close the full M3 matrix,
+external-host validation, shared editor coverage or callback safety review.
+Track [RT concerns](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7815125140)
+and [runtime and mapping findings](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7815160812)
+with the plugin owner.
 
 Record shared SHA, plugin SHA, combined tree, platform/toolchain, feature flags,
 fixture versions, commands, pass/fail/skip counts, logs and reviewer links.
