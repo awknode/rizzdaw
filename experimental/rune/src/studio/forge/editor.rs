@@ -61,6 +61,10 @@ fn bound(s: &Studio, target: Target) -> bool {
 }
 
 impl Editor {
+    pub(super) fn dirty(&self) -> bool {
+        self.draft.dirty() || self.submitted
+    }
+
     fn current(&self, s: &Studio) -> bool {
         self.original.as_ptr() == Arc::as_ptr(s.song.doc())
             && self.path == s.song.ctl.source()
@@ -144,8 +148,8 @@ pub(crate) fn select_for_editor(s: &mut Studio, track: TrackId, name: &str) -> b
         return false;
     };
     let target = editor.draft.target();
-    if target.track != track {
-        s.notice = "Apply or cancel the open Forge patch before changing tracks".into();
+    if target.track != track || editor.dirty() {
+        s.notice = "Apply or cancel the open Forge patch before choosing another preset".into();
     } else {
         edit(s, target, |d| d.select(&preset(name)?));
         s.forge.open = true;
@@ -282,10 +286,22 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
                 .max_lines(1),
         );
     let (bw, bh) = ((w - 16.).max(1.), (h - 78.).max(1.));
-    let content = match e.page {
-        Page::Sound => controls::view(s, &e.draft, t, bw, bh, ready),
-        Page::Matrix => matrix::view(s, &e.draft, t, bw, bh, ready),
-        Page::Perform => performance(e, t, ready),
+    let content = if bw < 420. || bh < 104. {
+        fx::button(
+            t,
+            "forge-enlarge",
+            "Open full Devices",
+            152.,
+            false,
+            true,
+            super::reveal,
+        )
+    } else {
+        match e.page {
+            Page::Sound => controls::view(s, &e.draft, t, bw, bh, ready),
+            Page::Matrix => matrix::view(s, &e.draft, t, bw, bh, ready),
+            Page::Perform => performance(e, t, ready),
+        }
     };
     col()
         .key("forge-editor")
@@ -432,7 +448,7 @@ mod tests {
         let rev = s.song.ctl.document_revision();
         let mut rt = Runtime::new(
             s,
-            |s, _: &mut Cx<Studio>| super::super::view(s, 900., 360.),
+            |s, _: &mut Cx<Studio>| fx::view(s, 900., 360.),
             (900., 360.),
             Env::new(true, 1.),
         );
@@ -441,6 +457,13 @@ mod tests {
         rt.click("forge-matrix-next");
         rt.click("forge-matrix-2-route");
         assert!(rt.state.forge.editor.as_ref().unwrap().draft.dirty());
+        let matrix = rt.state.forge.editor.as_ref().unwrap().draft.request();
+        crate::browser_forge::apply(&mut rt.state, presets::ALL[1].name, 0);
+        assert_eq!(
+            rt.state.forge.editor.as_ref().unwrap().draft.request(),
+            matrix
+        );
+        assert!(super::super::pending(&rt.state));
         rt.click("forge-cancel");
         assert!(rt.state.forge.editor.is_none());
         assert!(Arc::ptr_eq(&before, rt.state.song.doc()));

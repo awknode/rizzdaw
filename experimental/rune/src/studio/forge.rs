@@ -45,6 +45,19 @@ impl Default for State {
     }
 }
 
+pub(super) fn editing(s: &Studio) -> bool {
+    s.forge.editor.is_some()
+}
+
+pub(super) fn pending(s: &Studio) -> bool {
+    s.song.ctl.forge_edit_active() || s.forge.editor.as_ref().is_some_and(editor::Editor::dirty)
+}
+
+pub(super) fn reveal(s: &mut Studio) {
+    s.forge.open = true;
+    s.switch(crate::Page::Devices);
+}
+
 fn colors() -> PedalColors {
     let enclosure = Color::srgb(0x252049);
     PedalColors {
@@ -330,7 +343,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     } else {
         ("Compatibility print / Forge bypassed", t.warning)
     };
-    let header = row()
+    let mut header = row()
         .h(header_h)
         .center_y()
         .gap(if compact { 6.0 } else { 10.0 })
@@ -344,9 +357,13 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                 .font(SECTION)
                 .color(if slot.enabled { colors.ink } else { t.warning }),
         )
-        .child(text(preset).font(LABEL).color(colors.accent).max_lines(1))
-        .child(spacer())
-        .child(text(state.0).font(CAPTION).color(state.1).max_lines(1))
+        .child(spacer());
+    if pedal_w >= 580. {
+        header = header
+            .child(text(preset).font(LABEL).color(colors.accent).max_lines(1))
+            .child(text(state.0).font(CAPTION).color(state.1).max_lines(1));
+    }
+    let header = header
         .child(
             fx::button(
                 t,
