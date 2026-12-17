@@ -7,8 +7,8 @@ use common::alloc_guard::{CountingAlloc, assert_no_alloc};
 use rizz_core::{PluginInstanceId, plugin_api::ParamEvent};
 use rizz_plugin::{CacheEntry, ChildScanner, FileKey, ScanCache};
 use rizz_plugin_clap::{
-    InstrumentEvents, InstrumentSequence,
-    host_service::{PluginHostService, RestoreOutcome},
+    InstrumentEvents, InstrumentSequence, PluginTransport,
+    host_service::{PluginHostError, PluginHostService, RestoreOutcome},
     instrument_parameters,
 };
 use vst_fixture::{AUXES, FX, MONO, MULTIOUT, SIDECHAIN, SYNTH, WIDE, fixture};
@@ -98,6 +98,114 @@ fn sidechain_effect_processes_main_bus_with_aux_deactivated() {
     drop(device);
     host.poll();
     host.remove_instance(id);
+}
+
+fn effect_time() -> PluginTransport {
+    let map =
+        rizz_core::ConstantTempoMap::new(rizz_core::TempoBpm::new(120.).unwrap(), 48000).unwrap();
+    PluginTransport::new(&map, 24000, true, None)
+}
+
+#[test]
+fn managed_sidechain_is_aligned_and_reactivates_after_retirement() {
+    let mut host = PluginHostService::new_with_clap(cache());
+    let id = host.instantiate(SIDECHAIN).unwrap();
+    let time = effect_time();
+    // The second checkout must explicitly re-enable the aux after the
+    // intervening main-only activation, at an identical rate and block size.
+    for _ in 0..2 {
+        let mut keyed = host.checkout_keyed_effect(id, 48_000, 4).unwrap();
+        assert!(keyed.refusal.is_none(), "{:?}", keyed.refusal);
+        assert_eq!(keyed.latency_samples, 0);
+        assert!(matches!(
+            host.checkout_processor(id, 48_000, 4),
+            Err(PluginHostError::ProcessorBusy(busy)) if busy == id
+        ));
+        // The instance stays on its creator thread. Process and retire the
+        // checkout on another thread; only the owner may change bus state.
+        std::thread::spawn(move || {
+            let input = [&[0.5; 9][..], &[-0.5; 9][..]];
+            let left = [0., 0., 0., 1., -1., 0., 0., 0., 0.5];
+            let right = [-1., 0., 0., 0., 0., 0., 0., 0.5, 1.];
+            let (mut l, mut r) = ([0.; 9], [0.; 9]);
+            assert_no_alloc(|| {
+                keyed.processor.process_keyed_at(
+                    &input,
+                    &mut [&mut l, &mut r],
+                    9,
+                    &[],
+                    time,
+                    Some((&left, &right)),
+                );
+            });
+            // Main × 0.5 + auxiliary × 0.25. Distinct impulses straddle both
+            // internal block boundaries (4 + 4 + 1), including the tail.
+            assert_eq!(l, [0.25, 0.25, 0.25, 0.5, 0., 0.25, 0.25, 0.25, 0.375]);
+            assert_eq!(
+                r,
+                [-0.5, -0.25, -0.25, -0.25, -0.25, -0.25, -0.25, -0.125, 0.]
+            );
+            assert_no_alloc(|| {
+                keyed
+                    .processor
+                    .process_at(&input, &mut [&mut l, &mut r], 9, &[], time.offset(9));
+            });
+            assert_eq!(l, [0.25; 9]);
+            assert_eq!(r, [-0.25; 9]);
+        })
+        .join()
+        .unwrap();
+        host.poll();
+        assert!(!host.is_active(id));
+        let (mut plain, _) = host.checkout_processor(id, 48_000, 4).unwrap();
+        let (mut l, mut r) = ([0.; 4], [0.; 4]);
+        assert_no_alloc(|| {
+            plain.process_keyed_at(
+                &[&[0.5; 4], &[-0.5; 4]],
+                &mut [&mut l, &mut r],
+                4,
+                &[],
+                time,
+                Some((&[1.; 4], &[1.; 4])),
+            );
+        });
+        assert_eq!((l, r), ([0.25; 4], [-0.25; 4]));
+        drop(plain);
+        host.poll();
+    }
+    host.remove_instance(id);
+}
+
+#[test]
+fn refused_or_absent_aux_reports_reason_and_runs_only_the_mains() {
+    let mut host = PluginHostService::new_with_clap(cache());
+    let time = effect_time();
+    for (plugin, why) in [(AUXES, "activateBus"), (FX, "input 1 missing")] {
+        let id = host.instantiate(plugin).unwrap();
+        let mut device = host.checkout_keyed_effect(id, 48_000, 4).unwrap();
+        let refusal = device
+            .refusal
+            .as_ref()
+            .expect("report fallback")
+            .to_string();
+        assert!(refusal.contains(why), "{plugin}: {refusal}");
+        let (mut l, mut r) = ([0.; 4], [0.; 4]);
+        assert_no_alloc(|| {
+            device.processor.process_keyed_at(
+                &[&[1.; 4], &[-1.; 4]],
+                &mut [&mut l, &mut r],
+                4,
+                &[],
+                time,
+                Some((&[1.; 4], &[-1.; 4])),
+            );
+        });
+        assert_eq!((l, r), ([0.5; 4], [-0.5; 4]));
+        drop(device);
+        host.poll();
+        assert!(!host.is_active(id));
+        host.remove_instance(id);
+    }
 }
 
 #[test]
