@@ -61,8 +61,15 @@ def check_controls(elements, root, report, max_stops, selected, focused):
         node = ax.get(e.get("key"), {})
         if not node.get("name", "").strip() or "focus" not in node.get("actions", []):
             report.errors.append(f"unnamed or inaccessible focus stop: {e['path']}")
+    composite_roles = {"listbox", "grid", "tree", "menu", "menubar", "toolbar"}
+    composite_subtrees = [
+        e["path"] + "/"
+        for e in elements
+        if e["focusable"] and not e["inert"] and e["role"] in composite_roles
+    ]
     for key, e in keyed.items():
-        if (e["role"] == "button" and not e["inert"] and not e["path"].startswith(subtree)
+        in_composite = any(e["path"].startswith(prefix) for prefix in composite_subtrees)
+        if (e["role"] == "button" and not e["inert"] and not in_composite
                 and "disabled" not in ax.get(key, {}).get("states", []) and not e["focusable"]):
             report.errors.append(f"button lost keyboard stop: {key}")
 

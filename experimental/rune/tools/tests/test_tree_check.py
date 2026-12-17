@@ -83,6 +83,37 @@ class TreeTests(unittest.TestCase):
         self.other["name"] = " "
         self.assertError("unnamed control")
 
+    def add_composite_button(self, role, composite_focusable=True):
+        composite_key = f"{role}-composite"
+        button_key = f"{role}-action"
+        composite_path = f"studio/{composite_key}"
+        self.tree["elements"].extend([
+            element(composite_path, role, key=composite_key,
+                    focusable=composite_focusable, rect=[0, 130, 180, 45]),
+            element(composite_path + "/action", "button", key=button_key,
+                    rect=[8, 138, 80, 24]),
+        ])
+        self.tree["accessibility"]["children"].extend([
+            {"key": composite_key, "role": role, "name": f"{role} composite", "actions": ["focus"]},
+            {"key": button_key, "role": "button", "name": f"{role} action", "actions": ["click"]},
+        ])
+        return button_key
+
+    def test_buttons_inside_focusable_composites_keep_roving_exemption(self):
+        for role in ("grid", "tree", "menu", "menubar", "toolbar"):
+            with self.subTest(role=role):
+                self.setUp()
+                self.add_composite_button(role)
+                self.assertEqual(tree_check.check(self.tree).errors, [])
+
+    def test_button_composite_exemption_requires_a_focusable_composite(self):
+        self.add_composite_button("grid", composite_focusable=False)
+        self.assertError("button lost keyboard stop: grid-action")
+
+    def test_plain_groups_do_not_receive_the_composite_exemption(self):
+        self.add_composite_button("group")
+        self.assertError("button lost keyboard stop: group-action")
+
     def test_real_selection_contrast_regression_through_transparent_wrapper(self):
         wrapper = self.clip["path"] + "/#1"
         self.tree["elements"].append(element(wrapper, "group"))
