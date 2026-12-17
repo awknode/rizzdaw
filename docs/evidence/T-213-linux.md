@@ -175,6 +175,29 @@ passed 1/1. `cargo clippy --locked --release -p rizz-media --test q4_sinc -- -D 
 passed. Log SHA-256 `dd5d8ad56110b7e60905d1a5e688654a50444cefa96a701f6415504c89d07dc2`;
 audit `a0f54e076bcf55b65ad8c56ac400cffda5cafbc5bf9d11ee4ee8b6d45666a21a`.
 
+### Windows capture independently compared · `bb4a8f88`
+
+Received the [MSVC capture](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7788575033),
+391,973,744 bytes, SHA-256 `8ed0df77e67192e7bf63cf867f1aa15e9e5e3d486893483665318ffd26cb754c`.
+Validated 106 members and rechecked their hashes after staging. At the
+experimental pin, `python3 -B tools/q4_probe.py <linux> --compare <q4-win>`
+verified compiler revision, options, feature graphs, vectors, raw timing
+rows, projects and WAV statistics. The comparison exited 1 for Paper Lanterns
+in both portable modes. Differing channel samples:
+
+| Project | Native | Arch | Soft |
+|---|---:|---:|---:|
+| Gravity | 4,738,418 | 0 | 0 |
+| Neon Cathedral | 7,150,068 | 0 | 0 |
+| Paper Lanterns | 6,588,356 | 6,323,942 | 6,323,942 |
+
+In both portable modes, Paper Lanterns first differs at frame 7,855,
+channel 0 (Linux/Windows f32 bits 679664904/679664905), maximum absolute
+delta 1.7881393432617188e−7. Both hosts also exceed the elapsed-cost limit.
+The raw comparison confirms the mismatch but does not distinguish sinc
+table generation from accumulation or rule out additional downstream drift.
+Comparison log SHA-256 `dbbfe3fd7cbbea63f7705742f8512d7fe72689c6c2dcf164834ad4b648116aca`.
+
 ## Next checks and owner decision
 
 Use the [matching MSVC capture](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7757286185)
