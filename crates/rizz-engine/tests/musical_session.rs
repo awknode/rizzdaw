@@ -1,0 +1,314 @@
+//! Generated session. Same-build null tests, not a portable audio fingerprint.
+mod common;
+
+use common::{TestMedia, assert_no_alloc};
+use rizz_core::{
+    BuiltinKind, Clip, ClipId, Db, DeviceId, DeviceKind, DeviceSlot, Document, MediaId, MediaRef,
+    NativeInstrumentSlot, Passthrough, ProjectId, ProjectMeta, Rgb, Ticks, Track, TrackId,
+    document::Blake3Hex, engine_api::EngineCommandSink, processor::Processor,
+};
+use rizz_engine::{
+    DspProcessorFactory, Engine, EngineConfig, NoPlugins, OfflineRenderer, ProcessorFactory,
+    VecMediaBuffer,
+    automation::{Lane, Lanes, Parameter, Point, Shape},
+    compile,
+    forge_node::Patch,
+    forge_patch::RecipeBanks,
+    forge_score::{self, Prepared},
+    mix::v2::{Patch as Routing, Role, Send, Tap},
+};
+use rizz_persist::{Extensions, NoCodec, SaveOptions, open_project, save_atomic};
+use serde_json::json;
+use std::{path::PathBuf, sync::Arc, time::Instant};
+
+const BAR: i64 = 3840;
+const BASE: u128 = 0xd32f752d_0b25_41d4_8b5e_000000000000;
+fn digest(text: &str) -> Blake3Hex {
+    Blake3Hex::new(blake3::hash(text.as_bytes()).to_string()).unwrap()
+}
+fn track(n: u128) -> Track {
+    Track::new(
+        TrackId::from_u128(BASE + n),
+        format!("Part {n}"),
+        Rgb::new(80, 165, 240),
+    )
+}
+fn insert(n: u128, kind: BuiltinKind) -> Arc<DeviceSlot> {
+    Arc::new(DeviceSlot::new(
+        DeviceId::from_u128(BASE + n),
+        DeviceKind::Builtin(kind),
+    ))
+}
+
+// Only the pulse track has PCM. Falling back to a compatibility print cannot
+// mask a disabled or missing native voice in this controlled fixture.
+struct Synth;
+impl ProcessorFactory for Synth {
+    fn create(&self, kind: BuiltinKind, slot: &DeviceSlot) -> Result<Box<dyn Processor>, String> {
+        DspProcessorFactory::new().create(kind, slot)
+    }
+    fn forge_patch(
+        &self,
+        _: &Document,
+        t: &Track,
+        score: &Prepared,
+    ) -> Result<Patch, &'static str> {
+        let slot = t.native_instrument().ok_or("missing Forge")?;
+        if score.render_key != digest(&slot.patch_json) || score.notes.len() != 16 {
+            return Err("unexpected score");
+        }
+        RecipeBanks::default()
+            .bind(&slot.patch_json)
+            .map_err(|_| "invalid patch")
+    }
+}
+
+fn rhythm(rate: u32, bars: usize) -> (Document, TestMedia) {
+    let mut doc = Document::new(ProjectMeta::new(
+        ProjectId::from_u128(BASE),
+        "Relay",
+        "2026-01-01T00:00:00Z",
+        env!("CARGO_PKG_VERSION"),
+    ))
+    .with_sample_rate_hint(rate);
+    let frames = rate as usize * 2;
+    let mut pulse = vec![0.; frames];
+    for beat in 0..4 {
+        pulse[beat * frames / 4] = if beat == 0 { 0.25 } else { 0.125 };
+    }
+    let id = MediaId::from_u128(BASE + 1);
+    let mut media = TestMedia::default();
+    media
+        .buffers
+        .insert(id, Arc::new(VecMediaBuffer::new(vec![pulse])));
+    doc = doc.with_media(Arc::new(
+        MediaRef::new(
+            id,
+            "C:/fixtures/relay.wav",
+            digest("pulse"),
+            1,
+            rate,
+            frames as u64,
+        )
+        .unwrap(),
+    ));
+    let bus = Routing {
+        role: Role::Return,
+        ..Default::default()
+    }
+    .apply(&track(2))
+    .unwrap();
+    let mut beat = Routing {
+        sends: vec![Send {
+            target: bus.id(),
+            db: -12.,
+            tap: Tap::PreFader,
+        }],
+        ..Default::default()
+    }
+    .apply(&track(3))
+    .unwrap();
+    for n in 0..bars {
+        beat = beat.with_clip(Arc::new(
+            Clip::new(
+                ClipId::from_u128(BASE + 100 + n as u128),
+                id,
+                Ticks(n as i64 * BAR),
+                Ticks(BAR),
+            )
+            .unwrap(),
+        ));
+    }
+    (
+        doc.with_track(Arc::new(bus)).with_track(Arc::new(beat)),
+        media,
+    )
+}
+
+fn layer(mut doc: Document, rate: u32, n: u128) -> Document {
+    let patch=json!({"version":1,"set":{"osc1.table":"Basic","osc1.pos":0.4,"osc1.unison":1,"osc1.level":0.35,"filter1.cutoff":0.75}}).to_string();
+    let slot = NativeInstrumentSlot {
+        id: DeviceId::from_u128(BASE + n),
+        enabled: true,
+        patch_json: patch,
+    };
+    let print = MediaId::from_u128(BASE + n + 1);
+    let path = format!("C:/fixtures/print{n}.wav");
+    doc = doc.with_media(Arc::new(
+        MediaRef::new(print, &path, digest(&path), 2, rate, u64::from(rate) * 2).unwrap(),
+    ));
+    let notes:Vec<_>=(0..16).map(|i|json!({"start":240+(i/8)*1440,"duration":1500,"key":36+i%8+(n-10)*2,"velocity":70+i})).collect();
+    let pattern = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{"version":1,"tone":"Silk","bars":1,"step":240,"root":0,"scale":"Chromatic","notes":notes}}});
+    let original = Clip::new(
+        ClipId::from_u128(BASE + n + 2),
+        MediaId::from_u128(BASE + 1),
+        Ticks(0),
+        Ticks(BAR),
+    )
+    .unwrap()
+    .with_passthrough(Passthrough::from_json(pattern.to_string()));
+    let score =
+        forge_score::extension(&doc, slot.id, &[original], digest(&slot.patch_json)).unwrap();
+    let print = Clip::new(ClipId::from_u128(BASE + n + 3), print, Ticks(0), Ticks(BAR))
+        .unwrap()
+        .with_passthrough(Passthrough::from_json(
+            json!({(forge_score::KEY):score}).to_string(),
+        ));
+    let gain = insert(n + 4, BuiltinKind::GainPan);
+    let mut lanes = Lanes::default();
+    lanes.lanes.push(Lane {
+        device: gain.id(),
+        parameter: Parameter::Builtin {
+            kind: BuiltinKind::GainPan,
+            key: "gain_db".into(),
+        },
+        points: (0..160)
+            .map(|i| Point {
+                tick: i * 24,
+                value: if i % 2 == 0 { -3. } else { -9. },
+                shape: if i % 3 == 0 {
+                    Shape::Step
+                } else {
+                    Shape::Linear
+                },
+            })
+            .collect(),
+    });
+    let t = track(n + 5)
+        .with_clip(Arc::new(print))
+        .with_native_instrument(Some(slot))
+        .with_volume_db(Db::new(-24.).unwrap())
+        .unwrap()
+        .with_devices(vec![gain, insert(n + 6, BuiltinKind::Shaper)]);
+    let fields = lanes.apply(&t).unwrap();
+    doc.with_track(Arc::new(t.with_passthrough(fields)))
+}
+
+fn mix(
+    doc: &Document,
+    media: &TestMedia,
+    rate: u32,
+    frames: usize,
+    block: usize,
+    live: bool,
+) -> Vec<[f32; 2]> {
+    let cfg = EngineConfig::new(rate, block);
+    let plan = Arc::new(compile(doc, media, &Synth, &NoPlugins, cfg).unwrap());
+    assert!(plan.report().is_clean(), "{:?}", plan.report());
+    let (mut l, mut r) = (vec![0.; frames], vec![0.; frames]);
+    let now = Instant::now();
+    if live {
+        let mut parts = Engine::create(cfg).unwrap();
+        parts.handle.submit_plan(plan.clone()).unwrap();
+        parts.engine.start_without_fade();
+        for (a, b) in l.chunks_mut(block).zip(r.chunks_mut(block)) {
+            let len = a.len();
+            assert_no_alloc(|| parts.engine.process_block(&mut [a, b], len));
+            while parts.handle.pop_meter().is_some() {}
+        }
+        assert!(!parts.engine.is_faulted());
+        assert_eq!(parts.engine.position_samples(), frames as i64);
+    } else {
+        let mut offline = OfflineRenderer::new(plan.clone(), block).unwrap();
+        assert_no_alloc(|| offline.render_into(&mut l, &mut r));
+        assert!(!offline.engine_mut().is_faulted());
+        assert_eq!(offline.engine_mut().position_samples(), frames as i64);
+    }
+    let elapsed = now.elapsed();
+    for t in doc.tracks() {
+        for id in t
+            .native_instrument()
+            .map(|x| x.id)
+            .into_iter()
+            .chain(t.devices().iter().map(|x| x.id()))
+        {
+            assert_eq!(plan.device_available(id), Some(true));
+            assert_eq!(plan.device_nonfinite_count(id), Some(0));
+        }
+    }
+    assert!(l.iter().chain(&r).all(|v| v.is_finite() && v.abs() < 1.));
+    let peak = l.iter().chain(&r).map(|v| v.abs()).fold(0., f32::max);
+    let rms = (l
+        .iter()
+        .chain(&r)
+        .map(|&v| f64::from(v).powi(2))
+        .sum::<f64>()
+        / (2 * frames) as f64)
+        .sqrt();
+    println!(
+        "relay rate={rate} frames={frames} block={block} live={live} peak={peak:.7} rms={rms:.7} wall_ms={:.2}",
+        elapsed.as_secs_f64() * 1000.
+    );
+    l.into_iter().zip(r).map(|(a, b)| [a, b]).collect()
+}
+
+fn exact(a: &[[f32; 2]], b: &[[f32; 2]]) {
+    assert_eq!(a.len(), b.len());
+    if let Some(i) = a
+        .iter()
+        .zip(b)
+        .position(|(x, y)| x.map(f32::to_bits) != y.map(f32::to_bits))
+    {
+        panic!("first difference at {i}: {:?} vs {:?}", a[i], b[i]);
+    }
+}
+
+#[test]
+fn live_chords_rhythm_send_and_automation_match_fresh_export() {
+    for rate in [44100, 48000] {
+        let (doc, media) = rhythm(rate, 1);
+        let doc = layer(layer(doc, rate, 10), rate, 20);
+        let frames = rate as usize * 2;
+        let live = mix(&doc, &media, rate, frames, 127, true);
+        // Exclude the beat impulses: each half must carry sustained voices.
+        for start in [rate as usize / 4, rate as usize] {
+            assert!(
+                live[start + 128..start + 4096]
+                    .iter()
+                    .flatten()
+                    .any(|v| v.abs() > 1e-4)
+            );
+        }
+        exact(&live, &mix(&doc, &media, rate, frames, 512, false));
+    }
+}
+
+struct Scratch(PathBuf);
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn save_reopen_preserves_bar_grid_and_routing() {
+    let dir = std::env::temp_dir().join(format!("relay-{}", ProjectId::new()));
+    std::fs::create_dir(&dir).unwrap();
+    let dir = Scratch(dir);
+    let path = dir.0.join("Relay.rizz");
+    let (mut doc, media) = rhythm(48000, 4);
+    let before = mix(&doc, &media, 48000, 384000, 480, true);
+    for i in 0..3 {
+        save_atomic(
+            &path,
+            &doc,
+            &Extensions::default(),
+            &NoCodec,
+            &SaveOptions::default(),
+        )
+        .unwrap();
+        let loaded = open_project(&path, &NoCodec).unwrap();
+        assert_eq!(loaded.document.as_ref(), &doc);
+        doc = (*loaded.document).clone();
+        exact(
+            &before,
+            &mix(&doc, &media, 48000, 384000, [64, 257, 1024][i], false),
+        );
+    }
+    let hits: Vec<_> = before
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| (p[0].abs() > 0.01).then_some(i))
+        .collect();
+    assert_eq!(hits, (0..16).map(|i| i * 24000).collect::<Vec<_>>());
+}
