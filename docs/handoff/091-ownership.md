@@ -3,7 +3,8 @@
 Linux maintains this map on `task/091-team-handoff`. Initial snapshot:
 2026-12-17 UTC. [Owner decision and procedure][guide] · [transition thread][team] ·
 [development][overall] · [Forge integration][plugin]. Check the originating
-thread for newer pins, claims and results. This document indexes requests;
+thread for newer pins, claims and results. Start with the [current status](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091)
+and [post-release work order](091-next-wave.md). This document indexes requests;
 it is not a second queue.
 
 ## Accountable writers
@@ -33,22 +34,24 @@ below are not requests to build unpublished commits.
 | Audio | Preserve prepared Play/Seek through save completion, `apps/rizzdaw/src/audio*` | Released. Published `4fb31c19` over transport + Save As. Linux 3/3 and [MSVC 3/3][saveplay]. Separate page-failure retry tests `9d8cf0bc` returned to Linux. |
 | Effects | Package checkers and package CR | [Published `3c96efe3`][assets] on `task/091-package-assets`; transferred to Release Engineering. |
 | Studio | Rune Forge pedal, Matrix selectors, Sound focus and labels | [Released to Windows](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7818063835) at `e6274e3e`. The original wheel harness bypassed the handler before resize. Real dispatch, Return and seven 24-stop cases passed on `5b9f46a3` with the draft. See handback for the debug warning and parser replay. |
-| Durability | Concurrent Project/Collect save conflict and recovery origin | Released to Linux. Both sibling-writer controls failed at `0b78a925` and passed at `4f2e6d79`. Delivered-media recheck and autosave origin follow-ups are in Linux verification. |
+| Durability | Concurrent Project/Collect save conflict and recovery origin | Released to Linux. Both sibling-writer controls failed at `0b78a925` and passed at `4f2e6d79`. Delivered-media and autosave origin follow-ups published `04789fa5`, `da4e9cb5`; see [evidence](091-linux-correctness.md). |
 
 ## Integration baselines
 
 | Purpose | Branch or tag | Revision |
 | --- | --- | --- |
 | Compatibility control | `v0.9.0` | `745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8` |
+| [Private RC3 under verification](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821762553) | `task/091-integration` | `ade891149c697030cdfde09803f814e01df3aea9` |
 | [Published Linux gate][preview] | `preview/next-level-nl1` | `405340f3e6e8101263a3b70c8591ad6bb5bd4bd8` |
 | [Claimed Windows Rune baseline][rune] | `task/windows-rune-nl1` | `df0d39e4c9ae7bb1f5e9a11b1ce319fc20625e7d` |
 | [Later Rune chrome][chrome] | `task/windows-rune-nl1` | `a34b131601e7d384f45b0fe64a25f3b8f5f505a0` |
 | [Native Forge dock][dock] handed back to Windows | `task/rune-forge-draft` | `e6274e3e4b95b87cd28d2a8b9fb4051979b12862` |
-| [Plugin runtime and adapter][fix] | `task/forge-plugin` | `55e9e687bc6f0de7fa3784b283bcf83bf7a26fb5` |
+| [Standalone adapter timing baseline](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7820380464) | `task/forge-plugin` | `2085d9b4b25cd91577457213501baaffb688c49e` |
 
-No RC selected. Verify the candidate Windows names; do not assume Rune,
-VST3, experimental optimizations or NL2 branches ship. Linux preview passed
-43 stages; [seven Windows GPU differences][gpu] are still open. Preserve
+Windows selected Rune with egui fallback for RC3. Keep the usability sprint
+on `task/091x-usability-sprint` until the owner decides its landing version.
+Linux preview's 43 stages and [earlier Windows GPU differences][gpu] are
+historical. Use only the exact candidate's receipts for release decisions. Preserve
 reference images, historical renders, routing v1, Inspire and saved projects.
 Keep other genres deferred. Use Pressure Lock as the production fixture.
 
