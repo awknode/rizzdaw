@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-17T23:20:00Z",
+    "generated_utc": "2026-12-17T23:35:00Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": "ade891149c697030cdfde09803f814e01df3aea9",
@@ -19,7 +19,8 @@
       "Windows x64 MSVC for native release verification",
       "Linux x86-64 GNU for platform-independent release-engineering checks",
       "Python 3.12+ for smoke/compatibility checks"
-    ]
+    ],
+    "candidate_stage": "rc3-verified-input-rc4-final-pending"
   },
   "ownership": [
     {
@@ -947,7 +948,7 @@
   "verification_requirements": [
     {
       "id": "verify-windows-full-gate",
-      "title": "Full native Windows repository gate evidence is captured on the selected candidate; only WARP snapshot/owner-visual acceptance remains unresolved",
+      "title": "Full native Windows repository gate passes on the final exact RC4 candidate",
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows Verification Agent",
@@ -971,6 +972,16 @@
           "label": "ingested Windows gate/rebuild accounting",
           "type": "repository",
           "path": "docs/evidence/091-candidate-ade891-windows-gate.json"
+        },
+        {
+          "label": "direct owner release decisions",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824258441"
+        },
+        {
+          "label": "machine-readable owner decision ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-owner-release-decisions.json"
         }
       ]
     },
@@ -1114,9 +1125,9 @@
     },
     {
       "id": "verify-windows-gpu-snapshots",
-      "title": "Seven Windows GPU snapshot differences are resolved or explicitly accepted by the owner",
+      "title": "WARP software-renderer differences are owner-accepted; one real-GPU visual review remains required before publishing",
       "gate_type": "existing_gate",
-      "status": "blocked",
+      "status": "in_progress",
       "owner": "Windows integrator",
       "evidence": [
         {
@@ -1133,6 +1144,16 @@
           "label": "ingested Windows gate/rebuild accounting",
           "type": "repository",
           "path": "docs/evidence/091-candidate-ade891-windows-gate.json"
+        },
+        {
+          "label": "direct owner release decisions",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824258441"
+        },
+        {
+          "label": "machine-readable owner decision ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-owner-release-decisions.json"
         }
       ]
     },
@@ -1812,13 +1833,13 @@
   "release_blockers": [
     {
       "id": "candidate-not-selected",
-      "title": "Windows integrator declared the corrected respin candidate revision and tree",
+      "title": "Final RC4 candidate revision/tree is pending after owner-directed notice-only respin",
       "gate_type": "existing_gate",
-      "status": "passed",
+      "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "Candidate selection exists; correctness and verification are tracked separately",
-      "recommended_resolution": "None for selection; keep ade89114/tree pinned unless a verified superseding candidate is explicitly declared",
-      "required_verification": "Composition evidence confirms the pin/tree, required inputs, correction scope and exact source-version alignment; exact-pin verification remains under the other blockers",
+      "impact": "ade89114/tree 0791f229 is verified RC3 input evidence, but the owner directed an RC4 respin containing the Rune notice fix and the usability sprint once Windows Verification passes it; RC3 is not the final release pin",
+      "recommended_resolution": "Windows integrator applies only the Rune notice fix on top of RC3, folds the verified usability sprint, and declares the exact RC4 commit/tree before further release dispatch",
+      "required_verification": "Exact RC4 commit/tree declaration with composition evidence; do not treat RC3, a moving usability branch, or maintenance-wave pins as the final release candidate",
       "evidence": [
         {
           "label": "candidate respin declaration",
@@ -1884,6 +1905,16 @@
           "label": "Linux no-duplicate-gate guidance",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821497644"
+        },
+        {
+          "label": "direct owner release decisions",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824258441"
+        },
+        {
+          "label": "machine-readable owner decision ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-owner-release-decisions.json"
         }
       ]
     },
@@ -1977,9 +2008,9 @@
       "gate_type": "recommendation",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "Independent exact-pin rebuild passes packaging layout, checksum, contamination and clean-location smoke checks, but the same evidence confirms packaged notices omit independent Rune dependencies and required attribution; exact integrator ZIP identity also remains unverified",
-      "recommended_resolution": "Windows integrator integrates the generated or byte-reproduced Rune notices into scripts/package.ps1/package composition, then Release Engineering/QA re-audits the extracted exact artifact; preserve independent rebuild provenance separately",
-      "required_verification": "Exact candidate extraction passes checksum/asset/smoke/compatibility audits and check_rune_notices.py, with payload manifest and executable hashes retained for the artifact selected for release",
+      "impact": "Independent RC3 rebuild evidence confirms the package layout/checksum/contamination mechanics but also confirms Rune notices are absent; the owner has now directed the Windows integrator to apply only the Rune notice fix on top of RC3 and cut RC4",
+      "recommended_resolution": "Windows integrator applies only the Rune notice integration to scripts/package.ps1/package composition on top of RC3, folds the verified usability sprint, cuts RC4, and hands the exact artifact to Windows Verification; Release Engineering/QA re-audits with verify_release_candidate.py",
+      "required_verification": "Exact RC4 extraction passes checksum/asset/smoke/compatibility audits and check_rune_notices.py, with payload manifest and executable hashes retained for the artifact selected for release",
       "evidence": [
         {
           "label": "initial Rune asset packaging",
@@ -2065,18 +2096,28 @@
           "label": "consolidated release candidate verifier",
           "type": "repository",
           "path": "docs/handoff/verify_release_candidate.py"
+        },
+        {
+          "label": "direct owner release decisions",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824258441"
+        },
+        {
+          "label": "machine-readable owner decision ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-owner-release-decisions.json"
         }
       ]
     },
     {
       "id": "windows-candidate-gate-missing",
-      "title": "Independent full native Windows gate and fault-injection evidence completed for ade89114",
+      "title": "Final RC4 candidate has not passed the independent full native Windows gate and fault-injection suite",
       "gate_type": "existing_gate",
-      "status": "passed",
+      "status": "in_progress",
       "owner": "Windows Verification Agent",
-      "impact": "Windows Verification completed the exact-pin gate with zero non-snapshot failures; remaining WARP/hardware visual acceptance and packaged-notice compliance are tracked separately rather than as missing execution evidence",
-      "recommended_resolution": "Use the exact-pin report as authoritative gate evidence; resolve remaining snapshot/visual acceptance and notice integration under their dedicated blockers",
-      "required_verification": "Exact commit/tree, host/toolchain, command exits and pass/fail/ignored counts are retained; scripts/check.ps1 nonzero solely from WARP snapshot diffs is not represented as an unconditional pass",
+      "impact": "RC3 ade89114 completed exact-pin gate evidence with zero non-snapshot failures, but it is now only the input/baseline for the owner-directed RC4; WARP diffs are accepted while real-GPU review remains separate",
+      "recommended_resolution": "After the exact RC4 pin is declared, Windows Verification reruns the authoritative gate, fault injection, focused save/transport, CLI/capture and package verification without duplicating superseded RC3 work except where the delta requires it",
+      "required_verification": "Pinned RC4 report with commit/tree, host/toolchain, commands, exits and pass/fail/ignored counts; WARP software-renderer differences are owner-accepted, but hardware-GPU visual evidence is still required separately",
       "evidence": [
         {
           "label": "Windows verification first assignments",
@@ -2147,6 +2188,38 @@
           "label": "ingested Windows gate/rebuild accounting",
           "type": "repository",
           "path": "docs/evidence/091-candidate-ade891-windows-gate.json"
+        },
+        {
+          "label": "direct owner release decisions",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824258441"
+        },
+        {
+          "label": "machine-readable owner decision ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-owner-release-decisions.json"
+        }
+      ]
+    },
+    {
+      "id": "usability-sprint-rc4-pending",
+      "title": "Usability sprint must pass Windows Verification and be folded into the exact RC4 candidate",
+      "gate_type": "existing_gate",
+      "status": "in_progress",
+      "owner": "Windows Verification Agent / Windows integrator",
+      "impact": "The owner directed task/091x-usability-sprint to be included in 0.9.1 as RC4 once Windows Verification passes it; until a verified stable pin is folded in, RC4 composition is incomplete",
+      "recommended_resolution": "Windows Verification completes exact-pin usability verification, then Windows integrator folds that exact result into the RC4 respin and declares the final commit/tree",
+      "required_verification": "Exact usability source pin/tree, test/capture evidence and RC4 ancestry/composition evidence; do not treat a moving usability branch or post-RC maintenance pin as release evidence",
+      "evidence": [
+        {
+          "label": "direct owner release decisions",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824258441"
+        },
+        {
+          "label": "machine-readable owner decision ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-owner-release-decisions.json"
         }
       ]
     },
@@ -2178,8 +2251,8 @@
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "Headless and scripted evidence cannot establish these desktop/hardware behaviors",
-      "recommended_resolution": "Cover the remaining interactive/hardware matrix on the selected candidate; do not duplicate owner-verified traversal, docking, export and Save As continuity evidence",
+      "impact": "Headless and scripted evidence cannot establish these desktop/hardware behaviors; the owner has authorized Windows integrator use of the owner desktop solely for the remaining real audio, MIDI, GPU and dialog checks",
+      "recommended_resolution": "Cover the remaining interactive/hardware matrix on the final RC4 artifact using the owner-authorized desktop; do not duplicate owner-verified traversal, docking, export and Save As continuity evidence",
       "required_verification": "Dated interactive evidence with project copies, device rates, display scale and artifacts preserved",
       "evidence": [
         {
@@ -2216,18 +2289,28 @@
           "label": "tier-B cloud-verifiable closeout synthesis",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823841998"
+        },
+        {
+          "label": "direct owner release decisions",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824258441"
+        },
+        {
+          "label": "machine-readable owner decision ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-owner-release-decisions.json"
         }
       ]
     },
     {
       "id": "release-zip-missing",
-      "title": "rc3 candidate ZIP is reported but independent artifact verification and retained checksums are incomplete",
+      "title": "Exact release ZIP verification is pending for the approved RC3 transfer and required RC4 artifact",
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "The integrator rc3 ZIP SHA-256 A26624F1B8CCE82BCA3B6CC6E2D31ABD1AACA3DCF042D1EA70DD942A6AC20EF3 remains unverified. Windows QA independently rebuilt a distinct verification ZIP at SHA-256 97c17f953f4dc809df5cd6ed32c0c12ec49d9c088ae353ec501b75c638360148 with payload digest af855c734849a7f3e9f3b6f4bbc1b2a24f523a0cc2ff697f48bbbb751c4c979a; compatibility passes on that rebuilt payload, but a one-entry/file count delta remains unresolved pending the exact artifact or archive directory-entry accounting",
-      "recommended_resolution": "Obtain the exact reported rc3 artifact byte-for-byte and audit it outside the checkout, or explicitly designate a controlled rebuild as the release artifact after owner/integrator agreement; do not conflate the two identities",
-      "required_verification": "For the artifact selected for release, retain exact ZIP SHA-256, packaged SHA256SUMS hash, executable hashes and canonical payload manifest, and pass fresh-extraction audit, asset, smoke and compatibility checks outside the checkout",
+      "impact": "The owner approved transferring the reported RC3 ZIP A26624F1\u2026 for exact verification, but that transfer/verification has not completed; the owner-directed RC4 will also need its own exact artifact evidence. The independent RC3 rebuild remains a distinct artifact and must not be conflated with either integrator ZIP",
+      "recommended_resolution": "Transfer the exact reported RC3 ZIP to Windows Verification and run docs/handoff/verify_release_candidate.py on a fresh extraction; when the integrator cuts RC4, repeat exact artifact verification on the RC4 ZIP selected for release",
+      "required_verification": "For each exact artifact, retain ZIP SHA-256, packaged SHA256SUMS hash, executable hashes and canonical payload manifest, and pass fresh-extraction audit, asset, smoke, notice and compatibility checks outside the checkout; label RC3-transfer, RC3-rebuild and RC4 artifact identities separately",
       "evidence": [
         {
           "label": "candidate assembly handoff",
@@ -2278,18 +2361,28 @@
           "label": "consolidated release candidate verifier",
           "type": "repository",
           "path": "docs/handoff/verify_release_candidate.py"
+        },
+        {
+          "label": "direct owner release decisions",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824258441"
+        },
+        {
+          "label": "machine-readable owner decision ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-owner-release-decisions.json"
         }
       ]
     },
     {
       "id": "rune-visual-keyboard-open",
-      "title": "Conditional Rune visual acceptance awaits GPU review and owner decision",
+      "title": "Real-GPU visual review and interactive keyboard/GUI acceptance remain required before publishing",
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "Exact-candidate capture.py validated 47 cloud/WARP captures and CLI boot/snapshot paths, but physical hardware-GPU visual parity, owner acceptance of renderer differences and delegated interactive keyboard/GUI checks remain outside cloud evidence",
-      "recommended_resolution": "Windows integrator/owner completes hardware-GPU visual review, accepts/re-baselines intentional differences, and completes delegated interactive GUI/keyboard checks on the exact selected artifact",
-      "required_verification": "Native hardware-backed capture/tree_check, snapshot and keyboard evidence on the exact artifact, plus explicit owner acceptance if software-renderer differences remain",
+      "impact": "The owner accepted WARP screenshot differences as software-renderer artifacts; physical hardware-GPU visual parity and delegated interactive keyboard/GUI checks remain outside cloud evidence and are required before publication",
+      "recommended_resolution": "Windows integrator uses the owner-authorized desktop solely for real GPU, dialog and keyboard/GUI checks on the final exact RC4 artifact; retain artifacts and owner acceptance",
+      "required_verification": "Native hardware-backed capture/tree_check, snapshot and keyboard evidence on the exact RC4 artifact, plus explicit owner acceptance if differences remain",
       "evidence": [
         {
           "label": "remaining tree_check structural failure",
@@ -2360,6 +2453,16 @@
           "label": "tier-B cloud-verifiable closeout synthesis",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823841998"
+        },
+        {
+          "label": "direct owner release decisions",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824258441"
+        },
+        {
+          "label": "machine-readable owner decision ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-owner-release-decisions.json"
         }
       ]
     },
@@ -2369,8 +2472,8 @@
       "gate_type": "existing_gate",
       "status": "failed",
       "owner": "Release Engineering Agent / Windows integrator",
-      "impact": "Owner approved BSL-1.0 and Release Engineering generated reproducible exact-candidate notices, now bit-for-bit reproduced on native Windows as proposal tooling; however Windows QA independently confirmed the rebuild package omits clipboard-win, error-code, BSL-1.0, pinned-git Rune dependencies and the separate Rune notice file",
-      "recommended_resolution": "Windows integrator integrates the generated or byte-reproduced Studio/Rune notices beside root notices in scripts/package.ps1/package composition; Release Engineering/QA verifies the extracted package with check_rune_notices.py",
+      "impact": "The owner directly reconfirmed BSL-1.0 approval, and Release Engineering generated reproducible exact-candidate notices bit-for-bit on Linux and native Windows; however Windows QA independently confirmed the RC3 rebuild package omits clipboard-win, error-code, BSL-1.0, pinned-git Rune dependencies and the separate Rune notice file",
+      "recommended_resolution": "Windows integrator applies only the generated or byte-reproduced Studio/Rune notice integration beside root notices in scripts/package.ps1/package composition for RC4; Release Engineering/QA verifies the extracted RC4 package with check_rune_notices.py",
       "required_verification": "The extracted exact candidate package contains exact clipboard-win/error-code BSL rows, full BSL-1.0 terms, all 17 Rune MIT crate rows in an Anomaly-copyright MIT section, LICENSE-MIT/LICENSE-APACHE and root notices; reproducible generation evidence is retained separately",
       "evidence": [
         {
@@ -2457,6 +2560,16 @@
           "label": "native Windows Rune notice reproducibility verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7823946261"
+        },
+        {
+          "label": "direct owner release decisions",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824258441"
+        },
+        {
+          "label": "machine-readable owner decision ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-owner-release-decisions.json"
         }
       ]
     }
