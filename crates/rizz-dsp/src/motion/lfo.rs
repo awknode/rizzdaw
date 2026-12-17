@@ -2,6 +2,7 @@
 use crate::forge::Seed;
 use crate::motion::division::Division;
 
+#[path = "lfo/segment.rs"]
 mod segment;
 
 #[derive(Clone, Copy)]
