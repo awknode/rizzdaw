@@ -178,7 +178,7 @@ impl Studio {
             .first()
             .and_then(|t| t.clips().get(clip))
             .map_or(0, |c| c.start().get());
-        Self {
+        let mut s = Self {
             dock: Default::default(),
             paths,
             link: Default::default(),
@@ -237,7 +237,14 @@ impl Studio {
             null,
             pending: 0,
             notice: String::new(),
-        }
+        };
+        // Adopt the opened file as the save target at every entry point —
+        // startup, CLI and session opens alike — so open, edit, Ctrl+S saves
+        // in place. Adoption verifies the bytes and fails closed for
+        // interchange input, read-only files, aliases and recovery artifacts,
+        // which keep the explicit Save As flow.
+        s.target = rizzdaw_rune::controller::save::SaveTarget::adopt(&s.song.ctl).ok();
+        s
     }
 
     fn run(&mut self, cmd: impl FnOnce(&mut Controller) -> anyhow::Result<()>) {

@@ -1,5 +1,4 @@
 use super::{Controller, Palette, Score, Studio, Style};
-use rizzdaw_rune::controller::save::SaveTarget;
 use rizzdaw_rune::design::{Accent, Direction, tooltip, tooltip_keys};
 use rune::{CloseResponse, El, FileDialogOptions, QuitResponse, Tx, el};
 use std::path::PathBuf;
@@ -217,13 +216,8 @@ impl Studio {
                 *self = Studio::new(song);
                 self.settings.reduced = reduced;
                 self.settings.hide_overview = hide;
-                // Adopt the opened file as the save target, not only new
-                // projects: a musician expects open, edit, Ctrl+S to save in
-                // place. Adoption is verified — it re-reads the file, pins it
-                // against outside writers and fails closed for interchange
-                // input, read-only files and migrated documents, which keep
-                // the explicit Save As flow.
-                self.target = SaveTarget::adopt(&self.song.ctl).ok();
+                // The constructor adopts the verified save target at every
+                // entry point; nothing further is needed here.
                 // Theme/accent are application preferences, not part of the
                 // project being opened; keep the user's current choices across
                 // the session reset even if layout.json has not flushed yet.

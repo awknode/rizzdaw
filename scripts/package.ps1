@@ -59,7 +59,7 @@ try {
             # dedicated target dir and copy from exactly that output, so a
             # caller's CARGO_TARGET_DIR or stale default target cannot leak in.
             $runeTarget = Join-Path $targetDir 'rune-package'
-            $runeFlags = @('--locked','--release','--manifest-path',(Join-Path $root 'experimental/rune/Cargo.toml'),'--bin','studio','--target-dir',$runeTarget)
+            $runeFlags = @('--locked','--target',$triple,'--release','--manifest-path',(Join-Path $root 'experimental/rune/Cargo.toml'),'--bin','studio','--target-dir',$runeTarget)
             if ($Offline) { $runeFlags += '--offline' }
             & cargo build @runeFlags
             if ($LASTEXITCODE -ne 0) { throw 'Rune studio release build failed' }
@@ -67,7 +67,7 @@ try {
             foreach ($name in 'rizzdaw','rizzdaw-cli') {
                 Copy-Item -LiteralPath (Join-Path $targetDir "$triple/release/$name$suffix") -Destination $tmp
             }
-            Copy-Item -LiteralPath (Join-Path $runeTarget "release/studio$suffix") -Destination $tmp
+            Copy-Item -LiteralPath (Join-Path $runeTarget "$triple/release/studio$suffix") -Destination $tmp
             # Include the editable song and the matching action recipe. Use
             # tracked inputs only: a developer may have local renders or edits.
             $guideDir = New-Item -ItemType Directory -Path (Join-Path $tmp 'docs')
@@ -102,8 +102,9 @@ try {
             }
             $demoDir = New-Item -ItemType Directory -Path (Join-Path $tmp 'examples/afterglow') -Force
             Copy-Item -LiteralPath 'examples/glass-ferry.json' -Destination (Join-Path $tmp 'examples')
-            # Include the curated catalog, not local renders or cache files.
-            $factory = @(git ls-files -- examples/factory)
+            # Include the curated catalog, not local renders, cache files or
+            # the development-only generators that produced it.
+            $factory = @(git ls-files -- examples/factory | Where-Object { $_ -notlike '*.py' })
             if ($LASTEXITCODE -ne 0 -or $factory -notcontains 'examples/factory/catalog.json') { throw 'Missing factory catalog' }
             foreach ($rel in $factory) {
                 $entry = Join-Path $tmp $rel
