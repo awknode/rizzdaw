@@ -2875,3 +2875,88 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
     std::fs::write(&path, serde_json::to_string_pretty(&report).unwrap()).unwrap();
     eprintln!("wrote {path}");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn package_output_uses_filesystem_symlink_parent_semantics() {
+    let unique = format!(
+        "forge-package-paths-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let root = std::env::temp_dir().join(unique);
+    let inside = root.join("inside");
+    let outside = root.join("outside");
+    let target = outside.join("target");
+    std::fs::create_dir_all(&inside).unwrap();
+    std::fs::create_dir_all(&target).unwrap();
+    std::os::unix::fs::symlink(&target, inside.join("link")).unwrap();
+
+    let mut module = vec![0; 4096];
+    module[..4].copy_from_slice(b"\x7fELF");
+    module[18..20].copy_from_slice(&0x3eu16.to_le_bytes());
+    module.extend_from_slice(b"GetPluginFactory\0ModuleEntry\0ModuleExit\0");
+    let module_path = inside.join("fake.so");
+    std::fs::write(&module_path, module).unwrap();
+    let report_path = inside.join("report.json");
+    std::fs::write(&report_path, "{}").unwrap();
+    let notices_path = inside.join("notices.md");
+    std::fs::write(&notices_path, "blake3 1\nrustfft 6\nserde_json 1\nvst3 0\n").unwrap();
+
+    let package = concat!(env!("CARGO_MANIFEST_DIR"), "/package.py");
+    let output = std::process::Command::new("python3")
+        .arg(package)
+        .arg("--linux")
+        .arg(&module_path)
+        .arg("--parity-report")
+        .arg(&report_path)
+        .arg("--third-party-notices")
+        .arg(&notices_path)
+        .arg("--output")
+        .arg(inside.join("link").join("..").join("out"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "package failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(outside.join("out/staging/manifest.json").is_file());
+    assert!(!inside.join("out").exists());
+    assert!(!target.join("out").exists());
+
+    let victim = root.join("victim");
+    std::fs::create_dir_all(&victim).unwrap();
+    std::fs::write(victim.join("important"), "keep").unwrap();
+    let leaf = root.join("leaf-output");
+    std::os::unix::fs::symlink(&victim, &leaf).unwrap();
+    let refused = std::process::Command::new("python3")
+        .arg(package)
+        .arg("--linux")
+        .arg(&module_path)
+        .arg("--parity-report")
+        .arg(&report_path)
+        .arg("--third-party-notices")
+        .arg(&notices_path)
+        .arg("--output")
+        .arg(&leaf)
+        .arg("--force")
+        .output()
+        .unwrap();
+    assert!(!refused.status.success());
+    assert_eq!(
+        std::fs::read_to_string(victim.join("important")).unwrap(),
+        "keep"
+    );
+    assert!(
+        std::fs::symlink_metadata(&leaf)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+
+    let _ = std::fs::remove_dir_all(root);
+}
