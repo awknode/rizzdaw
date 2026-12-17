@@ -26,11 +26,8 @@ EXPORTS = {
     "linux": [b"GetPluginFactory", b"ModuleEntry", b"ModuleExit"],
     "windows": [b"GetPluginFactory"],
 }
-DESTINATIONS = {
-    "linux": Path("Contents/x86_64-linux/Forge.so"),
-    "windows": Path("Contents/x86_64-win/Forge.vst3"),
-}
 MAGICS = {"linux": b"\x7fELF", "windows": b"MZ"}
+MODULE_NAMES = {"linux": "Forge.so", "windows": "Forge.vst3"}
 
 
 def sha256(path: Path) -> str:
@@ -56,7 +53,23 @@ def source_commit() -> str:
         return "unknown"
 
 
-def validate_module(path: Path, platform: str) -> None:
+def module_architecture(platform: str, head: bytes) -> str:
+    if platform == "linux":
+        machine = int.from_bytes(head[18:20], "little")
+        architectures = {0x3E: "x86_64", 0xB7: "aarch64"}
+    else:
+        pe = int.from_bytes(head[0x3C:0x40], "little")
+        if len(head) < pe + 6 or head[pe : pe + 4] != b"PE\0\0":
+            raise ValueError("windows module has no valid PE header")
+        machine = int.from_bytes(head[pe + 4 : pe + 6], "little")
+        architectures = {0x8664: "x86_64", 0xAA64: "arm64"}
+    try:
+        return architectures[machine]
+    except KeyError as error:
+        raise ValueError(f"unsupported {platform} module architecture 0x{machine:x}") from error
+
+
+def validate_module(path: Path, platform: str) -> str:
     if not path.is_file():
         raise ValueError(f"{platform} module does not exist: {path}")
     needles = EXPORTS[platform]
@@ -64,12 +77,17 @@ def validate_module(path: Path, platform: str) -> None:
     overlap = max(len(name) for name in needles) - 1
     tail = b""
     with path.open("rb") as handle:
-        magic = handle.read(len(MAGICS[platform]))
-        if magic != MAGICS[platform]:
+        head = handle.read(4096)
+        if not head.startswith(MAGICS[platform]):
             raise ValueError(f"{platform} module has the wrong binary format: {path}")
-        tail = magic
+        try:
+            architecture = module_architecture(platform, head)
+        except ValueError as error:
+            raise ValueError(f"{path}: {error}") from error
+        first = True
         while remaining:
-            chunk = handle.read(1024 * 1024)
+            chunk = head if first else handle.read(1024 * 1024)
+            first = False
             if not chunk:
                 break
             haystack = tail + chunk
@@ -78,16 +96,19 @@ def validate_module(path: Path, platform: str) -> None:
     if remaining:
         missing = sorted(name.decode() for name in remaining)
         raise ValueError(f"{platform} module is missing exports {missing}: {path}")
+    return architecture
 
 
 def copy_module(staging: Path, source: Path, platform: str) -> dict:
-    validate_module(source, platform)
-    destination = staging / "Forge.vst3" / DESTINATIONS[platform]
+    architecture = validate_module(source, platform)
+    relative = Path(f"Contents/{architecture}-{platform}") / MODULE_NAMES[platform]
+    destination = staging / "Forge.vst3" / relative
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, destination)
     return {
         "source": str(source),
-        "bundle_path": str(DESTINATIONS[platform]).replace(os.sep, "/"),
+        "architecture": architecture,
+        "bundle_path": str(relative).replace(os.sep, "/"),
         "sha256": sha256(source),
         "bytes": source.stat().st_size,
     }
