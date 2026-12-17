@@ -95,7 +95,6 @@ mod tests {
             warnings,
             browser_import: None,
             forge_job: None,
-            seek_target_samples: None,
         };
         Ok((ctl, backend))
     }

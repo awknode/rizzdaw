@@ -273,32 +273,15 @@ impl DocumentController {
     /// acknowledged the pinned plan's generation (never rendered, mid-edit
     /// submission, or replacement in flight), the device is bypassed or has no
     /// live instance, the span is invalid, or no target was ever rendered at
-    /// the current base. This is a *last observed* marker — a seek within one
-    /// generation can leave it stale during compensation padding — so the
-    /// caller must additionally hide it across stop and transport jumps.
-    /// Submission of a plan is never sufficient for display.
+    /// the current base. The rolling receipt separates live writes from stale
+    /// ones across seeks and plan swaps by construction, so no positional
+    /// margin or generation comparison is needed here. Submission of a plan
+    /// is never sufficient for display.
     pub fn builtin_modulation_observed(&self, device: DeviceId, key: &str) -> Option<f32> {
-        let installed = self.audio.handle.installed_generation()?;
-        let plan = &self.audio.plan;
-        if plan.generation() != installed {
-            return None;
-        }
-        // Same-plan seek staleness: the observation mailbox survives seeks,
-        // and transport position advances through the zero-PCM compensation
-        // padding, so neither generation nor position alone can separate a
-        // pre-seek write from a fresh one. Hide the marker until the playhead
-        // has rolled past the seek target by the plan's output latency plus
-        // two blocks — the first aligned span at the new position must have
-        // been written by then. Over-hiding briefly is safe (absent rather
-        // than stale); under-hiding is the defect.
-        if let Some(target) = self.seek_target_samples {
-            let margin = plan.output_latency() as i64 + 2 * plan.config().max_block as i64;
-            let position = self.audio.handle.status().snapshot().position_samples;
-            if position < target + margin {
-                return None;
-            }
-        }
-        let reading = plan.modulation_reading(device, key)?;
+        let reading = self
+            .audio
+            .handle
+            .live_modulation(&self.audio.plan, device, key)?;
         let plain = reading.target_plain?;
         plain.is_finite().then(|| reading.desc.normalize(plain))
     }
@@ -372,6 +355,64 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+    }
+
+    /// Deterministic driven playback for the modulation fixture: a fake
+    /// backend renders exactly when the test drives it, so ordering
+    /// assertions are never timing races.
+    fn fake_modulated_controller(
+        tag: &str,
+    ) -> Result<(
+        Folder,
+        DocumentController,
+        rizz_audio_io::fake::FakeBackend,
+        DeviceId,
+    )> {
+        use rizz_audio_io::fake::{FakeBackend, FakeDevice};
+
+        let (dir, path, device) = modulated_fixture(tag)?;
+        let loaded = crate::controller::project::load(&path)?;
+        let backend = FakeBackend::new();
+        backend.add_device(FakeDevice::new("test", "Test"));
+        backend.set_default(Some("test"));
+        let mut warnings = Vec::new();
+        let audio = crate::controller::Audio::with_backend(
+            &loaded.document,
+            &path,
+            false,
+            &mut warnings,
+            Box::new(backend.clone()),
+        )?;
+        let ctl = DocumentController {
+            auto_crossfade: false,
+            import_remaining: 256 << 20,
+            audio,
+            history: crate::controller::History::new(loaded.document.clone()),
+            source: std::path::absolute(&path)?,
+            extensions: loaded.extensions,
+            warnings,
+            browser_import: None,
+            forge_job: None,
+        };
+        Ok((dir, ctl, backend, device))
+    }
+
+    fn drive_until_observed(
+        ctl: &DocumentController,
+        backend: &rizz_audio_io::fake::FakeBackend,
+        device: DeviceId,
+        renders: usize,
+    ) -> bool {
+        for _ in 0..renders {
+            let _ = backend.render(512);
+            if ctl
+                .builtin_modulation_observed(device, "threshold_db")
+                .is_some()
+            {
+                return true;
+            }
+        }
+        false
     }
 
     #[test]
@@ -452,7 +493,6 @@ mod tests {
             warnings,
             browser_import: None,
             forge_job: None,
-            seek_target_samples: None,
         };
         // Steady state first: play and drive callbacks until the engine
         // acknowledges the plan and the LFO writes spans. Fully deterministic —
@@ -499,8 +539,8 @@ mod tests {
         );
 
         // Drive the callback that installs the newest plan: the marker returns
-        // once spans render under the acknowledged generation. The seek margin
-        // additionally clears itself as position advances.
+        // once spans render under the acknowledged generation and the receipt
+        // re-admits fresh spans after the intervening seek.
         let mut returned = false;
         for _ in 0..64 {
             let _ = backend.render(512);
@@ -513,6 +553,80 @@ mod tests {
             }
         }
         assert!(returned, "marker never returned after acknowledgment");
+        Ok(())
+    }
+
+    #[test]
+    fn modulation_observed_hides_immediately_on_backward_seek() -> Result<()> {
+        // T-300 adapter: the rolling receipt invalidates on the accepted seek
+        // command itself — no positional margin — so a backward seek hides the
+        // marker before the playhead moves anywhere, and fresh aligned spans
+        // re-admit it.
+        let (_dir, mut ctl, backend, device) = fake_modulated_controller("bseek")?;
+        ctl.play()?;
+        assert!(
+            drive_until_observed(&ctl, &backend, device, 64),
+            "marker never appeared during initial playback"
+        );
+        ctl.seek(960 * 2)?;
+        assert!(
+            ctl.builtin_modulation_observed(device, "threshold_db")
+                .is_none(),
+            "pre-seek observation survived the backward seek command"
+        );
+        assert!(
+            drive_until_observed(&ctl, &backend, device, 64),
+            "marker never returned after spans rendered at the seek destination"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn modulation_observed_reappears_inside_loop_shorter_than_former_margin() -> Result<()> {
+        // T-300 adapter: the retired margin was output latency plus two blocks
+        // of samples past the seek target. A loop shorter than that span never
+        // let the playhead roll past it before wrapping, so the marker hid for
+        // the rest of the loop. The receipt admits fresh aligned spans without
+        // any positional arithmetic, so the marker must return even here.
+        let (_dir, mut ctl, backend, device) = fake_modulated_controller("loop")?;
+        // 48 ticks at 120 BPM is 1,200 samples — inside the former margin for
+        // any output latency above a few blocks.
+        ctl.set_loop(Some((0, 48)), true)?;
+        ctl.play()?;
+        assert!(
+            drive_until_observed(&ctl, &backend, device, 64),
+            "marker never appeared during initial looped playback"
+        );
+        ctl.seek(0)?;
+        assert!(
+            ctl.builtin_modulation_observed(device, "threshold_db")
+                .is_none(),
+            "pre-seek observation survived the seek into the short loop"
+        );
+        assert!(
+            drive_until_observed(&ctl, &backend, device, 96),
+            "marker never reappeared inside a loop shorter than the former margin"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn modulation_observed_hides_on_stop() -> Result<()> {
+        // T-300 adapter: stop is an accepted transport command, so the receipt
+        // invalidates immediately and the marker must not represent playback
+        // that is no longer audible.
+        let (_dir, mut ctl, backend, device) = fake_modulated_controller("stop")?;
+        ctl.play()?;
+        assert!(
+            drive_until_observed(&ctl, &backend, device, 64),
+            "marker never appeared during initial playback"
+        );
+        ctl.stop()?;
+        assert!(
+            ctl.builtin_modulation_observed(device, "threshold_db")
+                .is_none(),
+            "observed marker still displayed after stop"
+        );
         Ok(())
     }
 

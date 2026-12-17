@@ -115,7 +115,6 @@ impl std::ops::Deref for History {
 
 /// Non-RT owner. Keep the document private so the graph cannot fall behind edits.
 pub struct DocumentController {
-    seek_target_samples: Option<i64>,
     auto_crossfade: bool,
     audio: Audio,
     history: History,
@@ -207,7 +206,6 @@ impl DocumentController {
             import_remaining,
             browser_import: None,
             forge_job: None,
-            seek_target_samples: None,
         })
     }
 
@@ -256,11 +254,6 @@ impl DocumentController {
             "seek out of range"
         );
         self.audio.send(TransportCmd::Seek(pos))?;
-        // Telemetry freshness: the modulation observation mailbox survives a
-        // same-plan seek, so readings stay pre-seek through the compensation
-        // padding. builtin_modulation_observed hides them until the playhead
-        // has rolled past this target by the latency-plus-block margin.
-        self.seek_target_samples = Some(samples.get());
         Ok(())
     }
 
