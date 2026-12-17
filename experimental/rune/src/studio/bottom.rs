@@ -21,6 +21,7 @@ pub fn toggle(s: &mut Studio) {
 pub fn select(s: &mut Studio, tab: BottomTab) {
     let was = s.layout.bottom_open && s.layout.bottom_tab == tab;
     s.layout.bottom_tab = tab;
+    s.bottom_tab_cursor = None;
     s.layout.bottom_open = true;
     s.layout.mark();
     if s.page != Page::Arrange {
@@ -50,8 +51,14 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .size(w, h)
         .fill(p.panel)
         .child(el().size(w, 1.).fill(p.dim).absolute(0., 0.).a11y_hidden());
+    // The three tabs form one roving keyboard stop: exactly one — the cursor —
+    // is focusable at a time, Left/Right move the cursor without activating,
+    // and Enter or Space activates the focused tab. All three named controls
+    // stay in the tree with their click actions unchanged.
+    let active_index = tab_index(tab);
+    let cursor_index = s.bottom_tab_cursor.map_or(active_index, tab_index);
     let mut x = 10.0 * u;
-    for t in BottomTab::ALL {
+    for (i, t) in BottomTab::ALL.into_iter().enumerate() {
         let tip = match t {
             BottomTab::Editor => "Show the selected clip editor",
             BottomTab::Mixer => "Show the mixer in the bottom panel",
@@ -59,13 +66,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         };
         tree = tree.child(
             tooltip(
-                p.control(
-                    &format!("bottom-tab-{}", t.name().to_lowercase()),
-                    t.name(),
-                    84.,
-                    t == tab,
-                    move |s| select_keep(s, t),
-                ),
+                p.control(&tab_key_name(t), t.name(), 84., t == tab, move |s| {
+                    select_keep(s, t)
+                })
+                .focusable(i == cursor_index)
+                .on_key(tab_group_key),
                 tip,
             )
             .absolute(x, 5.0 * u),
@@ -167,7 +172,57 @@ pub fn select_keep_editor(s: &mut Studio) {
 
 fn select_keep(s: &mut Studio, tab: BottomTab) {
     s.layout.bottom_tab = tab;
+    s.bottom_tab_cursor = None;
     s.layout.mark();
+}
+
+fn tab_index(tab: BottomTab) -> usize {
+    BottomTab::ALL.iter().position(|&t| t == tab).unwrap_or(0)
+}
+
+fn tab_key_name(tab: BottomTab) -> String {
+    format!("bottom-tab-{}", tab.name().to_lowercase())
+}
+
+/// Roving-cursor key handling shared by the three bottom tabs: Left/Right
+/// move the cursor (and focus) without activating, Enter or Space activates
+/// the focused tab. Unmodified keys only — Shift+Tab and chords fall through
+/// to focus traversal and shortcuts.
+fn tab_group_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if event.mods.cmd || event.mods.alt || event.mods.ctrl || event.mods.logo || event.mods.shift {
+        return false;
+    }
+    let active = tab_index(s.layout.bottom_tab);
+    let cursor = s.bottom_tab_cursor.map_or(active, tab_index);
+    let activate = |s: &mut Studio| {
+        select_keep(s, BottomTab::ALL[cursor]);
+    };
+    match event.key {
+        rune::Key::Left | rune::Key::Right => {
+            let n = BottomTab::ALL.len();
+            let next = if event.key == rune::Key::Left {
+                (cursor + n - 1) % n
+            } else {
+                (cursor + 1) % n
+            };
+            let tab = BottomTab::ALL[next];
+            s.bottom_tab_cursor = Some(tab);
+            tx.focus(tab_key_name(tab), true);
+            tx.instant();
+            true
+        }
+        rune::Key::Enter => {
+            activate(s);
+            tx.instant();
+            true
+        }
+        rune::Key::Text(ref key) if key == " " => {
+            activate(s);
+            tx.instant();
+            true
+        }
+        _ => false,
+    }
 }
 
 /// The editor tab follows the selection: MIDI clips get the piano roll,
@@ -819,6 +874,80 @@ mod tests {
             s.follow_tick(tx);
             assert_eq!(s.left, before, "visible playhead never moves the scroll");
         });
+        Ok(())
+    }
+    fn key(rt: &mut Runtime<Studio>, k: rune::Key) {
+        let event = rune::KeyEvent::from(k);
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+    }
+
+    fn focused_key(rt: &Runtime<Studio>) -> Option<String> {
+        let tree = rt.accessibility_tree();
+        tree.nodes
+            .iter()
+            .find(|(id, _)| *id == tree.focus)
+            .and_then(|(_, node)| node.author_id().map(str::to_owned))
+    }
+
+    #[test]
+    fn bottom_tabs_are_one_roving_keyboard_stop() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.0);
+        // Exactly one tab — the active one initially — is a keyboard stop.
+        let focusable = |rt: &Runtime<Studio>| {
+            rt.elements()
+                .into_iter()
+                .filter(|e| {
+                    e.key
+                        .as_deref()
+                        .is_some_and(|k| k.starts_with("bottom-tab-") && k != "bottom-tab-height")
+                        && e.focusable
+                })
+                .count()
+        };
+        assert_eq!(focusable(&rt), 1, "the three tabs cost one keyboard stop");
+        assert!(
+            rt.elements()
+                .into_iter()
+                .any(|e| e.key.as_deref() == Some("bottom-tab-editor") && e.focusable),
+            "the active tab is the initial stop"
+        );
+        // All three stay present by name.
+        for key in [
+            "bottom-tab-editor",
+            "bottom-tab-mixer",
+            "bottom-tab-devices",
+        ] {
+            assert!(rt.find(key).is_some(), "{key} remains named in the tree");
+        }
+        // Roving moves focus without activating.
+        rt.update(|_, tx| tx.focus("bottom-tab-editor", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Right);
+        assert_eq!(
+            focused_key(&rt).as_deref(),
+            Some("bottom-tab-mixer"),
+            "Right moves focus to the next tab"
+        );
+        assert_eq!(
+            rt.state.layout.bottom_tab,
+            BottomTab::Editor,
+            "roving does not activate"
+        );
+        assert_eq!(focusable(&rt), 1, "still exactly one stop while roving");
+        // Enter activates the focused tab.
+        key(&mut rt, rune::Key::Enter);
+        assert_eq!(rt.state.layout.bottom_tab, BottomTab::Mixer);
+        // Roving wraps around the ends: mixer → devices → editor.
+        key(&mut rt, rune::Key::Right);
+        key(&mut rt, rune::Key::Right);
+        assert_eq!(
+            focused_key(&rt).as_deref(),
+            Some("bottom-tab-editor"),
+            "cursor wraps circularly past the last tab"
+        );
         Ok(())
     }
 }

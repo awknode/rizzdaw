@@ -129,6 +129,9 @@ pub struct Studio {
     left: f32,
     zoom: usize,
     layout: layout::Layout,
+    /// Roving cursor of the bottom-tab group; `None` follows the active tab.
+    /// Runtime-only — never persisted.
+    bottom_tab_cursor: Option<layout::BottomTab>,
     /// Live handles of open floating windows, keyed by panel; runtime-only.
     float_handles: std::collections::HashMap<&'static str, rune::WindowHandle>,
     /// Startup work-area fit; runtime-only, evaluated once.
@@ -219,6 +222,7 @@ impl Studio {
             left: 0.,
             zoom: 1,
             layout,
+            bottom_tab_cursor: None,
             float_handles: std::collections::HashMap::new(),
             fit: fit::State::default(),
             cursor: Live::new([0., 0.]),
@@ -877,7 +881,7 @@ fn main() -> anyhow::Result<()> {
     // never load real layout state, so this is a no-op there.
     let main_placement = state.layout.placement_main.map(float::decode_placement_pub);
     let app = AppSpec {
-        min_size: Some((1100., 620.)),
+        min_size: Some((640., 400.)),
         poll: Some(poll),
         on_key: Some(studio_key),
         scenes: &[

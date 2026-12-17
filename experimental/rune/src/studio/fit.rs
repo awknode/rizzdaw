@@ -1,6 +1,6 @@
 //! Work-area-aware main-window sizing at startup/restore.
 //!
-//! The design floor (`min_size` 1100x620) and the first-run size (1440x900) both
+//! The design floor (`min_size` 640x400) and the first-run size (1440x900) both
 //! assume a desktop monitor. On a small or scaled display — a 1366x768 laptop at
 //! 150% logical-scales to a 910x512 work area — the window opens larger than the
 //! screen and the enforced minimum keeps the user from ever shrinking it into
@@ -18,7 +18,7 @@ use rune::Tx;
 
 /// The design minimum the window was specified with; the runtime floor never
 /// exceeds the work area, and never grows past this either.
-pub const DESIGN_MIN: (f32, f32) = (1100.0, 620.0);
+pub const DESIGN_MIN: (f32, f32) = (640.0, 400.0);
 
 /// Runtime fit state: evaluated once, on the first settled main-window
 /// placement that carries a work area.
@@ -149,11 +149,19 @@ mod tests {
     }
 
     #[test]
-    fn minimum_clamps_to_small_work_area() {
-        // The 1100x620 design floor cannot fit a 910x512 work area: the runtime
-        // floor must come down to what the monitor can show, per-axis.
+    fn compact_laptop_work_area_keeps_the_design_floor() {
+        // The compact-tier design floor fits a 910x512 logical work area
+        // outright: no clamping is needed for the documented small-laptop case.
         let d = decide((910.0, 512.0), work(910.0, 512.0));
-        assert_eq!(d.min_size, (910.0, 512.0));
+        assert_eq!(d.min_size, DESIGN_MIN);
+    }
+
+    #[test]
+    fn minimum_clamps_below_the_design_floor() {
+        // Genuinely tiny work areas — extreme scaling or a ribbon display —
+        // still pull the runtime floor down per-axis to what the monitor shows.
+        let d = decide((500.0, 300.0), work(500.0, 300.0));
+        assert_eq!(d.min_size, (500.0, 300.0));
     }
 
     #[test]
@@ -161,7 +169,7 @@ mod tests {
         // Wide-but-short work area (a rotated or ribbon display): width keeps
         // the design floor, height clamps.
         let d = decide((1100.0, 620.0), work(1920.0, 400.0));
-        assert_eq!(d.min_size, (1100.0, 400.0));
+        assert_eq!(d.min_size, (DESIGN_MIN.0, 400.0));
     }
 
     #[test]
@@ -170,7 +178,7 @@ mod tests {
         // the work-area size, not where the desktop starts.
         let d = decide((1440.0, 900.0), ((-1920.0, 0.0), (910.0, 512.0)));
         assert!(d.resize.is_some());
-        assert_eq!(d.min_size, (910.0, 512.0));
+        assert_eq!(d.min_size, DESIGN_MIN);
     }
 
     #[test]
