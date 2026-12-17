@@ -238,7 +238,16 @@ fn frame(s: &Studio, w: f32, h: f32, panel: Panel, content: El) -> El {
 }
 
 fn mixer_poll(s: &mut Studio, _dt: f64, tx: &mut Tx) -> bool {
-    mix::poll(s, tx)
+    let finished = mix::poll(s, tx);
+    // Strip-meter ballistics advance inside the view build, which only re-runs
+    // when this window repaints. The main window's playback loop updates the
+    // shared telemetry but does not by itself repaint shared windows, so the
+    // float must keep waking at console rate or its meters freeze mid-playback.
+    if s.playing || s.pending > 0 {
+        tx.wake_after(std::time::Duration::from_millis(16));
+        return true;
+    }
+    finished
 }
 
 fn browser_poll(s: &mut Studio, _dt: f64, tx: &mut Tx) -> bool {

@@ -525,18 +525,30 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     s.pending = s.pending.saturating_sub(1);
     s.frame = Some(info);
     if s.playing || s.pending > 0 {
-        tx.wake_after(std::time::Duration::from_millis(if s.page == Page::Mixer {
-            // Thirty Hz keeps meter attack and peak-hold motion visibly smooth
-            // without continuously repainting the virtualized console faster
-            // than its measured release cost justifies.
-            33
-        } else {
-            24
-        }));
+        tx.wake_after(std::time::Duration::from_millis(
+            if s.page == Page::Mixer
+                || (s.bottom_tab_visible(layout::BottomTab::Mixer) && !s.layout.float_mixer)
+            {
+                16
+            } else {
+                24
+            },
+        ));
     } else if !s.null {
         tx.wake_after(std::time::Duration::from_millis(550));
     }
-    finished || was != s.playing || matches!(s.page, Page::Mixer | Page::Settings)
+    // Strip-meter ballistics advance inside the view build, so any surface
+    // showing mixer meters must keep repainting while transport runs. The
+    // full-page console already repaints unconditionally; the docked bottom
+    // mixer on the arrange page needs the same treatment or its meters freeze
+    // mid-playback. Floated mixers wake themselves (see float::mixer_poll).
+    let docked_mixer_playing = (s.playing || s.pending > 0)
+        && s.bottom_tab_visible(layout::BottomTab::Mixer)
+        && !s.layout.float_mixer;
+    finished
+        || was != s.playing
+        || docked_mixer_playing
+        || matches!(s.page, Page::Mixer | Page::Settings)
 }
 
 /// Zone reflow spring: panel opens/closes and layout reflows ease over ~0.3s
