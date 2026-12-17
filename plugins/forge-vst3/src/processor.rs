@@ -432,6 +432,21 @@ impl IAudioProcessorTrait for Plugin {
         if frames < 0 || data.symbolicSampleSize != FLOAT {
             return kInvalidArgument;
         }
+        if frames == 0 {
+            // Hosts may flush parameter queues with a zero-frame, bufferless
+            // process call. Consume that queue without requiring audio buses.
+            let Ok(mut shared) = self.shared.try_lock() else {
+                return kResultFalse;
+            };
+            let render = &mut shared.render;
+            render.automation.reset(&self.params);
+            unsafe { parse_automation(data.inputParameterChanges, &mut render.automation, 0) };
+            for (index, param) in self.params.iter().enumerate() {
+                let value = render.automation.final_value(index, 0);
+                param.store(value.to_bits(), Relaxed);
+            }
+            return kResultOk;
+        }
         let Some((left_ptr, right_ptr)) = (unsafe { stereo_output(data) }) else {
             return kInvalidArgument;
         };
@@ -452,15 +467,6 @@ impl IAudioProcessorTrait for Plugin {
         let render = &mut shared.render;
         render.automation.reset(&self.params);
         unsafe { parse_automation(data.inputParameterChanges, &mut render.automation, frames) };
-        if frames == 0 {
-            for (index, param) in self.params.iter().enumerate() {
-                let value = render.automation.final_value(index, 0);
-                param.store(value.to_bits(), Relaxed);
-            }
-            left.fill(0.);
-            right.fill(0.);
-            return kResultOk;
-        }
         if frames as usize > render.positions.len() {
             return kInvalidArgument;
         }

@@ -833,6 +833,30 @@ fn parameter_queue_drives_sample_accurate_sustain_and_panic() {
 }
 
 #[test]
+fn zero_frame_bufferless_process_flushes_parameter_queues() {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        let ctrl = c.cast::<IEditController>().unwrap();
+        prepare(&c, &p, 256);
+        let automation = changes(ID_FILTER1_CUTOFF, &[(0, 0.25)]);
+        let mut data = ProcessData {
+            numSamples: 0,
+            numOutputs: 0,
+            outputs: null_mut(),
+            inputParameterChanges: automation.as_ptr(),
+            symbolicSampleSize: FLOAT,
+            ..zeroed()
+        };
+        assert_eq!(p.process(&mut data), kResultOk);
+        assert_eq!(ctrl.getParamNormalized(ID_FILTER1_CUTOFF), 0.25);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn unsorted_host_events_are_ordered_without_changing_same_sample_order() {
     unsafe {
         let render = |ordered: bool| {
