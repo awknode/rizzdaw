@@ -185,15 +185,18 @@ the deterministic midpoint of that preset's key range, cycles velocities
 0.25/0.5/0.75/1.0 and rotates through 44.1, 48, 88.2, 96 and 192 kHz. The
 first case covers fresh activation; subsequent cases intentionally reuse one
 instance through processing teardown/reactivation and compare against the same
-canonical live reset in the reference node. The suite also checks bit-identical
+canonical live reset in the reference node. The original five historical
+256-frame control tuples are retained additively in a separate fresh-instance
+batch with distinct report names. The suite also checks bit-identical
 output across variable block sizes and emits a machine-readable report at
 `plugins/forge-vst3/target/forge-parity-report.json`. The report includes the
 source commit, dirty-tree flag, runtime/registry/preset fingerprints, matrix
 coverage metadata, supported and unsupported parameter classifications, the
 bitwise audio results, compatibility coverage and a clearly-labelled debug-only
 adapter-overhead measurement. Future M3 work must expand the remaining matrix
-over additional keys/velocities, parameter motion, pitch bend, sustain, panic,
-transport loops and offline/realtime modes, with release-performance evidence.
+over additional keys/velocities, denser parameter-motion sequences, pitch bend,
+sustain, panic, transport loops and offline/realtime modes, with
+release-performance evidence.
 A parity failure is release blocking unless it is explicitly classified as a
 host-boundary representation difference and the conversion is tested.
 
@@ -224,7 +227,9 @@ Implemented and covered by the embedded host harness:
 - no allocator calls in the guarded audio callback;
 - bitwise plugin-versus-shared-runtime parity for the initial factory case,
   every canonical factory preset across deterministic key/velocity/sample-rate
-  matrix cases, host project position and sample-offset cutoff automation.
+  matrix cases, the five historical control tuples in fresh instances, all
+  seven live matrix destinations plus wheel/pressure/bend under sample-offset
+  automation, host project position and cutoff/bend automation audibility.
 
 Not complete; these remain release blockers or later-milestone items:
 
@@ -234,8 +239,9 @@ Not complete; these remain release blockers or later-milestone items:
 - the full canonical parameter registry is not exposed yet;
 - a professional editor and preset browser UI are not implemented;
 - the complete multidimensional M3 parity matrix does not exist yet; the
-  factory catalog is covered, but parameter motion, expression, transport-loop
-  and broader key/velocity combinations remain incomplete;
+  factory catalog and basic live-destination motion are covered, but denser
+  parameter motion, expression, transport-loop and broader key/velocity
+  combinations remain incomplete;
 - host transport-loop edge cases, note expression, MPE and per-note controllers
   are not implemented;
 - structural patch controls are not continuous host automation yet; patch

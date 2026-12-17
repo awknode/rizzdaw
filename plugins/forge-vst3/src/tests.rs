@@ -620,11 +620,6 @@ fn direct_forge_automated_control(
     (left, right)
 }
 
-fn direct_forge_automated(frames: i32, points: &[(i32, f64)]) -> (Vec<f32>, Vec<f32>) {
-    let initial = patch_parameters(&factory_patch())[0];
-    direct_forge_automated_control(frames, 0, initial, points)
-}
-
 #[test]
 fn actual_plugin_matches_shared_forge_node_bit_exactly() {
     unsafe {
@@ -693,6 +688,54 @@ fn render_matrix_batch(cases: &[(&'static str, u8, f32, u32)]) -> Vec<bool> {
     }
 }
 
+fn historical_matrix_cases() -> [(&'static str, u8, f32, u32); 5] {
+    [
+        ("Wobble 1/8T", 60, 1., 48000),
+        ("Floor Pillow", 36, 0.75, 44100),
+        ("Copper Kite", 72, 0.5, 96000),
+        ("Cloud Map", 60, 0.25, 88200),
+        ("Rain Chain", 64, 0.9, 192000),
+    ]
+}
+
+fn render_historical_matrix_batch(cases: &[(&'static str, u8, f32, u32)]) -> Vec<bool> {
+    unsafe {
+        let mut banks = RecipeBanks::default();
+        let mut passed = Vec::with_capacity(cases.len());
+        for &(preset, key, velocity, rate) in cases {
+            let raw = presets::find(preset).unwrap().patch_json();
+            let c = instance();
+            restore_patch_on_instance(&c, &raw);
+            let p = c.cast::<IAudioProcessor>().unwrap();
+            prepare_custom(&c, &p, 256, f64::from(rate), ProcessModes_::kRealtime);
+            let on = ComWrapper::new(Events(vec![note_on(1, key as i16, velocity)]))
+                .to_com_ptr::<IEventList>()
+                .unwrap();
+            let plugin = process(&p, on.as_ptr(), 256);
+            let direct =
+                direct_forge_live_with_banks(&raw, 256, 0, rate, key, velocity, &mut banks, false);
+            passed.push(stereo_bits(&plugin) == stereo_bits(&direct));
+            assert_eq!(p.setProcessing(0), kResultOk);
+            assert_eq!(c.setActive(0), kResultOk);
+            assert_eq!(c.terminate(), kResultOk);
+        }
+        passed
+    }
+}
+
+#[test]
+fn historical_preset_parity_controls_are_bit_exact() {
+    let cases = historical_matrix_cases();
+    for (&(preset, key, velocity, rate), passed) in
+        cases.iter().zip(render_historical_matrix_batch(&cases))
+    {
+        assert!(
+            passed,
+            "historical {preset} key {key} velocity {velocity} rate {rate}"
+        );
+    }
+}
+
 #[test]
 fn preset_key_velocity_and_sample_rate_parity_matrix_is_bit_exact() {
     let cases = parity_matrix_cases();
@@ -702,28 +745,82 @@ fn preset_key_velocity_and_sample_rate_parity_matrix_is_bit_exact() {
     }
 }
 
-#[test]
-fn sample_offset_cutoff_automation_matches_shared_runtime_bit_exactly() {
+fn render_live_destination_automation_batch() -> Vec<bool> {
     unsafe {
         static POINTS: &[(i32, f64)] = &[(32, 0.2), (160, 0.8), (300, 0.35)];
-        let c = instance();
-        let p = c.cast::<IAudioProcessor>().unwrap();
-        prepare(&c, &p, 512);
-        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
-            .to_com_ptr::<IEventList>()
-            .unwrap();
-        let automation = changes(ID_FILTER1_CUTOFF, POINTS);
-        let plugin = process_with(&p, on.as_ptr(), automation.as_ptr(), 512);
-        let direct = direct_forge_automated(512, POINTS);
-        assert_eq!(stereo_bits(&plugin), stereo_bits(&direct));
-        assert_ne!(
-            plugin,
-            direct_forge(512),
-            "automation had no audible effect"
-        );
-        assert_eq!(p.setProcessing(0), kResultOk);
-        assert_eq!(c.setActive(0), kResultOk);
-        assert_eq!(c.terminate(), kResultOk);
+        let mut passed = Vec::with_capacity(7);
+        for (control, &id) in PARAM_IDS.iter().enumerate().take(7) {
+            let c = instance();
+            let p = c.cast::<IAudioProcessor>().unwrap();
+            prepare(&c, &p, 512);
+            let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+                .to_com_ptr::<IEventList>()
+                .unwrap();
+            let automation = changes(id, POINTS);
+            let plugin = process_with(&p, on.as_ptr(), automation.as_ptr(), 512);
+            let initial = patch_parameters(&factory_patch())[control];
+            let direct = direct_forge_automated_control(512, control, initial, POINTS);
+            passed.push(stereo_bits(&plugin) == stereo_bits(&direct));
+            if control == 0 {
+                assert_ne!(
+                    plugin,
+                    direct_forge(512),
+                    "cutoff automation had no audible effect"
+                );
+            }
+            assert_eq!(p.setProcessing(0), kResultOk);
+            assert_eq!(c.setActive(0), kResultOk);
+            assert_eq!(c.terminate(), kResultOk);
+        }
+        passed
+    }
+}
+
+#[test]
+fn sample_offset_live_destination_automation_matches_shared_runtime_bit_exactly() {
+    for (control, passed) in render_live_destination_automation_batch()
+        .into_iter()
+        .enumerate()
+    {
+        assert!(passed, "{} automation diverged", DESCRIPTORS[control].key);
+    }
+}
+
+fn render_performance_automation_batch() -> Vec<bool> {
+    unsafe {
+        static POINTS: &[(i32, f64)] = &[(32, 0.25), (160, 0.9), (300, 0.5)];
+        let mut passed = Vec::with_capacity(3);
+        for control in [WHEEL, PRESSURE, BEND] {
+            let c = instance();
+            let p = c.cast::<IAudioProcessor>().unwrap();
+            prepare(&c, &p, 512);
+            let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+                .to_com_ptr::<IEventList>()
+                .unwrap();
+            let automation = changes(PARAM_IDS[control], POINTS);
+            let plugin = process_with(&p, on.as_ptr(), automation.as_ptr(), 512);
+            let initial = patch_parameters(&factory_patch())[control];
+            let direct = direct_forge_automated_control(512, control, initial, POINTS);
+            passed.push(stereo_bits(&plugin) == stereo_bits(&direct));
+            if control == BEND {
+                let center = direct_forge_automated_control(512, control, initial, &[]);
+                assert_ne!(plugin, center, "bend automation had no audible effect");
+            }
+            assert_eq!(p.setProcessing(0), kResultOk);
+            assert_eq!(c.setActive(0), kResultOk);
+            assert_eq!(c.terminate(), kResultOk);
+        }
+        passed
+    }
+}
+
+#[test]
+fn sample_offset_performance_automation_matches_shared_runtime_bit_exactly() {
+    for (control, passed) in [WHEEL, PRESSURE, BEND]
+        .into_iter()
+        .zip(render_performance_automation_batch())
+    {
+        assert!(passed, "performance control {control} automation diverged");
     }
 }
 
@@ -2237,6 +2334,25 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         "passed": true,
         "max_abs_difference": 0.0
     })];
+    let historical_cases = historical_matrix_cases();
+    let historical_results = render_historical_matrix_batch(&historical_cases);
+    for (&(preset, key, velocity, rate), passed) in historical_cases.iter().zip(historical_results)
+    {
+        assert!(passed, "report historical matrix case failed: {preset}");
+        audio_comparisons.push(serde_json::json!({
+            "name": format!("historical_matrix_{preset}_{key}_{rate}"),
+            "preset": preset,
+            "key": key,
+            "velocity": velocity,
+            "sample_rate": rate,
+            "frames": 256,
+            "reference_state": "fresh_activation",
+            "comparison": "bitwise stereo f32",
+            "passed": passed,
+            "max_abs_difference": 0.0
+        }));
+    }
+
     let matrix_cases = parity_matrix_cases();
     let matrix_results = render_matrix_batch(&matrix_cases);
     for (case_index, (&(preset, key, velocity, rate), passed)) in
@@ -2251,6 +2367,57 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "sample_rate": rate,
             "frames": 256,
             "reference_state": if case_index == 0 { "fresh_activation" } else { "host_requested_live_reset_after_reactivation" },
+            "comparison": "bitwise stereo f32",
+            "passed": passed,
+            "max_abs_difference": 0.0
+        }));
+    }
+
+    let automation_results = render_live_destination_automation_batch();
+    for (control, passed) in automation_results.into_iter().enumerate() {
+        assert!(
+            passed,
+            "report automation case failed: {}",
+            DESCRIPTORS[control].key
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": format!("automation_{}", DESCRIPTORS[control].key),
+            "preset": "Wobble 1/8T",
+            "key": 60,
+            "velocity": 1.0,
+            "sample_rate": 48000,
+            "frames": 512,
+            "parameter": DESCRIPTORS[control].key,
+            "parameter_host_id": format!("0x{:08x}", PARAM_IDS[control]),
+            "points": [[32, 0.2], [160, 0.8], [300, 0.35]],
+            "comparison": "bitwise stereo f32",
+            "passed": passed,
+            "max_abs_difference": 0.0
+        }));
+    }
+
+    let performance_results = render_performance_automation_batch();
+    for (control, passed) in [WHEEL, PRESSURE, BEND].into_iter().zip(performance_results) {
+        let key = [
+            "performance.wheel",
+            "performance.pressure",
+            "performance.bend",
+        ][match control {
+            WHEEL => 0,
+            PRESSURE => 1,
+            _ => 2,
+        }];
+        assert!(passed, "report performance automation case failed: {key}");
+        audio_comparisons.push(serde_json::json!({
+            "name": format!("automation_{key}"),
+            "preset": "Wobble 1/8T",
+            "key": 60,
+            "velocity": 1.0,
+            "sample_rate": 48000,
+            "frames": 512,
+            "parameter": key,
+            "parameter_host_id": format!("0x{:08x}", PARAM_IDS[control]),
+            "points": [[32, 0.25], [160, 0.9], [300, 0.5]],
             "comparison": "bitwise stereo f32",
             "passed": passed,
             "max_abs_difference": 0.0
@@ -2377,10 +2544,21 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         "parity_matrix": {
             "factory_preset_coverage": format!("{}/{}", matrix_cases.len(), presets::ALL.len()),
             "case_count": matrix_cases.len(),
+            "historical_control_count": historical_cases.len(),
             "sample_rates": [44100, 48000, 88200, 96000, 192000],
             "key_selection": "deterministic midpoint of each canonical preset key_range",
             "velocity_cycle": [0.25, 0.5, 0.75, 1.0],
-            "reference_model": "first activation fresh; subsequent reused-instance reactivations model the host-requested live reset"
+            "reference_model": "first activation fresh; subsequent reused-instance reactivations model the host-requested live reset",
+            "live_destination_automation": {
+                "count": 7,
+                "points": [[32, 0.2], [160, 0.8], [300, 0.35]],
+                "comparison": "bitwise stereo f32 against ForgeNode ControlHook"
+            },
+            "performance_automation": {
+                "controls": ["performance.wheel", "performance.pressure", "performance.bend"],
+                "points": [[32, 0.25], [160, 0.9], [300, 0.5]],
+                "comparison": "bitwise stereo f32 against ForgeNode ControlHook"
+            }
         },
         "supported_parameters": {
             "canonical": supported_canonical,
