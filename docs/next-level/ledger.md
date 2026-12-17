@@ -2212,3 +2212,15 @@ The parent `2f9285eb` matched 13/25 menu states; each minor key lost all
 128 presets. The new matcher passed all 25 in original order. This isolated
 adapter test does not exercise native UI events. [Windows handoff](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7790409472).
 Audit SHA-256 `912daaebef9bfc72d81b1d02bbb9e39208858f199a3eb35fd26185df12158e94`.
+
+### Private integration check · 2026-12-17
+
+Merged T-269 `fd3ec986`, T-300 `a7a4c77a` and T-298 `b461ef68` in order,
+at `bc8dfd5a`, `5469d711` and `f7ec835c0056a3b2ed370dd21ae98cd1e04e2de9`.
+`bash scripts/check-windows-targets.sh all` passed three GNU all-targets
+checks and the MSVC subset on Linux, tree `7c2c7706a2dc1366fbd6ea212647bc95b424049c`.
+Reproduced each merge tree, verified five live refs, all three protected
+test blobs, six changed code/test paths, and exclusion of the private Forge
+trials. Log SHA-256 `c3e51b042b8ed2a11a411516230e27e2b9305a0226d3dd098f3cebb183803d7d`;
+audit `5adaeaebd06133e89e1a5c65a10c5c966ef44ac9fc0d172fc4376270bbe68eae`.
+The published preview is `5cb2f0dc` (58/64 NL1).
