@@ -26,19 +26,21 @@ fn finish_transition(audio: &mut Audio, plugins: &mut Plugins, doc: &Document, d
     );
 }
 
-#[test]
-#[ignore = "build the normal rizz-test-plugin first"]
-fn key_transition_defers_transport_and_reports_refusal() {
-    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+struct Fixture {
+    fake: FakeBackend,
+    audio: Audio,
+    plugins: Plugins,
+    instance: PluginInstanceId,
+    device: DeviceId,
+    ordinary: Document,
+    keyed: Document,
+    alternate: [Document; 2],
+}
+
+fn fixture(dir: &std::path::Path) -> Fixture {
     // A nonexistent scanner prevents startup discovery of system plugins.
-    let mut plugins = Plugins::new(
-        dir.path().to_owned(),
-        dir.path().join("no-scanner"),
-        &[],
-        None,
-    )
-    .unwrap();
-    plugins.host = host_with_fixture(dir.path());
+    let mut plugins = Plugins::new(dir.to_owned(), dir.join("no-scanner"), &[], None).unwrap();
+    plugins.host = host_with_fixture(dir);
     let instance = plugins.host.instantiate("org.rizzdaw.test-plugin").unwrap();
     plugins.host.set_param(instance, 1, 0.5).unwrap();
     let (fake, mut audio) = fake_audio();
@@ -76,6 +78,35 @@ fn key_transition_defers_transport_and_reports_refusal() {
     fake.render(512).unwrap();
     assert_eq!(plugins.host.checked_out_instances(), [instance]);
     assert!(audio.plugin_key_refusal(device).is_none());
+    Fixture {
+        fake,
+        audio,
+        plugins,
+        instance,
+        device,
+        ordinary,
+        keyed,
+        alternate: [
+            routed(alternate.id(), Tap::PreFader),
+            routed(alternate.id(), Tap::PostFader),
+        ],
+    }
+}
+
+#[test]
+#[ignore = "build the normal rizz-test-plugin first"]
+fn key_transition_defers_transport_and_reports_refusal() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let Fixture {
+        fake,
+        mut audio,
+        mut plugins,
+        instance,
+        device,
+        ordinary,
+        keyed,
+        alternate,
+    } = fixture(dir.path());
 
     let before = audio.submissions;
     audio.rebuild = true;
@@ -112,10 +143,7 @@ fn key_transition_defers_transport_and_reports_refusal() {
     assert!(!reason.is_empty());
 
     // Change only the source, then only the tap. Neither requires a dry graph.
-    for doc in [
-        routed(alternate.id(), Tap::PreFader),
-        routed(alternate.id(), Tap::PostFader),
-    ] {
+    for doc in alternate {
         let before = audio.submissions;
         audio.rebuild = true;
         audio.flush_session(&doc, &mut plugins, None).unwrap();
@@ -161,4 +189,209 @@ fn key_transition_defers_transport_and_reports_refusal() {
     drop(audio);
     plugins.poll(Instant::now());
     assert!(plugins.host.checked_out_instances().is_empty());
+}
+
+#[test]
+#[ignore = "build the normal rizz-test-plugin first"]
+fn key_transition_waits_for_submitted_play_and_stop_fade() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let Fixture {
+        fake,
+        mut audio,
+        mut plugins,
+        ordinary,
+        keyed,
+        device,
+        ..
+    } = fixture(dir.path());
+    let before = audio.submissions;
+    let original = audio.handle.installed_generation().unwrap();
+    audio.transport(TransportCmd::Play);
+    audio.flush_session(&ordinary, &mut plugins, None).unwrap();
+    assert!(!audio.handle.transport_settled());
+    assert!(!audio.status().playing);
+    audio.rebuild = true;
+    audio.flush_session(&keyed, &mut plugins, None).unwrap();
+    assert_eq!(
+        audio.submissions, before,
+        "Play has not reached the callback"
+    );
+    let wet = 0.5 * std::f32::consts::FRAC_1_SQRT_2;
+    assert!((fake.render(512).unwrap()[1023] - wet).abs() < 1e-6);
+    assert!(audio.handle.transport_settled() && audio.status().playing);
+    let cursor = audio.status().position_samples;
+
+    audio.flush_session(&keyed, &mut plugins, None).unwrap();
+    assert!(!audio.handle.transport_settled());
+    assert_eq!(audio.submissions, before);
+    // One short callback consumes Stop but cannot finish the 5 ms fade.
+    let fade = fake.render(64).unwrap();
+    assert!(fade[0] > fade[126] && fade[126] > 0. && fade[0] <= wet + 1e-6);
+    assert!(!audio.handle.transport_settled());
+    audio.flush_session(&keyed, &mut plugins, None).unwrap();
+    assert_eq!(audio.submissions, before, "fade still owns the wet graph");
+    fake.render(512).unwrap();
+    assert!(audio.handle.transport_settled() && !audio.status().playing);
+    assert_eq!(audio.handle.installed_generation(), Some(original));
+    audio.flush_session(&keyed, &mut plugins, None).unwrap();
+    assert_eq!(audio.submissions, before + 1);
+    assert_eq!(audio.plan.as_ref().unwrap().device_available(device), None);
+    assert_eq!(fake.render(512).unwrap(), vec![0.; 1024]);
+    finish_transition(&mut audio, &mut plugins, &keyed, device);
+    assert!((fake.render(512).unwrap()[1023] - wet).abs() < 1e-6);
+    assert!(audio.status().playing);
+    assert!(audio.status().position_samples.abs_diff(cursor + 512) <= 13);
+    assert!(audio.plugin_key_refusal(device).is_some());
+    drop(audio);
+    plugins.poll(Instant::now());
+    assert!(plugins.host.checked_out_instances().is_empty());
+}
+
+#[test]
+#[ignore = "build the normal rizz-test-plugin first"]
+fn key_transition_timeout_retry_waits_for_dry_install_and_owner_release() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let Fixture {
+        fake,
+        mut audio,
+        mut plugins,
+        ordinary,
+        keyed,
+        instance,
+        device,
+        ..
+    } = fixture(dir.path());
+
+    // Begin with a real installed refusal so stale telemetry is observable.
+    audio.rebuild = true;
+    audio.flush_session(&keyed, &mut plugins, None).unwrap();
+    fake.render(512).unwrap();
+    finish_transition(&mut audio, &mut plugins, &keyed, device);
+    fake.render(512).unwrap();
+    assert!(audio.plugin_key_refusal(device).is_some());
+    let owner = audio.plan.clone().unwrap();
+
+    audio.rebuild = true;
+    audio.transport(TransportCmd::Seek(Ticks(960)));
+    audio.transport(TransportCmd::Play);
+    audio.flush_session(&ordinary, &mut plugins, None).unwrap();
+    let dry = audio.plan.as_ref().unwrap();
+    assert_eq!(dry.device_available(device), None);
+    let dry_generation = dry.generation();
+    let submitted = audio.submissions;
+    assert_eq!(
+        audio.handle.installed_generation(),
+        Some(owner.generation())
+    );
+    assert!(audio.plugin_key_refusal(device).is_none());
+
+    // Expire only the restart deadline. No callback has consumed the dry plan.
+    audio.key_restart.as_mut().unwrap().started = Instant::now() - RESET_TIMEOUT;
+    let error = audio
+        .flush_session(&ordinary, &mut plugins, None)
+        .unwrap_err();
+    assert!(error.contains("press Play"), "{error}");
+    assert!(audio.pending_transport.is_empty());
+    assert!(audio.plugin_key_refusal(device).is_none());
+    audio.transport(TransportCmd::Play);
+    audio.flush_session(&ordinary, &mut plugins, None).unwrap();
+    assert_eq!(audio.submissions, submitted);
+    assert!(audio.plugin_key_refusal(device).is_none());
+    assert_eq!(fake.render(512).unwrap(), vec![0.; 1024]);
+    assert_eq!(audio.handle.installed_generation(), Some(dry_generation));
+    assert!(!audio.status().playing);
+
+    // Even after the callback swaps graphs, the pin prevents checkout release.
+    audio.poll(&ordinary).unwrap();
+    plugins.poll(Instant::now());
+    audio.flush_session(&ordinary, &mut plugins, None).unwrap();
+    assert_eq!(plugins.host.checked_out_instances(), [instance]);
+    assert!(audio.plugin_key_refusal(device).is_none());
+    assert_eq!(fake.render(512).unwrap(), vec![0.; 1024]);
+    assert!(!audio.status().playing);
+    assert_eq!(audio.status().position_samples, 0);
+
+    drop(owner);
+    finish_transition(&mut audio, &mut plugins, &ordinary, device);
+    let samples = fake.render(512).unwrap();
+    assert_eq!(
+        audio.handle.installed_generation(),
+        Some(audio.plan.as_ref().unwrap().generation())
+    );
+    assert!(audio.status().playing);
+    assert_eq!(
+        audio.status().position_samples,
+        512,
+        "expired Seek replayed"
+    );
+    assert!((samples[1023] - 0.5 * std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+    assert!(audio.plugin_key_refusal(device).is_none());
+    drop(audio);
+    plugins.poll(Instant::now());
+    assert!(plugins.host.checked_out_instances().is_empty());
+}
+
+#[test]
+#[ignore = "build the normal rizz-test-plugin first"]
+fn key_transition_user_stop_cancels_resume_and_undo_wins_before_release() {
+    for undo in [false, true] {
+        let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+        let Fixture {
+            fake,
+            mut audio,
+            mut plugins,
+            ordinary,
+            keyed,
+            instance,
+            device,
+            ..
+        } = fixture(dir.path());
+        audio.transport(TransportCmd::Play);
+        audio.flush_session(&ordinary, &mut plugins, None).unwrap();
+        fake.render(512).unwrap();
+        assert!(audio.status().playing);
+        // Keep release deterministic even if the collector drains immediately.
+        let owner = audio.plan.clone().unwrap();
+        audio.rebuild = true;
+        audio.flush_session(&keyed, &mut plugins, None).unwrap();
+        fake.render(512).unwrap();
+        assert!(!audio.status().playing);
+        audio.flush_session(&keyed, &mut plugins, None).unwrap();
+        assert_eq!(audio.plan.as_ref().unwrap().device_available(device), None);
+        assert_eq!(fake.render(512).unwrap(), vec![0.; 1024]);
+        assert!(audio.pending_transport.contains(&TransportCmd::Play));
+
+        let latest = if undo {
+            audio.rebuild = true;
+            &ordinary
+        } else {
+            audio.transport(TransportCmd::Stop);
+            &keyed
+        };
+        plugins.poll(Instant::now());
+        audio.flush_session(latest, &mut plugins, None).unwrap();
+        assert_eq!(plugins.host.checked_out_instances(), [instance]);
+        assert_eq!(fake.render(512).unwrap(), vec![0.; 1024]);
+        assert!(!audio.status().playing);
+        drop(owner);
+        finish_transition(&mut audio, &mut plugins, latest, device);
+        let output = fake.render(512).unwrap();
+        assert_eq!(
+            audio.handle.installed_generation(),
+            Some(audio.plan.as_ref().unwrap().generation())
+        );
+        assert_eq!(audio.status().playing, undo);
+        assert_eq!(audio.plugin_key_refusal(device).is_some(), !undo);
+        if undo {
+            assert!((output[1023] - 0.5 * std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+        } else {
+            assert_eq!(output, vec![0.; 1024]);
+            audio.flush_session(latest, &mut plugins, None).unwrap();
+            assert_eq!(fake.render(512).unwrap(), vec![0.; 1024]);
+            assert!(!audio.status().playing);
+        }
+        drop(audio);
+        plugins.poll(Instant::now());
+        assert!(plugins.host.checked_out_instances().is_empty());
+    }
 }

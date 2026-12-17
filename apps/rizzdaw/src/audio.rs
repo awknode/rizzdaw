@@ -282,6 +282,10 @@ impl Audio {
             self.awaiting_play = false;
             if matches!(self.checkout, Checkout::TimedOut) {
                 self.checkout = Checkout::Ready;
+                if let Some(restart) = &mut self.key_restart {
+                    restart.started = Instant::now();
+                    restart.stopping = false;
+                }
                 self.rebuild = true;
             }
             if matches!(self.recovery, Recovery::Blocked) {
@@ -492,10 +496,6 @@ impl Audio {
                 let changes = rizz_engine::plugin_node::plugin_key_changes(plan, doc)?;
                 for instance in changes {
                     plugins.restart(instance)?;
-                    self.key_restart.get_or_insert_with(|| KeyRestart {
-                        started: Instant::now(),
-                        stopping: false,
-                    });
                 }
                 // This frame already owns the request. A second rebuild
                 // would cancel a paged transition that just began warming.
@@ -503,21 +503,37 @@ impl Audio {
             }
         }
         let transition = plugins.transition(doc);
-        if transition.is_none() || !matches!(self.recovery, Recovery::Ready) {
+        if matches!(self.recovery, Recovery::Ready) && plugins.omits_requested_device(doc) {
+            self.key_restart.get_or_insert_with(|| KeyRestart {
+                started: Instant::now(),
+                stopping: false,
+            });
+        } else {
             self.key_restart = None;
         }
         if let Some(restart) = &self.key_restart {
+            if matches!(self.checkout, Checkout::TimedOut) {
+                self.forward_stop()?;
+                return Ok(());
+            }
             if restart.started.elapsed() >= RESET_TIMEOUT {
-                self.pending_transport.clear();
-                self.key_restart = None;
+                self.pages.cancel();
+                self.pending_transport
+                    .retain(|cmd| *cmd == TransportCmd::Stop);
                 self.checkout = Checkout::TimedOut;
                 self.rebuild = false;
+                self.forward_stop()?;
                 return Err(
                     "Plugin sidechain is still busy. Check the plugin, then press Play to retry."
                         .into(),
                 );
             }
-            if !self.forward_stop()? || !self.handle.transport_settled() {
+            if !self.forward_stop()?
+                || self.plan.as_ref().is_some_and(|plan| {
+                    self.handle.installed_generation() != Some(plan.generation())
+                        || !self.handle.transport_settled()
+                })
+            {
                 return Ok(());
             }
             // Do not play through the temporary graph with a missing effect.

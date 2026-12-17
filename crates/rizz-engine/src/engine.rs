@@ -548,6 +548,7 @@ impl Engine {
         let settled = generation != 0
             && !self.transport.stopping
             && !self.transport.pending_play
+            && self.transport.pending_loop.is_none()
             && self.transport.pending_seek.is_none();
         self.receipt.settled.store(
             if settled { self.command_ticket } else { 0 },

@@ -174,6 +174,16 @@ impl Plugins {
     pub fn pending(&self) -> bool {
         !self.restarting.is_empty() || !self.retiring.is_empty()
     }
+
+    /// Undo can request an instance again after its removal plan has
+    /// already been submitted. The dry predecessor alone cannot tell us.
+    pub(crate) fn omits_requested_device(&self, doc: &Document) -> bool {
+        self.pending()
+            && slots(doc).any(|slot| {
+                matches!(slot.kind(), DeviceKind::Clap { instance, .. }
+                if self.restarting.contains(instance) || self.retiring.contains(instance))
+            })
+    }
     pub fn dirty(&self) -> bool {
         !self.dirty.is_empty()
     }
