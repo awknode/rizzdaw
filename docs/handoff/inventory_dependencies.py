@@ -375,6 +375,38 @@ def dependency_scopes(root, metadata, root_names, include_dev=False, targets=TAR
             for target, parent, child in unresolved_edges[:5]
         )
         raise ValueError("cargo tree edges missing from metadata: " + sample)
+
+    # Build scripts and procedural macros are compiled for the host. A Linux
+    # inventory therefore cannot see host-Windows-only edges through cargo
+    # tree (for example jobserver -> getrandom). Conservatively supplement
+    # already-discovered build/compile subtrees from metadata for the union of
+    # the release targets and this host.
+    work = [
+        (package_id, scope)
+        for package_id, package_scopes in scopes.items()
+        for scope in package_scopes
+        if scope in {"build", "compile"}
+    ]
+    index = 0
+    while index < len(work):
+        package_id, scope = work[index]
+        index += 1
+        for dep in nodes.get(package_id, {}).get("deps", []):
+            applicable = False
+            for dep_kind in dep.get("dep_kinds", []):
+                if dep_kind.get("kind") == "dev" and not include_dev:
+                    continue
+                cfg_target = dep_kind.get("target")
+                if any(cfg_matches_target(cfg_target, target) for target in targets) or (
+                        host is not None and cfg_matches_target(cfg_target, host)):
+                    applicable = True
+                    break
+            if not applicable:
+                continue
+            child_scopes = scopes.setdefault(dep["pkg"], set())
+            if scope not in child_scopes:
+                child_scopes.add(scope)
+                work.append((dep["pkg"], scope))
     return packages, workspace, roots, scopes
 
 
@@ -474,7 +506,7 @@ def build_inventory(root, root_names=ROOT_PACKAGES, include_dev=False):
         "generated_utc": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
         "root_package_names": list(root_names),
         "target_triples": list(TARGET_TRIPLES),
-        "target_filtering": "cargo tree is evaluated separately for each release target; compile scopes cover procedural-macro subtrees and build scopes cover build-script subtrees",
+        "target_filtering": "cargo tree is evaluated separately for each release target; compile scopes cover procedural-macro subtrees and build scopes cover build-script subtrees, with host-target metadata edges conservatively supplemented",
         "include_dev_dependencies": include_dev,
         "cargo_version": cargo_version(root),
         "host_triple": host,
