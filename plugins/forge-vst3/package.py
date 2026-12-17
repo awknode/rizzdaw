@@ -17,6 +17,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parent
@@ -114,6 +115,22 @@ def copy_module(staging: Path, source: Path, platform: str) -> dict:
     }
 
 
+def replace_output(build_root: Path, output: Path) -> None:
+    backup = output.with_name(output.name + ".previous-" + build_root.name.rsplit(".", 1)[-1])
+    if output.exists():
+        output.rename(backup)
+    else:
+        backup = None
+    try:
+        shutil.move(str(build_root), str(output))
+    except Exception:
+        if backup is not None and not output.exists():
+            backup.rename(output)
+        raise
+    if backup is not None:
+        shutil.rmtree(backup)
+
+
 def copy_text(staging: Path, name: str, text: str) -> None:
     (staging / name).write_text(text, encoding="utf-8", newline="\n")
 
@@ -137,85 +154,101 @@ def main() -> int:
     if not supplied:
         parser.error("supply at least one of --linux or --windows")
 
-    marker = args.output / ".forge-vst3-package-output"
-    if args.output.exists():
-        if not args.force and not marker.exists():
-            print(
-                f"refusing to replace non-generated output directory: {args.output}",
-                file=sys.stderr,
-            )
-            return 2
-        shutil.rmtree(args.output)
-    staging = args.output / "staging"
-    staging.mkdir(parents=True)
-
-    modules = {}
-    try:
-        for platform, path in supplied.items():
-            modules[platform] = copy_module(staging, path.resolve(), platform)
-    except ValueError as error:
-        print(f"package validation failed: {error}", file=sys.stderr)
+    if args.output.exists() and not args.force and not (args.output / ".forge-vst3-package-output").exists():
+        print(
+            f"refusing to replace non-generated output directory: {args.output}",
+            file=sys.stderr,
+        )
         return 2
 
-    for license_name in ["LICENSE-APACHE", "LICENSE-MIT"]:
-        shutil.copy2(REPO / license_name, staging / license_name)
-
-    validation = {"status": "not_supplied"}
+    report = None
+    report_hash = None
     if args.parity_report:
-        report = json.loads(args.parity_report.read_text(encoding="utf-8"))
-        validation = {
-            "status": "caller_supplied",
-            "report_path": str(args.parity_report),
-            "report_sha256": sha256(args.parity_report),
-            "report_source_commit": report.get("source_commit"),
-            "runtime_fingerprint": report.get("forge_runtime", {}).get("fingerprint"),
-            "runtime_revision": report.get("forge_runtime", {}).get("revision"),
-            "audio_comparison_count": len(report.get("audio_comparisons", [])),
-            "note": "report freshness and execution context remain the caller's responsibility",
+        try:
+            report = json.loads(args.parity_report.read_text(encoding="utf-8"))
+            report_hash = sha256(args.parity_report)
+        except (OSError, json.JSONDecodeError) as error:
+            print(f"cannot read parity report {args.parity_report}: {error}", file=sys.stderr)
+            return 2
+
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    build_root = Path(tempfile.mkdtemp(prefix=args.output.name + ".tmp-", dir=args.output.parent))
+    try:
+        staging = build_root / "staging"
+        staging.mkdir()
+
+        modules = {}
+        try:
+            for platform, path in supplied.items():
+                modules[platform] = copy_module(staging, path.resolve(), platform)
+        except ValueError as error:
+            print(f"package validation failed: {error}", file=sys.stderr)
+            return 2
+
+        for license_name in ["LICENSE-APACHE", "LICENSE-MIT"]:
+            shutil.copy2(REPO / license_name, staging / license_name)
+
+        validation = {"status": "not_supplied"}
+        if report is not None:
+            validation = {
+                "status": "caller_supplied",
+                "report_path": str(args.parity_report),
+                "report_sha256": report_hash,
+                "report_source_commit": report.get("source_commit"),
+                "runtime_fingerprint": report.get("forge_runtime", {}).get("fingerprint"),
+                "runtime_revision": report.get("forge_runtime", {}).get("revision"),
+                "audio_comparison_count": len(report.get("audio_comparisons", [])),
+                "note": "report freshness and execution context remain the caller's responsibility",
+            }
+
+        commit = source_commit()
+        if validation.get("status") == "caller_supplied":
+            validation["source_commit_matches_package"] = validation.get("report_source_commit") == commit
+
+        manifest = {
+            "format_version": 1,
+            "plugin": "Forge",
+            "vendor": "RizzDAW",
+            "vst3_class_id": CLASS_ID,
+            "scan_id": f"vst3:{CLASS_ID}",
+            "source_commit": commit,
+            "generated_utc": datetime.now(timezone.utc).isoformat(),
+            "modules": modules,
+            "validation": validation,
+            "limitations": [
+                "package assembly is not host compatibility evidence",
+                "Windows MSVC/actual-host validation is authoritative for Windows release",
+                "macOS modules, signing and notarization are not included",
+            ],
         }
-
-    commit = source_commit()
-    if validation.get("status") == "caller_supplied":
-        validation["source_commit_matches_package"] = validation.get("report_source_commit") == commit
-
-    manifest = {
-        "format_version": 1,
-        "plugin": "Forge",
-        "vendor": "RizzDAW",
-        "vst3_class_id": CLASS_ID,
-        "scan_id": f"vst3:{CLASS_ID}",
-        "source_commit": commit,
-        "generated_utc": datetime.now(timezone.utc).isoformat(),
-        "modules": modules,
-        "validation": validation,
-        "limitations": [
-            "package assembly is not host compatibility evidence",
-            "Windows MSVC/actual-host validation is authoritative for Windows release",
-            "macOS modules, signing and notarization are not included",
-        ],
-    }
-    copy_text(
-        staging,
-        "README.txt",
-        "Forge VST3\n\n"
-        "Copy the Forge.vst3 directory into your platform's VST3 plug-in folder.\n"
-        "This package preserves the canonical RizzDAW Forge synthesizer runtime.\n"
-        "See manifest.json for module hashes and validation metadata.\n",
-    )
-    (staging / "manifest.json").write_text(
-        json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
-    )
-    marker.write_text("generated by forge-vst3 package.py\n", encoding="utf-8")
-
-    archive_base = args.output / "Forge-vst3"
-    zip_path = shutil.make_archive(str(archive_base), "zip", staging)
-    tar_path = shutil.make_archive(str(archive_base), "gztar", staging)
-    print(json.dumps({
-        "bundle": str(staging / "Forge.vst3"),
-        "zip": zip_path,
-        "tar_gz": tar_path,
-        "manifest": str(staging / "manifest.json"),
-    }, indent=2))
+        copy_text(
+            staging,
+            "README.txt",
+            "Forge VST3\n\n"
+            "Copy the Forge.vst3 directory into your platform's VST3 plug-in folder.\n"
+            "This package preserves the canonical RizzDAW Forge synthesizer runtime.\n"
+            "See manifest.json for module hashes and validation metadata.\n",
+        )
+        (staging / "manifest.json").write_text(
+            json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+        )
+        archive_base = build_root / "Forge-vst3"
+        zip_path = shutil.make_archive(str(archive_base), "zip", staging)
+        tar_path = shutil.make_archive(str(archive_base), "gztar", staging)
+        (build_root / ".forge-vst3-package-output").write_text(
+            "generated by forge-vst3 package.py\n", encoding="utf-8"
+        )
+        replace_output(build_root, args.output)
+        print(json.dumps({
+            "bundle": str(args.output / "staging/Forge.vst3"),
+            "zip": str(args.output / Path(zip_path).name),
+            "tar_gz": str(args.output / Path(tar_path).name),
+            "manifest": str(args.output / "staging/manifest.json"),
+        }, indent=2))
+        build_root = None
+    finally:
+        if build_root is not None and build_root.exists():
+            shutil.rmtree(build_root)
     return 0
 
 
