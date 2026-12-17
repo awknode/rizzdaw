@@ -1241,3 +1241,40 @@ these data cannot assign the slowdown solely to the seven-lane path.
 No promotion. These instrumented windows do not measure callback tails.
 Summary SHA-256 `8818988c2ab9e7215fee40c5eb5da346d078b41a7e415252df174148901c8a5a`;
 audit `e01fd9f3eef8c444da7f853c9dc6217ff5c32128040bd42049cf9e4893e88b7a`.
+
+### Independent Linux VM · published preview `5cb2f0dc` · 2026-12-17
+
+Windows coordinated [one baseline batch](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7790858835)
+on an existing 8-vCPU Intel Xeon Linux VM with 31 GiB RAM. The initial
+checkout failed before any measurements. A local clone supplied the exact
+`5cb2f0dc7fa280cbd8cff3dc77cfc32a75288f28` commit and tree
+`1ddf30433dd01c1d170b399f8b4a2892708a21f7`, rustc 1.100.1 `20ddd0171`.
+Linux independently checked the 7,019-byte bundle, seven manifest hashes,
+statuses, fixture identifiers, sample counts, frame offsets, nearest ranks,
+deadlines and mean/core consistency. All four commands exited zero:
+
+- Three invocations of `cargo run --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf -- forge`, three passes each.
+- One `cargo test --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf forge_callback_tail -- --ignored --nocapture --test-threads=1`.
+
+Each ordinary cell below covers three 600-callback passes. Report all nine
+passes, including run 1 pass 2. CPU PSI `some avg300` was 0.00 before and
+0.05 afterwards; the aggregate counters cannot rule out short stalls.
+
+| Run | J1 offline × | J1 mean core % | J1 ≥10 ms | Heavy ≥10 ms |
+|---|---|---|---|---|
+| 1 | 61.251 / 31.376 / 63.502 | 1.628 / 3.414 / 1.576 | 0 / 7 / 0 | 29 / 229 / 2 |
+| 2 | 62.773 / 59.877 / 64.014 | 1.595 / 1.631 / 1.558 | 0 / 0 / 0 | 1 / 0 / 0 |
+| 3 | 60.972 / 64.340 / 64.157 | 1.594 / 1.555 / 1.567 | 0 / 0 / 0 | 2 / 0 / 5 |
+
+| Fixture | Mean ms | p95 ms | p99 ms | p99.9 ms | Max ms | ≥10 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| J1 run 1 pass 2 | 0.341449 | 0.187042 | 10.229461 | 20.200220 | 20.200220 | 7/600 |
+| Heavy run 1 pass 2 | 9.896579 | 16.442548 | 23.939250 | 29.519655 | 29.519655 | 229/600 |
+| J1 pooled | — | 0.181923 | 0.198434 | 0.276055 | 0.881277 | 0/12,000 |
+| Heavy pooled | — | 6.683956 | 8.499242 | 15.945789 | 36.178829 | 76/12,000 |
+| Dry pooled | — | 3.516598 | 3.745912 | 8.514830 | 13.529274 | 9/12,000 |
+
+J1 cleared throughput 8/9 and mean core 9/9. Ordinary misses per 5,400:
+J1 7, Heavy 268, Dry 22, single-unison 5, four-per-track 96. V13 remains open.
+Bundle SHA-256 `c561457d5bfffa88e23c13d9147e37c95ce7bd041711e3bc9b666fe6e97e8b03`;
+audit `44b145046431e5fd47fd910afac5b7c1dbee7af2950d6da8277d4150f5486c77`.
