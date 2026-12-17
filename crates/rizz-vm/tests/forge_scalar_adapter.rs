@@ -70,6 +70,10 @@ fn text_keyboard_and_accessibility_inputs_share_canonical_control_behavior() {
             !tx.change(&mut d, Gesture::Type(displayed)).unwrap(),
             "{key} displayed text should round-trip as a no-op"
         );
+        assert!(
+            !tx.change(&mut d, Gesture::SetPosition(before)).unwrap(),
+            "{key} accessible direct-value input should round-trip as a no-op"
+        );
 
         // Keyboard arrows and assistive increment/decrement both use this same
         // canonical Step unit in host adapters.
