@@ -593,8 +593,18 @@ fn direct_forge_automated_control(
     initial: f64,
     points: &[(i32, f64)],
 ) -> (Vec<f32>, Vec<f32>) {
+    direct_forge_automated_patch_control(&factory_patch(), frames, control, initial, points)
+}
+
+fn direct_forge_automated_patch_control(
+    raw: &str,
+    frames: i32,
+    control: usize,
+    initial: f64,
+    points: &[(i32, f64)],
+) -> (Vec<f32>, Vec<f32>) {
     let mut banks = RecipeBanks::default();
-    let patch = banks.bind(&factory_patch()).unwrap();
+    let patch = banks.bind(raw).unwrap();
     let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
     let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
     let positions: Vec<_> = (0..i64::from(frames)).collect();
@@ -607,7 +617,7 @@ fn direct_forge_automated_control(
         },
     }];
     let mut automation = AutomationBlock::new();
-    automation.initial = patch_parameters(&factory_patch());
+    automation.initial = patch_parameters(raw);
     automation.initial[control] = initial;
     for &(offset, value) in points {
         automation.push(control, offset, value, frames);
@@ -776,23 +786,29 @@ fn preset_key_velocity_and_sample_rate_parity_matrix_is_bit_exact() {
     }
 }
 
-fn render_live_destination_automation_batch() -> Vec<bool> {
+fn automation_matrix_presets() -> [&'static str; 3] {
+    ["Wobble 1/8T", "Copper Kite", "Rain Chain"]
+}
+
+fn render_live_destination_automation_batch(preset: &str) -> Vec<bool> {
     unsafe {
         static POINTS: &[(i32, f64)] = &[(32, 0.2), (160, 0.8), (300, 0.35)];
+        let raw = presets::find(preset).unwrap().patch_json();
         let mut passed = Vec::with_capacity(7);
         for (control, &id) in PARAM_IDS.iter().enumerate().take(7) {
             let c = instance();
             let p = c.cast::<IAudioProcessor>().unwrap();
+            restore_patch_on_instance(&c, &raw);
             prepare(&c, &p, 512);
             let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
                 .to_com_ptr::<IEventList>()
                 .unwrap();
             let automation = changes(id, POINTS);
             let plugin = process_with(&p, on.as_ptr(), automation.as_ptr(), 512);
-            let initial = patch_parameters(&factory_patch())[control];
-            let direct = direct_forge_automated_control(512, control, initial, POINTS);
+            let initial = patch_parameters(&raw)[control];
+            let direct = direct_forge_automated_patch_control(&raw, 512, control, initial, POINTS);
             passed.push(stereo_bits(&plugin) == stereo_bits(&direct));
-            if control == 0 {
+            if preset == "Wobble 1/8T" && control == 0 {
                 assert_ne!(
                     plugin,
                     direct_forge(512),
@@ -809,11 +825,17 @@ fn render_live_destination_automation_batch() -> Vec<bool> {
 
 #[test]
 fn sample_offset_live_destination_automation_matches_shared_runtime_bit_exactly() {
-    for (control, passed) in render_live_destination_automation_batch()
-        .into_iter()
-        .enumerate()
-    {
-        assert!(passed, "{} automation diverged", DESCRIPTORS[control].key);
+    for preset in automation_matrix_presets() {
+        for (control, passed) in render_live_destination_automation_batch(preset)
+            .into_iter()
+            .enumerate()
+        {
+            assert!(
+                passed,
+                "{preset} {} automation diverged",
+                DESCRIPTORS[control].key
+            );
+        }
     }
 }
 
@@ -2595,27 +2617,37 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         }));
     }
 
-    let automation_results = render_live_destination_automation_batch();
-    for (control, passed) in automation_results.into_iter().enumerate() {
-        assert!(
-            passed,
-            "report automation case failed: {}",
-            DESCRIPTORS[control].key
-        );
-        audio_comparisons.push(serde_json::json!({
-            "name": format!("automation_{}", DESCRIPTORS[control].key),
-            "preset": "Wobble 1/8T",
-            "key": 60,
-            "velocity": 1.0,
-            "sample_rate": 48000,
-            "frames": 512,
-            "parameter": DESCRIPTORS[control].key,
-            "parameter_host_id": format!("0x{:08x}", PARAM_IDS[control]),
-            "points": [[32, 0.2], [160, 0.8], [300, 0.35]],
-            "comparison": "bitwise stereo f32",
-            "passed": passed,
-            "max_abs_difference": 0.0
-        }));
+    for (preset_index, preset) in automation_matrix_presets().into_iter().enumerate() {
+        let automation_results = render_live_destination_automation_batch(preset);
+        for (control, passed) in automation_results.into_iter().enumerate() {
+            assert!(
+                passed,
+                "report automation case failed: {preset} {}",
+                DESCRIPTORS[control].key
+            );
+            let name = if preset_index == 0 {
+                format!("automation_{}", DESCRIPTORS[control].key)
+            } else {
+                format!(
+                    "automation_{}_preset{preset_index}",
+                    DESCRIPTORS[control].key
+                )
+            };
+            audio_comparisons.push(serde_json::json!({
+                "name": name,
+                "preset": preset,
+                "key": 60,
+                "velocity": 1.0,
+                "sample_rate": 48000,
+                "frames": 512,
+                "parameter": DESCRIPTORS[control].key,
+                "parameter_host_id": format!("0x{:08x}", PARAM_IDS[control]),
+                "points": [[32, 0.2], [160, 0.8], [300, 0.35]],
+                "comparison": "bitwise stereo f32",
+                "passed": passed,
+                "max_abs_difference": 0.0
+            }));
+        }
     }
 
     let dense_cutoff_passed = render_dense_cutoff_automation_comparison();
@@ -2883,8 +2915,15 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             },
             "live_destination_automation": {
                 "count": 7,
+                "preset_count": automation_matrix_presets().len(),
+                "case_count": 7 * automation_matrix_presets().len(),
+                "presets": automation_matrix_presets(),
                 "points": [[32, 0.2], [160, 0.8], [300, 0.35]],
                 "comparison": "bitwise stereo f32 against ForgeNode ControlHook"
+            },
+            "live_voice_actions": {
+                "cases": ["all_notes_off_release", "all_sound_off_panic", "sustain_retrigger_release"],
+                "comparison": "bitwise stereo f32 against canonical shared lane gates"
             },
             "performance_automation": {
                 "controls": ["performance.wheel", "performance.pressure", "performance.bend"],

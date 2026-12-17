@@ -196,7 +196,7 @@ bitwise audio results, compatibility coverage and a clearly-labelled debug-only
 adapter-overhead measurement. Transport-loop rows are indexed as
 `transport_loopback_{case_index}_3x64_48k`; consumers must not treat those
 indexed compatibility names as preset names. Future M3 work must expand the
-remaining matrix over additional modulation routings, note expression and
+remaining matrix over broader modulation routings, note expression and
 further transport-loop edge cases, with release-performance evidence.
 A parity failure is release blocking unless it is explicitly classified as a
 host-boundary representation difference and the conversion is tested.
@@ -242,8 +242,9 @@ Implemented and covered by the embedded host harness:
 - bitwise plugin-versus-shared-runtime parity for the initial factory case,
   every canonical factory preset across deterministic key/velocity/sample-rate
   matrix cases, the five historical control tuples in fresh instances, all
-  seven live matrix destinations plus wheel/pressure/bend under sample-offset
-  automation, host project position, continuous-then-loopback transport across
+  seven live matrix destinations across three representative routing presets
+  plus wheel/pressure/bend under sample-offset automation, host project
+  position, continuous-then-loopback transport across
   three preset/key/velocity combinations and realtime/prefetch/offline
   processing modes, focused low/mid/high key and velocity combinations, dense
   irregular cutoff motion, sustain retrigger/release, all-notes-off normal
@@ -258,9 +259,10 @@ Not complete; these remain release blockers or later-milestone items:
 - a professional editor and preset browser UI are not implemented;
 - the complete multidimensional M3 parity matrix does not exist yet; the
   factory catalog, focused key/velocity combinations, dense cutoff motion,
-  basic live-destination motion and three loopback transport preset/key/velocity
-  combinations are covered, but expression and broader multidimensional
-  transport/key-range combinations remain incomplete;
+  live-destination motion across three representative routing presets, voice
+  actions and three loopback transport preset/key/velocity combinations are
+  covered, but expression and broader multidimensional modulation/transport/
+  key-range combinations remain incomplete;
 - advanced host transport-loop edge cases, note expression, MPE and per-note
   controllers are not implemented;
 - structural patch controls are not continuous host automation yet; patch
