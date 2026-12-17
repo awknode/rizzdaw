@@ -260,9 +260,10 @@ Not complete; these remain release blockers or later-milestone items:
   non-portable;
 - the Windows x64 GNU cross-build compiles and is staged, but no Windows host
   has loaded or executed it; MSVC build, signing, performance measurement and
-  release documentation are not done; macOS is not built. A local packaging
-  assembler exists, but it only lays out/hash-stamps supplied binaries and does
-  not constitute host validation;
+  target-machine performance measurement and final release approval are not
+  done; macOS is not built. A local packaging assembler exists, but it only
+  lays out/hash-stamps supplied binaries and does not constitute host
+  validation; `docs/forge-plugin-release.md` is the draft release procedure;
 - CLAP implementation has not started; `docs/forge-clap-adapter-plan.md` records the feasibility decision, extraction prerequisite and implementation gates.
 
 ## Editor adapter boundary
