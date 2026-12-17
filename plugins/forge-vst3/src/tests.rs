@@ -1463,9 +1463,14 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         (ID_BEND, "performance.bend", "pitch bend performance input"),
         (ID_SUSTAIN, "performance.sustain", "sustain pedal"),
         (
-            ID_PANIC,
+            ID_ALL_NOTES_OFF,
             "performance.all_notes_off",
-            "momentary all-notes-off/panic action",
+            "momentary all-notes-off release action",
+        ),
+        (
+            ID_PANIC,
+            "performance.all_sound_off",
+            "momentary all-sound-off/panic action",
         ),
     ];
     let supported_adapter: Vec<_> = adapter_controls
@@ -1479,6 +1484,14 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             })
         })
         .collect();
+    assert!(supported_adapter.iter().any(|entry| {
+        entry["host_id"] == format!("0x{ID_ALL_NOTES_OFF:08x}")
+            && entry["key"] == "performance.all_notes_off"
+    }));
+    assert!(supported_adapter.iter().any(|entry| {
+        entry["host_id"] == format!("0x{ID_PANIC:08x}")
+            && entry["key"] == "performance.all_sound_off"
+    }));
     let unsupported: Vec<_> = DESCRIPTORS[7..]
         .iter()
         .map(|d| {
