@@ -80,3 +80,54 @@ At blocks 64/128/256/512/1024, the `4fb31c19` host changed cutoff at frames
 48000/48000/47872/47616/47104, and bend at 48000/48000/47873/47617/47108.
 The corrected host changed both at frame 48000 for every block size with
 bitwise stereo equality to the aligned reference through frame 95999.
+
+Windows Verification independently [matched all ten rows on the DLL](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7820971716).
+
+The [additional Linux probe](091-forge-dense.rs.inc) uses the same fixture and
+`FORGE_PROBE_BINARY`. Substitute `forge_actual_dense_seek_manual` for the test
+name above. For 64/127/256/480/512/1024/4096-frame buffers, all 320 points
+across two lanes and a separate manual edit matched the aligned 25-frame runs
+bitwise, including the backward seek. The manual edit first changed frame 600.
+The authored alternative differs on its second crossing at 4496. This matters:
+a one-time manual edit is not recorded automation. Comparing against a replayed
+edit or a reference that never applied the first edit gave erroneous failures
+at 4496 and 4096 respectively. Both earlier probe results are archived.
+Final results SHA-256 `23918b18e0e64694d2afb9030f95cb15639e9e7f186e1280e02df11b6dcc021f`.
+
+## Rune adoption · high · corrected candidate input
+
+`task/091-rune-guard` `5a2703862722b6c16d24f8de51a92a6202cf2cc6`
+tree `b92d205f026805d2e6a0ed91d52d93795862211c` over `15b7afc7`.
+`ddc93ed2802d08947bd7a2489201e4edc8f800f0` reproduced a busy writer being
+overridden, adoption of different bytes with an equal decoded document and
+adoption of a recovery copy. The fix checks the native schema, exact snapshot
+digest and protected filenames. Staged replacements acquire the production
+writer lock, check the original digest and retain the guard through rename.
+
+```sh
+cargo test --locked --manifest-path experimental/rune/Cargo.toml --lib controller::save::tests::reopened_ -- --test-threads=1
+cargo test --locked --manifest-path experimental/rune/Cargo.toml --lib -- --test-threads=1
+cargo test --locked --manifest-path experimental/rune/Cargo.toml --bin studio -- --test-threads=1
+cargo test --locked -p rizz-persist --features fault-injection -- --test-threads=1
+```
+
+Under Xvfb: 3/3 focused, 175 library/4 ignored, **Studio 168 passed, 1 failed,
+2 ignored**. The [Studio fixture](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7820686084)
+selected another test's directory. A diagnostic overlay using the right path,
+checking the source, editing track pan, saving and reopening passed 1/1.
+Persistence fault tests 88 passed. Changed-file rustfmt, Rune and persistence
+clippy passed. Persistence GNU check passed with the MinGW compiler configured
+after an initial missing-compiler error. Await corrected integrated Studio run.
+Indices: `9073bd3cd3493423dd90c6fdd52f8d89cd836117c9c9c0c6922f228745d0d601`,
+`df63a03425313f4bf513c63c3562bf3d79ff726f63c3c6b6c10a2d239695dee4`,
+`fd8e729b130a9b511161bfe3ed31acf605603863c1ef30f18ae7178dcdb73e71`.
+
+## Media replacement fixture · intermittent Windows gate failure
+
+`task/091-stream-identity` `deac64e3a95f62839975484fa47ef36461a31001`
+tree `f7635843590846052970a8472a391296723c1d31`. A completed read can only
+detect a subsequent replacement by metadata at publication, as documented in
+T-185. Set distinct mtimes explicitly; preserve the matching-stamp digest tests.
+`cargo test --locked -p rizz-media -- --test-threads=1` passed 56/56; focused
+replacement 1/1, fmt, lint and GNU check passed. MSVC repeat requested.
+Index `1689246ca6cc157ace4bad5d321592ec4d12813fc71585b947e3a2155653657d`.
