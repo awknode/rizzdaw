@@ -129,6 +129,135 @@ impl Rig {
             stopped.position_samples
         );
     }
+
+    fn fail_paged_prime(&mut self, root: &std::path::Path, rate: u32) {
+        use rizz_media::stream::{Selection, scan};
+        let volume = root.join("volume");
+        let offline = root.join("offline");
+        std::fs::create_dir(&volume).unwrap();
+        let path = volume.join("retry.wav");
+        let mut wav = hound::WavWriter::create(
+            &path,
+            hound::WavSpec {
+                channels: 1,
+                sample_rate: rate,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )
+        .unwrap();
+        // The second beat is on a different page, beyond the initial prefetch.
+        for frame in 0..rate {
+            let sample = if frame < rate / 2 { -8192_i16 } else { 8192 };
+            wav.write_sample(sample).unwrap();
+        }
+        wav.finalize().unwrap();
+        let Selection::Paged { source, .. } = scan(&path, rate, None, |_| true).unwrap() else {
+            panic!("expected paged source");
+        };
+        let id = MediaId::new();
+        let media = MediaRef::new(
+            id,
+            path.to_string_lossy(),
+            rizz_media::to_hex(&source.hash()),
+            1,
+            rate,
+            source.frames(),
+        )
+        .unwrap();
+        let clip = Clip::new(ClipId::new(), id, Ticks(0), Ticks(1920)).unwrap();
+        let track = rizz_core::Track::new(TrackId::new(), "Retry", Rgb::new(1, 2, 3))
+            .with_clips(vec![clip.into()]);
+        self.doc = Arc::new(
+            (*self.doc)
+                .clone()
+                .with_media(media.into())
+                .with_tracks(vec![track.into()]),
+        );
+        self.audio.pages.enabled = true;
+        self.audio.pages.bind(id, Some(source));
+        // Hide the directory after scanning, before the worker can open the
+        // WAV. Renaming the file itself would invalidate its Unix ctime.
+        std::fs::rename(&volume, &offline).unwrap();
+        let submitted = self.audio.submissions;
+        if self.audio.rate() == rate {
+            self.audio.rebuild = true;
+            self.audio.flush(&self.doc, &self.host).unwrap();
+        } else {
+            self.switch_before_callback(rate);
+        }
+        assert!(self.audio.pages.preparing());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            self.audio.poll(&self.doc).unwrap();
+            if let Err(reason) = self.audio.flush(&self.doc, &self.host) {
+                assert!(reason.contains("press Play to retry"), "{reason}");
+                break;
+            }
+            assert!(Instant::now() < deadline, "expected WAV prime failure");
+            std::thread::yield_now();
+        }
+        std::fs::rename(offline, volume).unwrap();
+        // Let the failure Stop reach the engine and give the UI another
+        // full turn. Restoring storage alone must not play or seek the old plan.
+        self.stays_stopped();
+        self.stays_stopped();
+        assert!(!self.audio.pending(), "retry must wait for fresh Play");
+        assert_eq!(self.audio.submissions, submitted);
+    }
+
+    fn retry_from(&mut self, sample: i64) {
+        self.submit(TransportCmd::Play);
+        self.wait_for_preparation();
+        let output = self.backend.render(256).unwrap();
+        assert!(self.audio.plan.as_ref().unwrap().has_paged_media());
+        assert!(self.audio.status().playing);
+        assert_eq!(self.audio.status().position_samples, sample + 256);
+        if sample == 24_000 {
+            assert!(output.iter().any(|&v| v > 0.1));
+        } else {
+            assert!(output.iter().any(|&v| v < -0.1));
+        }
+    }
+}
+
+#[test]
+fn paged_retry_restores_explicit_seek_only_on_fresh_play() {
+    let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut rig = Rig::new();
+    rig.audio.transport(TransportCmd::Seek(Ticks(960)));
+    rig.audio.transport(TransportCmd::Play);
+    rig.fail_paged_prime(root.path(), 48_000);
+    rig.retry_from(24_000);
+}
+
+#[test]
+fn paged_retry_respects_later_stop_or_scrub() {
+    for stop in [true, false] {
+        let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+        let mut rig = Rig::new();
+        rig.audio.transport(TransportCmd::Seek(Ticks(960)));
+        rig.audio.transport(TransportCmd::Play);
+        rig.fail_paged_prime(root.path(), 48_000);
+        rig.submit(if stop {
+            TransportCmd::Stop
+        } else {
+            TransportCmd::Seek(Ticks(480))
+        });
+        rig.backend.render(256).unwrap();
+        rig.stays_stopped();
+        rig.retry_from(if stop { 0 } else { 12_000 });
+    }
+}
+
+#[test]
+fn paged_retry_does_not_resurrect_automatic_replacement_seek() {
+    let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut rig = Rig::rolling_from(Ticks(480));
+    rig.fail_paged_prime(root.path(), 44_100);
+    // Failure stopped the automatic resume at tick 512. A fresh Play
+    // must begin at the original return point (tick 480) instead.
+    rig.retry_from(11_025);
 }
 
 #[test]
