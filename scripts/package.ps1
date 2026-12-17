@@ -50,6 +50,26 @@ try {
             $text += "`n### $name`n`n~~~~`n$license`n~~~~`n"
         }
         [IO.File]::WriteAllText($notice, $text, $utf8)
+        # The Rune desktop is an independent workspace: cargo-about --workspace
+        # cannot see its graph, so its notices are generated separately with
+        # the clipboard-chain BSL-1.0 crates (owner-approved 2026-12-17).
+        $runeNotice = Join-Path $tmp 'THIRD_PARTY_LICENSES_RUNE.md'
+        Push-Location (Join-Path $root 'experimental/rune')
+        try {
+            & cargo about generate --locked --fail --output-file $runeNotice (Join-Path $root 'scripts/notices.hbs')
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to generate Rune third-party notices' }
+        } finally {
+            Pop-Location
+        }
+        $runeText = [IO.File]::ReadAllText($runeNotice, $utf8)
+        foreach ($crate in 'clipboard-win', 'error-code') {
+            if ($runeText -notmatch "\b$crate [0-9]") {
+                throw "Missing dependency in Rune third-party notices: $crate"
+            }
+        }
+        if ($runeText -notmatch 'Boost Software License') {
+            throw 'Rune notices missing the full BSL-1.0 license text'
+        }
         Copy-Item LICENSE-MIT,LICENSE-APACHE -Destination $tmp
         if (!$NoticesOnly) {
             & cargo build @flags --target-dir $targetDir --release -p rizzdaw -p rizzdaw-cli

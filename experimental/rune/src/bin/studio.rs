@@ -10,6 +10,10 @@ mod float;
 #[cfg(test)]
 #[path = "../studio/journey.rs"]
 mod journey;
+#[path = "../studio/recents.rs"]
+mod recents;
+#[path = "../studio/projmeta.rs"]
+mod projmeta;
 #[path = "../studio/layout.rs"]
 mod layout;
 #[path = "../studio/link.rs"]
