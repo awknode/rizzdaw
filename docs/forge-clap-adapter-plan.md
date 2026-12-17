@@ -32,7 +32,8 @@ adapter runtime into shared ownership (probably `rizz-engine` or a small
 integrator-approved crate) through the normal CR procedure. The extraction must
 not alter DSP or voice rendering. VST3 then consumes the same extraction first;
 CLAP is added only after the VST3 bitwise parity suite remains green. This is
-the main architectural gate for M6.
+the main architectural gate for M6. `docs/changes/CR-draft-forge-live-runtime.md`
+is the coordination draft for that extraction.
 
 ## Proposed crate and dependencies
 
