@@ -364,10 +364,18 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
                 .color(t.text)
                 .max_lines(1),
         );
-    if w >= 700. && (dock.enabled() || e.page == Page::Sound) {
+    if ready && h >= 182. && w >= 700. && (dock.enabled() || e.page == Page::Sound) {
         title = title.child(spacer().key("forge-hint-space")).child(
             text(if dock.enabled() {
-                "← → move · ↑ ↓ adjust · Enter select"
+                match e.page {
+                    Page::Sound if w >= 900. => {
+                        "← → move · ↑ ↓ adjust · Enter select · PgUp/PgDn knob · Delete reset"
+                    }
+                    Page::Matrix if w >= 900. => {
+                        "← → move · ↑ ↓ adjust · PgUp/PgDn slot · Enter select"
+                    }
+                    _ => "← → move · ↑ ↓ adjust · Enter select",
+                }
             } else {
                 "PgUp / PgDn: control · Delete: reset"
             })
@@ -632,6 +640,20 @@ mod tests {
         rt.frame(0.016);
     }
 
+    // Runtime::new has no AppSpec capture hook. Route through Studio's actual
+    // capture function before delivering unclaimed keys to the focused tree.
+    fn captured_key(rt: &mut Runtime<Studio>, k: rune::Key) -> bool {
+        let ev = rune::KeyEvent::from(k);
+        let mut captured = false;
+        rt.update(|s, tx| captured = crate::studio_key_capture(s, &ev, tx));
+        if !captured {
+            rt.key(ev.clone());
+        }
+        rt.key_up(ev);
+        rt.frame(0.016);
+        captured
+    }
+
     fn active_control(rt: &Runtime<Studio>) -> String {
         fn find(v: &serde_json::Value) -> Option<&str> {
             if v["key"] == dock::ROOT {
@@ -748,6 +770,181 @@ mod tests {
                 "window focus stops {counts:?}; {page}: {stops:?}"
             );
         }
+    }
+
+    #[test]
+    fn forge_access_pedal_return_and_bypass_status() -> anyhow::Result<()> {
+        use rune::Key;
+        let (_folder, mut s, track) = instrument()?;
+        s.switch(crate::Page::Devices);
+        let mut rt = Runtime::new(s, crate::view, (1440., 900.), Env::new(true, 1.));
+        rt.frame(0.016);
+        let revision = rt.state.song.ctl.document_revision();
+        rt.update(|_, tx| tx.focus("forge-enabled", true));
+        rt.frame(0.016);
+        assert_eq!(rt.presented_focus_key(), Some("forge-enabled"));
+        assert!(captured_key(&mut rt, Key::Text(" ".into())));
+        assert_eq!(rt.state.song.ctl.document_revision(), revision);
+        for enabled in [false, true] {
+            let before = rt.state.song.ctl.undo_stack().undo_len();
+            assert!(!captured_key(&mut rt, Key::Enter));
+            assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), before + 1);
+            let t = rt.state.song.doc().track(track).unwrap();
+            assert_eq!(t.native_instrument().unwrap().enabled, enabled);
+            let label = if enabled {
+                "APPLY PATCH / DIRECT MACROS"
+            } else {
+                "FORGE BYPASSED"
+            };
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|e| !e.exiting && e.text.as_deref() == Some(label))
+            );
+        }
+        rt.update(|_, tx| tx.focus("forge-edit", true));
+        rt.frame(0.016);
+        assert_eq!(rt.presented_focus_key(), Some("forge-edit"));
+        assert!(!captured_key(&mut rt, Key::Enter));
+        assert_eq!(rt.presented_focus_key(), Some("forge-tab-Sound"));
+        Ok(())
+    }
+
+    #[test]
+    fn forge_access_matrix_click_then_return_advances_once() -> anyhow::Result<()> {
+        use rizz_dsp::forge::params::DESCRIPTORS;
+        use rizz_vm::forge::modulation::SOURCES;
+        use rune::Key;
+        for docked in [false, true] {
+            let (_folder, mut s, track) = instrument()?;
+            enable_both_history_actions(&mut s, track)?;
+            s.switch(if docked {
+                crate::Page::Arrange
+            } else {
+                crate::Page::Devices
+            });
+            s.layout.bottom_tab = crate::layout::BottomTab::Devices;
+            s.layout.bottom_open = true;
+            s.layout.bottom_height_devices = 360.;
+            let revision = s.song.ctl.document_revision();
+            let mut rt = Runtime::new(s, crate::view, (1280., 720.), Env::new(true, 1.));
+            rt.frame(0.016);
+            rt.click("forge-edit");
+            rt.frame(0.016);
+            rt.click("forge-tab-Matrix");
+            rt.frame(0.016);
+            if rt.find("forge-matrix-1-depth").is_some() {
+                rt.click("forge-matrix-1-route");
+                rt.frame(0.016);
+            }
+            rt.click("forge-matrix-1-route");
+            rt.frame(0.016);
+            let elements = rt.elements();
+            for field in ["source", "via", "dest", "depth"] {
+                let id = format!("forge-matrix-1-{field}");
+                let help = elements
+                    .iter()
+                    .find(|e| !e.exiting && e.key.as_deref() == Some(id.as_str()))
+                    .and_then(|e| e.help.as_deref())
+                    .unwrap();
+                assert!(
+                    help.contains(if docked { "Up/Down" } else { "arrows" }),
+                    "{id}: {help}"
+                );
+            }
+            for (field, first, second) in [
+                ("source", SOURCES[1], SOURCES[2]),
+                ("via", SOURCES[0], SOURCES[1]),
+                ("dest", DESCRIPTORS[1].key, DESCRIPTORS[2].key),
+            ] {
+                let id = format!("forge-matrix-1-{field}");
+                let value = |rt: &Runtime<Studio>| {
+                    rt.state
+                        .forge
+                        .editor
+                        .as_ref()
+                        .unwrap()
+                        .draft
+                        .routes()
+                        .iter()
+                        .find(|r| r["slot"] == 1)
+                        .unwrap()[field]
+                        .clone()
+                };
+                let (x, y) = rt.find(&id).unwrap();
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                rt.frame(0.016);
+                assert_eq!(value(&rt), first);
+                if docked {
+                    assert_eq!(active_control(&rt), id);
+                } else {
+                    assert_eq!(rt.presented_focus_key(), Some(id.as_str()));
+                }
+                assert!(!captured_key(&mut rt, Key::Enter));
+                assert_eq!(value(&rt), second);
+                key(&mut rt, Key::Down);
+                assert_eq!(value(&rt), first);
+            }
+            assert!(captured_key(&mut rt, Key::Text(" ".into())));
+            assert_eq!(rt.state.song.ctl.document_revision(), revision);
+            let draft = &rt.state.forge.editor.as_ref().unwrap().draft;
+            assert_eq!(
+                draft.routes().iter().find(|r| r["slot"] == 1).unwrap()["dest"],
+                DESCRIPTORS[1].key
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn forge_access_wheel_retargets_docked_keys_and_resize_anchor() -> anyhow::Result<()> {
+        use rune::Key;
+        let (_folder, mut s, track) = instrument()?;
+        enable_both_history_actions(&mut s, track)?;
+        s.switch(crate::Page::Arrange);
+        s.layout.bottom_tab = crate::layout::BottomTab::Devices;
+        s.layout.bottom_open = true;
+        s.layout.bottom_height_devices = 360.;
+        let mut rt = Runtime::new(s, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.frame(0.016);
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        reach(&mut rt, "forge-deep-next-group");
+        key(&mut rt, Key::Enter);
+        reach(&mut rt, "forge-deep-osc1.pos");
+        let read = |rt: &Runtime<Studio>, k: &str| {
+            rt.state
+                .forge
+                .editor
+                .as_ref()
+                .unwrap()
+                .draft
+                .value(k)
+                .unwrap()
+                .as_f64()
+                .unwrap()
+        };
+        let pos = read(&rt, "osc1.pos");
+        let before = read(&rt, "osc1.level");
+        let level = "forge-deep-osc1.level";
+        let (x, y) = rt.find(level).unwrap();
+        let delta = if before > 0.5 { -0.01 } else { 0.01 };
+        // Runtime::wheel scrolls directly, bypassing the knob's on_wheel handler.
+        let dy = if delta < 0. { 40. } else { -40. };
+        rt.wheel_event(rune::WheelEvent::new(0., dy).at(x, y));
+        rt.frame(0.016);
+        assert_eq!(active_control(&rt), level, "after wheel");
+        assert!((read(&rt, "osc1.level") - before - delta).abs() < 1e-6);
+        rt.set_viewport((1000., 620.), 1.);
+        rt.frame(0.5);
+        assert_eq!(active_control(&rt), level, "after resize");
+        key(&mut rt, if delta < 0. { Key::Down } else { Key::Up });
+        assert!((read(&rt, "osc1.level") - before - 2. * delta).abs() < 1e-6);
+        key(&mut rt, Key::Delete);
+        assert!((read(&rt, "osc1.level") - 0.5).abs() < 1e-6);
+        assert_eq!(read(&rt, "osc1.pos"), pos);
+        Ok(())
     }
 
     #[test]
