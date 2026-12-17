@@ -65,9 +65,16 @@ change; no persistence migration (R-FILE-04). Preserve `-NoticesOnly`.
    the asset checks passed, 1 indicates asset failures, 2 invalid invocation.
 3. For a trusted extraction, run `py -3 -B docs/handoff/smoke_091_cli.py <extracted-root>`
    from the checkout with Python 3.12+ (extensible PCM support). This runs
-   the asset checks, verifies the bundled CLI version, checks the preset
-   catalog and both style folders, and creates Prism Relay in a temporary
-   profile outside the checkout. It checks that planning writes nothing,
+   the asset checks and requires distinct desktop and CLI executables beside
+   each other (x64 PE on Windows, executable x86-64 ELF on Linux). Retain
+   both printed SHA-256 values. Header checks do not establish authenticity
+   or launch the desktop. The smoke verifies the CLI version, 128 unique
+   Forge presets including 48 macro presets, and `style --check` and
+   `style --generate DIR --seed 7` for both directory packs. It checks
+   generated clip timing and matching recipe actions (Glass Orchard: 3 clips
+   over 4 bars; Pressure Lock: 47 over 64), without applying those recipes.
+   It creates Prism Relay in a temporary profile outside the checkout and
+   checks that planning leaves the song tree unchanged (including empty directories),
    the reopened instrument matches Apply, the source files are intact and
    64- and 4096-frame blocks produce identical stereo PCM distinct from
    the starter song. Retain the printed executable and audio hashes. Use
@@ -79,6 +86,9 @@ The static asset checker covers 19 release-relevant guides and their direct inli
 links, including screenshots. It skips external URLs, anchors and developer
 records under `docs/{changes,evidence,next-level}/`. It checks JSON structure
 and 303 distinct factory paths against regular nonempty files, rejecting
-traversal and linked components below the supplied root. Use a stationary,
+traversal and linked components below the supplied root. It checks category
+directories, suffixes, WAV/MIDI signatures and kit/project JSON shape for
+200 samples, 20 loops, 50 MIDI files, 20 kits, 10 templates and 3 songs.
+Use a stationary,
 trusted extraction. It does not validate Markdown anchors, all legacy docs,
 schema conformance, file hashes, media decoding, binaries or license coverage.

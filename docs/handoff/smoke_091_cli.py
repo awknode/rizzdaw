@@ -29,8 +29,71 @@ def lead(state):
     return tracks[0]['forge']
 
 
+def executable(root, name):
+    path = asset(root, name + ('.exe' if os.name == 'nt' else ''))
+    with path.open('rb') as stream:
+        header = stream.read(64)
+        if os.name == 'nt':
+            require(len(header) == 64 and header[:2] == b'MZ', f'{name}: missing DOS header')
+            stream.seek(int.from_bytes(header[60:64], 'little'))
+            pe = stream.read(26)
+            require(pe[:6] == b'PE\0\0\x64\x86' and pe[24:26] == b'\x0b\x02'
+                    and (int.from_bytes(pe[22:24], 'little') & 0x2002) == 2,
+                    f'{name}: expected x64 PE executable')
+        else:
+            require(header[:6] == b'\x7fELF\x02\x01' and header[18:20] == b'\x3e\0'
+                    and header[16:18] in (b'\x02\0', b'\x03\0') and os.access(path, os.X_OK),
+                    f'{name}: expected executable x86-64 ELF')
+    return path
+
+
+def check_presets(presets):
+    require(isinstance(presets, list) and len(presets) == 128, 'expected 128 Forge presets')
+    require(all(isinstance(p, dict) and isinstance(p.get('name'), str) and p['name'].strip()
+                and isinstance(p.get('macros'), bool) for p in presets), 'invalid Forge preset')
+    require(len({p['name'] for p in presets}) == 128, 'duplicate Forge preset name')
+    require(sum(p['macros'] for p in presets) == 48, 'expected 48 macro presets')
+    require(any(p['name'] == 'Wobble 1/8T' and p['bank'] == 'Wobble' and p['macros']
+                for p in presets), 'missing Wobble 1/8T macro preset')
+
+
+def check_generation(plan, title, bars, count):
+    require((plan['pack']['meta']['name'], plan['bars'], plan['seed']) == (title, bars, 7),
+            f'{title}: wrong generated pack, bars or seed')
+    clips, recipe = plan['clips'], plan['recipe']
+    require(isinstance(clips, list) and len(clips) == count, f'{title}: expected {count} clips')
+    actions = recipe['actions']
+    require(recipe['version'] == 1 and isinstance(actions, list) and 0 < len(actions) <= 128
+            and all(isinstance(a, dict) and isinstance(a.get('op'), str) and a['op'] for a in actions),
+            f'{title}: invalid recipe')
+    require([(a['track'], a['clip']) for a in actions if a['op'] == 'clip'] ==
+            [(c['track'], c['name']) for c in clips], f'{title}: recipe does not match clips')
+    for clip in clips:
+        start, length = clip['start_ticks'], clip['length_ticks']
+        require(0 <= start < start + length <= bars * 3840, f'{title}: clip outside song')
+
+
+def snapshot(folder):
+    # Include empty directories. Reject links before hashing any file contents.
+    require(not folder.is_symlink() and not folder.is_junction(), f'linked song folder: {folder}')
+    entries = {}
+    for path in folder.iterdir():
+        require(not path.is_symlink() and not path.is_junction(), f'linked song entry: {path}')
+        if path.is_dir():
+            entries[path] = None
+            entries.update(snapshot(path))
+        else:
+            require(path.is_file(), f'unexpected song entry: {path}')
+            entries[path] = digest(path)
+    return entries
+
+
 def smoke(root, version, work):
-    cli = asset(root, 'rizzdaw-cli.exe' if os.name == 'nt' else 'rizzdaw-cli')
+    desktop = executable(root, 'rizzdaw')
+    cli = executable(root, 'rizzdaw-cli')
+    desktop_hash, cli_hash = digest(desktop), digest(cli)
+    require(desktop_hash != cli_hash, 'desktop and CLI binaries are identical')
+    print(f'{desktop.name} sha256={desktop_hash}')
     env = {key: val for key, val in os.environ.items()
            if not key.upper().startswith(('RIZZ', 'CLAP_', 'VST'))}
     profile = work / 'Empty profile'
@@ -54,15 +117,18 @@ def smoke(root, version, work):
 
     reported = run('--version').decode().strip()
     require(reported == f'rizzdaw-cli {version}', f'expected CLI {version}, got {reported!r}')
-    print(f'{reported} sha256={digest(cli)}')
+    print(f'{reported} sha256={cli_hash}')
     catalog = query('actions')
     require(catalog['ppq'] == 960 and any(a['op'] == 'forge' for a in catalog['actions']),
             'missing Forge action or unexpected PPQ')
-    require(any(p['name'] == 'Wobble 1/8T' and p['bank'] == 'Wobble' and p['macros'] is True
-                for p in catalog['forge_presets']), 'missing Wobble 1/8T macro preset')
-    for folder, title, bars in [('minimal', 'Glass Orchard', 4), ('dubstep', 'Pressure Lock', 64)]:
-        pack = query('style', '--check', root / 'examples/styles' / folder)
+    check_presets(catalog['forge_presets'])
+    for folder, title, bars, count in [('minimal', 'Glass Orchard', 4, 3),
+                                       ('dubstep', 'Pressure Lock', 64, 47)]:
+        directory = root / 'examples/styles' / folder
+        pack = query('style', '--check', directory)
         require((pack['name'], pack['bars']) == (title, bars), f'wrong style: {folder}')
+        plan = query('style', '--generate', directory, '--seed', '7')
+        check_generation(plan, title, bars, count)
 
     recipe = root / 'examples/forge/prism-relay.recipe.json'
     action, = json.loads(recipe.read_bytes())['actions']
@@ -76,10 +142,7 @@ def smoke(root, version, work):
     require((new['bars'], new['bpm']) == (4, 120) and 'Lead' in new['tracks']
             and original.samefile(new['project']), 'wrong starter project')
 
-    def files():
-        return {path: digest(path) for path in song.rglob('*') if path.is_file()}
-
-    initial = files()
+    initial = snapshot(song)
     for verb, args in [('plan', []), ('apply', [edited])]:
         result = query(verb, original, recipe, *args)
         require(result['dry_run'] is (verb == 'plan') and result['actions'] == 1
@@ -87,7 +150,7 @@ def smoke(root, version, work):
                 f'{verb}: unexpected revision or action count')
         require(lead(result['state'])['patch'] == patch, f'{verb}: patch mismatch')
         if verb == 'plan':
-            require(files() == initial, 'dry run modified the song folder')
+            require(snapshot(song) == initial, 'dry run modified the song folder')
     require(edited.samefile(result['output']), 'wrong saved project')
     reopened = query('inspect', edited)
     require(reopened['revision'] == result['revision'] and reopened['read_only'] is False
@@ -108,7 +171,7 @@ def smoke(root, version, work):
     audio = render(edited, 64)
     require(render(edited, 4096) == audio, 'block size changed the render')
     require(render(original, 512) != audio, 'Forge edit made no audible-data change')
-    require(all(digest(path) == saved for path, saved in initial.items()), 'starter files changed')
+    require(initial.items() <= snapshot(song).items(), 'starter files or directories changed')
     print(f'OK: styles, Forge presets, plan/apply/reopen, 384000 frames, PCM sha256={audio}')
 
 
