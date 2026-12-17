@@ -128,6 +128,15 @@ failed apply. Recheck the target at `request()` and at completion, verify
 the shadow print and publish the audio and patch together. Ordinary Open
 still plays the compatibility backing; native playback requires trust.
 
+**Rune interaction contract.** A patch gesture changes the draft. Apply sends
+one `Request` to the print worker, even when the edit spans oscillator,
+table, filter, matrix and performance controls. Direct rack macros are a
+separate performance surface. While editing, route a same-track browser
+selection through `Draft::select` only on a clean draft; require Apply or
+Cancel before replacing a dirty draft. Never infer a new owner from the
+current track selection. If undo removes the owner, keep Cancel reachable.
+An active print or dirty draft must also survive a project-switch request.
+
 **Applying a prepared Forge edit.** Follow the [worker](../../apps/rizzdaw-cli/src/forge.rs)
 and [completion handler](../../apps/rizzdaw/src/media/forge.rs) when adapting
 `controller/forge.rs`:
@@ -135,7 +144,9 @@ and [completion handler](../../apps/rizzdaw/src/media/forge.rs) when adapting
 1. Capture the project path, document snapshot, edit generation, view ticket
    and media cache identity. Resolve the verified original, then render to
    a fresh path on a worker. Keep the score, render key, new media ID, WAV
-   hash and decoded audio from **one** publication. A matching filename,
+   hash and decoded audio from **one** publication. Use
+   `VerifiedSnapshot::capture(...).import(...)` to hash and decode one set
+   of immutable bytes on that worker. A matching filename,
    duration or hash alone cannot bind audio to an edited score.
 2. Keep the wrapper clip ID, name, color and unrelated extensions. When
    the worker finishes, wait for the active undo gesture to end. Reject
