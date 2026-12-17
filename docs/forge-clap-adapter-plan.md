@@ -54,6 +54,10 @@ output, one CLAP-note input port, zero latency, and dynamic tail.
 
 ## Format mapping contract
 
+`docs/forge-parameter-id-mapping.md` is the proposed canonical-key/VST3/CLAP
+parameter identity and interpolation boundary. It must be frozen before any
+extraction.
+
 | Shared/VST3 concept | CLAP mapping | Gate |
 |---|---|---|
 | stereo output bus | one main stereo output port | host probes port count/type/flags |
