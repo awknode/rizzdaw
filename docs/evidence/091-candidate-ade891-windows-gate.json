@@ -8,6 +8,20 @@
     "status": "passed",
     "summary": "flag-first and positional --snap cases, clean GUI boot, relative leading-dash project after bare --, and leading-dash non-project behavior all passed on exact ade89114"
   },
+  "compatibility": {
+    "bit_identical_wav_pairs": 14,
+    "candidate_cli_sha256": "d756d5530e03f0069ca2c3c3d9445a1bed5ba9f80f97cbed0b1385463f50c5a5",
+    "cli_calls": 52,
+    "command": "python -B -W error docs/handoff/check_091_compat.py <OLD_CLI> <CANDIDATE_CLI> <CANDIDATE_EXAMPLES> <fresh output dir>",
+    "exit_code": 0,
+    "log_files": 208,
+    "manifest_sha256": "5d36f11d5db703913b42c8f114dc56ab8abcfa0164bd1505c63843b4c1d32aa8",
+    "old_cli_sha256": "adf04ce21a3e28ca175755e96cf4c632840713e0f3dafe4341f9bcab2b865552",
+    "old_cli_source": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
+    "scope": "native Windows check_091_compat.py using exact released 0.9.0 source-built CLI and independently rebuilt exact ade89114 packaged payload; not the unverified reported integrator ZIP",
+    "status": "passed",
+    "warnings": 0
+  },
   "evidence_class": "reported_windows_verification",
   "host": {
     "cargo_about": "0.9.3",
@@ -65,7 +79,9 @@
   "schema_version": 1,
   "source_comments": [
     "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823450157",
-    "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823549959"
+    "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823549959",
+    "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823761674",
+    "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823841998"
   ],
   "test_results": {
     "capture_tools": "capture.py validated 47 captures; tool unit tests 20/20; fit 8/8; compact 8/8",
@@ -76,6 +92,12 @@
     "rune_studio_lib": "172 passed, 0 failed, 4 ignored",
     "scripts_check": "exit 1; fmt/perf/journeys/clippy/test-fault/deny/cleanroom passed; test exit 101 solely from WARP snapshot diffs",
     "workspace_no_fail_fast": "2136 passed, 6 failed, 51 ignored; all 6 failures WARP software-renderer pixel diffs; 0 non-snapshot failures"
+  },
+  "tier_b_closeout": {
+    "open": "exact integrator ZIP/count delta, Rune notice integration, physical WASAPI/MIDI, interactive GUI/manual UX, hardware-GPU visual acceptance, third-party DAW/plugin-window validation",
+    "partial": "packaging integrity/clean-install passes for independent rebuild but remains blocked on Rune notices and exact integrator artifact identity",
+    "status": "cloud-verifiable synthesis complete; total tier-B/release closure not claimed",
+    "verified_cloud": "expanded transport/fault injection, Rune save/transport/adoption, compact capture/fit, cross-version compatibility on rebuilt payload"
   },
   "tool": "release_readiness_ingest",
   "unexecuted_or_delegated": [

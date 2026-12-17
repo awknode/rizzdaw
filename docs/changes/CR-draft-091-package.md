@@ -5,8 +5,13 @@
 Candidate implementation note: static inspection of `ade89114` shows the
 explicit Studio target output, factory-generator exclusion, packaged
 `SHA256SUMS.txt` and 0.9.1 Rune package-version requirements are assembled.
-Extracted-package audit/smoke and independent Rune notices remain open; the
-owner has approved BSL-1.0 for the two Rune clipboard-chain crates.
+Windows Verification's independent pristine-`ade89114` rebuild passed package
+layout, 514/514 checksum, contamination and clean-location boot/CLI evidence
+(see `docs/evidence/091-candidate-ade891-windows-gate.json`), but that rebuild
+is not the reported integrator rc3 ZIP. It also confirmed the current package
+omits independent Rune notices. Full asset/smoke/compatibility matrices,
+exact reported-artifact verification and independent Rune notices remain
+open; the owner has approved BSL-1.0 for the two Rune clipboard-chain crates.
 
 ## Reason
 
@@ -122,9 +127,10 @@ change; no persistence migration (R-FILE-04). Preserve `-NoticesOnly`.
 5. Run `python3 -B docs/handoff/check_rune_notices.py <extracted-root> --json <notices-json>`
    (Windows: use `py -3 -B`). Exit 0 requires nonempty regular LICENSE-MIT and
    LICENSE-APACHE files, a Boost/BSL notice section, attribution for
-   `clipboard-win 5.5.0` and `error-code 3.4.0`, and the complete canonical
-   BSL-1.0 text after whitespace normalization. Retain the machine-readable
-   report with release evidence.
+   `clipboard-win 5.5.0` and `error-code 3.4.0`, the complete canonical
+   BSL-1.0 text after whitespace normalization, and all 17 workspace-inheriting
+   Rune crates attributed in an MIT section containing `Copyright (c) 2026
+   Anomaly`. Retain the machine-readable report with release evidence.
 6. For a trusted extraction, run `py -3 -B docs/handoff/smoke_091_cli.py <extracted-root>`
    from the checkout with Python 3.12+ (extensible PCM support). This runs
    the asset checks and requires distinct desktop, CLI and Studio executables

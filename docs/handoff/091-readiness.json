@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-17T22:56:58Z",
+    "generated_utc": "2026-12-17T23:04:00Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": "ade891149c697030cdfde09803f814e01df3aea9",
@@ -496,6 +496,16 @@
           "label": "ingested Windows gate/rebuild accounting",
           "type": "repository",
           "path": "docs/evidence/091-candidate-ade891-windows-gate.json"
+        },
+        {
+          "label": "native Windows 0.9.0 to rebuilt-0.9.1 compatibility evidence",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823761674"
+        },
+        {
+          "label": "tier-B cloud-verifiable closeout synthesis",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823841998"
         }
       ]
     },
@@ -520,6 +530,16 @@
           "label": "ingested Windows gate/rebuild accounting",
           "type": "repository",
           "path": "docs/evidence/091-candidate-ade891-windows-gate.json"
+        },
+        {
+          "label": "native Windows 0.9.0 to rebuilt-0.9.1 compatibility evidence",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823761674"
+        },
+        {
+          "label": "tier-B cloud-verifiable closeout synthesis",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823841998"
         }
       ]
     },
@@ -544,6 +564,16 @@
           "label": "ingested Windows gate/rebuild accounting",
           "type": "repository",
           "path": "docs/evidence/091-candidate-ade891-windows-gate.json"
+        },
+        {
+          "label": "native Windows 0.9.0 to rebuilt-0.9.1 compatibility evidence",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823761674"
+        },
+        {
+          "label": "tier-B cloud-verifiable closeout synthesis",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823841998"
         }
       ]
     },
@@ -563,6 +593,16 @@
           "label": "ingested Windows gate/rebuild accounting",
           "type": "repository",
           "path": "docs/evidence/091-candidate-ade891-windows-gate.json"
+        },
+        {
+          "label": "native Windows 0.9.0 to rebuilt-0.9.1 compatibility evidence",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823761674"
+        },
+        {
+          "label": "tier-B cloud-verifiable closeout synthesis",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823841998"
         }
       ]
     }
@@ -837,6 +877,16 @@
           "label": "ingested Windows gate/rebuild accounting",
           "type": "repository",
           "path": "docs/evidence/091-candidate-ade891-windows-gate.json"
+        },
+        {
+          "label": "native Windows 0.9.0 to rebuilt-0.9.1 compatibility evidence",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823761674"
+        },
+        {
+          "label": "tier-B cloud-verifiable closeout synthesis",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823841998"
         }
       ]
     },
@@ -968,15 +1018,30 @@
     },
     {
       "id": "verify-cross-version-compat",
-      "title": "check_091_compat.py passes on Windows using the released 0.9.0 CLI and candidate CLI on one host",
+      "title": "check_091_compat.py passes on native Windows using the released 0.9.0 CLI and independently rebuilt exact-candidate CLI payload",
       "gate_type": "recommendation",
-      "status": "pending",
+      "status": "passed",
       "owner": "Windows Verification Agent",
       "evidence": [
         {
           "label": "Linux 14/14 WAV-pair result; native Windows remains open",
           "type": "repository",
           "path": "docs/evidence/091-project-compat.md"
+        },
+        {
+          "label": "native Windows 0.9.0 to rebuilt-0.9.1 compatibility evidence",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823761674"
+        },
+        {
+          "label": "tier-B cloud-verifiable closeout synthesis",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823841998"
+        },
+        {
+          "label": "ingested Windows gate/rebuild accounting",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-ade891-windows-gate.json"
         }
       ]
     },
@@ -1965,6 +2030,16 @@
           "label": "ingested Windows gate/rebuild accounting",
           "type": "repository",
           "path": "docs/evidence/091-candidate-ade891-windows-gate.json"
+        },
+        {
+          "label": "native Windows 0.9.0 to rebuilt-0.9.1 compatibility evidence",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823761674"
+        },
+        {
+          "label": "tier-B cloud-verifiable closeout synthesis",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823841998"
         }
       ]
     },
@@ -2106,6 +2181,16 @@
           "label": "ingested Windows gate/rebuild accounting",
           "type": "repository",
           "path": "docs/evidence/091-candidate-ade891-windows-gate.json"
+        },
+        {
+          "label": "native Windows 0.9.0 to rebuilt-0.9.1 compatibility evidence",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823761674"
+        },
+        {
+          "label": "tier-B cloud-verifiable closeout synthesis",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823841998"
         }
       ]
     },
@@ -2115,7 +2200,7 @@
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "The integrator rc3 ZIP SHA-256 A26624F1B8CCE82BCA3B6CC6E2D31ABD1AACA3DCF042D1EA70DD942A6AC20EF3 remains unverified. Windows QA independently rebuilt a distinct verification ZIP at SHA-256 97c17f953f4dc809df5cd6ed32c0c12ec49d9c088ae353ec501b75c638360148 with payload digest af855c734849a7f3e9f3b6f4bbc1b2a24f523a0cc2ff697f48bbbb751c4c979a; a one-entry/file count delta remains unresolved pending the exact artifact or archive directory-entry accounting",
+      "impact": "The integrator rc3 ZIP SHA-256 A26624F1B8CCE82BCA3B6CC6E2D31ABD1AACA3DCF042D1EA70DD942A6AC20EF3 remains unverified. Windows QA independently rebuilt a distinct verification ZIP at SHA-256 97c17f953f4dc809df5cd6ed32c0c12ec49d9c088ae353ec501b75c638360148 with payload digest af855c734849a7f3e9f3b6f4bbc1b2a24f523a0cc2ff697f48bbbb751c4c979a; compatibility passes on that rebuilt payload, but a one-entry/file count delta remains unresolved pending the exact artifact or archive directory-entry accounting",
       "recommended_resolution": "Obtain the exact reported rc3 artifact byte-for-byte and audit it outside the checkout, or explicitly designate a controlled rebuild as the release artifact after owner/integrator agreement; do not conflate the two identities",
       "required_verification": "For the artifact selected for release, retain exact ZIP SHA-256, packaged SHA256SUMS hash, executable hashes and canonical payload manifest, and pass fresh-extraction audit, asset, smoke and compatibility checks outside the checkout",
       "evidence": [
@@ -2153,6 +2238,16 @@
           "label": "ingested Windows gate/rebuild accounting",
           "type": "repository",
           "path": "docs/evidence/091-candidate-ade891-windows-gate.json"
+        },
+        {
+          "label": "native Windows 0.9.0 to rebuilt-0.9.1 compatibility evidence",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823761674"
+        },
+        {
+          "label": "tier-B cloud-verifiable closeout synthesis",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823841998"
         }
       ]
     },
@@ -2225,6 +2320,16 @@
           "label": "ingested Windows gate/rebuild accounting",
           "type": "repository",
           "path": "docs/evidence/091-candidate-ade891-windows-gate.json"
+        },
+        {
+          "label": "native Windows 0.9.0 to rebuilt-0.9.1 compatibility evidence",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823761674"
+        },
+        {
+          "label": "tier-B cloud-verifiable closeout synthesis",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823841998"
         }
       ]
     },
@@ -2307,6 +2412,16 @@
           "label": "ingested Windows gate/rebuild accounting",
           "type": "repository",
           "path": "docs/evidence/091-candidate-ade891-windows-gate.json"
+        },
+        {
+          "label": "native Windows 0.9.0 to rebuilt-0.9.1 compatibility evidence",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823761674"
+        },
+        {
+          "label": "tier-B cloud-verifiable closeout synthesis",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823841998"
         }
       ]
     }
