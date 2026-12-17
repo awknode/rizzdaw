@@ -197,7 +197,10 @@ def verify(args):
         raise ValueError("--source-revision must be a full 40-character hexadecimal commit")
     if args.timeout <= 0:
         raise ValueError("--timeout must be positive")
-    if (args.run_smoke or args.old_cli) and sys.version_info < (3, 12):
+    requested_skip = set(args.skip or ())
+    smoke_selected = args.run_smoke and "smoke-cli" not in requested_skip
+    compat_selected = args.old_cli and "compat" not in requested_skip
+    if (smoke_selected or compat_selected) and sys.version_info < (3, 12):
         raise ValueError("--run-smoke and --old-cli compatibility require Python 3.12+; rerun with Python 3.12 or newer")
     if args.source_root:
         validate_source_root(args.source_root.resolve(), args.source_revision)
