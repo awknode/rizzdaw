@@ -119,6 +119,26 @@ All eight passed the original limit. The medians differ by 0.285 ms;
 the four pairs do not show a consistent slowdown. The prior two failures
 remain recorded. Keep checking the integrated tree at the same threshold.
 
+## Verified print decoding · `ff55f8f0` · 2026-12-17
+
+The desktop worker now uses `VerifiedSnapshot::capture` and imports exactly
+the captured bytes, retaining the existing receipt freshness and cache guards.
+The new regression replaces a WAV with same-format audio after capture. Both
+native and engine-rate cache entries must contain the original PCM, and
+recapturing the substitute with the original identity must fail. The encoded
+snapshot adds temporary worker memory capped at the smaller of eight bytes
+per expected frame and 2 GiB, plus 16 KiB for the header.
+
+`ff55f8f08b227ad59d5d8eb3c3bfb133dde88263` integrated with `8ae5e2d9`
+as tree `75ae76286dcb4395b90e3d75718e1d59b8cd0812`. Linux passed:
+
+- `cargo fmt --check -p rizzdaw`
+- `cargo test --locked -p rizzdaw --lib -- forge --test-threads=1` (32/32 under Xvfb)
+- `cargo clippy --locked -p rizzdaw --lib --tests -- -D warnings`
+- `cargo check --locked --target x86_64-pc-windows-gnu --all-targets -p rizzdaw` (compilation only)
+
+Results SHA-256 `dca3222dbb87d7bfa331d1e20254d7326b4941b62a6eec452b7c8d7c7d389d2e`.
+
 ## Scope
 
 This covers the four editor pages and their Linux host. U2's sample and
