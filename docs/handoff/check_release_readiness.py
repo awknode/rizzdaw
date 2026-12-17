@@ -234,12 +234,21 @@ def render_markdown(manifest):
                 f"{index}. **{item.get('owner')}** — {item.get('recommended_resolution')} "
                 f"(`{item.get('id')}`)."
             )
-    else:
+    elif release.get("status") == "passed":
         verdict = [
             "## Readiness verdict",
             "",
             f"**Ready for publication according to the tracked gates** as of {release.get('generated_utc')}. "
             f"No tracked blockers remain open ({len(blockers)} total).",
+            "",
+        ]
+    else:
+        verdict = [
+            "## Readiness verdict",
+            "",
+            f"**Not ready for publication** as of {release.get('generated_utc')}. "
+            f"No tracked blockers remain open, but the overall release state is "
+            f"`{release.get('status')}`. Reconcile the release state before publication.",
             "",
         ]
     verdict.append("")
