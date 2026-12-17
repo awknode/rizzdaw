@@ -7,7 +7,7 @@ summary is generated so the human-readable report cannot drift from it.
 import argparse
 from collections import Counter
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import sys
 
 
@@ -75,6 +75,40 @@ def validate_item(item, path, errors, gate_required=True):
     validate_evidence(item.get("evidence"), path + ".evidence", errors)
     if item.get("status") == "passed" and not item.get("evidence"):
         fail(errors, path, "passed items require evidence")
+
+
+def validate_evidence_paths(manifest, root):
+    errors = []
+
+    def visit(value, path):
+        if isinstance(value, dict):
+            evidence = value.get("evidence")
+            if isinstance(evidence, list):
+                for index, item in enumerate(evidence):
+                    if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+                        continue
+                    rel = item["path"]
+                    here = f"{path}.evidence[{index}].path"
+                    pure = PurePosixPath(rel)
+                    windows = PureWindowsPath(rel)
+                    if (pure.is_absolute() or windows.is_absolute() or windows.drive
+                            or "\\" in rel or ".." in pure.parts):
+                        fail(errors, here, "repository evidence path must stay inside the repository")
+                        continue
+                    candidate = root / Path(*pure.parts)
+                    if not candidate.exists():
+                        fail(errors, here, f"referenced path does not exist: {rel}")
+                    elif candidate.is_symlink() and not candidate.resolve().is_relative_to(root.resolve()):
+                        fail(errors, here, f"repository evidence symlink escapes the repository: {rel}")
+            for key, child in value.items():
+                if key != "evidence":
+                    visit(child, f"{path}.{key}")
+        elif isinstance(value, list):
+            for index, child in enumerate(value):
+                visit(child, f"{path}[{index}]")
+
+    visit(manifest, "root")
+    return errors
 
 
 def validate_manifest(manifest):
@@ -262,17 +296,19 @@ def render_markdown(manifest):
         "## Release summary",
         "",
         table(["Field", "Value"], [
-            ("Release version", release.get("version")),
-            ("Overall state", release.get("status")),
-            ("Generated UTC", release.get("generated_utc")),
-            ("Baseline", f"{release.get('baseline_version')} · `{release.get('baseline_revision')}`"),
-            ("Candidate source revision", release.get("candidate_source_revision")),
-            ("Candidate tree", release.get("candidate_tree")),
-            ("Current integration input", release.get("integration_input_revision")),
-            ("Current integration input tree", release.get("integration_input_tree")),
-            ("Intended frontend", release.get("intended_frontend")),
-            ("Supported operating systems", release.get("supported_operating_systems")),
-            ("Build toolchain", release.get("build_toolchain")),
+            row for row in (
+                ("Release version", release.get("version")),
+                ("Overall state", release.get("status")),
+                ("Generated UTC", release.get("generated_utc")),
+                ("Baseline", f"{release.get('baseline_version')} · `{release.get('baseline_revision')}`"),
+                ("Candidate source revision", release.get("candidate_source_revision")),
+                ("Candidate tree", release.get("candidate_tree")),
+                ("Current integration input", release.get("integration_input_revision")),
+                ("Current integration input tree", release.get("integration_input_tree")),
+                ("Intended frontend", release.get("intended_frontend")),
+                ("Supported operating systems", release.get("supported_operating_systems")),
+                ("Build toolchain", release.get("build_toolchain")),
+            ) if row[1] is not None
         ]),
         "",
         "## Ownership map",
@@ -349,6 +385,10 @@ def main():
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--write-markdown", type=Path)
     parser.add_argument("--check-markdown", type=Path)
+    parser.add_argument("--check-evidence-paths", action="store_true",
+                        help="verify repository evidence paths exist inside --repo-root")
+    parser.add_argument("--repo-root", type=Path, default=Path.cwd(),
+                        help="repository root for --check-evidence-paths")
     args = parser.parse_args()
     try:
         manifest = load(args.manifest)
@@ -356,6 +396,8 @@ def main():
         print(f"FAIL: {exc}", file=sys.stderr)
         return 2
     errors = validate_manifest(manifest)
+    if args.check_evidence_paths:
+        errors.extend(validate_evidence_paths(manifest, args.repo_root))
     if errors:
         for error in errors:
             print(f"FAIL: {error}", file=sys.stderr)

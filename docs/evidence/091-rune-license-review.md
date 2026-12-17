@@ -1,4 +1,4 @@
-# 0.9.1 candidate f539c377 — Rune dependency/license review evidence
+# 0.9.1 Rune dependency/license review evidence
 
 Generated on Linux as release-engineering evidence. This is an inventory and
 notice-input review, not a license-policy approval. The owner retains the
@@ -6,55 +6,50 @@ BSL-1.0 policy decision.
 
 ## Scope
 
-- Candidate: `f539c3775567bda360e7b4dc5efef6d81eb24258`
-- Candidate tree: `068bb5ab00f4d80a39f4a2d0ca483b1f0f9e2c79`
+- Active candidate: `8e4e63ce42433211046d4a585ce3e4c88786308d`
+- Active candidate tree: `5375c314b18f02d536ad0030a14d94ba27fc9d41`
 - Target evaluated: `x86_64-pc-windows-msvc`
 - Host used to generate inventories: `x86_64-unknown-linux-gnu`, Cargo 1.100.1
 
-Commands:
+Exact-pin commands:
 
 ```sh
 python3 -B docs/handoff/inventory_dependencies.py \
   --root <candidate-worktree> \
   --target x86_64-pc-windows-msvc \
-  --json docs/evidence/091-candidate-f539-dependency-inventory.json \
-  --markdown docs/evidence/091-candidate-f539-dependency-inventory.md
+  --json docs/evidence/091-candidate-8e4e-dependency-inventory.json \
+  --markdown docs/evidence/091-candidate-8e4e-dependency-inventory.md
 
 python3 -B docs/handoff/inventory_dependencies.py \
   --root <candidate-worktree>/experimental/rune \
   --root-package rizzdaw-rune \
   --target x86_64-pc-windows-msvc \
-  --json docs/evidence/091-candidate-f539-rune-dependency-inventory.json \
-  --markdown docs/evidence/091-candidate-f539-rune-dependency-inventory.md
+  --json docs/evidence/091-candidate-8e4e-rune-dependency-inventory.json \
+  --markdown docs/evidence/091-candidate-8e4e-rune-dependency-inventory.md
 ```
-
-## Result scope
-
-`task/091-integration` later advanced from `f539c377` to
-`15b7afc7dc0c7f97c670d5fbab9f21f6b18701fc`. The complete diff is limited to
-`experimental/rune/src/controller/save.rs` and
-`experimental/rune/src/studio/session.rs`; manifests, locks, policy and the
-package script are unchanged. These f539 inventories therefore carry forward
-as graph-input evidence for 15b7afc7, but 15b7afc7 is itself only a transient
-integration input. These inventories are not release-candidate, final Windows
-executable or ZIP evidence and do not replace exact-pin packaged notice
-generation on the corrected joint assembly.
 
 ## Results
 
 - Root `rizzdaw`/`rizzdaw-cli` graph: exit 0, 259 packages, zero missing
   license metadata/checksum findings, no git sources. Root Cargo.lock SHA-256
   `15ba11616d102cdb11be583c8b0a2525ddb5af444da248bc0b7da1df0dee1a71`.
-- Independent Rune Studio graph: 252 packages. It intentionally reports 22
-  explicit-release-review findings because every git package comes from the
-  pinned Rune source. There were no missing license metadata or missing
-  registry checksum findings. Rune Cargo.lock SHA-256
+- Independent Rune Studio graph: exit 1 only because it intentionally reports
+  22 explicit-release-review findings for pinned git packages; 252 packages,
+  no missing license metadata or missing registry checksum findings. Rune
+  Cargo.lock SHA-256
   `dc7b42daa8bc79dde355c3636772efe1e65f4502ad817bcd4bbae30c339d4b23`.
+- The exact 8e4e63ce package rows match the earlier f539 diagnostic package
+  rows as multisets for both graphs. The retained f539 files are diagnostic
+  history; the 8e4e JSON/Markdown inventories are the active graph-input
+  evidence for the candidate.
 - All 22 git-source packages resolve to
   `https://github.com/anomalyco/rune.git` pinned at
   `be411453add75cc6c9fae62d627a54d7a4e9a8a3`.
   License metadata counts across those 22 packages: 17 MIT, 2 MIT OR Apache-2.0,
   1 Apache-2.0, 1 Apache-2.0 OR MIT, 1 BSD-3-Clause.
+- These are dependency/license graph-input inventories only. They are not
+  executable, package, ZIP or native Windows-gate evidence and do not replace
+  generated packaged notices.
 
 ## BSL-1.0 packages
 

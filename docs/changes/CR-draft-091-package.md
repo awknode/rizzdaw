@@ -2,6 +2,12 @@
 
 **Status:** Draft, 2026-12-17. Integrator approval pending.
 
+Candidate implementation note: static inspection of `8e4e63ce` shows the
+explicit Studio target output, factory-generator exclusion and packaged
+`SHA256SUMS.txt` requirements are now assembled. Extracted-package audit/smoke,
+independent Rune notices, owner BSL-1.0 policy and the Rune package-version
+decision remain open.
+
 ## Reason
 
 The 0.9.1 desktop release needs the help and example files used by the
@@ -51,7 +57,7 @@ target overrides. Never copy from a caller-redirected or stale default target.
 Install `studio.exe` beside the legacy desktop executable and CLI. Before
 packaging, make the independent `experimental/rune` package version consistent
 with the approved public Studio artifact-version contract (0.9.1 unless the
-owner explicitly approves otherwise); the candidate currently declares 0.0.1
+owner explicitly approves otherwise); candidate 8e4e63ce still declares 0.0.1
 while Studio exposes `CARGO_PKG_VERSION`. Keep the
 tracked factory catalogue and media; Forge presets already compile into the
 binaries via `crates/rizz-dsp/src/forge/presets/mod.rs`. When copying the
@@ -104,7 +110,11 @@ change; no persistence migration (R-FILE-04). Preserve `-NoticesOnly`.
    (Windows: use `py -3 -B`). Retain the content-addressed manifest and its
    `payload_sha256` with the release evidence. The digest excludes archive
    timestamps and executable bits so independently produced archives and
-   extracted trees can be compared byte-for-byte at the payload level.
+   extracted trees can be compared byte-for-byte at the payload level. When a
+   second archive, extraction or rebuild is available, compare their manifests
+   with `python3 -B docs/handoff/compare_release_manifests.py <left-json>
+   <right-json> --json <comparison-json>` (Windows: use `py -3 -B`) and retain
+   the comparison report.
 5. For a trusted extraction, run `py -3 -B docs/handoff/smoke_091_cli.py <extracted-root>`
    from the checkout with Python 3.12+ (extensible PCM support). This runs
    the asset checks and requires distinct desktop, CLI and Studio executables
