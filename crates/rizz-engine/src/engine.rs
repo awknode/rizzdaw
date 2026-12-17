@@ -453,6 +453,42 @@ impl Engine {
         self.transport.position
     }
 
+    /// Consume the retired driver on the control thread, after the old
+    /// stream has stopped. Include commands accepted since its last callback
+    /// and those deferred behind a plan swap. A loop override expires when
+    /// the replacement plan is installed.
+    #[must_use]
+    pub fn into_rate_change_transport(mut self) -> (Ticks, bool) {
+        let t = &self.transport;
+        let tick_at = |sample| {
+            self.active.as_ref().map_or(Ticks(0), |plan| {
+                plan.time_map().samples_to_ticks(Samples(sample))
+            })
+        };
+        let mut seek = t.pending_seek;
+        let mut playing = t.pending_play || (t.playing && !t.stopping);
+        for _ in 0..self.cmds.slots() {
+            let Ok((_, cmd)) = self.cmds.pop() else { break };
+            match cmd {
+                TransportCmd::Play => playing = true,
+                TransportCmd::Stop => playing = false,
+                TransportCmd::Seek(tick) => seek = Some(tick),
+                TransportCmd::SetLoop(..) => {}
+            }
+        }
+        // Stop returns to play_start after its fade. A later Play cancels
+        // that fade; Seek while rolling also moves the return point.
+        let sample = if t.playing && !playing {
+            t.play_start
+        } else {
+            t.position
+        };
+        (
+            seek.unwrap_or_else(|| tick_at(sample)),
+            playing && !self.faulted,
+        )
+    }
+
     /// Driver stream reconfiguration, including a same-rate device change.
     pub fn invalidate_playback(&mut self) {
         self.prepared.invalidate();

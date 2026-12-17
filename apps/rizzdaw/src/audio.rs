@@ -50,6 +50,7 @@ struct Replacement {
     handle: EngineHandle,
     collector: Collector,
     config: EngineConfig,
+    transport: (rizz_core::Ticks, bool),
 }
 
 fn engine(rate: u32) -> Result<(Engine, Replacement), String> {
@@ -66,6 +67,7 @@ fn engine(rate: u32) -> Result<(Engine, Replacement), String> {
             handle,
             collector,
             config,
+            transport: (rizz_core::Ticks(0), false),
         },
     ))
 }
@@ -87,8 +89,9 @@ impl AudioRenderer for Renderer {
     // therefore needs neither a new engine nor a new plugin activation.
     fn prepare(&mut self, rate: u32, _: usize) {
         if self.engine.config().sample_rate != rate || self.engine.status().snapshot().fault_reset {
-            let next = engine(rate).map(|(new, parts)| {
-                self.engine = new;
+            let next = engine(rate).map(|(new, mut parts)| {
+                let retired = std::mem::replace(&mut self.engine, new);
+                parts.transport = retired.into_rate_change_transport();
                 parts
             });
             let _ = self.replacements.send(next);
@@ -161,6 +164,7 @@ impl Audio {
                 handle,
                 collector,
                 config,
+                ..
             },
         ) = engine(rate)?;
         let (tx, replacements) = mpsc::channel();
@@ -339,11 +343,14 @@ impl Audio {
             }
         }
         let old = self.status();
-        let mut changed = false;
+        let mut resume = None;
         while let Ok(replacement) = self.replacements.try_recv() {
-            self.adopt(replacement?);
-            changed = true;
+            let next = replacement?;
+            // Only the first replaced engine had the user's plan and FIFO.
+            resume.get_or_insert(next.transport);
+            self.adopt(next);
         }
+        let changed = resume.is_some();
         let fault = old.fault_reset && matches!(self.recovery, Recovery::Ready);
         if fault {
             self.cancel_playback();
@@ -361,17 +368,21 @@ impl Audio {
                 .iter()
                 .any(|c| matches!(c, TransportCmd::Seek(_)))
         {
-            let map =
-                ConstantTempoMap::new(doc.tempo(), old.sample_rate).map_err(|e| e.to_string())?;
-            self.transport(TransportCmd::Seek(
-                map.samples_to_ticks(Samples(old.position_samples)),
-            ));
+            let tick = match resume {
+                Some((tick, _)) if !fault => tick,
+                _ => ConstantTempoMap::new(doc.tempo(), old.sample_rate)
+                    .map_err(|e| e.to_string())?
+                    .samples_to_ticks(Samples(old.position_samples)),
+            };
+            self.transport(TransportCmd::Seek(tick));
         }
-        if changed
-            && old.playing
+        if matches!(resume, Some((_, true)))
             && !lost
             && !fault
-            && !self.pending_transport.contains(&TransportCmd::Stop)
+            && !self
+                .pending_transport
+                .iter()
+                .any(|cmd| matches!(cmd, TransportCmd::Stop | TransportCmd::Play))
         {
             self.transport(TransportCmd::Play);
         }
