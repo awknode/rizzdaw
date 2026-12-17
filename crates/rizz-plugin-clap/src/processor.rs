@@ -190,10 +190,15 @@ impl PortBuffers {
             .iter()
             .map(|p| (0..p.channels).map(|_| vec![0.0; max_block]).collect())
             .collect();
+        let keyed = dir == Direction::Input && layout.keyed;
         let masks = side
             .iter()
-            .map(|p| {
-                if p.role != Role::Main && (dir == Direction::Input || layout.disabled()) {
+            .enumerate()
+            .map(|(index, p)| {
+                // Missing samples silence an active key without changing its layout.
+                if p.role == Role::Main || (keyed && index == 1) {
+                    0
+                } else if dir == Direction::Input || layout.disabled() {
                     u64::MAX >> (64 - p.channels)
                 } else {
                     0
@@ -208,7 +213,7 @@ impl PortBuffers {
             ports,
             masks,
             main: side.first().is_some_and(|p| p.role == Role::Main),
-            keyed: dir == Direction::Input && layout.keyed,
+            keyed,
         }
     }
 
@@ -251,13 +256,8 @@ impl PortBuffers {
                     port.iter_mut().map(|b| &mut b[..n]),
                 ),
             }));
-        for (index, (buffer, &mask)) in audio
-            .as_raw_buffers()
-            .iter_mut()
-            .zip(&self.masks)
-            .enumerate()
-        {
-            buffer.constant_mask = if index == 1 && key.is_some() { 0 } else { mask };
+        for (buffer, &mask) in audio.as_raw_buffers().iter_mut().zip(&self.masks) {
+            buffer.constant_mask = mask;
         }
         audio
     }
