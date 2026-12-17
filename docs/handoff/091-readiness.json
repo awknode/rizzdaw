@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-17T19:58:50Z",
+    "generated_utc": "2026-12-17T20:14:33Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": null,
@@ -470,6 +470,40 @@
           "label": "0.9.0 SHA256SUMS asset",
           "type": "artifact",
           "url": "https://github.com/mojomast/rizzdaw/releases/tag/v0.9.0"
+        },
+        {
+          "label": "content-addressed manifest generator",
+          "type": "repository",
+          "path": "docs/handoff/build_release_manifest.py"
+        },
+        {
+          "label": "0.9.0 control payload manifest",
+          "type": "repository",
+          "path": "docs/evidence/091-release-manifest-0.9.0.json"
+        }
+      ]
+    },
+    {
+      "id": "artifact-content-manifest-automation",
+      "title": "Content-addressed payload manifests can be generated and compared across ZIPs, extracted trees and rebuilds",
+      "gate_type": "recommendation",
+      "status": "passed",
+      "owner": "Release Engineering Agent",
+      "evidence": [
+        {
+          "label": "manifest generator",
+          "type": "repository",
+          "path": "docs/handoff/build_release_manifest.py"
+        },
+        {
+          "label": "0.9.0 control payload manifest",
+          "type": "repository",
+          "path": "docs/evidence/091-release-manifest-0.9.0.json"
+        },
+        {
+          "label": "ZIP and extracted-tree digest equivalence check",
+          "type": "local",
+          "reference": "both inputs produced payload SHA-256 880a644a2979a73724248ad687f48f024e2712d8b07b03d05b6e88447c61ae96 for 491 files"
         }
       ]
     },

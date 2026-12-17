@@ -4,7 +4,7 @@ Generated from `docs/handoff/091-readiness.json` by `docs/handoff/check_release_
 
 ## Readiness verdict
 
-**Not ready for publication** as of 2026-12-17T19:58:50Z. 8 of 8 tracked blockers remain open (6 blocked, 2 in progress, 0 failed, 0 pending).
+**Not ready for publication** as of 2026-12-17T20:14:33Z. 8 of 8 tracked blockers remain open (6 blocked, 2 in progress, 0 failed, 0 pending).
 
 Next actions in ownership order:
 
@@ -23,7 +23,7 @@ Next actions in ownership order:
 | --- | --- |
 | Release version | 0.9.1 |
 | Overall state | in_progress |
-| Generated UTC | 2026-12-17T19:58:50Z |
+| Generated UTC | 2026-12-17T20:14:33Z |
 | Baseline | 0.9.0 · `745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8` |
 | Candidate source revision | — |
 | Candidate tree | — |
@@ -75,7 +75,8 @@ Next actions in ownership order:
 | artifact-forge-styles-schemas | Forge resources, Prism Relay, minimal/dubstep style definitions, six schemas and linked guides are packaged | recommendation | in_progress | Windows integrator | `docs/changes/CR-draft-091-package.md` |
 | artifact-no-dev-content | No source generators, test tools, caches, renders, developer paths, credentials or internal-only evidence are distributed | recommendation | failed | Windows integrator | `docs/evidence/091-release-tree-audit.md` |
 | artifact-version-consistency | Workspace, CLI, desktop, release notes, manifest and archive names all report 0.9.1 | existing_gate | failed | Windows integrator | git grep of Cargo.toml on preview, windows-rune and package branches<br>`docs/handoff/smoke_091_cli.py`<br>`docs/handoff/check_release_version.py`<br>python3 -B docs/handoff/check_release_version.py 0.9.1 --root . exited 1 with workspace/desktop/cli source versions at 0.9.0 |
-| artifact-checksums | ZIP, executables and verification manifests have retained SHA-256 checksums | existing_gate | pending | Release Engineering Agent | [0.9.0 SHA256SUMS asset](https://github.com/mojomast/rizzdaw/releases/tag/v0.9.0) |
+| artifact-checksums | ZIP, executables and verification manifests have retained SHA-256 checksums | existing_gate | pending | Release Engineering Agent | [0.9.0 SHA256SUMS asset](https://github.com/mojomast/rizzdaw/releases/tag/v0.9.0)<br>`docs/handoff/build_release_manifest.py`<br>`docs/evidence/091-release-manifest-0.9.0.json` |
+| artifact-content-manifest-automation | Content-addressed payload manifests can be generated and compared across ZIPs, extracted trees and rebuilds | recommendation | passed | Release Engineering Agent | `docs/handoff/build_release_manifest.py`<br>`docs/evidence/091-release-manifest-0.9.0.json`<br>both inputs produced payload SHA-256 880a644a2979a73724248ad687f48f024e2712d8b07b03d05b6e88447c61ae96 for 491 files |
 | artifact-config-defaults | No developer-specific configuration or user data is included; first-run defaults are created outside the package | recommendation | in_progress | Release Engineering Agent | `docs/handoff/audit_release_tree.py` |
 
 ## Verification matrix

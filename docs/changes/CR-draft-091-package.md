@@ -81,7 +81,12 @@ change; no persistence migration (R-FILE-04). Preserve `-NoticesOnly`.
    source generators, test tools, caches, credentials, developer paths,
    internal evidence trees or build artifacts. Retain the machine-readable
    inventory and executable hashes with the release evidence.
-4. For a trusted extraction, run `py -3 -B docs/handoff/smoke_091_cli.py <extracted-root>`
+4. Run `python3 -B docs/handoff/build_release_manifest.py <extracted-root-or-zip> --profile rizzdaw-0.9.1 --release-version 0.9.1 --source-revision <candidate-sha> --json <manifest-json>`
+   (Windows: use `py -3 -B`). Retain the content-addressed manifest and its
+   `payload_sha256` with the release evidence. The digest excludes archive
+   timestamps and executable bits so independently produced archives and
+   extracted trees can be compared byte-for-byte at the payload level.
+5. For a trusted extraction, run `py -3 -B docs/handoff/smoke_091_cli.py <extracted-root>`
    from the checkout with Python 3.12+ (extensible PCM support). This runs
    the asset checks and requires distinct desktop and CLI executables beside
    each other (x64 PE on Windows, executable x86-64 ELF on Linux). Retain
@@ -97,7 +102,7 @@ change; no persistence migration (R-FILE-04). Preserve `-NoticesOnly`.
    64- and 4096-frame blocks produce identical stereo PCM distinct from
    the starter song. Retain the printed executable and audio hashes. Use
    `--expect-version 0.9.0` only for a pre-bump development build.
-5. Smoke-test the desktop's factory samples, Forge audition and first-run
+6. Smoke-test the desktop's factory samples, Forge audition and first-run
    creation without the source tree on the target.
 
 The static asset checker covers 19 release-relevant guides and their direct inline local

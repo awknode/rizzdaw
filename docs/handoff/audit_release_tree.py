@@ -198,6 +198,8 @@ def text_bytes(entry):
 
 
 def normalize_root(entries):
+    if any(entry.source[0] == "invalid" for entry in entries):
+        return entries, ""
     files = [entry.path for entry in entries]
     top_files = [path for path in files if "/" not in path]
     top_dirs = {path.split("/", 1)[0] for path in files if "/" in path}
