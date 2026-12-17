@@ -1,0 +1,77 @@
+# 0.9.1 desktop package — offline guides and examples
+
+**Status:** Draft, 2026-12-17. Integrator approval pending.
+
+## Reason
+
+The 0.9.1 desktop release needs the help and example files used by the
+features in `405340f3`. Preserve the existing license gate (R-LIC-02).
+This request concerns integrator-owned packaging, not the frozen core API.
+
+## Old behaviour
+
+The `v0.9.0` and `405340f3` versions of `scripts/package.ps1` are identical.
+The latter ships guides with nine new unresolved local links: `agent-guide.md`
+links to agent modulation, sound design, Listen design, its report schema and
+Glass Orchard; `inspire-mixer.md` links to routing; `sound-bass.md` links to
+Forge, modulation and Listen. The screenshot pass cannot catch these.
+Built-in style IDs work without disk packs, but the documented directory-based
+`style --check` and `style --generate` commands need actual files.
+
+## New behaviour
+
+In the full package branch of `scripts/package.ps1`, retain existing contents
+and add the following tracked inputs at their repository-relative paths:
+
+- **Before screenshot discovery**, add these `docs/` guides to the existing
+  copy list: `agent-modulation.md`, `agent-sound-design.md`, `first-run.md`,
+  `flow-automation.md`, `forge.md`, `forge-design.md`, `forge-playback.md`,
+  `forge-warp-quality.md`, `listen.md`, `listen-design.md`, `modulation.md`,
+  `modulation-design.md`, `routing.md`, `styles.md`.
+- Under `docs/schema/`, ship `forge-patch.schema.json`, `listen.schema.json`,
+  `modulators.schema.json`, `style.schema.json`, `rizz-preset-v1.schema.json`
+  and `rizz-project-v1.schema.json` from the release pin.
+- Add `examples/forge/prism-relay.recipe.json`, `examples/styles/minimal/style.json`,
+  `examples/styles/dubstep/style.json` and `examples/styles/dubstep/README.md`.
+  The last is the pack guide linked from `styles.md`. No additional genres.
+
+Create parent directories and fail on missing inputs. Keep the CLI beside
+the desktop executable for first-run and browser creation. Keep the tracked
+factory catalogue and media; Forge presets already compile into the binaries
+via `crates/rizz-dsp/src/forge/presets/mod.rs`. Do not copy source generators,
+local renders, caches or developer evidence. Mark repository-only references
+as such in release copy; review Forge's development-preview wording and use
+the extracted root as the example working directory.
+
+## Affected crates and tasks
+
+Desktop and CLI distribution (`rizzdaw`, `rizzdaw-cli`), offline documentation,
+factory browser, and the 0.9.1 release handoff. Versioning, signing, notices
+and publication stay with the integrator.
+
+## Compatibility impact
+
+Additive package contents only. No source, serialization or file-format
+change; no persistence migration (R-FILE-04). Preserve `-NoticesOnly`.
+
+## Checks to rerun
+
+1. Run `./scripts/check.ps1` and the full `./scripts/package.ps1` workflow
+   from the release pin. Review licenses and archive contents. Extract to a
+   fresh directory outside the checkout, preferably with spaces in its name.
+2. From the checkout run `python3 -B docs/handoff/check_091_assets.py <extracted-root>`
+   (Windows: `py -3 -B docs/handoff/check_091_assets.py <extracted-root>`).
+   Use Python 3.10+. The root contains `docs/` and `examples/`. Exit 0 means
+   the asset checks passed, 1 indicates asset failures, 2 invalid invocation.
+3. From the extracted root use the bundled CLI for `actions`, `style --check`
+   on both pack directories, and the Prism Relay steps in `docs/forge.md` with
+   an unused destination. Smoke-test the desktop's factory samples, Forge
+   audition and first-run creation without the source tree on the target.
+
+The checker covers 19 release-relevant guides and their direct inline local
+links, including screenshots. It skips external URLs, anchors and developer
+records under `docs/{changes,evidence,next-level}/`. It checks JSON structure
+and 303 distinct factory paths against regular nonempty files, rejecting
+traversal and linked components below the supplied root. Use a stationary,
+trusted extraction. It does not validate Markdown anchors, all legacy docs,
+schema conformance, file hashes, media decoding, binaries or license coverage.
