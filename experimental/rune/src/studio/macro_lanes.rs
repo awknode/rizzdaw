@@ -115,6 +115,17 @@ pub fn cancel(s: &mut Studio) {
 }
 
 fn finish(s: &mut Studio) {
+    // A refused merge (for example a punch splitting a curved segment) has no
+    // lane to publish: the draft must survive until explicit Discard rather
+    // than being taken and silently dropped here.
+    if s.automation
+        .macro_lanes
+        .pass
+        .as_ref()
+        .is_some_and(|pass| pass.merged.is_none() && pass.failure.is_some())
+    {
+        return;
+    }
     let Some(mut pass) = s.automation.macro_lanes.pass.take() else {
         return;
     };
@@ -240,7 +251,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .child(p.label(error, 14., 550., p.dim).absolute(24. * u, 60. * u))
             .child(
                 p.control("macro-retry", "Retry", 100., false, finish)
-                    .disabled(s.lost)
+                    // Retry only makes sense with a valid merged lane to
+                    // republish; a refused merge (curved split) can reshape
+                    // nothing, and clicking it must never drop the draft.
+                    .disabled(s.lost || pass.merged.is_none())
                     .absolute(24. * u, 100. * u),
             )
             .child(
@@ -967,6 +981,72 @@ mod tests {
             .map(|p| p.tick)
             .collect();
         assert_eq!(written, [240, 960]);
+        Ok(())
+    }
+
+    #[test]
+    fn refused_curved_punch_survives_finish_until_explicit_discard() -> anyhow::Result<()> {
+        // Regression for the review finding: Retry used to call finish, which
+        // took the pass before checking merged - a refused curved split has no
+        // merged lane, so the draft silently vanished.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let mut s = Studio::new(crate::Score::load(&path, true)?);
+        s.automation.macro_lanes.pass = Some(Pass {
+            failure: Some("Punch would split a curved segment".into()),
+            ..armed(Mode::Write)
+        });
+        // finish (the Retry gesture) must preserve the unmergeable draft.
+        finish(&mut s);
+        assert!(
+            s.automation.macro_lanes.pass.is_some(),
+            "refused pass must survive Retry/finish"
+        );
+        assert!(
+            s.automation
+                .macro_lanes
+                .pass
+                .as_ref()
+                .is_some_and(|p| p.failure.is_some() && p.merged.is_none())
+        );
+        // Explicit Discard is the only way out.
+        cancel(&mut s);
+        assert!(s.automation.macro_lanes.pass.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn curved_split_punch_is_refused_with_no_merged_lane() -> Result<(), String> {
+        // The refusal path itself: punching inside a curved segment errors,
+        // never produces a merged lane. The studio poll turns that Err into
+        // the failure draft the finish guard protects.
+        let curved = Lane {
+            target: "rack.macro.1".into(),
+            points: vec![
+                Point {
+                    tick: 0,
+                    value: 0.,
+                    shape: Shape::Curved,
+                },
+                Point {
+                    tick: 1000,
+                    value: 1.,
+                    shape: Shape::Linear,
+                },
+            ],
+        };
+        let mut p = armed(Mode::Write);
+        // Write mode begins capturing on the first playing frame inside the
+        // curve; the refusal lands when the closing frame tries to commit a
+        // punch that would split the curved segment.
+        assert!(!p.advance(true, 500, 1, &curved)?);
+        assert!(!p.advance(true, 600, 1, &curved)?);
+        let closing = p.advance(false, 700, 1, &curved);
+        assert!(
+            closing.is_err(),
+            "closing inside the curve must refuse the punch, got {closing:?}"
+        );
+        assert!(p.merged.is_none());
         Ok(())
     }
 }
