@@ -572,6 +572,7 @@ pub struct ForgeNode {
     compatibility: u64,
     transport_anchor_sample: i64,
     transport_anchor_tick: f64,
+    transport_anchor_music: f64,
     transport_anchor_valid: bool,
     state: Box<State>,
 }
@@ -704,6 +705,7 @@ impl ForgeNode {
             compatibility: key.finish(),
             transport_anchor_sample: 0,
             transport_anchor_tick: 0.,
+            transport_anchor_music: 0.,
             transport_anchor_valid: false,
             state,
         })
@@ -748,6 +750,7 @@ impl ForgeNode {
         }
         self.set_live_tempo(bpm);
         self.transport_anchor_sample = sample_position;
+        self.transport_anchor_music = musical_position;
         self.transport_anchor_tick = musical_position * 960.;
         self.transport_anchor_valid = true;
     }
@@ -764,6 +767,34 @@ impl ForgeNode {
                 + (sample as f64 - self.transport_anchor_sample as f64) * scale
         } else {
             sample as f64 * self.map.tempo().get() * 960. / (60. * rate)
+        }
+    }
+
+    fn exact_anchored_tick_round(&self, sample: i64) -> Option<i64> {
+        let (music_mant, music_exp) = decompose_finite(self.transport_anchor_music);
+        let (tempo_mant, tempo_exp) = decompose_finite(self.map.tempo().get());
+        let music_mant = music_mant.checked_mul(960)?;
+        let delta = i128::from(sample).checked_sub(i128::from(self.transport_anchor_sample))?;
+        let delta_mant = delta.checked_mul(tempo_mant)?.checked_mul(16)?;
+        let exp = music_exp.min(tempo_exp);
+        let music_coeff = checked_shl_signed(music_mant, music_exp - exp)?;
+        let delta_coeff = checked_shl_signed(delta_mant, tempo_exp - exp)?;
+        let rate = i128::from(self.map.sample_rate());
+        let num = music_coeff.checked_mul(rate)?.checked_add(delta_coeff)?;
+        let rounded = if exp >= 0 {
+            div_round_half_away_i128(checked_shl_signed(num, exp)?, rate)?
+        } else {
+            div_round_half_away_i128(num, rate.checked_shl(u32::try_from(-exp).ok()?)?)?
+        };
+        Some(rounded)
+    }
+
+    fn live_seed_tick(&self, sample: i64) -> i64 {
+        if self.transport_anchor_valid {
+            self.exact_anchored_tick_round(sample)
+                .unwrap_or_else(|| self.live_tick(sample).round() as i64)
+        } else {
+            self.map.samples_to_ticks(rizz_core::Samples(sample)).get()
         }
     }
 }
@@ -941,6 +972,49 @@ struct ControlFrame {
     shared: [f32; 4],
 }
 
+fn decompose_finite(value: f64) -> (i128, i32) {
+    if value == 0. {
+        return (0, 0);
+    }
+    let bits = value.to_bits();
+    let negative = bits >> 63 != 0;
+    let raw_exp = ((bits >> 52) & 0x7ff) as i32;
+    let frac = bits & ((1u64 << 52) - 1);
+    let (mut mant, mut exp) = if raw_exp == 0 {
+        (frac, -1074)
+    } else {
+        (frac | (1u64 << 52), raw_exp - 1075)
+    };
+    let tz = mant.trailing_zeros();
+    mant >>= tz;
+    exp += tz as i32;
+    let mant = i128::from(mant);
+    (if negative { -mant } else { mant }, exp)
+}
+
+fn checked_shl_signed(value: i128, shift: i32) -> Option<i128> {
+    let shift = u32::try_from(shift).ok()?;
+    if shift >= 127 {
+        return if value == 0 { Some(0) } else { None };
+    }
+    value.checked_mul(1i128 << shift)
+}
+
+fn div_round_half_away_i128(num: i128, den: i128) -> Option<i64> {
+    if den <= 0 {
+        return None;
+    }
+    let q = num / den;
+    let r = num % den;
+    let twice = r.unsigned_abs().checked_mul(2)?;
+    let rounded = if twice >= den as u128 {
+        q.checked_add(num.signum())?
+    } else {
+        q
+    };
+    i64::try_from(rounded).ok()
+}
+
 impl ForgeNode {
     fn edge(&mut self, e: Edge, hooks: &mut impl Hooks) {
         let n = e.note;
@@ -981,7 +1055,7 @@ impl ForgeNode {
                 // exact transport conversion rather than the floating-point
                 // anchored modulation clock; anchor splitting must not change
                 // deterministic per-note oscillator scatter across block sizes.
-                let note_tick = self.map.samples_to_ticks(rizz_core::Samples(at)).get();
+                let note_tick = self.live_seed_tick(at);
                 self.state
                     .voices
                     .on(lane, Seed { note_tick, key }, velocity)
@@ -1640,10 +1714,24 @@ mod tests {
             wide.state.slots[0].seed.note_tick,
             split.state.slots[0].seed.note_tick
         );
-        assert_eq!(
-            wide.state.slots[0].seed.note_tick,
-            map.samples_to_ticks(rizz_core::Samples(768)).get()
+        assert_eq!(wide.state.slots[0].seed.note_tick, 31);
+    }
+
+    #[test]
+    fn live_note_seed_integrates_anchored_tempo_changes() {
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let mut node = ForgeNode::prepare(map, Patch::wobble(), &[]).unwrap();
+        node.set_live_transport(240., 48000, 1.0);
+        node.live_gate(
+            LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: 1.,
+            },
+            49000,
+            &mut (),
         );
+        assert_eq!(node.state.slots[0].seed.note_tick, 1040);
     }
 
     #[test]
