@@ -55,14 +55,19 @@ try {
             & cargo build @flags --target-dir $targetDir --release -p rizzdaw -p rizzdaw-cli
             if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
             # The Rune desktop is the 0.9.1 shipping frontend. It lives in its
-            # own workspace under experimental/rune with an unprefixed target dir.
-            & cargo build --release --manifest-path experimental/rune/Cargo.toml --bin studio
+            # own workspace under experimental/rune. Build it locked into a
+            # dedicated target dir and copy from exactly that output, so a
+            # caller's CARGO_TARGET_DIR or stale default target cannot leak in.
+            $runeTarget = Join-Path $targetDir 'rune-package'
+            $runeFlags = @('--locked','--release','--manifest-path',(Join-Path $root 'experimental/rune/Cargo.toml'),'--bin','studio','--target-dir',$runeTarget)
+            if ($Offline) { $runeFlags += '--offline' }
+            & cargo build @runeFlags
             if ($LASTEXITCODE -ne 0) { throw 'Rune studio release build failed' }
             $suffix = if ($triple -like '*windows*') { '.exe' } else { '' }
             foreach ($name in 'rizzdaw','rizzdaw-cli') {
                 Copy-Item -LiteralPath (Join-Path $targetDir "$triple/release/$name$suffix") -Destination $tmp
             }
-            Copy-Item -LiteralPath (Join-Path $root "experimental/rune/target/release/studio$suffix") -Destination $tmp
+            Copy-Item -LiteralPath (Join-Path $runeTarget "release/studio$suffix") -Destination $tmp
             # Include the editable song and the matching action recipe. Use
             # tracked inputs only: a developer may have local renders or edits.
             $guideDir = New-Item -ItemType Directory -Path (Join-Path $tmp 'docs')
