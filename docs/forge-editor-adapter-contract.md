@@ -66,9 +66,13 @@ endEdit(0x46470003)
 
 Host automation remains sample-accurate through the existing parameter queue.
 Editor gestures are control-thread operations; they never take the audio render
-lock or allocate in the audio callback. If the host has no component handler,
-the local control value may still change, but the harness must report that host
-automation notification was unavailable.
+lock or allocate in the audio callback. The documented precedence is that the
+controller value is the block initial value, while a queued host point overrides
+it from that point onward. A control-thread gesture made while a block is
+rendering is not retroactively sample-accurate in that block and is observed no
+earlier than the next block. If the host has no component handler, the local
+control value may still change, but the harness must report that host automation
+notification was unavailable.
 
 ## Presets and structural edits
 

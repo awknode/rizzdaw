@@ -425,7 +425,12 @@ fn direct_forge(frames: i32) -> (Vec<f32>, Vec<f32>) {
     direct_forge_at(frames, 0)
 }
 
-fn direct_forge_automated(frames: i32, points: &[(i32, f64)]) -> (Vec<f32>, Vec<f32>) {
+fn direct_forge_automated_control(
+    frames: i32,
+    control: usize,
+    initial: f64,
+    points: &[(i32, f64)],
+) -> (Vec<f32>, Vec<f32>) {
     let mut banks = RecipeBanks::default();
     let patch = banks.bind(&factory_patch()).unwrap();
     let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
@@ -441,15 +446,21 @@ fn direct_forge_automated(frames: i32, points: &[(i32, f64)]) -> (Vec<f32>, Vec<
     }];
     let mut automation = AutomationBlock::new();
     automation.initial = patch_parameters(&factory_patch());
+    automation.initial[control] = initial;
     for &(offset, value) in points {
-        automation.push(0, offset, value, frames);
+        automation.push(control, offset, value, frames);
     }
-    automation.points[0][..automation.count[0]].sort_unstable_by_key(|point| point.0);
+    automation.points[control][..automation.count[control]].sort_unstable_by_key(|point| point.0);
     let mut hook = ControlHook::new(&automation);
     let mut left = vec![0.; frames as usize];
     let mut right = vec![0.; frames as usize];
     node.render_live(&positions, &events, &mut left, &mut right, &mut hook);
     (left, right)
+}
+
+fn direct_forge_automated(frames: i32, points: &[(i32, f64)]) -> (Vec<f32>, Vec<f32>) {
+    let initial = patch_parameters(&factory_patch())[0];
+    direct_forge_automated_control(frames, 0, initial, points)
 }
 
 #[test]
@@ -1682,6 +1693,57 @@ fn plugin_half_tick_seed_survives_continuous_reanchor_blocks() {
             [first_right, second_right].concat(),
         );
         assert_eq!(stereo_bits(&split), stereo_bits(&wide));
+    }
+}
+
+#[test]
+fn editor_gesture_drives_rendered_osc1_pos_bit_exactly() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        prepare(&component, &processor, 512);
+        let index = param_index(ID_OSC1_POS).unwrap();
+        assert_eq!(plugin.host_perform_edit(index, 0.8), kResultOk);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let rendered = process(&processor, on.as_ptr(), 512);
+        let direct = direct_forge_automated_control(512, index, 0.8, &[]);
+        assert_eq!(stereo_bits(&rendered), stereo_bits(&direct));
+        assert_eq!(processor.setProcessing(0), kResultOk);
+        assert_eq!(component.setActive(0), kResultOk);
+        assert_eq!(component.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn editor_host_queue_overrides_gesture_from_queued_point() {
+    unsafe {
+        static POINTS: &[(i32, f64)] = &[(0, 0.9)];
+        let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        prepare(&component, &processor, 512);
+        let index = param_index(ID_OSC1_POS).unwrap();
+        assert_eq!(plugin.host_perform_edit(index, 0.2), kResultFalse);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let automation = changes(ID_OSC1_POS, POINTS);
+        let rendered = process_with(&processor, on.as_ptr(), automation.as_ptr(), 512);
+        let direct = direct_forge_automated_control(512, index, 0.2, POINTS);
+        assert_eq!(stereo_bits(&rendered), stereo_bits(&direct));
+        assert_eq!(plugin.value(index), 0.9);
+        assert_eq!(processor.setProcessing(0), kResultOk);
+        assert_eq!(component.setActive(0), kResultOk);
+        assert_eq!(component.terminate(), kResultOk);
     }
 }
 
