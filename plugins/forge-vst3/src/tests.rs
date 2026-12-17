@@ -3175,6 +3175,127 @@ fn state_envelope_classification_is_explicit() {
 }
 
 #[test]
+fn recipe_identity_state_round_trip_and_legacy_preservation_are_explicit() {
+    let c = instance();
+    let saved = save_state_bytes(&c);
+    let state: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    let recipes = state.get("recipes").and_then(|v| v.as_object()).unwrap();
+    let references = table_references(&factory_patch()).unwrap();
+    assert_eq!(recipes.len(), 2);
+    for (slot, expected_name) in [("osc1", &references[0]), ("osc2", &references[1])] {
+        let entry = recipes.get(slot).and_then(|v| v.as_object()).unwrap();
+        let identity = recipes::identity(expected_name).unwrap();
+        assert_eq!(entry.get("name").and_then(|v| v.as_str()), Some(identity.name));
+        assert_eq!(
+            entry.get("revision").and_then(|v| v.as_u64()),
+            Some(u64::from(identity.revision))
+        );
+        assert_eq!(
+            entry.get("catalog_version").and_then(|v| v.as_u64()),
+            Some(u64::from(identity.catalog_version))
+        );
+    }
+    assert_eq!(restore_state_bytes(&c, &saved), kResultOk);
+
+    // Whole recipe-field absence is legacy state. It loads, but saving must
+    // not silently rewrite it into exact revision identity.
+    let legacy = serde_json::to_vec(&serde_json::json!({
+        "version": 1,
+        "patch": factory_patch(),
+        "params": [0.5],
+    }))
+    .unwrap();
+    assert_eq!(restore_state_bytes(&c, &legacy), kResultOk);
+    let rewritten: serde_json::Value = serde_json::from_slice(&save_state_bytes(&c)).unwrap();
+    assert!(rewritten.get("recipes").is_none());
+    terminate_instance(&c);
+}
+
+#[test]
+fn recipe_identity_malformed_unknown_and_mismatch_restore_rejects_without_mutation() {
+    let c = instance();
+    let before = save_state_bytes(&c);
+    let exact: serde_json::Value = serde_json::from_slice(&before).unwrap();
+    let patch = exact.get("patch").and_then(|v| v.as_str()).unwrap();
+    let recipes = exact.get("recipes").unwrap().clone();
+    let valid_entry = recipes.get("osc1").unwrap().clone();
+    let wrong_revision = {
+        let mut entry = valid_entry.clone();
+        entry["revision"] = serde_json::json!(2);
+        entry
+    };
+    let zero_revision = {
+        let mut entry = valid_entry.clone();
+        entry["revision"] = serde_json::json!(0);
+        entry
+    };
+    let wrong_catalog = {
+        let mut entry = valid_entry.clone();
+        entry["catalog_version"] = serde_json::json!(2);
+        entry
+    };
+    let unknown_recipe = {
+        let mut entry = valid_entry.clone();
+        entry["name"] = serde_json::json!("No Such Table");
+        entry
+    };
+    let mismatched_name = {
+        let mut entry = valid_entry.clone();
+        let other = recipes::ALL
+            .iter()
+            .find(|recipe| Some(recipe.name) != entry.get("name").and_then(|v| v.as_str()))
+            .unwrap();
+        entry["name"] = serde_json::json!(other.name);
+        entry
+    };
+    let partial_entry = {
+        let mut entry = valid_entry.clone();
+        entry.as_object_mut().unwrap().remove("revision");
+        entry
+    };
+    let cases: Vec<(&str, serde_json::Value)> = vec![
+        ("wrong recipes type", serde_json::json!({"version":1,"patch":patch,"params":[0.5],"recipes":0})),
+        (
+            "missing osc2 identity",
+            serde_json::json!({"version":1,"patch":patch,"params":[0.5],"recipes":{"osc1":valid_entry}}),
+        ),
+        (
+            "partial identity entry",
+            serde_json::json!({"version":1,"patch":patch,"params":[0.5],"recipes":{"osc1":partial_entry,"osc2":recipes["osc2"]}}),
+        ),
+        (
+            "zero revision",
+            serde_json::json!({"version":1,"patch":patch,"params":[0.5],"recipes":{"osc1":zero_revision,"osc2":recipes["osc2"]}}),
+        ),
+        (
+            "changed revision",
+            serde_json::json!({"version":1,"patch":patch,"params":[0.5],"recipes":{"osc1":wrong_revision,"osc2":recipes["osc2"]}}),
+        ),
+        (
+            "catalog version mismatch",
+            serde_json::json!({"version":1,"patch":patch,"params":[0.5],"recipes":{"osc1":wrong_catalog,"osc2":recipes["osc2"]}}),
+        ),
+        (
+            "unknown recipe",
+            serde_json::json!({"version":1,"patch":patch,"params":[0.5],"recipes":{"osc1":unknown_recipe,"osc2":recipes["osc2"]}}),
+        ),
+        (
+            "name mismatches patch reference",
+            serde_json::json!({"version":1,"patch":patch,"params":[0.5],"recipes":{"osc1":mismatched_name,"osc2":recipes["osc2"]}}),
+        ),
+    ];
+    for (label, state) in cases {
+        assert_eq!(
+            restore_state_bytes(&c, &serde_json::to_vec(&state).unwrap()),
+            kResultFalse,
+            "{label}"
+        );
+        assert_eq!(save_state_bytes(&c), before, "{label} mutated state");
+    }
+    terminate_instance(&c);
+}
+
+#[test]
 fn invalid_patch_restore_preserves_state_and_rendered_audio_bit_exactly() {
     unsafe {
         let tested = instance();

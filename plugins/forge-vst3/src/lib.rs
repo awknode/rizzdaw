@@ -4,10 +4,14 @@
 #![cfg_attr(windows, allow(clippy::unnecessary_cast))]
 
 use rizz_core::{ConstantTempoMap, TempoBpm};
-use rizz_dsp::forge::{params::DESCRIPTORS, presets};
+use rizz_dsp::forge::{
+    params::DESCRIPTORS,
+    presets,
+    recipes::{self, CATALOG_VERSION},
+};
 use rizz_engine::{
     forge_node::{ForgeNode, Hooks, LiveEvent, LiveGate},
-    forge_patch::RecipeBanks,
+    forge_patch::{RecipeBanks, table_references},
 };
 use std::{
     cell::UnsafeCell,
@@ -515,6 +519,16 @@ impl Generation {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RecipeStateClass {
+    /// State carried exact portable recipe identities matching this catalog.
+    Exact,
+    /// Older state omitted the complete recipe identity object. It may load
+    /// for compatibility, but exact sonic parity must not be inferred from
+    /// recipe names alone.
+    Legacy,
+}
+
 struct ControlState {
     patch_json: String,
     current_params: Arc<ParameterBank>,
@@ -522,6 +536,7 @@ struct ControlState {
     sample_rate: u32,
     maxblock: usize,
     dirty: bool,
+    recipe_state: RecipeStateClass,
 }
 
 impl ControlState {
@@ -533,6 +548,7 @@ impl ControlState {
             sample_rate: 0,
             maxblock: 0,
             dirty: true,
+            recipe_state: RecipeStateClass::Exact,
         }
     }
 

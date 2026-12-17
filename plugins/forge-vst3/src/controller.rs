@@ -1,5 +1,67 @@
 use super::*;
 
+fn recipe_identity_json(name: &str) -> Option<serde_json::Value> {
+    let identity = recipes::identity(name)?;
+    Some(serde_json::json!({
+        "name": identity.name,
+        "revision": identity.revision,
+        "catalog_version": identity.catalog_version,
+    }))
+}
+
+fn recipe_identities_json(patch: &str) -> Option<serde_json::Value> {
+    let [osc1, osc2] = table_references(patch).ok()?;
+    Some(serde_json::json!({
+        "osc1": recipe_identity_json(&osc1)?,
+        "osc2": recipe_identity_json(&osc2)?,
+    }))
+}
+
+fn validate_recipe_identities(
+    state: &serde_json::Value,
+    patch: &str,
+) -> Result<RecipeStateClass, ()> {
+    let actual = table_references(patch).map_err(|_| ())?;
+    let Some(recipes_field) = state.get("recipes") else {
+        // Older v1 envelopes predate portable recipe identity. They are not
+        // malformed, but they are compatibility/legacy state rather than proof
+        // of exact recipe-revision parity.
+        return Ok(RecipeStateClass::Legacy);
+    };
+    let entries = recipes_field.as_object().ok_or(())?;
+    if entries.len() != 2 {
+        return Err(());
+    }
+    for (slot, actual_name) in [("osc1", &actual[0]), ("osc2", &actual[1])] {
+        let entry = entries.get(slot).and_then(|v| v.as_object()).ok_or(())?;
+        if entry.len() != 3 {
+            return Err(());
+        }
+        let name = entry.get("name").and_then(|v| v.as_str()).ok_or(())?;
+        let revision = entry
+            .get("revision")
+            .and_then(|v| v.as_u64())
+            .and_then(|v| u32::try_from(v).ok())
+            .ok_or(())?;
+        let catalog_version = entry
+            .get("catalog_version")
+            .and_then(|v| v.as_u64())
+            .and_then(|v| u32::try_from(v).ok())
+            .ok_or(())?;
+        if name != actual_name {
+            return Err(());
+        }
+        let identity = recipes::identity(name).ok_or(())?;
+        // Only exact current semantic revisions are canonical restores. There
+        // is no owner-approved migration mapping yet, so unknown or differing
+        // revisions are rejected instead of silently claiming parity.
+        if revision != identity.revision || catalog_version != CATALOG_VERSION {
+            return Err(());
+        }
+    }
+    Ok(RecipeStateClass::Exact)
+}
+
 impl Plugin {
     pub(super) fn replace_patch(&self, patch: String, params: [f64; PARAM_COUNT]) -> bool {
         let values = std::array::from_fn(|index| normalized(index, params[index]));
@@ -14,6 +76,7 @@ impl Plugin {
                 // bank and render generation untouched.
                 control.patch_json = patch;
                 control.dirty = true;
+                control.recipe_state = RecipeStateClass::Exact;
                 // Publish the render and parameter bank as one generation. Until
                 // audio reaches the next block boundary it keeps writing automation
                 // only to the outgoing bank captured with the outgoing render.
@@ -52,14 +115,25 @@ impl Plugin {
             f64::from_bits(control.current_params.values[i].load(Relaxed))
         });
         let patch = control.patch_json.clone();
+        let recipe_state = control.recipe_state;
         self.reclaim_retired();
         drop(control);
-        let state = serde_json::json!({
-            "version": 1,
-            "patch": patch,
-            "params": params,
-        })
-        .to_string();
+        let recipes = if recipe_state == RecipeStateClass::Exact {
+            let Some(recipes) = recipe_identities_json(&patch) else {
+                return kResultFalse;
+            };
+            Some(recipes)
+        } else {
+            None
+        };
+        let mut state = serde_json::Map::new();
+        state.insert("version".into(), serde_json::json!(1));
+        state.insert("patch".into(), serde_json::json!(patch));
+        state.insert("params".into(), serde_json::json!(params));
+        if let Some(recipes) = recipes {
+            state.insert("recipes".into(), recipes);
+        }
+        let state = serde_json::Value::Object(state).to_string();
         let mut bytes = state.into_bytes();
         let mut written = 0;
         if unsafe { stream.write(bytes.as_mut_ptr().cast(), bytes.len() as i32, &mut written) }
@@ -123,9 +197,18 @@ impl Plugin {
             };
             values[index] = value;
         }
+        // Validate exact portable recipe identity before canonical patch
+        // preparation and before any live state can be replaced. Whole-field
+        // absence is legacy compatibility state, not proof of exact parity.
+        let Ok(recipe_state) = validate_recipe_identities(&state, patch) else {
+            return kResultFalse;
+        };
         // replace_patch validates and prepares through the canonical binder
         // before changing any live state.
         if self.replace_patch(patch.to_owned(), values) {
+            if let Ok(mut control) = self.control.lock() {
+                control.recipe_state = recipe_state;
+            }
             kResultOk
         } else {
             kResultFalse

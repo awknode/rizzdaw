@@ -83,8 +83,11 @@ impl Bank {
         })
     }
 
-    /// Content identity of the source frames, independent of the bank's name
-    /// or the address of its cached mip levels. Computed once on the worker.
+    /// Worker-local content identity of the generated source frames,
+    /// independent of the bank's name or the address of its cached mip levels.
+    /// This is a diagnostic/cache fingerprint only: FFT backend rounding can
+    /// make frame bits non-portable, so it must never be serialized or accepted
+    /// as recipe session identity.
     pub fn fingerprint(&self) -> blake3::Hash {
         self.content
     }
