@@ -75,6 +75,8 @@ pub(crate) struct Recovery {
     // Bind to the version this editor opened/saved. A second editor may
     // have written another project with the same UUID before our autosave.
     pub origin_hash: Option<String>,
+    #[cfg(test)]
+    after_preflight: Option<fn(&Path)>,
 }
 
 impl Recovery {
@@ -83,6 +85,8 @@ impl Recovery {
             owner: RecoverySession::new(&paths.recovery(), project),
             restored: None,
             origin_hash: None,
+            #[cfg(test)]
+            after_preflight: None,
         }
     }
 
@@ -380,6 +384,10 @@ impl Snapshot {
         {
             return Err("The original project changed or is unavailable. Use Save As.".into());
         }
+        #[cfg(test)]
+        if let Some(after_preflight) = recovery.after_preflight {
+            after_preflight(&target);
+        }
         let dsp = rizz_engine::DspProcessorFactory::new();
         let codec = forge::Writer::new(&doc, &target, &dsp);
         let path = match kind {
@@ -477,6 +485,78 @@ mod tests {
     use rizz_core::{Clip, ClipId, MediaId, MediaRef, Ticks, Track, TrackId};
     use rizz_persist::project::{decode_json_value, to_json_value};
     use rizzdaw_cli::Staging;
+
+    fn sibling_save_after_preflight(kind: SaveKind) {
+        let scratch = Staging::new(&std::env::temp_dir()).unwrap();
+        let root = canonical_path(scratch.path()).unwrap();
+        let paths = AppPaths::under(&root);
+        let song = root.join("song.rizz");
+        let initial = untitled();
+        let ext = Arc::new(Extensions::default());
+        save_atomic(&song, &initial, &ext, &DspCodec, &SaveOptions::default()).unwrap();
+        let mut recovery = Recovery::new(&paths, initial.meta().id);
+        recovery.origin_hash = Some(rizz_persist::paths::hash_file(&song).unwrap());
+        let snapshot = || Snapshot {
+            doc: Arc::new(
+                (*initial)
+                    .clone()
+                    .with_tempo(rizz_core::TempoBpm::new(130.).unwrap()),
+            ),
+            ext: ext.clone(),
+            source: Some(song.clone()),
+            locations: Default::default(),
+        };
+        let policy = AutosavePolicy::default();
+        let autosave = snapshot()
+            .write(
+                SaveKind::Autosave,
+                paths.recovery(),
+                policy,
+                recovery.clone(),
+            )
+            .unwrap();
+        // Run a second writer to completion inside the first writer's
+        // preflight-to-publication window, with the very same project UUID.
+        recovery.after_preflight = Some(|target| {
+            let loaded = load(target).unwrap();
+            let doc = (*loaded.document)
+                .clone()
+                .with_tempo(rizz_core::TempoBpm::new(150.).unwrap());
+            save_atomic(
+                target,
+                &doc,
+                &loaded.extensions,
+                &DspCodec,
+                &SaveOptions::default(),
+            )
+            .unwrap();
+            fs::copy(target, target.with_extension("winner")).unwrap();
+        });
+        let result = snapshot().write(kind, song.clone(), policy, recovery);
+        assert_eq!(
+            fs::read(&song).unwrap(),
+            fs::read(song.with_extension("winner")).unwrap()
+        );
+        assert!(matches!(result, Err(message) if message.contains("Save As")));
+        assert_eq!(load(&autosave.path).unwrap().document.tempo().get(), 130.);
+        assert!(fs::read_dir(&root).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("song.rizz.")
+        }));
+    }
+
+    #[test]
+    fn project_rejects_sibling_save_after_preflight() {
+        sibling_save_after_preflight(SaveKind::Project);
+    }
+
+    #[test]
+    fn collect_rejects_sibling_save_after_preflight() {
+        sibling_save_after_preflight(SaveKind::Collect);
+    }
 
     #[test]
     fn export_rebases_relative_and_located_media_and_keeps_extension_data() {
