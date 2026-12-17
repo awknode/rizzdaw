@@ -44,8 +44,10 @@ and a real render through RizzDAW's native VST3 instrument host.
 
 The suite writes `forge-parity-report.json` in the active Cargo target directory (respecting `CARGO_TARGET_DIR`), an initial machine-readable
 registry/preset/parity/performance report. It is not yet the complete M3
-parity matrix; pluginval entries are marked `not_run` unless the enclosing
-suite is invoked with `FORGE_PLUGINVAL` set.
+parity matrix. Compatibility entries distinguish compiled harness coverage
+from filtered/not-run coverage; when `FORGE_PLUGINVAL` is set the report
+executes pluginval itself and records independently observed pass/fail
+evidence rather than inferring execution from the environment variable.
 
 See `../../docs/forge-plugin-integration.md` for the architecture and parity
 contract. The integration document is normative for stable parameter IDs.

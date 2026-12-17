@@ -207,7 +207,8 @@ Implemented and covered by the embedded host harness:
 Not complete; these remain release blockers or later-milestone items:
 
 - external DAW validation beyond pluginval has not been run (pluginval strictness
-  5 passes when configured, but that is not a full DAW workflow);
+  5 is independently observed when configured, but that is not a full DAW
+  workflow);
 - the full canonical parameter registry is not exposed yet;
 - preset browsing/program lists and a professional editor are not implemented;
 - the complete M3 parity matrix does not exist yet; the current machine-readable
@@ -345,6 +346,10 @@ FORGE_PLUGINVAL=/path/to/pluginval cargo test --locked   external_pluginval_vali
 
 With pluginval 1.0.4 this validated the current staged `Forge.vst3` bundle at
 strictness level 5 with GUI tests skipped and completed with `SUCCESS`. The
-machine-readable parity report records that result when the enclosing full test
-run is invoked with `FORGE_PLUGINVAL` set. This is independent host-harness
-evidence, not a substitute for manual validation in shipping DAWs.
+machine-readable parity report executes the same validation when
+`FORGE_PLUGINVAL` is set and records the observed exit status, success marker,
+strictness, skipped-GUI mode, bundle path and binary fingerprint. Without that
+configuration the entry is explicitly `filtered/not_run`. Compiled harness
+entries are marked as compiled coverage rather than independent host evidence.
+This is independent host-harness evidence, not a substitute for manual
+validation in shipping DAWs.

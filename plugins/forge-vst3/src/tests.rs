@@ -1536,20 +1536,39 @@ fn rizzdaw_native_host_renders_actual_bundle() {
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn external_pluginval_validation_when_configured() {
+fn byte_fingerprint(bytes: &[u8]) -> String {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+#[cfg(target_os = "linux")]
+fn run_pluginval_validation() -> (serde_json::Value, bool, String) {
     let Some(exe) = std::env::var_os("FORGE_PLUGINVAL") else {
-        eprintln!("skipping pluginval: FORGE_PLUGINVAL is not set");
-        return;
+        return (
+            serde_json::json!({
+                "status": "not_run",
+                "classification": "filtered/not_run",
+                "reason": "FORGE_PLUGINVAL is not set"
+            }),
+            false,
+            "FORGE_PLUGINVAL is not set".into(),
+        );
     };
     let binary = stage_linux_bundle();
+    let binary_bytes = std::fs::read(&binary).expect("read staged Forge.so");
     let bundle = binary
         .ancestors()
         .find(|path| path.extension().is_some_and(|x| x == "vst3"))
-        .unwrap();
+        .unwrap()
+        .to_path_buf();
     let output_dir = nested_cargo_target_dir().join("pluginval");
     std::fs::create_dir_all(&output_dir).unwrap();
-    let output = std::process::Command::new(exe)
+    let output_file = output_dir.join("forge-pluginval.log");
+    let output = std::process::Command::new(&exe)
         .args([
             "--strictness-level",
             "5",
@@ -1558,14 +1577,56 @@ fn external_pluginval_validation_when_configured() {
         ])
         .arg(&output_dir)
         .args(["--output-filename", "forge-pluginval.log", "--validate"])
-        .arg(bundle)
+        .arg(&bundle)
         .output()
         .expect("run pluginval");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let success_marker = stdout.contains("SUCCESS");
+    let passed = output.status.success() && success_marker;
+    let evidence = serde_json::json!({
+        "status": if passed { "passed" } else { "failed" },
+        "classification": if passed {
+            "independently_observed_pass"
+        } else {
+            "independently_observed_failure"
+        },
+        "executable": exe.to_string_lossy(),
+        "strictness_level": 5,
+        "skip_gui_tests": true,
+        "exit_code": output.status.code(),
+        "success_marker": success_marker,
+        "validated_bundle": bundle.to_string_lossy(),
+        "validated_binary": binary.to_string_lossy(),
+        "validated_binary_len": binary_bytes.len(),
+        "validated_binary_fnv1a64": byte_fingerprint(&binary_bytes),
+        "log_file": output_file.to_string_lossy()
+    });
+    (
+        evidence,
+        passed,
+        format!("stdout:\n{stdout}\nstderr:\n{stderr}"),
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn pluginval_validation() -> &'static (serde_json::Value, bool, String) {
+    static EVIDENCE: std::sync::OnceLock<(serde_json::Value, bool, String)> =
+        std::sync::OnceLock::new();
+    EVIDENCE.get_or_init(run_pluginval_validation)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn external_pluginval_validation_when_configured() {
+    let (evidence, passed, output) = pluginval_validation();
+    if evidence["status"] == "not_run" {
+        eprintln!("skipping pluginval: FORGE_PLUGINVAL is not set");
+        return;
+    }
     assert!(
-        output.status.success() && stdout.contains("SUCCESS"),
-        "pluginval failed\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        passed,
+        "pluginval failed\nevidence:\n{evidence:#}\n{output}"
     );
 }
 
@@ -1925,11 +1986,14 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         })
         .collect();
 
-    let pluginval = if std::env::var_os("FORGE_PLUGINVAL").is_some() {
-        "passed strictness 5 skip-gui via FORGE_PLUGINVAL in the enclosing cargo test command"
-    } else {
-        "not_run; set FORGE_PLUGINVAL to the validator executable"
-    };
+    #[cfg(target_os = "linux")]
+    let pluginval = pluginval_validation().0.clone();
+    #[cfg(not(target_os = "linux"))]
+    let pluginval = serde_json::json!({
+        "status": "not_run",
+        "classification": "filtered/not_run",
+        "reason": "external pluginval harness is currently implemented for Linux only"
+    });
     let report = serde_json::json!({
         "schema_version": 1,
         "status": "initial_m1_evidence_incomplete_m3",
@@ -1959,10 +2023,22 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         "unsupported_parameters": unsupported,
         "audio_comparisons": audio_comparisons,
         "compatibility_results": {
-            "embedded_vst3_host_harness": "covered by enclosing cargo test command",
-            "actual_dynamic_shared_object": "covered by enclosing cargo test command",
-            "rizzdaw_native_vst3_host": "covered by enclosing cargo test command",
-            "independent_external_host": pluginval,
+            "embedded_vst3_host_harness": {
+                "status": "compiled_coverage_present",
+                "classification": "compiled_coverage",
+                "note": "pass/fail is the enclosing cargo test result; this report does not infer execution from compilation"
+            },
+            "actual_dynamic_shared_object": {
+                "status": "compiled_coverage_present",
+                "classification": "compiled_coverage",
+                "note": "pass/fail is the enclosing cargo test result; this report does not infer execution from compilation"
+            },
+            "rizzdaw_native_vst3_host": {
+                "status": "compiled_coverage_present",
+                "classification": "compiled_coverage",
+                "note": "pass/fail is the enclosing cargo test result; this report does not infer execution from compilation"
+            },
+            "independent_external_host": pluginval.clone(),
             "pluginval": pluginval
         },
         "performance_measurements": [{
