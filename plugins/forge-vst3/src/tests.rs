@@ -122,8 +122,9 @@ impl IComponentHandlerTrait for RecordingComponentHandler {
         self.0.borrow_mut().push((2, id, 0.));
         kResultOk
     }
-    unsafe fn restartComponent(&self, _: i32) -> tresult {
-        kNotImplemented
+    unsafe fn restartComponent(&self, flags: i32) -> tresult {
+        self.0.borrow_mut().push((3, 0, flags as f64));
+        kResultOk
     }
 }
 
@@ -146,6 +147,7 @@ fn editor_binding_forwards_osc1_pos_gestures_to_host_handler() {
         assert!((plain - 0.62).abs() < 1e-12);
         assert!((edit.plainParamToNormalized(ID_OSC1_POS, plain) - 0.62).abs() < 1e-12);
         assert_eq!(plugin.host_begin_edit(PARAM_COUNT), kInvalidArgument);
+        assert_eq!(plugin.host_perform_edit(PROGRAM, 0.), kInvalidArgument);
         assert_eq!(plugin.host_begin_edit(index), kResultOk);
         assert_eq!(plugin.host_perform_edit(index, 0.62), kResultOk);
         assert_eq!(plugin.host_end_edit(index), kResultOk);
@@ -1911,18 +1913,48 @@ fn editor_preset_selection_uses_canonical_patch_and_prepared_handoff() {
         let plugin = ComWrapper::new(Plugin::new());
         let c = plugin.to_com_ptr::<IComponent>().unwrap();
         let p = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
         prepare(&c, &p, 256);
-        assert!(!plugin.select_factory_preset("not a factory preset"));
-        assert!(plugin.select_factory_preset("Rain Chain"));
+        assert_eq!(
+            plugin.host_select_factory_preset("not a factory preset"),
+            kInvalidArgument
+        );
+        assert_eq!(plugin.host_select_factory_preset("Rain Chain"), kResultOk);
+        assert_eq!(
+            recorder.0.borrow().as_slice(),
+            &[(3, 0, RestartFlags_::kParamValuesChanged as f64)]
+        );
         let patch = plugin.control.lock().unwrap().patch_json.clone();
         let json: serde_json::Value = serde_json::from_str(&patch).unwrap();
         assert_eq!(json["preset"], "Rain Chain");
+        let rain = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Rain Chain")
+            .unwrap();
+        assert_eq!(plugin.value(PROGRAM), normalized_program(rain));
         let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
             .to_com_ptr::<IEventList>()
             .unwrap();
-        let (left, right) = process(&p, on.as_ptr(), 256);
-        assert!(left.iter().chain(&right).all(|x| x.is_finite()));
-        assert!(left.iter().chain(&right).any(|x| x.abs() > 0.0001));
+        let rendered = process(&p, on.as_ptr(), 256);
+        assert_eq!(
+            stereo_bits(&rendered),
+            stereo_bits(&direct_forge_patch_at(&patch, 256, 0))
+        );
+        assert_eq!(edit.setComponentHandler(null_mut()), kResultOk);
+        recorder.0.borrow_mut().clear();
+        assert_eq!(
+            plugin.host_select_factory_preset("Wobble 1/8T"),
+            kResultFalse
+        );
+        assert!(recorder.0.borrow().is_empty());
+        let wobble = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Wobble 1/8T")
+            .unwrap();
+        assert_eq!(plugin.value(PROGRAM), normalized_program(wobble));
         assert_eq!(p.setProcessing(0), kResultOk);
         assert_eq!(c.setActive(0), kResultOk);
         assert_eq!(c.terminate(), kResultOk);

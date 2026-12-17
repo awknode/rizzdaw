@@ -621,19 +621,32 @@ impl Plugin {
         if index >= PARAM_COUNT || !(0.0..=1.0).contains(&value) {
             return kInvalidArgument;
         }
-        let local_value = if index == PROGRAM {
-            let program = program_index_for_normalized(value);
-            if !self.select_factory_preset(presets::ALL[program].name) {
-                return kResultFalse;
-            }
-            normalized_program(program)
-        } else {
-            self.params[index].store(value.to_bits(), Relaxed);
-            value
-        };
+        if index == PROGRAM {
+            // Program selection is structural, not a continuous gesture. Use
+            // host_select_factory_preset so the host receives one grouped
+            // parameter-values-changed restart rather than misleading automation.
+            return kInvalidArgument;
+        }
+        self.params[index].store(value.to_bits(), Relaxed);
         let handler = self.component_handler.lock().unwrap().clone();
         handler.as_ref().map_or(kResultFalse, |handler| unsafe {
-            handler.performEdit(PARAM_IDS[index], local_value)
+            handler.performEdit(PARAM_IDS[index], value)
+        })
+    }
+
+    /// Select a factory preset from the plugin editor. The patch swap itself is
+    /// internal to this single-component plugin; notify the host once with
+    /// kParamValuesChanged instead of emitting performEdit for every affected
+    /// parameter. kResultFalse means the local selection succeeded but no host
+    /// handler was available for that notification.
+    #[allow(dead_code)] // Used by the editor harness now and IPlugView binding next.
+    fn host_select_factory_preset(&self, name: &str) -> tresult {
+        if !self.select_factory_preset(name) {
+            return kInvalidArgument;
+        }
+        let handler = self.component_handler.lock().unwrap().clone();
+        handler.as_ref().map_or(kResultFalse, |handler| unsafe {
+            handler.restartComponent(RestartFlags_::kParamValuesChanged)
         })
     }
 

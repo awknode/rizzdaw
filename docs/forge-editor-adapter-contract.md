@@ -80,8 +80,12 @@ Preset selection and structural patch replacement use canonical patch JSON. The
 plugin adapter prepares a complete replacement render state off the audio
 callback and publishes it through the existing bounded handoff. Structural
 controls are not exposed as continuous host automation until their transition
-contract is reviewed. Session state remains self-contained patch JSON plus the
-exact stable host parameter values.
+contract is reviewed. Factory preset selection is therefore not a
+begin/perform/end gesture and the program parameter is not continuous
+automation. An editor-initiated selection performs the internal patch swap and
+then notifies the host once with `restartComponent(kParamValuesChanged)`; it
+must not emit `performEdit` for every affected parameter. Session state remains
+self-contained patch JSON plus the exact stable host parameter values.
 
 ## Embedding contract
 
