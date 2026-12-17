@@ -11,13 +11,13 @@ it is not a second queue.
 | Role | Component and decision | Transfer status |
 | --- | --- | --- |
 | [Linux coordinator][linux] | Audio engine, DSP, shared runtime and controllers, project model, persistence, native reference tests, Linux integration, worker assignments and cross-component review | Active |
-| [Windows integrator][windows] | Rune shell, Arrange including track headers, Notes, chrome, docking and platform behavior; interactive and physical checks; frontend, candidate, Windows package and publication decisions | Active; retains cloud coordination until acknowledged |
+| [Windows integrator][windows] | Rune shell, Arrange including track headers and [bottom inspector][inspector], Notes, chrome, docking and platform behavior; interactive and physical checks; frontend, candidate, Windows package and publication decisions | Active |
 | [Forge Plugin][adapter] | `plugins/forge-vst3`, ABI, event translation, lifecycle, parameter IDs, host automation and state, editor embedding, RT and parity tests, future adapter architecture | Active |
-| Windows Verification | Routine isolated MSVC runs, reproductions, combined candidates, real Windows plugin and installed-package checks, evidence returned to owners | Awaiting acknowledgement from verifier |
-| Release Engineering | Manifest, dependencies and notices, compatibility and installation planning, release notes, distribution requirements including separate Forge package, readiness report | Awaiting acknowledgement; Linux holds existing checkers |
-| Shared Forge Interface | Reusable visuals and interactions, parameter controls, oscillator/table/filter/envelope displays, modulation feedback, presets and macros, accessibility and scaling | Awaiting acknowledgement and component-path agreement |
+| [Windows Verification][verifier] | Routine isolated MSVC runs, reproductions, combined candidates, real Windows plugin and installed-package checks, evidence returned to owners | Active; claimed [Forge MSVC][forgeclaim] and [transport][transportclaim] |
+| [Release Engineering][release] | Manifest, dependencies and notices, compatibility and installation planning, release notes, distribution requirements including separate Forge package, readiness report | Active; [package CR and three checkers transferred][transfer] |
+| [Shared Forge Interface][interface] | Reusable visuals and interactions, parameter controls, oscillator/table/filter/envelope displays, modulation feedback, presets and macros, accessibility and scaling | Active; [first component boundaries agreed][control] |
 
-Each receiver acknowledges on [#7][team] before taking ownership. For an
+All six roles acknowledged on the linked threads. For an
 active edit, name the path, writer, branch, base, intended change and handback
 point. One writer per component. Confirm shared changes on [#2][overall] and
 [#6][plugin] before implementation. Use [change requests](../changes/README.md)
@@ -32,7 +32,7 @@ not requests to build unpublished commits.
 | Worker | Last assignment | Handoff |
 | --- | --- | --- |
 | Audio | Preserve prepared Play/Seek through save completion, `apps/rizzdaw/src/audio*` | Tests `5357df83`, fix `4fb31c19` on local `task/091-save-playback` over transport + Save As. Verify before requesting MSVC. Delayed page-failure retry remains a separate Linux investigation. |
-| Effects | Package checkers and package CR | [Published `3c96efe3`][assets] on `task/091-package-assets`; available to Release Engineering. |
+| Effects | Package checkers and package CR | [Published `3c96efe3`][assets] on `task/091-package-assets`; transferred to Release Engineering. |
 | Studio | Rune Forge pedal, Matrix selectors, Sound focus and labels | Tests `02836589`, fix `4e803c0e` on local `task/rune-forge-draft`. Checking combined tree `84129072a1ebf9d89415fda34d6c58e6b42c8548` with Windows `df0d39e4` before handback. |
 
 ## Integration baselines
@@ -41,7 +41,8 @@ not requests to build unpublished commits.
 | --- | --- | --- |
 | Compatibility control | `v0.9.0` | `745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8` |
 | [Published Linux gate][preview] | `preview/next-level-nl1` | `405340f3e6e8101263a3b70c8591ad6bb5bd4bd8` |
-| [Windows combined Rune][rune] | `task/windows-rune-nl1` | `df0d39e4c9ae7bb1f5e9a11b1ce319fc20625e7d` |
+| [Claimed Windows Rune baseline][rune] | `task/windows-rune-nl1` | `df0d39e4c9ae7bb1f5e9a11b1ce319fc20625e7d` |
+| [Later Rune chrome][chrome] | `task/windows-rune-nl1` | `a34b131601e7d384f45b0fe64a25f3b8f5f505a0` |
 | [Native Forge dock][dock] included in Rune | `task/rune-forge-draft` | `9e18d0043539837b906e6f01f40b986012dc7e5c` |
 | [Plugin runtime and adapter][fix] | `task/forge-plugin` | `55e9e687bc6f0de7fa3784b283bcf83bf7a26fb5` |
 
@@ -63,8 +64,9 @@ clean its target. Preserve failed attempts. Serialize GPU tests and benchmark
 only on an idle host.
 
 1. [Forge MSVC][fix] (Plugin owns adapter fixes, Linux shared runtime review).
-   For the two Windows Rune and plugin pins above, `git merge-tree --write-tree`
-   yields `5ce1ce767283b2545393d75d69a71e96b539ece3`. Supersedes the earlier
+   For the claimed `df0d39e4` and `55e9e687` pins, `git merge-tree --write-tree`
+   yields `5ce1ce767283b2545393d75d69a71e96b539ece3`. The later DSP change
+   `99318803` awaits shared review. Keep the claimed run. It supersedes the earlier
    `a1127caa` proposal for unclaimed runs. Keep [six E0308s, zero executed][msvc]
    at `42b03652`. From `plugins/forge-vst3`, run `cargo test --locked` with
    default features on MSVC. Separately scan and load the actual bundle in
@@ -93,7 +95,7 @@ scaling, multi-monitor, floating/redocked windows and Pressure Lock listening.
 
 - [Package CR][assets], `task/091-package-assets`
   `3c96efe341df55b72b0732dbd0b4313ab8b87584`: take the CR and
-  `docs/handoff/{check_091_assets,smoke_091_cli}.py` after acknowledgement.
+  `docs/handoff/{check_091_assets,smoke_091_cli}.py` on your branch.
   Reconcile the proposed additions with the actual copy list, notices and
   version. Confirm both executables, factory media, screenshots, 14 additional
   guides, six schemas, Prism Relay and both existing style folders. Check
@@ -131,11 +133,13 @@ Staging log SHA-256 `1b787820540e6014c1f643badded8e0f9050851d6df74fc9094c855f967
 This is checker evidence only. Track independent Forge notices, bundle layout,
 validation and platform gaps from the [plugin contract][contract] separately.
 
-## Shared Forge Interface → agree paths with Linux, Plugin and Windows
+## Shared Forge Interface → first shared control
 
 Use the [combined Rune source][source] for the host example and the
-[shared consumer agreement][gate]. Discuss the first component path on #6
-before edits. Reusable visuals and interactions belong to Interface;
+[shared consumer agreement][gate]. On `task/forge-shared-ui` from `df0d39e4`,
+Interface is the sole writer for `crates/rizz-vm/src/forge/control.rs`, its
+tests in `forge/tests.rs` and the module export in `forge.rs`. Agree adapter
+paths before editing. Reusable visuals and interactions belong to Interface;
 Windows owns Rune shell and docking integration. Linux holds the current
 `experimental/rune/src/studio/forge.rs` and `forge/` follow-up through its
 verification. Split host wiring from reusable controls by agreement. Keep
@@ -191,3 +195,12 @@ inputs. Incomplete M1 evidence cannot establish complete parity.
 [contract]: https://github.com/mojomast/rizzdaw/blob/55e9e687bc6f0de7fa3784b283bcf83bf7a26fb5/docs/forge-plugin-integration.md
 [source]: https://github.com/mojomast/rizzdaw/tree/df0d39e4c9ae7bb1f5e9a11b1ce319fc20625e7d/experimental/rune/src/studio
 [gate]: https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7813104900
+[inspector]: https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816541388
+[verifier]: https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7816604724
+[forgeclaim]: https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7816605423
+[transportclaim]: https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816605072
+[release]: https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7816549429
+[transfer]: https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816602685
+[interface]: https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816542781
+[control]: https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7816602815
+[chrome]: https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816509366
