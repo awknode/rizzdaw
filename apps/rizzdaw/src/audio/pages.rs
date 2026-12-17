@@ -30,6 +30,16 @@ impl MediaProvider for Provider<'_> {
 
 type Draft = Result<Arc<RenderPlan>, String>;
 
+/// Only a user request can survive a failed prime. A device replacement's
+/// synthetic seek belongs to that replacement, never to a later Play.
+#[derive(Clone, Copy, Default)]
+pub(super) enum SeekIntent {
+    #[default]
+    None,
+    Queued(rizz_core::Ticks),
+    Retry(rizz_core::Ticks),
+}
+
 pub(crate) struct Pages {
     pub enabled: bool,
     pub generation: u64,
@@ -40,6 +50,7 @@ pub(crate) struct Pages {
     stopped: Arc<AtomicBool>,
     errors: (mpsc::SyncSender<String>, mpsc::Receiver<String>),
     pub retry: bool,
+    pub(super) seek: SeekIntent,
     pub rate_pending: bool,
     pub transport_overflow: bool,
     last: StreamStats,
@@ -59,6 +70,7 @@ impl Pages {
             stopped: Arc::new(AtomicBool::new(false)),
             errors: mpsc::sync_channel(WORKERS),
             retry: false,
+            seek: SeekIntent::None,
             rate_pending: false,
             transport_overflow: false,
             last: StreamStats::default(),
@@ -68,6 +80,7 @@ impl Pages {
 
     pub fn reset(&mut self) {
         self.cancel();
+        self.seek = SeekIntent::None;
         self.rate_pending = false;
         self.bindings.clear();
         self.generation = self.generation.wrapping_add(1);

@@ -26,6 +26,7 @@ const MAX_BLOCK: usize = 4096;
 mod bass;
 mod forge;
 mod pages;
+use pages::SeekIntent;
 mod prepared;
 pub mod soak;
 const RESET_TIMEOUT: Duration = Duration::from_secs(2);
@@ -238,6 +239,28 @@ impl Audio {
     }
 
     pub fn transport(&mut self, cmd: TransportCmd) {
+        if self.pages.enabled {
+            match cmd {
+                TransportCmd::Seek(tick) => self.pages.seek = SeekIntent::Queued(tick),
+                TransportCmd::Stop => self.pages.seek = SeekIntent::None,
+                TransportCmd::Play => {
+                    if let SeekIntent::Retry(tick) = self.pages.seek {
+                        // Prime from the requested musical position, even if
+                        // the engine was replaced while storage was offline.
+                        self.pages.seek = SeekIntent::Queued(tick);
+                        self.queue_transport(TransportCmd::Seek(tick));
+                        if matches!(self.pages.seek, SeekIntent::None) {
+                            return;
+                        }
+                    }
+                }
+                TransportCmd::SetLoop(..) => (),
+            }
+        }
+        self.queue_transport(cmd);
+    }
+
+    fn queue_transport(&mut self, cmd: TransportCmd) {
         if self.interrupt_playback(cmd) {
             return;
         }
@@ -250,6 +273,7 @@ impl Audio {
                 self.pending_transport.pop();
             }
             if self.pending_transport.len() >= 64 {
+                self.pages.seek = SeekIntent::None;
                 self.pending_transport.clear();
                 self.pending_transport.push(TransportCmd::Stop);
                 self.pages.transport_overflow = true;
@@ -297,6 +321,7 @@ impl Audio {
     fn block(&mut self, cause: &str) -> String {
         self.cancel_playback();
         self.pages.cancel();
+        self.pages.seek = SeekIntent::None;
         self.recovery = Recovery::Blocked;
         self.pending_transport.clear();
         self.rebuild = false;
@@ -358,6 +383,7 @@ impl Audio {
         if fault {
             self.cancel_playback();
             self.pages.cancel();
+            self.pages.seek = SeekIntent::None;
             self.plan = None;
             self.pending_transport.clear();
             self.rebuild = true;
@@ -380,7 +406,7 @@ impl Audio {
             // Restore the retired driver's position *before* newer commands
             // waiting for this frame's flush. Otherwise a pending Stop can
             // return to play_start only to be moved back to the rolling head.
-            self.transport(TransportCmd::Seek(tick));
+            self.queue_transport(TransportCmd::Seek(tick));
             if matches!(self.pending_transport.last(), Some(TransportCmd::Seek(_))) {
                 self.pending_transport.rotate_right(1);
             }
@@ -393,7 +419,7 @@ impl Audio {
                 .iter()
                 .any(|cmd| matches!(cmd, TransportCmd::Stop | TransportCmd::Play))
         {
-            self.transport(TransportCmd::Play);
+            self.queue_transport(TransportCmd::Play);
         }
         if lost {
             self.transport(TransportCmd::Stop);
@@ -427,8 +453,11 @@ impl Audio {
         self.pages.cancel();
         self.pages.retry = true;
         self.rebuild = false;
+        if let SeekIntent::Queued(tick) = self.pages.seek {
+            self.pages.seek = SeekIntent::Retry(tick);
+        }
         self.pending_transport.clear();
-        self.transport(TransportCmd::Stop);
+        self.queue_transport(TransportCmd::Stop);
         format!(
             "Paged playback unavailable: {cause}. Restore the original WAV and rate, then press Play to retry, or reopen without RIZZ_PAGED_PLAYBACK."
         )
@@ -527,6 +556,7 @@ impl Audio {
                 }
                 self.rebuild = false;
                 self.pending_transport.clear();
+                self.pages.seek = SeekIntent::None;
                 self.checkout = Checkout::TimedOut;
                 return Err(format!("Plugin {id} is still busy. The audio graph was not updated. Check the plugin, then press Play to retry."));
             }
@@ -561,6 +591,7 @@ impl Audio {
                 // A terminal error after a checkout retry must not leak the
                 // deferred transport to the previous graph next frame.
                 self.pending_transport.clear();
+                self.pages.seek = SeekIntent::None;
                 self.rebuild = false;
                 format!("Cannot prepare playback: {:?}", report.errors)
             })?;
@@ -626,6 +657,12 @@ impl Audio {
             match self.handle.transport(cmd) {
                 Ok(()) => {
                     self.pending_transport.remove(0);
+                    if let SeekIntent::Queued(tick) = self.pages.seek
+                        && cmd == TransportCmd::Seek(tick)
+                        && !self.pending_transport.contains(&cmd)
+                    {
+                        self.pages.seek = SeekIntent::None;
+                    }
                 }
                 Err(SinkError::QueueFull) => break,
                 Err(e) => return Err(format!("Transport disconnected: {e:?}")),
