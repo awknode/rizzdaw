@@ -114,7 +114,13 @@ change; no persistence migration (R-FILE-04). Preserve `-NoticesOnly`.
    with `python3 -B docs/handoff/compare_release_manifests.py <left-json>
    <right-json> --json <comparison-json>` (Windows: use `py -3 -B`) and retain
    the comparison report.
-5. For a trusted extraction, run `py -3 -B docs/handoff/smoke_091_cli.py <extracted-root>`
+5. Run `python3 -B docs/handoff/check_rune_notices.py <extracted-root> --json <notices-json>`
+   (Windows: use `py -3 -B`). Exit 0 requires nonempty regular LICENSE-MIT and
+   LICENSE-APACHE files, a Boost/BSL notice section, attribution for
+   `clipboard-win 5.5.0` and `error-code 3.4.0`, and the complete canonical
+   BSL-1.0 text after whitespace normalization. Retain the machine-readable
+   report with release evidence.
+6. For a trusted extraction, run `py -3 -B docs/handoff/smoke_091_cli.py <extracted-root>`
    from the checkout with Python 3.12+ (extensible PCM support). This runs
    the asset checks and requires distinct desktop, CLI and Studio executables
    beside each other (x64 PE on Windows, executable x86-64 ELF on Linux). Retain
@@ -130,7 +136,7 @@ change; no persistence migration (R-FILE-04). Preserve `-NoticesOnly`.
    64- and 4096-frame blocks produce identical stereo PCM distinct from
    the starter song. Retain the printed executable and audio hashes. Use
    `--expect-version 0.9.0` only for a pre-bump development build.
-6. Smoke-test the desktop's factory samples, Forge audition and first-run
+7. Smoke-test the desktop's factory samples, Forge audition and first-run
    creation without the source tree on the target.
 
 The static asset checker covers 19 release-relevant guides and their direct inline local

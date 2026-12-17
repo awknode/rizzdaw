@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-17T21:45:08Z",
+    "generated_utc": "2026-12-17T21:53:21Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": "ade891149c697030cdfde09803f814e01df3aea9",
@@ -1124,6 +1124,11 @@
           "label": "owner BSL-1.0 approval",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7822021886"
+        },
+        {
+          "label": "Rune packaged notice checker",
+          "type": "repository",
+          "path": "docs/handoff/check_rune_notices.py"
         }
       ]
     },
@@ -1192,6 +1197,11 @@
           "label": "owner BSL-1.0 approval",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7822021886"
+        },
+        {
+          "label": "Rune packaged notice checker",
+          "type": "repository",
+          "path": "docs/handoff/check_rune_notices.py"
         }
       ]
     },
@@ -1885,6 +1895,11 @@
           "label": "owner BSL-1.0 approval",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7822021886"
+        },
+        {
+          "label": "Rune packaged notice checker",
+          "type": "repository",
+          "path": "docs/handoff/check_rune_notices.py"
         }
       ]
     }
