@@ -105,3 +105,11 @@ recipes without owner review.
 ## Status
 
 draft — prepared by the Forge Plugin agent, awaiting integrator/owner review.
+
+Linux has published a catalog witness at `12787b1f2efc61af3114c4bd72589212c3cccecc`
+(`crates/rizz-engine/tests/recipe_catalog.rs`) covering 48 exact recipe
+names/families and both oscillator references across 128 expanded factory
+presets, including implicit `Basic`. That witness is fixture-only and does not
+yet define semantic revisions, session serialization or proof of equivalent
+recipe mathematics; it is useful drift evidence but not a substitute for this
+identity contract.

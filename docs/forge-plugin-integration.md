@@ -196,7 +196,7 @@ bitwise audio results, compatibility coverage and a clearly-labelled debug-only
 adapter-overhead measurement. Transport-loop rows are indexed as
 `transport_loopback_{case_index}_3x64_48k`; consumers must not treat those
 indexed compatibility names as preset names. Future M3 work must expand the
-remaining matrix over additional modulation routings, sustain, panic and
+remaining matrix over additional modulation routings, note expression and
 further transport-loop edge cases, with release-performance evidence.
 A parity failure is release blocking unless it is explicitly classified as a
 host-boundary representation difference and the conversion is tested.
@@ -246,7 +246,8 @@ Implemented and covered by the embedded host harness:
   automation, host project position, continuous-then-loopback transport across
   three preset/key/velocity combinations and realtime/prefetch/offline
   processing modes, focused low/mid/high key and velocity combinations, dense
-  irregular cutoff motion, plus cutoff/bend audibility.
+  irregular cutoff motion, sustain retrigger/release, all-notes-off normal
+  release, all-sound-off panic, plus cutoff/bend audibility.
 
 Not complete; these remain release blockers or later-milestone items:
 

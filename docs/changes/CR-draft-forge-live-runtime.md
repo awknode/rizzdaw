@@ -81,6 +81,14 @@ traces must separately cover sustain-release, wildcard/unknown note IDs,
 in-block transport flags and seeks. They are the extraction compatibility
 contract, not a new crate, parallel DSP implementation or RC3 dependency.
 
+Current Plugin-owned pre-extraction evidence lives in the VST3 harness:
+`golden_lane_trace_*`, `golden_same_offset_*`,
+`transport_flags_are_block_scoped_and_apply_only_when_valid`,
+`prepared_handoff_is_applied_on_callback_and_retired_off_callback`, the
+transport-loopback bitwise cases and the machine-readable live-action rows for
+sustain release, all-notes-off and panic. These are characterization fixtures;
+they do not authorize extraction by themselves.
+
 VST3 becomes a thin FFI parser/state serializer around the shared runtime.
 CLAP is implemented only after the VST3 refactor proves bitwise parity. The
 extraction must preserve VST3 queue interpolation semantics while leaving room

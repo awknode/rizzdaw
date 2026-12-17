@@ -2682,6 +2682,53 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         }));
     }
 
+    for (name, label, action_id, action_gate) in [
+        (
+            "all_notes_off_release",
+            "performance.all_notes_off",
+            ID_ALL_NOTES_OFF,
+            LiveGate::NoteOff { lane: 0 },
+        ),
+        (
+            "all_sound_off_panic",
+            "performance.all_sound_off",
+            ID_PANIC,
+            LiveGate::Panic,
+        ),
+    ] {
+        let passed = render_action_comparison(action_id, action_gate);
+        assert!(passed, "report live action case failed: {name}");
+        audio_comparisons.push(serde_json::json!({
+            "name": format!("live_action_{name}"),
+            "preset": "Wobble 1/8T",
+            "key": 60,
+            "velocity": 1.0,
+            "sample_rate": 48000,
+            "frames": 256,
+            "parameter": label,
+            "parameter_host_id": format!("0x{:08x}", action_id),
+            "action_sample": 32,
+            "comparison": "bitwise stereo f32 against canonical lane gates",
+            "passed": passed,
+            "max_abs_difference": 0.0
+        }));
+    }
+
+    let sustain_passed = render_sustain_retrigger_comparison();
+    assert!(sustain_passed, "report sustain retrigger case failed");
+    audio_comparisons.push(serde_json::json!({
+        "name": "live_sustain_retrigger_release_2x256_48k",
+        "preset": "Wobble 1/8T",
+        "key": 60,
+        "sample_rate": 48000,
+        "frames": 512,
+        "note_ids": [1, 2],
+        "sustain_release_sample": 32,
+        "comparison": "bitwise stereo f32 against canonical lane gates",
+        "passed": sustain_passed,
+        "max_abs_difference": 0.0
+    }));
+
     let process_mode_results = render_process_mode_batch();
     for (mode, passed) in ["realtime", "offline", "prefetch"]
         .into_iter()
@@ -3516,4 +3563,128 @@ fn transport_flags_are_block_scoped_and_apply_only_when_valid() {
             "VST3 transport flags are block-scoped; absent music/tempo validity must not be inferred"
         );
     }
+}
+
+fn direct_live_blocks(blocks: &[(i64, &[LiveEvent])], frames: usize) -> (Vec<f32>, Vec<f32>) {
+    let mut banks = RecipeBanks::default();
+    let patch = banks.bind(&factory_patch()).unwrap();
+    let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+    let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+    let mut direct_left = Vec::new();
+    let mut direct_right = Vec::new();
+    for &(base, events) in blocks {
+        let positions: Vec<_> = (base..base + frames as i64).collect();
+        let mut left = vec![0.; frames];
+        let mut right = vec![0.; frames];
+        node.render_live(&positions, events, &mut left, &mut right, &mut ());
+        direct_left.extend(left);
+        direct_right.extend(right);
+    }
+    (direct_left, direct_right)
+}
+
+fn render_action_comparison(action_id: u32, action_gate: LiveGate) -> bool {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 256);
+        let notes = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let action = changes(action_id, &[(32, 0.)]);
+        let plugin = process_with(&p, notes.as_ptr(), action.as_ptr(), 256);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+
+        let events = [
+            LiveEvent {
+                sample: 1,
+                gate: LiveGate::NoteOn {
+                    lane: 0,
+                    key: 60,
+                    velocity: 1.,
+                },
+            },
+            LiveEvent {
+                sample: 32,
+                gate: action_gate,
+            },
+        ];
+        let direct = direct_live_blocks(&[(0, &events)], 256);
+        stereo_bits(&plugin) == stereo_bits(&direct)
+    }
+}
+
+#[test]
+fn panic_and_all_notes_off_match_shared_runtime_bit_exactly() {
+    for (name, action_id, action_gate) in [
+        (
+            "all-notes-off normal release",
+            ID_ALL_NOTES_OFF,
+            LiveGate::NoteOff { lane: 0 },
+        ),
+        ("all-sound-off panic", ID_PANIC, LiveGate::Panic),
+    ] {
+        assert!(
+            render_action_comparison(action_id, action_gate),
+            "{name} diverged from shared lane-gate rendering"
+        );
+    }
+}
+
+fn render_sustain_retrigger_comparison() -> bool {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 256);
+        let notes = ComWrapper::new(Events(vec![
+            note_on_id(1, 60, 1, 1.),
+            note_off_id(64, 60, 1),
+            note_on_id(96, 60, 2, 0.8),
+        ]))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+        let sustain_on = changes(ID_SUSTAIN, &[(0, 1.)]);
+        let first = process_with(&p, notes.as_ptr(), sustain_on.as_ptr(), 256);
+        let sustain_off = changes(ID_SUSTAIN, &[(32, 0.)]);
+        let second = process_with(&p, null_mut(), sustain_off.as_ptr(), 256);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+        let plugin = ([first.0, second.0].concat(), [first.1, second.1].concat());
+
+        let first_events = [
+            LiveEvent {
+                sample: 1,
+                gate: LiveGate::NoteOn {
+                    lane: 0,
+                    key: 60,
+                    velocity: 1.,
+                },
+            },
+            LiveEvent {
+                sample: 96,
+                gate: LiveGate::NoteOn {
+                    lane: 1,
+                    key: 60,
+                    velocity: 0.8,
+                },
+            },
+        ];
+        let second_events = [LiveEvent {
+            sample: 32,
+            gate: LiveGate::NoteOff { lane: 0 },
+        }];
+        let direct = direct_live_blocks(&[(0, &first_events), (256, &second_events)], 256);
+        stereo_bits(&plugin) == stereo_bits(&direct)
+    }
+}
+
+#[test]
+fn sustain_retrigger_release_matches_shared_runtime_bit_exactly() {
+    assert!(
+        render_sustain_retrigger_comparison(),
+        "sustain retrigger/release diverged from shared lane-gate rendering"
+    );
 }
