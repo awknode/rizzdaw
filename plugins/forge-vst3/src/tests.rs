@@ -736,6 +736,37 @@ fn historical_preset_parity_controls_are_bit_exact() {
     }
 }
 
+fn key_velocity_matrix_cases() -> Vec<(&'static str, u8, f32, u32)> {
+    let mut cases = Vec::new();
+    for preset_name in ["Wobble 1/8T", "Copper Kite", "Rain Chain"] {
+        let preset = presets::find(preset_name).unwrap();
+        let [low, high] = preset.key_range;
+        let mut keys = vec![low, low + (high - low) / 2, high];
+        keys.sort_unstable();
+        keys.dedup();
+        for key in keys {
+            for velocity in [0.1, 0.5, 1.] {
+                cases.push((preset_name, key, velocity, 48000));
+            }
+        }
+    }
+    cases
+}
+
+#[test]
+fn focused_key_velocity_parity_matrix_is_bit_exact() {
+    let cases = key_velocity_matrix_cases();
+    assert!(cases.len() >= 18);
+    for (&(preset, key, velocity, rate), passed) in
+        cases.iter().zip(render_historical_matrix_batch(&cases))
+    {
+        assert!(
+            passed,
+            "key/velocity {preset} key {key} velocity {velocity} rate {rate}"
+        );
+    }
+}
+
 #[test]
 fn preset_key_velocity_and_sample_rate_parity_matrix_is_bit_exact() {
     let cases = parity_matrix_cases();
@@ -812,6 +843,49 @@ fn render_performance_automation_batch() -> Vec<bool> {
         }
         passed
     }
+}
+
+fn render_dense_cutoff_automation_comparison() -> bool {
+    unsafe {
+        static POINTS: &[(i32, f64)] = &[
+            (0, 0.92),
+            (17, 0.12),
+            (31, 0.84),
+            (47, 0.08),
+            (64, 0.78),
+            (97, 0.16),
+            (128, 0.7),
+            (149, 0.24),
+            (191, 0.62),
+            (224, 0.32),
+            (256, 0.54),
+            (289, 0.4),
+            (320, 0.48),
+            (351, 0.36),
+            (384, 0.44),
+            (447, 0.3),
+            (511, 0.5),
+        ];
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 512);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let automation = changes(ID_FILTER1_CUTOFF, POINTS);
+        let plugin = process_with(&p, on.as_ptr(), automation.as_ptr(), 512);
+        let initial = patch_parameters(&factory_patch())[0];
+        let direct = direct_forge_automated_control(512, 0, initial, POINTS);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+        stereo_bits(&plugin) == stereo_bits(&direct)
+    }
+}
+
+#[test]
+fn dense_sample_offset_automation_matches_shared_runtime_bit_exactly() {
+    assert!(render_dense_cutoff_automation_comparison());
 }
 
 #[test]
@@ -2470,6 +2544,26 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         }));
     }
 
+    let key_velocity_cases = key_velocity_matrix_cases();
+    let key_velocity_results = render_historical_matrix_batch(&key_velocity_cases);
+    for (&(preset, key, velocity, rate), passed) in
+        key_velocity_cases.iter().zip(key_velocity_results)
+    {
+        assert!(passed, "report key/velocity case failed: {preset}");
+        audio_comparisons.push(serde_json::json!({
+            "name": format!("key_velocity_matrix_{preset}_{key}_{velocity:.1}"),
+            "preset": preset,
+            "key": key,
+            "velocity": velocity,
+            "sample_rate": rate,
+            "frames": 256,
+            "reference_state": "fresh_activation",
+            "comparison": "bitwise stereo f32",
+            "passed": passed,
+            "max_abs_difference": 0.0
+        }));
+    }
+
     let automation_results = render_live_destination_automation_batch();
     for (control, passed) in automation_results.into_iter().enumerate() {
         assert!(
@@ -2492,6 +2586,22 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "max_abs_difference": 0.0
         }));
     }
+
+    let dense_cutoff_passed = render_dense_cutoff_automation_comparison();
+    assert!(
+        dense_cutoff_passed,
+        "report dense cutoff automation case failed"
+    );
+    audio_comparisons.push(serde_json::json!({
+        "name": "dense_cutoff_automation_17_points",
+        "control": "filter1.cutoff",
+        "frames": 512,
+        "sample_rate": 48000,
+        "automation_points": 17,
+        "comparison": "bitwise stereo f32",
+        "passed": dense_cutoff_passed,
+        "max_abs_difference": 0.0
+    }));
 
     let performance_results = render_performance_automation_batch();
     for (control, passed) in [WHEEL, PRESSURE, BEND].into_iter().zip(performance_results) {
@@ -2681,6 +2791,13 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "key_selection": "deterministic midpoint of each canonical preset key_range",
             "velocity_cycle": [0.25, 0.5, 0.75, 1.0],
             "reference_model": "first activation fresh; subsequent reused-instance reactivations model the host-requested live reset",
+            "focused_key_velocity": {
+                "preset_count": 3,
+                "keys_per_preset": "inclusive low/mid/high without duplicates",
+                "velocities": [0.1, 0.5, 1.0],
+                "sample_rate": 48000,
+                "comparison": "bitwise stereo f32"
+            },
             "live_destination_automation": {
                 "count": 7,
                 "points": [[32, 0.2], [160, 0.8], [300, 0.35]],
@@ -2690,6 +2807,11 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 "controls": ["performance.wheel", "performance.pressure", "performance.bend"],
                 "points": [[32, 0.25], [160, 0.9], [300, 0.5]],
                 "comparison": "bitwise stereo f32 against ForgeNode ControlHook"
+            },
+            "dense_automation": {
+                "control": "filter1.cutoff",
+                "points": 17,
+                "comparison": "bitwise stereo f32 with irregular sample offsets including block endpoints"
             },
             "transport_loop": {
                 "blocks": 3,

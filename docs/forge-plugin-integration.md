@@ -194,9 +194,8 @@ source commit, dirty-tree flag, runtime/registry/preset fingerprints, matrix
 coverage metadata, supported and unsupported parameter classifications, the
 bitwise audio results, compatibility coverage and a clearly-labelled debug-only
 adapter-overhead measurement. Future M3 work must expand the remaining matrix
-over additional keys/velocities, denser parameter-motion sequences, pitch bend,
-sustain, panic and further transport-loop edge cases, with release-performance
-evidence.
+over additional modulation routings, sustain, panic and further transport-loop
+edge cases, with release-performance evidence.
 A parity failure is release blocking unless it is explicitly classified as a
 host-boundary representation difference and the conversion is tested.
 
@@ -230,7 +229,9 @@ Implemented and covered by the embedded host harness:
   matrix cases, the five historical control tuples in fresh instances, all
   seven live matrix destinations plus wheel/pressure/bend under sample-offset
   automation, host project position, continuous-then-loopback transport and
-  realtime/prefetch/offline processing modes, plus cutoff/bend audibility.
+  realtime/prefetch/offline processing modes, focused low/mid/high key and
+  velocity combinations, dense irregular cutoff motion, plus cutoff/bend
+  audibility.
 
 Not complete; these remain release blockers or later-milestone items:
 
@@ -240,9 +241,10 @@ Not complete; these remain release blockers or later-milestone items:
 - the full canonical parameter registry is not exposed yet;
 - a professional editor and preset browser UI are not implemented;
 - the complete multidimensional M3 parity matrix does not exist yet; the
-  factory catalog, basic live-destination motion and one loopback transport
-  case are covered, but denser parameter motion, expression, further
-  transport-loop edges and broader key/velocity combinations remain incomplete;
+  factory catalog, focused key/velocity combinations, dense cutoff motion,
+  basic live-destination motion and one loopback transport case are covered,
+  but expression and further transport-loop/key-range combinations remain
+  incomplete;
 - advanced host transport-loop edge cases, note expression, MPE and per-note
   controllers are not implemented;
 - structural patch controls are not continuous host automation yet; patch
