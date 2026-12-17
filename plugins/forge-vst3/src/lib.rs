@@ -536,14 +536,21 @@ impl ControlState {
         }
     }
 
-    fn prepare_generation(&mut self, values: [f64; PARAM_COUNT]) -> Result<Box<Generation>, ()> {
+    fn prepare_generation(
+        &mut self,
+        patch_json: &str,
+        values: [f64; PARAM_COUNT],
+    ) -> Result<Box<Generation>, ()> {
+        // Validate through the canonical binder even when audio setup has not
+        // yet provided a render configuration. A renderless pre-setup generation
+        // must never make an invalid patch current.
+        let patch = self.banks.bind(patch_json).map_err(|_| ())?;
         if self.sample_rate == 0 || self.maxblock == 0 {
             // State restore and preset selection remain valid before audio setup.
             // Publish their parameter bank in a renderless generation; setupProcessing
             // later prepares the matching render while preserving those values.
             return Ok(Box::new(Generation::new(values)));
         }
-        let patch = self.banks.bind(&self.patch_json).map_err(|_| ())?;
         let map = ConstantTempoMap::new(TempoBpm::DEFAULT, self.sample_rate).map_err(|_| ())?;
         let node = ForgeNode::prepare(map, patch, &[]).map_err(|_| ())?;
         self.dirty = false;

@@ -7,10 +7,13 @@ impl Plugin {
             return false;
         };
         self.reclaim_retired();
-        control.patch_json = patch;
-        control.dirty = true;
-        match control.prepare_generation(values) {
+        match control.prepare_generation(&patch, values) {
             Ok(prepared) => {
+                // Only a fully validated/prepared replacement may become the
+                // current patch. Failed preparation leaves the existing patch,
+                // bank and render generation untouched.
+                control.patch_json = patch;
+                control.dirty = true;
                 // Publish the render and parameter bank as one generation. Until
                 // audio reaches the next block boundary it keeps writing automation
                 // only to the outgoing bank captured with the outgoing render.
@@ -120,15 +123,8 @@ impl Plugin {
             };
             values[index] = value;
         }
-        // Validate through the canonical patch binder before changing any live state.
-        let valid = self
-            .control
-            .lock()
-            .map(|mut control| control.banks.bind(patch).is_ok())
-            .unwrap_or(false);
-        if !valid {
-            return kResultFalse;
-        }
+        // replace_patch validates and prepares through the canonical binder
+        // before changing any live state.
         if self.replace_patch(patch.to_owned(), values) {
             kResultOk
         } else {

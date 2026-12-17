@@ -425,7 +425,8 @@ impl IAudioProcessorTrait for Plugin {
         let values = std::array::from_fn(|index| {
             f64::from_bits(control.current_params.values[index].load(Relaxed))
         });
-        let Ok(prepared) = control.prepare_generation(values) else {
+        let patch_json = control.patch_json.clone();
+        let Ok(prepared) = control.prepare_generation(&patch_json, values) else {
             return kResultFalse;
         };
         self.publish_generation(&mut control, prepared);
