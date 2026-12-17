@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-17T23:04:00Z",
+    "generated_utc": "2026-12-17T23:12:00Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": "ade891149c697030cdfde09803f814e01df3aea9",
@@ -1451,6 +1451,11 @@
           "label": "ingested Windows gate/rebuild accounting",
           "type": "repository",
           "path": "docs/evidence/091-candidate-ade891-windows-gate.json"
+        },
+        {
+          "label": "native Windows Rune notice reproducibility verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7823946261"
         }
       ]
     },
@@ -1559,6 +1564,11 @@
           "label": "ingested Windows gate/rebuild accounting",
           "type": "repository",
           "path": "docs/evidence/091-candidate-ade891-windows-gate.json"
+        },
+        {
+          "label": "native Windows Rune notice reproducibility verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7823946261"
         }
       ]
     },
@@ -2339,7 +2349,7 @@
       "gate_type": "existing_gate",
       "status": "failed",
       "owner": "Release Engineering Agent / Windows integrator",
-      "impact": "Owner approved BSL-1.0 and Release Engineering generated reproducible exact-candidate notices, but Windows QA independently confirmed the rebuild package omits clipboard-win, error-code, BSL-1.0, pinned-git Rune dependencies and the separate Rune notice file",
+      "impact": "Owner approved BSL-1.0 and Release Engineering generated reproducible exact-candidate notices, now bit-for-bit reproduced on native Windows as proposal tooling; however Windows QA independently confirmed the rebuild package omits clipboard-win, error-code, BSL-1.0, pinned-git Rune dependencies and the separate Rune notice file",
       "recommended_resolution": "Windows integrator integrates the generated or byte-reproduced Studio/Rune notices beside root notices in scripts/package.ps1/package composition; Release Engineering/QA verifies the extracted package with check_rune_notices.py",
       "required_verification": "The extracted exact candidate package contains exact clipboard-win/error-code BSL rows, full BSL-1.0 terms, all 17 Rune MIT crate rows in an Anomaly-copyright MIT section, LICENSE-MIT/LICENSE-APACHE and root notices; reproducible generation evidence is retained separately",
       "evidence": [
@@ -2422,6 +2432,11 @@
           "label": "tier-B cloud-verifiable closeout synthesis",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823841998"
+        },
+        {
+          "label": "native Windows Rune notice reproducibility verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7823946261"
         }
       ]
     }

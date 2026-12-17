@@ -70,6 +70,25 @@
     "integrator_zip_verified": false,
     "non_snapshot_test_failures": 0
   },
+  "rune_notice_windows_tooling": {
+    "candidate_commit": "ade891149c697030cdfde09803f814e01df3aea9",
+    "candidate_tree": "0791f229611c7080d7b42bb38e301d26bf5cb711",
+    "cargo_about_package_count": 241,
+    "check_exit": 0,
+    "crlf_count": 0,
+    "generate_exit": 0,
+    "helper_commit": "bf784fdba3d16f7fc979c0d9b5c1d55440eaf515",
+    "helper_tree": "09e074b70e4c1af361436338d7a9f4b22b87f962",
+    "inventory_package_count": 252,
+    "notice_bytes": 217333,
+    "notice_sha256": "8efe739d2bcc899400c1b6f61c6989f5da9cf7fafd58ab087bc884fb8884311d",
+    "pinned_git_package_count": 22,
+    "rune_cargo_lock_sha256": "784d539d1bdc7fd99cf59d4c2d9807e87c65c88c281b389436d9577451ecb838",
+    "scope": "proposal-pin tooling verification only; not scripts/package.ps1 integration or extracted-package notice verification",
+    "status": "passed",
+    "windows_check_json_sha256": "dc0ac84a95441f9b0f49e2075882cd3dcc3f5532089989f7ca96a06ce88012fb",
+    "windows_generation_json_sha256": "86232e8f6fd898c3384f3db1ace47f157a4380cb947f867bd9c347a8aacefaec"
+  },
   "rune_save_transport": {
     "coverage": "save_target/save_as/collect with seek/stop settlement, create/adopt/save/reopen, Collect media independence, interchange/recovery/backup/staged/autosave/read-only rejection, NTFS junction relative-media resolution and adoption rejection, verified-open in-place save and Rune Backup",
     "settlement_companion": "13/13 passed",
@@ -81,7 +100,8 @@
     "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823450157",
     "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823549959",
     "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823761674",
-    "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823841998"
+    "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823841998",
+    "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7823946261"
   ],
   "test_results": {
     "capture_tools": "capture.py validated 47 captures; tool unit tests 20/20; fit 8/8; compact 8/8",

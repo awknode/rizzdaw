@@ -81,6 +81,10 @@ pin:
 - notice SHA-256 `8efe739d2bcc899400c1b6f61c6989f5da9cf7fafd58ab087bc884fb8884311d`
 - 217,333 bytes; 241 cargo-about package rows; 252 exact inventory rows;
   22 pinned-git packages in the source appendix.
+- native Windows generation and `--check` both passed bit-for-bit at proposal
+  helper pin `bf784fdba3d16f7fc979c0d9b5c1d55440eaf515` against clean exact
+  candidate `ade89114` (PR #9 comment `7823946261`); this verifies the tooling
+  only and does not integrate or close extracted-package notices.
 
 This reference is a proposed notice artifact, not evidence that the shipped
 rc3 ZIP already contains it.

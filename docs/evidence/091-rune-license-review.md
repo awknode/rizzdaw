@@ -119,7 +119,17 @@ copyright attribution (`Copyright (c) 2026 Anomaly`, root LICENSE SHA-256
 `b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021`) for the 17
 workspace-inheriting Rune crates, 241 cargo-about package rows against the
 exact 252-row inventory, and a deterministic appendix for all 22 pinned git
-packages. A synthetic fixture with both crate entries moved outside
+packages.
+
+Windows Verification independently reproduced the same notice byte-for-byte on
+native Windows at proposal helper pin `bf784fdba3d16f7fc979c0d9b5c1d55440eaf515`
+against clean candidate `ade89114`: generation and `--check` both exited 0, the
+output remained SHA-256 `8efe739d2bcc899400c1b6f61c6989f5da9cf7fafd58ab087bc884fb8884311d`
+(217,333 bytes, zero CRLF), and the exact BSL rows/full Boost text, all 17 Rune
+workspace crates in the Anomaly-copyright MIT section, and 22 git-source appendix
+rows were verified. This is proposal-pin tooling evidence only; it does not close
+package-script integration or extracted-package verification. Source: PR #9
+comment `7823946261`. A synthetic fixture with both crate entries moved outside
 the Boost section failed the extracted-package checker as intended. This is
 generation evidence only: it is not proof that the reported rc3 ZIP contains
 the notices.
