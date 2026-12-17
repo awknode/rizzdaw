@@ -2,7 +2,23 @@
 use super::{Controller, Page, Palette, Studio};
 use rizz_core::{Clip, ClipId, time::TICKS_PER_BAR as BAR};
 use rune::{El, FileDialogOptions, Tx, el};
+use std::cell::Cell;
 use std::sync::{Arc, Weak};
+
+/// Progressive layout tiers for small panels, mirroring the mixer strip
+/// philosophy: positions always derive from the panel bounds, and lower-value
+/// control groups hide as space runs out instead of overlapping or escaping.
+/// Written by `view` through interior mutability so the toolbar model, the
+/// key handler and construction always agree on what exists.
+#[derive(Clone, Copy, Default)]
+struct NotesTiers {
+    /// h < 230: the whole bottom control strip and the velocity lane hide.
+    cramped: bool,
+    /// w < 1050: the quantize/shift-all pattern cluster hides.
+    narrow: bool,
+    /// w < 850: the grid-step buttons hide; w < 950 hides edit-row velocity.
+    slim: bool,
+}
 
 #[derive(Default)]
 pub struct State {
@@ -16,6 +32,7 @@ pub struct State {
     /// Roving cursor of the toolbar composite: the key of the control arrows
     /// last moved to. `None` resolves to the first enabled control.
     toolbar_cursor: Option<String>,
+    tiers: Cell<NotesTiers>,
 }
 
 struct Drag {
@@ -377,8 +394,11 @@ const EDIT_ACTIONS: [(i64, i64, i8); 8] = [
 
 /// The ordered `(key, enabled)` map of every toolbar control for the current
 /// state, or an empty vector when no track is selected. Mirrors the
-/// construction sites exactly; the consistency test enforces that.
+/// construction sites exactly; the consistency test enforces that. Groups the
+/// compact tiers hide are absent here too, so keyboard navigation never roves
+/// to an invisible control.
 fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
+    let tiers = s.notes.tiers.get();
     let mut items = Vec::new();
     let Some(track) = s.song.doc().tracks().get(s.track) else {
         return items;
@@ -419,11 +439,15 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
         let enabled = (0..grid.bars).contains(&b) && k.is_some_and(|key| key < 128);
         items.push((key.to_owned(), enabled));
     }
-    for step in GRID_STEPS {
-        items.push((format!("notes-grid-{step}"), true));
+    if !tiers.slim {
+        for step in GRID_STEPS {
+            items.push((format!("notes-grid-{step}"), true));
+        }
     }
-    for delta in PATTERN_DELTAS {
-        items.push((format!("notes-pattern-{delta}"), !grid.notes.is_empty()));
+    if !tiers.narrow {
+        for delta in PATTERN_DELTAS {
+            items.push((format!("notes-pattern-{delta}"), !grid.notes.is_empty()));
+        }
     }
     let selected = selected_note_index(s, &clip);
     let nav = neighbors(
@@ -434,44 +458,56 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
             .collect(),
         selected,
     );
-    for (j, target) in nav.iter().enumerate() {
-        items.push((format!("notes-choose-{j}"), target.is_some()));
+    if !tiers.narrow && !tiers.cramped {
+        for (j, target) in nav.iter().enumerate() {
+            items.push((format!("notes-choose-{j}"), target.is_some()));
+        }
     }
     let velocity = s.notes.new_velocity.unwrap_or(96);
-    for delta in VELOCITY_DELTAS {
-        let v = velocity.saturating_add_signed(delta).clamp(1, 127);
-        items.push((format!("notes-new-velocity-{delta}"), v != velocity));
+    if !tiers.cramped {
+        for delta in VELOCITY_DELTAS {
+            let v = velocity.saturating_add_signed(delta).clamp(1, 127);
+            items.push((format!("notes-new-velocity-{delta}"), v != velocity));
+        }
     }
     if let Some(i) = selected
         && let Some(&n) = grid.notes.get(i)
     {
-        items.push(("notes-fine".to_owned(), true));
-        let step = if s.notes.fine { 1 } else { grid.step };
-        for (j, (shift_unit, resize_unit, pitch)) in EDIT_ACTIONS.into_iter().enumerate() {
-            let shift = if shift_unit != 0 {
-                shift_unit * step
-            } else {
-                0
-            };
-            let resize = if resize_unit != 0 {
-                resize_unit * step
-            } else {
-                0
-            };
-            let start = n.start + shift;
-            let duration = (n.duration + resize).clamp(1, grid.bars * BAR - n.start);
-            let key = n.key.checked_add_signed(pitch).filter(|&k| k < 128);
-            let enabled = key.is_some()
-                && (0..=grid.bars * BAR - n.duration).contains(&start)
-                && (resize == 0 || duration != n.duration);
-            items.push((format!("notes-edit-{j}"), enabled));
+        if !tiers.narrow && !tiers.cramped {
+            items.push(("notes-fine".to_owned(), true));
         }
-        for delta in VELOCITY_DELTAS {
-            let v = n.velocity.saturating_add_signed(delta).clamp(1, 127);
-            items.push((format!("notes-velocity-{delta}"), v != n.velocity));
+        let step = if s.notes.fine { 1 } else { grid.step };
+        if !tiers.cramped && !tiers.slim {
+            for (j, (shift_unit, resize_unit, pitch)) in EDIT_ACTIONS.into_iter().enumerate() {
+                let shift = if shift_unit != 0 {
+                    shift_unit * step
+                } else {
+                    0
+                };
+                let resize = if resize_unit != 0 {
+                    resize_unit * step
+                } else {
+                    0
+                };
+                let start = n.start + shift;
+                let duration = (n.duration + resize).clamp(1, grid.bars * BAR - n.start);
+                let key = n.key.checked_add_signed(pitch).filter(|&k| k < 128);
+                let enabled = key.is_some()
+                    && (0..=grid.bars * BAR - n.duration).contains(&start)
+                    && (resize == 0 || duration != n.duration);
+                items.push((format!("notes-edit-{j}"), enabled));
+            }
+        }
+        if !tiers.narrow && !tiers.cramped {
+            for delta in VELOCITY_DELTAS {
+                let v = n.velocity.saturating_add_signed(delta).clamp(1, 127);
+                items.push((format!("notes-velocity-{delta}"), v != n.velocity));
+            }
         }
     }
-    items.push(("notes-remove".to_owned(), selected.is_some()));
+    if !tiers.cramped {
+        items.push(("notes-remove".to_owned(), selected.is_some()));
+    }
     items
 }
 
@@ -785,15 +821,27 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute(16. * u, 64. * u),
         );
     }
+    // Progressive compact tiers, computed before the toolbar model so the
+    // model, the key handler and construction always agree on what exists:
+    // compressed chrome first, then the bottom control strip and velocity
+    // lane yield their space to the rows. Every position derives from the
+    // panel bounds, so nothing escapes the panel and the rows keep a
+    // positive, usable height at any size.
+    let compact = h < 340. * u;
+    let cramped = h < 230. * u;
+    let tiers = NotesTiers {
+        cramped,
+        narrow: w < 1050. * u,
+        slim: w < 850. * u,
+    };
+    s.notes.tiers.set(tiers);
     // All toolbar controls are roving items of one composite keyboard stop.
     let items = toolbar_model(s);
     let cursor_key = toolbar_cursor_index(s, &items).map(|i| items[i].0.clone());
     let mut toolbar = el()
         .key("notes-toolbar")
         .role("toolbar")
-        .label(
-            "Note editor toolbar. Left and Right move between controls; Enter or Space activates.",
-        )
+        .label("Note editor toolbar. Left and Right move between controls; Enter activates.")
         .focusable(true)
         .on_key(toolbar_key)
         .size(1., 1.)
@@ -801,8 +849,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     if let Some(key) = &cursor_key {
         toolbar = toolbar.active_descendant(key.clone());
     }
-    panel = panel.child(toolbar);
-    panel = panel
+    // Every toolbar control is a tree child of the composite so assistive
+    // technology sees the grouping. The container takes no pointer hits
+    // itself, so its empty regions fall through to the grid below.
+    toolbar = toolbar
         .child(
             toolbar_wire(
                 p.control("notes-import", "Import .mid", 94., false, |_| {})
@@ -848,7 +898,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute(w - 138. * u, 10. * u),
         );
     let Some(clip) = current(s) else {
-        return panel.child(
+        return panel.child(toolbar).child(
             p.label(
                 "Start a one-bar MIDI pattern with + MIDI at end",
                 15.,
@@ -861,7 +911,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let grid = match Controller::midi_grid(clip) {
         Ok(grid) => grid,
         Err(e) => {
-            return panel.child(
+            return panel.child(toolbar).child(
                 p.label(e.to_string(), 15., 600., p.dim)
                     .absolute(16. * u, 64. * u),
             );
@@ -885,32 +935,31 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .selected
         .as_ref()
         .and_then(|(source, i)| Arc::ptr_eq(&source.upgrade()?, clip).then_some(*i));
-    panel = panel
-        .child(
-            toolbar_wire(
-                p.control("notes-export", "Export .mid", 94., false, |_| {})
-                    .on_press(export)
-                    .disabled(grid.notes.is_empty()),
-                "notes-export",
-                cursor_key.as_deref() == Some("notes-export"),
-                p.accent,
-            )
-            .absolute(w - 238. * u, 10. * u),
+    toolbar = toolbar.child(
+        toolbar_wire(
+            p.control("notes-export", "Export .mid", 94., false, |_| {})
+                .on_press(export)
+                .disabled(grid.notes.is_empty()),
+            "notes-export",
+            cursor_key.as_deref() == Some("notes-export"),
+            p.accent,
         )
-        .child(
-            p.label(
-                format!(
-                    "{}    ·    {} notes    ·    {} ticks / step",
-                    grid.tone,
-                    grid.notes.len(),
-                    grid.step
-                ),
-                12.,
-                550.,
-                p.dim,
-            )
-            .absolute(w - 610. * u, 17. * u),
-        );
+        .absolute(w - 238. * u, 10. * u),
+    );
+    panel = panel.child(
+        p.label(
+            format!(
+                "{}    ·    {} notes    ·    {} ticks / step",
+                grid.tone,
+                grid.notes.len(),
+                grid.step
+            ),
+            12.,
+            550.,
+            p.dim,
+        )
+        .absolute(w - 610. * u, 17. * u),
+    );
     for (key, name, x, b, k) in [
         ("notes-prev-bar", "‹ Bar", 16., bar - 1, Some(low)),
         ("notes-next-bar", "Bar ›", 180., bar + 1, Some(low)),
@@ -918,7 +967,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         ("notes-up", "+ Oct", 418., bar, low.checked_add(12)),
     ] {
         let enabled = (0..grid.bars).contains(&b) && k.is_some_and(|key| key < 128);
-        panel = panel.child(
+        toolbar = toolbar.child(
             toolbar_wire(
                 p.control(key, name, 62., false, move |s| {
                     if enabled && let Some(key) = k {
@@ -954,71 +1003,80 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute(334. * u, 55. * u),
         );
 
-    panel = panel.child(
-        p.label("Grid", 12., 600., p.dim)
-            .absolute(502. * u, 55. * u),
-    );
-    for (j, (step, name)) in [
-        (960, "1/4"),
-        (480, "1/8"),
-        (320, "1/8T"),
-        (240, "1/16"),
-        (160, "1/16T"),
-        (120, "1/32"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let source = clip.clone();
-        let key = format!("notes-grid-{step}");
+    if !tiers.slim {
         panel = panel.child(
-            toolbar_wire(
-                p.control(&key, name, 48., grid.step == step, move |s| {
-                    edit(s, &source, selected, |ctl| ctl.set_midi_step(&source, step));
-                }),
-                &key,
-                cursor_key.as_deref() == Some(key.as_str()),
-                p.accent,
-            )
-            .absolute((542. + j as f32 * 52.) * u, 48. * u),
+            p.label("Grid", 12., 600., p.dim)
+                .absolute(502. * u, 55. * u),
         );
+        for (j, (step, name)) in [
+            (960, "1/4"),
+            (480, "1/8"),
+            (320, "1/8T"),
+            (240, "1/16"),
+            (160, "1/16T"),
+            (120, "1/32"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let source = clip.clone();
+            let key = format!("notes-grid-{step}");
+            toolbar = toolbar.child(
+                toolbar_wire(
+                    p.control(&key, name, 48., grid.step == step, move |s| {
+                        edit(s, &source, selected, |ctl| ctl.set_midi_step(&source, step));
+                    }),
+                    &key,
+                    cursor_key.as_deref() == Some(key.as_str()),
+                    p.accent,
+                )
+                .absolute((542. + j as f32 * 52.) * u, 48. * u),
+            );
+        }
     }
-    for (name, delta, x, width) in [
-        ("Quantize all", 0, 862., 98.),
-        ("All −1", -1, 964., 58.),
-        ("All +1", 1, 1026., 58.),
-    ] {
-        let source = clip.clone();
-        let key = format!("notes-pattern-{delta}");
-        panel = panel.child(
-            toolbar_wire(
-                p.control(&key, name, width, false, move |s| {
-                    edit(s, &source, selected, |ctl| {
-                        if delta == 0 {
-                            ctl.quantize_midi(&source)
-                        } else {
-                            ctl.transpose_midi(&source, delta)
-                        }
-                    });
-                })
-                .label(if delta == 0 {
-                    "Quantize all notes".to_owned()
-                } else {
-                    format!("Transpose all notes {delta:+} semitone")
-                })
-                .disabled(grid.notes.is_empty()),
-                &key,
-                cursor_key.as_deref() == Some(key.as_str()),
-                p.accent,
-            )
-            .absolute(x * u, 48. * u),
-        );
+    if !tiers.narrow {
+        for (name, delta, x, width) in [
+            ("Quantize all", 0, 862., 98.),
+            ("All −1", -1, 964., 58.),
+            ("All +1", 1, 1026., 58.),
+        ] {
+            let source = clip.clone();
+            let key = format!("notes-pattern-{delta}");
+            toolbar = toolbar.child(
+                toolbar_wire(
+                    p.control(&key, name, width, false, move |s| {
+                        edit(s, &source, selected, |ctl| {
+                            if delta == 0 {
+                                ctl.quantize_midi(&source)
+                            } else {
+                                ctl.transpose_midi(&source, delta)
+                            }
+                        });
+                    })
+                    .label(if delta == 0 {
+                        "Quantize all notes".to_owned()
+                    } else {
+                        format!("Transpose all notes {delta:+} semitone")
+                    })
+                    .disabled(grid.notes.is_empty()),
+                    &key,
+                    cursor_key.as_deref() == Some(key.as_str()),
+                    p.accent,
+                )
+                .absolute(x * u, 48. * u),
+            );
+        }
     }
 
     let cols = BAR / grid.step;
-    let top = 106. * u;
-    let lane_h = 46. * u;
-    let row_h = (h - top - 96. * u - lane_h) / 12.;
+    let (top, lane_h, slack) = if cramped {
+        (78. * u, 0., 8. * u)
+    } else if compact {
+        (82. * u, 30. * u, 44. * u)
+    } else {
+        (106. * u, 46. * u, 96. * u)
+    };
+    let row_h = ((h - top - slack - lane_h) / 12.).max(2. * u);
     let cell_w = (w - 84. * u) / cols as f32;
     let left = 68. * u;
     let mut hits = vec![None; 12 * cols as usize];
@@ -1062,7 +1120,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrow keys move between notes; Enter or Space seeks to the selected note; Delete erases it.",
+            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it.",
             clip.name()
         ))
         .row_count(12)
@@ -1321,8 +1379,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     }
     panel = panel.child(note_grid);
     // Paint every visible attack in a column together, including chords.
-    // The preview lives only in Studio; publish once at pointer-up.
-    let lane_y = h - 90. * u - lane_h;
+    // The preview lives only in Studio; publish once at pointer-up. The lane
+    // hides in the cramped tier, yielding its space to the rows.
+    let lane_y = if compact {
+        h - 44. * u - lane_h
+    } else {
+        h - 90. * u - lane_h
+    };
     let source = clip.clone();
     let stroke = s
         .notes
@@ -1357,65 +1420,67 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             );
     }
     let lane_w = cell_w * cols as f32;
-    panel = panel
-        .child(
-            p.label("Drag", 12., 550., p.dim)
-                .absolute(16. * u, lane_y + 6. * u),
-        )
-        .child(
-            p.label("Vel", 12., 650., p.accent)
-                .absolute(16. * u, lane_y + 23. * u),
-        )
-        .child(
-            el().key("notes-velocity-lane")
-                .size(lane_w, lane_h)
-                .label("Drag to paint velocities for visible notes by column")
-                .child(rune::canvas(shape.view_box(lane_w, lane_h)).size(lane_w, lane_h))
-                .on_drag(move |s: &mut Studio, d, tx| {
-                    tx.instant();
-                    if d.cancelled() || current(s).is_none_or(|c| !Arc::ptr_eq(c, &source)) {
-                        s.notes.stroke = None;
-                        return;
-                    }
-                    let col = ((d.x / cell_w) as usize).min(cols as usize - 1);
-                    let v = ((1. - d.y / lane_h) * 127.).round().clamp(1., 127.) as u8;
-                    let point = (col, v);
-                    if d.phase == rune::Phase::Down {
-                        s.notes.stroke = Some(Stroke {
-                            source: Arc::downgrade(&source),
-                            bar,
-                            low,
-                            last: point,
-                            values: vec![None; cols as usize],
-                        });
-                    }
-                    let Some(mut stroke) = s
-                        .notes
-                        .stroke
-                        .take()
-                        .filter(|v| v.matches(&source, bar, low))
-                    else {
-                        return;
-                    };
-                    paint(&mut stroke.values, stroke.last, point);
-                    stroke.last = point;
-                    if d.phase == rune::Phase::Up {
-                        let changes: Vec<_> = attacks
-                            .iter()
-                            .filter_map(|&(i, col, _)| stroke.values[col].map(|v| (i, v)))
-                            .collect();
-                        if !changes.is_empty() {
-                            edit(s, &source, selected, |ctl| {
-                                ctl.set_note_velocities(&source, &changes)
+    if !cramped {
+        panel = panel
+            .child(
+                p.label("Drag", 12., 550., p.dim)
+                    .absolute(16. * u, lane_y + 6. * u),
+            )
+            .child(
+                p.label("Vel", 12., 650., p.accent)
+                    .absolute(16. * u, lane_y + 23. * u),
+            )
+            .child(
+                el().key("notes-velocity-lane")
+                    .size(lane_w, lane_h)
+                    .label("Drag to paint velocities for visible notes by column")
+                    .child(rune::canvas(shape.view_box(lane_w, lane_h)).size(lane_w, lane_h))
+                    .on_drag(move |s: &mut Studio, d, tx| {
+                        tx.instant();
+                        if d.cancelled() || current(s).is_none_or(|c| !Arc::ptr_eq(c, &source)) {
+                            s.notes.stroke = None;
+                            return;
+                        }
+                        let col = ((d.x / cell_w) as usize).min(cols as usize - 1);
+                        let v = ((1. - d.y / lane_h) * 127.).round().clamp(1., 127.) as u8;
+                        let point = (col, v);
+                        if d.phase == rune::Phase::Down {
+                            s.notes.stroke = Some(Stroke {
+                                source: Arc::downgrade(&source),
+                                bar,
+                                low,
+                                last: point,
+                                values: vec![None; cols as usize],
                             });
                         }
-                    } else {
-                        s.notes.stroke = Some(stroke);
-                    }
-                })
-                .absolute(left, lane_y),
-        );
-    let y = h - 43. * u;
+                        let Some(mut stroke) = s
+                            .notes
+                            .stroke
+                            .take()
+                            .filter(|v| v.matches(&source, bar, low))
+                        else {
+                            return;
+                        };
+                        paint(&mut stroke.values, stroke.last, point);
+                        stroke.last = point;
+                        if d.phase == rune::Phase::Up {
+                            let changes: Vec<_> = attacks
+                                .iter()
+                                .filter_map(|&(i, col, _)| stroke.values[col].map(|v| (i, v)))
+                                .collect();
+                            if !changes.is_empty() {
+                                edit(s, &source, selected, |ctl| {
+                                    ctl.set_note_velocities(&source, &changes)
+                                });
+                            }
+                        } else {
+                            s.notes.stroke = Some(stroke);
+                        }
+                    })
+                    .absolute(left, lane_y),
+            );
+    }
+    let y = if compact { h - 38. * u } else { h - 43. * u };
     let nav = neighbors(
         grid.notes
             .iter()
@@ -1425,9 +1490,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         selected,
     );
     for (j, target) in nav.into_iter().enumerate() {
+        if tiers.narrow || tiers.cramped {
+            break;
+        }
         let source = clip.clone();
         let key = format!("notes-choose-{j}");
-        panel = panel.child(
+        toolbar = toolbar.child(
             toolbar_wire(
                 p.control(
                     &key,
@@ -1451,29 +1519,32 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute((16. + j as f32 * 70.) * u, y - 36. * u),
         );
     }
-    panel = panel.child(
-        p.label(format!("New velocity   {velocity}"), 12., 600., p.dim)
-            .absolute(w - 380. * u, y - 30. * u),
-    );
-    for (j, delta) in [-10i8, -1, 1, 10].into_iter().enumerate() {
-        let v = velocity.saturating_add_signed(delta).clamp(1, 127);
-        let key = format!("notes-new-velocity-{delta}");
+    if !cramped {
         panel = panel.child(
-            toolbar_wire(
-                p.control(&key, &format!("{delta:+}"), 48., false, move |s| {
-                    s.notes.new_velocity = Some(v);
-                })
-                .label(format!("New note velocity {delta:+}"))
-                .disabled(v == velocity),
-                &key,
-                cursor_key.as_deref() == Some(key.as_str()),
-                p.accent,
-            )
-            .absolute(w - (220. - j as f32 * 52.) * u, y - 36. * u),
+            p.label(format!("New velocity   {velocity}"), 12., 600., p.dim)
+                .absolute(w - 380. * u, y - 30. * u),
         );
+        for (j, delta) in [-10i8, -1, 1, 10].into_iter().enumerate() {
+            let v = velocity.saturating_add_signed(delta).clamp(1, 127);
+            let key = format!("notes-new-velocity-{delta}");
+            toolbar = toolbar.child(
+                toolbar_wire(
+                    p.control(&key, &format!("{delta:+}"), 48., false, move |s| {
+                        s.notes.new_velocity = Some(v);
+                    })
+                    .label(format!("New note velocity {delta:+}"))
+                    .disabled(v == velocity),
+                    &key,
+                    cursor_key.as_deref() == Some(key.as_str()),
+                    p.accent,
+                )
+                .absolute(w - (220. - j as f32 * 52.) * u, y - 36. * u),
+            );
+        }
     }
     if let Some(i) = selected
         && let Some(&n) = grid.notes.get(i)
+        && !cramped
     {
         panel = panel.child(
             p.label(
@@ -1492,84 +1563,90 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute(172. * u, y - 30. * u),
         );
         let step = if s.notes.fine { 1 } else { grid.step };
-        panel = panel.child(
-            toolbar_wire(
-                p.control("notes-fine", "1 tick", 60., s.notes.fine, |s| {
-                    s.notes.fine = !s.notes.fine
-                }),
-                "notes-fine",
-                cursor_key.as_deref() == Some("notes-fine"),
-                p.accent,
-            )
-            .absolute(16. * u, y),
-        );
-        for (j, (name, shift, resize, pitch)) in [
-            ("Move ‹", -step, 0, 0i8),
-            ("Move ›", step, 0, 0),
-            ("Length −", 0, -step, 0),
-            ("Length +", 0, step, 0),
-            ("Pitch −1", 0, 0, -1),
-            ("Pitch +1", 0, 0, 1),
-            ("Oct −", 0, 0, -12),
-            ("Oct +", 0, 0, 12),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let source = clip.clone();
-            let start = n.start + shift;
-            let duration = (n.duration + resize).clamp(1, grid.bars * BAR - n.start);
-            let key = n.key.checked_add_signed(pitch).filter(|&k| k < 128);
-            let enabled = key.is_some()
-                && (0..=grid.bars * BAR - n.duration).contains(&start)
-                && (resize == 0 || duration != n.duration);
-            let edit_key = format!("notes-edit-{j}");
-            panel = panel.child(
+        if !tiers.narrow {
+            toolbar = toolbar.child(
                 toolbar_wire(
-                    p.control(&edit_key, name, 72., false, move |s| {
-                        if enabled && let Some(key) = key {
+                    p.control("notes-fine", "1 tick", 60., s.notes.fine, |s| {
+                        s.notes.fine = !s.notes.fine
+                    }),
+                    "notes-fine",
+                    cursor_key.as_deref() == Some("notes-fine"),
+                    p.accent,
+                )
+                .absolute(16. * u, y),
+            );
+        }
+        if !tiers.slim {
+            for (j, (name, shift, resize, pitch)) in [
+                ("Move ‹", -step, 0, 0i8),
+                ("Move ›", step, 0, 0),
+                ("Length −", 0, -step, 0),
+                ("Length +", 0, step, 0),
+                ("Pitch −1", 0, 0, -1),
+                ("Pitch +1", 0, 0, 1),
+                ("Oct −", 0, 0, -12),
+                ("Oct +", 0, 0, 12),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let source = clip.clone();
+                let start = n.start + shift;
+                let duration = (n.duration + resize).clamp(1, grid.bars * BAR - n.start);
+                let key = n.key.checked_add_signed(pitch).filter(|&k| k < 128);
+                let enabled = key.is_some()
+                    && (0..=grid.bars * BAR - n.duration).contains(&start)
+                    && (resize == 0 || duration != n.duration);
+                let edit_key = format!("notes-edit-{j}");
+                toolbar = toolbar.child(
+                    toolbar_wire(
+                        p.control(&edit_key, name, 72., false, move |s| {
+                            if enabled && let Some(key) = key {
+                                edit(s, &source, Some(i), |ctl| {
+                                    if resize != 0 {
+                                        ctl.resize_note(&source, i, duration)
+                                    } else {
+                                        ctl.move_note(&source, i, start, key)
+                                    }
+                                });
+                            }
+                        })
+                        .disabled(!enabled),
+                        &edit_key,
+                        cursor_key.as_deref() == Some(edit_key.as_str()),
+                        p.accent,
+                    )
+                    .absolute((82. + j as f32 * 76.) * u, y),
+                );
+            }
+        }
+        if !tiers.narrow {
+            panel = panel.child(
+                p.label("Velocity", 12., 600., p.dim)
+                    .absolute(w - 406. * u, y + 6. * u),
+            );
+            for (j, delta) in [-10i8, -1, 1, 10].into_iter().enumerate() {
+                let v = n.velocity.saturating_add_signed(delta).clamp(1, 127);
+                let source = clip.clone();
+                let vel_key = format!("notes-velocity-{delta}");
+                toolbar = toolbar.child(
+                    toolbar_wire(
+                        p.control(&vel_key, &format!("{delta:+}"), 50., false, move |s| {
                             edit(s, &source, Some(i), |ctl| {
-                                if resize != 0 {
-                                    ctl.resize_note(&source, i, duration)
-                                } else {
-                                    ctl.move_note(&source, i, start, key)
-                                }
+                                ctl.set_note_velocity(&source, i, v)
                             });
-                        }
-                    })
-                    .disabled(!enabled),
-                    &edit_key,
-                    cursor_key.as_deref() == Some(edit_key.as_str()),
-                    p.accent,
-                )
-                .absolute((82. + j as f32 * 76.) * u, y),
-            );
+                        })
+                        .label(format!("Selected velocity {delta:+}"))
+                        .disabled(v == n.velocity),
+                        &vel_key,
+                        cursor_key.as_deref() == Some(vel_key.as_str()),
+                        p.accent,
+                    )
+                    .absolute(w - (344. - j as f32 * 56.) * u, y),
+                );
+            }
         }
-        panel = panel.child(
-            p.label("Velocity", 12., 600., p.dim)
-                .absolute(w - 406. * u, y + 6. * u),
-        );
-        for (j, delta) in [-10i8, -1, 1, 10].into_iter().enumerate() {
-            let v = n.velocity.saturating_add_signed(delta).clamp(1, 127);
-            let source = clip.clone();
-            let vel_key = format!("notes-velocity-{delta}");
-            panel = panel.child(
-                toolbar_wire(
-                    p.control(&vel_key, &format!("{delta:+}"), 50., false, move |s| {
-                        edit(s, &source, Some(i), |ctl| {
-                            ctl.set_note_velocity(&source, i, v)
-                        });
-                    })
-                    .label(format!("Selected velocity {delta:+}"))
-                    .disabled(v == n.velocity),
-                    &vel_key,
-                    cursor_key.as_deref() == Some(vel_key.as_str()),
-                    p.accent,
-                )
-                .absolute(w - (344. - j as f32 * 56.) * u, y),
-            );
-        }
-    } else {
+    } else if !cramped {
         panel = panel.child(
             p.label(
                 "Click or drag to add   ·   Drag to move   ·   Shift-drag to resize   ·   Right-click or Delete erases   ·   Drag Vel to paint visible chords",
@@ -1582,22 +1659,25 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     }
     // Keep the pressed key mounted across deletion, even for the last note.
     let source = clip.clone();
-    panel.child(
-        toolbar_wire(
-            p.control("notes-remove", "Remove", 90., false, move |s| {
-                if let Some(i) = selected
-                    && current(s).is_some_and(|c| Arc::ptr_eq(c, &source))
-                {
-                    s.run(|ctl| ctl.remove_note(&source, i));
-                }
-            })
-            .disabled(selected.is_none()),
-            "notes-remove",
-            cursor_key.as_deref() == Some("notes-remove"),
-            p.accent,
-        )
-        .absolute(w - 106. * u, y),
-    )
+    if !cramped {
+        toolbar = toolbar.child(
+            toolbar_wire(
+                p.control("notes-remove", "Remove", 90., false, move |s| {
+                    if let Some(i) = selected
+                        && current(s).is_some_and(|c| Arc::ptr_eq(c, &source))
+                    {
+                        s.run(|ctl| ctl.remove_note(&source, i));
+                    }
+                })
+                .disabled(selected.is_none()),
+                "notes-remove",
+                cursor_key.as_deref() == Some("notes-remove"),
+                p.accent,
+            )
+            .absolute(w - 106. * u, y),
+        );
+    }
+    panel.child(toolbar)
 }
 
 #[cfg(test)]
@@ -1867,6 +1947,24 @@ mod tests {
             .map(str::to_owned)
             .collect();
         assert_eq!(model, tree, "model and tree agree on the toolbar controls");
+        // Every toolbar control is a tree descendant of the composite — the
+        // grouping assistive technology and tools/tree_check.py must see.
+        let composite = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("notes-toolbar"))
+            .expect("composite present");
+        let prefix = format!("{}/", composite.path);
+        for key in &model {
+            let item = elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key.as_str()))
+                .unwrap_or_else(|| panic!("{key} present"));
+            assert!(
+                item.path.starts_with(&prefix),
+                "{key} is a descendant of the composite: {} vs {prefix}",
+                item.path
+            );
+        }
         Ok(())
     }
 
@@ -1914,6 +2012,47 @@ mod tests {
     }
 
     #[test]
+    fn click_then_arrows_and_enter_stay_in_sync() -> anyhow::Result<()> {
+        // Linux review 7814108354: after clicking a Notes control, Right then
+        // Enter must reach the intended control exactly once.
+        let mut rt = studio_runtime()?;
+        rt.frame(0.0);
+        let before = rt.state.notes.window;
+        rt.click("notes-next-bar");
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.notes.toolbar_cursor.as_deref(),
+            Some("notes-next-bar"),
+            "the click publishes the cursor"
+        );
+        assert_ne!(rt.state.notes.window, before, "the click activates once");
+        let after_click = rt.state.notes.window;
+        // Keyboard takes over from the clicked position: Right roves exactly
+        // one step past it, Enter activates that control exactly once.
+        rt.update(|_, tx| tx.focus("notes-toolbar", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Right);
+        assert_eq!(
+            rt.state.notes.toolbar_cursor.as_deref(),
+            Some("notes-down"),
+            "Right continues from the clicked control, not the start"
+        );
+        key(&mut rt, rune::Key::Enter);
+        let window = rt.state.notes.window.expect("window set");
+        let clicked = after_click.expect("window set by click");
+        assert_eq!(
+            window.1, clicked.1,
+            "same bar: Enter did not re-fire the click"
+        );
+        assert_eq!(
+            window.2 + 12,
+            clicked.2,
+            "one Enter activation moves the octave down exactly once"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn toolbar_cursor_follows_pointer_presses() -> anyhow::Result<()> {
         let mut rt = studio_runtime()?;
         rt.frame(0.0);
@@ -1939,6 +2078,89 @@ mod tests {
             total, 2,
             "the notes editor is exactly two keyboard stops: the toolbar composite and the piano-roll grid"
         );
+        Ok(())
+    }
+
+    fn studio_runtime_sized(w: f32, h: f32) -> anyhow::Result<Runtime<Studio>> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/night-market/Night Market.rizz.json");
+        let song = crate::Score::load(&path, true)?;
+        Ok(Runtime::new(
+            Studio::new(song),
+            |s, cx: &mut Cx<Studio>| {
+                let (w, h) = cx.window_size();
+                let p = Palette::new(s.style, w, h, 1.);
+                view(s, &p, w, h)
+            },
+            (w, h),
+            Env::new(true, 1.),
+        ))
+    }
+
+    #[test]
+    fn compact_heights_keep_positive_rows_and_on_panel_controls() -> anyhow::Result<()> {
+        // The dock cap leaves about 209 points at a 910x512 work area and 133
+        // at the 640x400 floor: rows must stay positive and every visible
+        // control on the panel, whatever the size.
+        for (w, h) in [(910., 209.), (640., 133.)] {
+            let mut rt = studio_runtime_sized(w, h)?;
+            rt.frame(0.0);
+            // Select a note so the per-note edit row is visible: worst case.
+            let cells: Vec<String> = rt
+                .elements()
+                .into_iter()
+                .filter_map(|e| e.key)
+                .filter(|k| k.starts_with("notes-cell-"))
+                .collect();
+            if let Some(cell) = cells.first() {
+                rt.click(cell);
+                rt.frame(0.016);
+            }
+            let elements = rt.elements();
+            let grid = elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some("notes-grid"))
+                .expect("grid present");
+            assert!(
+                grid.rect[3] > 0.,
+                "{w}x{h}: piano-roll rows keep a positive height, got {}",
+                grid.rect[3]
+            );
+            for e in elements
+                .iter()
+                .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("notes-")))
+                .filter(|e| e.role == "button")
+            {
+                let [x, y, ew, eh] = e.rect;
+                assert!(
+                    x >= -1. && x + ew <= w + 1. && y >= -1. && y + eh <= h + 1.,
+                    "{w}x{h}: {:?} stays on the panel, rect {x},{y} {ew}x{eh}",
+                    e.key
+                );
+            }
+            // No two visible toolbar buttons overlap each other.
+            let mut buttons: Vec<_> = elements
+                .iter()
+                .filter(|e| e.role == "button")
+                .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("notes-")))
+                .map(|e| (e.key.clone().unwrap(), e.rect))
+                .collect();
+            buttons.sort_by(|a, b| a.0.cmp(&b.0));
+            for i in 0..buttons.len() {
+                for j in i + 1..buttons.len() {
+                    let (ka, [ax, ay, aw, ah]) = (&buttons[i].0, buttons[i].1);
+                    let (kb, [bx, by, bw, bh]) = (&buttons[j].0, buttons[j].1);
+                    let overlap = ax.min(ax + aw).max(bx.min(bx + bw));
+                    let x_overlap = (ax + aw).min(bx + bw) - ax.max(bx);
+                    let y_overlap = (ay + ah).min(by + bh) - ay.max(by);
+                    let _ = overlap;
+                    assert!(
+                        x_overlap <= 0.5 || y_overlap <= 0.5,
+                        "{w}x{h}: {ka} and {kb} do not overlap"
+                    );
+                }
+            }
+        }
         Ok(())
     }
 }
