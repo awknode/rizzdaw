@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-17T20:54:12Z",
+    "generated_utc": "2026-12-17T21:04:27Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": "15b7afc7dc0c7f97c670d5fbab9f21f6b18701fc",
@@ -165,7 +165,7 @@
       "status": "in_progress",
       "owner": "Windows integrator",
       "branch_revision": "task/windows-rune-nl1 \u00b7 70929f6aad7bcaad0995f3bd1302e1b260cbaf1c",
-      "include_decision": "Rune selected for active candidate f539c377; visual/license/package acceptance remains open",
+      "include_decision": "Rune selected for active candidate 15b7afc7; visual/license/package acceptance remains open",
       "evidence": [
         {
           "label": "tree_check remediation at a34b1316",
@@ -240,7 +240,7 @@
       "status": "in_progress",
       "owner": "Linux coordinator",
       "branch_revision": "task/091-forge-save-as \u00b7 bcaeda37fe6094c17160997471f6858061c53f94",
-      "include_decision": "Included in active candidate f539c377; focused native save/playback evidence passed, interactive Collect verification remains separate",
+      "include_decision": "Included in active candidate 15b7afc7; focused native save/playback evidence passed, interactive Collect verification remains separate",
       "evidence": [
         {
           "label": "Windows cloud scripted 3/3 result",
@@ -265,7 +265,7 @@
       "status": "passed",
       "owner": "Linux coordinator",
       "branch_revision": "task/091-transport-recovery \u00b7 3c40147587ab542ff9183dd1e73e3717b0cb7f62",
-      "include_decision": "Included in active candidate f539c377; isolated native MSVC verification passed",
+      "include_decision": "Included in active candidate 15b7afc7; isolated native MSVC verification passed",
       "evidence": [
         {
           "label": "expanded transport verification request",
@@ -314,7 +314,7 @@
       "title": "Declared 0.9.1 Rune integration candidate",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "branch_revision": "task/091-integration \u00b7 f539c3775567bda360e7b4dc5efef6d81eb24258",
+      "branch_revision": "task/091-integration \u00b7 15b7afc7dc0c7f97c670d5fbab9f21f6b18701fc",
       "include_decision": "Active candidate; supersedes 3bfdf0a5 and c02b61eb; full verification and packaging evidence pending",
       "evidence": [
         {
@@ -762,7 +762,7 @@
     },
     {
       "id": "verify-rune-save-transport",
-      "title": "Rune Studio/controller Save, Save As and Collect during playback with pending Seek plus Stop and reopen pass on Windows",
+      "title": "Rune Studio/controller verified-open Ctrl+S in-place save, Save As and Collect during playback with pending Seek plus Stop and reopen pass on Windows",
       "gate_type": "existing_gate",
       "status": "pending",
       "owner": "Windows Verification Agent",
@@ -776,6 +776,11 @@
           "label": "active candidate coordination",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091"
+        },
+        {
+          "label": "candidate save-target adoption commit",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/commit/15b7afc7dc0c7f97c670d5fbab9f21f6b18701fc"
         }
       ]
     }
@@ -960,7 +965,7 @@
       "gate_type": "recommendation",
       "status": "failed",
       "owner": "Windows integrator",
-      "impact": "Released 0.9.0 was contaminated, and static inspection of f539c377 shows the packaging script still copies every tracked examples/factory entry without excluding the generators",
+      "impact": "Released 0.9.0 was contaminated, and static inspection of f539c377/15b7afc7 shows the packaging script still copies every tracked examples/factory entry without excluding the generators",
       "evidence": [
         {
           "label": "local audit of released 0.9.0 ZIP",
@@ -970,7 +975,7 @@
         {
           "label": "active-candidate static packaging inspection",
           "type": "local",
-          "reference": "f539c377 scripts/package.ps1 still copies entries from git ls-files -- examples/factory without filtering generate.py, score.py or sound.py"
+          "reference": "f539c377 and 15b7afc7 scripts/package.ps1 still copy entries from git ls-files -- examples/factory without filtering generate.py, score.py or sound.py"
         }
       ]
     },
@@ -1145,7 +1150,7 @@
       "status": "passed",
       "owner": "Windows integrator",
       "impact": "Candidate selection exists; correctness and verification are tracked separately",
-      "recommended_resolution": "None for selection; keep f539c377/tree pinned until a verified superseding candidate is explicitly declared",
+      "recommended_resolution": "None for selection; keep 15b7afc7/tree pinned until a verified superseding candidate is explicitly declared",
       "required_verification": "Candidate declaration evidence retained",
       "evidence": [
         {
@@ -1231,13 +1236,13 @@
     },
     {
       "id": "windows-candidate-gate-missing",
-      "title": "Active candidate f539c377 has not passed the full native Windows gate and fault-injection suite",
+      "title": "Active candidate 15b7afc7 has not passed the full native Windows gate and fault-injection suite",
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows Verification Agent",
       "impact": "Release cannot be considered publication-ready",
-      "recommended_resolution": "Windows Verification completes scripts/check.ps1, fault-injection, workspace tests, Studio bin tests and transport/save workflows on exact commit f539c377/tree 068bb5ab",
-      "required_verification": "Pinned Windows report with commit/tree, toolchain, commands, exits and pass/fail/ignored counts; do not carry forward 3bfdf0a5 results",
+      "recommended_resolution": "Windows Verification completes scripts/check.ps1, fault-injection, workspace tests, Studio bin tests and transport/save workflows on exact commit 15b7afc7/tree bb8aca2b",
+      "required_verification": "Pinned Windows report with commit/tree, toolchain, commands, exits and pass/fail/ignored counts; do not carry forward 3bfdf0a5 results or treat f539 graph-input equivalence as executable evidence",
       "evidence": [
         {
           "label": "Windows verification first assignments",
