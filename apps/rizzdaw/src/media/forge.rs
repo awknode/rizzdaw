@@ -3,8 +3,28 @@
 use super::*;
 use rizz_core::{NativeInstrumentSlot, Track};
 use rizz_engine::{DspProcessorFactory, forge_node::lanes::Lanes};
+use rizz_media::import::VerifiedSnapshot;
 use rizz_ui::{model::ForgeChange, vm::forge::Request};
 use rizzdaw_cli::forge::{PendingPrint, ProjectForge};
+
+// PendingPrint checks the file identity at publication. A temporary path
+// substitution must not feed different bytes to the decoder in the meantime.
+fn capture_print(media: &MediaRef) -> Result<VerifiedSnapshot, String> {
+    // Stereo float WAV, with the same payload and header bounds as the receipt.
+    let limit = media.length_frames().saturating_mul(8).min(2_u64 << 30) + 16_384;
+    VerifiedSnapshot::capture(Path::new(media.path_absolute()), media, limit)
+        .map_err(|e| e.to_string())
+}
+
+fn decode_print(
+    snapshot: VerifiedSnapshot,
+    media: &MediaRef,
+    options: ImportOptions,
+    cache: &MediaCache,
+) -> Result<Decoded, String> {
+    let output = snapshot.import(options).map_err(|e| e.to_string())?;
+    finish_decode(output, Some(media), cache, false)
+}
 
 // Hold the exact cache used for decode. Reset replaces the session's cache
 // before a late worker finishes. The result can also outlive the session.
@@ -185,14 +205,14 @@ impl Media {
                     .media()
                     .get(&wrapper.media())
                     .ok_or("Missing rendered media")?;
-                let path = PathBuf::from(media.path_absolute());
+                let snapshot = capture_print(media)?;
                 let options = ImportOptions {
                     media_id: Some(media.id()),
                     engine_rate: Some(rate),
                     peaks: Some(peaks),
                     cache: None,
                 };
-                let mut decoded = decode(&path, Some(media), options, &cache)?;
+                let mut decoded = decode_print(snapshot, media, options, &cache)?;
                 let cached = Cached {
                     cache,
                     unpublished: Some(media.id()),
@@ -299,5 +319,62 @@ impl Media {
     #[cfg(test)]
     pub(crate) fn forge_ready(&self) -> bool {
         self.forge.as_ref().is_some_and(|j| j.worker.is_finished())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forge_decode_uses_verified_pcm_after_same_format_replacement() {
+        let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+        let path = root.path().join("forge.wav");
+        let write = |left: f32| {
+            let mut wav = hound::WavWriter::create(
+                &path,
+                hound::WavSpec {
+                    channels: 2,
+                    sample_rate: 48_000,
+                    bits_per_sample: 32,
+                    sample_format: hound::SampleFormat::Float,
+                },
+            )
+            .unwrap();
+            for _ in 0..1024 {
+                wav.write_sample(left).unwrap();
+                wav.write_sample(-left).unwrap();
+            }
+            wav.finalize().unwrap();
+        };
+        write(0.25);
+        let id = MediaId::new();
+        let media = MediaRef::new(
+            id,
+            path.to_str().unwrap(),
+            rizz_media::to_hex(&rizz_media::hash_file(&path).unwrap()),
+            2,
+            48_000,
+            1024,
+        )
+        .unwrap();
+        let snapshot = capture_print(&media).unwrap();
+        // Replace the path before import, with no timing or scheduling dependency.
+        std::fs::rename(&path, root.path().join("original.wav")).unwrap();
+        write(-0.75);
+        assert!(capture_print(&media).is_err());
+        let cache = MediaCache::new();
+        let options = ImportOptions {
+            engine_rate: Some(48_000),
+            ..Default::default()
+        };
+        let decoded = decode_print(snapshot, &media, options, &cache).unwrap();
+        assert_eq!(decoded.media.content_hash(), media.content_hash());
+        assert!(!decoded.bins.is_empty());
+        for pcm in [cache.native(id).unwrap(), cache.get(id, 48_000).unwrap()] {
+            assert_eq!(pcm.frames(), 1024);
+            assert!(pcm.channels()[0].iter().all(|&v| v == 0.25));
+            assert!(pcm.channels()[1].iter().all(|&v| v == -0.25));
+        }
     }
 }
