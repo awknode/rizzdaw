@@ -197,6 +197,12 @@ impl Sample {
                 }
                 "key" => {
                     let [lo, hi] = p.key_range;
+                    // A Forge range describes playable notes, not a scale.
+                    // Match a musical key (including the browser's minor
+                    // keys) by tonic. An explicit octave still pins one note.
+                    if let Some(root) = super::audition::tonic(query) {
+                        return (lo..=hi).any(|k| k % 12 == root as u8);
+                    }
                     let pitch_len = if query.as_bytes().get(1) == Some(&b'#') {
                         2
                     } else {
@@ -211,9 +217,6 @@ impl Sample {
                     else {
                         return false;
                     };
-                    if octave.is_empty() {
-                        return (lo..=hi).any(|k| usize::from(k % 12) == i);
-                    }
                     return octave.parse::<i8>().is_ok_and(|n| {
                         let key = (i16::from(n) + 1) * 12 + i as i16;
                         (i16::from(lo)..=i16::from(hi)).contains(&key)
@@ -391,6 +394,66 @@ pub fn file(path: &str, relative: &str, verified_kit: bool) -> Option<Sample> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forge_key_menu_preserves_minor_roots_and_explicit_octaves() {
+        let presets = &rizz_dsp::forge::presets::ALL;
+        let items: Vec<_> = presets.iter().map(Sample::forge).collect();
+        let mut rows = Vec::new();
+        let filter = Filter::default();
+        filter.search(&items, "", &mut rows);
+        assert_eq!(rows, (0..presets.len()).collect::<Vec<_>>());
+        for (root, name) in ROOTS.iter().enumerate() {
+            let expected: Vec<_> = presets
+                .iter()
+                .enumerate()
+                .filter_map(|(i, preset)| {
+                    let [lo, hi] = preset.key_range;
+                    (0..=127_usize)
+                        .any(|midi| midi % 12 == root && (lo..=hi).contains(&(midi as u8)))
+                        .then_some(i)
+                })
+                .collect();
+            assert!(!expected.is_empty());
+            for suffix in ["", "m"] {
+                let query = format!("key:{name}{suffix}");
+                filter.search(&items, &query, &mut rows);
+                assert_eq!(rows, expected, "{query}");
+            }
+        }
+        filter.search(&items, "key:F♯3", &mut rows);
+        for (i, preset) in presets.iter().enumerate() {
+            let [lo, hi] = preset.key_range;
+            assert_eq!(rows.contains(&i), (lo..=hi).contains(&54));
+        }
+        for query in ["key:F#m3", "key:coffee", "key:F#99"] {
+            filter.search(&items, query, &mut rows);
+            assert!(rows.is_empty(), "{query}");
+        }
+    }
+
+    #[test]
+    fn file_keys_are_exact_and_scoped_terms_keep_hyphens_and_types() {
+        let items = [
+            "Loops/hip-hop half-time F♯m.wav",
+            "Samples/hip-hop half-time F#.wav",
+            "Songs/Session.rizz",
+            "Templates/Session.rizz",
+        ]
+        .map(|path| file(path, path, false).unwrap());
+        let mut rows = Vec::new();
+        for (query, expected) in [
+            ("genre:hip-hop character:half-time key:F#m", 0),
+            ("key:F#", 1),
+            ("type:loop", 0),
+            ("type:sample", 1),
+            ("type:song", 2),
+            ("type:template", 3),
+        ] {
+            Filter::default().search(&items, query, &mut rows);
+            assert_eq!(rows, [expected], "{query}");
+        }
+    }
 
     #[test]
     fn combined_query_keeps_recent_order_and_distinct_same_name_files() {
