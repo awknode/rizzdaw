@@ -1994,6 +1994,18 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         "classification": "filtered/not_run",
         "reason": "external pluginval harness is currently implemented for Linux only"
     });
+    #[cfg(target_os = "linux")]
+    let linux_compiled_coverage = serde_json::json!({
+        "status": "compiled_coverage_present",
+        "classification": "compiled_coverage",
+        "note": "pass/fail is the enclosing cargo test result; this report does not infer execution from compilation"
+    });
+    #[cfg(not(target_os = "linux"))]
+    let linux_compiled_coverage = serde_json::json!({
+        "status": "not_run",
+        "classification": "filtered/not_run",
+        "reason": "Linux-only dynamic bundle/native-host harness is not compiled on this target"
+    });
     let report = serde_json::json!({
         "schema_version": 1,
         "status": "initial_m1_evidence_incomplete_m3",
@@ -2028,16 +2040,8 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 "classification": "compiled_coverage",
                 "note": "pass/fail is the enclosing cargo test result; this report does not infer execution from compilation"
             },
-            "actual_dynamic_shared_object": {
-                "status": "compiled_coverage_present",
-                "classification": "compiled_coverage",
-                "note": "pass/fail is the enclosing cargo test result; this report does not infer execution from compilation"
-            },
-            "rizzdaw_native_vst3_host": {
-                "status": "compiled_coverage_present",
-                "classification": "compiled_coverage",
-                "note": "pass/fail is the enclosing cargo test result; this report does not infer execution from compilation"
-            },
+            "actual_dynamic_shared_object": linux_compiled_coverage.clone(),
+            "rizzdaw_native_vst3_host": linux_compiled_coverage,
             "independent_external_host": pluginval.clone(),
             "pluginval": pluginval
         },
