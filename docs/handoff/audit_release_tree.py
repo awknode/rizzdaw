@@ -226,6 +226,11 @@ def audit(path, profile):
 
     entries, root_prefix = normalize_root(entries)
     findings = []
+    duplicate_counts = Counter(entry.path for entry in entries)
+    for entry_path, count in sorted(duplicate_counts.items()):
+        if count > 1:
+            add_finding(findings, "error", "duplicate-entry", entry_path,
+                        f"archive contains {count} members at the same payload path")
     paths = {entry.path: entry for entry in entries}
     input_sha256 = sha256_file(path) if kind == "zip" else None
 
