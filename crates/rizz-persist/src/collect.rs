@@ -175,7 +175,7 @@ pub fn collect_and_save(
 }
 
 /// Like [`collect_and_save`], with the same final origin check and commit
-/// lock as [`crate::save::save_atomic_guarded`], after media verification.
+/// lock as [`crate::save::save_atomic_guarded`], held through media verification.
 ///
 /// # Errors
 /// As for [`collect_and_save`], including a busy destination or stale origin.
@@ -293,8 +293,9 @@ fn collect_checked<G>(
 
     let out = Arc::new(out);
     let saved = save_atomic_checked(project_file, &out, ext, codec, options, |bytes| {
-        // Re-read the actual destinations, including reused files, after
-        // project verification and immediately before replacing the target.
+        // Acquiring the guard can wait for another writer. Check the actual
+        // destinations, including reused files, only after that wait.
+        let guard = before_replace(bytes)?;
         for m in out.media().values() {
             verify_media(m, Path::new(m.path_absolute())).map_err(|e| SaveError {
                 step: SaveStep::Verify,
@@ -302,7 +303,7 @@ fn collect_checked<G>(
                 cleanup_error: None,
             })?;
         }
-        before_replace(bytes)
+        Ok(guard)
     })?;
     Ok((
         out,

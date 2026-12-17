@@ -350,7 +350,7 @@ pub(crate) fn guard_commit(
 }
 
 /// Run a last check on the verified generation and hold the returned guard
-/// through replacement. Collect verifies the delivered files before locking.
+/// through replacement. Collect verifies the delivered files under the guard.
 pub(crate) fn save_atomic_checked<G>(
     target: &Path,
     doc: &Document,
