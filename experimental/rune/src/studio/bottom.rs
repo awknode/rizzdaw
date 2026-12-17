@@ -51,32 +51,40 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .size(w, h)
         .fill(p.panel)
         .child(el().size(w, 1.).fill(p.dim).absolute(0., 0.).a11y_hidden());
-    // The three tabs form one roving keyboard stop: exactly one — the cursor —
-    // is focusable at a time, Left/Right move the cursor without activating,
-    // and Enter or Space activates the focused tab. All three named controls
-    // stay in the tree with their click actions unchanged.
+    // The three tabs form one composite keyboard stop, matching the forge
+    // dock pattern: the strip is the single focusable toolbar, the tabs are
+    // its non-focusable children, Left/Right rove the cursor without
+    // activating, and Enter activates. Clicking a tab activates directly.
     let active_index = tab_index(tab);
     let cursor_index = s.bottom_tab_cursor.map_or(active_index, tab_index);
+    let cursor_key = tab_key_name(BottomTab::ALL[cursor_index]);
+    let mut strip = el()
+        .key("bottom-tabs")
+        .role("toolbar")
+        .label("Bottom panel tabs. Left and Right move between tabs; Enter activates.")
+        .focusable(true)
+        .on_key(tab_strip_key)
+        .active_descendant(cursor_key.clone())
+        .size(280.0 * u, strip_h)
+        .absolute(0., 0.);
     let mut x = 10.0 * u;
-    for (i, t) in BottomTab::ALL.into_iter().enumerate() {
+    for t in BottomTab::ALL {
         let tip = match t {
             BottomTab::Editor => "Show the selected clip editor",
             BottomTab::Mixer => "Show the mixer in the bottom panel",
             BottomTab::Devices => "Show the device rack in the bottom panel",
         };
-        tree = tree.child(
-            tooltip(
-                p.control(&tab_key_name(t), t.name(), 84., t == tab, move |s| {
-                    select_keep(s, t)
-                })
-                .focusable(i == cursor_index)
-                .on_key(tab_group_key),
-                tip,
-            )
-            .absolute(x, 5.0 * u),
-        );
+        let key = tab_key_name(t);
+        let mut face = p
+            .control(&key, t.name(), 84., t == tab, move |s| select_keep(s, t))
+            .focusable(false);
+        if key == cursor_key {
+            face = face.focus_ring_for("bottom-tabs", 2., 1., p.accent);
+        }
+        strip = strip.child(tooltip(face, tip).absolute(x, 5.0 * u));
         x += 90.0 * u;
     }
+    tree = tree.child(strip);
     // Context hint for the editor tab: what the editor is editing.
     if tab == BottomTab::Editor
         && let Some(track) = s.song.doc().tracks().get(s.track)
@@ -184,19 +192,16 @@ fn tab_key_name(tab: BottomTab) -> String {
     format!("bottom-tab-{}", tab.name().to_lowercase())
 }
 
-/// Roving-cursor key handling shared by the three bottom tabs: Left/Right
-/// move the cursor (and focus) without activating, Enter or Space activates
-/// the focused tab. Unmodified keys only — Shift+Tab and chords fall through
-/// to focus traversal and shortcuts.
-fn tab_group_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+/// Key handling of the `bottom-tabs` composite strip: Left/Right rove the
+/// cursor without activating, Enter activates the cursor tab. Focus stays on
+/// the strip itself; the cursor only marks the active descendant. Unmodified
+/// keys only — Shift+Tab and chords fall through to traversal and shortcuts.
+fn tab_strip_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if event.mods.cmd || event.mods.alt || event.mods.ctrl || event.mods.logo || event.mods.shift {
         return false;
     }
     let active = tab_index(s.layout.bottom_tab);
     let cursor = s.bottom_tab_cursor.map_or(active, tab_index);
-    let activate = |s: &mut Studio| {
-        select_keep(s, BottomTab::ALL[cursor]);
-    };
     match event.key {
         rune::Key::Left | rune::Key::Right => {
             let n = BottomTab::ALL.len();
@@ -205,19 +210,12 @@ fn tab_group_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
             } else {
                 (cursor + 1) % n
             };
-            let tab = BottomTab::ALL[next];
-            s.bottom_tab_cursor = Some(tab);
-            tx.focus(tab_key_name(tab), true);
+            s.bottom_tab_cursor = Some(BottomTab::ALL[next]);
             tx.instant();
             true
         }
         rune::Key::Enter => {
-            activate(s);
-            tx.instant();
-            true
-        }
-        rune::Key::Text(ref key) if key == " " => {
-            activate(s);
+            select_keep(s, BottomTab::ALL[cursor]);
             tx.instant();
             true
         }
@@ -892,10 +890,10 @@ mod tests {
     }
 
     #[test]
-    fn bottom_tabs_are_one_roving_keyboard_stop() -> anyhow::Result<()> {
+    fn bottom_tabs_are_one_composite_keyboard_stop() -> anyhow::Result<()> {
         let mut rt = studio_runtime()?;
         rt.frame(0.0);
-        // Exactly one tab — the active one initially — is a keyboard stop.
+        // The strip is the single keyboard stop; no individual tab is focusable.
         let focusable = |rt: &Runtime<Studio>| {
             rt.elements()
                 .into_iter()
@@ -907,12 +905,16 @@ mod tests {
                 })
                 .count()
         };
-        assert_eq!(focusable(&rt), 1, "the three tabs cost one keyboard stop");
+        assert_eq!(
+            focusable(&rt),
+            0,
+            "individual tabs are never keyboard stops"
+        );
         assert!(
             rt.elements()
                 .into_iter()
-                .any(|e| e.key.as_deref() == Some("bottom-tab-editor") && e.focusable),
-            "the active tab is the initial stop"
+                .any(|e| e.key.as_deref() == Some("bottom-tabs") && e.focusable),
+            "the strip composite is the one stop"
         );
         // All three stay present by name.
         for key in [
@@ -922,31 +924,44 @@ mod tests {
         ] {
             assert!(rt.find(key).is_some(), "{key} remains named in the tree");
         }
-        // Roving moves focus without activating.
-        rt.update(|_, tx| tx.focus("bottom-tab-editor", true));
+        // Roving moves the cursor without activating; focus stays on the strip.
+        rt.update(|_, tx| tx.focus("bottom-tabs", true));
         rt.frame(0.016);
+        assert_eq!(focused_key(&rt).as_deref(), Some("bottom-tabs"));
         key(&mut rt, rune::Key::Right);
         assert_eq!(
-            focused_key(&rt).as_deref(),
-            Some("bottom-tab-mixer"),
-            "Right moves focus to the next tab"
+            rt.state.bottom_tab_cursor,
+            Some(BottomTab::Mixer),
+            "Right roves the cursor"
         );
         assert_eq!(
             rt.state.layout.bottom_tab,
             BottomTab::Editor,
             "roving does not activate"
         );
-        assert_eq!(focusable(&rt), 1, "still exactly one stop while roving");
-        // Enter activates the focused tab.
+        assert_eq!(
+            focused_key(&rt).as_deref(),
+            Some("bottom-tabs"),
+            "focus never leaves the composite"
+        );
+        // Enter activates the cursor tab.
         key(&mut rt, rune::Key::Enter);
         assert_eq!(rt.state.layout.bottom_tab, BottomTab::Mixer);
         // Roving wraps around the ends: mixer → devices → editor.
         key(&mut rt, rune::Key::Right);
         key(&mut rt, rune::Key::Right);
         assert_eq!(
-            focused_key(&rt).as_deref(),
-            Some("bottom-tab-editor"),
+            rt.state.bottom_tab_cursor,
+            Some(BottomTab::Editor),
             "cursor wraps circularly past the last tab"
+        );
+        // Clicking a tab activates it directly and re-anchors the cursor.
+        rt.click("bottom-tab-devices");
+        rt.frame(0.016);
+        assert_eq!(rt.state.layout.bottom_tab, BottomTab::Devices);
+        assert_eq!(
+            rt.state.bottom_tab_cursor, None,
+            "click re-anchors the cursor"
         );
         Ok(())
     }

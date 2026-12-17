@@ -844,7 +844,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .label("Note editor toolbar. Left and Right move between controls; Enter activates.")
         .focusable(true)
         .on_key(toolbar_key)
-        .size(1., 1.)
+        .size(w, h)
         .absolute(0., 0.);
     if let Some(key) = &cursor_key {
         toolbar = toolbar.active_descendant(key.clone());
@@ -1677,7 +1677,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute(w - 106. * u, y),
         );
     }
-    panel.child(toolbar)
+    // The composite wraps the panel rather than nesting inside it: as the
+    // first-painted sibling its empty regions sit below every interactive
+    // element of the editor in hit-testing's reverse paint order, while its
+    // children (the toolbar controls) remain true tree descendants.
+    el().size(w, h).child(toolbar).child(panel)
 }
 
 #[cfg(test)]
