@@ -28,7 +28,6 @@ const PAN_Y: f32 = 55.0;
 const PAN_H: f32 = 44.0;
 const BUTTON_Y: f32 = 103.0;
 const BUTTON_H: f32 = 24.0;
-const FADER_TOP: f32 = 137.0;
 const BOTTOM_H: f32 = 68.0;
 const ROUTE_Y: f32 = 134.0;
 const ROUTE_ROW_H: f32 = 18.0;
@@ -36,6 +35,69 @@ const ROUTE_GAP: f32 = 1.0;
 const ROUTE_PAD: f32 = 4.0;
 const MIN_FADER_TRAVEL: f32 = 88.0;
 const _: () = assert!(BUTTON_H >= 24.0);
+
+/// Height-adaptive strip sections. A full strip needs
+/// 137 + MIN_FADER_TRAVEL + BOTTOM_H = 293 pt; bottom-slot clients regularly
+/// give less, so the sections compress in tiers instead of overflowing the
+/// strip.
+///
+/// * full (h >= 240): every section at its designed position.
+/// * compact (181..240): the pan row hides (it stays reachable through the
+///   roving composite) and the switch row moves up into its place.
+/// * cramped (123..181): the peak row also hides and the volume readout drops
+///   to the bottom edge.
+/// * minimal (h < 123): the readout hides as well; the fader keeps whatever
+///   travel remains. Elements may visually overlap below this floor, but every
+///   position stays derived from the strip bounds so nothing escapes the strip.
+#[derive(Clone, Copy, Debug)]
+struct Sections {
+    pan_visible: bool,
+    peak_visible: bool,
+    readout_visible: bool,
+    button_y: f32,
+    fader_top: f32,
+    bottom_h: f32,
+    readout_y: f32,
+    peak_y: f32,
+}
+
+impl Sections {
+    fn for_height(height: f32) -> Self {
+        // Tier boundaries: compact is structurally sound down to 89 + 68 = 157,
+        // but below 181 its travel turns vestigial, so the peak row yields its
+        // 26 pt to the fader there. Cramped stays non-overlapping down to
+        // 89 + 34 = 123; below that the readout hides as well and the fader
+        // keeps whatever remains. Every position derives from the strip bounds,
+        // so nothing escapes the strip at any height.
+        let compact = height < 240.0;
+        let cramped = height < 181.0;
+        let minimal = height < 123.0;
+        let button_y = if compact { PAN_Y } else { BUTTON_Y };
+        let fader_top = button_y + BUTTON_H + 10.0;
+        let bottom_h = if minimal {
+            12.0
+        } else if cramped {
+            42.0
+        } else {
+            BOTTOM_H
+        };
+        let readout_y = if cramped {
+            height - 34.0
+        } else {
+            height - 60.0
+        };
+        Self {
+            pan_visible: !compact,
+            peak_visible: !cramped,
+            readout_visible: !minimal,
+            button_y,
+            fader_top,
+            bottom_h,
+            readout_y,
+            peak_y: height - 31.0,
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct State {
@@ -1113,6 +1175,7 @@ struct Geometry {
     width: f32,
     fader_top: f32,
     fader_bottom: f32,
+    sections: Sections,
     fader_x: f32,
     cap_w: f32,
     cap_h: f32,
@@ -1156,17 +1219,19 @@ impl Geometry {
         let button_w = if narrow { 26.0 } else { 29.0 };
         let button_gap = 5.0;
         let button_x = (width - (button_w * 2.0 + button_gap)) / 2.0;
-        let fader_top = FADER_TOP + routing_height.max(0.0);
+        let sections = Sections::for_height(height);
+        let fader_top = sections.fader_top + routing_height.max(0.0);
         // The fader must never reach past the bottom rows: when the strip is
         // shorter than the useful minimum the travel compresses toward zero
         // instead of overflowing into the readout and peak rows. Routing
         // collapses first (see routing_layout), so this point is only reached
         // in genuinely degenerate heights.
-        let fader_bottom = (height - BOTTOM_H).max(fader_top);
+        let fader_bottom = (height - sections.bottom_h).max(fader_top);
         Self {
             width,
             fader_top,
             fader_bottom,
+            sections,
             fader_x,
             cap_w,
             cap_h,
@@ -1216,7 +1281,8 @@ fn routing_layout(strip: &RoutingStrip, expanded: bool, strip_height: f32) -> Ro
     let content_height = routing_content_height(visible);
     let pinned_height = ROUTE_ROW_H * 2.0 + ROUTE_GAP * 2.0;
     let natural_height = content_height + pinned_height;
-    let available = strip_height - BOTTOM_H - FADER_TOP - MIN_FADER_TRAVEL;
+    let sections = Sections::for_height(strip_height);
+    let available = strip_height - sections.bottom_h - sections.fader_top - MIN_FADER_TRAVEL;
     // The bottom-slot mixer can be shorter than the console's minimum useful
     // routing block. Hide routing there rather than overlapping the pinned
     // rows or stealing the last of the fader travel; the full-page mixer keeps
@@ -1580,24 +1646,24 @@ fn paint_strip(
     shape = shape.rect([width - 1.0, 0.0, 1.0, height], t.stroke.alpha(0.58));
     shape = shape.rect([0.0, HEADER_H, width, 1.0], t.stroke.alpha(0.36));
     shape = shape.rect(
-        [0.0, BUTTON_Y + BUTTON_H + 5.0, width, 1.0],
+        [0.0, g.sections.button_y + BUTTON_H + 5.0, width, 1.0],
         t.stroke.alpha(0.24),
     );
     shape = shape.rect(
-        [0.0, height - BOTTOM_H + 2.0, width, 1.0],
+        [0.0, height - g.sections.bottom_h + 2.0, width, 1.0],
         t.stroke.alpha(0.28),
     );
     if selected {
         shape = shape.rect([0.0, 3.0, 2.0, height - 3.0], t.accent.alpha(0.72));
         shape = shape.fill([[4.0, 30.0], [4.0, 39.0], [10.0, 34.5]], t.accent);
     }
-    if let Some(pan) = pan {
+    if let Some(pan) = pan.filter(|_| g.sections.pan_visible) {
         shape = paint_pan(shape, pan, width, t);
     }
     if let Some((mute, solo)) = mute_solo {
         shape = paint_button(
             shape,
-            [g.button_x, BUTTON_Y, g.button_w, BUTTON_H],
+            [g.button_x, g.sections.button_y, g.button_w, BUTTON_H],
             mute,
             t.danger,
             true,
@@ -1607,7 +1673,7 @@ fn paint_strip(
             shape,
             [
                 g.button_x + g.button_w + g.button_gap,
-                BUTTON_Y,
+                g.sections.button_y,
                 g.button_w,
                 BUTTON_H,
             ],
@@ -1624,16 +1690,21 @@ fn paint_strip(
 fn scale_overlay(g: Geometry, mode: WidthMode, height: f32, master: bool, t: Tokens) -> El {
     let travel = g.travel();
     let mut overlay = el().absolute(0.0, 0.0).size(g.width, height).a11y_hidden();
-    for (db, label) in mode.fader_labels() {
-        let y = fader_y(*db, g.fader_top, travel);
-        overlay = overlay.child(
-            text(*label)
-                .font(MICRO)
-                .color(if *db == 0.0 { t.accent } else { t.secondary })
-                .absolute(4.0, y - 5.5),
-        );
+    // Compressed tiers squeeze the travel toward zero; scale labels closer than
+    // a text line to each other would paint as a smear, so they only appear
+    // where the travel can separate them.
+    if travel >= 48.0 {
+        for (db, label) in mode.fader_labels() {
+            let y = fader_y(*db, g.fader_top, travel);
+            overlay = overlay.child(
+                text(*label)
+                    .font(MICRO)
+                    .color(if *db == 0.0 { t.accent } else { t.secondary })
+                    .absolute(4.0, y - 5.5),
+            );
+        }
     }
-    if mode != WidthMode::Narrow || master {
+    if (mode != WidthMode::Narrow || master) && travel >= 48.0 {
         for db in mode.meter_labels() {
             let y = meter_y(*db, g.fader_top, travel);
             overlay = overlay.child(
@@ -3210,7 +3281,7 @@ fn strip(
                         full_name.as_str(),
                         "Mute",
                         track.mute(),
-                        [g.button_x, BUTTON_Y, g.button_w, BUTTON_H],
+                        [g.button_x, g.sections.button_y, g.button_w, BUTTON_H],
                         t,
                     ),
                     MixerControlRow::Switches,
@@ -3218,7 +3289,7 @@ fn strip(
                     &roving,
                     t,
                 )
-                .absolute(g.button_x, BUTTON_Y),
+                .absolute(g.button_x, g.sections.button_y),
             )
             .child(
                 roving_item(
@@ -3230,7 +3301,7 @@ fn strip(
                         track.solo(),
                         [
                             g.button_x + g.button_w + g.button_gap,
-                            BUTTON_Y,
+                            g.sections.button_y,
                             g.button_w,
                             BUTTON_H,
                         ],
@@ -3241,7 +3312,7 @@ fn strip(
                     &roving,
                     t,
                 )
-                .absolute(g.button_x + g.button_w + g.button_gap, BUTTON_Y),
+                .absolute(g.button_x + g.button_w + g.button_gap, g.sections.button_y),
             );
     } else {
         let clips = s.frame.as_ref().map_or(0, |f| f.status.master_clip_count);
@@ -3267,27 +3338,29 @@ fn strip(
                     .a11y_hidden(),
             )
             .child(
-                text("Output bus")
-                    .font(CAPTION)
-                    .color(t.secondary)
-                    .absolute(13.0, PAN_Y + 5.0)
-                    .a11y_hidden(),
-            )
-            .child(
                 text("CLIPPED SAMPLES")
                     .font(MICRO)
                     .color(if clips > 0 { t.danger } else { t.secondary })
-                    .absolute(13.0, BUTTON_Y + 4.0),
+                    .absolute(13.0, g.sections.button_y + 4.0),
             )
             .child(
                 text(clips.to_string())
                     .font(SMALL_NUMBER)
                     .color(if clips > 0 { t.danger } else { t.text })
-                    .absolute(width - 34.0, BUTTON_Y + 3.0),
+                    .absolute(width - 34.0, g.sections.button_y + 3.0),
             );
+        if g.sections.pan_visible {
+            body = body.child(
+                text("Output bus")
+                    .font(CAPTION)
+                    .color(t.secondary)
+                    .absolute(13.0, PAN_Y + 5.0)
+                    .a11y_hidden(),
+            );
+        }
     }
 
-    if let Some((target, pan, track)) = pan_control {
+    if let Some((target, pan, track)) = pan_control.filter(|_| g.sections.pan_visible) {
         let pan_face = el()
             .size(if width < 120.0 { 40.0 } else { 48.0 }, PAN_H)
             .fill(Color::TRANSPARENT)
@@ -3373,23 +3446,25 @@ fn strip(
     );
 
     let readout_w = (width - 18.0).max(54.0);
-    body = body.child(value_control(
-        s,
-        volume_target,
-        &volume,
-        ValueControlSpec {
-            rect: [9.0, h - 60.0, readout_w, 25.0],
-            label: format!("{name} volume"),
-            compact: width < 135.0,
-            row: MixerControlRow::VolumeReadout,
-            item: MixerControlItem::Volume {
-                target: volume_target,
-                readout: true,
+    if g.sections.readout_visible {
+        body = body.child(value_control(
+            s,
+            volume_target,
+            &volume,
+            ValueControlSpec {
+                rect: [9.0, g.sections.readout_y, readout_w, 25.0],
+                label: format!("{name} volume"),
+                compact: width < 135.0,
+                row: MixerControlRow::VolumeReadout,
+                item: MixerControlItem::Volume {
+                    target: volume_target,
+                    readout: true,
+                },
             },
-        },
-        &roving,
-        t,
-    ));
+            &roving,
+            t,
+        ));
+    }
 
     let peak = meter.hold_db[0].max(meter.hold_db[1]);
     let value = if meter.clipped {
@@ -3434,19 +3509,22 @@ fn strip(
                     t.text
                 })),
         );
-    body.child(
-        roving_item(
-            s,
-            t.interactive_roving(clear).on_press(move |s: &mut Studio| {
-                s.mix.meters.get_mut().buses.remove(&id);
-            }),
-            MixerControlRow::Peak,
-            MixerControlItem::Peak { bus: id },
-            &roving,
-            t,
-        )
-        .absolute(9.0, h - 31.0),
-    )
+    if g.sections.peak_visible {
+        body = body.child(
+            roving_item(
+                s,
+                t.interactive_roving(clear).on_press(move |s: &mut Studio| {
+                    s.mix.meters.get_mut().buses.remove(&id);
+                }),
+                MixerControlRow::Peak,
+                MixerControlItem::Peak { bus: id },
+                &roving,
+                t,
+            )
+            .absolute(9.0, g.sections.peak_y),
+        );
+    }
+    body
 }
 
 fn mixer_strip_order(tracks: &[Arc<Track>], folded: &HashSet<TrackId>) -> Vec<MixerStrip> {
@@ -3853,7 +3931,10 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     };
     let bus_gap = if bus_indices.is_empty() { 0.0 } else { gutter };
     let bank_w = (available_w - bus_bank_w - bus_gap).max(160.0);
-    let strip_h = (h - 56.0 - t.inset).max(220.0);
+    // The strip fills whatever height the panel client offers. Sections compress
+    // in tiers (see Sections::for_height) instead of forcing a floor the bank
+    // cannot contain.
+    let strip_h = (h - 56.0 - t.inset).max(1.0);
     let routing_strips = Arc::new(s.song.ctl.mixer_strips());
     let selected_key = tracks
         .get(s.track)
@@ -4127,6 +4208,10 @@ mod tests {
         view(s, 1100.0, 430.0)
     }
 
+    thread_local! {
+        static COMPACT_PANEL_H: std::cell::Cell<f32> = const { std::cell::Cell::new(220.0) };
+    }
+
     fn studio_runtime() -> anyhow::Result<Runtime<Studio>> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples/afterglow/Afterglow.rizz.json");
@@ -4395,6 +4480,99 @@ mod tests {
         let full_id = full.state.song.doc().tracks()[0].id();
         full.frame(0.0);
         assert!(full.find(&format!("mix-routes-{full_id}")).is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn compact_strips_stay_contained_inside_the_bank() -> anyhow::Result<()> {
+        // Linux review: the 220 pt strip floor means a bottom-slot client under
+        // 276 pt cannot contain the bank, and the fixed section geometry needs
+        // 293 pt per strip. At every compressed height the strip internals must
+        // shrink instead of overflowing: the bank fits its client, every strip
+        // fits the bank, and fader controls stay above their readouts.
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        fn sized_view(s: &Studio, _: &mut rune::Cx<Studio>) -> El {
+            COMPACT_PANEL_H.with(|h| view(s, 1100.0, h.get()))
+        }
+        for panel_h in [220.0f32, 190.0, 160.0] {
+            COMPACT_PANEL_H.with(|h| h.set(panel_h));
+            let song = super::super::score::Score::load(&path, true)?;
+            let mut rt = Runtime::new(
+                Studio::new(song),
+                sized_view,
+                (1100.0, panel_h),
+                Env::new(true, 1.),
+            );
+            rt.frame(0.0);
+            let elements = rt.elements();
+            let rect = |key: &str| -> Option<[f32; 4]> {
+                elements
+                    .iter()
+                    .find(|el| el.key.as_deref() == Some(key))
+                    .map(|el| el.rect)
+            };
+            let bank = rect("mix-bank").expect("the bank itself must exist");
+            assert!(
+                bank[1] >= 0.0 && bank[1] + bank[3] <= panel_h + 0.5,
+                "the bank must fit its {panel_h} pt client: bank rect {bank:?}"
+            );
+            let master = rect("mix-strip-master").expect("the master strip must exist");
+            assert!(
+                master[1] + master[3] <= bank[1] + bank[3] + 0.5,
+                "the master strip must fit inside the bank at {panel_h}: strip {master:?} bank {bank:?}"
+            );
+            // Channel strips share the master strip's vertical extent.
+            let track = rt.state.song.doc().tracks()[0].id();
+            let strip = rect(&format!("mix-strip-{track}")).expect("a channel strip must exist");
+            assert!(
+                strip[1] + strip[3] <= bank[1] + bank[3] + 0.5,
+                "channel strips must fit inside the bank at {panel_h}: strip {strip:?} bank {bank:?}"
+            );
+            let strip_bottom = strip[1] + strip[3];
+            // The fader control stays inside the strip and above its readout,
+            // which itself ends inside the strip.
+            let fader = rect(&format!("mix-volume-{track}")).expect("the fader must exist");
+            // Compression tiers hide the readout and peak rows at degenerate
+            // heights (both stay reachable through the roving composite). When
+            // mounted, they must fit inside the strip below the fader.
+            let readout = rect(&format!("mix-readout-volume-{track}"));
+            let peak = rect(&format!("mix-peak-{track}"));
+            if let Some(readout) = readout {
+                assert!(
+                    fader[1] + fader[3] <= readout[1] + 0.5,
+                    "the fader must end above the readout at {panel_h}: fader {fader:?} readout {readout:?}"
+                );
+                assert!(
+                    readout[1] + readout[3] <= strip_bottom + 0.5,
+                    "the readout must fit inside the strip at {panel_h}: readout {readout:?} strip bottom {strip_bottom}"
+                );
+            }
+            if let Some(peak) = peak {
+                assert!(
+                    peak[1] + peak[3] <= strip_bottom + 0.5,
+                    "the peak row must fit inside the strip at {panel_h}: peak {peak:?} strip bottom {strip_bottom}"
+                );
+            }
+            // Mute and solo keep their minimum hit targets at every height.
+            let mute = rect(&format!("mix-mute-{track}")).expect("the mute button must exist");
+            assert!(
+                mute[3] >= 24.0 && mute[1] + mute[3] <= strip_bottom + 0.5,
+                "the switch row must keep its hit target inside the strip at {panel_h}: {mute:?}"
+            );
+            // The fader cap keeps a grabbable hit target wherever the tier
+            // structure leaves vertical room for one; below that floor the
+            // vestigial fader stays contained and the composite keeps volume
+            // keyboard-editable.
+            let strip_h = strip[3];
+            if strip_h >= 143.0 {
+                assert!(
+                    fader[3] >= 12.0,
+                    "the fader hit target must stay grabbable at {panel_h} (strip {strip_h}): height {}",
+                    fader[3]
+                );
+            }
+        }
         Ok(())
     }
 

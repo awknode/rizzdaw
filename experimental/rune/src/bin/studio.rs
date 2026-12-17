@@ -885,6 +885,16 @@ fn main() -> anyhow::Result<()> {
             ("instrument", |s| s.set_style(Style::Instrument)),
             ("minimal", |s| s.set_style(Style::Minimal)),
             ("mixer", |s| s.switch(Page::Mixer)),
+            ("mix-dock", |s| {
+                // The docked bottom-panel mixer: the context compact strip
+                // tiers actually serve. Direct layout writes keep the capture
+                // deterministic (see forge-editor-docked above).
+                if s.page != Page::Arrange {
+                    s.switch(Page::Arrange);
+                }
+                s.layout.bottom_tab = layout::BottomTab::Mixer;
+                s.layout.bottom_open = true;
+            }),
             ("devices", |s| s.switch(Page::Devices)),
             ("forge-editor", forge::open_first_editor),
             ("forge-editor-docked", |s| {
