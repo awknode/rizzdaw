@@ -241,7 +241,12 @@ impl Audio {
     pub fn transport(&mut self, cmd: TransportCmd) {
         if self.pages.enabled {
             match cmd {
-                TransportCmd::Seek(tick) => self.pages.seek = SeekIntent::Queued(tick),
+                TransportCmd::Seek(tick) => {
+                    // The pending reader was primed for the previous start.
+                    // Rebuild once at flush, using the last scrub this frame.
+                    self.rebuild |= self.pages.preparing();
+                    self.pages.seek = SeekIntent::Queued(tick);
+                }
                 TransportCmd::Stop => {
                     // forward_stop retains ordinary scrubs. A replayed seek
                     // belongs only to this retry until accepted by the engine.
@@ -252,6 +257,13 @@ impl Audio {
                             .rposition(|c| *c == TransportCmd::Seek(tick))
                     {
                         self.pending_transport.remove(i);
+                        if self.pages.preparing() {
+                            // Discard the old page as well as its Seek. The
+                            // next Play must prime at the stopped position.
+                            self.pages.cancel();
+                            self.pages.retry = true;
+                            self.pending_transport.retain(|c| *c != TransportCmd::Play);
+                        }
                     }
                     self.pages.seek = SeekIntent::None;
                 }
