@@ -136,6 +136,7 @@ impl Page {
         let key = format!("matrix.{slot}.depth");
         let (Some(desc), Some(value)) = (V1::get(&key), draft.plain(&key)) else {
             return text("Depth unavailable")
+                .key("forge-matrix-depth-unavailable")
                 .font(CAPTION)
                 .color(self.t.secondary);
         };
@@ -347,6 +348,7 @@ pub(super) fn view(
     let Some(current) = current else {
         return body.child(
             text("Empty slot · Add a route, then set its signed depth.")
+                .key("forge-matrix-empty")
                 .font(CAPTION)
                 .color(t.secondary),
         );
@@ -360,6 +362,7 @@ pub(super) fn view(
     let width = w - 2. * GAP;
     body.child(
         row()
+            .key("forge-matrix-choices")
             .gap(GAP)
             .child(p.choice(current, "source", "Source", width * 0.32, dock))
             .child(p.choice(current, "via", "Via", width * 0.28, dock))

@@ -365,12 +365,13 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
                 .max_lines(1),
         );
     if w >= 700. && (dock.enabled() || e.page == Page::Sound) {
-        title = title.child(spacer()).child(
+        title = title.child(spacer().key("forge-hint-space")).child(
             text(if dock.enabled() {
                 "← → move · ↑ ↓ adjust · Enter select"
             } else {
                 "PgUp / PgDn: control · Delete: reset"
             })
+            .key("forge-key-hint")
             .font(CAPTION)
             .color(t.secondary),
         );
@@ -399,8 +400,12 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         })
     } else {
         match e.page {
-            Page::Sound => controls::view(s, &e.draft, t, bw, bh, ready, &dock),
-            Page::Matrix => matrix::view(s, &e.draft, t, bw, bh, ready, &dock),
+            Page::Sound => {
+                controls::view(s, &e.draft, t, bw, bh, ready, &dock).key("forge-sound-page")
+            }
+            Page::Matrix => {
+                matrix::view(s, &e.draft, t, bw, bh, ready, &dock).key("forge-matrix-page")
+            }
             Page::Perform => performance(e, t, ready, &dock),
         }
     };
@@ -442,6 +447,7 @@ fn performance(e: &Editor, t: Tokens, ready: bool, dock: &Dock) -> El {
     let mut rates = row().center_y().gap(4.);
     if maps.is_empty() {
         return text("Choose a Wobble preset in the browser to use performance controls.")
+            .key("forge-perform-empty")
             .font(LABEL)
             .color(t.secondary);
     }
@@ -527,6 +533,7 @@ fn performance(e: &Editor, t: Tokens, ready: bool, dock: &Dock) -> El {
             let readout = plain.map_or_else(|| "—".into(), |v| format!("{v:.3}"));
             knobs = knobs.child(
                 col()
+                    .key(format!("forge-perform-pair-{}", mapping.key))
                     .items_center()
                     .gap(3.)
                     .child(
@@ -560,7 +567,12 @@ fn performance(e: &Editor, t: Tokens, ready: bool, dock: &Dock) -> El {
             face
         });
     }
-    col().items_center().gap(8.).child(rates).child(knobs)
+    col()
+        .key("forge-perform-page")
+        .items_center()
+        .gap(8.)
+        .child(rates)
+        .child(knobs)
 }
 
 #[cfg(test)]
