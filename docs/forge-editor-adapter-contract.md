@@ -77,10 +77,18 @@ notification was unavailable.
 ## Presets and structural edits
 
 Preset selection and structural patch replacement use canonical patch JSON. The
-plugin adapter prepares a complete replacement render state off the audio
-callback and publishes it through the existing bounded handoff. Structural
-controls are not exposed as continuous host automation until their transition
-contract is reviewed. Factory preset selection is therefore not a
+plugin adapter prepares a complete replacement generation off the audio
+callback: render state and its matching parameter bank are one owned unit.
+Publication makes that parameter bank control-visible immediately, while the
+audio callback adopts the render/bank pair together at the next block boundary.
+Automation writeback uses only the bank captured with the render generation at
+the start of the block, and unqueued parameters have no writeback store. An
+outgoing block therefore cannot overwrite either the replacement patch values
+or a control edit made after publication. Explicit queued host automation
+remains authoritative for the block and generation that received it.
+
+Structural controls are not exposed as continuous host automation until their
+transition contract is reviewed. Factory preset selection is therefore not a
 begin/perform/end gesture and the program parameter is not continuous
 automation. An editor-initiated selection performs the internal patch swap and
 then notifies the host once with `restartComponent(kParamValuesChanged)`; it
@@ -109,7 +117,9 @@ only; it is not evidence of visual embedding, focus, scaling or window parenting
   objects.
 - Parameter values cross to audio through the existing atomics/automation
   queues.
-- Patch replacements cross through the existing prepared render-state handoff.
+- Patch replacements cross through the prepared render+parameter-generation
+  handoff; the callback moves ownership only and never clones or drops the
+  shared parameter-bank allocation.
 - Telemetry for visual modulation feedback must be bounded, revisioned and
   snapshot-based; no shared mutable audio object is read by the UI.
 

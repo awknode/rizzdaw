@@ -4,22 +4,14 @@ pub(super) fn flush_automation_params(
     params: &[AtomicU64; PARAM_COUNT],
     automation: &AutomationBlock,
     frames: i32,
-    patch_changed: bool,
 ) {
-    if patch_changed {
-        // Automation captured for the outgoing patch must not overwrite the
-        // replacement patch's prepared parameter values.
-        return;
-    }
     for (index, param) in params.iter().enumerate() {
-        let value = automation.final_value(index, frames);
-        let current = f64::from_bits(param.load(Relaxed));
-        // A control-thread write made while this block was being processed is
-        // the next block's initial value. Do not overwrite it with this block's
-        // stale snapshot. Explicit host automation points still win for the
-        // block they describe.
-        if automation.count[index] > 0 || current == automation.initial[index] {
-            param.store(value.to_bits(), Relaxed);
+        // Unqueued parameters need no writeback: their final value is the same
+        // initial value already present in this generation's bank. Skipping the
+        // store is what makes a concurrent control edit impossible to overwrite.
+        // Explicit host automation remains authoritative for its described block.
+        if automation.count[index] > 0 {
+            param.store(automation.final_value(index, frames).to_bits(), Relaxed);
         }
     }
 }
@@ -421,19 +413,22 @@ impl IAudioProcessorTrait for Plugin {
         if !(44100..=192000).contains(&rate) || (setup.sampleRate - f64::from(rate)).abs() > 0.001 {
             return kResultFalse;
         }
-        self.reclaim_retired();
         let Ok(mut control) = self.control.lock() else {
             return kResultFalse;
         };
+        self.reclaim_retired();
         if control.sample_rate != rate {
             control.sample_rate = rate;
             control.dirty = true;
         }
         control.maxblock = setup.maxSamplesPerBlock as usize;
-        let Ok(prepared) = control.prepare_render() else {
+        let values = std::array::from_fn(|index| {
+            f64::from_bits(control.current_params.values[index].load(Relaxed))
+        });
+        let Ok(prepared) = control.prepare_generation(values) else {
             return kResultFalse;
         };
-        self.publish_render(prepared);
+        self.publish_generation(&mut control, prepared);
         self.tail.store(rate.saturating_mul(20), Relaxed);
         kResultOk
     }
@@ -457,7 +452,9 @@ impl IAudioProcessorTrait for Plugin {
             return kInvalidArgument;
         }
         self.apply_published();
-        let render = unsafe { &mut *self.render.get() };
+        let generation = unsafe { &mut *self.generation.get() };
+        let params = &generation.params.values;
+        let render = &mut generation.render;
         let reset_generation = self.reset_generation.load(Relaxed);
         if render.reset_generation != reset_generation {
             render.lanes.clear();
@@ -469,15 +466,9 @@ impl IAudioProcessorTrait for Plugin {
         if frames == 0 {
             // Hosts may flush parameter queues with a zero-frame, bufferless
             // process call. Consume that queue without requiring audio buses.
-            let patch_generation = self.patch_generation.load(Acquire);
-            render.automation.reset(&self.params);
+            render.automation.reset(params);
             unsafe { parse_automation(data.inputParameterChanges, &mut render.automation, 0) };
-            flush_automation_params(
-                &self.params,
-                &render.automation,
-                0,
-                patch_generation != self.patch_generation.load(Acquire),
-            );
+            flush_automation_params(params, &render.automation, 0);
             // Momentary MIDI actions are commands even when their conventionally
             // zero value equals the prior parameter value. Convert them as a
             // notional one-sample control block and retire them immediately;
@@ -502,8 +493,7 @@ impl IAudioProcessorTrait for Plugin {
                 std::slice::from_raw_parts_mut(right_ptr, len),
             )
         };
-        let patch_generation = self.patch_generation.load(Acquire);
-        render.automation.reset(&self.params);
+        render.automation.reset(params);
         unsafe { parse_automation(data.inputParameterChanges, &mut render.automation, frames) };
         if frames as usize > render.positions.len() {
             return kInvalidArgument;
@@ -576,12 +566,7 @@ impl IAudioProcessorTrait for Plugin {
             right,
             &mut hook,
         );
-        flush_automation_params(
-            &self.params,
-            &render.automation,
-            frames,
-            patch_generation != self.patch_generation.load(Acquire),
-        );
+        flush_automation_params(params, &render.automation, frames);
         render.all_notes_level = render.automation.final_value(ALL_NOTES_OFF, frames) >= 0.5;
         render.panic_level = render.automation.final_value(PANIC, frames) >= 0.5;
         unsafe { (*data.outputs).silenceFlags = 0 };

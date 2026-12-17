@@ -1092,10 +1092,11 @@ fn automation_flush_preserves_mid_block_control_write_without_queued_point() {
     automation.reset(&params);
 
     // Simulate the control-thread write arriving after the audio block captured
-    // its initial values. Without a queued host point, the gesture survives and
-    // becomes the next block's baseline.
+    // its initial values. Unqueued parameters have no writeback load/store pair
+    // at all, so no interleaving can overwrite the gesture; it becomes the next
+    // block's baseline.
     params[index].store(0.8f64.to_bits(), Relaxed);
-    super::processor::flush_automation_params(&params, &automation, 128, false);
+    super::processor::flush_automation_params(&params, &automation, 128);
     assert_eq!(f64::from_bits(params[index].load(Relaxed)), 0.8);
 
     // Explicit host automation still wins for the block it describes.
@@ -1103,17 +1104,39 @@ fn automation_flush_preserves_mid_block_control_write_without_queued_point() {
     automation.reset(&params);
     automation.push(index, 0, 0.9, 128);
     params[index].store(0.8f64.to_bits(), Relaxed);
-    super::processor::flush_automation_params(&params, &automation, 128, false);
+    super::processor::flush_automation_params(&params, &automation, 128);
     assert_eq!(f64::from_bits(params[index].load(Relaxed)), 0.9);
+}
 
-    // A structural patch replacement supersedes automation captured for the
-    // outgoing patch; otherwise the new preset would keep the old block's tail.
-    params[index].store(0.2f64.to_bits(), Relaxed);
-    automation.reset(&params);
-    automation.push(index, 0, 0.9, 128);
-    params[index].store(0.8f64.to_bits(), Relaxed);
-    super::processor::flush_automation_params(&params, &automation, 128, true);
-    assert_eq!(f64::from_bits(params[index].load(Relaxed)), 0.8);
+#[test]
+fn replacement_generation_never_receives_outgoing_automation_writeback() {
+    for frames in [0, 128] {
+        let plugin = ComWrapper::new(Plugin::new());
+        let index = param_index(ID_FILTER1_CUTOFF).unwrap();
+        let outgoing = unsafe { &*plugin.generation.get() }.params.clone();
+        let mut automation = AutomationBlock::new();
+        automation.reset(&outgoing.values);
+        automation.push(index, 0, 0.9375, frames);
+
+        // Publication can happen while the outgoing render generation is in the
+        // middle of a block. The controller immediately sees the replacement bank,
+        // but this block's writeback remains captured with the outgoing render.
+        assert!(plugin.select_factory_preset("Rain Chain"));
+        let replacement = plugin.control.lock().unwrap().current_params.clone();
+        assert!(!Arc::ptr_eq(&outgoing, &replacement));
+        // A deliberate control edit after publication belongs to the replacement
+        // generation even before audio reaches the swap boundary.
+        assert_eq!(plugin.host_perform_edit(index, 0.62), kResultFalse);
+
+        super::processor::flush_automation_params(&outgoing.values, &automation, frames);
+        assert_eq!(f64::from_bits(outgoing.values[index].load(Relaxed)), 0.9375);
+        assert_ne!(0.62, 0.9375);
+        assert_eq!(
+            f64::from_bits(replacement.values[index].load(Relaxed)),
+            0.62,
+            "outgoing frames={frames} writeback reached replacement generation"
+        );
+    }
 }
 
 #[test]

@@ -2,25 +2,19 @@ use super::*;
 
 impl Plugin {
     pub(super) fn replace_patch(&self, patch: String, params: [f64; PARAM_COUNT]) -> bool {
-        // Mark the structural transition before writing values. A concurrent
-        // audio block can then discard automation flush data belonging to the
-        // outgoing patch instead of overwriting the replacement settings.
-        self.patch_generation.fetch_add(1, AcqRel);
-        for (index, value) in params.into_iter().enumerate() {
-            self.params[index].store(normalized(index, value).to_bits(), Relaxed);
-        }
-        self.reclaim_retired();
+        let values = std::array::from_fn(|index| normalized(index, params[index]));
         let Ok(mut control) = self.control.lock() else {
             return false;
         };
+        self.reclaim_retired();
         control.patch_json = patch;
         control.dirty = true;
-        if control.sample_rate == 0 || control.maxblock == 0 {
-            return true;
-        }
-        match control.prepare_render() {
+        match control.prepare_generation(values) {
             Ok(prepared) => {
-                self.publish_render(prepared);
+                // Publish the render and parameter bank as one generation. Until
+                // audio reaches the next block boundary it keeps writing automation
+                // only to the outgoing bank captured with the outgoing render.
+                self.publish_generation(&mut control, prepared);
                 true
             }
             Err(()) => false,
@@ -48,13 +42,15 @@ impl Plugin {
         let Some(stream) = stream else {
             return kInvalidArgument;
         };
-        let params = std::array::from_fn::<f64, PARAM_COUNT, _>(|i| self.value(i));
         let Ok(control) = self.control.lock() else {
             return kResultFalse;
         };
+        let params = std::array::from_fn::<f64, PARAM_COUNT, _>(|i| {
+            f64::from_bits(control.current_params.values[i].load(Relaxed))
+        });
         let patch = control.patch_json.clone();
-        drop(control);
         self.reclaim_retired();
+        drop(control);
         let state = serde_json::json!({
             "version": 1,
             "patch": patch,
@@ -415,7 +411,10 @@ impl IEditControllerTrait for Plugin {
                 kResultFalse
             };
         }
-        self.params[index].store(value.to_bits(), Relaxed);
+        let Ok(control) = self.control.lock() else {
+            return kResultFalse;
+        };
+        control.current_params.values[index].store(value.to_bits(), Relaxed);
         kResultOk
     }
 

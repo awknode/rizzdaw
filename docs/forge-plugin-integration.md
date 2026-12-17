@@ -121,11 +121,16 @@ control may silently do nothing.
 
 The factory program selector is a list/program-change parameter, not continuous
 automation. Controller-thread selection prepares a complete canonical patch
-replacement off the audio callback and publishes it through the render handoff.
-Processor-side automation points for this parameter are ignored rather than
-allocating or pretending to be sample-accurate structural edits. The matching
-`IUnitInfo` program list exposes all canonical factory presets as immutable
-programs; modified patches remain self-contained component/session state.
+replacement off the audio callback. Each replacement generation couples the
+render state with its own parameter bank: the controller sees the new bank as
+soon as preparation is published, while audio adopts the render/bank pair at a
+block boundary. Automation writeback remains captured with the generation that
+received the queued points and cannot reach the replacement bank; unqueued
+parameters are not written back at all. Processor-side automation points for
+this parameter are ignored rather than allocating or pretending to be
+sample-accurate structural edits. The matching `IUnitInfo` program list exposes
+all canonical factory presets as immutable programs; modified patches remain
+self-contained component/session state.
 
 ## Real-time contract
 
@@ -141,10 +146,12 @@ Current implementation rules:
 - event-to-lane conversion uses fixed arrays and bounded scans;
 - `ForgeNode` resources are constructed in `setupProcessing` or state restore,
   not in the audio callback;
-- the audio callback owns its render state and never takes a mutex. Control
-  operations publish fully prepared replacement states through bounded atomic
-  ownership handoff; the previous state is moved to a bounded retirement ring
-  and destroyed later on a control thread;
+- the audio callback owns its active render/parameter generation and never
+  takes a mutex. Control operations publish fully prepared replacement
+  generations through bounded atomic ownership handoff; the previous generation
+  is moved to a bounded retirement ring and destroyed later on a control
+  thread. The callback moves the shared parameter-bank ownership bitwise and
+  does not clone or drop its allocation;
 - live rendering does not sort or scan the compiled-score prefix on transport
   jumps;
 - no file, network or logging calls exist in the processor path.

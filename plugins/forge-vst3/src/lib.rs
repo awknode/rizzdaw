@@ -14,7 +14,7 @@ use std::{
     ffi::c_void,
     ptr::null_mut,
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{
             AtomicBool, AtomicPtr, AtomicU32, AtomicU64,
             Ordering::{AcqRel, Acquire, Relaxed, Release},
@@ -469,8 +469,55 @@ impl RenderState {
     }
 }
 
+/// One host-visible parameter bank. A bank belongs to exactly one prepared
+/// render generation. Audio automation writeback uses the bank captured with
+/// the active render at the block boundary, so writes belonging to an outgoing
+/// generation can never reach its replacement.
+struct ParameterBank {
+    values: [AtomicU64; PARAM_COUNT],
+}
+
+impl ParameterBank {
+    fn new(values: [f64; PARAM_COUNT]) -> Self {
+        Self {
+            values: std::array::from_fn(|index| {
+                AtomicU64::new(normalized(index, values[index]).to_bits())
+            }),
+        }
+    }
+}
+
+/// Render state and its matching parameter bank are transferred as one
+/// generation. Control preparation owns the box until publication; after the
+/// block-boundary swap the audio callback owns it until retirement.
+struct Generation {
+    render: RenderState,
+    params: Arc<ParameterBank>,
+}
+
+impl Generation {
+    fn with_bank(params: Arc<ParameterBank>) -> Self {
+        Self {
+            render: RenderState::new(),
+            params,
+        }
+    }
+
+    fn new(values: [f64; PARAM_COUNT]) -> Self {
+        Self::with_bank(Arc::new(ParameterBank::new(values)))
+    }
+
+    fn prepared(node: ForgeNode, maxblock: usize, values: [f64; PARAM_COUNT]) -> Self {
+        Self {
+            render: RenderState::prepared(node, maxblock),
+            params: Arc::new(ParameterBank::new(values)),
+        }
+    }
+}
+
 struct ControlState {
     patch_json: String,
+    current_params: Arc<ParameterBank>,
     banks: RecipeBanks,
     sample_rate: u32,
     maxblock: usize,
@@ -478,9 +525,10 @@ struct ControlState {
 }
 
 impl ControlState {
-    fn new() -> Self {
+    fn new(current_params: Arc<ParameterBank>) -> Self {
         Self {
             patch_json: factory_patch(),
+            current_params,
             banks: RecipeBanks::default(),
             sample_rate: 0,
             maxblock: 0,
@@ -488,33 +536,35 @@ impl ControlState {
         }
     }
 
-    fn prepare_render(&mut self) -> Result<Box<RenderState>, ()> {
+    fn prepare_generation(&mut self, values: [f64; PARAM_COUNT]) -> Result<Box<Generation>, ()> {
         if self.sample_rate == 0 || self.maxblock == 0 {
-            return Err(());
+            // State restore and preset selection remain valid before audio setup.
+            // Publish their parameter bank in a renderless generation; setupProcessing
+            // later prepares the matching render while preserving those values.
+            return Ok(Box::new(Generation::new(values)));
         }
         let patch = self.banks.bind(&self.patch_json).map_err(|_| ())?;
         let map = ConstantTempoMap::new(TempoBpm::DEFAULT, self.sample_rate).map_err(|_| ())?;
         let node = ForgeNode::prepare(map, patch, &[]).map_err(|_| ())?;
         self.dirty = false;
-        Ok(Box::new(RenderState::prepared(node, self.maxblock)))
+        Ok(Box::new(Generation::prepared(node, self.maxblock, values)))
     }
 }
 
 struct Plugin {
-    params: [AtomicU64; PARAM_COUNT],
     // Control data is mutable only off the audio callback. The mutex is never
-    // taken by `process`.
+    // taken by `process`. It serializes patch preparation with host-visible
+    // writes to the newest parameter bank.
     control: Mutex<ControlState>,
     // Host edit handler is used only by control/UI threads, never by audio.
     component_handler: Mutex<Option<ComPtr<IComponentHandler>>>,
-    // Audio-owned render state. VST3 host process calls are serialized; the
+    // Audio-owned generation. VST3 host process calls are serialized; the
     // control thread never touches this cell and only hands off fully prepared
     // replacements through `published`.
-    render: UnsafeCell<RenderState>,
-    published: AtomicPtr<RenderState>,
-    retired: [AtomicPtr<RenderState>; 2],
+    generation: UnsafeCell<Generation>,
+    published: AtomicPtr<Generation>,
+    retired: [AtomicPtr<Generation>; 2],
     reset_generation: AtomicU64,
-    patch_generation: AtomicU64,
     events_in: AtomicBool,
     audio_out: AtomicBool,
     active: AtomicBool,
@@ -530,18 +580,18 @@ unsafe impl Sync for Plugin {}
 impl Plugin {
     fn new() -> Self {
         let patch = factory_patch();
+        let values = patch_parameters(&patch);
+        let bank = Arc::new(ParameterBank::new(values));
         Self {
-            params: std::array::from_fn(|i| AtomicU64::new(patch_parameters(&patch)[i].to_bits())),
             control: Mutex::new(ControlState {
                 patch_json: patch,
-                ..ControlState::new()
+                ..ControlState::new(bank.clone())
             }),
             component_handler: Mutex::new(None),
-            render: UnsafeCell::new(RenderState::new()),
+            generation: UnsafeCell::new(Generation::with_bank(bank)),
             published: AtomicPtr::new(null_mut()),
             retired: [AtomicPtr::new(null_mut()), AtomicPtr::new(null_mut())],
             reset_generation: AtomicU64::new(0),
-            patch_generation: AtomicU64::new(0),
             events_in: AtomicBool::new(true),
             audio_out: AtomicBool::new(true),
             active: AtomicBool::new(false),
@@ -551,13 +601,19 @@ impl Plugin {
     }
 
     fn value(&self, index: usize) -> f64 {
-        f64::from_bits(self.params[index].load(Relaxed))
+        self.control
+            .lock()
+            .map(|control| f64::from_bits(control.current_params.values[index].load(Relaxed)))
+            .unwrap_or(0.)
     }
 
-    /// Publish a fully prepared render state. Runs off the audio thread; a
-    /// previously unconsumed prepared state is retired here because it never
-    /// entered the audio callback.
-    fn publish_render(&self, prepared: Box<RenderState>) {
+    /// Publish a fully prepared generation. Runs off the audio thread with
+    /// `control` held; a previously unconsumed prepared generation is dropped
+    /// here because it never entered the audio callback. The control-visible
+    /// bank changes immediately, while audio adopts the matching render and
+    /// bank together at the next block boundary.
+    fn publish_generation(&self, control: &mut ControlState, prepared: Box<Generation>) {
+        control.current_params = prepared.params.clone();
         let old = self.published.swap(Box::into_raw(prepared), AcqRel);
         if !old.is_null() {
             drop(unsafe { Box::from_raw(old) });
@@ -584,7 +640,7 @@ impl Plugin {
             return;
         }
         let mut prepared = unsafe { Box::from_raw(prepared) };
-        unsafe { std::ptr::swap(self.render.get(), &mut *prepared) };
+        unsafe { std::ptr::swap(self.generation.get(), &mut *prepared) };
         let old = Box::into_raw(prepared);
         for slot in &self.retired {
             if slot
@@ -629,7 +685,12 @@ impl Plugin {
             // parameter-values-changed restart rather than misleading automation.
             return kInvalidArgument;
         }
-        self.params[index].store(value.to_bits(), Relaxed);
+        {
+            let Ok(control) = self.control.lock() else {
+                return kResultFalse;
+            };
+            control.current_params.values[index].store(value.to_bits(), Relaxed);
+        }
         let handler = self.component_handler.lock().unwrap().clone();
         handler.as_ref().map_or(kResultFalse, |handler| unsafe {
             handler.performEdit(PARAM_IDS[index], value)
@@ -687,6 +748,7 @@ impl IPluginBaseTrait for Plugin {
     }
     unsafe fn terminate(&self) -> tresult {
         *self.component_handler.lock().unwrap() = None;
+        let _control = self.control.lock();
         self.reclaim_retired();
         let published = self.published.swap(null_mut(), Acquire);
         if !published.is_null() {
