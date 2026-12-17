@@ -173,8 +173,12 @@ def main():
     parser.add_argument("--json", type=Path, help="write machine-readable report")
     args = parser.parse_args()
 
+    package_manifests = [
+        manifest if manifest.is_absolute() else args.root / manifest
+        for manifest in args.package_manifests or ()
+    ]
     try:
-        report = build_report(args.root, args.expected, args.cli, args.package_root, args.package_manifests)
+        report = build_report(args.root, args.expected, args.cli, args.package_root, package_manifests)
     except ValueError as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 2
