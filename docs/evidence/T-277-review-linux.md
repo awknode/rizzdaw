@@ -1214,3 +1214,30 @@ with `--all-targets`. Together with the MSVC subset above, all four metadata
 checks passed at `c6595415`. Native execution of this private trial is unverified.
 GNU log SHA-256 `e2ead93e6f9ad60b955cae090f9e9c88f8bfa19f79ae96539043fc381ee8ca82`;
 joint audit `edd83fa4d779049542d334277b9e142cf58b3c550e2aa54fe87fe0a95e204bd1`.
+
+### Seven-carrier read grouping · 2026-12-17 · rejected
+
+Private `85feef2bb340183a84a7c7c37931c4235403d37d` changed only `forge/osc.rs`
+from `c6595415`. It grouped same-mip unwarped reads four then three before
+scalar accumulation in lane order. The independent unison test checked
+1,024 frames of stereo, phases and coherence energy against uncached table
+reads with the allocation guard, including bank, detune and direction changes.
+
+`nl1-unison-pairs-85feef2bb3` used the same pinned single-core offline probe
+as the sustained-voice trial. Release DSP tests (`forge::osc::`,
+`forge::tables::`, `published::`) passed 16/16, strict release DSP Clippy
+passed, and all 24 spectral checks and 132 stereo window hashes matched
+their requirements. Six interleaved pairs per fixture, µs per 480 frames:
+
+| Fixture | Wall medians | Paired Δ | Faster | CPU medians | Paired Δ | Faster |
+|---|---:|---:|---:|---:|---:|---:|
+| J1 | 206.526 → 216.711 | +9.258 | 0/6 | 205.856 → 216.664 | +9.923 | 0/6 |
+| Dry | 3840.173 → 3983.656 | +124.258 | 0/6 | 3814.883 → 3916.543 | +97.065 | 0/6 |
+| Heavy | 6530.399 → 6521.248 | +28.326 | 2/6 | 6413.414 → 6499.615 | +106.243 | 1/6 |
+
+The small difference between the two Heavy wall medians did not hold in
+the paired comparisons. Even the single-lane J1 control regressed, so
+these data cannot assign the slowdown solely to the seven-lane path.
+No promotion. These instrumented windows do not measure callback tails.
+Summary SHA-256 `8818988c2ab9e7215fee40c5eb5da346d078b41a7e415252df174148901c8a5a`;
+audit `e01fd9f3eef8c444da7f853c9dc6217ff5c32128040bd42049cf9e4893e88b7a`.
