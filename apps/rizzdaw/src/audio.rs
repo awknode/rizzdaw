@@ -377,7 +377,13 @@ impl Audio {
                     .map_err(|e| e.to_string())?
                     .samples_to_ticks(Samples(old.position_samples)),
             };
+            // Restore the retired driver's position *before* newer commands
+            // waiting for this frame's flush. Otherwise a pending Stop can
+            // return to play_start only to be moved back to the rolling head.
             self.transport(TransportCmd::Seek(tick));
+            if matches!(self.pending_transport.last(), Some(TransportCmd::Seek(_))) {
+                self.pending_transport.rotate_right(1);
+            }
         }
         if matches!(resume, Some((_, true)))
             && !lost
@@ -668,8 +674,6 @@ impl Audio {
 
 #[cfg(test)]
 mod tests {
-    mod replacement;
-
     use super::*;
     use rizz_audio_io::fake::FakeDevice;
     use rizz_core::params::ParamDesc;
@@ -679,6 +683,8 @@ mod tests {
         PluginInstanceId, Rgb, Ticks,
     };
     use rizz_engine::ProcessorFactory;
+
+    mod replacement;
 
     // Inject faults on the synchronous fake callback only. Unwinding is not
     // RT-safe, and is intentionally outside normal allocation guard tests.

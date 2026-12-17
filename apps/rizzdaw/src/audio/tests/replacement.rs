@@ -132,6 +132,16 @@ impl Rig {
 }
 
 #[test]
+fn replacement_restores_cursor_before_unflushed_stop() {
+    let mut rig = Rig::rolling_from(Ticks(960));
+    // The UI has queued Stop but the driver is replaced before flush.
+    rig.audio.transport(TransportCmd::Stop);
+    rig.replace();
+    rig.stays_stopped();
+    assert_eq!(rig.audio.status().position_samples, 22_050);
+}
+
+#[test]
 fn replacement_honors_stop_before_callback() {
     let mut rig = Rig::rolling();
     rig.submit(TransportCmd::Stop);
