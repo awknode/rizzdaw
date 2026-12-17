@@ -35,6 +35,36 @@
     "zip": "rizzdaw-0.9.1-eval-rebuild-0d6af6dc.zip"
   },
   "ingested_utc": "2026-12-17T23:48:39Z",
+  "interactive_triage": {
+    "additional_confirmed_defects": [
+      {
+        "id": "dirty-interchange-save-close-data-loss",
+        "severity": "high",
+        "summary": "dirty .rizz.json close -> Save -> Save As silently writes 0 files, leaves project dirty and close modal stuck because save_dialog callback returns while Transition::Close prompt is active"
+      },
+      {
+        "id": "missing-recent-relocation-stale-entry",
+        "severity": "product",
+        "summary": "relocating a missing recent adds the relocated entry but leaves the stale missing entry, contradicting intended replacement behavior"
+      },
+      {
+        "id": "positional-open-not-recorded-in-recents",
+        "severity": "product",
+        "summary": "positional startup opens and closes cleanly but leaves recents empty, so last-project startup falls back to Welcome"
+      }
+    ],
+    "ingested_utc": "2026-12-17T23:59:38Z",
+    "passing_spot_checks": [
+      "dirty title/edited indicators plus Cancel and Don't save close path",
+      "interactive Empty project template save and recents recording (1-of-6 spot-check)",
+      "recents pin/unpin/remove/clear persistence",
+      "Quick tour Escape and tour_done persistence"
+    ],
+    "qa_state": "holding for corrected usability/RC4 respin pin or exact artifact transfer",
+    "scope_boundary": "bounded pre-fix interactive triage only; non-final RC4-input evidence",
+    "source": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7825142334",
+    "studio_debug_sha256": "2f6bc2a68dba790e8ee987c3f1354e1aac46d7e0fc6e6dba5d8e7460ec315883"
+  },
   "packaged_rune_notice_file": {
     "bytes": 324416,
     "name": "THIRD_PARTY_LICENSES_RUNE.md",
@@ -74,5 +104,6 @@
   "source_revision": "0d6af6dc0121e50e90514dca86086c58b3919fc4",
   "source_tree": "4142396b0a4cd562af1f7df885e7a68a5f6721ee",
   "tool": "usability_phase1_ingest",
-  "verdict": "3 confirmed RC4-input blockers"
+  "total_confirmed_rc4_input_blockers": 6,
+  "verdict": "6 confirmed RC4-input blockers after bounded interactive triage"
 }

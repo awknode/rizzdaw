@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-17T23:56:39Z",
+    "generated_utc": "2026-12-17T23:59:38Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": "ade891149c697030cdfde09803f814e01df3aea9",
@@ -2209,13 +2209,13 @@
     },
     {
       "id": "usability-sprint-rc4-pending",
-      "title": "Usability sprint currently fails RC4-input evaluation and must be corrected, verified, and folded into exact RC4",
+      "title": "Usability sprint currently fails RC4-input evaluation with six confirmed pre-fix blockers and must be corrected, verified, and folded into exact RC4",
       "gate_type": "existing_gate",
       "status": "failed",
       "owner": "Windows Verification Agent / Windows integrator",
-      "impact": "Phase 1 exact-pin evaluation at 0d6af6dc confirmed Blank/Template startup crashes, a real tour semantic layout overflow, and incorrect packaged Rune attribution; this is pre-fix evaluation input only, not final RC4 evidence, but the usability input cannot currently pass",
-      "recommended_resolution": "Windows integrator corrects the confirmed startup and tour defects plus package notice generation/integration, declares a corrected exact usability/RC4-input pin, and obtains Windows Verification pass evidence before folding it into final RC4",
-      "required_verification": "Exact corrected pin/tree with startup matrix, capture/semantic layout, focused tests and extracted-package verification; distinguish owner eval ZIP, independent rebuilds, RC3 transfer, and final RC4 artifact identities",
+      "impact": "Phase 1/bounded triage at 0d6af6dc confirmed Blank/Template startup crashes, a real tour semantic layout overflow, incorrect packaged Rune attribution, high-severity silent dirty-close Save As data loss/modal stuck on interchange .rizz.json, stale missing-recent relocation behavior, and positional-open recents not recorded; this is pre-fix evaluation input only, not final RC4 evidence",
+      "recommended_resolution": "Windows integrator corrects the confirmed startup, tour, package-notice, dirty-close save/relocation/recents defects, declares a corrected exact usability/RC4-input pin, and obtains Windows Verification pass evidence before folding it into final RC4",
+      "required_verification": "Exact corrected pin/tree with startup matrix, capture/semantic layout, focused tests, interactive dirty-close Save As/relocation/recents verification, and extracted-package verification; distinguish owner eval ZIP, independent rebuilds, RC3 transfer, and final RC4 artifact identities",
       "evidence": [
         {
           "label": "direct owner release decisions",
@@ -2236,6 +2236,11 @@
           "label": "machine-readable Phase 1 usability ingest",
           "type": "repository",
           "path": "docs/evidence/091-usability-0d6af6dc-phase1.json"
+        },
+        {
+          "label": "Windows QA bounded pre-fix interactive triage",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7825142334"
         }
       ]
     },
