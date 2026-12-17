@@ -1,240 +1,5 @@
 use super::*;
 
-pub(super) fn flush_automation_params(
-    params: &[AtomicU64; PARAM_COUNT],
-    automation: &AutomationBlock,
-    frames: i32,
-) {
-    for (index, param) in params.iter().enumerate() {
-        // Unqueued parameters need no writeback: their final value is the same
-        // initial value already present in this generation's bank. Skipping the
-        // store is what makes a concurrent control edit impossible to overwrite.
-        // Explicit host automation remains authoritative for its described block.
-        if automation.count[index] > 0 {
-            param.store(automation.final_value(index, frames).to_bits(), Relaxed);
-        }
-    }
-}
-
-fn push_adapter(render: &mut RenderState, event: AdapterEvent) {
-    if render.adapter_events.len() < MAX_HOST_EVENTS {
-        render.adapter_events.push(event);
-    } else {
-        render.dropped_events += 1;
-    }
-}
-
-fn push_live(render: &mut RenderState, sample: u32, gate: LiveGate) {
-    if render.live_events.len() < MAX_LIVE_EVENTS {
-        render.live_events.push(LiveEvent { sample, gate });
-    } else {
-        render.dropped_events += 1;
-    }
-}
-
-impl RenderState {
-    fn note_on(&mut self, sample: u32, channel: u8, pitch: u8, note_id: i32, velocity: f32) {
-        let key = Lanes::key(channel, pitch);
-        let existing = self.lanes.lane_for(key, note_id);
-        if existing != u8::MAX {
-            let lane = existing;
-            push_live(self, sample, LiveGate::NoteOff { lane });
-            self.lanes.sustained[usize::from(lane)] = false;
-            push_live(
-                self,
-                sample,
-                LiveGate::NoteOn {
-                    lane,
-                    key: pitch,
-                    velocity,
-                },
-            );
-            return;
-        }
-        let (lane, victim) = self.lanes.allocate(key, note_id);
-        if victim == Some(lane) {
-            push_live(self, sample, LiveGate::NoteOff { lane });
-        }
-        self.lanes.sustained[usize::from(lane)] = false;
-        push_live(
-            self,
-            sample,
-            LiveGate::NoteOn {
-                lane,
-                key: pitch,
-                velocity,
-            },
-        );
-    }
-
-    fn note_off(&mut self, sample: u32, channel: u8, pitch: u8, note_id: i32) {
-        let key = Lanes::key(channel, pitch);
-        let lane = self.lanes.lane_for(key, note_id);
-        if lane == u8::MAX {
-            return;
-        }
-        if self.lanes.sustain {
-            self.lanes.sustained[usize::from(lane)] = true;
-            // The key is no longer held even though the lane's release is
-            // deferred. Retriggering the same key must allocate another lane
-            // instead of cutting off the sustained voice.
-            if self.lanes.key_lane[key] == lane {
-                self.lanes.key_lane[key] = u8::MAX;
-            }
-        } else {
-            self.lanes.release_lane(lane);
-            push_live(self, sample, LiveGate::NoteOff { lane });
-        }
-    }
-
-    fn sustain(&mut self, sample: u32, on: bool) {
-        self.lanes.sustain = on;
-        if on {
-            return;
-        }
-        for lane in 0..32u8 {
-            if !self.lanes.sustained[usize::from(lane)] {
-                continue;
-            }
-            self.lanes.sustained[usize::from(lane)] = false;
-            let key = self.lanes.lane_key[usize::from(lane)];
-            if key != u16::MAX {
-                if self.lanes.key_lane[usize::from(key).min(2047)] == lane {
-                    self.lanes.key_lane[usize::from(key).min(2047)] = u8::MAX;
-                }
-                self.lanes.lane_key[usize::from(lane)] = u16::MAX;
-                self.lanes.lane_note_id[usize::from(lane)] = -1;
-            }
-            push_live(self, sample, LiveGate::NoteOff { lane });
-        }
-    }
-
-    fn all_notes_off(&mut self, sample: u32) {
-        for lane in 0..32u8 {
-            if self.lanes.lane_key[usize::from(lane)] == u16::MAX {
-                continue;
-            }
-            if self.lanes.sustain {
-                self.lanes.sustained[usize::from(lane)] = true;
-                let key = self.lanes.lane_key[usize::from(lane)];
-                if self.lanes.key_lane[usize::from(key).min(2047)] == lane {
-                    self.lanes.key_lane[usize::from(key).min(2047)] = u8::MAX;
-                }
-            } else {
-                self.lanes.release_lane(lane);
-                push_live(self, sample, LiveGate::NoteOff { lane });
-            }
-        }
-    }
-
-    fn panic(&mut self, sample: u32) {
-        self.lanes.clear();
-        push_live(self, sample, LiveGate::Panic);
-    }
-
-    fn control_events(&mut self, frames: i32) {
-        self.control_events.clear();
-        let automation = &self.automation;
-        let initial_sustain = automation.initial[SUSTAIN] >= 0.5;
-        let mut sustain = self.lanes.sustain;
-        if initial_sustain != sustain {
-            self.control_events.push(AdapterEvent::Sustain {
-                sample: 0,
-                on: initial_sustain,
-            });
-            sustain = initial_sustain;
-        }
-        for &(offset, value) in automation.points[SUSTAIN][..automation.count[SUSTAIN]].iter() {
-            let on = value >= 0.5;
-            if on != sustain {
-                if self.control_events.len() < MAX_CONTROL_EVENTS {
-                    self.control_events.push(AdapterEvent::Sustain {
-                        sample: offset as u32,
-                        on,
-                    });
-                }
-                sustain = on;
-            }
-        }
-        let initial_all_notes = automation.initial[ALL_NOTES_OFF] >= 0.5;
-        if initial_all_notes && !self.all_notes_level {
-            self.control_events
-                .push(AdapterEvent::AllNotesOff { sample: 0 });
-        }
-        for &(offset, _) in
-            automation.points[ALL_NOTES_OFF][..automation.count[ALL_NOTES_OFF]].iter()
-        {
-            // Like all-sound-off, MIDI all-notes-off conventionally carries
-            // value zero. Explicit points are momentary triggers.
-            if self.control_events.len() < MAX_CONTROL_EVENTS {
-                self.control_events.push(AdapterEvent::AllNotesOff {
-                    sample: offset as u32,
-                });
-            }
-        }
-        let initial_panic = automation.initial[PANIC] >= 0.5;
-        if initial_panic && !self.panic_level {
-            self.control_events.push(AdapterEvent::Panic { sample: 0 });
-        }
-        for &(offset, _) in automation.points[PANIC][..automation.count[PANIC]].iter() {
-            // MIDI all-notes-off/all-sound-off conventionally carries value
-            // zero. As a momentary action, every explicit host point is the
-            // trigger; the parameter value is only edge-compatible state for
-            // direct controller writes.
-            if self.control_events.len() < MAX_CONTROL_EVENTS {
-                self.control_events.push(AdapterEvent::Panic {
-                    sample: offset as u32,
-                });
-            }
-        }
-        self.control_events
-            .sort_unstable_by_key(|e| (e.sample(), matches!(e, AdapterEvent::Panic { .. }) as u8));
-        self.control_events.retain(|e| (e.sample() as i32) < frames);
-    }
-
-    pub(super) fn merge_and_convert(&mut self, frames: i32) {
-        self.control_events(frames);
-        self.live_events.clear();
-        let mut host = 0;
-        let mut control = 0;
-        while host < self.adapter_events.len() || control < self.control_events.len() {
-            let use_control = match (
-                self.adapter_events.get(host),
-                self.control_events.get(control),
-            ) {
-                (Some(h), Some(c)) => c.sample() <= h.sample(),
-                (None, Some(_)) => true,
-                _ => false,
-            };
-            let event = if use_control {
-                control += 1;
-                self.control_events[control - 1]
-            } else {
-                host += 1;
-                self.adapter_events[host - 1]
-            };
-            match event {
-                AdapterEvent::NoteOn {
-                    sample,
-                    channel,
-                    pitch,
-                    note_id,
-                    velocity,
-                } => self.note_on(sample, channel, pitch, note_id, velocity),
-                AdapterEvent::NoteOff {
-                    sample,
-                    channel,
-                    pitch,
-                    note_id,
-                } => self.note_off(sample, channel, pitch, note_id),
-                AdapterEvent::Sustain { sample, on } => self.sustain(sample, on),
-                AdapterEvent::AllNotesOff { sample } => self.all_notes_off(sample),
-                AdapterEvent::Panic { sample } => self.panic(sample),
-            }
-        }
-    }
-}
-
 unsafe fn parse_automation(
     changes: *mut IParameterChanges,
     automation: &mut AutomationBlock,
@@ -453,17 +218,10 @@ impl IAudioProcessorTrait for Plugin {
             return kInvalidArgument;
         }
         self.apply_published();
-        let generation = unsafe { &mut *self.generation.get() };
+        let generation = unsafe { self.exchange.generation_mut() };
         let params = &generation.params.values;
         let render = &mut generation.render;
-        let reset_generation = self.reset_generation.load(Relaxed);
-        if render.reset_generation != reset_generation {
-            render.lanes.clear();
-            if let Some(node) = &mut render.node {
-                node.reset_live();
-            }
-            render.reset_generation = reset_generation;
-        }
+        render.apply_reset_generation(self.exchange.live_reset_generation());
         if frames == 0 {
             // Hosts may flush parameter queues with a zero-frame, bufferless
             // process call. Consume that queue without requiring audio buses.
@@ -476,12 +234,8 @@ impl IAudioProcessorTrait for Plugin {
             // there is no audio frame on which they could otherwise be redelivered.
             render.adapter_events.clear();
             render.merge_and_convert(1);
-            if let Some(node) = &mut render.node {
-                node.apply_live_events(&render.live_events);
-            }
-            render.live_events.clear();
-            render.all_notes_level = render.automation.final_value(ALL_NOTES_OFF, 0) >= 0.5;
-            render.panic_level = render.automation.final_value(PANIC, 0) >= 0.5;
+            render.apply_merged_live_events();
+            render.finish_control_levels(0);
             return kResultOk;
         }
         let Some((left_ptr, right_ptr)) = (unsafe { stereo_output(data) }) else {
@@ -514,18 +268,9 @@ impl IAudioProcessorTrait for Plugin {
             render.adapter_events.clear();
         }
         // Host event lists are expected to be ordered, but do not trust that
-        // contract in the render path. This stable insertion sort is bounded
-        // by MAX_HOST_EVENTS and preserves same-sample ordering without the
-        // allocation permitted inside Rust's stable sort.
-        for index in 1..render.adapter_events.len() {
-            let event = render.adapter_events[index];
-            let mut place = index;
-            while place > 0 && render.adapter_events[place - 1].sample() > event.sample() {
-                render.adapter_events[place] = render.adapter_events[place - 1];
-                place -= 1;
-            }
-            render.adapter_events[place] = event;
-        }
+        // contract in the render path. The shared bounded ordering preserves
+        // same-sample input order without allocation.
+        render.sort_adapter_events();
         render.merge_and_convert(frames);
 
         let context = unsafe { data.processContext.as_ref() };
@@ -549,27 +294,13 @@ impl IAudioProcessorTrait for Plugin {
                 node.set_live_tempo(context.tempo);
             }
         }
-        for (index, position) in render.positions[..len].iter_mut().enumerate() {
-            *position = base + index as i64;
-        }
-        render.frame = base + i64::from(frames);
-
-        let Some(node) = &mut render.node else {
+        if !render.render_live_block(base, left, right) {
             left.fill(0.);
             right.fill(0.);
             return kResultFalse;
-        };
-        let mut hook = ControlHook::new(&render.automation);
-        node.render_live(
-            &render.positions[..len],
-            &render.live_events,
-            left,
-            right,
-            &mut hook,
-        );
+        }
         flush_automation_params(params, &render.automation, frames);
-        render.all_notes_level = render.automation.final_value(ALL_NOTES_OFF, frames) >= 0.5;
-        render.panic_level = render.automation.final_value(PANIC, frames) >= 0.5;
+        render.finish_control_levels(frames);
         unsafe { (*data.outputs).silenceFlags = 0 };
         kResultOk
     }

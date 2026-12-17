@@ -3,26 +3,23 @@
 //! only the host ABI, MIDI identity mapping, state persistence and scheduling.
 #![cfg_attr(windows, allow(clippy::unnecessary_cast))]
 
-use rizz_core::{ConstantTempoMap, TempoBpm};
-use rizz_dsp::forge::{
-    params::DESCRIPTORS,
-    presets,
-    recipes::{self, CATALOG_VERSION},
-};
+use rizz_dsp::forge::{params::DESCRIPTORS, presets};
 use rizz_engine::{
-    forge_node::{ForgeNode, Hooks, LiveEvent, LiveGate},
-    forge_patch::{RecipeBanks, table_references},
+    forge_live::{
+        AdapterEvent, ALL_NOTES_OFF, AutomationBlock, BEND, ControlState, Generation,
+        GenerationExchange, MAX_HOST_EVENTS, MAX_POINTS, PANIC, PARAM_COUNT, PRESSURE, PROGRAM,
+        ParameterBank, RecipeStateClass, RenderState, SUSTAIN, WHEEL, decode_session_state,
+        default_normalized, encode_session_state, factory_patch, flush_automation_params,
+        normalized, normalized_program, patch_parameters, program_count,
+        program_index_for_normalized, program_steps, push_adapter,
+    },
 };
 use std::{
-    cell::UnsafeCell,
     ffi::c_void,
     ptr::null_mut,
     sync::{
         Arc, Mutex,
-        atomic::{
-            AtomicBool, AtomicPtr, AtomicU32, AtomicU64,
-            Ordering::{AcqRel, Acquire, Relaxed, Release},
-        },
+        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
     },
 };
 use vst3::{Class, ComPtr, ComRef, ComWrapper, Steinberg::Vst::*, Steinberg::*, uid};
@@ -55,19 +52,7 @@ const ID_ALL_NOTES_OFF: ParamID = 0x4647_0105;
 const ID_PANIC: ParamID = 0x4647_0106;
 const ID_PROGRAM_CHANGE: ParamID = 0x4647_0107;
 
-const WHEEL: usize = 7;
-const PRESSURE: usize = 8;
-const BEND: usize = 9;
-const SUSTAIN: usize = 10;
-const ALL_NOTES_OFF: usize = 11;
-const PANIC: usize = 12;
-const PROGRAM: usize = 13;
-const PARAM_COUNT: usize = 14;
 const PROGRAM_LIST_ID: ProgramListID = 0;
-const MAX_POINTS: usize = 128;
-const MAX_HOST_EVENTS: usize = 256;
-const MAX_CONTROL_EVENTS: usize = 128;
-const MAX_LIVE_EVENTS: usize = 512;
 
 const PARAM_IDS: [ParamID; PARAM_COUNT] = [
     ID_FILTER1_CUTOFF,
@@ -106,474 +91,6 @@ fn wide(s: &str) -> String128 {
     buf
 }
 
-fn normalized(index: usize, value: f64) -> f64 {
-    if value.is_finite() {
-        value.clamp(0.0, 1.0)
-    } else {
-        default_normalized(index)
-    }
-}
-
-fn program_count() -> usize {
-    presets::ALL.len()
-}
-
-fn program_steps() -> i32 {
-    program_count().saturating_sub(1) as i32
-}
-
-fn normalized_program(index: usize) -> f64 {
-    if program_count() <= 1 {
-        0.
-    } else {
-        index as f64 / program_steps() as f64
-    }
-}
-
-fn program_index_for_normalized(value: f64) -> usize {
-    if !value.is_finite() || program_count() == 0 {
-        return 0;
-    }
-    ((value.clamp(0., 1.) * program_steps() as f64).round() as usize)
-        .min(program_count().saturating_sub(1))
-}
-
-fn factory_program_index() -> usize {
-    presets::ALL
-        .iter()
-        .position(|preset| preset.name == "Wobble 1/8T")
-        .unwrap_or(0)
-}
-
-fn default_normalized(index: usize) -> f64 {
-    match index {
-        0..=6 => DESCRIPTORS[index]
-            .normalize(f64::from(DESCRIPTORS[index].default))
-            .unwrap_or(0.),
-        BEND => 0.5,
-        PROGRAM => normalized_program(factory_program_index()),
-        _ => 0.,
-    }
-}
-
-fn patch_parameters(raw: &str) -> [f64; PARAM_COUNT] {
-    let mut values = std::array::from_fn(default_normalized);
-    if let Ok(json) = serde_json::from_str::<serde_json::Value>(raw) {
-        if let Some(program) = json
-            .get("preset")
-            .and_then(|v| v.as_str())
-            .and_then(|name| presets::ALL.iter().position(|preset| preset.name == name))
-        {
-            values[PROGRAM] = normalized_program(program);
-        }
-        if let Some(set) = json.get("set").and_then(|v| v.as_object()) {
-            for index in 0..7 {
-                if let Some(value) = set
-                    .get(DESCRIPTORS[index].key)
-                    .and_then(|v| v.as_f64())
-                    .filter(|v| (0.0..=1.0).contains(v))
-                {
-                    values[index] = value;
-                }
-            }
-        }
-    }
-    values
-}
-
-fn factory_patch() -> String {
-    presets::find("Wobble 1/8T")
-        .expect("canonical factory preset")
-        .patch_json()
-}
-
-struct AutomationBlock {
-    points: [[(i32, f64); MAX_POINTS]; PARAM_COUNT],
-    count: [usize; PARAM_COUNT],
-    initial: [f64; PARAM_COUNT],
-}
-
-impl AutomationBlock {
-    fn new() -> Self {
-        Self {
-            points: [[(0, 0.); MAX_POINTS]; PARAM_COUNT],
-            count: [0; PARAM_COUNT],
-            initial: [0.; PARAM_COUNT],
-        }
-    }
-
-    fn reset(&mut self, params: &[AtomicU64; PARAM_COUNT]) {
-        self.count = [0; PARAM_COUNT];
-        self.initial = std::array::from_fn(|i| f64::from_bits(params[i].load(Relaxed)));
-    }
-
-    fn push(&mut self, index: usize, offset: i32, value: f64, frames: i32) {
-        if self.count[index] < MAX_POINTS
-            && (0..frames.max(1)).contains(&offset)
-            && (0.0..=1.0).contains(&value)
-        {
-            self.points[index][self.count[index]] = (offset, value);
-            self.count[index] += 1;
-        }
-    }
-
-    fn value_at(&self, index: usize, frame: i32) -> f64 {
-        let count = self.count[index];
-        let valid = &self.points[index][..count];
-        let mut previous = (-1, self.initial[index]);
-        for &(offset, value) in valid.iter().take_while(|p| p.0 <= frame) {
-            previous = (offset, value);
-        }
-        let Some(&(end, target)) = valid.iter().find(|p| p.0 > frame) else {
-            return previous.1;
-        };
-        let (start, value) = previous;
-        if end == start {
-            target
-        } else {
-            value + (target - value) * f64::from(frame - start) / f64::from(end - start)
-        }
-    }
-
-    fn final_value(&self, index: usize, frames: i32) -> f64 {
-        self.value_at(index, frames.saturating_sub(1).max(0))
-    }
-}
-
-struct ControlHook<'a> {
-    automation: &'a AutomationBlock,
-    cursors: [usize; PARAM_COUNT],
-    previous: [(i32, f64); PARAM_COUNT],
-    frame: i32,
-}
-
-impl<'a> ControlHook<'a> {
-    fn new(automation: &'a AutomationBlock) -> Self {
-        Self {
-            automation,
-            cursors: [0; PARAM_COUNT],
-            previous: std::array::from_fn(|i| (-1, automation.initial[i])),
-            frame: 0,
-        }
-    }
-
-    fn value(&mut self, index: usize, frame: i32) -> f64 {
-        let count = self.automation.count[index];
-        while self.cursors[index] < count
-            && self.automation.points[index][self.cursors[index]].0 <= frame
-        {
-            self.previous[index] = self.automation.points[index][self.cursors[index]];
-            self.cursors[index] += 1;
-        }
-        let (start, value) = self.previous[index];
-        if self.cursors[index] < count {
-            let (end, target) = self.automation.points[index][self.cursors[index]];
-            if end != start {
-                return value
-                    + (target - value) * f64::from(frame - start) / f64::from(end - start);
-            }
-        }
-        value
-    }
-}
-
-impl Hooks for ControlHook<'_> {
-    fn controls(&mut self, inputs: &mut [rizz_dsp::forge::matrix::TrackInput; 7]) {
-        let frame = self.frame;
-        for (index, input) in inputs.iter_mut().enumerate().take(7) {
-            let x = self.value(index, frame);
-            if let Some(plain) = DESCRIPTORS[index].denormalize(x) {
-                // Canonical patch binding stores these controls as f32 DSP values.
-                // Quantize the host plain value through the same representation;
-                // otherwise an untouched factory patch would differ numerically
-                // between native Forge and the adapter.
-                input.base_plain = f64::from(plain as f32);
-                input.offset = 0.;
-            }
-        }
-        self.frame += 1;
-    }
-
-    fn performance(&mut self) -> [f32; 3] {
-        let frame = self.frame.saturating_sub(1);
-        [
-            self.value(WHEEL, frame) as f32,
-            (self.value(BEND, frame) * 2. - 1.) as f32,
-            self.value(PRESSURE, frame) as f32,
-        ]
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-enum AdapterEvent {
-    NoteOn {
-        sample: u32,
-        channel: u8,
-        pitch: u8,
-        note_id: i32,
-        velocity: f32,
-    },
-    NoteOff {
-        sample: u32,
-        channel: u8,
-        pitch: u8,
-        note_id: i32,
-    },
-    Sustain {
-        sample: u32,
-        on: bool,
-    },
-    AllNotesOff {
-        sample: u32,
-    },
-    Panic {
-        sample: u32,
-    },
-}
-
-impl AdapterEvent {
-    fn sample(self) -> u32 {
-        match self {
-            Self::NoteOn { sample, .. }
-            | Self::NoteOff { sample, .. }
-            | Self::Sustain { sample, .. }
-            | Self::AllNotesOff { sample }
-            | Self::Panic { sample } => sample,
-        }
-    }
-}
-
-struct Lanes {
-    key_lane: [u8; 2048],
-    lane_key: [u16; 32],
-    lane_note_id: [i32; 32],
-    lane_age: [u64; 32],
-    sustained: [bool; 32],
-    sustain: bool,
-    serial: u64,
-}
-
-impl Lanes {
-    fn new() -> Self {
-        Self {
-            key_lane: [u8::MAX; 2048],
-            lane_key: [u16::MAX; 32],
-            lane_note_id: [-1; 32],
-            lane_age: [0; 32],
-            sustained: [false; 32],
-            sustain: false,
-            serial: 0,
-        }
-    }
-
-    fn key(channel: u8, pitch: u8) -> usize {
-        usize::from(channel.min(15)) * 128 + usize::from(pitch.min(127))
-    }
-
-    fn clear(&mut self) {
-        self.key_lane.fill(u8::MAX);
-        self.lane_key.fill(u16::MAX);
-        self.lane_note_id.fill(-1);
-        self.sustained.fill(false);
-    }
-
-    fn lane_for(&self, key: usize, note_id: i32) -> u8 {
-        if note_id >= 0 {
-            return (0..32)
-                .find(|&lane| {
-                    self.lane_key[lane] == key as u16 && self.lane_note_id[lane] == note_id
-                })
-                .map_or(u8::MAX, |lane| lane as u8);
-        }
-        self.key_lane[key]
-    }
-
-    fn release_lane(&mut self, lane: u8) {
-        let key = self.lane_key[usize::from(lane)];
-        if key != u16::MAX {
-            let key = usize::from(key).min(2047);
-            if self.key_lane[key] == lane {
-                self.key_lane[key] = u8::MAX;
-            }
-        }
-        self.lane_key[usize::from(lane)] = u16::MAX;
-        self.lane_note_id[usize::from(lane)] = -1;
-    }
-
-    fn allocate(&mut self, key: usize, note_id: i32) -> (u8, Option<u8>) {
-        self.serial = self.serial.wrapping_add(1);
-        let lane = if let Some(free) = self.lane_key.iter().position(|&k| k == u16::MAX) {
-            free as u8
-        } else {
-            self.lane_age
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, age)| **age)
-                .map(|(lane, _)| lane as u8)
-                .unwrap_or(0)
-        };
-        let old = (self.lane_key[usize::from(lane)] != u16::MAX).then_some(lane);
-        if let Some(old_key) = self
-            .lane_key
-            .get(usize::from(lane))
-            .copied()
-            .filter(|&k| k != u16::MAX)
-        {
-            let old_key = usize::from(old_key).min(2047);
-            if self.key_lane[old_key] == lane {
-                self.key_lane[old_key] = u8::MAX;
-            }
-        }
-        self.lane_key[usize::from(lane)] = key as u16;
-        self.lane_note_id[usize::from(lane)] = note_id;
-        self.lane_age[usize::from(lane)] = self.serial;
-        self.key_lane[key] = lane;
-        (lane, old)
-    }
-}
-
-struct RenderState {
-    node: Option<ForgeNode>,
-    positions: Vec<i64>,
-    adapter_events: Vec<AdapterEvent>,
-    control_events: Vec<AdapterEvent>,
-    live_events: Vec<LiveEvent>,
-    automation: AutomationBlock,
-    lanes: Lanes,
-    all_notes_level: bool,
-    panic_level: bool,
-    frame: i64,
-    dropped_events: u64,
-    reset_generation: u64,
-}
-
-impl RenderState {
-    fn new() -> Self {
-        Self {
-            node: None,
-            positions: Vec::new(),
-            adapter_events: Vec::with_capacity(MAX_HOST_EVENTS),
-            control_events: Vec::with_capacity(MAX_CONTROL_EVENTS),
-            live_events: Vec::with_capacity(MAX_LIVE_EVENTS),
-            automation: AutomationBlock::new(),
-            lanes: Lanes::new(),
-            all_notes_level: false,
-            panic_level: false,
-            frame: 0,
-            dropped_events: 0,
-            reset_generation: 0,
-        }
-    }
-
-    fn prepared(node: ForgeNode, maxblock: usize) -> Self {
-        let mut state = Self::new();
-        state.node = Some(node);
-        state.positions.resize(maxblock, 0);
-        state
-    }
-}
-
-/// One host-visible parameter bank. A bank belongs to exactly one prepared
-/// render generation. Audio automation writeback uses the bank captured with
-/// the active render at the block boundary, so writes belonging to an outgoing
-/// generation can never reach its replacement.
-struct ParameterBank {
-    values: [AtomicU64; PARAM_COUNT],
-}
-
-impl ParameterBank {
-    fn new(values: [f64; PARAM_COUNT]) -> Self {
-        Self {
-            values: std::array::from_fn(|index| {
-                AtomicU64::new(normalized(index, values[index]).to_bits())
-            }),
-        }
-    }
-}
-
-/// Render state and its matching parameter bank are transferred as one
-/// generation. Control preparation owns the box until publication; after the
-/// block-boundary swap the audio callback owns it until retirement.
-struct Generation {
-    render: RenderState,
-    params: Arc<ParameterBank>,
-}
-
-impl Generation {
-    fn with_bank(params: Arc<ParameterBank>) -> Self {
-        Self {
-            render: RenderState::new(),
-            params,
-        }
-    }
-
-    fn new(values: [f64; PARAM_COUNT]) -> Self {
-        Self::with_bank(Arc::new(ParameterBank::new(values)))
-    }
-
-    fn prepared(node: ForgeNode, maxblock: usize, values: [f64; PARAM_COUNT]) -> Self {
-        Self {
-            render: RenderState::prepared(node, maxblock),
-            params: Arc::new(ParameterBank::new(values)),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RecipeStateClass {
-    /// State carried exact portable recipe identities matching this catalog.
-    Exact,
-    /// Older state omitted the complete recipe identity object. It may load
-    /// for compatibility, but exact sonic parity must not be inferred from
-    /// recipe names alone.
-    Legacy,
-}
-
-struct ControlState {
-    patch_json: String,
-    current_params: Arc<ParameterBank>,
-    banks: RecipeBanks,
-    sample_rate: u32,
-    maxblock: usize,
-    dirty: bool,
-    recipe_state: RecipeStateClass,
-}
-
-impl ControlState {
-    fn new(current_params: Arc<ParameterBank>) -> Self {
-        Self {
-            patch_json: factory_patch(),
-            current_params,
-            banks: RecipeBanks::default(),
-            sample_rate: 0,
-            maxblock: 0,
-            dirty: true,
-            recipe_state: RecipeStateClass::Exact,
-        }
-    }
-
-    fn prepare_generation(
-        &mut self,
-        patch_json: &str,
-        values: [f64; PARAM_COUNT],
-    ) -> Result<Box<Generation>, ()> {
-        // Validate through the canonical binder even when audio setup has not
-        // yet provided a render configuration. A renderless pre-setup generation
-        // must never make an invalid patch current.
-        let patch = self.banks.bind(patch_json).map_err(|_| ())?;
-        if self.sample_rate == 0 || self.maxblock == 0 {
-            // State restore and preset selection remain valid before audio setup.
-            // Publish their parameter bank in a renderless generation; setupProcessing
-            // later prepares the matching render while preserving those values.
-            return Ok(Box::new(Generation::new(values)));
-        }
-        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, self.sample_rate).map_err(|_| ())?;
-        let node = ForgeNode::prepare(map, patch, &[]).map_err(|_| ())?;
-        self.dirty = false;
-        Ok(Box::new(Generation::prepared(node, self.maxblock, values)))
-    }
-}
-
 struct Plugin {
     // Control data is mutable only off the audio callback. The mutex is never
     // taken by `process`. It serializes patch preparation with host-visible
@@ -581,13 +98,9 @@ struct Plugin {
     control: Mutex<ControlState>,
     // Host edit handler is used only by control/UI threads, never by audio.
     component_handler: Mutex<Option<ComPtr<IComponentHandler>>>,
-    // Audio-owned generation. VST3 host process calls are serialized; the
-    // control thread never touches this cell and only hands off fully prepared
-    // replacements through `published`.
-    generation: UnsafeCell<Generation>,
-    published: AtomicPtr<Generation>,
-    retired: [AtomicPtr<Generation>; 2],
-    reset_generation: AtomicU64,
+    // Host-neutral audio-owned generation exchange. VST3 host process calls
+    // are serialized; control hands off fully prepared replacements only.
+    exchange: GenerationExchange,
     events_in: AtomicBool,
     audio_out: AtomicBool,
     active: AtomicBool,
@@ -611,10 +124,7 @@ impl Plugin {
                 ..ControlState::new(bank.clone())
             }),
             component_handler: Mutex::new(None),
-            generation: UnsafeCell::new(Generation::with_bank(bank)),
-            published: AtomicPtr::new(null_mut()),
-            retired: [AtomicPtr::new(null_mut()), AtomicPtr::new(null_mut())],
-            reset_generation: AtomicU64::new(0),
+            exchange: GenerationExchange::new(Generation::with_bank(bank)),
             events_in: AtomicBool::new(true),
             audio_out: AtomicBool::new(true),
             active: AtomicBool::new(false),
@@ -636,48 +146,19 @@ impl Plugin {
     /// bank changes immediately, while audio adopts the matching render and
     /// bank together at the next block boundary.
     fn publish_generation(&self, control: &mut ControlState, prepared: Box<Generation>) {
-        control.current_params = prepared.params.clone();
-        let old = self.published.swap(Box::into_raw(prepared), AcqRel);
-        if !old.is_null() {
-            drop(unsafe { Box::from_raw(old) });
-        }
+        self.exchange.publish(control, prepared);
     }
 
     /// Reclaim audio-retired states on a control thread. This is the only
     /// place heavyweight render resources are destroyed after a handoff.
     fn reclaim_retired(&self) {
-        for slot in &self.retired {
-            let old = slot.swap(null_mut(), Acquire);
-            if !old.is_null() {
-                drop(unsafe { Box::from_raw(old) });
-            }
-        }
+        self.exchange.reclaim_retired();
     }
 
-    /// Apply a prepared state at an audio block boundary. Moves are bytewise
-    /// ownership transfers: no heap allocation, and the old heavyweight state
-    /// is queued for control-thread retirement rather than dropped here.
+    /// Apply a prepared state at an audio block boundary through the shared
+    /// host-neutral exchange.
     fn apply_published(&self) {
-        let prepared = self.published.swap(null_mut(), Acquire);
-        if prepared.is_null() {
-            return;
-        }
-        let mut prepared = unsafe { Box::from_raw(prepared) };
-        unsafe { std::ptr::swap(self.generation.get(), &mut *prepared) };
-        let old = Box::into_raw(prepared);
-        for slot in &self.retired {
-            if slot
-                .compare_exchange(null_mut(), old, Release, Acquire)
-                .is_ok()
-            {
-                return;
-            }
-        }
-        // The two-slot retirement ring cannot fill while control operations
-        // are serialized and reclaim before publishing. If a nonconforming
-        // host violates that threading contract, leak the shell rather than
-        // deallocating heavyweight DSP state in the audio callback.
-        std::mem::forget(unsafe { Box::from_raw(old) });
+        unsafe { self.exchange.apply_published() };
     }
 
     /// Begin a host automation gesture for a live host-backed parameter.
@@ -748,7 +229,7 @@ impl Plugin {
     }
 
     fn request_live_reset(&self) {
-        self.reset_generation.fetch_add(1, Relaxed);
+        self.exchange.request_live_reset();
     }
 }
 
@@ -773,10 +254,7 @@ impl IPluginBaseTrait for Plugin {
         *self.component_handler.lock().unwrap() = None;
         let _control = self.control.lock();
         self.reclaim_retired();
-        let published = self.published.swap(null_mut(), Acquire);
-        if !published.is_null() {
-            drop(unsafe { Box::from_raw(published) });
-        }
+        self.exchange.drop_published();
         kResultOk
     }
 }

@@ -1,6 +1,14 @@
 use super::*;
+use rizz_core::{ConstantTempoMap, TempoBpm};
+use rizz_dsp::forge::recipes;
+use rizz_engine::{
+    forge_live::ControlHook,
+    forge_node::{ForgeNode, LiveEvent, LiveGate},
+    forge_patch::{RecipeBanks, table_references},
+};
 use std::cell::{Cell, RefCell};
 use std::mem::zeroed;
+use std::sync::atomic::AtomicU64;
 use std::time::{Duration, Instant};
 
 #[global_allocator]
@@ -1336,7 +1344,7 @@ fn automation_flush_preserves_mid_block_control_write_without_queued_point() {
     // at all, so no interleaving can overwrite the gesture; it becomes the next
     // block's baseline.
     params[index].store(0.8f64.to_bits(), Relaxed);
-    super::processor::flush_automation_params(&params, &automation, 128);
+    crate::flush_automation_params(&params, &automation, 128);
     assert_eq!(f64::from_bits(params[index].load(Relaxed)), 0.8);
 
     // Explicit host automation still wins for the block it describes.
@@ -1344,7 +1352,7 @@ fn automation_flush_preserves_mid_block_control_write_without_queued_point() {
     automation.reset(&params);
     automation.push(index, 0, 0.9, 128);
     params[index].store(0.8f64.to_bits(), Relaxed);
-    super::processor::flush_automation_params(&params, &automation, 128);
+    crate::flush_automation_params(&params, &automation, 128);
     assert_eq!(f64::from_bits(params[index].load(Relaxed)), 0.9);
 }
 
@@ -1353,7 +1361,7 @@ fn replacement_generation_never_receives_outgoing_automation_writeback() {
     for frames in [0, 128] {
         let plugin = ComWrapper::new(Plugin::new());
         let index = param_index(ID_FILTER1_CUTOFF).unwrap();
-        let outgoing = unsafe { &*plugin.generation.get() }.params.clone();
+        let outgoing = unsafe { plugin.exchange.generation() }.params.clone();
         let mut automation = AutomationBlock::new();
         automation.reset(&outgoing.values);
         automation.push(index, 0, 0.9375, frames);
@@ -1368,7 +1376,7 @@ fn replacement_generation_never_receives_outgoing_automation_writeback() {
         // generation even before audio reaches the swap boundary.
         assert_eq!(plugin.host_perform_edit(index, 0.62), kResultFalse);
 
-        super::processor::flush_automation_params(&outgoing.values, &automation, frames);
+        crate::flush_automation_params(&outgoing.values, &automation, frames);
         assert_eq!(f64::from_bits(outgoing.values[index].load(Relaxed)), 0.9375);
         assert_ne!(0.62, 0.9375);
         assert_eq!(
@@ -1824,7 +1832,7 @@ fn prepared_handoff_is_applied_on_callback_and_retired_off_callback() {
         setup.maxSamplesPerBlock = 256;
         setup.sampleRate = 48000.;
         assert_eq!(plugin.setupProcessing(&mut setup), kResultOk);
-        assert!(!plugin.published.load(Relaxed).is_null());
+        assert!(plugin.exchange.has_published());
         assert_eq!(plugin.setActive(1), kResultOk);
         assert_eq!(plugin.setProcessing(1), kResultOk);
         let events = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
@@ -1845,25 +1853,16 @@ fn prepared_handoff_is_applied_on_callback_and_retired_off_callback() {
         rizz_engine::alloc_guard::assert_no_alloc(|| {
             assert_eq!(plugin.process(&mut data), kResultOk);
         });
-        assert!(plugin.published.load(Relaxed).is_null());
+        assert!(!plugin.exchange.has_published());
         assert_eq!(
-            plugin
-                .retired
-                .iter()
-                .filter(|slot| !slot.load(Relaxed).is_null())
-                .count(),
+            plugin.exchange.retired_count(),
             1,
             "exactly one outgoing generation awaited retirement"
         );
         assert_eq!(plugin.setProcessing(0), kResultOk);
         assert_eq!(plugin.setActive(0), kResultOk);
         assert_eq!(plugin.terminate(), kResultOk);
-        assert!(
-            plugin
-                .retired
-                .iter()
-                .all(|slot| slot.load(Relaxed).is_null())
-        );
+        assert_eq!(plugin.exchange.retired_count(), 0);
     }
 }
 
