@@ -1,6 +1,10 @@
 //! A session binding for the shared editor. A view change may hide a draft,
 //! but it can never retarget it or submit it to a different document.
-use super::{Studio, controls, fx, matrix};
+use super::{
+    Studio, controls,
+    dock::{self, Dock, Gesture},
+    fx, matrix,
+};
 use rizz_core::{Document, TrackId};
 use rizz_dsp::forge::presets;
 use rizz_vm::forge::{Draft, Mapping, Preset, Target, WOBBLE_RATES};
@@ -32,8 +36,7 @@ fn choose_page(s: &mut Studio, target: Target, page: Page, tx: &mut rune::Tx) {
         && e.draft.target() == target
     {
         e.page = page;
-        tx.focus(page.key(), true);
-        tx.instant();
+        dock::focus(s, tx, page.key());
     }
 }
 
@@ -126,6 +129,7 @@ pub(super) fn open(s: &mut Studio, target: Target, cutoff: Option<f32>) {
     };
     s.forge.controls = Default::default();
     s.forge.matrix = Default::default();
+    s.forge.dock_cursor = None;
     s.forge.editor = Some(Editor {
         mappings: presets::find(draft.name())
             .map(mappings)
@@ -181,6 +185,7 @@ pub(crate) fn select_for_editor(s: &mut Studio, track: TrackId, name: &str) -> b
             e.page = Page::Sound;
             s.forge.controls = Default::default();
             s.forge.matrix = Default::default();
+            s.forge.dock_cursor = None;
             super::reveal(s);
         }
     }
@@ -253,6 +258,7 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
     let target = e.draft.target();
     let current = e.current(s);
     let ready = e.writable(s, target);
+    let dock = Dock::new(s, e.page.key(), t.accent);
     let mut tabs = row().center_y().gap(4.);
     let pages = [
         (Page::Sound, "Sound"),
@@ -260,21 +266,30 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         (Page::Perform, "Perform"),
     ];
     for (index, (page, name)) in pages.into_iter().enumerate() {
+        let select = move |s: &mut Studio, delta: isize, tx: &mut rune::Tx| {
+            let next = (index as isize + delta).rem_euclid(pages.len() as isize) as usize;
+            choose_page(s, target, pages[next].0, tx);
+        };
+        let face = fx::button(t, page.key(), name, 66., e.page == page, true, |_| {})
+            .role("radio")
+            .checked(e.page == page)
+            .help(if dock.enabled() {
+                "Enter opens this page; Up and Down switch Forge pages."
+            } else {
+                "Left and Right switch Forge pages."
+            })
+            .press_on_return()
+            .on_press(move |s: &mut Studio, tx: &mut rune::Tx| select(s, 0, tx))
+            .on_step(move |s: &mut Studio, delta, tx| {
+                select(s, if (delta as f64) < 0. { -1 } else { 1 }, tx);
+            })
+            .focusable(e.page == page);
         tabs = tabs.child(
-            fx::button(t, page.key(), name, 66., e.page == page, true, |_| {})
-                .role("radio")
-                .checked(e.page == page)
-                .help("Left and Right switch Forge pages.")
-                .on_press(move |s: &mut Studio, tx: &mut rune::Tx| choose_page(s, target, page, tx))
-                .on_step(move |s: &mut Studio, delta, tx| {
-                    let offset = if (delta as f64) < 0. {
-                        pages.len() - 1
-                    } else {
-                        1
-                    };
-                    choose_page(s, target, pages[(index + offset) % pages.len()].0, tx);
-                })
-                .focusable(e.page == page),
+            dock.bind(face, page.key(), move |s, gesture, tx| match gesture {
+                Gesture::Press => select(s, 0, tx),
+                Gesture::Step(delta) => select(s, delta as isize, tx),
+                _ => {}
+            }),
         );
     }
     let entry = e.page.key();
@@ -290,29 +305,24 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
     let cancel_button = if e.submitted {
         cancel_button
     } else {
-        cancel_button
-            .press_on_return()
-            .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
-                cancel(s, target);
-                if s.forge.editor.is_none() {
-                    tx.focus("forge-edit", true);
-                }
-                tx.instant();
-            })
+        dock.button(cancel_button, "forge-cancel", move |s, tx| {
+            cancel(s, target);
+            if s.forge.editor.is_none() {
+                tx.focus("forge-edit", true);
+            }
+        })
     };
     let can_apply = ready && e.draft.dirty();
     let apply_button = fx::button(t, "forge-apply", "Apply", 62., true, can_apply, |_| {});
     let apply_button = if can_apply {
-        apply_button
-            .press_on_return()
-            .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
-                apply(s, target);
-                tx.focus(retry_key(s), true);
-                tx.instant();
-            })
+        dock.button(apply_button, "forge-apply", move |s, tx| {
+            apply(s, target);
+            dock::focus(s, tx, retry_key(s));
+        })
     } else {
         apply_button
     };
+    let initial = if dock.enabled() { dock::ROOT } else { entry };
     let bar = tabs
         // Re-enter on a successful browser replacement even if the same
         // editor was already mounted in the Devices panel.
@@ -321,7 +331,7 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         } else {
             "forge-bar"
         })
-        .on_mount(move |_: &mut Studio, tx| tx.focus(entry, true))
+        .on_mount(move |_: &mut Studio, tx| tx.focus(initial, true))
         .child(spacer())
         .child(cancel_button)
         .child(apply_button);
@@ -354,11 +364,16 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
                 .color(t.text)
                 .max_lines(1),
         );
-    if w >= 700. && e.page == Page::Sound {
-        title = title.child(spacer()).child(
-            text("PgUp / PgDn: control · Delete: reset")
-                .font(CAPTION)
-                .color(t.secondary),
+    if w >= 700. && (dock.enabled() || e.page == Page::Sound) {
+        title = title.child(spacer().key("forge-hint-space")).child(
+            text(if dock.enabled() {
+                "← → move · ↑ ↓ adjust · Enter select"
+            } else {
+                "PgUp / PgDn: control · Delete: reset"
+            })
+            .key("forge-key-hint")
+            .font(CAPTION)
+            .color(t.secondary),
         );
     }
     // The dock can promote to Devices. Once there, repeating that action
@@ -370,7 +385,7 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
     let height = h.max(if enlarge { 108. } else { 182. });
     let (bw, bh) = (width - 16., height - 78.);
     let content = if enlarge {
-        fx::button(
+        let face = fx::button(
             t,
             "forge-enlarge",
             "Open full Devices",
@@ -378,21 +393,24 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
             false,
             true,
             |_| {},
-        )
-        .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+        );
+        dock.button(face, "forge-enlarge", move |s, tx| {
             super::reveal(s);
             tx.focus(entry, true);
-            tx.instant();
         })
     } else {
         match e.page {
-            Page::Sound => controls::view(s, &e.draft, t, bw, bh, ready),
-            Page::Matrix => matrix::view(s, &e.draft, t, bw, bh, ready),
-            Page::Perform => performance(e, t, ready),
+            Page::Sound => {
+                controls::view(s, &e.draft, t, bw, bh, ready, &dock).key("forge-sound-page")
+            }
+            Page::Matrix => {
+                matrix::view(s, &e.draft, t, bw, bh, ready, &dock).key("forge-matrix-page")
+            }
+            Page::Perform => performance(e, t, ready, &dock),
         }
     };
     let panel = col()
-        .key("forge-editor")
+        .key(dock::ROOT)
         .role("group")
         .label("Forge patch editor")
         .size(width, height)
@@ -405,6 +423,7 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         .child(bar)
         .child(title)
         .child(el().size(bw, bh).center().child(content));
+    let panel = dock.finish(panel);
     if width > w || height > h {
         let inner = if width > w {
             row().size(w, height).min_h(height).scroll_x().child(panel)
@@ -421,13 +440,14 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
     }
 }
 
-fn performance(e: &Editor, t: Tokens, ready: bool) -> El {
+fn performance(e: &Editor, t: Tokens, ready: bool, dock: &Dock) -> El {
     let target = e.draft.target();
     let mut knobs = row().center_y().gap(8.);
     let maps = e.draft.mappings(&e.mappings);
     let mut rates = row().center_y().gap(4.);
     if maps.is_empty() {
         return text("Choose a Wobble preset in the browser to use performance controls.")
+            .key("forge-perform-empty")
             .font(LABEL)
             .color(t.secondary);
     }
@@ -444,7 +464,7 @@ fn performance(e: &Editor, t: Tokens, ready: bool) -> El {
                     let rate = WOBBLE_RATES[next];
                     edit(s, target, |d| d.wobble_rate(rate));
                     if s.notice.is_empty() {
-                        tx.focus(format!("forge-rate-{rate}"), true);
+                        dock::focus(s, tx, format!("forge-rate-{rate}"));
                     }
                     tx.instant();
                 };
@@ -459,19 +479,32 @@ fn performance(e: &Editor, t: Tokens, ready: bool) -> El {
                 )
                 .role("radio")
                 .checked(selected == Some(index))
-                .help("Left and Right change the wobble rate.");
+                .help(if dock.enabled() {
+                    "Enter selects this rate; Up and Down change it."
+                } else {
+                    "Left and Right change the wobble rate."
+                });
                 rates = rates.child(if ready {
-                    button
+                    let step = move |s: &mut Studio, tx: &mut rune::Tx, back: bool| {
+                        let n = WOBBLE_RATES.len();
+                        choose(s, tx, (index + if back { n - 1 } else { 1 }) % n);
+                    };
+                    let button = button
+                        .press_on_return()
                         .on_press(move |s: &mut Studio, tx: &mut rune::Tx| choose(s, tx, index))
                         .on_step(move |s: &mut Studio, delta, tx| {
-                            let n = WOBBLE_RATES.len();
-                            choose(
-                                s,
-                                tx,
-                                (index + if (delta as f64) < 0. { n - 1 } else { 1 }) % n,
-                            );
+                            step(s, tx, (delta as f64) < 0.);
                         })
-                        .focusable(index == selected.unwrap_or(0))
+                        .focusable(index == selected.unwrap_or(0));
+                    dock.bind(
+                        button,
+                        format!("forge-rate-{rate}"),
+                        move |s, gesture, tx| match gesture {
+                            Gesture::Press => choose(s, tx, index),
+                            Gesture::Step(delta) => step(s, tx, delta < 0),
+                            _ => {}
+                        },
+                    )
                 } else {
                     button
                 });
@@ -481,28 +514,26 @@ fn performance(e: &Editor, t: Tokens, ready: bool) -> El {
             let mut pair = row().center_y().gap(3.);
             for (label, sign) in [("−", -1.), ("+", 1.)] {
                 let m = mapping.clone();
-                pair = pair.child(
-                    fx::button(
-                        t,
-                        format!("forge-perform-{}-{label}", m.key),
-                        label,
-                        40.,
-                        false,
-                        ready && plain.is_some(),
-                        move |s| {
-                            edit(s, target, |d| {
-                                let v = d.plain(&m.key).ok_or("Missing performance destination")?;
-                                let hi = f64::from(max);
-                                d.performance(&m, (v + sign * hi / 100.).clamp(0., hi))
-                            });
-                        },
-                    )
-                    .label(format!("{} {label}", mapping.label)),
-                );
+                let key = format!("forge-perform-{}-{label}", m.key);
+                let enabled = ready && plain.is_some();
+                let face = fx::button(t, &key, label, 40., false, enabled, |_| {})
+                    .label(format!("{} {label}", mapping.label));
+                pair = pair.child(if enabled {
+                    dock.button(face, key, move |s, _| {
+                        edit(s, target, |d| {
+                            let v = d.plain(&m.key).ok_or("Missing performance destination")?;
+                            let hi = f64::from(max);
+                            d.performance(&m, (v + sign * hi / 100.).clamp(0., hi))
+                        });
+                    })
+                } else {
+                    face
+                });
             }
             let readout = plain.map_or_else(|| "—".into(), |v| format!("{v:.3}"));
             knobs = knobs.child(
                 col()
+                    .key(format!("forge-perform-pair-{}", mapping.key))
                     .items_center()
                     .gap(3.)
                     .child(
@@ -515,27 +546,33 @@ fn performance(e: &Editor, t: Tokens, ready: bool) -> El {
         }
     }
     if e.draft.shaper_requested() {
-        rates = rates.child(
-            fx::button(
-                t,
-                "forge-unlink",
-                "Unlink Shaper",
-                108.,
-                false,
-                ready,
-                |_| {},
-            )
-            .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+        let face = fx::button(
+            t,
+            "forge-unlink",
+            "Unlink Shaper",
+            108.,
+            false,
+            ready,
+            |_| {},
+        );
+        rates = rates.child(if ready {
+            dock.button(face, "forge-unlink", move |s, tx| {
                 edit(s, target, |d| {
                     d.unlink_shaper();
                     Ok(())
                 });
-                tx.focus(Page::Perform.key(), true);
-                tx.instant();
-            }),
-        );
+                dock::focus(s, tx, Page::Perform.key());
+            })
+        } else {
+            face
+        });
     }
-    col().items_center().gap(8.).child(rates).child(knobs)
+    col()
+        .key("forge-perform-page")
+        .items_center()
+        .gap(8.)
+        .child(rates)
+        .child(knobs)
 }
 
 #[cfg(test)]
@@ -593,6 +630,259 @@ mod tests {
         rt.key(event.clone());
         rt.key_up(event);
         rt.frame(0.016);
+    }
+
+    fn active_control(rt: &Runtime<Studio>) -> String {
+        fn find(v: &serde_json::Value) -> Option<&str> {
+            if v["key"] == dock::ROOT {
+                return v["activeDescendant"].as_str();
+            }
+            v["children"].as_array()?.iter().find_map(find)
+        }
+        assert_eq!(rt.presented_focus_key(), Some(dock::ROOT));
+        let tree = rt.accessibility_json();
+        let active = find(&tree).expect("named editor descendant");
+        // A present, named descendant may still be entirely outside its
+        // scrollport. Check the painted intersection for both focus targets.
+        let elements = rt.elements();
+        for key in [dock::ROOT, active] {
+            let target = elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"));
+            let [x, y, w, h] = target.rect;
+            let (mut left, mut top, mut right, mut bottom) = (x, y, x + w, y + h);
+            for ancestor in &elements {
+                if ancestor.exiting
+                    || !(ancestor.clips || ancestor.key.as_deref() == Some("studio"))
+                {
+                    continue;
+                }
+                if target
+                    .path
+                    .strip_prefix(&ancestor.path)
+                    .is_some_and(|tail| tail.starts_with('/'))
+                {
+                    let [x, y, w, h] = ancestor.rect;
+                    left = left.max(x);
+                    top = top.max(y);
+                    right = right.min(x + w);
+                    bottom = bottom.min(y + h);
+                }
+            }
+            assert!(
+                left < right && top < bottom && !target.inert && !target.disabled,
+                "unavailable keyboard target {key}: {:?}, visible bounds {left},{top}..{right},{bottom}",
+                target.rect
+            );
+        }
+        active.to_owned()
+    }
+
+    fn reach(rt: &mut Runtime<Studio>, wanted: &str) {
+        // Bounded, including the largest Sound and Perform pages. Never spin
+        // on a missing or disabled control.
+        let mut visited = Vec::new();
+        for _ in 0..24 {
+            let active = active_control(rt);
+            if active == wanted {
+                return;
+            }
+            if visited.contains(&active) {
+                break;
+            }
+            visited.push(active);
+            key(rt, rune::Key::Right);
+        }
+        panic!("{wanted} unreachable: {visited:?}");
+    }
+
+    // Record each page before checking the window-wide limit. A toolbar
+    // overrun must not prevent us from exercising the remaining interactions.
+    #[derive(Default)]
+    struct FocusBudget(Vec<(&'static str, Vec<String>)>);
+
+    fn enable_both_history_actions(s: &mut Studio, track: TrackId) -> anyhow::Result<()> {
+        s.song.ctl.set_volume(track, -7.)?;
+        assert!(s.song.ctl.undo()?);
+        s.song.reindex();
+        let history = s.song.ctl.undo_stack();
+        assert!(history.can_undo() && history.can_redo());
+        Ok(())
+    }
+
+    impl FocusBudget {
+        fn record(&mut self, page: &'static str, rt: &Runtime<Studio>) {
+            let stops: Vec<_> = rt
+                .elements()
+                .into_iter()
+                .filter(|e| e.focusable && !e.inert && !e.exiting)
+                .map(|e| e.key.unwrap_or_default())
+                .collect();
+            assert!(stops.iter().any(|k| k == "arrangement"));
+            eprintln!("Forge dock {page}: {} stops {stops:?}", stops.len());
+            for name in ["Undo", "Redo"] {
+                assert!(stops.iter().any(|k| k == name), "{page}: missing {name}");
+            }
+            assert_eq!(
+                stops
+                    .iter()
+                    .filter(|k| k.starts_with("forge-"))
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+                [dock::ROOT]
+            );
+            active_control(rt);
+            self.0.push((page, stops));
+        }
+
+        fn check(self) {
+            let counts: Vec<_> = self
+                .0
+                .iter()
+                .map(|(page, stops)| (*page, stops.len()))
+                .collect();
+            let (page, stops) = self.0.iter().max_by_key(|(_, stops)| stops.len()).unwrap();
+            assert!(
+                stops.len() <= 24,
+                "window focus stops {counts:?}; {page}: {stops:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn docked_editor_keeps_one_arrangement_stop_and_keyboard_edits_all_pages() -> anyhow::Result<()>
+    {
+        use rune::Key;
+        let (_folder, mut s, track) = instrument()?;
+        enable_both_history_actions(&mut s, track)?;
+        let slot = s
+            .song
+            .doc()
+            .track(track)
+            .unwrap()
+            .native_instrument()
+            .unwrap()
+            .id;
+        let revision = s.song.ctl.document_revision();
+        let target = Target {
+            track,
+            slot,
+            revision,
+        };
+        open(&mut s, target, None);
+        let preset = presets::ALL.iter().find(|p| p.has_macros()).unwrap();
+        assert!(select_for_editor(&mut s, track, preset.name));
+        s.switch(crate::Page::Arrange);
+        s.layout = Default::default();
+        s.layout.bottom_tab = crate::layout::BottomTab::Devices;
+        s.layout.bottom_open = true;
+        s.layout.bottom_height_devices = 360.;
+        let mut rt = Runtime::new(s, crate::view, (1280., 720.), Env::new(true, 1.));
+        let mut budget = FocusBudget::default();
+        rt.frame(0.016);
+        rt.frame(0.5);
+        budget.record("Sound", &rt);
+        assert_eq!(active_control(&rt), "forge-tab-Sound");
+        key(&mut rt, Key::Tab);
+        assert_ne!(rt.presented_focus_key(), Some(dock::ROOT));
+        let mut back = rune::KeyEvent::from(Key::Tab);
+        back.mods.shift = true;
+        rt.key(back.clone());
+        rt.key_up(back);
+        rt.frame(0.016);
+        assert_eq!(active_control(&rt), "forge-tab-Sound");
+        reach(&mut rt, "forge-deep-next-group");
+        key(&mut rt, Key::Enter);
+        key(&mut rt, Key::End);
+        let last = active_control(&rt);
+        assert!(last.starts_with("forge-deep-osc1."), "{last}");
+        key(&mut rt, Key::PageDown);
+        assert_ne!(active_control(&rt), last);
+        key(&mut rt, Key::PageUp);
+        assert_eq!(active_control(&rt), last);
+        rt.set_viewport((911., 512.), 1.5);
+        rt.frame(0.5);
+        budget.record("Sound after resize", &rt);
+        assert_eq!(active_control(&rt), last);
+        reach(&mut rt, "forge-tab-Matrix");
+        key(&mut rt, Key::Enter);
+        budget.record("Matrix", &rt);
+        key(&mut rt, Key::PageUp);
+        reach(&mut rt, "forge-matrix-16-route");
+        let draft = |rt: &Runtime<Studio>| {
+            rt.state
+                .forge
+                .editor
+                .as_ref()
+                .unwrap()
+                .draft
+                .plain("matrix.16.depth")
+        };
+        if rt.find("forge-matrix-16-depth").is_some() {
+            key(&mut rt, Key::Enter);
+        }
+        key(&mut rt, Key::Enter);
+        reach(&mut rt, "forge-matrix-16-depth");
+        budget.record("Matrix with slot 16", &rt);
+        assert_eq!(draft(&rt), Some(0.));
+        key(&mut rt, Key::Down);
+        assert!((draft(&rt).unwrap() + 0.01).abs() < 1e-6);
+        key(&mut rt, Key::Delete);
+        assert_eq!(draft(&rt), Some(0.));
+        reach(&mut rt, "forge-matrix-16-route");
+        key(&mut rt, Key::Enter);
+        assert!(rt.find("forge-matrix-16-depth").is_none());
+        assert_eq!(active_control(&rt), "forge-matrix-16-route");
+        reach(&mut rt, "forge-tab-Perform");
+        key(&mut rt, Key::Enter);
+        reach(&mut rt, "forge-rate-1/8T");
+        key(&mut rt, Key::Enter);
+        reach(&mut rt, "forge-perform-filter1.drive-+");
+        key(&mut rt, Key::Enter);
+        budget.record("Perform", &rt);
+        let editor = rt.state.forge.editor.as_ref().unwrap();
+        assert_eq!(editor.draft.value("lfo1.sync").unwrap(), "1/8T");
+        assert!(editor.draft.shaper_requested());
+        assert_eq!(rt.state.song.ctl.document_revision(), revision);
+        reach(&mut rt, "forge-apply");
+        key(&mut rt, Key::Enter);
+        assert!(rt.state.song.ctl.forge_edit_active());
+        budget.record("Print pending", &rt);
+        assert_eq!(wait(&mut rt.state)?, track);
+        assert_eq!(rt.state.song.ctl.document_revision(), revision + 1);
+        budget.check();
+        Ok(())
+    }
+
+    #[test]
+    fn short_dock_exposes_zoom_and_keyboard_cancel_without_a_print() -> anyhow::Result<()> {
+        use rune::Key;
+        let (_folder, mut s, track) = instrument()?;
+        enable_both_history_actions(&mut s, track)?;
+        s.switch(crate::Page::Arrange);
+        s.layout = Default::default();
+        s.layout.bottom_tab = crate::layout::BottomTab::Devices;
+        s.layout.bottom_open = true;
+        s.layout.bottom_height_devices = 150.;
+        let revision = s.song.ctl.document_revision();
+        let mut rt = Runtime::new(s, crate::view, (911., 512.), Env::new(true, 1.5));
+        let mut budget = FocusBudget::default();
+        rt.frame(0.016);
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        budget.record("Short dock", &rt);
+        key(&mut rt, Key::End);
+        assert_eq!(active_control(&rt), "forge-enlarge");
+        key(&mut rt, Key::Left);
+        assert_eq!(active_control(&rt), "forge-cancel");
+        key(&mut rt, Key::Enter);
+        assert_eq!(rt.presented_focus_key(), Some("forge-edit"));
+        assert!(rt.state.forge.editor.is_none());
+        assert!(!rt.state.song.ctl.forge_edit_active());
+        assert_eq!(rt.state.song.ctl.document_revision(), revision);
+        budget.check();
+        Ok(())
     }
 
     #[test]

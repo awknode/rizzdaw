@@ -1,6 +1,7 @@
 //! Paged Forge scalar editor. Only navigation lives here; the bound draft is
 //! the source of both the readouts and the next keyboard/wheel increment.
 use super::super::{Studio, fx};
+use super::dock::{self, Dock, Gesture};
 use rizz_dsp::forge::params::{DESCRIPTORS, Descriptor, Taper};
 use rizz_vm::forge::{Draft, Target};
 use rizzdaw_rune::design::{CAPTION, LABEL, NUMBER, Tokens};
@@ -35,8 +36,8 @@ impl Cursor {
             return;
         }
         state.anchor = (self.index as isize + delta).rem_euclid(items.len() as isize) as usize;
-        tx.focus(format!("forge-deep-{}", items[state.anchor].key), true);
-        tx.instant();
+        let key = format!("forge-deep-{}", items[state.anchor].key);
+        dock::focus(s, tx, key);
     }
 }
 
@@ -145,10 +146,10 @@ fn knob(
     t: Tokens,
     target: Target,
     d: &'static Descriptor,
-    x: f64,
-    label: &str,
+    (x, label): (f64, &str),
     size: f32,
     cursor: Option<Cursor>,
+    dock: &Dock,
 ) -> El {
     let colors = fx::PedalColors {
         enclosure: t.raised,
@@ -157,14 +158,20 @@ fn knob(
         ink: t.text,
         metal: t.secondary,
     };
+    let key = format!("forge-deep-{}", d.key);
+    let arrows = if dock.enabled() {
+        "Left/Right selects an item. Up/Down"
+    } else {
+        "Arrows"
+    };
     let face = fx::knob_face(size, x as f32, colors, cursor.is_some(), None)
-        .key(format!("forge-deep-{}", d.key))
+        .key(key.clone())
         .role("slider")
         .label(d.key)
         .range_value(x, 0., 1.)
         .a11y_value(label.to_owned())
         .help(format!(
-            "{} Page Up/Down selects a control. Arrows or wheel step; Delete or double-click resets.",
+            "{} Page Up/Down selects a control. {arrows} or wheel step; Delete or double-click resets.",
             d.help
         ));
     let Some(cursor) = cursor else {
@@ -173,7 +180,8 @@ fn knob(
     let update = move |s: &mut Studio, change| {
         super::edit(s, target, move |draft| apply(draft, d, change));
     };
-    face.focus_ring(2., 1., t.text)
+    let face = face
+        .focus_ring(2., 1., t.text)
         .on_key_preview(move |s: &mut Studio, ev, tx| {
             if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo {
                 return false;
@@ -235,7 +243,19 @@ fn knob(
                 }
             }
         })
-        .focusable(cursor.selected)
+        .focusable(cursor.selected);
+    dock.on_select(&key, move |s| {
+        let state = &mut s.forge.controls;
+        if state.group == cursor.section {
+            state.anchor = cursor.index;
+        }
+    });
+    dock.bind(face, key, move |s, gesture, tx| match gesture {
+        Gesture::Press => (),
+        Gesture::Step(delta) => update(s, Change::Step(f64::from(delta))),
+        Gesture::Reset => update(s, Change::Reset),
+        Gesture::Page(delta) => cursor.move_by(s, tx, delta),
+    })
 }
 
 fn tile(
@@ -245,6 +265,7 @@ fn tile(
     w: f32,
     h: f32,
     cursor: Option<Cursor>,
+    dock: &Dock,
 ) -> El {
     let value = draft.value(d.key).unwrap_or_default();
     let x = position(d, &value);
@@ -262,15 +283,23 @@ fn tile(
             t,
             draft.target(),
             d,
-            x.unwrap_or_default(),
-            &label,
+            (x.unwrap_or_default(), &label),
             size,
             cursor.filter(|_| x.is_some()),
+            dock,
         ))
         .child(text(label).font(NUMBER).color(t.text).max_lines(1))
 }
 
-pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, h: f32, enabled: bool) -> El {
+pub(super) fn view(
+    s: &Studio,
+    draft: &Draft,
+    t: Tokens,
+    w: f32,
+    h: f32,
+    enabled: bool,
+    dock: &Dock,
+) -> El {
     let state = &s.forge.controls;
     let section = state.group;
     let items: Vec<_> = DESCRIPTORS
@@ -288,21 +317,17 @@ pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, h: f32, enabled
         } else {
             ("prev", "‹ Group")
         };
-        fx::button(
-            t,
-            format!("forge-deep-{key}-group"),
-            label,
-            68.,
-            false,
-            enabled,
-            move |s| {
-                let state = &mut s.forge.controls;
-                let delta = if forward { 1 } else { GROUPS.len() - 1 };
-                state.group = (state.group + delta) % GROUPS.len();
-                state.anchor = 0;
-            },
-        )
-        .press_on_return()
+        let key = format!("forge-deep-{key}-group");
+        let face = fx::button(t, key.clone(), label, 68., false, enabled, |_| {});
+        if !enabled {
+            return face;
+        }
+        dock.button(face, key, move |s, _| {
+            let state = &mut s.forge.controls;
+            let delta = if forward { 1 } else { GROUPS.len() - 1 };
+            state.group = (state.group + delta) % GROUPS.len();
+            state.anchor = 0;
+        })
     };
     let page_button = |forward: bool| {
         let (key, label) = if forward {
@@ -310,22 +335,19 @@ pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, h: f32, enabled
         } else {
             ("prev", "‹ Page")
         };
-        fx::button(
-            t,
-            format!("forge-deep-{key}-page"),
-            label,
-            58.,
-            false,
-            enabled && pages > 1,
-            move |s| {
-                let state = &mut s.forge.controls;
-                if state.group == section {
-                    let delta = if forward { 1 } else { pages - 1 };
-                    state.anchor = ((state.anchor / count + delta) % pages) * count;
-                }
-            },
-        )
-        .press_on_return()
+        let key = format!("forge-deep-{key}-page");
+        let enabled = enabled && pages > 1;
+        let face = fx::button(t, key.clone(), label, 58., false, enabled, |_| {});
+        if !enabled {
+            return face;
+        }
+        dock.button(face, key, move |s, _| {
+            let state = &mut s.forge.controls;
+            if state.group == section {
+                let delta = if forward { 1 } else { pages - 1 };
+                state.anchor = ((state.anchor / count + delta) % pages) * count;
+            }
+        })
     };
     let nav = row()
         .center_y()
@@ -358,7 +380,7 @@ pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, h: f32, enabled
                 selected: index == state.anchor,
             });
             strip = strip.child(
-                tile(draft, d, t, width, height, cursor).key(format!("forge-tile-{}", d.key)),
+                tile(draft, d, t, width, height, cursor, dock).key(format!("forge-tile-{}", d.key)),
             );
         }
         body = body.child(strip);

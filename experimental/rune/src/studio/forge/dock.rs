@@ -1,0 +1,215 @@
+//! The arrangement has room for one editor stop. Each visible control registers
+//! its own semantic action while building the toolbar; no tree inspection or
+//! duplicated draft arithmetic. Full Devices and floats retain direct focus.
+use super::Studio;
+use rune::{Color, El, Key, Tx};
+use std::{cell::RefCell, rc::Rc};
+
+pub(super) const ROOT: &str = "forge-editor";
+
+fn docked(s: &Studio) -> bool {
+    s.bottom_tab_visible(crate::layout::BottomTab::Devices)
+        && !s.layout.float_devices
+        && s.forge.editor.is_some()
+}
+
+pub(super) fn focus(s: &mut Studio, tx: &mut Tx, key: impl Into<String>) {
+    let key = key.into();
+    if docked(s) {
+        tx.focus(ROOT, true);
+        tx.scroll_into_view(key.clone());
+        s.forge.dock_cursor = Some(key);
+    } else {
+        tx.focus(key, true);
+    }
+    tx.instant();
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Gesture {
+    Press,
+    Step(i32),
+    Reset,
+    Page(isize),
+}
+
+type Action = Box<dyn Fn(&mut Studio, Gesture, &mut Tx)>;
+type Select = Box<dyn Fn(&mut Studio)>;
+type Pager = Box<dyn Fn(&mut Studio, isize, &mut Tx)>;
+
+struct Item {
+    key: String,
+    act: Action,
+}
+
+#[derive(Default)]
+struct Ring {
+    items: Vec<Item>,
+    anchors: Vec<(String, Select)>,
+    pager: Option<Pager>,
+}
+
+impl Ring {
+    fn index(&self, key: &str) -> Option<usize> {
+        self.items.iter().position(|item| item.key == key)
+    }
+
+    fn navigate(&self, s: &mut Studio, tx: &mut Tx, i: usize) {
+        let key = &self.items[i].key;
+        if let Some((_, select)) = self.anchors.iter().find(|(k, _)| k == key) {
+            select(s);
+        }
+        focus(s, tx, key);
+    }
+
+    fn handle(&self, s: &mut Studio, tx: &mut Tx, key: &Key, fallback: usize) -> bool {
+        let i = s
+            .forge
+            .dock_cursor
+            .as_deref()
+            .and_then(|k| self.index(k))
+            .unwrap_or(fallback);
+        let item = &self.items[i];
+        let n = self.items.len();
+        match key {
+            Key::Left => self.navigate(s, tx, (i + n - 1) % n),
+            Key::Right => self.navigate(s, tx, (i + 1) % n),
+            Key::Home => self.navigate(s, tx, 0),
+            Key::End => self.navigate(s, tx, n - 1),
+            Key::Enter => {
+                if !tx.key_repeat() {
+                    (item.act)(s, Gesture::Press, tx);
+                }
+            }
+            Key::Up => (item.act)(s, Gesture::Step(1), tx),
+            Key::Down => (item.act)(s, Gesture::Step(-1), tx),
+            Key::Delete => (item.act)(s, Gesture::Reset, tx),
+            Key::PageUp | Key::PageDown => {
+                let delta = if *key == Key::PageUp { -1 } else { 1 };
+                if let Some(page) = &self.pager {
+                    page(s, delta, tx);
+                } else {
+                    (item.act)(s, Gesture::Page(delta), tx);
+                }
+            }
+            _ => return false,
+        }
+        tx.instant();
+        true
+    }
+}
+
+pub(super) struct Dock {
+    ring: Option<RefCell<Ring>>,
+    cursor: String,
+    fallback: &'static str,
+    ink: Color,
+}
+
+impl Dock {
+    pub(super) fn new(s: &Studio, fallback: &'static str, ink: Color) -> Self {
+        Self {
+            ring: docked(s).then(RefCell::default),
+            cursor: s
+                .forge
+                .dock_cursor
+                .as_deref()
+                .unwrap_or(fallback)
+                .to_owned(),
+            fallback,
+            ink,
+        }
+    }
+
+    pub(super) fn enabled(&self) -> bool {
+        self.ring.is_some()
+    }
+
+    pub(super) fn pager(&self, action: impl Fn(&mut Studio, isize, &mut Tx) + 'static) {
+        if let Some(ring) = &self.ring {
+            ring.borrow_mut().pager = Some(Box::new(action));
+        }
+    }
+
+    pub(super) fn on_select(&self, key: impl Into<String>, action: impl Fn(&mut Studio) + 'static) {
+        if let Some(ring) = &self.ring {
+            ring.borrow_mut()
+                .anchors
+                .push((key.into(), Box::new(action)));
+        }
+    }
+
+    pub(super) fn bind(
+        &self,
+        face: El,
+        key: impl Into<String>,
+        action: impl Fn(&mut Studio, Gesture, &mut Tx) + 'static,
+    ) -> El {
+        let Some(ring) = &self.ring else { return face };
+        let key = key.into();
+        let selected = key == self.cursor;
+        ring.borrow_mut().items.push(Item {
+            key,
+            act: Box::new(action),
+        });
+        let face = face.focusable(false).focus_selected(selected);
+        if selected {
+            face.focus_ring_for(ROOT, 2., 1., self.ink)
+        } else {
+            face
+        }
+    }
+
+    pub(super) fn button(
+        &self,
+        face: El,
+        key: impl Into<String>,
+        action: impl Fn(&mut Studio, &mut Tx) + 'static,
+    ) -> El {
+        let key = key.into();
+        let pressed = key.clone();
+        let action = Rc::new(action);
+        let click = action.clone();
+        let face = face
+            .press_on_return()
+            .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                if docked(s) {
+                    focus(s, tx, &pressed);
+                }
+                click(s, tx);
+                tx.instant();
+            });
+        self.bind(face, key, move |s, gesture, tx| {
+            if matches!(gesture, Gesture::Press) {
+                action(s, tx);
+            }
+        })
+    }
+
+    pub(super) fn finish(self, panel: El) -> El {
+        let Some(ring) = self.ring else { return panel };
+        let ring = ring.into_inner();
+        // The current tab is always enabled, including during a pending print.
+        let Some(fallback) = ring.index(self.fallback) else {
+            return panel;
+        };
+        let selected = ring.index(&self.cursor);
+        let mut panel = panel
+            .role("toolbar")
+            .label("Forge patch editor")
+            .help("Left and Right move, Enter activates, Up and Down adjust, Delete resets. Tab leaves the editor.")
+            .focusable(true)
+            .active_descendant(ring.items[selected.unwrap_or(fallback)].key.clone());
+        if selected.is_none() {
+            // Resize or removal hid the previous control. Keep focus visible
+            // until the next selection, with the current tab as the anchor.
+            panel = panel.focus_ring(2., -2., self.ink);
+        }
+        panel.on_key_preview(move |s: &mut Studio, ev, tx| {
+            if ev.mods.cmd || ev.mods.ctrl || ev.mods.logo || ev.mods.alt || !docked(s) {
+                return false;
+            }
+            ring.handle(s, tx, &ev.key, fallback)
+        })
+    }
+}
