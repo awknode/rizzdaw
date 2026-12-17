@@ -164,7 +164,10 @@ impl Plugin for TestPlugin {
             builder.register::<PluginState>();
         }
         gui::declare(builder);
-        if matches!(layout::CASE, Some("key" | "change" | "fail" | "refuse")) {
+        if matches!(
+            layout::CASE,
+            Some("key" | "change" | "fail" | "refuse" | "b4stereo" | "b4mono" | "b4refuse")
+        ) {
             builder.register::<layout::Activation>();
         }
     }
@@ -192,7 +195,7 @@ impl DefaultPluginFactory for TestPlugin {
     fn new_shared(host: HostSharedHandle<'_>) -> Result<Self::Shared<'_>, PluginError> {
         let latency = default_latency();
         Ok(TestShared {
-            ports: layout::Ports::default(),
+            ports: layout::Ports::new(),
             host,
             gain: AtomicF64::new(1.0),
             requested_latency: AtomicU32::new(latency),
@@ -349,6 +352,7 @@ pub struct TestProcessor<'a> {
     /// Per-channel delay lines of exactly `latency` samples (allocated in
     /// `activate`, never on the audio thread).
     delay: [Vec<f32>; 2],
+    key: [Vec<f32>; 2],
     delay_pos: usize,
     monitor_transport: bool,
 }
@@ -358,9 +362,14 @@ impl<'a> PluginAudioProcessor<'a, TestShared<'a>, TestMainThread<'a>> for TestPr
         _host: HostAudioProcessorHandle<'a>,
         main_thread: &TestMainThread<'a>,
         shared: &'a TestShared<'a>,
-        _audio_config: PluginAudioConfiguration,
+        audio_config: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
         shared.ports.activate()?;
+        let capacity = if layout::b4() {
+            audio_config.max_frames_count as usize
+        } else {
+            0
+        };
         let requested = shared.requested_latency.load(Ordering::Relaxed);
         let previous = shared.active_latency.swap(requested, Ordering::Relaxed);
         shared.is_active.store(true, Ordering::Relaxed);
@@ -374,6 +383,7 @@ impl<'a> PluginAudioProcessor<'a, TestShared<'a>, TestMainThread<'a>> for TestPr
         Ok(Self {
             shared,
             delay: [vec![0.0; len], vec![0.0; len]],
+            key: [vec![0.; capacity], vec![0.; capacity]],
             delay_pos: 0,
             monitor_transport: false,
         })
@@ -386,9 +396,7 @@ impl<'a> PluginAudioProcessor<'a, TestShared<'a>, TestMainThread<'a>> for TestPr
         events: Events,
     ) -> Result<ProcessStatus, PluginError> {
         let shared = self.shared;
-        if layout::CASE.is_some() {
-            shared.ports.check(&mut audio)?;
-        }
+        let keyed = layout::CASE.is_some() && shared.ports.check(&mut audio, &mut self.key)?;
         shared.counter.fetch_add(1, Ordering::Relaxed);
 
         let mut port_pair = audio
@@ -461,8 +469,11 @@ impl<'a> PluginAudioProcessor<'a, TestShared<'a>, TestMainThread<'a>> for TestPr
                 }
                 let line = &mut self.delay[ch];
                 let mut pos = (start_pos + from) % delay_len.max(1);
-                for s in &mut buf[from..to] {
-                    let wet = *s * gain;
+                for (i, s) in buf[from..to].iter_mut().enumerate() {
+                    let mut wet = *s * gain;
+                    if keyed {
+                        wet += self.key[ch][from + i] * 0.25;
+                    }
                     if delay_len == 0 {
                         *s = wet;
                     } else {
@@ -500,7 +511,10 @@ impl PluginAudioPortsImpl for TestMainThread<'_> {
     }
 
     fn get(&self, index: u32, is_input: bool, writer: &mut AudioPortInfoWriter) {
-        if index == 1 && is_input && self.shared.ports.count(true) == 2 {
+        if is_input
+            && ((index == 1 && self.shared.ports.count(true) == 2)
+                || (layout::CASE == Some("b4stereo") && matches!(index, 1 | 2)))
+        {
             layout::aux(writer, index);
         }
         if index == 0 {
