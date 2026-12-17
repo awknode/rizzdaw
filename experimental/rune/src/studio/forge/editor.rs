@@ -290,22 +290,26 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
     let cancel_button = if e.submitted {
         cancel_button
     } else {
-        cancel_button.on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
-            cancel(s, target);
-            if s.forge.editor.is_none() {
-                tx.focus("forge-edit", true);
-            }
-            tx.instant();
-        })
+        cancel_button
+            .press_on_return()
+            .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+                cancel(s, target);
+                if s.forge.editor.is_none() {
+                    tx.focus("forge-edit", true);
+                }
+                tx.instant();
+            })
     };
     let can_apply = ready && e.draft.dirty();
     let apply_button = fx::button(t, "forge-apply", "Apply", 62., true, can_apply, |_| {});
     let apply_button = if can_apply {
-        apply_button.on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
-            apply(s, target);
-            tx.focus(retry_key(s), true);
-            tx.instant();
-        })
+        apply_button
+            .press_on_return()
+            .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+                apply(s, target);
+                tx.focus(retry_key(s), true);
+                tx.instant();
+            })
     } else {
         apply_button
     };
@@ -610,11 +614,13 @@ mod tests {
             rt.frame(0.5);
             let elements = rt.elements();
             let rect = |key: &str| {
-                elements
+                // Runtime rectangles are origins plus extents in view points.
+                let [x, y, width, height] = elements
                     .iter()
-                    .find(|e| e.key.as_deref() == Some(key))
+                    .find(|e| !e.exiting && e.key.as_deref() == Some(key))
                     .unwrap_or_else(|| panic!("{key} missing at {w}×{h}"))
-                    .rect
+                    .rect;
+                [x, y, x + width, y + height]
             };
             let [x, y, right, bottom] = rect("forge-pedal");
             let mut visible = vec!["forge-edit".to_owned(), "forge-enabled".to_owned()];
@@ -680,13 +686,14 @@ mod tests {
             assert_eq!(rt.presented_focus_key(), Some(expected));
         }
         key(&mut rt, Key::Enter);
+        assert!(rt.find("forge-deep-next-page").is_some());
         for _ in 0..3 {
             key(&mut rt, Key::Tab);
         }
         let descriptors: Vec<_> = rt
             .elements()
             .into_iter()
-            .filter(|e| e.role == "slider")
+            .filter(|e| !e.exiting && e.role == "slider")
             .collect();
         assert_eq!(descriptors.len(), 8);
         assert_eq!(descriptors.iter().filter(|e| e.focusable).count(), 1);
@@ -702,6 +709,7 @@ mod tests {
         assert_eq!(rt.presented_focus_key(), Some(eighth.as_str()));
         for height in [185., 360., 114.] {
             rt.state.layout.bottom_height_devices = height;
+            rt.invalidate();
             rt.frame(0.016);
             assert!(rt.find("forge-enlarge").is_none());
             assert!(rt.find(&eighth).is_some());
@@ -749,6 +757,8 @@ mod tests {
         rt.click("forge-tab-Matrix");
         let p = presets::ALL.iter().find(|p| p.has_macros()).unwrap();
         crate::browser_forge::apply(&mut rt.state, p.name, 0);
+        // This test calls the browser directly, outside Rune's input dispatch.
+        rt.invalidate();
         rt.frame(0.016);
         assert_eq!(rt.presented_focus_key(), Some("forge-tab-Sound"));
         rt.click("forge-tab-Perform");
@@ -795,12 +805,14 @@ mod tests {
             Some(request)
         );
         fs::rename(moved, file)?;
+        rt.invalidate();
         rt.frame(0.016);
         rt.click("forge-apply");
         assert_eq!(wait(&mut rt.state)?, track);
         assert!(rt.state.forge.editor.is_none());
         assert_eq!(rt.state.song.ctl.document_revision(), rev + 1);
         rt.state.song.reindex();
+        rt.invalidate();
         rt.frame(0.016);
         rt.click("forge-edit");
         let target = rt.state.forge.editor.as_ref().unwrap().draft.target();

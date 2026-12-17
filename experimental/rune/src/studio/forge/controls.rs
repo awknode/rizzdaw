@@ -302,6 +302,7 @@ pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, h: f32, enabled
                 state.anchor = 0;
             },
         )
+        .press_on_return()
     };
     let page_button = |forward: bool| {
         let (key, label) = if forward {
@@ -324,6 +325,7 @@ pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, h: f32, enabled
                 }
             },
         )
+        .press_on_return()
     };
     let nav = row()
         .center_y()
@@ -347,7 +349,7 @@ pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, h: f32, enabled
         .chunks(columns)
         .enumerate()
     {
-        let mut strip = row().gap(6.);
+        let mut strip = row().key(format!("forge-row-{row_index}")).gap(6.);
         for (column, d) in line.iter().enumerate() {
             let index = start + row_index * columns + column;
             let cursor = enabled.then_some(Cursor {
@@ -355,7 +357,9 @@ pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, h: f32, enabled
                 index,
                 selected: index == state.anchor,
             });
-            strip = strip.child(tile(draft, d, t, width, height, cursor));
+            strip = strip.child(
+                tile(draft, d, t, width, height, cursor).key(format!("forge-tile-{}", d.key)),
+            );
         }
         body = body.child(strip);
     }
