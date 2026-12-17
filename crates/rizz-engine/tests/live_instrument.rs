@@ -123,11 +123,15 @@ fn consent_is_instance_and_file_specific_and_not_project_state() {
 }
 
 fn project(id: PluginInstanceId) -> Proj {
+    project_with_note(id, 12, 20)
+}
+
+fn project_with_note(id: PluginInstanceId, start: u32, duration: u32) -> Proj {
     let mut p = Proj::new();
     let media = p.mono(dc(0.8, 96_000));
     let pattern = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
         "version":1,"tone":"Silk","bars":1,"step":240,"root":0,"scale":"Chromatic",
-        "notes":[{"start":12,"duration":20,"key":64,"velocity":127}]
+        "notes":[{"start":start,"duration":duration,"key":64,"velocity":127}]
     }}});
     let steps = json!({"org.rizzdaw.live-params":{"version":1,"instance":id,"points":[
         {"tick":12,"id":73,"value":64.0},{"tick":19,"id":73,"value":32.0}
@@ -209,7 +213,7 @@ fn vst3_authored_steps_hold_until_the_exact_sample() {
         let id = PluginInstanceId::new();
         host.authorize_instrument(id, SYNTH).unwrap();
         host.instantiate_with_id(SYNTH, id).unwrap();
-        let p = project(id);
+        let p = project_with_note(id, 0, 160);
         let slot = DeviceSlot::new(
             DeviceId::new(),
             DeviceKind::Clap {
@@ -219,11 +223,14 @@ fn vst3_authored_steps_hold_until_the_exact_sample() {
                 state: None,
             },
         );
-        // The fixture interpolates from offset -1 to each supplied point.
-        // A timeline step must hold the preceding level through frame 474.
-        let steps = json!({"org.rizzdaw.live-params":{"version":1,"instance":id,"points":[
-            {"tick":12,"id":2,"value":0.75},{"tick":19,"id":2,"value":0.25}
-        ]}});
+        // Level starts at 0.5. The first step is audible, as are 141
+        // subsequent steps, enough to overflow a single 128-point queue.
+        let mut points = vec![json!({"tick":12,"id":2,"value":0.75})];
+        for tick in 19..160 {
+            let value = if tick % 2 == 1 { 0.25 } else { 0.75 };
+            points.push(json!({"tick":tick,"id":2,"value":value}));
+        }
+        let steps = json!({"org.rizzdaw.live-params":{"version":1,"instance":id,"points":points}});
         let track = p.doc.tracks()[0]
             .as_ref()
             .clone()
@@ -239,16 +246,32 @@ fn vst3_authored_steps_hold_until_the_exact_sample() {
         )
         .unwrap();
         assert!(plan.report().is_clean());
-        let (left, right) = render(plan, block, 1024);
+        let mut renderer = rizz_engine::OfflineRenderer::new(Arc::new(plan), block).unwrap();
+        let (mut left, mut right) = ([0.; 4096], [0.; 4096]);
+        assert_no_alloc(|| renderer.render_into(&mut left, &mut right));
         for (frame, sample) in left.iter().enumerate() {
             let expected = match frame {
+                0..300 => 0.5,
                 300..475 => 0.75,
-                475..800 => 0.25,
+                475..4000 if (frame / 25) % 2 == 1 => 0.25,
+                475..4000 => 0.75,
                 _ => 0.,
             };
             assert_eq!(*sample, expected, "block {block}, frame {frame}");
         }
         assert!(right.iter().all(|v| *v == 0.));
+        // Seek chases 0.75, then a real manual edit must stay in force
+        // until the next scheduled value, including across process calls.
+        renderer
+            .handle_mut()
+            .transport(TransportCmd::Seek(Ticks(13)))
+            .unwrap();
+        assert_no_alloc(|| renderer.render_into(&mut left[..25], &mut right[..25]));
+        assert_eq!(left[..25], [0.75; 25]);
+        host.set_param(id, 2, 0.125).unwrap();
+        assert_no_alloc(|| renderer.render_into(&mut left[..150], &mut right[..150]));
+        assert_eq!(left[..125], [0.125; 125], "manual edit, block {block}");
+        assert_eq!(left[125..150], [0.25; 25]);
     }
 }
 
