@@ -405,6 +405,49 @@ fn key_transition_waits_for_submitted_play_and_stop_fade() {
 
 #[test]
 #[ignore = "build the normal rizz-test-plugin first"]
+fn key_transition_timeout_cancels_accepted_play_before_callback_returns() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let Fixture {
+        fake,
+        mut audio,
+        mut plugins,
+        ordinary,
+        keyed,
+        device,
+        ..
+    } = fixture(dir.path());
+    let original = audio.handle.installed_generation().unwrap();
+    audio.transport(TransportCmd::Play);
+    audio.flush_session(&ordinary, &mut plugins, None).unwrap();
+    assert!(!audio.handle.transport_settled());
+    audio.rebuild = true;
+    audio.flush_session(&keyed, &mut plugins, None).unwrap();
+    audio.key_restart.as_mut().unwrap().started = Instant::now() - RESET_TIMEOUT;
+    let error = audio.flush_session(&keyed, &mut plugins, None).unwrap_err();
+    assert!(error.contains("press Play"), "{error}");
+    for _ in 0..2 {
+        assert_eq!(fake.render(512).unwrap(), vec![0.; 1024]);
+        assert!(!audio.status().playing);
+        assert_eq!(audio.status().position_samples, 0);
+        assert_eq!(audio.handle.installed_generation(), Some(original));
+        audio.flush_session(&keyed, &mut plugins, None).unwrap();
+    }
+    assert!(audio.handle.transport_settled());
+    audio.transport(TransportCmd::Play);
+    audio.flush_session(&keyed, &mut plugins, None).unwrap();
+    assert_eq!(fake.render(512).unwrap(), vec![0.; 1024]);
+    finish_transition(&mut audio, &mut plugins, &keyed, device);
+    let wet = fake.render(512).unwrap();
+    assert!((wet[1023] - 0.5 * std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+    assert!(audio.status().playing);
+    assert!(audio.plugin_key_refusal(device).is_some());
+    drop(audio);
+    plugins.poll(Instant::now());
+    assert!(plugins.host.checked_out_instances().is_empty());
+}
+
+#[test]
+#[ignore = "build the normal rizz-test-plugin first"]
 fn key_transition_timeout_retry_waits_for_dry_install_and_owner_release() {
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let Fixture {

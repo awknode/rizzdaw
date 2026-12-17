@@ -515,8 +515,11 @@ impl Audio {
             }
             if restart.started.elapsed() >= RESET_TIMEOUT {
                 self.pages.cancel();
-                self.pending_transport
-                    .retain(|cmd| *cmd == TransportCmd::Stop);
+                // Play may already be in the engine FIFO even though the
+                // last callback reported stopped. Put Stop behind it and
+                // retain that Stop across queue-full retries.
+                self.pending_transport.clear();
+                self.pending_transport.push(TransportCmd::Stop);
                 self.checkout = Checkout::RetryRequired;
                 self.rebuild = false;
                 self.forward_stop()?;
