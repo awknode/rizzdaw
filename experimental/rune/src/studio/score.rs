@@ -77,7 +77,11 @@ impl Score {
     }
 
     pub fn load(path: &Path, null: bool) -> anyhow::Result<Self> {
-        let ctl = Controller::open_preserving(&rizz_persist::paths::canonical_path(path)?, null)?;
+        // Pass the path exactly as selected: canonicalizing here would strip
+        // the difference between an alias and its referent before the
+        // controller's adoption eligibility check can see it. The controller
+        // resolves and verifies the path internally.
+        let ctl = Controller::open_preserving(path, null)?;
         let mut song = Self {
             ctl,
             index: ClipIndex::new(std::iter::empty()),
