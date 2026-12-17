@@ -220,21 +220,26 @@ Build [audition::Plan](../../crates/rizz-vm/src/browser/audition.rs) from
 the selected item, tonic, tempo and sync flag. Cancel keyed requests on tonic
 changes. Only collect the latest request, validate PCM and call `remember`
 after successful delivery. Preserve one 64-item Recent list across surfaces.
-Use [decode_file_bounded](../../crates/rizz-media/src/decode.rs) for Rune's
-1,411,200-frame / 2,048-packet preview. `truncated` includes exact-limit
-prefixes; `false` alone cannot prove completeness or source identity. Avoid
-publishing persistent peaks under a hash read later from a replaceable path.
-Hash and decode one immutable snapshot or use transient peaks. Never import
-from preview PCM. Desktop `decode_preview` keeps its separate one-shot and
-whole-loop policy.
 
-Rune `6b28879d` checks the path hash before and after decoding. This catches
-a single replacement but misses A → B → A: both hashes see A, yet B supplies
-the samples. The initial full-file hash also precedes cancellation-aware
-bounded decoding. For a path-based preview, build transient peaks directly
-from the returned buffer. Only publish by content hash when the same
-immutable bytes supplied both operations. Exercise the ABA case with two
-different waveforms and verify the cache remains empty for transient peaks.
+For [Rune waveform previews](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7792189107),
+use `rizz_media::decode_file_bounded_verified(path, limit, snapshot_bytes, progress)`
+on the worker. Keep the 1,411,200-frame / 2,048-packet limit and choose a
+separate encoded-byte budget. The returned `(prefix, identity)` binds the
+audio to a content hash only when the same immutable bytes supplied both
+the decoder and the hasher, with an exact complete source declaration.
+
+- `Some(hash)`: `peak_cache.get_or_build(&hash, &audio).0` for that buffer only.
+- `None`: `Arc::new(PeakPyramid::from_buffer(&audio))` without persistence.
+  This includes streams above the snapshot budget, unknown lengths and
+  exact-limit prefixes. A zero budget always streams. `truncated == false`
+  alone does not establish identity.
+
+Remove both pathname hashes used at Rune `6652a42a`: A → B → A can satisfy
+both comparisons while B supplies the samples. Keep cancellation during
+capture and decode and check the generation before delivering the result.
+The encoded-byte budget does not bound all codec allocations or interrupt
+a blocked OS read. Never import preview PCM. Desktop `decode_preview` keeps
+its separate one-shot and whole-loop policy.
 
 Bind `QueuedActivation::new` to the
 epoch and stable generation of the **displayed** target. Pass the current
