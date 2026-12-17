@@ -56,6 +56,13 @@ When input 1 is activated, each channel instead produces
 the two channels to check routing and timing. This fixture has no extra
 delay; the optional one-sample `Key` layout probe is a separate case.
 
+Only `SIDECHAIN` records the creator thread. `activateBus` and `setActive`
+compare a module-local thread token before changing state. The token uses
+constant-initialized scalar TLS without a destructor: a host thread may
+outlive the loaded fixture. The in-process factory tests check identity
+and refusal; exercise actual unloading separately with the host integration
+test `effect_automation_retirement_recall_and_stale_cache`.
+
 ## Stable host contract
 
 Vendor `RizzDAW`, version `0.1.0`. Query `IPluginFactory2` for subcategories.

@@ -160,9 +160,10 @@ fn released_inventory_and_negotiation() {
 fn released_sidechain_rejects_foreign_activation_before_mutation() {
     // Substitute only the identity; never send a COM object across threads.
     let mut plugin = Plugin::new(&CLASSES[2]);
-    plugin.creator = std::thread::spawn(|| std::thread::current().id())
-        .join()
-        .unwrap();
+    assert_eq!(plugin.creator, Some(activation_thread()));
+    let other = std::thread::spawn(activation_thread).join().unwrap();
+    assert_ne!(other, activation_thread());
+    plugin.creator = Some(other);
     unsafe {
         assert_eq!(plugin.activateBus(AUDIO, INPUT, 1, 1), kInvalidArgument);
         assert!(!plugin.key_requested.load(Relaxed));

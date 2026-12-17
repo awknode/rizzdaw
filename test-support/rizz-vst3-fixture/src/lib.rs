@@ -280,8 +280,25 @@ impl IPluginFactory2Trait for Factory {
     }
 }
 
+// A host thread can outlive this cdylib. Do not initialize std::thread::current()
+// here: its cached Thread can require cleanup in an already unloaded module.
+// Native TLS holds only a const-initialized scalar with no destructor. Assign
+// distinct tokens even if a later thread reuses the same native thread ID.
+fn activation_thread() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    thread_local! {
+        static TOKEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+    TOKEN.with(|token| {
+        if token.get() == 0 {
+            token.set(NEXT.fetch_add(1, Relaxed));
+        }
+        token.get()
+    })
+}
+
 struct Plugin {
-    creator: std::thread::ThreadId,
+    creator: Option<u64>,
     key_requested: AtomicBool,
     layout: layout::State,
     class: &'static Descriptor,
@@ -311,7 +328,7 @@ impl Plugin {
         let active = class.case.released();
         Self {
             class,
-            creator: std::thread::current().id(),
+            creator: (class.case == Case::Stereo(2, 1)).then(activation_thread),
             key_requested: AtomicBool::new(false),
             param: AtomicU64::new(DEFAULT.to_bits()),
             voice: AtomicU64::new(0),
@@ -327,7 +344,7 @@ impl Plugin {
     }
 
     fn wrong_activation_thread(&self) -> bool {
-        self.sidechain() && self.creator != std::thread::current().id()
+        self.sidechain() && self.creator != Some(activation_thread())
     }
 
     fn input_enabled(&self) -> bool {
