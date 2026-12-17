@@ -8,3 +8,6 @@
 # Scripted-session recording/bounce artifacts (test sessions must not
 # commit generated media; quarantine pattern for rune verification runs)
 examples/**/Rune Drums*.wav
+
+# Python bytecode caches from the rune tooling tests
+__pycache__/
