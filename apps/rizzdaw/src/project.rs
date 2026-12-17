@@ -103,12 +103,7 @@ impl Recovery {
 
     fn origin_matches(&self, source: &Path) -> bool {
         if let Some(offer) = &self.restored {
-            return offer
-                .restore(&DspCodec)
-                .ok()
-                .and_then(|(_, path)| path)
-                .as_deref()
-                == Some(source);
+            return offer.verified_origin_digest(source, &DspCodec).is_some();
         }
         self.origin_hash.as_ref().is_some_and(|hash| {
             rizz_persist::paths::hash_file(source).is_ok_and(|actual| actual == *hash)
@@ -453,14 +448,23 @@ impl Snapshot {
                         None,
                     ));
                 }
-                let source = source.as_deref().filter(|p| recovery.origin_matches(p));
+                // Pass the revision this editor owns. Only persistence can
+                // compare it with the exact bytes used to bind the generation.
+                let source = source.as_deref().and_then(|path| {
+                    let digest = match &recovery.restored {
+                        Some(offer) => offer.verified_origin_digest(path, &DspCodec),
+                        None => recovery.origin_hash.as_deref(),
+                    }?;
+                    Some((path, digest))
+                });
                 #[cfg(test)]
-                if let (Some(after_preflight), Some(path)) = (recovery.after_preflight, source) {
+                if let (Some(after_preflight), Some((path, _))) = (recovery.after_preflight, source)
+                {
                     after_preflight(path);
                 }
                 recovery
                     .owner
-                    .write_autosave(&doc, &ext, &codec, &policy, SystemTime::now(), source)
+                    .write_autosave_guarded(&doc, &ext, &codec, &policy, SystemTime::now(), source)
                     .map_err(|e| e.to_string())?
             }
         };

@@ -47,12 +47,23 @@ struct Origin {
 impl Origin {
     // Even a different copy with the same project UUID must not silently
     // become the next Ctrl+S target. Bind to the bytes as well as the path.
-    fn read(path: &Path, project: ProjectId, codec: &dyn ParamCodec) -> Option<(Self, SystemTime)> {
+    fn read(
+        path: &Path,
+        project: ProjectId,
+        codec: &dyn ParamCodec,
+        expected_digest: Option<&str>,
+    ) -> Option<(Self, SystemTime)> {
         if !path.is_absolute() || path.to_str().is_none() {
             return None;
         }
         let modified = regular_file(path).ok()?.modified().ok()?;
         let bytes = fs::read(path).ok()?;
+        // Check the very bytes whose digest goes into the sidecar. A sibling
+        // editor can replace the path after any earlier verification.
+        let digest = blake3::hash(&bytes).to_string();
+        if expected_digest.is_some_and(|expected| expected != digest) {
+            return None;
+        }
         let loaded = decode_any(&bytes, codec).ok()?;
         if loaded.document.meta().id != project || loaded.read_only {
             return None;
@@ -60,7 +71,7 @@ impl Origin {
         Some((
             Self {
                 path: path.to_owned(),
-                digest: blake3::hash(&bytes).to_string(),
+                digest,
             },
             modified,
         ))
@@ -162,8 +173,13 @@ impl Generation {
 
     fn verified_origin(&self, codec: &dyn ParamCodec) -> Option<(&Path, SystemTime)> {
         let origin = self.origin()?;
-        let (current, modified) = Origin::read(&origin.path, self.candidate.project, codec)?;
-        (origin == &current).then_some((&origin.path, modified))
+        let (_, modified) = Origin::read(
+            &origin.path,
+            self.candidate.project,
+            codec,
+            Some(&origin.digest),
+        )?;
+        Some((&origin.path, modified))
     }
 }
 
@@ -197,6 +213,7 @@ impl RecoverySession {
     /// Atomically publish a generation and retain the newest five of *this*
     /// session only. Pass the absolute current project path or `None` for an
     /// unsaved document. Unverifiable origins recover as untitled copies.
+    /// Use [`Self::write_autosave_guarded`] if another editor can save the file.
     /// Call on a worker; holds no audio-thread resources.
     ///
     /// # Errors
@@ -210,12 +227,43 @@ impl RecoverySession {
         now: SystemTime,
         source: Option<&Path>,
     ) -> Result<PathBuf, SaveError> {
+        self.publish(doc, ext, codec, policy, now, source.map(|p| (p, None)))
+    }
+
+    /// Like [`Self::write_autosave`], but bind the source only if it matches
+    /// the BLAKE3 hex digest of the revision opened or saved by this editor.
+    /// Missing or mismatched origins still publish a recoverable untitled copy.
+    ///
+    /// # Errors
+    /// As for [`Self::write_autosave`].
+    pub fn write_autosave_guarded(
+        &self,
+        doc: &Document,
+        ext: &Extensions,
+        codec: &dyn ParamCodec,
+        policy: &AutosavePolicy,
+        now: SystemTime,
+        source: Option<(&Path, &str)>,
+    ) -> Result<PathBuf, SaveError> {
+        let source = source.map(|(path, digest)| (path, Some(digest)));
+        self.publish(doc, ext, codec, policy, now, source)
+    }
+
+    fn publish(
+        &self,
+        doc: &Document,
+        ext: &Extensions,
+        codec: &dyn ParamCodec,
+        policy: &AutosavePolicy,
+        now: SystemTime,
+        source: Option<(&Path, Option<&str>)>,
+    ) -> Result<PathBuf, SaveError> {
         if doc.meta().id != self.project {
             return Err(save_error(invalid()));
         }
         let mut owned = self.owned.lock().unwrap_or_else(|e| e.into_inner());
         let origin = source
-            .and_then(|p| Origin::read(p, self.project, codec))
+            .and_then(|(path, digest)| Origin::read(path, self.project, codec, digest))
             .map(|(origin, _)| origin);
         let (entry, mut lease) = reserve(&self.dir, now).map_err(save_error)?;
         let mut generation = None;
@@ -325,6 +373,17 @@ impl RecoveryOffer {
             .filter(|(_, modified)| *modified < self.candidate().autosave.saved_at)
             .map(|(path, _)| path.to_owned());
         Ok((loaded, source))
+    }
+
+    /// Revalidate as for [`Self::restore`] and return the recorded revision
+    /// for a subsequent guarded autosave, never a fresh hash of the path.
+    #[must_use]
+    pub fn verified_origin_digest(&self, path: &Path, codec: &dyn ParamCodec) -> Option<&str> {
+        let (_, source) = self.restore(codec).ok()?;
+        if source.as_deref() != Some(path) {
+            return None;
+        }
+        Some(&self.latest.origin()?.digest)
     }
 
     /// Discard exactly the offered session/origin and its older verified
