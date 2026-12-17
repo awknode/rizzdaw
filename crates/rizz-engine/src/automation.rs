@@ -181,10 +181,6 @@ pub(crate) struct Curve {
 }
 
 impl Curve {
-    fn value(&self, at: i64) -> f64 {
-        self.value_on(at, None)
-    }
-
     fn value_on(&self, at: i64, previous: Option<&ConstantTempoMap>) -> f64 {
         let remaining = self.remaining.load(Ordering::Acquire);
         if remaining > 0 {
@@ -299,13 +295,11 @@ pub(crate) fn bind(
                 ..*p
             })
             .collect();
-        let clock_points = match device.sig {
-            DeviceSig::Builtin(k)
-                if device.arrival != 0 || rizz_dsp::clocked::Effect::requires_time(k) =>
-            {
-                lane.points.clone()
-            }
-            _ => Vec::new(),
+        // Only delayed audio can still be on a previous tempo map.
+        let clock_points = if device.arrival != 0 {
+            lane.points.clone()
+        } else {
+            Vec::new()
         };
         device.curves.push(Curve {
             id,
@@ -406,15 +400,21 @@ pub(crate) fn builtin_timed(
     clock: (impl Iterator<Item = (i64, TempoBpm)>, &ConstantTempoMap),
     key: Option<(&[f32], &[f32])>,
 ) {
-    let (positions, map) = clock;
+    process_builtin(proc, info, controls, l, r, source_frames(clock), key);
+}
+
+// Resolve the source map once per tempo transition, even for dense plugin
+// lanes. None keeps the ordinary path on the plan's compiled sample table.
+fn source_frames(
+    (positions, map): (impl Iterator<Item = (i64, TempoBpm)>, &ConstantTempoMap),
+) -> impl Iterator<Item = (i64, Option<ConstantTempoMap>)> {
     let mut source = *map;
-    let frames = positions.map(|(at, tempo)| {
+    positions.map(move |(at, tempo)| {
         if tempo != source.tempo() {
             source = ConstantTempoMap::new(tempo, map.sample_rate()).unwrap_or(*map);
         }
         (at, (tempo != map.tempo()).then_some(source))
-    });
-    process_builtin(proc, info, controls, l, r, frames, key);
+    })
 }
 
 #[cfg(test)]
@@ -466,12 +466,12 @@ fn process_builtin(
     }
 }
 
-pub(crate) fn plugin<'a>(
+pub(crate) fn plugin(
     proc: &mut crate::plan::Effect,
     curves: &[Curve],
     inputs: [&[f32]; 2],
     [left, right]: [&mut [f32]; 2],
-    mut positions: impl Iterator<Item = &'a i64>,
+    clock: (impl Iterator<Item = (i64, TempoBpm)>, &ConstantTempoMap),
     time: rizz_plugin_clap::PluginTransport,
 ) {
     // Offset-major ordering, including both sides of a step. Subdivide for
@@ -481,11 +481,12 @@ pub(crate) fn plugin<'a>(
         param_id: 0,
         value: 0.,
     }; EVENTS];
+    let mut positions = source_frames(clock);
     let size = EVENTS / curves.len().max(1);
     for start in (0..left.len()).step_by(size) {
         let end = (start + size).min(left.len());
         let mut count = 0;
-        for (offset, &at) in positions.by_ref().take(end - start).enumerate() {
+        for (offset, (at, previous)) in positions.by_ref().take(end - start).enumerate() {
             if at < 0 {
                 continue;
             }
@@ -493,7 +494,7 @@ pub(crate) fn plugin<'a>(
                 events[count] = ParamEvent {
                     sample_offset: offset as u32,
                     param_id: c.id,
-                    value: c.value(at),
+                    value: c.value_on(at, previous.as_ref()),
                 };
                 count += 1;
             }

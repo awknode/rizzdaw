@@ -1249,15 +1249,16 @@ impl Compiler<'_> {
         // signature: a recompile can acquire its running instance at swap.
         let mut timed = false;
         for d in tracks.iter().flat_map(|t| &t.devices).chain(&mdevices) {
-            if d.modulation.iter().any(|b| b.has_macro_lane()) {
+            // Delayed parameter curves need the source tempo when an upstream
+            // delay spans one or more live tempo edits, including plugin lanes.
+            if d.modulation.iter().any(|b| b.has_macro_lane())
+                || (d.arrival != 0 && !d.curves.is_empty())
+            {
                 history_len = history_len.max(d.arrival);
                 timed = true;
             }
-            // Ordinary parameter curves also need the source tempo when an
-            // upstream delay spans one or more live tempo edits.
             if let DeviceSig::Builtin(kind) = d.sig
-                && (rizz_dsp::clocked::Effect::requires_time(kind)
-                    || (d.arrival != 0 && !d.curves.is_empty()))
+                && rizz_dsp::clocked::Effect::requires_time(kind)
             {
                 history_len = history_len.max(d.arrival);
                 timed = true;

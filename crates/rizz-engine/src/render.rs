@@ -254,7 +254,7 @@ fn run_chain(
                             &info.curves,
                             inputs,
                             outputs,
-                            history.delayed(info.arrival, positions),
+                            (history.clocked(info.arrival, positions, map.tempo()), map),
                             time,
                         );
                     }
