@@ -1,0 +1,325 @@
+# Forge external plugin integration
+
+This document is the architecture audit, dependency decision and parity
+contract for the independently distributable Forge instrument. It is a living
+integration contract, not a claim that every milestone is complete.
+
+## Baseline and ownership
+
+The implementation branch is `task/forge-plugin`, based on
+`origin/task/windows-rune-nl1` (`6196a06e`). Branch inspection showed that this
+baseline contains both `origin/preview/next-level-nl1` (`405340f3`) and
+`origin/task/rune-forge-draft` (`f1b6776c`). `origin/task/T-277-nl-v13`
+(`3f1eaaee`) is not an ancestor of the baseline and is experimental optimization
+work; it is intentionally not promoted here. `main` does not contain the current
+Forge implementation.
+
+The work is isolated in `plugins/forge-vst3`, a separate Cargo workspace with
+path dependencies on the canonical crates. It does not add VST3 dependencies to
+the native DAW workspace. Shared-engine changes are deliberately narrow and are
+limited to `rizz-dsp` / `rizz-engine`; no integrator-owned workspace root files,
+`rizz-core` contracts, scripts or lockfile are edited.
+
+## Dependency decision
+
+The adapter uses the `vst3 = "=0.3.0"` crate directly. Rationale:
+
+- the repository already has a direct-VST3 ABI precedent in
+  `test-support/rizz-vst3-fixture`;
+- the crate exposes the required COM/VST3 interfaces without introducing a
+  second plugin framework or rendering abstraction;
+- the crate is MIT OR Apache-2.0 licensed and intentionally does not hide the
+  unsafe host contract behind another opinionated runtime;
+- the plugin workspace remains independent, so this dependency does not affect
+  the native DAW.
+
+Framework tradeoff: `nih-plug` is permissively licensed (ISC) and attractive
+for a future shared VST3/CLAP/standalone surface, but upstream currently
+describes the framework as maintenance-mode and its declarative parameter model
+would be a second framework layer around an already registry-driven engine.
+Direct VST3 is therefore the narrower M1 adapter. This does not prevent a later
+CLAP adapter; CLAP must consume the same shared runtime rather than fork DSP.
+
+Licensing/distribution evidence: Steinberg's current VST3 developer portal
+states that VST3 SDK 3.8+ is MIT licensed, permits commercial binary
+distribution without fees or signing, and makes trademark/logo usage optional
+but subject to Steinberg usage rules. The Rust bindings themselves are MIT OR
+Apache-2.0. This supports independent commercial distribution; release packaging
+must still include required copyright/license notices and use any VST trademark
+or logo only according to Steinberg's rules. `pluginval` is GPLv3, but it is a
+separate validation executable rather than linked or distributed plugin code,
+so using it as a test tool does not copyleft Forge.
+
+References checked:
+<https://steinbergmedia.github.io/vst3_dev_portal/pages/VST+3+Licensing/VST3+License.html>,
+<https://github.com/coupler-rs/vst3-rs>, <https://github.com/robbert-vdh/nih-plug>,
+and <https://github.com/Tracktion/pluginval>.
+
+`libloading = "=0.8.9"` (ISC) is a dev-only dependency used to load the actual built
+Linux shared object in the host-ABI test.
+
+## Single-source Forge architecture
+
+There is only one Forge synthesizer implementation. The plugin does not vendor,
+copy, fork or reimplement oscillator, filter, envelope, LFO, matrix, voice,
+preset or patch DSP.
+
+```text
+rizz-dsp Forge DSP / parameter descriptors / presets
+        +
+rizz-engine canonical patch binding + ForgeNode rendering/voice runtime
+        |
+        +-- native RizzDAW adapter (existing)
+        +-- plugins/forge-vst3 (thin host adapter)
+        +-- future CLAP/standalone adapters
+```
+
+The VST3 crate owns only:
+
+- VST3 factory, component, processor, controller and MIDI-mapping ABI;
+- host bus validation and stereo buffer adaptation;
+- host event ordering, channel/pitch/note-ID to lane mapping, sustain policy
+  and bounded event queues;
+- host parameter IDs, normalized/plain conversion and automation curves;
+- session-state serialization around the canonical patch JSON;
+- transport/sample-position feeding into the shared runtime.
+
+The shared engine now exposes a bounded live-event entry point on `ForgeNode`.
+It consumes lane gates through the same voice manager and rendering path used
+for compiled scores. Transport jumps in live mode feed modulation positions but
+do not chase or silently retire live voices. Pitch bend is applied in the
+shared voice manager so native and external adapters use the same pitch path.
+
+## Stable host parameter contract
+
+Host automation IDs are append-only and are never derived from dense plan-local
+`ParamId` values or registry ordering. The initial map is:
+
+| Host ID | Canonical key / adapter control | Status |
+| --- | --- | --- |
+| `0x46470001` | `filter1.cutoff` | active |
+| `0x46470002` | `filter2.cutoff` | active |
+| `0x46470003` | `osc1.pos` | active |
+| `0x46470004` | `osc2.pos` | active |
+| `0x46470005` | `osc1.level` | active |
+| `0x46470006` | `osc2.level` | active |
+| `0x46470007` | `glide.time` | active |
+| `0x46470101` | Mod wheel performance input | active |
+| `0x46470102` | Channel pressure performance input | active |
+| `0x46470103` | Pitch bend performance input, normalized center | active |
+| `0x46470104` | Sustain pedal switch | active |
+| `0x46470105` | MIDI all-notes-off momentary action, normal release | active |
+| `0x46470106` | MIDI all-sound-off / panic momentary action | active |
+
+There are no tombstones yet. Retiring or replacing any control requires an
+append-only entry here and a regression test proving old IDs keep their prior
+behavior. The first seven entries intentionally cover only destinations that
+are live in the canonical Forge matrix today. The full 394-key registry is not
+yet exposed; exposing unimplemented keys would violate the rule that no host
+control may silently do nothing.
+
+## Real-time contract
+
+The audio callback is bounded and allocation-free. It must not perform heap
+allocation/deallocation, blocking locks, filesystem access, network access,
+logging, panics or unbounded work.
+
+Current implementation rules:
+
+- event and automation queues have fixed maximum counts and preallocated
+  backing vectors;
+- queue overflow increments a bounded drop counter rather than allocating;
+- event-to-lane conversion uses fixed arrays and bounded scans;
+- `ForgeNode` resources are constructed in `setupProcessing` or state restore,
+  not in the audio callback;
+- the audio callback uses `try_lock` for the render state and emits silence for
+  that block rather than blocking if non-real-time state restoration owns the
+  mutex;
+- live rendering does not sort or scan the compiled-score prefix on transport
+  jumps;
+- no file, network or logging calls exist in the processor path.
+
+The allocator-guard test covers the audio callback with simultaneous note and
+automation input. This is necessary evidence but not a substitute for external
+host stress validation.
+
+## Parity contract
+
+Parity means same input contract, same canonical implementation, bit-identical
+output unless a documented host-boundary conversion legitimately differs.
+
+The initial executable contract is:
+
+1. use the canonical factory preset `Wobble 1/8T` expanded through
+   `RecipeBanks::bind`;
+2. use one sample rate, one tempo, one transport position stream and one
+   sample-accurate live-note sequence in both renderers;
+3. leave automatable controls untouched after initialization;
+4. quantize normalized host controls through the same `f32` DSP representation
+   used by canonical patch binding;
+5. render through the actual plugin ABI and directly through `ForgeNode`;
+6. compare stereo `f32` output bitwise.
+
+The current suite implements this contract for a live note at 48 kHz, checks
+bit-identical output across variable block sizes and emits an initial
+machine-readable report at
+`plugins/forge-vst3/target/forge-parity-report.json`. The report includes the
+source commit, dirty-tree flag, runtime/registry/preset fingerprints, supported
+and unsupported parameter classifications, the bitwise audio result,
+compatibility coverage and a clearly-labelled debug-only adapter-overhead
+measurement. Future M3 work must expand this into a matrix over presets, keys,
+velocities, parameter motion, pitch bend, sustain, panic, sample rates,
+transport loops and offline/realtime modes, with release-performance evidence.
+A parity failure is release blocking unless it is explicitly classified as a
+host-boundary representation difference and the conversion is tested.
+
+## Current milestone status
+
+Implemented and covered by the embedded host harness:
+
+- loadable factory metadata and stable class ID;
+- stereo output, event input and instrument category metadata;
+- actual built `.so` loading through `GetPluginFactory`;
+- crash-isolated native-host scan identifying one stereo instrument class;
+- actual bundle rendering through RizzDAW's native VST3 instrument host;
+- genuine Forge DSP output, not a placeholder oscillator;
+- sample-accurate note-on/off conversion, velocity, distinct note-ID overlap,
+  release tails, sustain, all-notes-off release and all-sound-off panic behavior;
+- block-size-independent rendering across uniform 32-1024 sample blocks and
+  irregular changing block sizes;
+- pitch bend through the shared voice path;
+- tempo-sensitive host transport feeding and bitwise host project-position parity;
+- realtime, prefetch and offline processing smoke coverage;
+- 44.1, 48, 88.2, 96 and 192 kHz smoke coverage, including repeated
+  reconfiguration of one instance;
+- multiple independent instances;
+- self-contained session patch/parameter save and reload, including renamed-or-
+  removed preset references and rejection of invalid/oversized state;
+- no allocator calls in the guarded audio callback;
+- bitwise plugin-versus-shared-runtime parity for the initial factory case,
+  host project position and sample-offset cutoff automation.
+
+Not complete; these remain release blockers or later-milestone items:
+
+- external DAW/pluginval validation has not been run (the RizzDAW native
+  scanner has loaded the bundle, but that is not independent host validation);
+- the full canonical parameter registry is not exposed yet;
+- preset browsing/program lists and a professional editor are not implemented;
+- the complete M3 parity matrix does not exist yet; the current machine-readable
+  report is initial evidence rather than a release-quality parity matrix;
+- host transport-loop edge cases, note expression, MPE and per-note controllers
+  are not implemented;
+- live preset replacement while audio is running needs a prepared-swap design
+  if patch switching becomes a real-time user feature;
+- session state stores self-contained patch JSON and exact table IDs, but does
+  not yet version/fingerprint wavetable recipe resources strongly enough to
+  prove identical restoration after a future recipe revision;
+- the Windows x64 GNU cross-build compiles and is staged, but no Windows host
+  has loaded or executed it; MSVC build, signing, packaging, performance
+  measurement and release documentation are not done; macOS is not built;
+- CLAP feasibility/implementation has not started.
+
+## Maintainer workflows
+
+### How an upstream Forge change reaches the plugin
+
+The plugin has no copied DSP or preset source. An approved upstream change to
+`crates/rizz-dsp` or `crates/rizz-engine` reaches the plugin by merging or
+rebasing this integration branch and rebuilding `plugins/forge-vst3`; its path
+dependencies compile the integrated canonical source. If upstream changes
+voice, transport, automation or patch semantics, run the plugin suite and the
+shared-engine regression tests before review. A change in rendered output is
+not automatically architectural drift: drift means the adapters diverge under
+the same input contract, which the bitwise harness is designed to detect.
+
+Shared-engine additions must remain narrow. Prefer adding host-independent
+entry points to `ForgeNode` or shared DSP types over adding adapter-specific
+duplicates. If workspace root files, `rizz-core` contracts, scripts or the root
+lockfile need changes, stop and use the integrator change-request procedure.
+
+### How to add a newly live parameter
+
+1. Add or promote the canonical key in the shared Forge registry and runtime,
+   with native tests proving it is audible.
+2. Assign a new never-before-used host ID in `plugins/forge-vst3/src/lib.rs`.
+   Do not reuse retired IDs and do not derive the host ID from the dense
+   registry index.
+3. Append the mapping to the table in this document; if replacing a control,
+   keep a tombstone for the old ID and its compatibility behavior.
+4. Derive name, unit, range, taper and normalization from the canonical
+   descriptor. Do not hand-copy a divergent catalog.
+5. Add regression coverage for uniqueness, normalization/plain conversion,
+   sample-offset automation, state restore and native-versus-plugin audio.
+6. Regenerate the parity report and review its supported/unsupported parameter
+   delta.
+
+Structural patch controls are not continuous host automation merely because
+they exist in the registry. They need an explicit off-thread preparation and
+safe swap design first; until then they belong in the report's explicit
+unsupported list rather than a silent host control.
+
+### How to add or change a factory preset
+
+Add it only to the canonical `rizz-dsp` preset library and its canonical tests.
+The plugin inherits the source and fingerprint automatically on rebuild. Never
+add a plugin-only preset copy. Because session state stores expanded patch JSON
+rather than a fragile preset reference, later renaming or removing a factory
+preset must not change existing session restoration; cover that with a state
+round-trip test when changing preset infrastructure.
+
+### How to identify and resolve parity drift
+
+Run the plugin suite and inspect `target/forge-parity-report.json`. First
+classify the failure:
+
+- adapter scheduling/conversion bug: fix the thin adapter only;
+- shared runtime regression: fix or revert the shared change with the Forge
+  owner and keep the native regression test;
+- intentional canonical DSP improvement: both native and plugin outputs should
+  change together, so bitwise adapter parity must still pass; update any
+  evidence hashes only through the normal owner review;
+- host-boundary representation difference: document the conversion and cover
+  it with a focused test.
+
+Unreviewed unsupported-parameter additions, fingerprint changes or audio
+comparison failures are release-blocking until classified.
+
+## Validation commands
+
+From `plugins/forge-vst3`:
+
+```sh
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --locked
+install -Dm755 target/debug/libforge_vst3.so \
+  target/Forge.vst3/Contents/x86_64-linux/Forge.so
+
+# Linux cross-compile check/staging for the Windows binary (not execution evidence):
+cargo build --locked --target x86_64-pc-windows-gnu
+install -Dm755 target/x86_64-pc-windows-gnu/debug/forge_vst3.dll \
+  target/Forge.vst3/Contents/x86_64-win/Forge.vst3
+```
+
+From the repository root for shared-code regression coverage:
+
+```sh
+cargo test --locked -p rizz-engine forge_node::tests::live --lib
+cargo clippy --locked -p rizz-engine -p rizz-dsp --all-targets -- -D warnings
+```
+
+The staged bundle was also scanned through RizzDAW's crash-isolated native
+VST3 probe:
+
+```sh
+target/debug/rizzdaw-cli scan-plugins --one \
+  "$PWD/plugins/forge-vst3/target/Forge.vst3" \
+  --out /tmp/forge-scan.json
+```
+
+The probe exited 0 and reported `Forge` by `RizzDAW` as a VST3 instrument with
+no audio inputs and one stereo output. The plugin unit suite additionally
+stages the same bundle and renders a note through `rizz-plugin-clap`'s native
+VST3 instrument host. These commands are evidence for the current Linux
+development harness only. They are not independent external host compatibility
+evidence.

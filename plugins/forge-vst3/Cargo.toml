@@ -1,0 +1,22 @@
+[workspace]
+
+[package]
+name = "forge-vst3"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rizz-core = { path = "../../crates/rizz-core" }
+rizz-dsp = { path = "../../crates/rizz-dsp" }
+rizz-engine = { path = "../../crates/rizz-engine" }
+serde_json = "=1.0.157"
+vst3 = "=0.3.0"
+
+[dev-dependencies]
+libloading = "=0.8.9"
+rizz-plugin-clap = { path = "../../crates/rizz-plugin-clap" }

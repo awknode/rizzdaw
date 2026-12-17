@@ -30,6 +30,29 @@ const SLOTS: usize = 32;
 pub use crate::forge_score::CompiledNote;
 pub mod lanes;
 
+/// One bounded live event, offset in frames relative to the current render block.
+/// The adapter owns MIDI identity and sustain policy; this node consumes only
+/// deterministic lane gates through the same voice manager as compiled scores.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LiveEvent {
+    pub sample: u32,
+    pub gate: LiveGate,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LiveGate {
+    NoteOn {
+        lane: u8,
+        key: u8,
+        velocity: f32,
+    },
+    NoteOff {
+        lane: u8,
+    },
+    /// Immediately retire every sounding voice with the normal transition fade.
+    Panic,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     InvalidPatch,
@@ -693,6 +716,18 @@ impl ForgeNode {
     pub fn latency_frames(&self) -> u32 {
         0
     }
+
+    /// Update the tempo used by a live, empty-score streaming node. Compiled
+    /// score nodes keep their plan map because lanes and automation were
+    /// resolved from it off-thread.
+    pub fn set_live_tempo(&mut self, bpm: f64) {
+        if let Ok(tempo) = rizz_core::TempoBpm::new(bpm)
+            && tempo != self.map.tempo()
+            && let Ok(map) = ConstantTempoMap::new(tempo, self.map.sample_rate())
+        {
+            self.map = map;
+        }
+    }
 }
 
 /// Preallocated host extensions. Methods run synchronously on the render thread.
@@ -700,6 +735,11 @@ impl ForgeNode {
 pub trait Hooks {
     fn seek(&mut self, _frame: i64) {}
     fn gate(&mut self, _event: Gate) {}
+    /// Current normalized performance controls: wheel [0,1], bend [-1,1],
+    /// pressure [0,1]. Host adapters may interpolate these per sample.
+    fn performance(&mut self) -> [f32; 3] {
+        [0.; 3]
+    }
     /// Supply exact plain automation bases and unclamped normalized offsets.
     fn controls(&mut self, _inputs: &mut [TrackInput; CONTROLS]) {}
     /// V6 may render oscillator two first, perform FM/ring and add sub/noise.
@@ -778,6 +818,9 @@ impl Slot {
     fn local_sources(&mut self, patch: &Patch, frame: &ControlFrame, used: &Dependencies) {
         self.sources.macros = patch.macros;
         self.sources.lfo = frame.shared;
+        self.sources.wheel = frame.performance[0];
+        self.sources.bend = frame.performance[1];
+        self.sources.pressure = frame.performance[2];
         for i in 0..4 {
             if used.lfo[i] && !patch.global[i] {
                 self.sources.lfo[i] = patch.lfo(
@@ -855,6 +898,7 @@ impl Slot {
 struct ControlFrame {
     clock: Clock,
     rate: u32,
+    performance: [f32; 3],
     inputs: [TrackInput; CONTROLS],
     shared: [f32; 4],
 }
@@ -874,6 +918,10 @@ impl ForgeNode {
         } else {
             self.state.voices.off(n.lane)
         };
+        self.apply_gate(event, hooks);
+    }
+
+    fn apply_gate(&mut self, event: Gate, hooks: &mut impl Hooks) {
         let id = match event {
             Gate::Start { id, .. } | Gate::Retarget { id, .. } | Gate::Release(id) => id,
             Gate::None => return,
@@ -882,6 +930,52 @@ impl ForgeNode {
         self.state.used = self.state.used.max(index + 1);
         self.state.slots[index].gate(event, &self.patch, self.map.sample_rate());
         hooks.gate(event);
+    }
+
+    fn live_gate(&mut self, gate: LiveGate, at: i64, hooks: &mut impl Hooks) {
+        let event = match gate {
+            LiveGate::NoteOn {
+                lane,
+                key,
+                velocity,
+            } => {
+                // Live MIDI has no score note identity. Use the canonical
+                // transport conversion rather than a raw frame number so the
+                // deterministic per-note seed remains musical and follows
+                // host tempo instead of changing units with sample rate.
+                let note_tick = self.map.samples_to_ticks(rizz_core::Samples(at)).get();
+                self.state
+                    .voices
+                    .on(lane, Seed { note_tick, key }, velocity)
+            }
+            LiveGate::NoteOff { lane } => self.state.voices.off(lane),
+            LiveGate::Panic => {
+                self.panic();
+                return;
+            }
+        };
+        self.apply_gate(event, hooks);
+    }
+
+    /// Retire all live voices without reallocating or altering compiled-score
+    /// storage. Host adapters use this for deactivate/reset transitions.
+    pub fn reset_live(&mut self) {
+        self.panic();
+    }
+
+    /// Hard retirement for host all-sound-off/panic. Storage is reused in
+    /// place; the output transition uses the same bounded fade as a live seek.
+    fn panic(&mut self) {
+        let rate = self.map.sample_rate();
+        let state = &mut *self.state;
+        state.transition.replace(state.last, rate);
+        state.voices = Voices::prepare(rate, self.patch.voices);
+        state.used = 0;
+        for slot in &mut state.slots {
+            slot.id = None;
+            slot.fade = Fade::default();
+            slot.last = [0.; 2];
+        }
     }
 
     #[inline]
@@ -943,6 +1037,7 @@ impl ForgeNode {
         ControlFrame {
             clock,
             rate,
+            performance: hooks.performance(),
             inputs,
             shared,
         }
@@ -956,6 +1051,9 @@ impl ForgeNode {
             self.state.cursor += 1;
         }
         let frame = self.controls(at, hooks);
+        // ±2 semitones is the adapter-independent live pitch-bend range. A
+        // zero default preserves every compiled-score bit exactly.
+        self.state.voices.pitch_bend(frame.performance[1] * 2.);
         // Only the instantaneous targets are shared. A newly gated voice
         // starts at the current value, while older voices continue ramping.
         let state = &mut *self.state;
@@ -1165,7 +1263,7 @@ impl ForgeNode {
         } else {
             ALL_TARGETS
         };
-        self.render_block(positions, left, right, &mut (), refresh);
+        self.render_block(positions, (left, right), &mut (), refresh, &[], true);
     }
 
     pub fn render_with(
@@ -1176,32 +1274,56 @@ impl ForgeNode {
         hooks: &mut impl Hooks,
     ) {
         // Host automation can change any input on any frame.
-        self.render_block(positions, left, right, hooks, ALL_TARGETS);
+        self.render_block(positions, (left, right), hooks, ALL_TARGETS, &[], true);
+    }
+
+    /// Render a streaming instrument block. `positions` are the host/project
+    /// clock used for transport-synced modulation, but discontinuities do not
+    /// chase or retire live voices. Events must be sorted by sample offset;
+    /// excess or out-of-block events are ignored by the caller-owned adapter.
+    pub fn render_live(
+        &mut self,
+        positions: &[i64],
+        events: &[LiveEvent],
+        left: &mut [f32],
+        right: &mut [f32],
+        hooks: &mut impl Hooks,
+    ) {
+        self.render_block(positions, (left, right), hooks, ALL_TARGETS, events, false);
     }
 
     fn render_block(
         &mut self,
         positions: &[i64],
-        left: &mut [f32],
-        right: &mut [f32],
+        output: (&mut [f32], &mut [f32]),
         hooks: &mut impl Hooks,
         subsequent: u32,
+        live_events: &[LiveEvent],
+        chase_jumps: bool,
     ) {
+        let (left, right) = output;
         left.fill(0.);
         right.fill(0.);
         // Always compare every base on the first running sample. A compatible
         // plan swap or a preceding host block may have left different targets.
         let mut refresh = ALL_TARGETS;
-        for ((&at, l), r) in positions.iter().zip(left).zip(right) {
+        let mut live = 0;
+        for (index, ((&at, l), r)) in positions.iter().zip(left).zip(right).enumerate() {
             if at < 0 {
                 self.state.next = Some(-1);
                 self.state.last = [0.; 2];
                 continue;
             }
-            if self.state.next.unwrap_or(0) != at {
+            if chase_jumps && self.state.next.unwrap_or(0) != at {
                 self.chase(at, hooks);
             }
             self.state.next = at.checked_add(1);
+            while let Some(event) = live_events.get(live)
+                && event.sample as usize <= index
+            {
+                self.live_gate(event.gate, at, hooks);
+                live += 1;
+            }
             [*l, *r] = self.sample(at, hooks, refresh);
             refresh = subsequent;
         }
@@ -1290,6 +1412,118 @@ mod tests {
             }
             compare(&mut changed, 308);
         });
+    }
+
+    #[test]
+    fn live_stream_is_sample_accurate_block_independent_and_jump_safe() {
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let make = || ForgeNode::prepare(map, Patch::wobble(), &[]).unwrap();
+        let render = |block: usize| {
+            let mut node = make();
+            let mut left = vec![0.; 256];
+            let mut right = vec![0.; 256];
+            let on = [LiveEvent {
+                sample: 1,
+                gate: LiveGate::NoteOn {
+                    lane: 0,
+                    key: 60,
+                    velocity: 1.,
+                },
+            }];
+            let positions: Vec<_> = (0..256).collect();
+            crate::alloc_guard::assert_no_alloc(|| {
+                for start in (0..256).step_by(block) {
+                    let end = start + block;
+                    node.render_live(
+                        &positions[start..end],
+                        if start == 0 { &on } else { &[] },
+                        &mut left[start..end],
+                        &mut right[start..end],
+                        &mut (),
+                    );
+                }
+            });
+            assert!(left.iter().any(|x| x.abs() > 0.001));
+            (left, right)
+        };
+        let wide = render(256);
+        for block in [32, 64, 128] {
+            assert_eq!(render(block), wide, "block {block}");
+        }
+
+        let mut jumped = make();
+        let positions: Vec<_> = (0..128).chain(1000..1128).collect();
+        let on = [LiveEvent {
+            sample: 1,
+            gate: LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: 1.,
+            },
+        }];
+        let mut left = vec![0.; 256];
+        let mut right = vec![0.; 256];
+        crate::alloc_guard::assert_no_alloc(|| {
+            jumped.render_live(
+                &positions[..128],
+                &on,
+                &mut left[..128],
+                &mut right[..128],
+                &mut (),
+            );
+            jumped.render_live(
+                &positions[128..],
+                &[],
+                &mut left[128..],
+                &mut right[128..],
+                &mut (),
+            );
+        });
+        assert!(jumped.state.slots[0].id.is_some());
+
+        let panic = [LiveEvent {
+            sample: 0,
+            gate: LiveGate::Panic,
+        }];
+        let positions: Vec<_> = (2000..2128).collect();
+        jumped.render_live(
+            &positions,
+            &panic,
+            &mut left[..128],
+            &mut right[..128],
+            &mut (),
+        );
+        assert!(jumped.state.slots.iter().all(|slot| slot.id.is_none()));
+    }
+
+    #[test]
+    fn live_pitch_bend_uses_shared_voice_path() {
+        struct Bend;
+        impl Hooks for Bend {
+            fn performance(&mut self) -> [f32; 3] {
+                [0., 0.5, 0.]
+            }
+        }
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let make = || ForgeNode::prepare(map, Patch::wobble(), &[]).unwrap();
+        let positions: Vec<_> = (0..256).collect();
+        let on = [LiveEvent {
+            sample: 0,
+            gate: LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: 1.,
+            },
+        }];
+        let mut plain = make();
+        let mut bent = make();
+        let mut a = vec![0.; 256];
+        let mut b = vec![0.; 256];
+        let mut ar = vec![0.; 256];
+        let mut br = vec![0.; 256];
+        plain.render_live(&positions, &on, &mut a, &mut ar, &mut ());
+        bent.render_live(&positions, &on, &mut b, &mut br, &mut Bend);
+        assert_ne!(a, b);
     }
 
     #[test]

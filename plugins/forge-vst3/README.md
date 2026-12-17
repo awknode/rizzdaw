@@ -1,0 +1,48 @@
+# Forge VST3
+
+Isolated plugin workspace. The crate consumes `rizz-dsp` and `rizz-engine` by
+path and does not add plugin-format dependencies to the native DAW workspace.
+
+Build on Linux:
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+cargo build --locked
+install -Dm755 target/debug/libforge_vst3.so \
+  target/Forge.vst3/Contents/x86_64-linux/Forge.so
+```
+
+A Linux cross-compile build can stage the unverified Windows binary with:
+
+```sh
+cargo build --locked --target x86_64-pc-windows-gnu
+install -Dm755 target/x86_64-pc-windows-gnu/debug/forge_vst3.dll \
+  target/Forge.vst3/Contents/x86_64-win/Forge.vst3
+```
+
+The package is a real VST3 bundle only when the shared object is installed in
+that directory layout. Windows uses `Contents/x86_64-win/Forge.vst3`.
+
+Validation:
+
+```sh
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+```
+
+The unit suite includes a host-ABI harness that rebuilds and `dlopen`s the
+actual shared object, renders canonical Forge audio through the exported VST3
+factory, checks bitwise parity with `ForgeNode` (including host project
+position and sample-offset cutoff automation), exercises self-contained
+session restore and invalid-state rejection, uniform and irregular block
+sizes, note IDs and event ordering, sustain, all-notes-off/all-sound-off
+behavior, pitch bend, host tempo,
+sample-rate changes, offline mode, multiple instances, an allocation guard
+and a real render through RizzDAW's native VST3 instrument host.
+
+The suite writes `target/forge-parity-report.json`, an initial machine-readable
+registry/preset/parity/performance report. It is not yet the complete M3
+parity matrix or external-host validation evidence.
+
+See `../../docs/forge-plugin-integration.md` for the architecture and parity
+contract. The integration document is normative for stable parameter IDs.

@@ -1,0 +1,1386 @@
+use super::*;
+use std::cell::{Cell, RefCell};
+use std::mem::zeroed;
+use std::time::{Duration, Instant};
+
+#[global_allocator]
+static ALLOC: rizz_engine::alloc_guard::CountingAllocator =
+    rizz_engine::alloc_guard::CountingAllocator;
+
+fn instance_from_factory(factory: ComPtr<IPluginFactory>) -> ComPtr<IComponent> {
+    unsafe {
+        let mut info: PClassInfo = zeroed();
+        assert_eq!(factory.getClassInfo(0, &mut info), kResultOk);
+        let mut raw = null_mut();
+        assert_eq!(
+            factory.createInstance(info.cid.as_ptr(), IComponent_iid.as_ptr(), &mut raw),
+            kResultOk
+        );
+        let component = ComPtr::<IComponent>::from_raw(raw.cast()).unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
+        component
+    }
+}
+
+fn instance() -> ComPtr<IComponent> {
+    unsafe { instance_from_factory(ComPtr::from_raw(GetPluginFactory()).unwrap()) }
+}
+
+fn bus(channels: &mut [*mut f32; 2]) -> AudioBusBuffers {
+    AudioBusBuffers {
+        numChannels: 2,
+        silenceFlags: 0,
+        __field0: AudioBusBuffers__type0 {
+            channelBuffers32: channels.as_mut_ptr(),
+        },
+    }
+}
+
+fn prepare_custom(
+    c: &ComPtr<IComponent>,
+    p: &ComPtr<IAudioProcessor>,
+    frames: i32,
+    sample_rate: f64,
+    mode: u32,
+) {
+    unsafe {
+        let mut setup = ProcessSetup {
+            processMode: mode as i32,
+            symbolicSampleSize: FLOAT,
+            maxSamplesPerBlock: frames,
+            sampleRate: sample_rate,
+        };
+        assert_eq!(p.setupProcessing(&mut setup), kResultOk);
+        assert_eq!(c.setActive(1), kResultOk);
+        assert_eq!(p.setProcessing(1), kResultOk);
+    }
+}
+
+fn prepare(c: &ComPtr<IComponent>, p: &ComPtr<IAudioProcessor>, frames: i32) {
+    prepare_custom(c, p, frames, 48000., ProcessModes_::kRealtime);
+}
+
+struct Events(Vec<Event>);
+impl Class for Events {
+    type Interfaces = (IEventList,);
+}
+impl IEventListTrait for Events {
+    unsafe fn getEventCount(&self) -> i32 {
+        self.0.len() as i32
+    }
+    unsafe fn getEvent(&self, i: i32, e: *mut Event) -> tresult {
+        let Some(event) = self.0.get(i as usize) else {
+            return kResultFalse;
+        };
+        unsafe { e.write(*event) };
+        kResultOk
+    }
+    unsafe fn addEvent(&self, _: *mut Event) -> tresult {
+        kNotImplemented
+    }
+}
+
+fn note_on(offset: i32, pitch: i16, velocity: f32) -> Event {
+    note_on_id(offset, pitch, 1, velocity)
+}
+
+fn note_on_id(offset: i32, pitch: i16, note_id: i32, velocity: f32) -> Event {
+    let mut event: Event = unsafe { zeroed() };
+    event.r#type = Event_::EventTypes_::kNoteOnEvent as u16;
+    event.sampleOffset = offset;
+    event.__field0.noteOn = NoteOnEvent {
+        channel: 0,
+        pitch,
+        velocity,
+        noteId: note_id,
+        tuning: 0.,
+        length: 0,
+    };
+    event
+}
+
+fn note_off(offset: i32, pitch: i16) -> Event {
+    note_off_id(offset, pitch, 1)
+}
+
+fn note_off_id(offset: i32, pitch: i16, note_id: i32) -> Event {
+    let mut event: Event = unsafe { zeroed() };
+    event.r#type = Event_::EventTypes_::kNoteOffEvent as u16;
+    event.sampleOffset = offset;
+    event.__field0.noteOff = NoteOffEvent {
+        channel: 0,
+        pitch,
+        velocity: 0.,
+        noteId: note_id,
+        tuning: 0.,
+    };
+    event
+}
+
+fn process_into(
+    p: &ComPtr<IAudioProcessor>,
+    events: *mut IEventList,
+    frames: i32,
+    left: &mut [f32],
+    right: &mut [f32],
+) {
+    unsafe {
+        let mut channels = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut output = bus(&mut channels);
+        let mut data = ProcessData {
+            numSamples: frames,
+            numOutputs: 1,
+            outputs: &mut output,
+            inputEvents: events,
+            symbolicSampleSize: FLOAT,
+            ..zeroed()
+        };
+        assert_eq!(p.process(&mut data), kResultOk);
+    }
+}
+
+fn process(
+    p: &ComPtr<IAudioProcessor>,
+    events: *mut IEventList,
+    frames: i32,
+) -> (Vec<f32>, Vec<f32>) {
+    let mut left = vec![0.; frames as usize];
+    let mut right = vec![0.; frames as usize];
+    process_into(p, events, frames, &mut left, &mut right);
+    (left, right)
+}
+
+#[test]
+fn stable_parameter_ids_are_append_only_and_unique() {
+    let mut ids = PARAM_IDS;
+    ids.sort_unstable();
+    assert!(ids.windows(2).all(|w| w[0] != w[1]));
+    assert_eq!(param_index(ID_FILTER1_CUTOFF), Some(0));
+    assert_eq!(param_index(ID_GLIDE_TIME), Some(6));
+    assert_eq!(param_index(ID_PANIC), Some(PANIC));
+    assert_eq!(
+        DESCRIPTORS[..7].iter().map(|d| d.key).collect::<Vec<_>>(),
+        [
+            "filter1.cutoff",
+            "filter2.cutoff",
+            "osc1.pos",
+            "osc2.pos",
+            "osc1.level",
+            "osc2.level",
+            "glide.time"
+        ]
+    );
+}
+
+#[test]
+fn factory_patch_expands_and_exposes_live_values() {
+    let raw = factory_patch();
+    assert!(raw.contains("Wobble 1/8T"));
+    let values = patch_parameters(&raw);
+    assert!(values[0] > 0.5);
+    assert_eq!(values[BEND], 0.5);
+    assert_eq!(values[SUSTAIN], 0.);
+}
+
+#[test]
+fn factory_bus_mapping_and_parameter_contracts() {
+    unsafe {
+        let factory = ComPtr::from_raw(GetPluginFactory())
+            .unwrap()
+            .cast::<IPluginFactory2>()
+            .unwrap();
+        assert_eq!(factory.countClasses(), 1);
+        let mut class: PClassInfo2 = zeroed();
+        assert_eq!(factory.getClassInfo2(0, &mut class), kResultOk);
+        assert_eq!(class.subCategories, ascii("Instrument|Synth"));
+        assert_eq!(class.cid, CLASS_ID);
+        let c = instance();
+        assert_eq!(c.getBusCount(AUDIO, INPUT), 0);
+        assert_eq!(c.getBusCount(AUDIO, OUTPUT), 1);
+        assert_eq!(c.getBusCount(EVENT, INPUT), 1);
+        assert_eq!(c.getBusCount(EVENT, OUTPUT), 0);
+        let ctrl = c.cast::<IEditController>().unwrap();
+        assert_eq!(ctrl.getParameterCount(), PARAM_COUNT as i32);
+        for index in 0..PARAM_COUNT as i32 {
+            let mut info: ParameterInfo = zeroed();
+            assert_eq!(ctrl.getParameterInfo(index, &mut info), kResultOk);
+            assert_eq!(info.id, PARAM_IDS[index as usize]);
+            if index == 0 {
+                assert_eq!(
+                    info.defaultNormalizedValue,
+                    ctrl.getParamNormalized(info.id)
+                );
+            }
+        }
+        let midi = c.cast::<IMidiMapping>().unwrap();
+        let mut id = 0;
+        for (controller, expected) in [
+            (ControllerNumbers_::kCtrlModWheel, ID_WHEEL),
+            (ControllerNumbers_::kAfterTouch, ID_PRESSURE),
+            (ControllerNumbers_::kPitchBend, ID_BEND),
+            (ControllerNumbers_::kCtrlSustainOnOff, ID_SUSTAIN),
+            (ControllerNumbers_::kCtrlAllNotesOff, ID_ALL_NOTES_OFF),
+            (ControllerNumbers_::kCtrlAllSoundsOff, ID_PANIC),
+        ] {
+            assert_eq!(
+                midi.getMidiControllerAssignment(0, 0, controller as i16, &mut id),
+                kResultOk
+            );
+            assert_eq!(id, expected);
+        }
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn genuine_forge_audio_note_on_tail_and_panic() {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 512);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let (left, right) = process(&p, on.as_ptr(), 512);
+        assert!(left.iter().all(|x| x.is_finite()));
+        assert!(right.iter().all(|x| x.is_finite()));
+        assert!(left.iter().any(|x| x.abs() > 0.001));
+        assert!(right.iter().any(|x| x.abs() > 0.001));
+
+        let off = ComWrapper::new(Events(vec![note_off(0, 60)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let (tail, _) = process(&p, off.as_ptr(), 512);
+        assert!(tail.iter().any(|x| x.abs() > 0.0001));
+
+        let panic = ComWrapper::new(Events(vec![]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let ctrl = c.cast::<IEditController>().unwrap();
+        assert_eq!(ctrl.setParamNormalized(ID_PANIC, 1.), kResultOk);
+        let (muted_l, muted_r) = process(&p, panic.as_ptr(), 512);
+        let peak = muted_l[256..]
+            .iter()
+            .chain(&muted_r[256..])
+            .fold(0f32, |a, b| a.max(b.abs()));
+        assert!(peak < 0.0001, "post-panic peak {peak}");
+        assert_eq!(ctrl.setParamNormalized(ID_PANIC, 0.), kResultOk);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+fn direct_forge_patch_at(raw: &str, frames: i32, base: i64) -> (Vec<f32>, Vec<f32>) {
+    let mut banks = RecipeBanks::default();
+    let patch = banks.bind(raw).unwrap();
+    let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+    let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+    let positions: Vec<_> = (base..base + i64::from(frames)).collect();
+    let events = [LiveEvent {
+        sample: 1,
+        gate: LiveGate::NoteOn {
+            lane: 0,
+            key: 60,
+            velocity: 1.,
+        },
+    }];
+    let mut left = vec![0.; frames as usize];
+    let mut right = vec![0.; frames as usize];
+    node.render_live(&positions, &events, &mut left, &mut right, &mut ());
+    (left, right)
+}
+
+fn direct_forge_at(frames: i32, base: i64) -> (Vec<f32>, Vec<f32>) {
+    direct_forge_patch_at(&factory_patch(), frames, base)
+}
+
+fn direct_forge(frames: i32) -> (Vec<f32>, Vec<f32>) {
+    direct_forge_at(frames, 0)
+}
+
+fn direct_forge_automated(frames: i32, points: &[(i32, f64)]) -> (Vec<f32>, Vec<f32>) {
+    let mut banks = RecipeBanks::default();
+    let patch = banks.bind(&factory_patch()).unwrap();
+    let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+    let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+    let positions: Vec<_> = (0..i64::from(frames)).collect();
+    let events = [LiveEvent {
+        sample: 1,
+        gate: LiveGate::NoteOn {
+            lane: 0,
+            key: 60,
+            velocity: 1.,
+        },
+    }];
+    let mut automation = AutomationBlock::new();
+    automation.initial = patch_parameters(&factory_patch());
+    for &(offset, value) in points {
+        automation.push(0, offset, value, frames);
+    }
+    automation.points[0][..automation.count[0]].sort_unstable_by_key(|point| point.0);
+    let mut hook = ControlHook::new(&automation);
+    let mut left = vec![0.; frames as usize];
+    let mut right = vec![0.; frames as usize];
+    node.render_live(&positions, &events, &mut left, &mut right, &mut hook);
+    (left, right)
+}
+
+#[test]
+fn actual_plugin_matches_shared_forge_node_bit_exactly() {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 512);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let plugin = process(&p, on.as_ptr(), 512);
+        assert_eq!(plugin, direct_forge(512));
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn sample_offset_cutoff_automation_matches_shared_runtime_bit_exactly() {
+    unsafe {
+        static POINTS: &[(i32, f64)] = &[(32, 0.2), (160, 0.8), (300, 0.35)];
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 512);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let automation = changes(ID_FILTER1_CUTOFF, POINTS);
+        let plugin = process_with(&p, on.as_ptr(), automation.as_ptr(), 512);
+        let direct = direct_forge_automated(512, POINTS);
+        assert_eq!(plugin, direct);
+        assert_ne!(
+            plugin,
+            direct_forge(512),
+            "automation had no audible effect"
+        );
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn plugin_render_is_block_size_independent() {
+    unsafe {
+        let render = |block| {
+            let c = instance();
+            let p = c.cast::<IAudioProcessor>().unwrap();
+            prepare(&c, &p, block);
+            let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+                .to_com_ptr::<IEventList>()
+                .unwrap();
+            let mut left = Vec::new();
+            let mut right = Vec::new();
+            for chunk in 0..(1024 / block) {
+                let (l, r) = process(&p, if chunk == 0 { on.as_ptr() } else { null_mut() }, block);
+                left.extend(l);
+                right.extend(r);
+            }
+            assert_eq!(p.setProcessing(0), kResultOk);
+            assert_eq!(c.setActive(0), kResultOk);
+            assert_eq!(c.terminate(), kResultOk);
+            (left, right)
+        };
+        let wide = render(1024);
+        for block in [32, 64, 128, 256, 512] {
+            assert_eq!(render(block), wide, "block {block}");
+        }
+
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 256);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let mut left = Vec::new();
+        let mut right = Vec::new();
+        let mut done = 0;
+        let mut first = true;
+        while done < 1024 {
+            let block = [31, 65, 1, 127, 33, 251, 7][(done / 31) % 7].min(1024 - done) as i32;
+            let (l, r) = process(&p, if first { on.as_ptr() } else { null_mut() }, block);
+            first = false;
+            done += block as usize;
+            left.extend(l);
+            right.extend(r);
+        }
+        assert_eq!((left, right), wide, "irregular changing block sizes");
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+struct Stream {
+    bytes: RefCell<Vec<u8>>,
+    position: Cell<usize>,
+}
+
+impl Stream {
+    fn new() -> Self {
+        Self {
+            bytes: RefCell::new(Vec::new()),
+            position: Cell::new(0),
+        }
+    }
+}
+
+impl Class for Stream {
+    type Interfaces = (IBStream,);
+}
+
+impl IBStreamTrait for Stream {
+    unsafe fn read(&self, buf: *mut c_void, n: i32, count: *mut i32) -> tresult {
+        if buf.is_null() || n < 0 || count.is_null() {
+            return kInvalidArgument;
+        }
+        let bytes = self.bytes.borrow();
+        let available = bytes.len().saturating_sub(self.position.get());
+        let n = (n as usize).min(available);
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes[self.position.get()..].as_ptr(), buf.cast(), n);
+            count.write(n as i32);
+        }
+        self.position.set(self.position.get() + n);
+        kResultOk
+    }
+
+    unsafe fn write(&self, buf: *mut c_void, n: i32, count: *mut i32) -> tresult {
+        if buf.is_null() || n < 0 || count.is_null() {
+            return kInvalidArgument;
+        }
+        let pos = self.position.get();
+        let n = n as usize;
+        let mut bytes = self.bytes.borrow_mut();
+        if bytes.len() < pos + n {
+            bytes.resize(pos + n, 0);
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(buf.cast::<u8>(), bytes[pos..pos + n].as_mut_ptr(), n);
+            count.write(n as i32);
+        }
+        self.position.set(pos + n);
+        kResultOk
+    }
+
+    unsafe fn seek(&self, pos: i64, mode: i32, result: *mut i64) -> tresult {
+        let len = self.bytes.borrow().len() as i64;
+        let base = match mode {
+            0 => 0,
+            1 => self.position.get() as i64,
+            2 => len,
+            _ => return kInvalidArgument,
+        };
+        let next = base + pos;
+        if !(0..=len).contains(&next) {
+            return kResultFalse;
+        }
+        self.position.set(next as usize);
+        if !result.is_null() {
+            unsafe { result.write(next) };
+        }
+        kResultOk
+    }
+
+    unsafe fn tell(&self, pos: *mut i64) -> tresult {
+        if pos.is_null() {
+            return kInvalidArgument;
+        }
+        unsafe { pos.write(self.position.get() as i64) };
+        kResultOk
+    }
+}
+
+#[test]
+fn session_state_round_trip_preserves_patch_and_parameters() {
+    unsafe {
+        let stream = ComWrapper::new(Stream::new());
+        let ptr = stream.as_com_ref::<IBStream>().unwrap().as_ptr();
+        let c = instance();
+        let ctrl = c.cast::<IEditController>().unwrap();
+        assert_eq!(ctrl.setParamNormalized(ID_FILTER1_CUTOFF, 0.25), kResultOk);
+        assert_eq!(ctrl.setParamNormalized(ID_BEND, 0.75), kResultOk);
+        assert_eq!(c.getState(ptr), kResultOk);
+        assert_eq!(ctrl.setParamNormalized(ID_FILTER1_CUTOFF, 0.8), kResultOk);
+        assert_eq!(ctrl.setParamNormalized(ID_BEND, 0.5), kResultOk);
+        stream.position.set(0);
+        assert_eq!(ctrl.setComponentState(ptr), kResultOk);
+        assert_eq!(ctrl.getParamNormalized(ID_FILTER1_CUTOFF), 0.25);
+        assert_eq!(ctrl.getParamNormalized(ID_BEND), 0.75);
+
+        stream.position.set(0);
+        let other = instance();
+        assert_eq!(other.setState(ptr), kResultOk);
+        let other_ctrl = other.cast::<IEditController>().unwrap();
+        assert_eq!(other_ctrl.getParamNormalized(ID_FILTER1_CUTOFF), 0.25);
+        assert_eq!(other_ctrl.getParamNormalized(ID_BEND), 0.75);
+
+        let pa = c.cast::<IAudioProcessor>().unwrap();
+        let pb = other.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &pa, 256);
+        prepare(&other, &pb, 256);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let a = process(&pa, on.as_ptr(), 256);
+        let b = process(&pb, on.as_ptr(), 256);
+        assert_eq!(a, b, "restored session audio differs");
+        assert_eq!(pa.setProcessing(0), kResultOk);
+        assert_eq!(pb.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(other.setActive(0), kResultOk);
+        assert_eq!(other.terminate(), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn session_state_is_self_contained_when_preset_reference_disappears() {
+    unsafe {
+        let mut json: serde_json::Value = serde_json::from_str(&factory_patch()).unwrap();
+        json["preset"] = serde_json::json!("Factory reference removed or renamed");
+        json["set"]["filter1.cutoff"] = serde_json::json!(0.2);
+        let patch = serde_json::to_string(&json).unwrap();
+        let params = patch_parameters(&patch);
+        let migrated_params = params;
+        let state = serde_json::json!({
+            "version": 1,
+            "patch": patch,
+            "params": migrated_params[..PARAM_COUNT - 1],
+        });
+        let stream = ComWrapper::new(Stream::new());
+        stream
+            .bytes
+            .borrow_mut()
+            .extend_from_slice(serde_json::to_string(&state).unwrap().as_bytes());
+        let ptr = stream.as_com_ref::<IBStream>().unwrap().as_ptr();
+
+        let c = instance();
+        let ctrl = c.cast::<IEditController>().unwrap();
+        assert_eq!(ctrl.setComponentState(ptr), kResultOk);
+        assert_eq!(ctrl.getParamNormalized(ID_FILTER1_CUTOFF), 0.2);
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 256);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let plugin = process(&p, on.as_ptr(), 256);
+        let direct = direct_forge_patch_at(&serde_json::to_string(&json).unwrap(), 256, 0);
+        assert_eq!(plugin, direct, "self-contained restored patch diverged");
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn invalid_session_state_is_rejected_without_replacing_current_patch() {
+    unsafe {
+        let c = instance();
+        let ctrl = c.cast::<IEditController>().unwrap();
+        assert_eq!(ctrl.setParamNormalized(ID_FILTER1_CUTOFF, 0.25), kResultOk);
+        for bytes in [
+            b"not json".as_slice(),
+            br#"{"version":2,"patch":"{}","params":[]}"#.as_slice(),
+            br#"{"version":1,"patch":"not json","params":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.5,0.0,0.0]}"#.as_slice(),
+        ] {
+            let stream = ComWrapper::new(Stream::new());
+            stream.bytes.borrow_mut().extend_from_slice(bytes);
+            let ptr = stream.as_com_ref::<IBStream>().unwrap().as_ptr();
+            assert_eq!(ctrl.setComponentState(ptr), kResultFalse);
+            assert_eq!(ctrl.getParamNormalized(ID_FILTER1_CUTOFF), 0.25);
+        }
+        let stream = ComWrapper::new(Stream::new());
+        stream
+            .bytes
+            .borrow_mut()
+            .extend_from_slice(vec![b'x'; 160_000].as_slice());
+        let ptr = stream.as_com_ref::<IBStream>().unwrap().as_ptr();
+        assert_eq!(ctrl.setComponentState(ptr), kResultFalse);
+        assert_eq!(ctrl.getParamNormalized(ID_FILTER1_CUTOFF), 0.25);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn compiled_shared_object_loads_and_renders_through_host_abi() {
+    let manifest = env!("CARGO_MANIFEST_DIR");
+    let build = std::process::Command::new("cargo")
+        .args(["build", "--locked"])
+        .current_dir(manifest)
+        .output()
+        .expect("run cargo build");
+    assert!(
+        build.status.success(),
+        "cargo build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let path = format!("{manifest}/target/debug/libforge_vst3.so");
+    unsafe {
+        let library = libloading::Library::new(path).expect("load Forge shared object");
+        let entry: libloading::Symbol<unsafe extern "system" fn() -> *mut IPluginFactory> =
+            library.get(b"GetPluginFactory\0").expect("factory export");
+        let factory = ComPtr::from_raw(entry()).expect("factory object");
+        let c = instance_from_factory(factory);
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 256);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let (left, right) = process(&p, on.as_ptr(), 256);
+        assert!(left.iter().chain(&right).any(|x| x.abs() > 0.001));
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+struct Queue(u32, &'static [(i32, f64)]);
+impl Class for Queue {
+    type Interfaces = (IParamValueQueue,);
+}
+impl IParamValueQueueTrait for Queue {
+    unsafe fn getParameterId(&self) -> u32 {
+        self.0
+    }
+    unsafe fn getPointCount(&self) -> i32 {
+        self.1.len() as i32
+    }
+    unsafe fn getPoint(&self, i: i32, offset: *mut i32, value: *mut f64) -> tresult {
+        let Some(&(frame, v)) = self.1.get(i as usize) else {
+            return kResultFalse;
+        };
+        unsafe {
+            offset.write(frame);
+            value.write(v);
+        }
+        kResultOk
+    }
+    unsafe fn addPoint(&self, _: i32, _: f64, _: *mut i32) -> tresult {
+        kNotImplemented
+    }
+}
+
+struct Changes(ComPtr<IParamValueQueue>);
+impl Class for Changes {
+    type Interfaces = (IParameterChanges,);
+}
+impl IParameterChangesTrait for Changes {
+    unsafe fn getParameterCount(&self) -> i32 {
+        1
+    }
+    unsafe fn getParameterData(&self, i: i32) -> *mut IParamValueQueue {
+        if i == 0 { self.0.as_ptr() } else { null_mut() }
+    }
+    unsafe fn addParameterData(&self, _: *const ParamID, _: *mut i32) -> *mut IParamValueQueue {
+        null_mut()
+    }
+}
+
+fn changes(id: u32, points: &'static [(i32, f64)]) -> ComPtr<IParameterChanges> {
+    let queue = ComWrapper::new(Queue(id, points)).to_com_ptr().unwrap();
+    ComWrapper::new(Changes(queue)).to_com_ptr().unwrap()
+}
+
+fn process_with(
+    p: &ComPtr<IAudioProcessor>,
+    events: *mut IEventList,
+    input_changes: *mut IParameterChanges,
+    frames: i32,
+) -> (Vec<f32>, Vec<f32>) {
+    unsafe {
+        let mut left = vec![0.; frames as usize];
+        let mut right = vec![0.; frames as usize];
+        let mut channels = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut output = bus(&mut channels);
+        let mut data = ProcessData {
+            numSamples: frames,
+            numOutputs: 1,
+            outputs: &mut output,
+            inputEvents: events,
+            inputParameterChanges: input_changes,
+            symbolicSampleSize: FLOAT,
+            ..zeroed()
+        };
+        assert_eq!(p.process(&mut data), kResultOk);
+        (left, right)
+    }
+}
+
+fn energy(samples: &[f32]) -> f32 {
+    samples.iter().map(|x| x * x).sum::<f32>() / samples.len() as f32
+}
+
+#[test]
+fn parameter_queue_drives_sample_accurate_sustain_and_panic() {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        let ctrl = c.cast::<IEditController>().unwrap();
+        prepare(&c, &p, 512);
+        let notes = ComWrapper::new(Events(vec![note_on(1, 60, 1.), note_off(64, 60)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let sustain_on = changes(ID_SUSTAIN, &[(0, 1.)]);
+        let (left, right) = process_with(&p, notes.as_ptr(), sustain_on.as_ptr(), 512);
+        assert!(left.iter().chain(&right).any(|x| x.abs() > 0.001));
+        assert_eq!(ctrl.getParamNormalized(ID_SUSTAIN), 1.);
+
+        let sustained_early = energy(&left[100..150]);
+        let sustained_late = energy(&left[400..500]);
+        assert!(
+            sustained_late > sustained_early * 0.5,
+            "sustained energy fell early: {sustained_early} -> {sustained_late}"
+        );
+
+        let sustain_off = changes(ID_SUSTAIN, &[(0, 0.)]);
+        let _ = process_with(&p, null_mut(), sustain_off.as_ptr(), 128);
+        let panic = changes(ID_PANIC, &[(0, 0.)]);
+        let (muted_l, muted_r) = process_with(&p, null_mut(), panic.as_ptr(), 512);
+        let peak = muted_l[256..]
+            .iter()
+            .chain(&muted_r[256..])
+            .fold(0f32, |a, b| a.max(b.abs()));
+        assert!(peak < 0.0001, "post-panic peak {peak}");
+        assert_eq!(ctrl.getParamNormalized(ID_PANIC), 0.);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn unsorted_host_events_are_ordered_without_changing_same_sample_order() {
+    unsafe {
+        let render = |ordered: bool| {
+            let c = instance();
+            let p = c.cast::<IAudioProcessor>().unwrap();
+            prepare(&c, &p, 256);
+            let mut events = vec![note_on(1, 60, 1.), note_off(64, 60)];
+            if !ordered {
+                events.reverse();
+            }
+            let list = ComWrapper::new(Events(events))
+                .to_com_ptr::<IEventList>()
+                .unwrap();
+            let rendered = process(&p, list.as_ptr(), 256);
+            assert_eq!(p.setProcessing(0), kResultOk);
+            assert_eq!(c.setActive(0), kResultOk);
+            assert_eq!(c.terminate(), kResultOk);
+            rendered
+        };
+        assert_eq!(render(false), render(true));
+    }
+}
+
+#[test]
+fn same_sample_host_event_order_is_preserved() {
+    unsafe {
+        let render = |events| {
+            let c = instance();
+            let p = c.cast::<IAudioProcessor>().unwrap();
+            prepare(&c, &p, 256);
+            let list = ComWrapper::new(Events(events))
+                .to_com_ptr::<IEventList>()
+                .unwrap();
+            let rendered = process(&p, list.as_ptr(), 256);
+            assert_eq!(p.setProcessing(0), kResultOk);
+            assert_eq!(c.setActive(0), kResultOk);
+            assert_eq!(c.terminate(), kResultOk);
+            rendered
+        };
+        let off_then_on = render(vec![note_off(1, 60), note_on(1, 60, 1.)]);
+        let on_then_off = render(vec![note_on(1, 60, 1.), note_off(1, 60)]);
+        assert_ne!(off_then_on, on_then_off);
+        assert!(
+            energy(&off_then_on.0[100..]) > energy(&on_then_off.0[100..]),
+            "same-sample input order was not preserved"
+        );
+    }
+}
+
+#[test]
+fn all_notes_off_releases_but_all_sound_off_panics() {
+    unsafe {
+        let render_action = |id, include_action: bool| {
+            let c = instance();
+            let p = c.cast::<IAudioProcessor>().unwrap();
+            prepare(&c, &p, 512);
+            let notes = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+                .to_com_ptr::<IEventList>()
+                .unwrap();
+            let _ = process(&p, notes.as_ptr(), 64);
+            let rendered = if include_action {
+                let action = changes(id, &[(0, 0.)]);
+                process_with(&p, null_mut(), action.as_ptr(), 512)
+            } else {
+                process(&p, null_mut(), 512)
+            };
+            assert_eq!(p.setProcessing(0), kResultOk);
+            assert_eq!(c.setActive(0), kResultOk);
+            assert_eq!(c.terminate(), kResultOk);
+            rendered
+        };
+        let held = render_action(ID_ALL_NOTES_OFF, false);
+        let released = render_action(ID_ALL_NOTES_OFF, true);
+        let panicked = render_action(ID_PANIC, true);
+        assert_ne!(held, released, "all-notes-off did not release the voice");
+        let released_tail = energy(&released.0[100..300]);
+        let panic_tail = energy(&panicked.0[300..500]);
+        assert!(
+            released_tail > 0.000001,
+            "missing release tail {released_tail}"
+        );
+        assert!(
+            panic_tail < 0.000001,
+            "all-sound-off tail remained {panic_tail}"
+        );
+    }
+}
+
+#[test]
+fn distinct_note_ids_overlap_and_instances_are_independent() {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 512);
+        let events = ComWrapper::new(Events(vec![
+            note_on_id(1, 60, 11, 1.),
+            note_on_id(1, 60, 12, 0.5),
+            note_off_id(96, 60, 11),
+        ]))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+        let released_overlap = process(&p, events.as_ptr(), 512);
+        let (left, right) = released_overlap.clone();
+        assert!(left.iter().chain(&right).any(|x| x.abs() > 0.001));
+        let late = energy(&left[300..500]);
+        assert!(late > 0.000001, "second note-id voice missing: {late}");
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(p.setProcessing(1), kResultOk);
+        let held_events = ComWrapper::new(Events(vec![
+            note_on_id(1, 60, 11, 1.),
+            note_on_id(1, 60, 12, 0.5),
+        ]))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+        let held_overlap = process(&p, held_events.as_ptr(), 512);
+        assert_ne!(
+            released_overlap, held_overlap,
+            "note-ID-specific release did not alter the overlapping voices"
+        );
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+
+        let a = instance();
+        let b = instance();
+        let pa = a.cast::<IAudioProcessor>().unwrap();
+        let pb = b.cast::<IAudioProcessor>().unwrap();
+        prepare(&a, &pa, 256);
+        prepare(&b, &pb, 256);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let first = process(&pa, on.as_ptr(), 256);
+        let silent = process(&pb, null_mut(), 256);
+        assert!(first.0.iter().any(|x| x.abs() > 0.001));
+        assert!(silent.0.iter().chain(&silent.1).all(|x| *x == 0.));
+        assert_eq!(pa.setProcessing(0), kResultOk);
+        assert_eq!(pb.setProcessing(0), kResultOk);
+        assert_eq!(a.setActive(0), kResultOk);
+        assert_eq!(b.setActive(0), kResultOk);
+        assert_eq!(a.terminate(), kResultOk);
+        assert_eq!(b.terminate(), kResultOk);
+    }
+}
+
+fn process_with_context(
+    p: &ComPtr<IAudioProcessor>,
+    events: *mut IEventList,
+    frames: i32,
+    context: &mut ProcessContext,
+) -> (Vec<f32>, Vec<f32>) {
+    unsafe {
+        let mut left = vec![0.; frames as usize];
+        let mut right = vec![0.; frames as usize];
+        let mut channels = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut output = bus(&mut channels);
+        let mut data = ProcessData {
+            numSamples: frames,
+            numOutputs: 1,
+            outputs: &mut output,
+            inputEvents: events,
+            processContext: context,
+            symbolicSampleSize: FLOAT,
+            ..zeroed()
+        };
+        assert_eq!(p.process(&mut data), kResultOk);
+        (left, right)
+    }
+}
+
+#[test]
+fn sample_rate_changes_and_offline_mode_render_finite_forge_audio() {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        for (index, (rate, mode)) in [
+            (44100., ProcessModes_::kRealtime),
+            (88200., ProcessModes_::kOffline),
+            (96000., ProcessModes_::kRealtime),
+            (192000., ProcessModes_::kPrefetch),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if index != 0 {
+                assert_eq!(p.setProcessing(0), kResultOk);
+                assert_eq!(c.setActive(0), kResultOk);
+            }
+            prepare_custom(&c, &p, 256, rate, mode);
+            let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+                .to_com_ptr::<IEventList>()
+                .unwrap();
+            let (left, right) = process(&p, on.as_ptr(), 256);
+            assert!(
+                left.iter().chain(&right).all(|x| x.is_finite()),
+                "non-finite at {rate} mode {mode}"
+            );
+            assert!(
+                left.iter().chain(&right).any(|x| x.abs() > 0.0001),
+                "silent at {rate} mode {mode}"
+            );
+        }
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn host_tempo_changes_tempo_synced_modulation() {
+    unsafe {
+        let render = |tempo| {
+            let c = instance();
+            let p = c.cast::<IAudioProcessor>().unwrap();
+            prepare(&c, &p, 512);
+            let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+                .to_com_ptr::<IEventList>()
+                .unwrap();
+            let mut context: ProcessContext = zeroed();
+            context.state = ProcessContext_::StatesAndFlags_::kPlaying
+                | ProcessContext_::StatesAndFlags_::kTempoValid;
+            context.sampleRate = 48000.;
+            context.tempo = tempo;
+            let rendered = process_with_context(&p, on.as_ptr(), 512, &mut context);
+            assert_eq!(p.setProcessing(0), kResultOk);
+            assert_eq!(c.setActive(0), kResultOk);
+            assert_eq!(c.terminate(), kResultOk);
+            rendered
+        };
+        assert_ne!(render(120.), render(240.));
+    }
+}
+
+#[test]
+fn audio_callback_performs_no_heap_allocation_or_deallocation() {
+    assert!(rizz_engine::alloc_guard::is_installed());
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 256);
+        let notes = ComWrapper::new(Events(vec![note_on(1, 60, 1.), note_off(128, 60)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let automation = changes(
+            ID_FILTER1_CUTOFF,
+            &[(0, 0.2), (64, 0.9), (128, 0.4), (192, 0.8)],
+        );
+        let mut left = vec![0.; 256];
+        let mut right = vec![0.; 256];
+        let mut channels = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut output = bus(&mut channels);
+        let mut data = ProcessData {
+            numSamples: 256,
+            numOutputs: 1,
+            outputs: &mut output,
+            inputEvents: notes.as_ptr(),
+            inputParameterChanges: automation.as_ptr(),
+            symbolicSampleSize: FLOAT,
+            ..zeroed()
+        };
+        rizz_engine::alloc_guard::assert_no_alloc(|| {
+            assert_eq!(p.process(&mut data), kResultOk);
+        });
+        assert!(left.iter().chain(&right).any(|x| x.abs() > 0.001));
+        drop(automation);
+        drop(notes);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn processing_teardown_retires_held_notes_before_restart() {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 256);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let (left, _) = process(&p, on.as_ptr(), 256);
+        assert!(left.iter().any(|x| x.abs() > 0.001));
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(p.setProcessing(1), kResultOk);
+        let (silent_l, silent_r) = process(&p, null_mut(), 256);
+        assert!(
+            silent_l[64..]
+                .iter()
+                .chain(&silent_r[64..])
+                .all(|x| x.abs() < 0.0001),
+            "held note survived processing reset"
+        );
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn velocity_pitch_bend_work_and_voice_stealing_is_exercised() {
+    unsafe {
+        let render_note = |velocity, bend: Option<&'static [(i32, f64)]>| {
+            let c = instance();
+            let p = c.cast::<IAudioProcessor>().unwrap();
+            prepare(&c, &p, 512);
+            let on = ComWrapper::new(Events(vec![note_on(1, 60, velocity)]))
+                .to_com_ptr::<IEventList>()
+                .unwrap();
+            let rendered = if let Some(points) = bend {
+                let bend = changes(ID_BEND, points);
+                process_with(&p, on.as_ptr(), bend.as_ptr(), 512)
+            } else {
+                process(&p, on.as_ptr(), 512)
+            };
+            assert_eq!(p.setProcessing(0), kResultOk);
+            assert_eq!(c.setActive(0), kResultOk);
+            assert_eq!(c.terminate(), kResultOk);
+            rendered
+        };
+        let soft = render_note(0.25, None);
+        let hard = render_note(1., None);
+        assert_ne!(soft, hard, "velocity did not affect canonical voice gain");
+        let center = render_note(1., Some(&[(0, 0.5)]));
+        let up = render_note(1., Some(&[(0, 1.)]));
+        assert_ne!(center, up, "pitch bend did not affect shared voice pitch");
+
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 512);
+        let many: Vec<_> = (0..40)
+            .map(|key| note_on_id(1, 36 + key, i32::from(key) + 1, 0.8))
+            .collect();
+        let events = ComWrapper::new(Events(many))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let (left, right) = process(&p, events.as_ptr(), 512);
+        assert!(left.iter().chain(&right).all(|x| x.is_finite()));
+        assert!(left.iter().chain(&right).any(|x| x.abs() > 0.001));
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn rizzdaw_native_host_renders_actual_bundle() {
+    let manifest = env!("CARGO_MANIFEST_DIR");
+    let build = std::process::Command::new("cargo")
+        .args(["build", "--locked"])
+        .current_dir(manifest)
+        .output()
+        .expect("run cargo build");
+    assert!(
+        build.status.success(),
+        "cargo build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let binary = format!("{manifest}/target/Forge.vst3/Contents/x86_64-linux/Forge.so");
+    std::fs::create_dir_all(std::path::Path::new(&binary).parent().unwrap()).unwrap();
+    std::fs::copy(format!("{manifest}/target/debug/libforge_vst3.so"), &binary).unwrap();
+    let frames = rizz_plugin_clap::render_instrument(
+        std::path::Path::new(&binary),
+        "vst3:52495a5a464f52474553594e00000001",
+        &[(0, 240, 60, 100)],
+        480,
+        120.,
+        48000,
+    )
+    .expect("RizzDAW native VST3 host render");
+    assert!(!frames.is_empty());
+    assert!(frames.iter().all(|f| f.iter().all(|x| x.is_finite())));
+    assert!(
+        frames.iter().flatten().any(|x| x.abs() > 0.001),
+        "native host render was silent"
+    );
+}
+
+#[test]
+fn host_project_position_matches_shared_transport_bit_exactly() {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 512);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let mut context: ProcessContext = zeroed();
+        context.state = ProcessContext_::StatesAndFlags_::kPlaying;
+        context.sampleRate = 48000.;
+        context.projectTimeSamples = 1000;
+        let plugin = process_with_context(&p, on.as_ptr(), 512, &mut context);
+        assert_eq!(plugin, direct_forge_at(512, 1000));
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+fn fingerprint(parts: impl IntoIterator<Item = String>) -> String {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for part in parts {
+        for byte in part.as_bytes().iter().copied().chain([0xff]) {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    format!("{hash:016x}")
+}
+
+fn git_text(args: &[&str]) -> String {
+    std::process::Command::new("git")
+        .args(args)
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "unknown".into())
+}
+
+fn timed_plugin_render(frames: i32) -> Duration {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, frames);
+        let events = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let mut left = vec![0.; frames as usize];
+        let mut right = vec![0.; frames as usize];
+        let start = Instant::now();
+        process_into(&p, events.as_ptr(), frames, &mut left, &mut right);
+        let elapsed = start.elapsed();
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+        elapsed
+    }
+}
+
+fn timed_direct_render(frames: i32) -> Duration {
+    let mut banks = RecipeBanks::default();
+    let patch = banks.bind(&factory_patch()).unwrap();
+    let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+    let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+    let positions: Vec<_> = (0..i64::from(frames)).collect();
+    let events = [LiveEvent {
+        sample: 1,
+        gate: LiveGate::NoteOn {
+            lane: 0,
+            key: 60,
+            velocity: 1.,
+        },
+    }];
+    let mut left = vec![0.; frames as usize];
+    let mut right = vec![0.; frames as usize];
+    let start = Instant::now();
+    node.render_live(&positions, &events, &mut left, &mut right, &mut ());
+    start.elapsed()
+}
+
+#[test]
+fn machine_readable_parity_report_covers_registry_presets_and_audio() {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 512);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let plugin = process(&p, on.as_ptr(), 512);
+        let direct = direct_forge(512);
+        assert_eq!(plugin, direct, "report input parity render diverged");
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+
+    let source_commit = git_text(&["rev-parse", "HEAD"]);
+    let dirty = git_text(&["status", "--porcelain"]) != "unknown"
+        && !git_text(&["status", "--porcelain"]).is_empty();
+    let registry_fingerprint = fingerprint(DESCRIPTORS.iter().map(|d| format!("{d:?}")));
+    let preset_fingerprint = fingerprint(
+        presets::ALL
+            .iter()
+            .map(|preset| format!("{}\n{}", preset.name, preset.patch_json())),
+    );
+    let runtime_fingerprint = fingerprint([
+        source_commit.clone(),
+        registry_fingerprint.clone(),
+        preset_fingerprint.clone(),
+        "forge-live-runtime-v1".into(),
+    ]);
+
+    let frames = 2048;
+    let mut plugin_ns = Vec::new();
+    let mut direct_ns = Vec::new();
+    let mut deltas = Vec::new();
+    for _ in 0..5 {
+        let plugin = timed_plugin_render(frames).as_nanos() as f64;
+        let direct = timed_direct_render(frames).as_nanos() as f64;
+        plugin_ns.push(plugin);
+        direct_ns.push(direct);
+        deltas.push((plugin - direct) / f64::from(frames));
+    }
+    deltas.sort_by(f64::total_cmp);
+    let adapter_delta = deltas[deltas.len() / 2];
+    let plugin_min = plugin_ns.iter().copied().fold(f64::INFINITY, f64::min);
+    let direct_min = direct_ns.iter().copied().fold(f64::INFINITY, f64::min);
+
+    let supported_canonical: Vec<_> = DESCRIPTORS[..7]
+        .iter()
+        .enumerate()
+        .map(|(index, d)| {
+            serde_json::json!({
+                "host_id": format!("0x{:08x}", PARAM_IDS[index]),
+                "key": d.key,
+                "unit": d.unit,
+                "status": "active",
+                "binding": "canonical live matrix destination"
+            })
+        })
+        .collect();
+    let adapter_controls = [
+        (ID_WHEEL, "performance.wheel", "mod wheel performance input"),
+        (
+            ID_PRESSURE,
+            "performance.pressure",
+            "channel pressure performance input",
+        ),
+        (ID_BEND, "performance.bend", "pitch bend performance input"),
+        (ID_SUSTAIN, "performance.sustain", "sustain pedal"),
+        (
+            ID_PANIC,
+            "performance.all_notes_off",
+            "momentary all-notes-off/panic action",
+        ),
+    ];
+    let supported_adapter: Vec<_> = adapter_controls
+        .iter()
+        .map(|(id, key, binding)| {
+            serde_json::json!({
+                "host_id": format!("0x{id:08x}"),
+                "key": key,
+                "status": "active",
+                "binding": binding
+            })
+        })
+        .collect();
+    let unsupported: Vec<_> = DESCRIPTORS[7..]
+        .iter()
+        .map(|d| {
+            serde_json::json!({
+                "key": d.key,
+                "status": "unsupported",
+                "classification": "structural or patch control requiring reviewed off-thread preparation",
+                "reason": "not a live matrix destination in Forge v1; exposing it as continuous host automation today would be silent"
+            })
+        })
+        .collect();
+
+    let report = serde_json::json!({
+        "schema_version": 1,
+        "status": "initial_m1_evidence_incomplete_m3",
+        "source_commit": source_commit,
+        "working_tree_dirty": dirty,
+        "plugin_version": env!("CARGO_PKG_VERSION"),
+        "forge_runtime": {
+            "implementation": "canonical rizz-dsp/rizz-engine path dependencies; no copied DSP",
+            "revision": git_text(&["rev-parse", "HEAD"]),
+            "fingerprint": runtime_fingerprint
+        },
+        "registry": {
+            "count": DESCRIPTORS.len(),
+            "fingerprint": registry_fingerprint,
+            "supported_count": 7,
+            "unsupported_count": unsupported.len()
+        },
+        "presets": {
+            "count": presets::ALL.len(),
+            "fingerprint": preset_fingerprint,
+            "factory_default": "Wobble 1/8T"
+        },
+        "supported_parameters": {
+            "canonical": supported_canonical,
+            "adapter": supported_adapter
+        },
+        "unsupported_parameters": unsupported,
+        "audio_comparisons": [{
+            "name": "factory_wobble_live_note_48k",
+            "sample_rate": 48000,
+            "frames": 512,
+            "comparison": "bitwise stereo f32",
+            "passed": true,
+            "max_abs_difference": 0.0
+        }],
+        "compatibility_results": {
+            "embedded_vst3_host_harness": "covered by enclosing cargo test command",
+            "actual_dynamic_shared_object": "covered by enclosing cargo test command",
+            "rizzdaw_native_vst3_host": "covered by enclosing cargo test command",
+            "independent_external_host": "not_run",
+            "pluginval": "not_run"
+        },
+        "performance_measurements": [{
+            "name": "adapter_minus_shared_debug_estimate",
+            "sample_rate": 48000,
+            "frames": frames,
+            "build_profile": "debug test harness",
+            "shared_forge_min_ns": direct_min,
+            "plugin_min_ns": plugin_min,
+            "median_adapter_minus_shared_ns_per_sample": adapter_delta,
+            "interpretation": "informational only; not release performance evidence"
+        }]
+    });
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/target/forge-parity-report.json"
+    );
+    std::fs::write(path, serde_json::to_string_pretty(&report).unwrap()).unwrap();
+    eprintln!("wrote {path}");
+}

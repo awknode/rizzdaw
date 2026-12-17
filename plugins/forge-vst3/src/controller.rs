@@ -1,0 +1,379 @@
+use super::*;
+
+impl Plugin {
+    pub(super) fn replace_patch(&self, patch: String, params: [f64; PARAM_COUNT]) -> bool {
+        for (index, value) in params.into_iter().enumerate() {
+            self.params[index].store(normalized(index, value).to_bits(), Relaxed);
+        }
+        let Ok(mut shared) = self.shared.lock() else {
+            return false;
+        };
+        shared.patch_json = patch;
+        shared.dirty = true;
+        shared.render.lanes.clear();
+        shared.render.all_notes_level = false;
+        shared.render.panic_level = false;
+        shared.render.frame = 0;
+        !(shared.sample_rate != 0 && shared.rebuild().is_err())
+    }
+
+    pub(super) fn save(&self, stream: Option<ComRef<'_, IBStream>>) -> tresult {
+        let Some(stream) = stream else {
+            return kInvalidArgument;
+        };
+        let params = std::array::from_fn::<f64, PARAM_COUNT, _>(|i| self.value(i));
+        let Ok(shared) = self.shared.lock() else {
+            return kResultFalse;
+        };
+        let patch = shared.patch_json.clone();
+        drop(shared);
+        let state = serde_json::json!({
+            "version": 1,
+            "patch": patch,
+            "params": params,
+        })
+        .to_string();
+        let mut bytes = state.into_bytes();
+        let mut written = 0;
+        if unsafe { stream.write(bytes.as_mut_ptr().cast(), bytes.len() as i32, &mut written) }
+            == kResultOk
+            && written == bytes.len() as i32
+        {
+            kResultOk
+        } else {
+            kResultFalse
+        }
+    }
+
+    pub(super) fn restore(&self, stream: Option<ComRef<'_, IBStream>>) -> tresult {
+        let Some(stream) = stream else {
+            return kInvalidArgument;
+        };
+        let mut bytes = Vec::new();
+        loop {
+            let mut chunk = [0u8; 4096];
+            let mut size = 0;
+            if unsafe { stream.read(chunk.as_mut_ptr().cast(), 4096, &mut size) } != kResultOk {
+                return kResultFalse;
+            }
+            if size <= 0 {
+                break;
+            }
+            bytes.extend_from_slice(&chunk[..size as usize]);
+            if bytes.len() > 192 * 1024 {
+                return kResultFalse;
+            }
+        }
+        let Ok(state) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            return kResultFalse;
+        };
+        if state.get("version").and_then(|v| v.as_u64()) != Some(1) {
+            return kResultFalse;
+        }
+        let Some(patch) = state
+            .get("patch")
+            .and_then(|v| v.as_str())
+            .filter(|s| s.len() <= 128 * 1024)
+        else {
+            return kResultFalse;
+        };
+        let mut values = patch_parameters(patch);
+        let Some(saved) = state.get("params").and_then(|v| v.as_array()) else {
+            return kResultFalse;
+        };
+        if saved.len() > PARAM_COUNT {
+            return kResultFalse;
+        }
+        for (index, value) in saved.iter().enumerate() {
+            let Some(value) = value.as_f64().filter(|v| (0.0..=1.0).contains(v)) else {
+                return kResultFalse;
+            };
+            values[index] = value;
+        }
+        // Validate through the canonical patch binder before changing any live state.
+        let valid = self
+            .shared
+            .lock()
+            .map(|mut shared| shared.banks.bind(patch).is_ok())
+            .unwrap_or(false);
+        if !valid {
+            return kResultFalse;
+        }
+        if self.replace_patch(patch.to_owned(), values) {
+            kResultOk
+        } else {
+            kResultFalse
+        }
+    }
+}
+
+impl IComponentTrait for Plugin {
+    unsafe fn getControllerClassId(&self, _: *mut TUID) -> tresult {
+        kResultFalse
+    }
+
+    unsafe fn setIoMode(&self, _: IoMode) -> tresult {
+        kResultOk
+    }
+
+    unsafe fn getBusCount(&self, media: MediaType, dir: BusDirection) -> i32 {
+        match (media, dir) {
+            (AUDIO, INPUT) => 0,
+            (AUDIO, OUTPUT) => 1,
+            (EVENT, INPUT) => 1,
+            _ => 0,
+        }
+    }
+
+    unsafe fn getBusInfo(
+        &self,
+        media: MediaType,
+        dir: BusDirection,
+        index: i32,
+        info: *mut BusInfo,
+    ) -> tresult {
+        if info.is_null() || index != 0 {
+            return kInvalidArgument;
+        }
+        let (name, channels) = match (media, dir) {
+            (AUDIO, OUTPUT) => ("Stereo Out", 2),
+            (EVENT, INPUT) => ("Notes", 16),
+            _ => return kInvalidArgument,
+        };
+        unsafe {
+            info.write(BusInfo {
+                mediaType: media,
+                direction: dir,
+                channelCount: channels,
+                name: wide(name),
+                busType: BusTypes_::kMain as i32,
+                flags: DEFAULT_ACTIVE,
+            })
+        };
+        kResultOk
+    }
+
+    unsafe fn getRoutingInfo(&self, _: *mut RoutingInfo, _: *mut RoutingInfo) -> tresult {
+        kNotImplemented
+    }
+
+    unsafe fn activateBus(
+        &self,
+        media: MediaType,
+        dir: BusDirection,
+        index: i32,
+        state: TBool,
+    ) -> tresult {
+        if index != 0 || self.active.load(Relaxed) {
+            return kInvalidArgument;
+        }
+        match (media, dir) {
+            (AUDIO, OUTPUT) => self.audio_out.store(state != 0, Relaxed),
+            (EVENT, INPUT) => self.events_in.store(state != 0, Relaxed),
+            _ => return kInvalidArgument,
+        }
+        if state == 0
+            && let Ok(mut shared) = self.shared.lock()
+        {
+            shared.render.lanes.clear();
+            if let Some(node) = &mut shared.render.node {
+                node.reset_live();
+            }
+        }
+        kResultOk
+    }
+
+    unsafe fn setActive(&self, state: TBool) -> tresult {
+        self.active.store(state != 0, Relaxed);
+        if state == 0 {
+            self.processing.store(false, Relaxed);
+            if let Ok(mut shared) = self.shared.lock() {
+                shared.render.lanes.clear();
+                if let Some(node) = &mut shared.render.node {
+                    node.reset_live();
+                }
+            }
+        }
+        kResultOk
+    }
+
+    unsafe fn setState(&self, stream: *mut IBStream) -> tresult {
+        if self.active.load(Relaxed) {
+            return kResultFalse;
+        }
+        self.restore(unsafe { ComRef::from_raw(stream) })
+    }
+
+    unsafe fn getState(&self, stream: *mut IBStream) -> tresult {
+        self.save(unsafe { ComRef::from_raw(stream) })
+    }
+}
+
+impl IEditControllerTrait for Plugin {
+    unsafe fn setComponentState(&self, stream: *mut IBStream) -> tresult {
+        self.restore(unsafe { ComRef::from_raw(stream) })
+    }
+
+    unsafe fn setState(&self, stream: *mut IBStream) -> tresult {
+        self.restore(unsafe { ComRef::from_raw(stream) })
+    }
+
+    unsafe fn getState(&self, stream: *mut IBStream) -> tresult {
+        self.save(unsafe { ComRef::from_raw(stream) })
+    }
+
+    unsafe fn getParameterCount(&self) -> i32 {
+        PARAM_COUNT as i32
+    }
+
+    unsafe fn getParameterInfo(&self, index: i32, info: *mut ParameterInfo) -> tresult {
+        let Some(index) = usize::try_from(index).ok().filter(|&i| i < PARAM_COUNT) else {
+            return kInvalidArgument;
+        };
+        if info.is_null() {
+            return kInvalidArgument;
+        }
+        let (title, units, steps, automate) = match index {
+            0..=6 => {
+                let d = &DESCRIPTORS[index];
+                (d.key, d.unit, 0, true)
+            }
+            WHEEL => ("Mod Wheel", "", 0, true),
+            PRESSURE => ("Channel Pressure", "", 0, true),
+            BEND => ("Pitch Bend", "", 0, true),
+            SUSTAIN => ("Sustain Pedal", "", 1, false),
+            ALL_NOTES_OFF => ("All Notes Off", "", 1, false),
+            PANIC => ("All Sound Off", "", 1, false),
+            _ => unreachable!(),
+        };
+        let patch_default = if index <= 6 {
+            self.shared
+                .lock()
+                .map(|shared| patch_parameters(&shared.patch_json)[index])
+                .unwrap_or_else(|_| default_normalized(index))
+        } else {
+            default_normalized(index)
+        };
+        unsafe {
+            info.write(ParameterInfo {
+                id: PARAM_IDS[index],
+                title: wide(title),
+                shortTitle: wide(title),
+                units: wide(units),
+                stepCount: steps,
+                defaultNormalizedValue: patch_default,
+                unitId: kRootUnitId,
+                flags: if automate {
+                    ParameterInfo_::ParameterFlags_::kCanAutomate
+                } else {
+                    0
+                },
+            })
+        };
+        kResultOk
+    }
+
+    unsafe fn getParamStringByValue(
+        &self,
+        id: ParamID,
+        value: f64,
+        text: *mut String128,
+    ) -> tresult {
+        let Some(index) = param_index(id).filter(|_| (0.0..=1.0).contains(&value)) else {
+            return kInvalidArgument;
+        };
+        if text.is_null() {
+            return kInvalidArgument;
+        }
+        let shown = match index {
+            0..=6 => DESCRIPTORS[index]
+                .denormalize(value)
+                .map(|v| format!("{v:.3}"))
+                .unwrap_or_else(|| value.to_string()),
+            BEND => format!("{:+.1}%", (value * 2. - 1.) * 100.),
+            SUSTAIN | ALL_NOTES_OFF | PANIC => if value >= 0.5 { "On" } else { "Off" }.to_owned(),
+            _ => format!("{:.1}%", value * 100.),
+        };
+        unsafe { text.write(wide(&shown)) };
+        kResultOk
+    }
+
+    unsafe fn getParamValueByString(
+        &self,
+        id: ParamID,
+        text: *mut TChar,
+        out: *mut f64,
+    ) -> tresult {
+        let Some(index) = param_index(id) else {
+            return kInvalidArgument;
+        };
+        if text.is_null() || out.is_null() {
+            return kInvalidArgument;
+        }
+        let mut len = 0;
+        while len < 128 && unsafe { *text.add(len) } != 0 {
+            len += 1;
+        }
+        let units = unsafe { std::slice::from_raw_parts(text, len) };
+        let text = String::from_utf16_lossy(units);
+        let cleaned = text.trim().trim_end_matches('%');
+        let Ok(value) = cleaned.parse::<f64>() else {
+            return kResultFalse;
+        };
+        let normalized = if index <= 6 {
+            DESCRIPTORS[index]
+                .normalize(value)
+                .or(Some(value).filter(|v| (0.0..=1.0).contains(v)))
+        } else if text.contains('%') {
+            Some(value / 100.)
+        } else {
+            Some(value)
+        };
+        let Some(value) = normalized.filter(|v| (0.0..=1.0).contains(v)) else {
+            return kResultFalse;
+        };
+        unsafe { out.write(value) };
+        kResultOk
+    }
+
+    unsafe fn normalizedParamToPlain(&self, id: ParamID, value: f64) -> f64 {
+        match param_index(id) {
+            Some(index @ 0..=6) => DESCRIPTORS[index]
+                .denormalize(value.clamp(0., 1.))
+                .unwrap_or(0.),
+            Some(_) => value.clamp(0., 1.),
+            None => 0.,
+        }
+    }
+
+    unsafe fn plainParamToNormalized(&self, id: ParamID, value: f64) -> f64 {
+        match param_index(id) {
+            Some(index @ 0..=6) => DESCRIPTORS[index].normalize(value).unwrap_or(0.),
+            Some(_) => value.clamp(0., 1.),
+            None => 0.,
+        }
+    }
+
+    unsafe fn getParamNormalized(&self, id: ParamID) -> f64 {
+        param_index(id).map_or(0., |index| self.value(index))
+    }
+
+    unsafe fn setParamNormalized(&self, id: ParamID, value: f64) -> tresult {
+        let Some(index) = param_index(id) else {
+            return kInvalidArgument;
+        };
+        if !(0.0..=1.0).contains(&value) {
+            return kInvalidArgument;
+        }
+        self.params[index].store(value.to_bits(), Relaxed);
+        kResultOk
+    }
+
+    unsafe fn setComponentHandler(&self, _: *mut IComponentHandler) -> tresult {
+        kResultOk
+    }
+
+    unsafe fn createView(&self, _: FIDString) -> *mut IPlugView {
+        null_mut()
+    }
+}
