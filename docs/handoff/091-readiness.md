@@ -4,7 +4,7 @@ Generated from `docs/handoff/091-readiness.json` by `docs/handoff/check_release_
 
 ## Readiness verdict
 
-**Not ready for publication** as of 2026-12-17T18:41:43Z. 8 of 8 tracked blockers remain open (6 blocked, 2 in progress, 0 failed, 0 pending).
+**Not ready for publication** as of 2026-12-17T19:15:22Z. 8 of 8 tracked blockers remain open (6 blocked, 2 in progress, 0 failed, 0 pending).
 
 Next actions in ownership order:
 
@@ -23,7 +23,7 @@ Next actions in ownership order:
 | --- | --- |
 | Release version | 0.9.1 |
 | Overall state | in_progress |
-| Generated UTC | 2026-12-17T18:41:43Z |
+| Generated UTC | 2026-12-17T19:15:22Z |
 | Baseline | 0.9.0 · `745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8` |
 | Candidate source revision | — |
 | Candidate tree | — |
@@ -100,6 +100,7 @@ Next actions in ownership order:
 | ID | Requirement | Gate | Status | Owner | Evidence |
 | --- | --- | --- | --- | --- | --- |
 | dep-cargo-deny | cargo deny licenses, advisories, bans and sources pass for the selected candidate | existing_gate | in_progress | Windows Verification Agent | [Linux preview reported dependency checks passed](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7793563576)<br>`deny.toml` |
+| dep-inventory-automation | Machine-readable dependency/license inventory can be generated for the release binaries | recommendation | passed | Release Engineering Agent | `docs/handoff/inventory_dependencies.py`<br>`docs/evidence/091-dependency-inventory.md` |
 | dep-cargo-about | cargo about notices cover the shipping dependency graph and required crates | existing_gate | pending | Windows integrator | `scripts/package.ps1` |
 | dep-bundled-assets | Inter, JetBrains Mono and Lucide notices remain bundled and complete | existing_gate | pending | Windows integrator | `scripts/package.ps1` |
 | dep-mpl-source | MPL-2.0 source-availability and unmodified-dependency obligations are reviewed before distribution | recommendation | pending | Release Engineering Agent | `docs/packaging.md` |

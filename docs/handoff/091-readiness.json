@@ -3,16 +3,16 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-17T18:41:43Z",
+    "generated_utc": "2026-12-17T19:15:22Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": null,
     "candidate_tree": null,
-    "intended_frontend": "Pending — Windows integrator decision; Rune is a candidate input but no release frontend is selected",
+    "intended_frontend": "Pending \u2014 Windows integrator decision; Rune is a candidate input but no release frontend is selected",
     "supported_operating_systems": [
-      "Windows 10/11 x64 — intended packaged target, verification pending",
-      "Linux x86-64 — tested from source, not a packaged verified 0.9.1 target",
-      "macOS — unsupported"
+      "Windows 10/11 x64 \u2014 intended packaged target, verification pending",
+      "Linux x86-64 \u2014 tested from source, not a packaged verified 0.9.1 target",
+      "macOS \u2014 unsupported"
     ],
     "build_toolchain": [
       "Rust 1.100.1 pinned by rust-toolchain.toml",
@@ -129,7 +129,7 @@
       "title": "Released 0.9.0 compatibility control",
       "status": "passed",
       "owner": "Release Engineering Agent",
-      "branch_revision": "v0.9.0 · 745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
+      "branch_revision": "v0.9.0 \u00b7 745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
       "include_decision": "Compatibility control only",
       "evidence": [
         {
@@ -149,7 +149,7 @@
       "title": "Published Linux NL1 preview",
       "status": "passed",
       "owner": "Linux coordinator",
-      "branch_revision": "preview/next-level-nl1 · 405340f3e6e8101263a3b70c8591ad6bb5bd4bd8",
+      "branch_revision": "preview/next-level-nl1 \u00b7 405340f3e6e8101263a3b70c8591ad6bb5bd4bd8",
       "include_decision": "Pending Windows integrator candidate decision",
       "evidence": [
         {
@@ -164,7 +164,7 @@
       "title": "Windows combined Rune integration branch",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "branch_revision": "task/windows-rune-nl1 · 5b9f46a3e8facb5179913a9ed7011530ae92d753",
+      "branch_revision": "task/windows-rune-nl1 \u00b7 5b9f46a3e8facb5179913a9ed7011530ae92d753",
       "include_decision": "Pending; frontend and candidate revision not selected",
       "evidence": [
         {
@@ -184,7 +184,7 @@
       "title": "Package content CR and asset/smoke checkers",
       "status": "passed",
       "owner": "Release Engineering Agent",
-      "branch_revision": "task/091-package-assets · 3c96efe341df55b72b0732dbd0b4313ab8b87584",
+      "branch_revision": "task/091-package-assets \u00b7 3c96efe341df55b72b0732dbd0b4313ab8b87584",
       "include_decision": "Accepted as release-engineering input; integrator approval still required for package script changes",
       "evidence": [
         {
@@ -204,7 +204,7 @@
       "title": "0.9.0 to 0.9.1 project-compatibility checker",
       "status": "passed",
       "owner": "Release Engineering Agent",
-      "branch_revision": "task/091-project-compat · 844703e15c632d7dabd25f36e5a070ba52aa088c",
+      "branch_revision": "task/091-project-compat \u00b7 844703e15c632d7dabd25f36e5a070ba52aa088c",
       "include_decision": "Accepted as release-engineering input",
       "evidence": [
         {
@@ -224,7 +224,7 @@
       "title": "Forge Save As and Collect fixes",
       "status": "in_progress",
       "owner": "Linux coordinator",
-      "branch_revision": "task/091-forge-save-as · bcaeda37fe6094c17160997471f6858061c53f94",
+      "branch_revision": "task/091-forge-save-as \u00b7 bcaeda37fe6094c17160997471f6858061c53f94",
       "include_decision": "Expected release input; final integration decision pending",
       "evidence": [
         {
@@ -239,7 +239,7 @@
       "title": "Transport recovery across device-rate replacement",
       "status": "in_progress",
       "owner": "Linux coordinator",
-      "branch_revision": "task/091-transport-recovery · 3c40147587ab542ff9183dd1e73e3717b0cb7f62",
+      "branch_revision": "task/091-transport-recovery \u00b7 3c40147587ab542ff9183dd1e73e3717b0cb7f62",
       "include_decision": "Expected release input; final integration decision pending",
       "evidence": [
         {
@@ -259,7 +259,7 @@
       "title": "Independent Forge VST3 adapter",
       "status": "in_progress",
       "owner": "Forge Plugin Agent",
-      "branch_revision": "task/forge-plugin · 993188038bd6e1fd5c6608897a7f63f7b0e0e713",
+      "branch_revision": "task/forge-plugin \u00b7 993188038bd6e1fd5c6608897a7f63f7b0e0e713",
       "include_decision": "Not a RizzDAW 0.9.1 dependency; independent future distribution track",
       "evidence": [
         {
@@ -644,6 +644,25 @@
           "label": "deny policy",
           "type": "repository",
           "path": "deny.toml"
+        }
+      ]
+    },
+    {
+      "id": "dep-inventory-automation",
+      "title": "Machine-readable dependency/license inventory can be generated for the release binaries",
+      "gate_type": "recommendation",
+      "status": "passed",
+      "owner": "Release Engineering Agent",
+      "evidence": [
+        {
+          "label": "inventory automation",
+          "type": "repository",
+          "path": "docs/handoff/inventory_dependencies.py"
+        },
+        {
+          "label": "current Linux inventory summary",
+          "type": "local",
+          "path": "docs/evidence/091-dependency-inventory.md"
         }
       ]
     },
