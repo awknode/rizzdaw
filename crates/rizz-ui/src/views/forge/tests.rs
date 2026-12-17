@@ -415,3 +415,23 @@ fn shared_scalar_slider_compacts_within_narrow_width() {
     h.get_by_label("Position · osc1.pos");
     assert!(h.state().1 <= 240., "control width {}", h.state().1);
 }
+
+#[test]
+fn shared_scalar_slider_typed_value_keeps_precision() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(720., 160.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, d: &mut Draft| {
+                scalar_slider(ui, d, "osc1.pos", "Position");
+            },
+            d,
+        );
+    h.run_steps(3);
+    h.get_by_role(egui::accesskit::Role::SpinButton).click();
+    h.run_steps(3);
+    h.event(egui::Event::Text("0.625".into()));
+    h.run_steps(3);
+    assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.625));
+}

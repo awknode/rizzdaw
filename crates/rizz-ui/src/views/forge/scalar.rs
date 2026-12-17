@@ -4,7 +4,7 @@ use crate::vm::forge::{
     Draft,
     control::{self, Gesture, Role, ScalarControl},
 };
-use egui::{Response, Slider, SliderClamping, Ui};
+use egui::{Key, Response, Slider, SliderClamping, Ui};
 
 pub struct ScalarOutcome {
     pub response: Response,
@@ -35,11 +35,18 @@ pub fn scalar_slider(
     } else {
         (available - 180.).clamp(160., 420.)
     };
+    let editing_text = ui.ctx().text_edit_focused();
+    let key_delta = ui.input(|i| {
+        let presses = |key| i.num_presses(key) as f64;
+        let arrows = presses(Key::ArrowUp) + presses(Key::ArrowRight)
+            - presses(Key::ArrowDown)
+            - presses(Key::ArrowLeft);
+        arrows * if i.modifiers.shift { 0.1 } else { 1. }
+    });
     let response = ui.add(
         Slider::new(&mut x, 0.0..=1.0)
             .text(if compact { "" } else { caption })
             .clamping(SliderClamping::Edits)
-            .step_by(0.01)
             .trailing_fill(true)
             .custom_formatter(move |n, _| {
                 let wire = control::wire(descriptor, n);
@@ -58,8 +65,11 @@ pub fn scalar_slider(
         control.accessibility_help(),
     );
     let mut error = None;
+    let focused_keys = response.has_focus() && !editing_text;
     let gesture = if response.double_clicked() {
         Some(Gesture::Reset)
+    } else if focused_keys && key_delta != 0. {
+        Some(Gesture::Step(key_delta))
     } else if response.changed() {
         Some(Gesture::SetPosition(x))
     } else {
