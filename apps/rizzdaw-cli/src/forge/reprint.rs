@@ -101,18 +101,30 @@ impl RecipeScore {
         doc: &Document,
         slot: &NativeInstrumentSlot,
     ) -> io::Result<Document> {
+        let (next, pending) = self.stage(host, doc, slot)?;
+        // The CLI owns the private staging directory until the project is
+        // published. Its rollback guard now owns this verified WAV too.
+        pending.keep();
+        Ok(next)
+    }
+
+    /// Prepare a saved-score reprint for a host that publishes asynchronously.
+    /// Check the receipt again before installation and keep it only after the
+    /// document takes ownership. As for `publish`, the old WAV is not an input.
+    pub fn stage(
+        &self,
+        host: &ProjectForge<'_>,
+        doc: &Document,
+        slot: &NativeInstrumentSlot,
+    ) -> io::Result<(Document, PendingPrint)> {
         let track = self.edited(doc, slot)?;
-        let (next, pending) = host.publish(
+        host.publish(
             doc,
             &track,
             slot.clone(),
             self.rate,
             &self.clips,
             Some(&self.wrapper),
-        )?;
-        // The CLI owns the private staging directory until the project is
-        // published. Its rollback guard now owns this verified WAV too.
-        pending.keep();
-        Ok(next)
+        )
     }
 }
