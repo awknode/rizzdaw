@@ -372,7 +372,13 @@ impl IEditControllerTrait for Plugin {
         kResultOk
     }
 
-    unsafe fn setComponentHandler(&self, _: *mut IComponentHandler) -> tresult {
+    unsafe fn setComponentHandler(&self, handler: *mut IComponentHandler) -> tresult {
+        let handler = if handler.is_null() {
+            None
+        } else {
+            unsafe { ComRef::from_raw(handler) }.map(|ptr| ptr.to_com_ptr())
+        };
+        *self.component_handler.lock().unwrap() = handler;
         kResultOk
     }
 

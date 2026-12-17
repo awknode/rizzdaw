@@ -102,6 +102,71 @@ impl IEventListTrait for Events {
     }
 }
 
+#[derive(Default)]
+struct RecordingComponentHandler(RefCell<Vec<(u8, ParamID, f64)>>);
+
+impl Class for RecordingComponentHandler {
+    type Interfaces = (IComponentHandler,);
+}
+
+impl IComponentHandlerTrait for RecordingComponentHandler {
+    unsafe fn beginEdit(&self, id: ParamID) -> tresult {
+        self.0.borrow_mut().push((0, id, 0.));
+        kResultOk
+    }
+    unsafe fn performEdit(&self, id: ParamID, value: f64) -> tresult {
+        self.0.borrow_mut().push((1, id, value));
+        kResultOk
+    }
+    unsafe fn endEdit(&self, id: ParamID) -> tresult {
+        self.0.borrow_mut().push((2, id, 0.));
+        kResultOk
+    }
+    unsafe fn restartComponent(&self, _: i32) -> tresult {
+        kNotImplemented
+    }
+}
+
+#[test]
+fn editor_binding_forwards_osc1_pos_gestures_to_host_handler() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let index = param_index(ID_OSC1_POS).unwrap();
+        let descriptor = DESCRIPTORS[index];
+        assert_eq!(descriptor.key, "osc1.pos");
+        assert_eq!(
+            (descriptor.min, descriptor.max, descriptor.default),
+            (0., 1., 0.)
+        );
+        let plain = edit.normalizedParamToPlain(ID_OSC1_POS, 0.62);
+        assert!((plain - 0.62).abs() < 1e-12);
+        assert!((edit.plainParamToNormalized(ID_OSC1_POS, plain) - 0.62).abs() < 1e-12);
+        assert_eq!(plugin.host_begin_edit(index), kResultOk);
+        assert_eq!(plugin.host_perform_edit(index, 0.62), kResultOk);
+        assert_eq!(plugin.host_end_edit(index), kResultOk);
+        assert_eq!(
+            recorder.0.borrow().as_slice(),
+            &[
+                (0, ID_OSC1_POS, 0.),
+                (1, ID_OSC1_POS, 0.62),
+                (2, ID_OSC1_POS, 0.)
+            ]
+        );
+        assert_eq!(plugin.value(index), 0.62);
+
+        recorder.0.borrow_mut().clear();
+        assert_eq!(edit.setComponentHandler(null_mut()), kResultOk);
+        assert_eq!(plugin.host_perform_edit(index, 0.5), kResultFalse);
+        assert_eq!(plugin.value(index), 0.5);
+        assert!(recorder.0.borrow().is_empty());
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
 fn note_on(offset: i32, pitch: i16, velocity: f32) -> Event {
     note_on_id(offset, pitch, 1, velocity)
 }

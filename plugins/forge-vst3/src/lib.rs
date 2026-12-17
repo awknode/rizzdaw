@@ -462,6 +462,8 @@ struct Plugin {
     // Control data is mutable only off the audio callback. The mutex is never
     // taken by `process`.
     control: Mutex<ControlState>,
+    // Host edit handler is used only by control/UI threads, never by audio.
+    component_handler: Mutex<Option<ComPtr<IComponentHandler>>>,
     // Audio-owned render state. VST3 host process calls are serialized; the
     // control thread never touches this cell and only hands off fully prepared
     // replacements through `published`.
@@ -490,6 +492,7 @@ impl Plugin {
                 patch_json: patch,
                 ..ControlState::new()
             }),
+            component_handler: Mutex::new(None),
             render: UnsafeCell::new(RenderState::new()),
             published: AtomicPtr::new(null_mut()),
             retired: [AtomicPtr::new(null_mut()), AtomicPtr::new(null_mut())],
@@ -553,6 +556,40 @@ impl Plugin {
         std::mem::forget(unsafe { Box::from_raw(old) });
     }
 
+    /// Begin a host automation gesture for a live host-backed parameter.
+    /// Control/UI threads only; the audio callback never uses this path.
+    #[allow(dead_code)] // Used by the editor harness now and IPlugView binding next.
+    fn host_begin_edit(&self, index: usize) -> tresult {
+        let handler = self.component_handler.lock().unwrap().clone();
+        handler.as_ref().map_or(kResultFalse, |handler| unsafe {
+            handler.beginEdit(PARAM_IDS[index])
+        })
+    }
+
+    /// Perform a host automation gesture and update the controller-visible
+    /// value. The local value is intentionally updated even when no host
+    /// handler is available; the result distinguishes that missing automation
+    /// notification instead of silently claiming it.
+    #[allow(dead_code)] // Used by the editor harness now and IPlugView binding next.
+    fn host_perform_edit(&self, index: usize, value: f64) -> tresult {
+        if index >= PARAM_COUNT || !(0.0..=1.0).contains(&value) {
+            return kInvalidArgument;
+        }
+        self.params[index].store(value.to_bits(), Relaxed);
+        let handler = self.component_handler.lock().unwrap().clone();
+        handler.as_ref().map_or(kResultFalse, |handler| unsafe {
+            handler.performEdit(PARAM_IDS[index], value)
+        })
+    }
+
+    #[allow(dead_code)] // Used by the editor harness now and IPlugView binding next.
+    fn host_end_edit(&self, index: usize) -> tresult {
+        let handler = self.component_handler.lock().unwrap().clone();
+        handler.as_ref().map_or(kResultFalse, |handler| unsafe {
+            handler.endEdit(PARAM_IDS[index])
+        })
+    }
+
     fn request_live_reset(&self) {
         self.reset_generation.fetch_add(1, Relaxed);
     }
@@ -570,6 +607,7 @@ impl IPluginBaseTrait for Plugin {
         kResultOk
     }
     unsafe fn terminate(&self) -> tresult {
+        *self.component_handler.lock().unwrap() = None;
         self.reclaim_retired();
         let published = self.published.swap(null_mut(), Acquire);
         if !published.is_null() {

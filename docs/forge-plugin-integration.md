@@ -225,6 +225,14 @@ Not complete; these remain release blockers or later-milestone items:
   measurement and release documentation are not done; macOS is not built;
 - CLAP feasibility/implementation has not started.
 
+## Editor adapter boundary
+
+The shared visual editor is owned separately. The VST3-side binding, host
+gesture, embedding and harness contract is documented in
+`docs/forge-editor-adapter-contract.md`. The first agreed control slice is
+`osc1.pos` (`0x46470003`); reusable editor code must use canonical descriptors
+and stable keys rather than host IDs or display order.
+
 ## Maintainer workflows
 
 ### How an upstream Forge change reaches the plugin
