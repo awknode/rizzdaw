@@ -1944,11 +1944,24 @@ fn nested_cargo_target_dir() -> std::path::PathBuf {
     }
 }
 
+fn build_profile() -> &'static str {
+    if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn stage_linux_bundle() -> std::path::PathBuf {
     let manifest = env!("CARGO_MANIFEST_DIR");
+    let profile = build_profile();
+    let mut args = vec!["build", "--locked"];
+    if profile == "release" {
+        args.push("--release");
+    }
     let build = std::process::Command::new("cargo")
-        .args(["build", "--locked"])
+        .args(args)
         .current_dir(manifest)
         .output()
         .expect("run cargo build");
@@ -1966,7 +1979,7 @@ fn stage_linux_bundle() -> std::path::PathBuf {
         std::process::id(),
         COPY_INDEX.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    std::fs::copy(target.join("debug/libforge_vst3.so"), &temporary).unwrap();
+    std::fs::copy(target.join(profile).join("libforge_vst3.so"), &temporary).unwrap();
     std::fs::rename(&temporary, &binary).unwrap();
     binary
 }
@@ -2841,14 +2854,18 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "pluginval": pluginval
         },
         "performance_measurements": [{
-            "name": "adapter_minus_shared_debug_estimate",
+            "name": "adapter_minus_shared_estimate",
             "sample_rate": 48000,
             "frames": frames,
-            "build_profile": "debug test harness",
+            "build_profile": format!("{} test harness", build_profile()),
             "shared_forge_min_ns": direct_min,
             "plugin_min_ns": plugin_min,
             "median_adapter_minus_shared_ns_per_sample": adapter_delta,
-            "interpretation": "informational only; not release performance evidence"
+            "interpretation": if build_profile() == "release" {
+                "local release-mode measurement; useful evidence but not an authoritative target-machine release benchmark"
+            } else {
+                "informational only; not release performance evidence"
+            }
         }]
     });
     let path = current_target_dir()
