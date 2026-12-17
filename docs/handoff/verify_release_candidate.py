@@ -202,6 +202,9 @@ def verify(args):
     compat_selected = args.old_cli and "compat" not in requested_skip
     if (smoke_selected or compat_selected) and sys.version_info < (3, 12):
         raise ValueError("--run-smoke and --old-cli compatibility require Python 3.12+; rerun with Python 3.12 or newer")
+    if (args.zip and "manifest-compare" not in requested_skip and
+            ("manifest-archive" in requested_skip or "manifest-tree" in requested_skip)):
+        raise ValueError("manifest comparison requires both manifest-archive and manifest-tree; also pass --skip manifest-compare when either input is skipped")
     if args.source_root:
         validate_source_root(args.source_root.resolve(), args.source_revision)
     if inside(output_dir, root):
@@ -219,20 +222,12 @@ def verify(args):
     available = build_steps(args, output_dir)
     selected = selected_steps(args, available)
     selected_names = {name for name, _ in selected}
-    compare_missing_input = ("manifest-compare" in selected_names and
-                             ("manifest-archive" not in selected_names or
-                              "manifest-tree" not in selected_names))
-    if compare_missing_input:
-        selected = [(name, command) for name, command in selected if name != "manifest-compare"]
-        selected_names.remove("manifest-compare")
     checks = []
     for name, command in selected:
         checks.append(run_step(name, command, output_dir, args.timeout))
     for name in sorted((DEFAULT_STEPS | OPTIONAL_STEPS) - selected_names):
         reason = "not requested"
-        if name == "manifest-compare" and compare_missing_input:
-            reason = "requires both manifest-archive and manifest-tree steps"
-        elif name == "version" and not args.source_root:
+        if name == "version" and not args.source_root:
             reason = "requires --source-root"
         elif name == "smoke-cli" and not args.run_smoke:
             reason = "requires --run-smoke because it executes packaged binaries"
