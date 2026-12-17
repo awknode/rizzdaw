@@ -1,6 +1,6 @@
 # RizzDAW dependency and license inventory
 
-**INVENTORY COMPLETE** — metadata/checksum completeness as of 2026-12-17T19:57:24Z. This is not a license-compliance approval; cargo-deny remains the authoritative policy gate.
+**INVENTORY COMPLETE** — metadata/checksum completeness as of 2026-12-17T20:44:53Z. This is not a license-compliance approval; cargo-deny remains the authoritative policy gate.
 
 | Field | Value |
 | --- | --- |

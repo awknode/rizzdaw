@@ -510,7 +510,7 @@ def build_inventory(root, root_names=ROOT_PACKAGES, include_dev=False, targets=T
             "source": package.get("source"),
             "path": relative_package_path(package, root),
             "license": license_expression,
-            "license_file_present": bool(package.get("license_file")),
+            "license_file_metadata_present": bool(package.get("license_file")),
             "checksum": checksum,
             "repository": package.get("repository"),
             "homepage": package.get("homepage"),
