@@ -139,6 +139,29 @@ as tree `75ae76286dcb4395b90e3d75718e1d59b8cd0812`. Linux passed:
 
 Results SHA-256 `dca3222dbb87d7bfa331d1e20254d7326b4941b62a6eec452b7c8d7c7d389d2e`.
 
+## Asynchronous recipe host · `d52aee79`
+
+`RecipeScore::stage` returns the verified document and its `PendingPrint`.
+It is for saved-score edits such as rack changes that modify the render key.
+The existing synchronous `publish` keeps the receipt immediately, as before.
+An asynchronous host must retain it in the queued result, check `current()`
+before installation and call `keep()` only after successful publication.
+Dropping a rejected result rolls back its owned output. Recipe staging does
+not authenticate the previous WAV: use `ProjectForge::stage_patch` for a
+typed instrument patch that must bind the original backing too.
+
+`d52aee79512b5a008782310c507541dd3cd43474` integrated with `a0df6d78` as
+tree `d89f96f0d001ab69f63863277edd49eaebcbe8f8`. Linux passed:
+
+- `cargo fmt --check -p rizzdaw-cli`
+- `cargo test --locked -p rizzdaw-cli -- --test-threads=2` (206 passed, five ignored)
+- `cargo clippy --locked -p rizzdaw-cli --all-targets -- -D warnings`
+- `cargo check --locked --target x86_64-pc-windows-gnu --all-targets -p rizzdaw-cli` (compilation only)
+
+Verified the saved-lane reprint, rack macro, stale-wrapper rejection and
+failed-batch cleanup cases. Audit SHA-256
+`9d1adad93c85893670628edf7a1a5258058e8f3fe74fc0ee5897bd785a56e33f`.
+
 ## Scope
 
 This covers the four editor pages and their Linux host. U2's sample and
