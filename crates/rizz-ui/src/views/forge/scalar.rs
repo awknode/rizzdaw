@@ -4,6 +4,8 @@ use crate::vm::forge::{
     Draft,
     control::{self, Gesture, Role, ScalarControl},
 };
+use std::cell::Cell;
+
 use egui::{Key, PointerButton, Response, Slider, SliderClamping, Ui};
 
 pub struct ScalarOutcome {
@@ -44,29 +46,34 @@ pub fn scalar_slider(
     };
     ui.spacing_mut().slider_width = rail_width;
     let editing_text = ui.ctx().text_edit_focused();
-    let (key_delta, reset_key) = ui.input(|i| {
-        let presses = |key| i.num_presses(key) as f64;
-        let arrows = presses(Key::ArrowRight) - presses(Key::ArrowLeft);
-        let fine = if i.modifiers.shift { 0.1 } else { 1. };
-        (
-            arrows * fine,
-            i.num_presses(Key::Home) + i.num_presses(Key::Delete) > 0,
-        )
-    });
+    let reset_key = ui.input(|i| i.num_presses(Key::Home) + i.num_presses(Key::Delete) > 0);
+    // egui snaps values inside Slider before forwarding writes; keep exact text
+    // entry for the single write produced by parsing it.
+    let typed_position = Cell::new(None);
     let response = ui.add(
-        Slider::new(&mut x, 0.0..=1.0)
-            .text(if compact { "" } else { caption })
-            .clamping(SliderClamping::Edits)
-            .trailing_fill(true)
-            .custom_formatter(move |n, _| {
-                let wire = control::wire(descriptor, n);
-                control::readout(descriptor, &wire)
-            })
-            .custom_parser(move |text| {
-                control::parse(descriptor, text)
-                    .ok()
-                    .and_then(|wire| control::position(descriptor, &wire))
-            }),
+        Slider::from_get_set(0.0..=1.0, |new| {
+            if let Some(new) = new {
+                x = typed_position.take().unwrap_or(new);
+            }
+            x
+        })
+        .text(if compact { "" } else { caption })
+        .clamping(SliderClamping::Edits)
+        .step_by(0.01)
+        .drag_value_speed(0.01)
+        .trailing_fill(true)
+        .custom_formatter(move |n, _| {
+            let wire = control::wire(descriptor, n);
+            control::readout(descriptor, &wire)
+        })
+        .custom_parser(|text| {
+            typed_position.set(None);
+            let parsed = control::parse(descriptor, text)
+                .ok()
+                .and_then(|wire| control::position(descriptor, &wire));
+            typed_position.set(parsed);
+            parsed
+        }),
     );
     ui.spacing_mut().slider_width = previous_width;
     let response = describe(
@@ -78,8 +85,6 @@ pub fn scalar_slider(
     let focused_keys = response.has_focus() && !editing_text;
     let gesture = if rail_double_clicked(ui, &response, rail_width) || (focused_keys && reset_key) {
         Some(Gesture::Reset)
-    } else if focused_keys && key_delta != 0. {
-        Some(Gesture::Step(key_delta))
     } else if response.changed() {
         Some(Gesture::SetPosition(x))
     } else {
