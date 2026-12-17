@@ -44,6 +44,14 @@ pub struct Frame {
     pub sample_rate: u32,
 }
 
+/// A known musical position on the current constant-tempo segment. This
+/// describes the frame-to-tick map, independently of the LFO's retrigger origin.
+#[derive(Clone, Copy)]
+pub struct Segment {
+    pub frame: i64,
+    pub tick: f64,
+}
+
 /// M7 resolves at most 32 rate steps to this constant-size input. Includes
 /// origin, fine, phase offset and grid rounding; hold repeats the same value.
 #[derive(Clone, Copy)]
@@ -74,6 +82,14 @@ const STREAM_SMOOTH: u64 = 2;
 
 impl Modulator for Lfo {
     fn value(time: Clock, params: &LfoParams) -> f32 {
+        Self::value_on(time, params, None)
+    }
+}
+
+impl Lfo {
+    /// Evaluate with an optional live clock anchor. Use the same segment for
+    /// the rate pattern, if present. None retains project-zero timing.
+    pub fn value_on(time: Clock, params: &LfoParams, segment: Option<Segment>) -> f32 {
         if !time.tick.is_finite() {
             return 0.0;
         }
@@ -111,7 +127,15 @@ impl Modulator for Lfo {
             if !raw.is_finite() {
                 return 0.0;
             }
-            let snapped = snap_phase(raw, params, time, anchor, period / fine, bpm, phase_offset);
+            let snapped = snap_phase(
+                raw,
+                params,
+                time,
+                anchor,
+                period / fine,
+                segment,
+                phase_offset,
+            );
             split_phase(snapped)
         };
 
@@ -148,7 +172,7 @@ impl Modulator for Lfo {
                 if time.pattern.is_some() {
                     step_value_fraction(params, frac)
                 } else {
-                    step_value_at_tick(params, time, anchor, period, fine, phase_offset)
+                    step_value_at_tick(params, time, anchor, period, fine, phase_offset, segment)
                 }
             }
         };
@@ -164,10 +188,10 @@ impl Modulator for Lfo {
                 let gate_tick = anchor + delay_ticks;
                 // Tick zero rounds to frame zero at every valid rate and tempo.
                 // Zero delay alone is insufficient for a nonzero note anchor.
-                if gate_tick == 0. {
+                if gate_tick == 0. && segment.is_none() {
                     frame.absolute >= 0
                 } else {
-                    reached_frame(frame, bpm, gate_tick, 1.)
+                    reached_frame(frame, bpm, gate_tick, 1., segment)
                 }
             } else {
                 elapsed >= delay_ticks
@@ -226,21 +250,39 @@ fn split_phase(phase: f64) -> (i64, f64) {
 
 /// Compare tick_num / tick_den against the far half-frame without dividing.
 /// At equality half-away rounding includes the edge only for negative frames.
-fn reached_frame(frame: Frame, bpm: f64, tick_num: f64, tick_den: f64) -> bool {
+pub(super) fn reached_frame(
+    frame: Frame,
+    bpm: f64,
+    tick_num: f64,
+    tick_den: f64,
+    segment: Option<Segment>,
+) -> bool {
+    let (tick_num, delta) = match segment {
+        Some(origin) => (
+            (-origin.tick).mul_add(tick_den, tick_num),
+            i128::from(frame.absolute) - i128::from(origin.frame),
+        ),
+        None => (tick_num, i128::from(frame.absolute)),
+    };
     // Every binary64 BPM in [20,999] is an integer multiple of 2^-48.
     // Reduce 960 / 60 / 2 to 8 before scaling. Keep the exact integer
     // grid (including fractional steps) through the comparison, as in core.
     const SCALE: i128 = 1 << 48;
     if tick_num.fract() == 0. && tick_den.fract() == 0. {
         let lhs = (tick_num as i128).checked_mul(i128::from(frame.sample_rate) * SCALE);
-        let rhs = (2 * i128::from(frame.absolute) + 1)
-            .checked_mul((bpm * SCALE as f64) as i128 * 8 * tick_den as i128);
+        let rhs = (2 * delta + 1).checked_mul((bpm * SCALE as f64) as i128 * 8 * tick_den as i128);
         if let (Some(lhs), Some(rhs)) = (lhs, rhs) {
             return lhs < rhs || (lhs == rhs && frame.absolute < 0);
         }
     }
     // Non-grid modulation or positions beyond the integer product range.
     let frames = tick_num * f64::from(frame.sample_rate) / (16. * bpm * tick_den);
+    if segment.is_some() {
+        // Compare relative distances without rounding the origin separately.
+        // Ties depend on the sign of the absolute frame, not the delta.
+        let limit = delta as f64 + 0.5;
+        return frames < limit || (frames == limit && frame.absolute < 0);
+    }
     frame.absolute >= frames.round() as i64
 }
 
@@ -253,7 +295,7 @@ fn snap_phase(
     time: Clock,
     anchor: f64,
     ticks_per_cycle: f64,
-    bpm: f64,
+    segment: Option<Segment>,
     phase_offset: f64,
 ) -> f64 {
     let Some(frame) = time.frame else {
@@ -274,7 +316,7 @@ fn snap_phase(
         }
         if candidate > raw && candidate.is_finite() {
             let boundary_tick = anchor + (candidate - phase_offset) * ticks_per_cycle;
-            if reached_frame(frame, bpm, boundary_tick, 1.) && candidate > effective {
+            if reached_frame(frame, time.bpm, boundary_tick, 1., segment) && candidate > effective {
                 effective = candidate;
             }
         }
@@ -346,6 +388,7 @@ fn step_value_at_tick(
     period: f64,
     fine: f64,
     phase_offset: f64,
+    segment: Option<Segment>,
 ) -> f64 {
     let count = usize::from(params.count.clamp(2, 32));
     let denominator = fine * count as f64;
@@ -357,7 +400,7 @@ fn step_value_at_tick(
     let reached = |index: i64| {
         let num = numerator(index);
         if let Some(frame) = frame_allowed {
-            reached_frame(frame, time.bpm, num, denominator)
+            reached_frame(frame, time.bpm, num, denominator, segment)
         } else {
             time.tick >= num / denominator
         }

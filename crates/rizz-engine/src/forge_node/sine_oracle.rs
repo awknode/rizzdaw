@@ -1,5 +1,6 @@
 use super::*;
 use rizz_core::TempoBpm;
+use rizz_dsp::motion::lfo::Modulator;
 
 #[test]
 fn shared_sine_matches_scalar_bits_at_absolute_grid_edges() {

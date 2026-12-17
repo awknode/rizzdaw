@@ -6,7 +6,7 @@ use rizz_dsp::{
         Seed,
         env::{Adsr, Env, Envelope, Retrigger},
         filter::{Filter, FilterParams, Mode, PreparedLow, Prewarp, Zdf},
-        lfo::{Clock, Frame, Lfo, LfoParams, Modulator, Origin, Rate, Shape},
+        lfo::{Clock, Frame, Lfo, LfoParams, Origin, Rate, Segment, Shape},
         matrix::{Destination, Matrix, ModMatrix, Route, Source, Sources, TrackInput},
         osc::{Osc, OscParams, Oscillator, Warp},
         params::{DESCRIPTORS, Descriptor, ParamId, Registry, V1},
@@ -267,12 +267,17 @@ impl Patch {
         }
     }
 
-    fn lfo(&self, i: usize, mut clock: Clock) -> f32 {
+    #[cfg(test)]
+    fn lfo(&self, i: usize, clock: Clock) -> f32 {
+        self.lfo_on(i, clock, None)
+    }
+
+    fn lfo_on(&self, i: usize, mut clock: Clock, segment: Option<Segment>) -> f32 {
         let params = &self.lfos[i];
         if let Some(pattern) = &self.patterns[i] {
-            clock.pattern = Some(pattern.phase(clock, params));
+            clock.pattern = Some(pattern.phase_on(clock, params, segment));
         }
-        Lfo::value(clock, params)
+        Lfo::value_on(clock, params, segment)
     }
 
     fn valid_constants(&self) -> bool {
@@ -897,13 +902,14 @@ impl Slot {
         self.sources.pressure = frame.performance[2];
         for i in 0..4 {
             if used.lfo[i] && !patch.global[i] {
-                self.sources.lfo[i] = patch.lfo(
+                self.sources.lfo[i] = patch.lfo_on(
                     i,
                     Clock {
                         seed: self.seed,
                         voice_start: self.seed.note_tick,
                         ..frame.clock
                     },
+                    frame.segment,
                 );
             }
         }
@@ -971,6 +977,7 @@ impl Slot {
 
 struct ControlFrame {
     clock: Clock,
+    segment: Option<Segment>,
     rate: u32,
     performance: [f32; 3],
     inputs: [TrackInput; CONTROLS],
@@ -1128,12 +1135,16 @@ impl ForgeNode {
                 key: 0,
             },
         };
+        let segment = self.transport_anchor_valid.then_some(Segment {
+            frame: self.transport_anchor_sample,
+            tick: self.transport_anchor_tick,
+        });
         let shared = array::from_fn(|i| {
             if !self.dependencies.lfo[i] || !self.patch.global[i] {
                 return 0.;
             }
             let period = self.dependencies.sine_ticks[i];
-            if period > 0. && sample >= 0 {
+            if period > 0. && sample >= 0 && segment.is_none() {
                 // The map gives finite nonnegative ticks. With zero anchor and
                 // phase, unit fine and an open gate, only the division remains.
                 // Sine never snaps; exact integers subtract to positive zero.
@@ -1141,7 +1152,7 @@ impl ForgeNode {
                 let frac = raw - raw.floor();
                 (std::f64::consts::TAU * frac).sin().clamp(-1., 1.) as f32
             } else {
-                self.patch.lfo(i, clock)
+                self.patch.lfo_on(i, clock, segment)
             }
         });
         let mut bases = self.patch.bases();
@@ -1168,6 +1179,7 @@ impl ForgeNode {
         }
         ControlFrame {
             clock,
+            segment,
             rate,
             performance: hooks.performance(),
             inputs,

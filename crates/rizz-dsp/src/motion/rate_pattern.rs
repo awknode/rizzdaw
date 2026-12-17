@@ -1,6 +1,6 @@
 //! M7: compiled LFO rate patterns.
 use super::division::Division;
-use super::lfo::{Clock, Frame, LfoParams, Origin, PatternPhase, Shape};
+use super::lfo::{Clock, LfoParams, Origin, PatternPhase, Segment, Shape, reached_frame};
 
 pub const MAX_STEPS: usize = 32;
 // LCM of the straight, dotted and triplet whole notes (3840, 5760,
@@ -124,6 +124,16 @@ impl RatePattern {
     }
 
     pub fn phase(&self, clock: Clock, params: &LfoParams) -> PatternPhase {
+        self.phase_on(clock, params, None)
+    }
+
+    /// Resolve rate changes and shape edges on the same segment as the LFO.
+    pub fn phase_on(
+        &self,
+        clock: Clock,
+        params: &LfoParams,
+        segment: Option<Segment>,
+    ) -> PatternPhase {
         let offset = clamp_finite(params.phase_deg, 0.0, 0.0, 360.0) / 360.0;
         let fine = clamp_finite(params.fine, 1.0, 0.5, 2.0);
         if !clock.tick.is_finite() {
@@ -158,7 +168,7 @@ impl RatePattern {
             let wrap = i64::from(next == 0);
             let boundary =
                 anchor + (loops as f64 + wrap as f64) * loop_ticks + self.prefix_ticks[next] as f64;
-            if reached_frame(frame, clock.bpm, boundary, 1.0) {
+            if reached_frame(frame, clock.bpm, boundary, 1.0, segment) {
                 index = next;
                 loops = loops.saturating_add(wrap);
                 local = 0.0;
@@ -218,7 +228,7 @@ impl RatePattern {
                 }
                 let numerator = start_tick * denominator + delta;
                 let reached = match frame {
-                    Some(f) => reached_frame(f, clock.bpm, numerator, denominator),
+                    Some(f) => reached_frame(f, clock.bpm, numerator, denominator, segment),
                     None => clock.tick >= numerator / denominator,
                 };
                 if !reached {
@@ -253,7 +263,9 @@ impl RatePattern {
                     let local_tick = (candidate * UNITS as f64 - start) / speed;
                     if (0.0..step_len).contains(&local_tick) {
                         let tick = start_tick + local_tick;
-                        if reached_frame(frame, clock.bpm, tick, 1.0) && candidate > effective {
+                        if reached_frame(frame, clock.bpm, tick, 1.0, segment)
+                            && candidate > effective
+                        {
                             effective = candidate;
                         }
                     }
@@ -325,20 +337,6 @@ fn split_loop(position: f64, loop_ticks: f64) -> (i64, f64) {
         rel = loop_ticks.next_down().max(0.0);
     }
     (loops, rel)
-}
-
-fn reached_frame(frame: Frame, bpm: f64, tick_num: f64, tick_den: f64) -> bool {
-    const SCALE: i128 = 1 << 48;
-    if tick_num.fract() == 0.0 && tick_den.fract() == 0.0 {
-        let lhs = (tick_num as i128).checked_mul(i128::from(frame.sample_rate) * SCALE);
-        let rhs = (2 * i128::from(frame.absolute) + 1)
-            .checked_mul((bpm * SCALE as f64) as i128 * 8 * tick_den as i128);
-        if let (Some(lhs), Some(rhs)) = (lhs, rhs) {
-            return lhs < rhs || (lhs == rhs && frame.absolute < 0);
-        }
-    }
-    let frames = tick_num * f64::from(frame.sample_rate) / (16.0 * bpm * tick_den);
-    frame.absolute >= frames.round() as i64
 }
 
 #[cfg(test)]
