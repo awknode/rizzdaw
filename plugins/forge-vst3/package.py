@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Assemble a distributable Forge.vst3 bundle without inventing validation.
+
+The script only packages explicitly supplied module binaries. It checks platform
+magic and required exported-entry strings, copies licenses, and records hashes
+plus any caller-supplied parity report in a manifest. It never treats packaging
+or compilation as host compatibility evidence.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timezone
+
+ROOT = Path(__file__).resolve().parent
+REPO = ROOT.parents[1]
+CLASS_ID = "52495a5a464f52474553594e00000001"
+EXPORTS = {
+    "linux": [b"GetPluginFactory", b"ModuleEntry", b"ModuleExit"],
+    "windows": [b"GetPluginFactory"],
+}
+DESTINATIONS = {
+    "linux": Path("Contents/x86_64-linux/Forge.so"),
+    "windows": Path("Contents/x86_64-win/Forge.vst3"),
+}
+MAGICS = {"linux": b"\x7fELF", "windows": b"MZ"}
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def source_commit() -> str:
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=REPO,
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        return out.stdout.strip()
+    except Exception:
+        return "unknown"
+
+
+def validate_module(path: Path, platform: str) -> None:
+    if not path.is_file():
+        raise ValueError(f"{platform} module does not exist: {path}")
+    needles = EXPORTS[platform]
+    remaining = set(needles)
+    overlap = max(len(name) for name in needles) - 1
+    tail = b""
+    with path.open("rb") as handle:
+        magic = handle.read(len(MAGICS[platform]))
+        if magic != MAGICS[platform]:
+            raise ValueError(f"{platform} module has the wrong binary format: {path}")
+        tail = magic
+        while remaining:
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            haystack = tail + chunk
+            remaining = {name for name in remaining if name not in haystack}
+            tail = haystack[-overlap:]
+    if remaining:
+        missing = sorted(name.decode() for name in remaining)
+        raise ValueError(f"{platform} module is missing exports {missing}: {path}")
+
+
+def copy_module(staging: Path, source: Path, platform: str) -> dict:
+    validate_module(source, platform)
+    destination = staging / "Forge.vst3" / DESTINATIONS[platform]
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, destination)
+    return {
+        "source": str(source),
+        "bundle_path": str(DESTINATIONS[platform]).replace(os.sep, "/"),
+        "sha256": sha256(source),
+        "bytes": source.stat().st_size,
+    }
+
+
+def copy_text(staging: Path, name: str, text: str) -> None:
+    (staging / name).write_text(text, encoding="utf-8", newline="\n")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--linux", type=Path, help="Linux libforge_vst3.so to package")
+    parser.add_argument("--windows", type=Path, help="Windows forge_vst3.dll to package")
+    parser.add_argument("--parity-report", type=Path, help="fresh forge-parity-report.json evidence")
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=ROOT / "target/forge-vst3-dist",
+        help="package output directory (replaced only when generated or --force)",
+    )
+    parser.add_argument("--force", action="store_true", help="replace a non-generated output directory")
+    args = parser.parse_args()
+
+    supplied = {"linux": args.linux, "windows": args.windows}
+    supplied = {platform: path for platform, path in supplied.items() if path}
+    if not supplied:
+        parser.error("supply at least one of --linux or --windows")
+
+    marker = args.output / ".forge-vst3-package-output"
+    if args.output.exists():
+        if not args.force and not marker.exists():
+            print(
+                f"refusing to replace non-generated output directory: {args.output}",
+                file=sys.stderr,
+            )
+            return 2
+        shutil.rmtree(args.output)
+    staging = args.output / "staging"
+    staging.mkdir(parents=True)
+
+    modules = {}
+    try:
+        for platform, path in supplied.items():
+            modules[platform] = copy_module(staging, path.resolve(), platform)
+    except ValueError as error:
+        print(f"package validation failed: {error}", file=sys.stderr)
+        return 2
+
+    for license_name in ["LICENSE-APACHE", "LICENSE-MIT"]:
+        shutil.copy2(REPO / license_name, staging / license_name)
+
+    validation = {"status": "not_supplied"}
+    if args.parity_report:
+        report = json.loads(args.parity_report.read_text(encoding="utf-8"))
+        validation = {
+            "status": "caller_supplied",
+            "report_path": str(args.parity_report),
+            "report_sha256": sha256(args.parity_report),
+            "report_source_commit": report.get("source_commit"),
+            "runtime_fingerprint": report.get("forge_runtime", {}).get("fingerprint"),
+            "runtime_revision": report.get("forge_runtime", {}).get("revision"),
+            "audio_comparison_count": len(report.get("audio_comparisons", [])),
+            "note": "report freshness and execution context remain the caller's responsibility",
+        }
+
+    commit = source_commit()
+    if validation.get("status") == "caller_supplied":
+        validation["source_commit_matches_package"] = validation.get("report_source_commit") == commit
+
+    manifest = {
+        "format_version": 1,
+        "plugin": "Forge",
+        "vendor": "RizzDAW",
+        "vst3_class_id": CLASS_ID,
+        "scan_id": f"vst3:{CLASS_ID}",
+        "source_commit": commit,
+        "generated_utc": datetime.now(timezone.utc).isoformat(),
+        "modules": modules,
+        "validation": validation,
+        "limitations": [
+            "package assembly is not host compatibility evidence",
+            "Windows MSVC/actual-host validation is authoritative for Windows release",
+            "macOS modules, signing and notarization are not included",
+        ],
+    }
+    copy_text(
+        staging,
+        "README.txt",
+        "Forge VST3\n\n"
+        "Copy the Forge.vst3 directory into your platform's VST3 plug-in folder.\n"
+        "This package preserves the canonical RizzDAW Forge synthesizer runtime.\n"
+        "See manifest.json for module hashes and validation metadata.\n",
+    )
+    (staging / "manifest.json").write_text(
+        json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+    )
+    marker.write_text("generated by forge-vst3 package.py\n", encoding="utf-8")
+
+    archive_base = args.output / "Forge-vst3"
+    zip_path = shutil.make_archive(str(archive_base), "zip", staging)
+    tar_path = shutil.make_archive(str(archive_base), "gztar", staging)
+    print(json.dumps({
+        "bundle": str(staging / "Forge.vst3"),
+        "zip": zip_path,
+        "tar_gz": tar_path,
+        "manifest": str(staging / "manifest.json"),
+    }, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

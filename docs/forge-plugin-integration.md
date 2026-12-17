@@ -254,8 +254,10 @@ Not complete; these remain release blockers or later-milestone items:
   not yet version/fingerprint wavetable recipe resources strongly enough to
   prove identical restoration after a future recipe revision;
 - the Windows x64 GNU cross-build compiles and is staged, but no Windows host
-  has loaded or executed it; MSVC build, signing, packaging, performance
-  measurement and release documentation are not done; macOS is not built;
+  has loaded or executed it; MSVC build, signing, performance measurement and
+  release documentation are not done; macOS is not built. A local packaging
+  assembler exists, but it only lays out/hash-stamps supplied binaries and does
+  not constitute host validation;
 - CLAP feasibility/implementation has not started.
 
 ## Editor adapter boundary

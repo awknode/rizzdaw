@@ -23,6 +23,18 @@ install -Dm755 target/x86_64-pc-windows-gnu/debug/forge_vst3.dll \
 The package is a real VST3 bundle only when the shared object is installed in
 that directory layout. Windows uses `Contents/x86_64-win/Forge.vst3`.
 
+Package assembly:
+
+```sh
+python3 package.py   --linux target/debug/libforge_vst3.so   --windows target/x86_64-pc-windows-gnu/debug/forge_vst3.dll   --parity-report target/forge-parity-report.json
+```
+
+Either module may be omitted. The script writes `target/forge-vst3-dist/` with
+`Forge.vst3`, licenses, module hashes, a manifest and zip/tar archives. It
+checks platform magic and required exported-entry strings, but packaging is
+not host compatibility evidence; use fresh validation evidence and the Windows
+MSVC/actual-host pass before release.
+
 Validation:
 
 ```sh
