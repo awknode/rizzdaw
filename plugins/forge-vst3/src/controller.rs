@@ -30,7 +30,7 @@ impl Plugin {
                 self.publish_generation(&mut control, prepared);
                 true
             }
-            Err(()) => false,
+            Err(_) => false,
         }
     }
 

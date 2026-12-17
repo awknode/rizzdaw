@@ -218,7 +218,7 @@ impl IAudioProcessorTrait for Plugin {
             return kInvalidArgument;
         }
         self.apply_published();
-        let generation = unsafe { self.exchange.generation_mut() };
+        let generation = unsafe { &mut *self.exchange.generation_ptr() };
         let params = &generation.params.values;
         let render = &mut generation.render;
         render.apply_reset_generation(self.exchange.live_reset_generation());

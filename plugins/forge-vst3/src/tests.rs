@@ -1361,7 +1361,7 @@ fn replacement_generation_never_receives_outgoing_automation_writeback() {
     for frames in [0, 128] {
         let plugin = ComWrapper::new(Plugin::new());
         let index = param_index(ID_FILTER1_CUTOFF).unwrap();
-        let outgoing = unsafe { plugin.exchange.generation() }.params.clone();
+        let outgoing = unsafe { &*plugin.exchange.generation_ptr() }.params.clone();
         let mut automation = AutomationBlock::new();
         automation.reset(&outgoing.values);
         automation.push(index, 0, 0.9375, frames);

@@ -130,10 +130,40 @@ pub fn factory_patch() -> String {
         .patch_json()
 }
 
+/// Error classification for host-neutral preparation and session-state input.
+/// Adapter control code treats every variant as a rejection before mutation;
+/// distinctions exist for diagnostics and future migration hooks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForgeLiveError {
+    /// Patch JSON or render preparation could not be bound through the
+    /// canonical Forge patch path.
+    InvalidPatch,
+    /// Session envelope fields, parameter representation or portable recipe
+    /// identity failed validation.
+    InvalidSessionState,
+}
+
+impl std::fmt::Display for ForgeLiveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidPatch => f.write_str("invalid Forge patch or preparation input"),
+            Self::InvalidSessionState => f.write_str("invalid Forge session state"),
+        }
+    }
+}
+
+impl std::error::Error for ForgeLiveError {}
+
 pub struct AutomationBlock {
     pub points: [[(i32, f64); MAX_POINTS]; PARAM_COUNT],
     pub count: [usize; PARAM_COUNT],
     pub initial: [f64; PARAM_COUNT],
+}
+
+impl Default for AutomationBlock {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl AutomationBlock {
@@ -296,6 +326,12 @@ pub struct Lanes {
     pub serial: u64,
 }
 
+impl Default for Lanes {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Lanes {
     pub fn new() -> Self {
         Self {
@@ -388,6 +424,12 @@ pub struct RenderState {
     pub frame: i64,
     pub dropped_events: u64,
     pub reset_generation: u64,
+}
+
+impl Default for RenderState {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl RenderState {
@@ -492,43 +534,51 @@ fn recipe_identities_json(patch: &str) -> Option<serde_json::Value> {
 fn validate_recipe_identities(
     state: &serde_json::Value,
     patch: &str,
-) -> Result<RecipeStateClass, ()> {
-    let actual = table_references(patch).map_err(|_| ())?;
+) -> Result<RecipeStateClass, ForgeLiveError> {
+    let actual = table_references(patch).map_err(|_| ForgeLiveError::InvalidSessionState)?;
     let Some(recipes_field) = state.get("recipes") else {
         // Older v1 envelopes predate portable recipe identity. They are not
         // malformed, but they are compatibility/legacy state rather than proof
         // of exact recipe-revision parity.
         return Ok(RecipeStateClass::Legacy);
     };
-    let entries = recipes_field.as_object().ok_or(())?;
+    let entries = recipes_field
+        .as_object()
+        .ok_or(ForgeLiveError::InvalidSessionState)?;
     if entries.len() != 2 {
-        return Err(());
+        return Err(ForgeLiveError::InvalidSessionState);
     }
     for (slot, actual_name) in [("osc1", &actual[0]), ("osc2", &actual[1])] {
-        let entry = entries.get(slot).and_then(|v| v.as_object()).ok_or(())?;
+        let entry = entries
+            .get(slot)
+            .and_then(|v| v.as_object())
+            .ok_or(ForgeLiveError::InvalidSessionState)?;
         if entry.len() != 3 {
-            return Err(());
+            return Err(ForgeLiveError::InvalidSessionState);
         }
-        let name = entry.get("name").and_then(|v| v.as_str()).ok_or(())?;
+        let name = entry
+            .get("name")
+            .and_then(|v| v.as_str())
+            .ok_or(ForgeLiveError::InvalidSessionState)?;
         let revision = entry
             .get("revision")
             .and_then(|v| v.as_u64())
             .and_then(|v| u32::try_from(v).ok())
-            .ok_or(())?;
+            .ok_or(ForgeLiveError::InvalidSessionState)?;
         let catalog_version = entry
             .get("catalog_version")
             .and_then(|v| v.as_u64())
             .and_then(|v| u32::try_from(v).ok())
-            .ok_or(())?;
+            .ok_or(ForgeLiveError::InvalidSessionState)?;
         if name != actual_name {
-            return Err(());
+            return Err(ForgeLiveError::InvalidSessionState);
         }
-        let identity = recipes::identity(name).ok_or(())?;
+        let identity = recipes::identity(name).ok_or(ForgeLiveError::InvalidSessionState)?;
         // Only exact current semantic revisions are canonical restores. There
         // is no owner-approved migration mapping yet, so unknown or differing
         // revisions are rejected instead of silently claiming parity.
         if revision != identity.revision || catalog_version != CATALOG_VERSION {
-            return Err(());
+            return Err(ForgeLiveError::InvalidSessionState);
         }
     }
     Ok(RecipeStateClass::Exact)
@@ -549,9 +599,9 @@ pub fn encode_session_state(
     patch_json: &str,
     params: [f64; PARAM_COUNT],
     recipe_state: RecipeStateClass,
-) -> Result<String, ()> {
+) -> Result<String, ForgeLiveError> {
     let recipes = if recipe_state == RecipeStateClass::Exact {
-        Some(recipe_identities_json(patch_json).ok_or(())?)
+        Some(recipe_identities_json(patch_json).ok_or(ForgeLiveError::InvalidSessionState)?)
     } else {
         None
     };
@@ -568,27 +618,31 @@ pub fn encode_session_state(
 /// Decode and classify session bytes without mutating any live adapter state.
 /// Whole recipe-field absence is legacy compatibility state; malformed,
 /// partial, unknown or mismatched identity is rejected.
-pub fn decode_session_state(bytes: &[u8]) -> Result<SessionState, ()> {
+pub fn decode_session_state(bytes: &[u8]) -> Result<SessionState, ForgeLiveError> {
     if bytes.len() > 192 * 1024 {
-        return Err(());
+        return Err(ForgeLiveError::InvalidSessionState);
     }
-    let state = serde_json::from_slice::<serde_json::Value>(bytes).map_err(|_| ())?;
+    let state = serde_json::from_slice::<serde_json::Value>(bytes)
+        .map_err(|_| ForgeLiveError::InvalidSessionState)?;
     if state.get("version").and_then(|v| v.as_u64()) != Some(1) {
-        return Err(());
+        return Err(ForgeLiveError::InvalidSessionState);
     }
     let patch = state
         .get("patch")
         .and_then(|v| v.as_str())
         .filter(|s| s.len() <= 128 * 1024)
-        .ok_or(())?;
+        .ok_or(ForgeLiveError::InvalidSessionState)?;
     let mut values = patch_parameters(patch);
-    let saved = state.get("params").and_then(|v| v.as_array()).ok_or(())?;
+    let saved = state
+        .get("params")
+        .and_then(|v| v.as_array())
+        .ok_or(ForgeLiveError::InvalidSessionState)?;
     if saved.len() > PARAM_COUNT {
-        return Err(());
+        return Err(ForgeLiveError::InvalidSessionState);
     }
     for (index, value) in saved.iter().enumerate() {
         let Some(value) = value.as_f64().filter(|v| (0.0..=1.0).contains(v)) else {
-            return Err(());
+            return Err(ForgeLiveError::InvalidSessionState);
         };
         values[index] = value;
     }
@@ -627,19 +681,23 @@ impl ControlState {
         &mut self,
         patch_json: &str,
         values: [f64; PARAM_COUNT],
-    ) -> Result<Box<Generation>, ()> {
+    ) -> Result<Box<Generation>, ForgeLiveError> {
         // Validate through the canonical binder even when audio setup has not
         // yet provided a render configuration. A renderless pre-setup generation
         // must never make an invalid patch current.
-        let patch = self.banks.bind(patch_json).map_err(|_| ())?;
+        let patch = self
+            .banks
+            .bind(patch_json)
+            .map_err(|_| ForgeLiveError::InvalidPatch)?;
         if self.sample_rate == 0 || self.maxblock == 0 {
             // State restore and preset selection remain valid before audio setup.
             // Publish their parameter bank in a renderless generation; setupProcessing
             // later prepares the matching render while preserving those values.
             return Ok(Box::new(Generation::new(values)));
         }
-        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, self.sample_rate).map_err(|_| ())?;
-        let node = ForgeNode::prepare(map, patch, &[]).map_err(|_| ())?;
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, self.sample_rate)
+            .map_err(|_| ForgeLiveError::InvalidPatch)?;
+        let node = ForgeNode::prepare(map, patch, &[]).map_err(|_| ForgeLiveError::InvalidPatch)?;
         self.dirty = false;
         Ok(Box::new(Generation::prepared(node, self.maxblock, values)))
     }
@@ -1012,7 +1070,11 @@ impl GenerationExchange {
     /// ownership transfers: no heap allocation, and old heavyweight state is
     /// queued for control-thread retirement rather than dropped here.
     ///
-    /// Safety: call only from the serialized host audio-processing lane.
+    /// # Safety
+    ///
+    /// Call only from the serialized host audio-processing lane. No control
+    /// thread may access the active generation concurrently; control may only
+    /// publish or reclaim through the exchange methods.
     pub unsafe fn apply_published(&self) {
         let prepared = self.published.swap(null_mut(), Acquire);
         if prepared.is_null() {
@@ -1036,17 +1098,18 @@ impl GenerationExchange {
         std::mem::forget(unsafe { Box::from_raw(old) });
     }
 
-    /// Access the active generation. Safety: caller must be the serialized
-    /// host audio-processing lane, or a single-threaded test/termination path
-    /// with no concurrent control publication or audio processing.
-    pub unsafe fn generation_mut(&self) -> &mut Generation {
-        unsafe { &mut *self.generation.get() }
-    }
-
-    /// Read the active generation under the same exclusivity contract as
-    /// [`Self::generation_mut`].
-    pub unsafe fn generation(&self) -> &Generation {
-        unsafe { &*self.generation.get() }
+    /// Return the active generation as a raw mutable pointer. The pointer is
+    /// valid for the lifetime of the exchange, but exclusive access is not
+    /// automatic.
+    ///
+    /// # Safety
+    ///
+    /// Dereference only from the serialized host audio-processing lane, or
+    /// from a single-threaded test/termination path with no concurrent control
+    /// publication or audio processing. At most one mutable reference may
+    /// exist, and no shared reference may overlap it.
+    pub unsafe fn generation_ptr(&self) -> *mut Generation {
+        self.generation.get()
     }
 
     pub fn has_published(&self) -> bool {
