@@ -226,6 +226,7 @@ impl Audio {
         if self.rebuild
             || self.pages.preparing()
             || self.key_restart.is_some()
+            || !matches!(self.checkout, Checkout::Ready)
             || !matches!(self.recovery, Recovery::Ready)
         {
             return None;
@@ -516,8 +517,7 @@ impl Audio {
                         .into(),
                 );
             }
-            let user_stop = self.pending_transport.contains(&TransportCmd::Stop);
-            if !self.forward_stop()? {
+            if !self.forward_stop()? || !self.handle.transport_settled() {
                 return Ok(());
             }
             // Do not play through the temporary graph with a missing effect.
@@ -527,7 +527,7 @@ impl Audio {
             if status.playing
                 && let Some(state) = &mut self.key_restart
             {
-                if !state.stopping && !user_stop {
+                if !state.stopping {
                     match self.handle.transport(TransportCmd::Stop) {
                         Ok(()) => {}
                         Err(SinkError::QueueFull) => return Ok(()),
@@ -538,8 +538,11 @@ impl Audio {
                         .iter()
                         .any(|c| matches!(c, TransportCmd::Seek(_)))
                     {
-                        let map = ConstantTempoMap::new(doc.tempo(), status.sample_rate)
-                            .map_err(|e| e.to_string())?;
+                        let map = self
+                            .plan
+                            .as_ref()
+                            .ok_or("Missing playback plan")?
+                            .time_map();
                         self.pending_transport.insert(
                             0,
                             TransportCmd::Seek(

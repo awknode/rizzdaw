@@ -20,6 +20,7 @@ pub(crate) struct BlockReceipt {
     sequence: AtomicU64,
     generation: AtomicU64,
     rolling: AtomicU64,
+    pub(crate) settled: AtomicU64,
 }
 
 impl BlockReceipt {
@@ -120,6 +121,15 @@ impl EngineHandle {
         let generation = self.receipt.generation.load(Ordering::Acquire);
         // Plan generations start at one. Fail closed on the zero sentinel.
         (generation != 0 && !self.plans.is_abandoned()).then_some(generation)
+    }
+
+    /// All accepted transport commands have reached a completed callback,
+    /// including any fade to stop. Check this before inspecting `playing`
+    /// to decide whether a temporary plugin-retirement plan is safe.
+    #[must_use]
+    pub fn transport_settled(&self) -> bool {
+        self.receipt.settled.load(Ordering::Acquire) == self.command_ticket
+            && !self.cmds.is_abandoned()
     }
 
     /// Last pre-smoothing observation for a rolling, installed direct insert.

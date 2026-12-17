@@ -545,6 +545,14 @@ impl Engine {
             && self.transport.pending_seek.is_none();
         self.receipt
             .publish(generation, if rolling { self.command_ticket } else { 0 });
+        let settled = generation != 0
+            && !self.transport.stopping
+            && !self.transport.pending_play
+            && self.transport.pending_seek.is_none();
+        self.receipt.settled.store(
+            if settled { self.command_ticket } else { 0 },
+            std::sync::atomic::Ordering::Release,
+        );
     }
 
     fn enter_fault(&mut self) {
