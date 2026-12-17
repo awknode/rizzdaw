@@ -118,6 +118,9 @@ def build_report(root, expected, cli=None, package_root=None):
                 break
     if cli_path is not None:
         check_cli(cli_path, expected, checks)
+    elif package_root is not None:
+        add(checks, "cli-binary-version", "failed", expected, None,
+            f"no rizzdaw-cli executable found in package root: {package_root}")
     else:
         add(checks, "cli-binary-version", "skipped", expected, None,
             "no CLI binary or package root supplied")
