@@ -162,7 +162,23 @@ mod guarded {
         /// Call only when the in-memory document verifiably matches the file
         /// bytes: after create-new publication or a freshly verified open.
         pub fn adopt(ctl: &Controller) -> Result<Self> {
-            Self::adopt_snapshot(ctl, ctl.project().clone())
+            let name = ctl
+                .source()
+                .file_name()
+                .and_then(|s| s.to_str())
+                .context(STALE)?;
+            let name = name.to_ascii_lowercase();
+            ensure!(
+                !name.contains(".rune_")
+                    && !name.starts_with(".rune-")
+                    && !name.starts_with("rune backup ")
+                    && !name.starts_with("autosave-"),
+                STALE
+            );
+            let opened = ctl.history.opened_digest.as_ref().context(STALE)?;
+            let target = Self::adopt_snapshot(ctl, ctl.project().clone())?;
+            ensure!(&target.generation.digest == opened, STALE);
+            Ok(target)
         }
         pub(in crate::controller) fn adopt_snapshot(
             ctl: &Controller,
@@ -176,12 +192,16 @@ mod guarded {
                         .is_some_and(|e| e.eq_ignore_ascii_case("rizz")),
                 STALE
             );
+            // On Windows pin before capture so even an equal-size replacement
+            // cannot slip between the last digest check and acquiring the pin.
+            #[cfg(windows)]
+            let pin = Some(pin(path).context(STALE)?);
             Ok(Self {
                 path: path.to_owned(),
                 session: Arc::downgrade(&ctl.audio.cache),
                 generation: Generation::capture(path, &saved).context(STALE)?,
                 #[cfg(windows)]
-                pin: Some(pin(path).context(STALE)?),
+                pin,
                 saved,
             })
         }
@@ -219,7 +239,8 @@ mod guarded {
             // the final check/rename window. Never unlink an untrusted path on
             // failure: a verified staged copy may remain for recovery.
             ensure!(hash_file(&backup)? == self.generation.digest, STALE);
-            self.generation.check(path).context(STALE)?;
+            let _guard = rizz_persist::save::try_guard_replacement(path, &self.generation.digest)
+                .context(STALE)?;
             next.check_identity(&staged)?;
             self.generation.check_identity(path)?;
             #[cfg(windows)]

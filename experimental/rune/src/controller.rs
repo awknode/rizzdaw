@@ -56,6 +56,9 @@ pub use audio::Telemetry;
 struct History {
     inner: UndoStack,
     revision: u64,
+    // Permission for initial adoption only. Later saves carry their own
+    // verified generation in SaveTarget, independently of undo/redo.
+    opened_digest: Option<String>,
 }
 
 impl History {
@@ -63,6 +66,7 @@ impl History {
         Self {
             inner: UndoStack::new(doc),
             revision: 0,
+            opened_digest: None,
         }
     }
 
@@ -188,18 +192,16 @@ impl DocumentController {
     }
     fn load(path: &Path, null_audio: bool, allow_offline: bool) -> Result<Self> {
         let source = std::path::absolute(path)?;
-        let loaded = if allow_offline {
-            project::read_preserving(&source)?
-        } else {
-            project::load(&source)?
-        };
+        let (loaded, opened_digest) = project::read_session(&source, allow_offline)?;
         let mut warnings = loaded.warnings.iter().map(|w| format!("{w:?}")).collect();
         let audio = Audio::start(&loaded.document, &source, null_audio, &mut warnings)?;
         let import_remaining = project::snapshot_limit(&loaded.document, audio.map.sample_rate())?;
+        let mut history = History::new(loaded.document);
+        history.opened_digest = opened_digest;
         Ok(Self {
             auto_crossfade: false,
             audio,
-            history: History::new(loaded.document),
+            history,
             source,
             extensions: loaded.extensions,
             warnings,

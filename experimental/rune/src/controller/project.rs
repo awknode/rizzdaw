@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 use rizz_core::{BuiltinKind, DeviceKind, Document, ProjectId};
 use rizz_media::{ImportOptions, MediaCache, import::VerifiedSnapshot};
 use rizz_persist::paths::{MediaLocation, canonical_path, resolve_verified_media};
-use rizz_persist::{Extensions, LoadedProject, ParamCodec, SaveOptions, open_project, save_atomic};
+use rizz_persist::{Extensions, LoadedProject, ParamCodec, SaveOptions, save_atomic};
 
 pub(super) struct Builtins;
 
@@ -24,20 +24,35 @@ impl ParamCodec for Builtins {
     }
 }
 
+#[cfg(test)]
 pub(super) fn load(source: &Path) -> Result<LoadedProject> {
-    let loaded = read_preserving(source)?;
-    reject_plugins(&loaded.document)?;
-    Ok(loaded)
+    Ok(read_session(source, false)?.0)
 }
 
 pub(super) fn read_preserving(source: &Path) -> Result<LoadedProject> {
+    Ok(read_session(source, true)?.0)
+}
+
+pub(super) fn read_session(
+    source: &Path,
+    allow_offline: bool,
+) -> Result<(LoadedProject, Option<String>)> {
     let codec = Builtins;
     let processors = rizz_engine::DspProcessorFactory::new();
     let forge = rizzdaw_cli::forge::ProjectForge::new(source, &codec, &processors);
-    let loaded =
-        open_project(source, &forge).with_context(|| format!("opening {}", source.display()))?;
+    // The path may already name a different file by the time audio starts.
+    // Only the buffer actually decoded can identify the opened generation.
+    let bytes = fs::read(source).with_context(|| format!("reading {}", source.display()))?;
+    let loaded = rizz_persist::project::decode_any(&bytes, &forge)
+        .with_context(|| format!("opening {}", source.display()))?;
     ensure!(!loaded.read_only, "{}", rizz_persist::READ_ONLY_BANNER);
-    Ok(loaded)
+    if !allow_offline {
+        reject_plugins(&loaded.document)?;
+    }
+    let digest = (rizz_persist::container::has_magic(&bytes)
+        && loaded.source_schema_version == rizz_persist::SCHEMA_VERSION)
+        .then(|| blake3::hash(&bytes).to_string());
+    Ok((loaded, digest))
 }
 
 fn reject_plugins(doc: &Document) -> Result<()> {
