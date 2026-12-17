@@ -242,12 +242,24 @@ impl Audio {
         if self.pages.enabled {
             match cmd {
                 TransportCmd::Seek(tick) => self.pages.seek = SeekIntent::Queued(tick),
-                TransportCmd::Stop => self.pages.seek = SeekIntent::None,
+                TransportCmd::Stop => {
+                    // forward_stop retains ordinary scrubs. A replayed seek
+                    // belongs only to this retry until accepted by the engine.
+                    if let SeekIntent::Resuming(tick) = self.pages.seek
+                        && let Some(i) = self
+                            .pending_transport
+                            .iter()
+                            .rposition(|c| *c == TransportCmd::Seek(tick))
+                    {
+                        self.pending_transport.remove(i);
+                    }
+                    self.pages.seek = SeekIntent::None;
+                }
                 TransportCmd::Play => {
                     if let SeekIntent::Retry(tick) = self.pages.seek {
                         // Prime from the requested musical position, even if
                         // the engine was replaced while storage was offline.
-                        self.pages.seek = SeekIntent::Queued(tick);
+                        self.pages.seek = SeekIntent::Resuming(tick);
                         self.queue_transport(TransportCmd::Seek(tick));
                         if matches!(self.pages.seek, SeekIntent::None) {
                             return;
@@ -453,7 +465,7 @@ impl Audio {
         self.pages.cancel();
         self.pages.retry = true;
         self.rebuild = false;
-        if let SeekIntent::Queued(tick) = self.pages.seek {
+        if let SeekIntent::Queued(tick) | SeekIntent::Resuming(tick) = self.pages.seek {
             self.pages.seek = SeekIntent::Retry(tick);
         }
         self.pending_transport.clear();
@@ -657,7 +669,7 @@ impl Audio {
             match self.handle.transport(cmd) {
                 Ok(()) => {
                     self.pending_transport.remove(0);
-                    if let SeekIntent::Queued(tick) = self.pages.seek
+                    if let SeekIntent::Queued(tick) | SeekIntent::Resuming(tick) = self.pages.seek
                         && cmd == TransportCmd::Seek(tick)
                         && !self.pending_transport.contains(&cmd)
                     {

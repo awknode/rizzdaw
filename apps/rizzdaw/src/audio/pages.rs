@@ -38,6 +38,7 @@ pub(super) enum SeekIntent {
     None,
     Queued(rizz_core::Ticks),
     Retry(rizz_core::Ticks),
+    Resuming(rizz_core::Ticks),
 }
 
 pub(crate) struct Pages {
