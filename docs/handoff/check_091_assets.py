@@ -3,7 +3,8 @@
 import argparse
 from collections import Counter
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import posixpath
 import re
 import stat
 import sys
@@ -59,6 +60,17 @@ def factory_media(root, category, path):
         field = 'pads' if category == 'Kits' else 'project'
         kind = list if category == 'Kits' else dict
         valid = isinstance(data, dict) and isinstance(data.get(field), kind) and data[field]
+        if valid and category in {'Templates', 'Songs'}:
+            project_folder = PurePosixPath(path).parent.as_posix()
+            for index, media in enumerate(data[field].get('media', [])):
+                rel = media.get('rel_path') if isinstance(media, dict) else None
+                if not isinstance(rel, str) or not rel:
+                    raise ValueError(f'project media {index}: missing rel_path')
+                combined = posixpath.normpath(posixpath.join(project_folder, rel))
+                if (combined in {'.', '..'} or combined.startswith('../')
+                        or PurePosixPath(combined).is_absolute()):
+                    raise ValueError(f'project media {index}: unsafe rel_path {rel!r}')
+                asset(root, FACTORY + combined)
     else:
         with file.open('rb') as stream:
             header = stream.read(22)
