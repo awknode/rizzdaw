@@ -1,6 +1,7 @@
 """Check 0.9.1 guide and data assets in an extracted desktop release (Python 3.10+)."""
 
 import argparse
+from collections import Counter
 import json
 from pathlib import Path
 import re
@@ -19,6 +20,12 @@ SCHEMAS = {
     "rizz-preset-v1": "device_type", "rizz-project-v1": "project", "style": "sections",
 }
 FACTORY = "examples/factory/"
+# Category, directory and file type are part of the factory browser contract.
+MEDIA = {
+    "Samples": (200, "samples/", ".wav"), "Loops": (20, "sessions/", ".wav"),
+    "MIDI": (50, "midi/", ".mid"), "Kits": (20, "kits/", ".rack.json"),
+    "Templates": (10, "sessions/", ".rizz.json"), "Songs": (3, "sessions/", ".rizz.json"),
+}
 
 
 def asset(root, relative):
@@ -38,6 +45,29 @@ def asset(root, relative):
     if not stat.S_ISREG(info.st_mode) or not info.st_size:
         raise ValueError(f"expected nonempty file: {path}")
     return path
+
+
+def factory_media(root, category, path):
+    if not isinstance(category, str) or category not in MEDIA:
+        raise ValueError(f"unknown category {category!r}")
+    _, folder, suffix = MEDIA[category]
+    if not path.startswith(folder) or not path.endswith(suffix):
+        raise ValueError(f"expected {category} path {folder}*{suffix}")
+    file = asset(root, FACTORY + path)
+    if suffix.endswith('.json'):
+        data = json.loads(file.read_text(encoding='utf-8-sig'))
+        field = 'pads' if category == 'Kits' else 'project'
+        kind = list if category == 'Kits' else dict
+        valid = isinstance(data, dict) and isinstance(data.get(field), kind) and data[field]
+    else:
+        with file.open('rb') as stream:
+            header = stream.read(22)
+        if suffix == '.wav':
+            valid = header[:4] == b'RIFF' and header[8:12] == b'WAVE' and file.stat().st_size > 44
+        else:
+            valid = header[:8] == b'MThd\x00\x00\x00\x06' and header[14:18] == b'MTrk' and file.stat().st_size > 22
+    if not valid:
+        raise ValueError(f"invalid {category} file")
 
 
 def check(root):
@@ -108,13 +138,21 @@ def check(root):
         errors.append("factory catalog: expected 303 entries")
     else:
         seen = set()
+        counts = Counter()
         for i, row in enumerate(catalog):
             path = row.get("path") if isinstance(row, dict) else None
             if not isinstance(path, str) or path.casefold() in seen:
                 errors.append(f"factory row {i}: invalid or duplicate path {path!r}")
                 continue
             seen.add(path.casefold())
-            require(FACTORY + path)
+            try:
+                factory_media(root, row.get('category'), path)
+                counts[row['category']] += 1
+            except (OSError, ValueError, RecursionError) as exc:
+                errors.append(f"factory row {i} {path!r}: {exc}")
+        for category, (expected, _, _) in MEDIA.items():
+            if counts[category] != expected:
+                errors.append(f"factory {category}: expected {expected}, got {counts[category]}")
     return errors
 
 
