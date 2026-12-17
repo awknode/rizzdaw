@@ -31,15 +31,28 @@ impl super::Audio {
     pub(crate) fn set_forge_paths(&mut self, saved: Option<&Document>) {
         self.forge.job = None;
         self.cancel_playback();
-        self.forge.saved.clear();
-        if let Some(doc) = saved {
-            for track in doc.tracks() {
-                if let [clip] = track.clips()
-                    && crate::media::freeze::forge::present(track)
-                    && let Some(media) = doc.media().get(&clip.media())
-                {
-                    self.forge.saved.insert(media.id(), media.clone());
-                }
+        let Some(doc) = saved else {
+            self.forge.saved.clear();
+            return;
+        };
+        // Reprinting leaves the previous media in the document for Undo.
+        // Refresh those links too, bounded by this save's media inventory.
+        self.forge.saved.retain(|id, old| {
+            let Some(media) = doc.media().get(id) else {
+                return false;
+            };
+            if media.content_hash() != old.content_hash() {
+                return false;
+            }
+            *old = media.clone();
+            true
+        });
+        for track in doc.tracks() {
+            if let [clip] = track.clips()
+                && crate::media::freeze::forge::present(track)
+                && let Some(media) = doc.media().get(&clip.media())
+            {
+                self.forge.saved.insert(media.id(), media.clone());
             }
         }
     }
@@ -55,8 +68,10 @@ impl Verifier {
     // ProjectForge still checks the actual bytes and score on the worker.
     fn relocated(&self, doc: &Document) -> Option<Arc<Document>> {
         let mut result = None;
-        for (id, saved) in &self.saved {
-            let Some(current) = doc.media().get(id) else {
+        for track in doc.tracks() {
+            let [clip] = track.clips() else { continue };
+            let id = clip.media();
+            let (Some(saved), Some(current)) = (self.saved.get(&id), doc.media().get(&id)) else {
                 continue;
             };
             if current.content_hash() == saved.content_hash()

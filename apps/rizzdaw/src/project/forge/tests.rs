@@ -137,10 +137,27 @@ fn edit_moved_project(kind: SaveKind) {
     s.save_as(&copy).unwrap();
     settle_forge(&mut s);
     assert!(!s.is_dirty());
+    // Undo after saving needs the older print, even though it is no longer
+    // the active wrapper in the saved project.
+    s.apply(rizz_ui::model::ModelAction::Undo).unwrap();
+    settle_forge(&mut s);
+    assert!(Arc::ptr_eq(s.document(), &before));
+    patch(&mut s, false, 0.5);
+    assert_eq!(s.undo_len(), history + 1);
+    assert_eq!(score(s.document()), original);
+    assert_ne!(
+        s.document().track(owner).unwrap().native_instrument(),
+        Some(updated)
+    );
+    let last = s.document().clone();
+    let expected = last.track(owner).unwrap();
+    s.save_as(&copy).unwrap();
+    settle_forge(&mut s);
+    assert!(!s.is_dirty());
     trusted_open(&mut s, &copy);
     let reopened = s.document().track(owner).unwrap();
-    assert_eq!(reopened.native_instrument(), Some(updated));
-    assert_eq!(reopened.clips()[0].media(), track.clips()[0].media());
+    assert_eq!(reopened.native_instrument(), expected.native_instrument());
+    assert_eq!(reopened.clips()[0].media(), expected.clips()[0].media());
     assert_eq!(score(s.document()), original);
 }
 
