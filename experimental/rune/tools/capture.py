@@ -32,6 +32,15 @@ def main():
                        check=True, timeout=300)
 
     with tempfile.TemporaryDirectory() as folder:
+        # Captures must be deterministic across repeated runs: the app persists
+        # layout state (dock open/closed, panel heights, window placement) under
+        # the user profile, and toggle-driven scenes otherwise depend on
+        # whatever a previous run or the user last left behind. A scratch
+        # profile makes every capture start from the same defaults.
+        profile = Path(folder) / 'profile'
+        profile.mkdir()
+        env['LOCALAPPDATA'] = str(profile)
+        env['XDG_DATA_HOME'] = str(profile)
         trees = []
         for scene in ['precision', 'instrument', 'minimal']:
             for size in ['1280x720', '1920x1080', '2560x1440']:
@@ -53,13 +62,13 @@ def main():
             trees.append(tree)
         subprocess.run([sys.executable, HERE / 'tree_check.py', *trees], check=True)
         panels = {'edit': 'edit-dock', 'mixer': 'mix-strip-master', 'devices': 'fx-add-filter',
-                  'notes': 'notes-new', 'drums': 'drum-step-0-0', 'browser': 'media-search',
+                  'notes': 'notes-new', 'drums': 'drum-step-0-0', 'browser': 'browser-search',
                   'forge-browser': 'browser-apply-preset',
                   'routing': 'add-Group', 'sampler': 'sampler-print-bar', 'export': 'render',
                   'automation': 'automation-panel', 'bounce': 'bounce', 'stretch': 'stretch-editor',
                   'comp': 'comp-panel', 'relink': 'relink', 'record': 'record-panel',
                   'plugins': 'plugin-library', 'tracks': 'tracks-rename', 'settings': 'studio-settings',
-                  'ideas': 'ideas-panel', 'link': 'agent-link', 'dock': 'bottom-dock',
+                  'ideas': 'ideas-panel', 'link': 'agent-link', 'dock': 'bottom-slot',
                   'help': 'dock-dialog', 'styles': 'dock-dialog', 'diagnostics': 'dock-dialog',
                   'commands': 'command-search'}
         for scene, control in panels.items():
