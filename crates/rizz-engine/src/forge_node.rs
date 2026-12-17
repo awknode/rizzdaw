@@ -2112,6 +2112,87 @@ mod tests {
     }
 
     #[test]
+    fn live_grid_obeys_host_ppq_instead_of_project_zero() {
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        for (shape, expected) in [
+            (Shape::SawUp, -0.5),
+            (Shape::SawDown, 0.5),
+            (Shape::Square, 1.),
+            (Shape::Pulse, 1.),
+            (Shape::Steps, -1.),
+        ] {
+            let mut patch = Patch::wobble();
+            let lfo = &mut patch.lfos[0];
+            lfo.rate = Rate::Sync(Division::new(4, Feel::Straight).unwrap());
+            lfo.shape = shape;
+            lfo.count = 3;
+            lfo.steps[0].0 = -1.;
+            lfo.steps[2].0 = 1.;
+            let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+            // 1.25 quarters here, not the two quarters implied by the frame.
+            node.set_live_transport(120., 48000, 1.25);
+            let mut value = 0.;
+            crate::alloc_guard::assert_no_alloc(|| {
+                value = node.controls(48000, &mut ()).shared[0];
+            });
+            assert_eq!(value, expected);
+        }
+    }
+
+    #[test]
+    fn live_grid_rounds_triplet_edges_on_the_current_tempo_segment() {
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        for patterned in [false, true] {
+            let mut patch = Patch::wobble();
+            patch.lfos[0].shape = Shape::Square;
+            if patterned {
+                let value = serde_json::json!({"steps":[{"length":"1/4", "rate":"1/8T"}]});
+                patch.patterns[0] = Some(Box::new(
+                    crate::modulators::rate_pattern(&value, "lfo1.pattern").unwrap(),
+                ));
+            }
+            let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+            node.set_live_transport(60., 0, 0.);
+            node.set_live_transport(140., 48000, 1.);
+            // One triplet later: 48000 + 6857 1/7, rounded to frame 54857.
+            let edge = [54856, 54857].map(|at| node.controls(at, &mut ()).shared[0]);
+            assert_eq!(edge, [-1., 1.], "patterned={patterned}");
+        }
+    }
+
+    #[test]
+    fn live_grid_gates_follow_musical_time_even_during_preroll() {
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let mut patch = Patch::wobble();
+        patch.lfos[0].rate = Rate::Sync(Division::new(4, Feel::Straight).unwrap());
+        let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+        node.set_live_transport(120., 48000, -0.25);
+        assert_eq!(node.controls(48000, &mut ()).shared[0], 0.);
+        let mut patch = Patch::wobble();
+        patch.lfos[0].shape = Shape::Square;
+        patch.lfos[0].delay_bars = 0.5;
+        let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+        node.set_live_transport(240., 48000, 1.);
+        let gate = [59999, 60000].map(|at| node.controls(at, &mut ()).shared[0]);
+        assert_eq!(gate, [0., 1.]);
+    }
+
+    #[test]
+    fn live_grid_half_frames_round_away_from_absolute_zero() {
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let mut patch = Patch::wobble();
+        patch.lfos[0].rate = Rate::Sync(Division::new(4, Feel::Straight).unwrap());
+        patch.lfos[0].shape = Shape::Square;
+        let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+        // From 1/64 quarter the next wrap is 11812.5 frames away.
+        for (origin, edge) in [(48000, 59813), (-48000, -36188)] {
+            node.set_live_transport(240., origin, 1. / 64.);
+            let values = [edge - 1, edge].map(|at| node.controls(at, &mut ()).shared[0]);
+            assert_eq!(values, [-1., 1.], "origin={origin}");
+        }
+    }
+
+    #[test]
     fn rounded_grid_edges_and_eight_bar_wrap() {
         let map = ConstantTempoMap::new(TempoBpm::new(140.).unwrap(), 48000).unwrap();
         let mut patch = Patch::wobble();
