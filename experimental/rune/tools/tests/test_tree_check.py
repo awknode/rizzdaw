@@ -143,6 +143,53 @@ class TreeTests(unittest.TestCase):
         self.tree["warnings"] = ["overflow: studio/title 3.2pt unwrapped text past its box"]
         self.assertError("Rune: overflow:")
 
+
+    def test_focused_content_must_stay_partly_visible_through_clipping(self):
+        # Linux review probe: at 320x180, a control laid out at [400,20,80,30]
+        # inside a viewport-sized clipping toolbar is entirely invisible. The
+        # ordinary scroll exemption must not cover keyboard focus or composite
+        # activation — a focused or active control fully clipped away strands
+        # the keyboard user on invisible content.
+        toolbar = element("studio/toolbar", "group", key="toolbar", clips=True)
+        button = element("studio/toolbar/save", "button", key="save",
+                         rect=[400, 20, 80, 30], focusable=True, focused=True,
+                         focusVisible=True)
+        self.tree["elements"].extend([toolbar, button])
+        report = tree_check.check(self.tree)
+        self.assertIn("focused or active content fully clipped",
+                      "\n".join(report.errors))
+
+        # The same rect without focus stays the ordinary review note: scrolled
+        # or clipped-away unfocused content is the container intent.
+        button["focused"] = False
+        button["focusVisible"] = False
+        report = tree_check.check(self.tree)
+        self.assertNotIn("fully clipped", "\n".join(report.errors))
+
+        # An active descendant of a composite is checked regardless of role —
+        # roving items are not themselves focusable and carry no text.
+        slider = element("studio/toolbar/mix-bank/item", "slider", key="level-1",
+                         rect=[400, 20, 80, 30])
+        self.tree["elements"].append(slider)
+        self.ax["activeDescendant"] = "level-1"
+        report = tree_check.check(self.tree)
+        self.assertIn("focused or active content fully clipped",
+                      "\n".join(report.errors))
+
+        # Partly visible is fine: the user can scroll a focused control half
+        # off deliberately, and one visible pixel is enough to orient by.
+        slider["rect"] = [300, 20, 80, 30]
+        report = tree_check.check(self.tree)
+        self.assertNotIn("fully clipped", "\n".join(report.errors))
+
+        # Nested active descendants count too.
+        slider["rect"] = [400, 20, 80, 30]
+        self.ax.pop("activeDescendant")
+        self.ax["children"][0]["activeDescendant"] = "level-1"
+        report = tree_check.check(self.tree)
+        self.assertIn("focused or active content fully clipped",
+                      "\n".join(report.errors))
+
     def test_cli_review_strict_and_invalid_input(self):
         with TemporaryDirectory() as tmp, redirect_stdout(StringIO()):
             path = Path(tmp) / "tree.json"

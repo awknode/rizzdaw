@@ -912,6 +912,18 @@ fn routing_entry_key(target: RoutingTarget) -> String {
     format!("mix-entry-routing-{}", target.key())
 }
 
+/// Where keyboard focus belongs when a routing exact-entry field closes: the
+/// duck detector sliders are standalone focusable controls inside their popup,
+/// so focus returns to the slider that opened the entry. Send levels are roving
+/// items of the `mix-bank` composite — never independently focusable — so focus
+/// returns to the composite itself.
+fn routing_entry_focus_key(target: RoutingTarget) -> String {
+    match target {
+        RoutingTarget::SendLevel { .. } => "mix-bank".into(),
+        _ => target.control_key(),
+    }
+}
+
 fn submit_routing_entry(s: &mut Studio, target: RoutingTarget, tx: &mut Tx) {
     let Some(entry) = s.mix.routing_entry.take() else {
         return;
@@ -931,7 +943,7 @@ fn submit_routing_entry(s: &mut Studio, target: RoutingTarget, tx: &mut Tx) {
             for change in changes {
                 handle_routing_change(s, target, change, tx);
             }
-            tx.focus("mix-bank", false);
+            tx.focus(routing_entry_focus_key(target), false);
         }
         Err(error) => {
             s.notice = match error {
@@ -1006,7 +1018,7 @@ fn routing_entry_field(
                     .is_some_and(|entry| entry.target == target)
                 {
                     s.mix.routing_entry = None;
-                    tx.focus("mix-bank", false);
+                    tx.focus(routing_entry_focus_key(target), false);
                 }
                 true
             } else {
@@ -3627,10 +3639,17 @@ fn bank_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx, strip_height: f
         let mute = text.eq_ignore_ascii_case("m");
         let solo = text.eq_ignore_ascii_case("s");
         if mute || solo {
-            let Some(track) = s.song.doc().tracks().get(s.track) else {
-                return false;
+            // Resolve the strip the roving cursor actually sits on — never the
+            // arrangement selection, which clicking a strip control does not
+            // move. Unsupported targets (Master) consume the shortcut without
+            // editing any track.
+            let order = mixer_strip_order(s.song.doc().tracks(), &s.mix.folded_groups);
+            let Some(MixerStrip::Track(id)) = resolve_mixer_cursor(s, &order) else {
+                return true;
             };
-            let id = track.id();
+            let Some(track) = s.song.doc().tracks().iter().find(|track| track.id() == id) else {
+                return true;
+            };
             let value = if mute { !track.mute() } else { !track.solo() };
             s.run(|c| {
                 if mute {
@@ -3697,6 +3716,20 @@ fn bank_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx, strip_height: f
                 (row_position + 1).min(active.rows.len() - 1)
             };
             s.mix.control_row = active.rows[target];
+            // Reveal the newly active row: expanded send rows live inside the
+            // strip's own scroll container, so moving onto one must scroll it
+            // into view rather than leave the virtual cursor on clipped content.
+            if let Some(next) = resolve_mixer_control(
+                s.song.doc().tracks(),
+                &routing_strips,
+                &s.mix.expanded_sends,
+                cursor,
+                s.mix.control_row,
+                s.mix.control_column,
+                strip_height,
+            ) {
+                tx.scroll_into_view(next.item.key());
+            }
             tx.instant();
             true
         }
@@ -3705,8 +3738,24 @@ fn bank_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx, strip_height: f
             true
         }
         Key::PageUp | Key::PageDown => {
+            let steps = if event.key == Key::PageUp { 10 } else { -10 };
+            if let MixerControlItem::SendLevel { target } = active.item {
+                // Key only: the control accumulates repeated steps as preview
+                // and commits once when the physical key-up arrives via
+                // bank_key_up. Committing here would write one history entry
+                // per repeat of a held key.
+                dispatch_routing_input(
+                    s,
+                    target,
+                    Input::Key {
+                        steps,
+                        fine: event.mods.shift,
+                    },
+                    tx,
+                );
+                return true;
+            }
             if let Some(target) = active.item.value_target() {
-                let steps = if event.key == Key::PageUp { 10 } else { -10 };
                 dispatch_input(
                     s,
                     target,
@@ -3716,7 +3765,6 @@ fn bank_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx, strip_height: f
                     },
                     tx,
                 );
-                dispatch_input(s, target, Input::KeyUp, tx);
                 return true;
             }
             let target = if event.key == Key::PageUp {
@@ -3731,6 +3779,40 @@ fn bank_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx, strip_height: f
         }
         _ => false,
     }
+}
+
+/// The release half of Page Up/Page Down stepping: the control state machine
+/// commits the accumulated gesture exactly once here. Resolution mirrors the
+/// keydown path; nothing else about key-up matters to the composite.
+fn bank_key_up(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx, strip_height: f32) -> bool {
+    if !matches!(event.key, Key::PageUp | Key::PageDown) {
+        return false;
+    }
+    let order = mixer_strip_order(s.song.doc().tracks(), &s.mix.folded_groups);
+    let Some(cursor) = resolve_mixer_cursor(s, &order) else {
+        return false;
+    };
+    let routing_strips = s.song.ctl.mixer_strips();
+    let Some(active) = resolve_mixer_control(
+        s.song.doc().tracks(),
+        &routing_strips,
+        &s.mix.expanded_sends,
+        cursor,
+        s.mix.control_row,
+        s.mix.control_column,
+        strip_height,
+    ) else {
+        return false;
+    };
+    if let MixerControlItem::SendLevel { target } = active.item {
+        dispatch_routing_input(s, target, Input::KeyUp, tx);
+        return true;
+    }
+    if let Some(target) = active.item.value_target() {
+        dispatch_input(s, target, Input::KeyUp, tx);
+        return true;
+    }
+    false
 }
 
 pub fn view(s: &Studio, w: f32, h: f32) -> El {
@@ -3961,7 +4043,8 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .size(console_w, strip_h)
         .focusable(true)
         .focus_ring(2.0, 2.0, t.accent)
-        .on_key(move |s: &mut Studio, event, tx| bank_key(s, event, tx, strip_h));
+        .on_key(move |s: &mut Studio, event, tx| bank_key(s, event, tx, strip_h))
+        .on_key_up(move |s: &mut Studio, event, tx| bank_key_up(s, event, tx, strip_h));
     if let Some(active_key) = active_key {
         bank = bank.active_descendant(active_key);
     }
@@ -4368,6 +4451,153 @@ mod tests {
     }
 
     #[test]
+    fn held_page_key_repeat_commits_one_history_entry() -> anyhow::Result<()> {
+        // Linux review repro: three PageDown events on a volume fader followed
+        // by one key-up wrote three history entries. A held repeating key is
+        // one gesture: the control previews through the repeats and commits
+        // exactly once at the physical release.
+        let mut rt = studio_runtime()?;
+        let first = rt.state.song.doc().tracks()[0].id();
+        rt.frame(0.0);
+        rt.click(&format!("mix-select-{first}"));
+        rt.frame(0.016);
+        key(&mut rt, Key::Home);
+        // Park the cursor row on the volume fader.
+        while rt.state.mix.control_row != MixerControlRow::Volume {
+            let before = rt.state.mix.control_row;
+            key(&mut rt, Key::Down);
+            if rt.state.mix.control_row == before && before == MixerControlRow::Volume {
+                break;
+            }
+            if rt.state.mix.control_row == MixerControlRow::Volume {
+                break;
+            }
+        }
+        assert_eq!(rt.state.mix.control_row, MixerControlRow::Volume);
+        let volume_before = rt.state.song.doc().track(first).unwrap().volume_db().get();
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+
+        // Three repeats, one release — as a held key delivers them.
+        for _ in 0..3 {
+            rt.key(KeyEvent::from(Key::PageDown));
+            rt.frame(0.016);
+        }
+        rt.key_up(KeyEvent::from(Key::PageDown));
+        rt.frame(0.016);
+
+        let volume_after = rt.state.song.doc().track(first).unwrap().volume_db().get();
+        assert!(
+            volume_after < volume_before,
+            "the repeats must step the volume down: {volume_before} -> {volume_after}"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before + 1,
+            "three repeats plus one release must commit exactly one history entry"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn send_row_navigation_reveals_rows_inside_the_strip_scroll() -> anyhow::Result<()> {
+        // Linux review repro: four sends expanded, Up from the expander selects
+        // send 4 but the row never scrolls into view — the virtual cursor sits
+        // on clipped content. Row navigation must reveal what it selects.
+        let (mut rt, source, _) = routing_runtime(4)?;
+        rt.frame(0.0);
+        rt.click(&format!("mix-send-expander-{source}"));
+        rt.frame(0.016);
+        assert!(rt.state.mix.expanded_sends.contains(&source));
+
+        // Park the cursor on the expanded strip's control row, then walk Up
+        // into the send rows: the scroll container must move to reveal each.
+        let scroll_key = format!("mix-send-scroll-{source}");
+        let first_before = rt.find(&send_target_key(source, 0)).unwrap();
+        key(&mut rt, Key::Up);
+        key(&mut rt, Key::Up);
+        for _ in 0..30 {
+            rt.frame(0.016);
+        }
+        assert!(
+            matches!(rt.state.mix.control_row, MixerControlRow::Send(_)),
+            "Up navigation should land inside the send rows, got {:?}",
+            rt.state.mix.control_row
+        );
+        let first_after = rt.find(&send_target_key(source, 0)).unwrap();
+        let _ = rt.find(&scroll_key).unwrap();
+        let active_index = match rt.state.mix.control_row {
+            MixerControlRow::Send(index) => index,
+            _ => unreachable!(),
+        };
+        let active_y = rt.find(&send_target_key(source, active_index)).unwrap().1;
+        // The add/collapse row pins directly below the scroll viewport: a
+        // revealed row must sit above it, not clipped underneath.
+        let add_y = rt.find(&send_target_key(source, 4)).unwrap().1;
+        assert!(
+            active_y < add_y,
+            "the active send row must be revealed above the pinned controls: row y {active_y}, pinned row y {add_y}"
+        );
+        assert_ne!(
+            first_after.1, first_before.1,
+            "revealing a deep send row must scroll the rows within the strip"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn send_level_page_keys_step_the_value_with_one_commit() -> anyhow::Result<()> {
+        // Linux review repro: with the cursor on a send level, PageUp/PageDown
+        // left the value at -12 dB with no history, and PageDown paged the
+        // strip cursor to Master instead. Send levels are routing targets and
+        // must edit through the routing dispatch like the fader does through
+        // the mixer dispatch.
+        let (mut rt, source, _) = routing_runtime(1)?;
+        rt.frame(0.0);
+        rt.click(&format!(
+            "mix-{}",
+            RoutingTarget::SendLevel {
+                track: source,
+                index: 0
+            }
+            .key()
+        ));
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.mix.control_column, 1,
+            "clicking the level control parks the cursor on it"
+        );
+        let strip_before = rt.state.mix.cursor;
+        let before = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, Key::PageUp);
+        let patch = v2::Patch::read(rt.state.song.doc().track(source).unwrap()).unwrap();
+        assert!(
+            patch.sends[0].db > -12.0,
+            "PageUp must raise the send level from -12 dB, got {}",
+            patch.sends[0].db
+        );
+        assert_eq!(
+            rt.state.mix.cursor, strip_before,
+            "PageUp on a value control must not page the strip cursor"
+        );
+        key(&mut rt, Key::PageDown);
+        key(&mut rt, Key::PageDown);
+        let patch = v2::Patch::read(rt.state.song.doc().track(source).unwrap()).unwrap();
+        assert!(
+            patch.sends[0].db < -12.0 + 10.0,
+            "two PageDowns must net below the PageUp result"
+        );
+        assert_eq!(
+            rt.state.mix.cursor, strip_before,
+            "PageDown must never jump the cursor to Master"
+        );
+        assert!(
+            rt.state.song.ctl.undo_stack().undo_len() > before,
+            "send-level page edits must commit to history"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn send_picker_pre_toggle_and_disconnect_write_targeted_intents() -> anyhow::Result<()> {
         let (mut rt, source, returns) = routing_runtime(1)?;
         rt.frame(0.0);
@@ -4572,6 +4802,70 @@ mod tests {
         );
         let patch = v2::Patch::read(rt.state.song.doc().track(source).unwrap()).unwrap();
         assert_eq!(patch.sends[0].db, 3.5);
+        Ok(())
+    }
+
+    #[test]
+    fn duck_amount_exact_entry_returns_focus_to_the_amount_slider() -> anyhow::Result<()> {
+        // Linux review repro: closing the duck amount exact entry — Escape or
+        // Enter alike — put keyboard focus on the mix-bank composite underneath
+        // the still-open popup. The amount slider is a standalone focusable
+        // control inside the duck popup; focus must return to it.
+        let (mut rt, source, _) = routing_runtime(1)?;
+        rt.frame(0.0);
+        rt.click(&duck_row_key(source));
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.mix.popup,
+            Some(RoutingPopup::Duck { track: source })
+        );
+        let target = RoutingTarget::DuckAmount(source);
+        let slider_key = target.control_key();
+
+        // Escape path: the draft discards, focus returns to the slider.
+        rt.click(&slider_key);
+        key(&mut rt, Key::Enter);
+        assert!(
+            rt.state
+                .mix
+                .routing_entry
+                .as_ref()
+                .is_some_and(|entry| entry.target == target),
+            "Enter on the duck amount control must open exact entry"
+        );
+        rt.paste("4 dB");
+        rt.frame(0.016);
+        key(&mut rt, Key::Escape);
+        assert!(rt.state.mix.routing_entry.is_none());
+        assert_eq!(
+            focused_key(&rt).as_deref(),
+            Some(slider_key.as_str()),
+            "Escape must return focus to the amount slider, not the bank underneath"
+        );
+        assert_eq!(
+            rt.state.mix.popup,
+            Some(RoutingPopup::Duck { track: source }),
+            "the duck popup stays open through exact entry"
+        );
+
+        // Enter path: the value commits once, focus returns to the slider.
+        rt.click(&slider_key);
+        key(&mut rt, Key::Enter);
+        rt.paste("7.5 dB");
+        rt.frame(0.016);
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, Key::Enter);
+        assert!(rt.state.mix.routing_entry.is_none());
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before + 1,
+            "the exact entry commits exactly one edit"
+        );
+        assert_eq!(
+            focused_key(&rt).as_deref(),
+            Some(slider_key.as_str()),
+            "Enter must return focus to the amount slider, not the bank underneath"
+        );
         Ok(())
     }
 
@@ -4806,6 +5100,66 @@ mod tests {
         assert!(rt.state.song.doc().tracks()[1].mute());
         key(&mut rt, Key::Text("S".into()));
         assert!(rt.state.song.doc().tracks()[1].solo());
+        Ok(())
+    }
+
+    #[test]
+    fn mixer_text_hotkeys_target_the_cursor_strip_not_the_arrangement_selection()
+    -> anyhow::Result<()> {
+        // Linux review repro on 060a14ff: select track A in the arrangement,
+        // click strip B's mute in the mixer — the cursor moves to B but the
+        // arrangement selection stays on A. M/S must resolve the cursor strip:
+        // B toggles, A never edits. On Master they consume without editing.
+        let mut rt = studio_runtime()?;
+        let a = rt.state.song.doc().tracks()[0].id();
+        let b = rt.state.song.doc().tracks()[1].id();
+        rt.frame(0.0);
+        assert_eq!(rt.state.track, 0, "the arrangement selection starts on A");
+
+        rt.click(&format!("mix-mute-{b}"));
+        rt.frame(0.016);
+        assert!(rt.state.song.doc().tracks()[1].mute(), "the click muted B");
+        assert_eq!(rt.state.mix.cursor, Some(MixerStrip::Track(b)));
+        assert!(
+            !rt.state.song.doc().tracks()[0].mute(),
+            "A must not be muted by the click"
+        );
+
+        key(&mut rt, Key::Text("m".into()));
+        assert!(
+            !rt.state.song.doc().tracks()[1].mute(),
+            "M must toggle the cursor strip B back off"
+        );
+        assert!(
+            !rt.state.song.doc().tracks()[0].mute(),
+            "M must never edit the arrangement-selected A"
+        );
+        key(&mut rt, Key::Text("s".into()));
+        assert!(
+            rt.state.song.doc().tracks()[1].solo(),
+            "S must solo the cursor strip B"
+        );
+        assert!(
+            !rt.state.song.doc().tracks()[0].solo(),
+            "S must never edit the arrangement-selected A"
+        );
+
+        // On Master the shortcuts are consumed without editing any track.
+        key(&mut rt, Key::End);
+        assert_eq!(rt.state.mix.cursor, Some(MixerStrip::Master));
+        let undos = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, Key::Text("m".into()));
+        key(&mut rt, Key::Text("s".into()));
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undos,
+            "M/S on Master must not edit tracks"
+        );
+        assert!(
+            !rt.state.song.doc().tracks().iter().any(|t| t.mute()),
+            "no track may be muted by M/S on Master"
+        );
+        let _ = a;
         Ok(())
     }
 

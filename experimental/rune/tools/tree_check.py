@@ -131,13 +131,64 @@ def outside(rect, bounds):
             or y + h > top + height + 1)
 
 
-def check_layout(tree, paths, report):
+
+def intersects(a, b):
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    return (min(ax + aw, bx + bw) - max(ax, bx) > 0
+            and min(ay + ah, by + bh) - max(ay, by) > 0)
+
+
+def active_descendant_keys(node):
+    """All activeDescendant element keys anywhere in the accessibility tree."""
+    keys = []
+    if isinstance(node, dict):
+        active = node.get("activeDescendant")
+        if isinstance(active, str):
+            keys.append(active)
+        for child in node.get("children", []):
+            keys.extend(active_descendant_keys(child))
+    return keys
+
+
+def check_layout(tree, paths, report, accessibility=None):
     width, height = tree["viewport"]
     if not all(math.isfinite(v) and v > 0 for v in (width, height)):
         raise ValueError("invalid viewport")
     for message in tree["warnings"]:
         target = report.errors if message.startswith("overflow:") else report.review
         target.append(f"Rune: {message}")
+    # The keyboard-focused node and every composite's active descendant must
+    # stay at least partly visible no matter what clips them: focus on fully
+    # clipped content strands the keyboard user on invisible controls. These
+    # are checked regardless of role and of the ordinary scroll exemption.
+    attention_keys = set(active_descendant_keys(accessibility)) if accessibility else set()
+    by_key = {}
+    for e in paths.values():
+        key = e.get("key")
+        if key is not None:
+            by_key.setdefault(key, e)
+    attention = [e for e in paths.values() if e.get("focused")]
+    attention.extend(by_key[key] for key in attention_keys if key in by_key)
+    for e in attention:
+        rect = e["rect"]
+        if len(rect) != 4 or not all(math.isfinite(v) for v in rect):
+            continue
+        visible = rect
+        clip_chain = [(0.0, 0.0, width, height)]
+        clip_chain.extend(a["rect"] for a in ancestors(e, paths) if a.get("clips"))
+        hidden = False
+        for bounds in clip_chain:
+            if not intersects(visible, bounds):
+                hidden = True
+                break
+            x, y, w, h = visible
+            bx, by, bw, bh = bounds
+            nx, ny = max(x, bx), max(y, by)
+            visible = (nx, ny, min(x + w, bx + bw) - nx, min(y + h, by + bh) - ny)
+        if hidden or min(visible[2:]) <= 0:
+            report.errors.append(
+                f"focused or active content fully clipped: {e['path']} {rect}")
     ratios = []
     for path, e in paths.items():
         text = e.get("text", "").strip()
@@ -183,7 +234,7 @@ def check(tree, max_stops=24, selected=None, focused=None):
     elements = tree["elements"]
     paths = index(elements, "path", report)
     check_controls(elements, tree["accessibility"], report, max_stops, selected, focused)
-    check_layout(tree, paths, report)
+    check_layout(tree, paths, report, tree["accessibility"])
     return report
 
 

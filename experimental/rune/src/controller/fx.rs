@@ -560,15 +560,31 @@ mod tests {
     fn modulation_observed_hides_immediately_on_backward_seek() -> Result<()> {
         // T-300 adapter: the rolling receipt invalidates on the accepted seek
         // command itself — no positional margin — so a backward seek hides the
-        // marker before the playhead moves anywhere, and fresh aligned spans
-        // re-admit it.
+        // marker before any further rendering, and fresh aligned spans re-admit
+        // it. The seek must be genuinely backward: drive past the retired
+        // margin, confirm the measured position, then seek to zero.
         let (_dir, mut ctl, backend, device) = fake_modulated_controller("bseek")?;
         ctl.play()?;
         assert!(
             drive_until_observed(&ctl, &backend, device, 64),
             "marker never appeared during initial playback"
         );
-        ctl.seek(960 * 2)?;
+        // Keep driving until the playhead is unambiguously past the retired
+        // latency-plus-two-blocks margin, so the seek back to zero really is
+        // backward rather than forward.
+        let mut position = ctl.telemetry().status.position_samples;
+        for _ in 0..64 {
+            if position > 16_000 {
+                break;
+            }
+            let _ = backend.render(512);
+            position = ctl.telemetry().status.position_samples;
+        }
+        assert!(
+            position > 16_000,
+            "playback never advanced past the retired margin: position {position}"
+        );
+        ctl.seek(0)?;
         assert!(
             ctl.builtin_modulation_observed(device, "threshold_db")
                 .is_none(),
