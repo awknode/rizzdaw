@@ -128,7 +128,17 @@ class TreeTests(unittest.TestCase):
         report = tree_check.check(self.tree)
         self.assertEqual(report.errors, [])
         self.assertIn("clipped", report.review[0])
+        # Past the viewport edge but bounded by a clipping ancestor that is
+        # itself inside the viewport: scrolled-off or clipped-away content is
+        # the intent of the container, not a viewport overflow.
         self.title["rect"][0] = 270
+        report = tree_check.check(self.tree)
+        self.assertEqual(report.errors, [])
+        self.assertIn("clipped", "\n".join(report.review))
+        # Remove the ancestor's clipping and the same rect really does paint
+        # to the viewport edge: the overflow error must fire.
+        self.box.pop("clips")
+        self.clip.pop("clips")
         self.assertError("viewport overflow")
         self.tree["warnings"] = ["overflow: studio/title 3.2pt unwrapped text past its box"]
         self.assertError("Rune: overflow:")

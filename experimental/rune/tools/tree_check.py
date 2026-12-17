@@ -147,7 +147,14 @@ def check_layout(tree, paths, report):
         if len(rect) != 4 or not all(math.isfinite(v) for v in rect):
             raise ValueError(f"invalid rect: {path}")
         layers = list(ancestors(e, paths))
-        if min(rect[2:]) <= 0 or outside(rect, (0, 0, width, height)):
+        # A clipping ancestor whose own rect stays inside the viewport bounds
+        # the element's visible pixels to the viewport, however far the layout
+        # rect extends: scrolled-off content is the intent, not an overflow.
+        bounded = any(
+            a.get("clips") and not outside(a["rect"], (0, 0, width, height))
+            for a in layers[1:]
+        )
+        if min(rect[2:]) <= 0 or (outside(rect, (0, 0, width, height)) and not bounded):
             report.errors.append(f"viewport overflow or empty rect: {path} {rect}")
         elif any(a.get("clips") and outside(rect, a["rect"]) for a in layers[1:]):
             report.review.append(f"check clipped content: {path} {rect}")
