@@ -1,8 +1,8 @@
 # 0.9.1 Rune dependency/license review evidence
 
 Generated on Linux as release-engineering evidence. This is an inventory and
-notice-input review, not a license-policy approval. The owner retains the
-BSL-1.0 policy decision.
+notice-input review plus the recorded owner policy decision. It is not legal
+advice.
 
 ## Scope
 
@@ -52,6 +52,12 @@ python3 -B docs/handoff/inventory_dependencies.py \
   candidate ade89114. They are not executable, package, ZIP or native
   Windows-gate evidence and do not replace generated packaged notices.
 
+## Owner policy decision
+
+The owner approved BSL-1.0 for `clipboard-win 5.5.0` and `error-code 3.4.0`
+in PR #9 comment `7822021886`. That decision removes the policy blocker but
+does not itself generate or verify packaged notices.
+
 ## BSL-1.0 packages
 
 Both packages are runtime-scoped in the Rune Studio Windows graph:
@@ -98,9 +104,9 @@ DEALINGS IN THE SOFTWARE.
 
 ## Release implication
 
-If the owner approves these two dependencies, the Rune/Studio notices must
+Because the owner approved these two dependencies, the Rune/Studio notices must
 identify both crates and include the full BSL-1.0 statement above. Because the
 clipboard crate archive lacks the license file, the notice evidence should
-record the exact upstream revision and SHA-256 above. If the owner does not
-approve BSL-1.0, Rune cannot be considered notice-complete with the current
-clipboard dependency chain.
+record the exact upstream revision and SHA-256 above. Release closeout still
+requires generated notices and extracted-package verification; the owner
+approval alone is not notice evidence.

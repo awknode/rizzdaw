@@ -5,8 +5,8 @@
 Candidate implementation note: static inspection of `ade89114` shows the
 explicit Studio target output, factory-generator exclusion, packaged
 `SHA256SUMS.txt` and 0.9.1 Rune package-version requirements are assembled.
-Extracted-package audit/smoke, independent Rune notices and the owner BSL-1.0
-policy remain open.
+Extracted-package audit/smoke and independent Rune notices remain open; the
+owner has approved BSL-1.0 for the two Rune clipboard-chain crates.
 
 ## Reason
 
@@ -72,17 +72,16 @@ root as the example working directory.
 Root `cargo about generate --workspace` does not cover the independent Rune
 workspace or its pinned git dependency graph. Generate separate Studio/Rune
 notices for the real Windows target and merge or ship them beside the root
-notices. This is blocked until the owner decides whether `clipboard-win 5.5.0`
-and `error-code 3.4.0` may ship under BSL-1.0. If approved, include both crate
-notices and the full Boost Software License 1.0 terms; the clipboard archive
-lacks a LICENSE file, so use the exact upstream license at the `.cargo_vcs_info`
-revision and retain its hash evidence.
+notices. The owner has approved `clipboard-win 5.5.0` and `error-code 3.4.0`
+under BSL-1.0. Include both crate notices and the full Boost Software License
+1.0 terms; the clipboard archive lacks a LICENSE file, so use the exact
+upstream license at the `.cargo_vcs_info` revision and retain its hash evidence.
 
 ## Affected crates and tasks
 
 Desktop and CLI distribution (`studio`, `rizzdaw`, `rizzdaw-cli`), offline
 documentation, factory browser, and the 0.9.1 release handoff. Versioning,
-signing, notice-policy approval and publication stay with the integrator/owner.
+signing and publication stay with the integrator/owner.
 
 ## Compatibility impact
 

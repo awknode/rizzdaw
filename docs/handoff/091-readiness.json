@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-17T21:41:47Z",
+    "generated_utc": "2026-12-17T21:45:08Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": "ade891149c697030cdfde09803f814e01df3aea9",
@@ -1036,6 +1036,11 @@
           "label": "exact candidate Rune dependency inventory",
           "type": "repository",
           "path": "docs/evidence/091-candidate-ade891-rune-dependency-inventory.md"
+        },
+        {
+          "label": "owner BSL-1.0 approval",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7822021886"
         }
       ]
     },
@@ -1075,9 +1080,9 @@
     },
     {
       "id": "dep-rune-final-windows-notices",
-      "title": "Final exact-pin Windows target graph and generated packaged Studio/Rune notices are retained as release evidence for candidate ade89114",
+      "title": "Final exact-pin Windows target graph and generated packaged Studio/Rune notices are retained as release evidence for candidate ade89114 after owner BSL-1.0 approval",
       "gate_type": "recommendation",
-      "status": "pending",
+      "status": "in_progress",
       "owner": "Windows Verification Agent / Windows integrator",
       "evidence": [
         {
@@ -1114,6 +1119,11 @@
           "label": "exact candidate Rune dependency inventory",
           "type": "repository",
           "path": "docs/evidence/091-candidate-ade891-rune-dependency-inventory.md"
+        },
+        {
+          "label": "owner BSL-1.0 approval",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7822021886"
         }
       ]
     },
@@ -1138,9 +1148,9 @@
     },
     {
       "id": "dep-cargo-about",
-      "title": "cargo-about notices cover the shipping root graph and independent Rune Studio graph",
+      "title": "cargo-about notices cover the shipping root graph and independent Rune Studio graph including owner-approved BSL-1.0 crates",
       "gate_type": "existing_gate",
-      "status": "failed",
+      "status": "in_progress",
       "owner": "Windows integrator",
       "evidence": [
         {
@@ -1177,6 +1187,11 @@
           "label": "exact candidate Rune dependency inventory",
           "type": "repository",
           "path": "docs/evidence/091-candidate-ade891-rune-dependency-inventory.md"
+        },
+        {
+          "label": "owner BSL-1.0 approval",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7822021886"
         }
       ]
     },
@@ -1566,7 +1581,7 @@
       "status": "in_progress",
       "owner": "Windows integrator",
       "impact": "rc3 is reported from ade89114 with packaged SHA256SUMS, CLI smoke, exe-relative demo path and generator exclusion internally consistent, but independent extracted-package audit/smoke and independent Rune notices remain incomplete",
-      "recommended_resolution": "Run the exact-pin package workflow, audit and smoke the extracted artifact, and resolve the independent Rune notice policy before publication",
+      "recommended_resolution": "Run the exact-pin package workflow, audit and smoke the extracted artifact, and implement/verify the independent Rune notices before publication",
       "required_verification": "Static script review plus extracted-package audit, smoke test, content-addressed manifest and notice inventory on exact candidate ade89114",
       "evidence": [
         {
@@ -1838,13 +1853,13 @@
     },
     {
       "id": "rune-license-policy-open",
-      "title": "Independent Rune dependency license policy and notices are unresolved",
+      "title": "Independent Rune BSL-1.0 notices implementation is pending after owner approval",
       "gate_type": "existing_gate",
-      "status": "blocked",
-      "owner": "Owner / Windows integrator",
-      "impact": "cargo-about cannot currently produce complete Rune notices because clipboard-win 5.5.0 and error-code 3.4.0 are BSL-1.0 and outside the accepted policy",
-      "recommended_resolution": "Owner decides whether to approve BSL-1.0 for these two crates; if approved, add the independent Rune policy and include both notices plus full license terms in the package evidence/notices",
-      "required_verification": "Independent Rune cargo-about/notices generation succeeds for the real Studio Windows target and the extracted package contains complete notices",
+      "status": "in_progress",
+      "owner": "Windows integrator",
+      "impact": "Owner approved BSL-1.0 for clipboard-win 5.5.0 and error-code 3.4.0; complete independent Rune notices are still not generated/integrated or verified in the extracted package",
+      "recommended_resolution": "Accept BSL-1.0 in the Rune license policy configuration, generate independent Studio/Rune notices with both crate notices and the full BSL-1.0 text, integrate them beside root notices, then verify the extracted package",
+      "required_verification": "Independent Rune cargo-about/notices generation succeeds for the real Studio Windows target and the extracted package contains both crate notices plus full BSL-1.0 terms beside LICENSE-MIT/LICENSE-APACHE and root notices",
       "evidence": [
         {
           "label": "Rune licensing finding",
@@ -1865,6 +1880,11 @@
           "label": "Rune license identity and inventory evidence",
           "type": "repository",
           "path": "docs/evidence/091-rune-license-review.md"
+        },
+        {
+          "label": "owner BSL-1.0 approval",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7822021886"
         }
       ]
     }
