@@ -132,6 +132,50 @@ impl Rig {
 }
 
 #[test]
+fn save_completion_preserves_uncommitted_seek_play() {
+    for handed_off in [false, true] {
+        let mut rig = Rig::preparing(handed_off);
+        rig.audio.save_forge_paths(&rig.doc, &rig.doc);
+        rig.wait_for_preparation();
+        rig.backend.render(256).unwrap();
+        assert!(rig.audio.status().playing, "handed_off={handed_off}");
+        assert_eq!(rig.audio.status().position_samples, 24_256);
+
+        // Save again before the UI has settled the callback's receipt. The
+        // committed seek must not rewind the next block to the same sample.
+        rig.audio.save_forge_paths(&rig.doc, &rig.doc);
+        rig.audio.flush(&rig.doc, &rig.host).unwrap();
+        rig.wait_for_preparation();
+        rig.backend.render(256).unwrap();
+        assert_eq!(rig.audio.status().position_samples, 24_512);
+    }
+}
+
+#[test]
+fn save_completion_respects_stop_and_newer_scrub() {
+    for stop in [true, false] {
+        let mut rig = Rig::preparing(true);
+        rig.audio.save_forge_paths(&rig.doc, &rig.doc);
+        rig.submit(if stop {
+            TransportCmd::Stop
+        } else {
+            TransportCmd::Seek(Ticks(480))
+        });
+        rig.backend.render(256).unwrap(); // Retire the cancelled handoff.
+        assert!(!rig.audio.status().playing);
+        if stop {
+            rig.stays_stopped();
+            assert_eq!(rig.audio.status().position_samples, 0);
+        } else {
+            rig.wait_for_preparation();
+            rig.backend.render(256).unwrap();
+            assert!(rig.audio.status().playing);
+            assert_eq!(rig.audio.status().position_samples, 12_256);
+        }
+    }
+}
+
+#[test]
 fn replacement_restores_cursor_before_unflushed_stop() {
     let mut rig = Rig::rolling_from(Ticks(960));
     // The UI has queued Stop but the driver is replaced before flush.

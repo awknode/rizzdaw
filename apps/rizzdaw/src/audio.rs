@@ -1092,14 +1092,24 @@ mod tests {
             }
         };
         seek(&mut audio);
-        // A path-only Save As must invalidate even a queued receipt.
-        audio
-            .flush_project(&doc, &host, Some(&path.with_file_name("Other.rizz")))
-            .unwrap();
+        // A path-only Save As must invalidate even a queued receipt, but
+        // reverify the requested seek without a second user command.
+        let other = path.with_file_name("Other.rizz");
+        std::fs::copy(&path, &other).unwrap();
+        audio.flush_project(&doc, &host, Some(&other)).unwrap();
         render();
         audio.poll(&doc).unwrap();
         assert!(Arc::ptr_eq(&original, audio.plan.as_ref().unwrap()));
-        seek(&mut audio);
+        assert!(audio.pending(), "Save As discarded the pending seek");
+        // A second save can finish while the replacement worker is running.
+        audio.save_forge_paths(&doc, &doc);
+        assert!(audio.pending(), "save completion discarded the retry");
+        let flush = |a: &mut Audio| a.flush_project(&doc, &host, Some(&other));
+        while audio.handle.prepared_capacity() {
+            assert!(Instant::now() < deadline);
+            flush(&mut audio).unwrap();
+            std::thread::yield_now();
+        }
         let actual = render();
         audio.poll(&doc).unwrap();
         assert_eq!(audio.status().position_samples, 6656);
