@@ -2666,6 +2666,23 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         "max_abs_difference": 0.0
     }));
 
+    let irregular_automation_passed = render_irregular_block_automation_comparison();
+    assert!(
+        irregular_automation_passed,
+        "report irregular-block automation case failed"
+    );
+    audio_comparisons.push(serde_json::json!({
+        "name": "irregular_block_cutoff_automation_64_32_128_32",
+        "control": "filter1.cutoff",
+        "frames": 256,
+        "sample_rate": 48000,
+        "block_frames": [64, 32, 128, 32],
+        "unqueued_block": 1,
+        "comparison": "bitwise stereo f32 against ForgeNode ControlHook across block boundaries",
+        "passed": irregular_automation_passed,
+        "max_abs_difference": 0.0
+    }));
+
     let performance_results = render_performance_automation_batch();
     for (control, passed) in [WHEEL, PRESSURE, BEND].into_iter().zip(performance_results) {
         let key = [
@@ -2934,6 +2951,11 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 "control": "filter1.cutoff",
                 "points": 17,
                 "comparison": "bitwise stereo f32 with irregular sample offsets including block endpoints"
+            },
+            "irregular_block_automation": {
+                "control": "filter1.cutoff",
+                "block_frames": [64, 32, 128, 32],
+                "comparison": "bitwise stereo f32 against ForgeNode ControlHook across block boundaries, including one unqueued block"
             },
             "transport_loop": {
                 "case_count": 3,
@@ -3725,5 +3747,107 @@ fn sustain_retrigger_release_matches_shared_runtime_bit_exactly() {
     assert!(
         render_sustain_retrigger_comparison(),
         "sustain retrigger/release diverged from shared lane-gate rendering"
+    );
+}
+
+type AutomationBlockSpec<'a> = (i64, usize, &'a [(i32, f64)]);
+
+fn direct_automation_blocks(
+    control: usize,
+    blocks: &[AutomationBlockSpec<'_>],
+) -> (Vec<f32>, Vec<f32>) {
+    let mut banks = RecipeBanks::default();
+    let raw = factory_patch();
+    let patch = banks.bind(&raw).unwrap();
+    let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+    let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+    let mut current = patch_parameters(&raw)[control];
+    let mut direct_left = Vec::new();
+    let mut direct_right = Vec::new();
+    for &(base, frames, points) in blocks {
+        let mut automation = AutomationBlock::new();
+        automation.initial = patch_parameters(&raw);
+        automation.initial[control] = current;
+        for &(offset, value) in points {
+            automation.push(control, offset, value, frames as i32);
+        }
+        automation.points[control][..automation.count[control]]
+            .sort_unstable_by_key(|point| point.0);
+        let positions: Vec<_> = (base..base + frames as i64).collect();
+        let events = [LiveEvent {
+            sample: 1,
+            gate: LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: 1.,
+            },
+        }];
+        let events: &[LiveEvent] = if base == 0 { &events } else { &[] };
+        let mut left = vec![0.; frames];
+        let mut right = vec![0.; frames];
+        let mut hook = ControlHook::new(&automation);
+        node.render_live(&positions, events, &mut left, &mut right, &mut hook);
+        current = automation.final_value(control, frames as i32);
+        direct_left.extend(left);
+        direct_right.extend(right);
+    }
+    (direct_left, direct_right)
+}
+
+fn render_irregular_block_automation_comparison() -> bool {
+    unsafe {
+        static BLOCK0: &[(i32, f64)] = &[(0, 0.2), (32, 0.8), (63, 0.4)];
+        static BLOCK2: &[(i32, f64)] = &[(0, 0.4), (64, 0.1), (127, 0.6)];
+        static BLOCK3: &[(i32, f64)] = &[(0, 0.6), (31, 0.5)];
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 128);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let automation0 = changes(ID_FILTER1_CUTOFF, BLOCK0);
+        let automation2 = changes(ID_FILTER1_CUTOFF, BLOCK2);
+        let automation3 = changes(ID_FILTER1_CUTOFF, BLOCK3);
+        let no_changes: *mut IParameterChanges = null_mut();
+        let schedule = [
+            (64usize, automation0.as_ptr(), true),
+            (32usize, no_changes, false),
+            (128usize, automation2.as_ptr(), false),
+            (32usize, automation3.as_ptr(), false),
+        ];
+        let mut plugin_left = Vec::new();
+        let mut plugin_right = Vec::new();
+        for (frames, automation, first) in schedule {
+            let (left, right) = process_with(
+                &p,
+                if first { on.as_ptr() } else { null_mut() },
+                automation,
+                frames as i32,
+            );
+            plugin_left.extend(left);
+            plugin_right.extend(right);
+        }
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+
+        let direct = direct_automation_blocks(
+            0,
+            &[
+                (0, 64, BLOCK0),
+                (64, 32, &[]),
+                (96, 128, BLOCK2),
+                (224, 32, BLOCK3),
+            ],
+        );
+        stereo_bits(&(plugin_left, plugin_right)) == stereo_bits(&direct)
+    }
+}
+
+#[test]
+fn irregular_block_automation_matches_shared_runtime_bit_exactly() {
+    assert!(
+        render_irregular_block_automation_comparison(),
+        "irregular-block automation diverged from the shared control hook"
     );
 }

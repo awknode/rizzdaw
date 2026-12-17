@@ -243,12 +243,13 @@ Implemented and covered by the embedded host harness:
   every canonical factory preset across deterministic key/velocity/sample-rate
   matrix cases, the five historical control tuples in fresh instances, all
   seven live matrix destinations across three representative routing presets
-  plus wheel/pressure/bend under sample-offset automation, host project
-  position, continuous-then-loopback transport across
-  three preset/key/velocity combinations and realtime/prefetch/offline
-  processing modes, focused low/mid/high key and velocity combinations, dense
-  irregular cutoff motion, sustain retrigger/release, all-notes-off normal
-  release, all-sound-off panic, plus cutoff/bend audibility.
+  plus wheel/pressure/bend under sample-offset automation, dense 17-point and
+  irregular-block cutoff automation, host project position,
+  continuous-then-loopback transport across three preset/key/velocity
+  combinations and realtime/prefetch/offline processing modes, focused
+  low/mid/high key and velocity combinations, sustain retrigger/release,
+  all-notes-off normal release, all-sound-off panic, plus cutoff/bend
+  audibility.
 
 Not complete; these remain release blockers or later-milestone items:
 
@@ -258,9 +259,10 @@ Not complete; these remain release blockers or later-milestone items:
 - the full canonical parameter registry is not exposed yet;
 - a professional editor and preset browser UI are not implemented;
 - the complete multidimensional M3 parity matrix does not exist yet; the
-  factory catalog, focused key/velocity combinations, dense cutoff motion,
-  live-destination motion across three representative routing presets, voice
-  actions and three loopback transport preset/key/velocity combinations are
+  factory catalog, focused key/velocity combinations, dense and irregular-block
+  cutoff motion, live-destination motion across three representative routing
+  presets, voice actions and three loopback transport preset/key/velocity
+  combinations are
   covered, but expression and broader multidimensional modulation/transport/
   key-range combinations remain incomplete;
 - advanced host transport-loop edge cases, note expression, MPE and per-note
