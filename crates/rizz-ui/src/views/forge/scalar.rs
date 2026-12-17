@@ -70,6 +70,22 @@ fn text_input(ui: &Ui) -> bool {
     })
 }
 
+fn primary_press_in(ui: &Ui, rect: egui::Rect) -> bool {
+    ui.input(|input| {
+        input.raw.events.iter().any(|event| {
+            matches!(
+                event,
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    ..
+                } if rect.contains(*pos)
+            )
+        })
+    })
+}
+
 fn rail_double_clicked(ui: &Ui, response: &Response, rail_width: f32) -> bool {
     ui.input(|i| i.pointer.button_double_clicked(PointerButton::Primary))
         && ui.input(|i| i.pointer.latest_pos()).is_some_and(|pos| {
@@ -163,7 +179,9 @@ pub fn scalar_slider(
         response = response.union(caption_response);
     }
 
-    if rail_response.drag_started() {
+    if rail_response.drag_started()
+        || (rail_response.hovered() && primary_press_in(ui, rail_response.rect))
+    {
         ui.memory_mut(|memory| memory.request_focus(rail_response.id));
     }
 
