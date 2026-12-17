@@ -131,6 +131,15 @@ try {
             }
             Copy-Item -LiteralPath 'examples/styles/dubstep/README.md' -Destination (Join-Path $tmp 'examples/styles/dubstep')
         }
+        # SHA-256 manifest over every shipped file, so a receiver can verify
+        # the package contents exactly rather than trusting the archive.
+        $rows = foreach ($file in Get-ChildItem -LiteralPath $tmp -Recurse -File) {
+            $rel = $file.FullName.Substring($tmp.Length + 1).Replace([IO.Path]::DirectorySeparatorChar, '/')
+            if ($rel -eq 'SHA256SUMS.txt') { continue }
+            $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $rel"
+        }
+        [IO.File]::WriteAllLines((Join-Path $tmp 'SHA256SUMS.txt'), [string[]]$rows, $utf8)
         [IO.Directory]::Move($tmp, $dest)
         Write-Host "Output: $dest ($triple)"
     } finally {
