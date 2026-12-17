@@ -9,6 +9,9 @@ use rizz_dsp::forge::{
 };
 use serde_json::{Value, json};
 
+#[path = "legato/playback.rs"]
+mod playback;
+
 const FIXTURE: &[u8] = include_bytes!("../../../../docs/schema/pattern-v2-slide.json");
 
 // Compile knot coordinates in units of 1/duration frames. Never round two
