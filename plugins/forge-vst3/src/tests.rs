@@ -1512,6 +1512,42 @@ fn process_with_context(
     }
 }
 
+fn render_process_mode_batch() -> Vec<bool> {
+    unsafe {
+        let direct = direct_forge(256);
+        [
+            ProcessModes_::kRealtime,
+            ProcessModes_::kOffline,
+            ProcessModes_::kPrefetch,
+        ]
+        .into_iter()
+        .map(|mode| {
+            let c = instance();
+            let p = c.cast::<IAudioProcessor>().unwrap();
+            prepare_custom(&c, &p, 256, 48000., mode);
+            let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+                .to_com_ptr::<IEventList>()
+                .unwrap();
+            let plugin = process(&p, on.as_ptr(), 256);
+            assert_eq!(p.setProcessing(0), kResultOk);
+            assert_eq!(c.setActive(0), kResultOk);
+            assert_eq!(c.terminate(), kResultOk);
+            stereo_bits(&plugin) == stereo_bits(&direct)
+        })
+        .collect()
+    }
+}
+
+#[test]
+fn realtime_prefetch_and_offline_modes_match_shared_runtime_bit_exactly() {
+    for (mode, passed) in ["realtime", "offline", "prefetch"]
+        .into_iter()
+        .zip(render_process_mode_batch())
+    {
+        assert!(passed, "{mode} mode diverged");
+    }
+}
+
 #[test]
 fn sample_rate_changes_and_offline_mode_render_finite_forge_audio() {
     unsafe {
@@ -1991,6 +2027,67 @@ fn continuous_transport_context(sample: i64, music: f64, tempo: f64) -> ProcessC
     context
 }
 
+fn render_transport_loop_comparison() -> bool {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 64);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let music64 = 64. * 120. / (60. * 48000.);
+        let mut first_context = continuous_transport_context(0, 0., 120.);
+        let mut second_context = continuous_transport_context(64, music64, 120.);
+        let mut loop_context = continuous_transport_context(0, 0., 120.);
+        let (first_l, first_r) = process_with_context(&p, on.as_ptr(), 64, &mut first_context);
+        let (second_l, second_r) = process_with_context(&p, null_mut(), 64, &mut second_context);
+        let (loop_l, loop_r) = process_with_context(&p, null_mut(), 64, &mut loop_context);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+        let plugin = (
+            [first_l, second_l, loop_l].concat(),
+            [first_r, second_r, loop_r].concat(),
+        );
+
+        let mut banks = RecipeBanks::default();
+        let patch = banks.bind(&factory_patch()).unwrap();
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+        let events = [LiveEvent {
+            sample: 1,
+            gate: LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: 1.,
+            },
+        }];
+        let mut direct_l = Vec::new();
+        let mut direct_r = Vec::new();
+        for (base, music, with_note) in [(0, 0., true), (64, music64, false), (0, 0., false)] {
+            node.set_live_transport(120., base, music);
+            let positions: Vec<_> = (base..base + 64).collect();
+            let mut left = vec![0.; 64];
+            let mut right = vec![0.; 64];
+            node.render_live(
+                &positions,
+                if with_note { &events } else { &[] },
+                &mut left,
+                &mut right,
+                &mut (),
+            );
+            direct_l.extend(left);
+            direct_r.extend(right);
+        }
+        stereo_bits(&plugin) == stereo_bits(&(direct_l, direct_r))
+    }
+}
+
+#[test]
+fn host_transport_loop_matches_shared_runtime_bit_exactly() {
+    assert!(render_transport_loop_comparison());
+}
+
 #[test]
 fn plugin_half_tick_seed_survives_continuous_reanchor_blocks() {
     unsafe {
@@ -2424,6 +2521,41 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         }));
     }
 
+    let transport_loop_passed = render_transport_loop_comparison();
+    assert!(transport_loop_passed, "report transport loop case failed");
+    audio_comparisons.push(serde_json::json!({
+        "name": "transport_loopback_3x64_48k",
+        "preset": "Wobble 1/8T",
+        "key": 60,
+        "velocity": 1.0,
+        "sample_rate": 48000,
+        "frames": 192,
+        "transport": "continuous block then jump back to sample 0 / musical 0 at 120 BPM",
+        "comparison": "bitwise stereo f32",
+        "passed": transport_loop_passed,
+        "max_abs_difference": 0.0
+    }));
+
+    let process_mode_results = render_process_mode_batch();
+    for (mode, passed) in ["realtime", "offline", "prefetch"]
+        .into_iter()
+        .zip(process_mode_results)
+    {
+        assert!(passed, "report process mode case failed: {mode}");
+        audio_comparisons.push(serde_json::json!({
+            "name": format!("process_mode_{mode}"),
+            "preset": "Wobble 1/8T",
+            "key": 60,
+            "velocity": 1.0,
+            "sample_rate": 48000,
+            "frames": 256,
+            "process_mode": mode,
+            "comparison": "bitwise stereo f32",
+            "passed": passed,
+            "max_abs_difference": 0.0
+        }));
+    }
+
     let supported_canonical: Vec<_> = DESCRIPTORS[..7]
         .iter()
         .enumerate()
@@ -2558,6 +2690,15 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 "controls": ["performance.wheel", "performance.pressure", "performance.bend"],
                 "points": [[32, 0.25], [160, 0.9], [300, 0.5]],
                 "comparison": "bitwise stereo f32 against ForgeNode ControlHook"
+            },
+            "transport_loop": {
+                "blocks": 3,
+                "block_frames": 64,
+                "comparison": "bitwise stereo f32 across continuous transport followed by loopback"
+            },
+            "process_modes": {
+                "modes": ["realtime", "offline", "prefetch"],
+                "comparison": "bitwise stereo f32 against the same fresh ForgeNode reference"
             }
         },
         "supported_parameters": {
