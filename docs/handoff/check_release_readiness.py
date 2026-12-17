@@ -217,22 +217,31 @@ def render_markdown(manifest):
     blockers = manifest["release_blockers"]
     open_blockers = [item for item in blockers if item.get("status") in {"pending", "in_progress", "failed", "blocked"}]
     counts = Counter(item.get("status") for item in blockers)
-    verdict = [
-        "## Readiness verdict",
-        "",
-        f"**Not ready for publication** as of {release.get('generated_utc')}. "
-        f"{len(open_blockers)} of {len(blockers)} tracked blockers remain open "
-        f"({counts['blocked']} blocked, {counts['in_progress']} in progress, "
-        f"{counts['failed']} failed, {counts['pending']} pending).",
-        "",
-        "Next actions in ownership order:",
-        "",
-    ]
-    for index, item in enumerate(open_blockers, 1):
-        verdict.append(
-            f"{index}. **{item.get('owner')}** — {item.get('recommended_resolution')} "
-            f"(`{item.get('id')}`)."
-        )
+    if open_blockers:
+        verdict = [
+            "## Readiness verdict",
+            "",
+            f"**Not ready for publication** as of {release.get('generated_utc')}. "
+            f"{len(open_blockers)} of {len(blockers)} tracked blockers remain open "
+            f"({counts['blocked']} blocked, {counts['in_progress']} in progress, "
+            f"{counts['failed']} failed, {counts['pending']} pending).",
+            "",
+            "Next actions in ownership order:",
+            "",
+        ]
+        for index, item in enumerate(open_blockers, 1):
+            verdict.append(
+                f"{index}. **{item.get('owner')}** — {item.get('recommended_resolution')} "
+                f"(`{item.get('id')}`)."
+            )
+    else:
+        verdict = [
+            "## Readiness verdict",
+            "",
+            f"**Ready for publication according to the tracked gates** as of {release.get('generated_utc')}. "
+            f"No tracked blockers remain open ({len(blockers)} total).",
+            "",
+        ]
     verdict.append("")
     lines = [
         f"# RizzDAW {release['version']} release readiness",
