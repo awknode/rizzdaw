@@ -48,6 +48,9 @@ pub(crate) struct Controls {
     ids: Vec<u32>,
     ui: Mutex<UiQueues>,
     failed: AtomicBool,
+    // A processing error is restartable. A rejected processing stop is not:
+    // a new checkout must never reset it when changing layouts.
+    retirement_failed: AtomicBool,
     suspended: AtomicBool,
     invalid_parameters: AtomicBool,
 }
@@ -70,6 +73,7 @@ impl Controls {
                 }),
             }),
             failed: AtomicBool::new(false),
+            retirement_failed: AtomicBool::new(false),
             suspended: AtomicBool::new(false),
             invalid_parameters: AtomicBool::new(false),
         })
@@ -103,6 +107,15 @@ impl Controls {
 
     pub(crate) fn failed(&self) -> bool {
         self.failed.load(Ordering::Acquire)
+    }
+
+    pub(super) fn check_retirement(&self) -> Result<(), PluginError> {
+        if self.retirement_failed.load(Ordering::Acquire) {
+            return Err(PluginError::ActivateFailed(
+                "VST3 processing stop failed; re-instantiate the plugin".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub(super) fn suspend(&self, value: bool) {
@@ -231,6 +244,8 @@ impl IEventListTrait for Notes {
 struct Side {
     buses: Vec<AudioBusBuffers>,
     channels: Vec<Vec<*mut f32>>,
+    // Only populated for an activated effect input at physical index 1.
+    key: Vec<Vec<f32>>,
     main: bool,
 }
 
@@ -276,7 +291,22 @@ impl Side {
         Self {
             buses,
             channels,
+            key: Vec::new(),
             main,
+        }
+    }
+
+    fn copy_key(&mut self, key: Option<(&[f32], &[f32])>, offset: usize, n: usize) {
+        // As for the mains, n never exceeds the negotiated block. Native code
+        // gets writable scratch, never a pointer into the caller's slices.
+        for (ch, buf) in self.key.iter_mut().enumerate() {
+            let src = key
+                .map(|(l, r)| if ch == 0 { l } else { r })
+                .and_then(|s| s.get(offset..))
+                .unwrap_or_default();
+            let copied = n.min(src.len());
+            buf[..copied].copy_from_slice(&src[..copied]);
+            buf[copied..n].fill(0.);
         }
     }
 
@@ -294,6 +324,12 @@ impl Side {
                 for (channel, buffer) in ptrs.iter_mut().zip(samples.iter_mut()) {
                     *channel = buffer.as_mut_ptr();
                 }
+                bus.silenceFlags = 0;
+            } else if i == 1 && !self.key.is_empty() {
+                for (channel, buffer) in ptrs.iter_mut().zip(&mut self.key) {
+                    *channel = buffer.as_mut_ptr();
+                }
+                // Even a missing key is an active bus with real zero samples.
                 bus.silenceFlags = 0;
             } else {
                 // ivstaudioprocessor.h: only inactive sample addresses may
@@ -326,6 +362,15 @@ impl Tables {
         }
     }
 
+    /// Control thread only, after validating input bus 1 as mono or stereo.
+    pub(super) fn production_keyed(counts: [usize; 2], block: usize, width: usize) -> Self {
+        let mut tables = Self::production(counts, false, block);
+        tables.inputs.channels[1] = vec![null_mut(); width];
+        tables.inputs.buses[1].numChannels = width as i32;
+        tables.inputs.key = vec![vec![0.; block]; width];
+        tables
+    }
+
     pub(super) fn counts(&self) -> [usize; 2] {
         [self.inputs.buses.len(), self.outputs.buses.len()]
     }
@@ -337,6 +382,11 @@ impl Tables {
             block,
         }
     }
+}
+
+enum Auxiliary<'a> {
+    Instrument(&'a InstrumentEvents),
+    Effect(Option<(&'a [f32], &'a [f32])>),
 }
 
 pub(crate) struct VstProcessor {
@@ -372,6 +422,7 @@ impl VstProcessor {
         let queues = controls.ui().available.take();
         let [inputs, outputs] = tables.counts();
         let valid = queues.is_some()
+            && !controls.retirement_failed.load(Ordering::Acquire)
             && !processor.is_null()
             && inputs <= rizz_plugin::layout::MAX_PORTS
             && (instrument || inputs != 0)
@@ -404,7 +455,14 @@ impl VstProcessor {
         time: Option<PluginTransport>,
     ) {
         let frames = l.len().min(r.len());
-        self.process_audio(&[], &mut [l, r], frames, &[], Some(events), time);
+        self.process_audio(
+            &[],
+            &mut [l, r],
+            frames,
+            &[],
+            Auxiliary::Instrument(events),
+            time,
+        );
     }
 
     pub(crate) fn render(
@@ -415,7 +473,26 @@ impl VstProcessor {
         events: &[ParamEvent],
         time: Option<PluginTransport>,
     ) {
-        self.process_audio(inputs, outputs, frames, events, None, time);
+        self.render_keyed(inputs, outputs, frames, events, time, None);
+    }
+
+    pub(crate) fn render_keyed(
+        &mut self,
+        inputs: &[&[f32]],
+        outputs: &mut [&mut [f32]],
+        frames: usize,
+        events: &[ParamEvent],
+        time: Option<PluginTransport>,
+        key: Option<(&[f32], &[f32])>,
+    ) {
+        self.process_audio(
+            inputs,
+            outputs,
+            frames,
+            events,
+            Auxiliary::Effect(key),
+            time,
+        );
     }
 
     fn process_audio(
@@ -424,9 +501,13 @@ impl VstProcessor {
         outputs: &mut [&mut [f32]],
         frames: usize,
         events: &[ParamEvent],
-        timeline: Option<&InstrumentEvents>,
+        auxiliary: Auxiliary<'_>,
         time: Option<PluginTransport>,
     ) {
+        let (timeline, key) = match auxiliary {
+            Auxiliary::Instrument(events) => (Some(events), None),
+            Auxiliary::Effect(key) => (None, key),
+        };
         let frames = outputs.iter().map(|b| b.len()).fold(frames, usize::min);
         let mut params = events.iter().take(BLOCK_EVENTS).peekable();
         let mut messages = timeline
@@ -502,6 +583,7 @@ impl VstProcessor {
             }
 
             if !self.instrument {
+                self.tables.inputs.copy_key(key, offset, n);
                 for (ch, buf) in self.input.iter_mut().enumerate() {
                     match inputs.get(ch).and_then(|src| src.get(offset..end)) {
                         Some(src) => buf[..n].copy_from_slice(src),
@@ -603,6 +685,9 @@ impl Drop for VstProcessor {
         {
             let result = unsafe { p.setProcessing(0) };
             if result != kResultOk && result != kNotImplemented {
+                self.controls
+                    .retirement_failed
+                    .store(true, Ordering::Release);
                 self.controls.failed.store(true, Ordering::Release);
             }
         }

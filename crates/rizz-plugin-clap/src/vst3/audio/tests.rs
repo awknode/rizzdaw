@@ -15,6 +15,8 @@ struct Probe {
     voice: Cell<(i32, i16, f32)>,
     events: Cell<i32>,
     buses: Cell<(i32, i32)>,
+    key_width: Cell<usize>,
+    key_scratch: Cell<[usize; 2]>,
     context: Cell<Option<vst3::Steinberg::Vst::ProcessContext>>,
     last_ppq: Cell<f64>,
     remap_at_start: Option<Arc<Controls>>,
@@ -59,6 +61,35 @@ fn checkout(probe: &ComWrapper<Probe>, controls: &Arc<Controls>, instrument: boo
 }
 
 #[test]
+fn failed_processing_stop_blocks_the_next_layout_until_reload() {
+    let probe = Probe::load();
+    let controls = Controls::new(&[]);
+    let mut effect = checkout(&probe, &controls, false);
+    effect.process(&[], &mut [&mut [0.; 4]], 4, &[]);
+    assert_eq!(probe.calls.get(), 1);
+    // The double uses start_result for both start and stop. Fail only stop.
+    probe.start_result.set(kResultFalse);
+    drop(effect);
+    assert_eq!(probe.stops.get(), 1);
+    assert!(matches!(
+        controls.check_retirement(),
+        Err(PluginError::ActivateFailed(_))
+    ));
+    probe.start_result.set(kResultOk);
+    // Even bypassing the UI admission check cannot clear the failed stop.
+    let processor = probe.as_com_ref::<IAudioProcessor>().unwrap();
+    let tables = Tables::production_keyed([2, 1], 4, 2);
+    let mut retry = VstProcessor::new(processor.as_ptr(), controls.clone(), tables);
+    let mut out = [1.; 4];
+    retry.process(&[], &mut [&mut out], 4, &[]);
+    assert_eq!(out, [0.; 4]);
+    assert_eq!((probe.starts.get(), probe.calls.get()), (1, 1));
+    assert!(controls.failed());
+    drop(retry);
+    assert_eq!(probe.stops.get(), 1);
+}
+
+#[test]
 fn production_tables_cover_every_physical_slot_and_reset_between_chunks() {
     for (instrument, counts) in [(false, (32, 32)), (true, (0, 32)), (true, (32, 32))] {
         let probe = Probe::load();
@@ -80,6 +111,73 @@ fn production_tables_cover_every_physical_slot_and_reset_between_chunks() {
         }
         assert_eq!(l, [0.5; 9]);
         assert_eq!(probe.calls.get(), 3);
+        assert!(!controls.failed());
+    }
+}
+
+#[test]
+fn production_keyed_offsets_mono_left_short_channels_and_rebinding() {
+    for width in [1, 2] {
+        let probe = Probe::load();
+        probe.buses.set((3, 2));
+        probe.gain.set(0.5);
+        probe.key_width.set(width);
+        let controls = Controls::new(&[10]);
+        let processor = probe.as_com_ref::<IAudioProcessor>().unwrap();
+        let tables = Tables::production_keyed([3, 2], 4, width);
+        probe.key_scratch.set(std::array::from_fn(|ch| {
+            tables
+                .inputs
+                .key
+                .get(ch)
+                .map_or(0, |buf| buf.as_ptr().addr())
+        }));
+        let mut p = VstProcessor::new(processor.as_ptr(), controls.clone(), tables);
+        let (mut l, mut r) = ([0.; 9], [0.; 9]);
+        // An outer automation split skips two frames. The inner 4+4+1
+        // chunks must follow that slice, including the gain step at frame 4.
+        let a = [99., 98., 1., 2., 3., 4., 5., 6., 7., 8., 9.];
+        let b = [-99., -98., -9., -8., -7., -6., -5., -4., -3., -2., -1.];
+        let step = ParamEvent {
+            sample_offset: 4,
+            param_id: 10,
+            value: 1.,
+        };
+        p.render_keyed(
+            &[&[1.; 9], &[-1.; 9]],
+            &mut [&mut l, &mut r],
+            9,
+            &[step],
+            None,
+            Some((&a[2..], &b[2..])),
+        );
+        assert_eq!(l, [0.75, 1., 1.25, 1.5, 2.25, 2.5, 2.75, 3., 3.25]);
+        if width == 1 {
+            assert_eq!(r, [-0.25, 0., 0.25, 0.5, 0.25, 0.5, 0.75, 1., 1.25]);
+        } else {
+            assert_eq!(r, [-2.75, -2.5, -2.25, -2., -2.25, -2., -1.75, -1.5, -1.25]);
+        }
+
+        // End each channel inside a different chunk, retaining valid samples.
+        p.render_keyed(
+            &[],
+            &mut [&mut l, &mut r],
+            9,
+            &[],
+            None,
+            Some((&a[2..7], &b[2..4])),
+        );
+        assert_eq!(l, [0.25, 0.5, 0.75, 1., 1.25, 0., 0., 0., 0.]);
+        if width == 1 {
+            assert_eq!(r, l);
+        } else {
+            assert_eq!(r, [-2.25, -2., 0., 0., 0., 0., 0., 0., 0.]);
+        }
+        // A normal render still owes the activated bus writable zero buffers.
+        p.render(&[&[1.; 9], &[-1.; 9]], &mut [&mut l, &mut r], 9, &[], None);
+        assert_eq!(l, [1.; 9]);
+        assert_eq!(r, [-1.; 9]);
+        assert_eq!(probe.calls.get(), 9);
         assert!(!controls.failed());
     }
 }
@@ -200,9 +298,41 @@ impl IAudioProcessorTrait for Probe {
             }
             // CR-006: inactive buses include *all* instrument inputs.
             let instrument = !d.inputEvents.is_null();
+            let width = self.key_width.get();
+            let mut key = [[0.; 4]; 2];
+            if width != 0 {
+                if instrument || ins < 2 || width > 2 {
+                    return kResultFalse;
+                }
+                let bus = &mut *d.inputs.add(1);
+                let channels = bus.__field0.channelBuffers32;
+                if bus.numChannels != width as i32 || bus.silenceFlags != 0 || channels.is_null() {
+                    return kResultFalse;
+                }
+                // Verify the host-owned allocations before touching samples.
+                // Poison both levels of the table and the audio between calls.
+                for (ch, samples) in key.iter_mut().take(width).enumerate() {
+                    let ptr = *channels.add(ch);
+                    if ptr.is_null() || ptr.addr() != self.key_scratch.get()[ch] {
+                        return kResultFalse;
+                    }
+                    for (i, value) in samples.iter_mut().take(d.numSamples as usize).enumerate() {
+                        *value = *ptr.add(i);
+                        *ptr.add(i) = f32::NAN;
+                    }
+                    *channels.add(ch) = null_mut();
+                }
+                bus.numChannels = 0;
+                bus.silenceFlags = u64::MAX;
+                bus.__field0.channelBuffers32 = null_mut();
+            }
             for (table, count, first_inactive) in [
                 (d.outputs, d.numOutputs, 1),
-                (d.inputs, d.numInputs, i32::from(!instrument)),
+                (
+                    d.inputs,
+                    d.numInputs,
+                    i32::from(!instrument) + i32::from(width != 0),
+                ),
             ] {
                 for i in first_inactive..count {
                     let entry = &mut *table.add(i as usize);
@@ -289,6 +419,9 @@ impl IAudioProcessorTrait for Probe {
                         *input.add(i)
                     };
                     *out.add(i) = src * gain[i];
+                    if width != 0 {
+                        *out.add(i) += key[if width == 1 { 0 } else { ch }][i] * 0.25;
+                    }
                 }
             }
         }

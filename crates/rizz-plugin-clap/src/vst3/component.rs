@@ -38,6 +38,23 @@ pub(super) struct Layout {
 }
 
 impl Layout {
+    // Disabled CR-006 buses need not have useful roles. An audible key
+    // must identify itself positively, at exactly the first auxiliary slot.
+    fn key_width(&self, bus: &BusInfo) -> Result<usize, PluginError> {
+        if bus.mediaType != AUDIO
+            || bus.direction != INPUT
+            || bus.busType != AUX
+            || bus.flags & CONTROL != 0
+            || !matches!(bus.channelCount, 1 | 2)
+            || self.ports.inputs.get(1) != Some(&(bus.channelCount as u32))
+        {
+            return Err(PluginError::Unsupported(
+                "VST3 input 1 is not a stable mono or stereo auxiliary audio key".into(),
+            ));
+        }
+        Ok(bus.channelCount as usize)
+    }
+
     fn production(
         counts: [usize; 2],
         mut channel_count: impl FnMut(BusDirection, i32) -> Result<i32, PluginError>,
@@ -195,6 +212,47 @@ impl Drop for Connection {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Activation {
+    Ordinary,
+    Keyed,
+    Fallback,
+}
+
+type BusSlot = (MediaType, BusDirection, i32);
+
+#[derive(Default)]
+struct BusState {
+    enabled: Vec<BusSlot>,
+    teardown_failed: bool,
+}
+
+impl BusState {
+    fn can_retry(&self) -> bool {
+        !self.teardown_failed && self.enabled.is_empty()
+    }
+
+    fn refused(&mut self, mode: Activation, slot: BusSlot, on: bool) {
+        if mode != Activation::Ordinary {
+            // An attempted enable may have partially succeeded. A refused
+            // disable already means the inactive state cannot be verified.
+            if on {
+                self.enabled.push(slot);
+            } else {
+                self.teardown_failed = true;
+            }
+        }
+    }
+
+    fn unwind(&mut self, mut disable: impl FnMut(BusSlot) -> bool) {
+        for slot in self.enabled.drain(..).rev() {
+            // Keep trying earlier slots even after one refusal. Never clear
+            // the latch just because the list is now empty.
+            self.teardown_failed |= !disable(slot);
+        }
+    }
+}
+
 pub(super) struct Component {
     // Field order matters: disconnect, terminate, release, unload.
     connection: Option<Connection>,
@@ -204,8 +262,7 @@ pub(super) struct Component {
     pub controller: Option<ComPtr<IEditController>>,
     component: ComPtr<IComponent>,
     module: Rc<Module>,
-    buses: Vec<(MediaType, BusDirection, i32)>,
-    teardown_failed: bool,
+    buses: BusState,
     // None: production CR-006. Explicitly select a P2 policy only at load.
     policy: Option<Policy>,
     class_instrument: bool,
@@ -252,8 +309,7 @@ impl Component {
             controller: None,
             component,
             module,
-            buses: Vec::new(),
-            teardown_failed: false,
+            buses: BusState::default(),
             policy: match std::env::var("RIZZ_MAIN_ONLY").as_deref() {
                 Ok("1") => Some(Policy::Deactivate),
                 Ok("0") => Some(Policy::Strict),
@@ -522,7 +578,7 @@ impl Component {
     }
 
     pub fn layout(&self, instrument: &mut bool, block: usize) -> Result<Layout, PluginError> {
-        if self.teardown_failed {
+        if self.buses.teardown_failed {
             return Err(PluginError::ActivateFailed(
                 "VST3 deactivation failed; reload the instance".into(),
             ));
@@ -578,7 +634,66 @@ impl Component {
         block: i32,
         instrument: bool,
     ) -> Result<(u32, u32, super::audio::Tables), PluginError> {
+        self.activate_inner(sample_rate, block, instrument, Activation::Ordinary)
+    }
+
+    pub(super) fn activate_keyed(
+        &mut self,
+        sample_rate: u32,
+        block: i32,
+        instrument: bool,
+    ) -> Result<(u32, u32, super::audio::Tables), PluginError> {
+        if instrument || self.class_instrument || self.policy.is_some() {
+            return Err(PluginError::Unsupported(
+                "VST3 sidechain requires a production CR-006 effect".into(),
+            ));
+        }
+        self.activate_inner(sample_rate, block, instrument, Activation::Keyed)
+    }
+
+    // Same layout and tables as an unkeyed effect, but a second refusal
+    // must unwind just as strictly as the original keyed attempt.
+    pub(super) fn activate_fallback(
+        &mut self,
+        sample_rate: u32,
+        block: i32,
+    ) -> Result<(u32, u32, super::audio::Tables), PluginError> {
+        if !self.can_retry_unkeyed() {
+            return Err(PluginError::ActivateFailed(
+                "VST3 fallback requires verified teardown; reload the instance".into(),
+            ));
+        }
+        self.activate_inner(sample_rate, block, false, Activation::Fallback)
+    }
+
+    // Check immediately after activate_keyed returns Err. The instance still
+    // owns the restart latch and must independently check it before retrying.
+    pub(super) fn can_retry_unkeyed(&self) -> bool {
+        self.buses.can_retry()
+    }
+
+    fn key_width(&self, layout: &Layout) -> Result<usize, PluginError> {
+        let expected = [layout.ports.inputs.len(), layout.ports.outputs.len()];
+        if expected[0] < 2 || self.audio_counts()? != expected {
+            return Err(PluginError::Unsupported(
+                "VST3 input 1 missing or topology changed".into(),
+            ));
+        }
+        layout.key_width(&self.bus(AUDIO, INPUT, 1)?)
+    }
+
+    fn activate_inner(
+        &mut self,
+        sample_rate: u32,
+        block: i32,
+        instrument: bool,
+        mode: Activation,
+    ) -> Result<(u32, u32, super::audio::Tables), PluginError> {
+        let keyed = mode == Activation::Keyed;
         let negotiated = self.validate(instrument, block as usize)?;
+        if keyed {
+            self.key_width(&negotiated)?;
+        }
         let mut setup = ProcessSetup {
             processMode: ProcessModes_::kRealtime as _,
             symbolicSampleSize: match self.precision {
@@ -610,11 +725,13 @@ impl Component {
                     negotiated.ports.inputs.len(),
                     negotiated.ports.outputs.len(),
                 ];
-                (
-                    super::audio::Tables::production(counts, instrument, block as usize),
-                    events,
-                    None,
-                )
+                let tables = if keyed {
+                    let width = self.key_width(&negotiated)?;
+                    super::audio::Tables::production_keyed(counts, block as usize, width)
+                } else {
+                    super::audio::Tables::production(counts, instrument, block as usize)
+                };
+                (tables, events, None)
             };
             if instrument && events[0] == 0 {
                 return Err(unsupported(Unsupported::MissingNotes));
@@ -623,25 +740,39 @@ impl Component {
             // All physical slots, including disabled ones, get a decision.
             for (side, (_, native)) in SIDES.into_iter().enumerate() {
                 for index in 0..tables.counts()[side] {
-                    let enabled = index == 0 && (native == OUTPUT || !instrument);
-                    self.set_bus(AUDIO, native, index as i32, enabled)?;
+                    let key = keyed && native == INPUT && index == 1;
+                    if key && let Err(error) = self.key_width(&negotiated) {
+                        self.disable_buses();
+                        return Err(error);
+                    }
+                    let enabled = key || (index == 0 && (native == OUTPUT || !instrument));
+                    self.set_bus(AUDIO, native, index as i32, enabled, mode)?;
                 }
             }
             for (side, (_, native)) in SIDES.into_iter().enumerate() {
                 for index in 0..events[side] {
                     let enabled = native == INPUT && instrument && index == 0;
-                    self.set_bus(EVENT, native, index as i32, enabled)?;
+                    self.set_bus(EVENT, native, index as i32, enabled, mode)?;
                 }
             }
             if self.component.setActive(1) != kResultOk {
-                self.disable_buses();
+                if mode != Activation::Ordinary {
+                    // Don't assume the failed transition left the component
+                    // inactive. Confirm that before touching any more buses.
+                    self.deactivate();
+                } else {
+                    self.disable_buses();
+                }
                 return Err(PluginError::ActivateFailed("VST3 setActive failed".into()));
             }
             // Compare the physical inventory that produced the tables, not
             // the projected mains. Even a failed query must unwind activation.
             let unchanged = match inspected {
                 Some(before) => self.inspect().is_ok_and(|after| after == before),
-                None => self.verify_production(&negotiated, instrument).ok() == Some(events),
+                None => {
+                    self.verify_production(&negotiated, instrument).ok() == Some(events)
+                        && (!keyed || self.key_width(&negotiated).is_ok())
+                }
             };
             if !unchanged {
                 self.deactivate();
@@ -664,32 +795,33 @@ impl Component {
         dir: BusDirection,
         index: i32,
         on: bool,
+        mode: Activation,
     ) -> Result<(), PluginError> {
         // SAFETY: inactive component, bounded physical slot from fresh plan.
         if unsafe { self.component.activateBus(media, dir, index, u8::from(on)) } != kResultOk {
+            self.buses.refused(mode, (media, dir, index), on);
             self.disable_buses();
             return Err(PluginError::ActivateFailed(format!(
                 "VST3 activateBus({media}, {dir}, {index}, {on}) failed"
             )));
         }
         if on {
-            self.buses.push((media, dir, index));
+            self.buses.enabled.push((media, dir, index));
         }
         Ok(())
     }
 
     fn disable_buses(&mut self) {
-        for (media, dir, index) in self.buses.drain(..).rev() {
-            // SAFETY: these buses were successfully enabled while inactive.
-            self.teardown_failed |=
-                unsafe { self.component.activateBus(media, dir, index, 0) } != kResultOk;
-        }
+        self.buses.unwind(|(media, dir, index)| {
+            // SAFETY: bounded slots whose activation was attempted while inactive.
+            unsafe { self.component.activateBus(media, dir, index, 0) == kResultOk }
+        });
     }
 
     pub fn deactivate(&mut self) {
         // SAFETY: only after processor retirement (including setProcessing(false)).
         if unsafe { self.component.setActive(0) } != kResultOk {
-            self.teardown_failed = true;
+            self.buses.teardown_failed = true;
             return;
         }
         self.disable_buses();
@@ -710,6 +842,81 @@ mod tests {
     use super::*;
     use std::cell::Cell;
     use vst3::{Class, ComWrapper};
+
+    #[test]
+    fn fallback_failed_rollback_blocks_further_retry() {
+        let main = (AUDIO, INPUT, 0);
+        let key = (AUDIO, INPUT, 1);
+        let output = (AUDIO, OUTPUT, 0);
+        let mut state = BusState::default();
+        state.enabled.push(main);
+        state.refused(Activation::Keyed, key, true);
+        let mut calls = Vec::new();
+        state.unwind(|slot| {
+            calls.push(slot);
+            true
+        });
+        assert_eq!(calls, [key, main]);
+        assert!(state.can_retry());
+
+        state.enabled.push(main);
+        state.refused(Activation::Fallback, output, true);
+        calls.clear();
+        state.unwind(|slot| {
+            calls.push(slot);
+            slot != output
+        });
+        assert_eq!(calls, [output, main]);
+        assert!(!state.can_retry());
+        state.unwind(|_| true);
+        assert!(!state.can_retry());
+    }
+
+    #[test]
+    fn fallback_refused_key_disable_latches_even_after_main_unwinds() {
+        let mut state = BusState::default();
+        state.enabled.push((AUDIO, INPUT, 0));
+        state.refused(Activation::Fallback, (AUDIO, INPUT, 1), false);
+        state.unwind(|_| true);
+        assert!(!state.can_retry());
+    }
+
+    #[test]
+    fn production_key_requires_the_first_audio_aux_and_its_negotiated_width() {
+        for width in [0, 1, 2, 6] {
+            let layout = Layout::production([3, 1], |dir, i| {
+                Ok(if dir == INPUT && i == 1 { width } else { 2 })
+            })
+            .unwrap();
+            // SAFETY: BusInfo is an integer record, as in Component::bus.
+            let mut bus: BusInfo = unsafe { std::mem::zeroed() };
+            bus.mediaType = AUDIO;
+            bus.direction = INPUT;
+            bus.busType = AUX;
+            bus.channelCount = width;
+            bus.flags = DEFAULT_ACTIVE;
+            if !matches!(width, 1 | 2) {
+                // Even with a stereo second auxiliary, never skip slot 1.
+                assert!(layout.key_width(&bus).is_err());
+                continue;
+            }
+            assert_eq!(layout.key_width(&bus).unwrap(), width as usize);
+            bus.channelCount = 3 - width;
+            assert!(layout.key_width(&bus).is_err());
+            bus.channelCount = width;
+            bus.busType = MAIN;
+            assert!(layout.key_width(&bus).is_err());
+            bus.busType = AUX;
+            bus.flags = CONTROL;
+            assert!(layout.key_width(&bus).is_err());
+            bus.flags = 0;
+            bus.direction = OUTPUT;
+            assert!(layout.key_width(&bus).is_err());
+            bus.direction = INPUT;
+            bus.mediaType = EVENT;
+            assert!(layout.key_width(&bus).is_err());
+        }
+    }
 
     #[test]
     fn production_widths_are_per_bus_and_mono_remains_diagnostic() {

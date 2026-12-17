@@ -265,6 +265,7 @@ impl VstInstance {
     }
 
     pub(crate) fn take_processor(&mut self) -> Result<VstProcessor, PluginError> {
+        self.controls.check_retirement()?;
         self.controls.check_parameters()?;
         let active = self.active.as_mut().ok_or(PluginError::NotActivated)?;
         if self.controls.suspended() {
@@ -342,8 +343,21 @@ impl VstInstance {
     }
 }
 
-impl PluginInstance for VstInstance {
-    fn activate(&mut self, sample_rate: u32, max_block: u32) -> Result<(), PluginError> {
+impl VstInstance {
+    pub(crate) fn activate_with_key(
+        &mut self,
+        sample_rate: u32,
+        max_block: u32,
+    ) -> Result<Option<PluginError>, PluginError> {
+        self.activate_layout(sample_rate, max_block, true)
+    }
+
+    fn activate_layout(
+        &mut self,
+        sample_rate: u32,
+        max_block: u32,
+        keyed: bool,
+    ) -> Result<Option<PluginError>, PluginError> {
         if self.is_active() {
             return Err(PluginError::AlreadyActivated);
         }
@@ -354,11 +368,36 @@ impl PluginInstance for VstInstance {
         }
         // No old checkout survives deactivation. Clear its latch *before*
         // negotiation so a reentrant restart cannot be erased on return.
+        self.controls.check_retirement()?;
         self.controls.check_parameters()?;
         self.controls.suspend(false);
-        let (latency, tail, tables) =
+        let instrument = self.keyboard.is_some();
+        let mut refusal = None;
+        let (latency, tail, tables) = if keyed {
+            match self
+                .component
+                .activate_keyed(sample_rate, max_block as i32, instrument)
+            {
+                Ok(active) => active,
+                Err(error) => {
+                    // A failed key attempt never supplies the processor's bus
+                    // tables, even when only the auxiliary request failed.
+                    if instrument
+                        || self.controls.suspended()
+                        || !self.component.can_retry_unkeyed()
+                    {
+                        return Err(error);
+                    }
+                    self.controls.check_parameters()?;
+                    refusal = Some(error);
+                    self.component
+                        .activate_fallback(sample_rate, max_block as i32)?
+                }
+            }
+        } else {
             self.component
-                .activate(sample_rate, max_block as i32, self.keyboard.is_some())?;
+                .activate(sample_rate, max_block as i32, instrument)?
+        };
         if let Err(error) = self.refresh_parameters() {
             self.component.deactivate();
             return Err(error);
@@ -375,7 +414,14 @@ impl PluginInstance for VstInstance {
             tables: Some(tables),
             retiring: false,
         });
-        Ok(())
+        Ok(refusal)
+    }
+}
+
+impl PluginInstance for VstInstance {
+    fn activate(&mut self, sample_rate: u32, max_block: u32) -> Result<(), PluginError> {
+        self.activate_layout(sample_rate, max_block, false)
+            .map(|_| ())
     }
 
     fn deactivate(&mut self) {

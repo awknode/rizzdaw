@@ -110,6 +110,18 @@ pub struct HostedPluginDevice {
     pub latency_samples: u32,
 }
 
+/// Result of a UI-thread request for an effect's first auxiliary input.
+/// A refusal is recoverable only after ordinary activation succeeds.
+#[must_use = "report sidechain refusals when compiling the device"]
+pub struct KeyedCheckout {
+    /// Exclusive processor. Retire before requesting another layout.
+    pub processor: Box<ManagedProcessor>,
+    /// Latency of the activated layout, including any fallback.
+    pub latency_samples: u32,
+    /// `Some` means the effect is running unkeyed. Show the reason to the user.
+    pub refusal: Option<PluginError>,
+}
+
 impl std::fmt::Debug for HostedPluginDevice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HostedPluginDevice")
@@ -365,8 +377,23 @@ impl ManagedProcessor {
         events: &[rizz_core::plugin_api::ParamEvent],
         time: crate::PluginTransport,
     ) {
+        self.process_keyed_at(inputs, outputs, frames, events, time, None);
+    }
+
+    /// Process an effect using a segment-aligned, read-only external key.
+    /// A missing key supplies silence to an activated auxiliary bus. No bus
+    /// negotiation or change to the checked-out layout happens here.
+    pub fn process_keyed_at(
+        &mut self,
+        inputs: &[&[f32]],
+        outputs: &mut [&mut [f32]],
+        frames: usize,
+        events: &[rizz_core::plugin_api::ParamEvent],
+        time: crate::PluginTransport,
+        key: Option<(&[f32], &[f32])>,
+    ) {
         if let Some(inner) = &mut self.inner {
-            inner.effect(inputs, outputs, frames, events, time);
+            inner.effect(inputs, outputs, frames, events, time, key);
         }
     }
 }
@@ -410,7 +437,7 @@ struct HostedInstance {
     plugin_name: String,
     state: HostedState,
     checkout: Option<u64>,
-    active_config: Option<(u32, usize)>,
+    active_config: Option<(u32, usize, bool)>,
     remove_when_free: bool,
     restart_when_free: bool,
     deactivate_when_free: bool,
@@ -999,6 +1026,31 @@ impl PluginHostService {
         sample_rate: u32,
         max_block: usize,
     ) -> Result<(Box<ManagedProcessor>, u32), PluginHostError> {
+        let device = self.checkout_layout(instance_id, sample_rate, max_block, false)?;
+        Ok((device.processor, device.latency_samples))
+    }
+
+    /// Request the first auxiliary input on the owning UI thread. The caller
+    /// must surface `refusal` if the host could only activate the main buses.
+    ///
+    /// # Errors
+    /// Same as [`Self::processor_for_instance`]. Instruments cannot be keyed.
+    pub fn checkout_keyed_effect(
+        &self,
+        instance_id: PluginInstanceId,
+        sample_rate: u32,
+        max_block: usize,
+    ) -> Result<KeyedCheckout, PluginHostError> {
+        self.checkout_layout(instance_id, sample_rate, max_block, true)
+    }
+
+    fn checkout_layout(
+        &self,
+        instance_id: PluginInstanceId,
+        sample_rate: u32,
+        max_block: usize,
+        keyed: bool,
+    ) -> Result<KeyedCheckout, PluginHostError> {
         if sample_rate == 0 || max_block == 0 || max_block > u32::MAX as usize {
             return Err(PluginHostError::InvalidActivationConfig {
                 sample_rate,
@@ -1028,7 +1080,11 @@ impl PluginHostService {
         let HostedState::Real(instance) = state else {
             unreachable!("missing state handled above");
         };
-        let wanted = (sample_rate, max_block);
+        if keyed && instance.keyboard().is_some() {
+            return Err(PluginError::Unsupported("Instrument sidechain requested".into()).into());
+        }
+        let wanted = (sample_rate, max_block, keyed);
+        let mut refusal = None;
         if *active_config != Some(wanted) {
             if instance.is_active() {
                 instance.deactivate();
@@ -1036,24 +1092,30 @@ impl PluginHostService {
             if instance.is_active() {
                 return Err(PluginHostError::ProcessorBusy(instance_id));
             }
-            instance.activate(sample_rate, max_block as u32)?;
-            *active_config = Some(wanted);
+            *active_config = None;
+            if keyed {
+                refusal = instance.activate_keyed(sample_rate, max_block as u32)?;
+            } else {
+                instance.activate(sample_rate, max_block as u32)?;
+            }
+            *active_config = Some((sample_rate, max_block, keyed && refusal.is_none()));
         }
         let processor = instance.checkout()?;
         let latency = instance.latency_samples();
         let checkout = self.next_checkout.get();
         self.next_checkout.set(checkout.wrapping_add(1).max(1));
         *checkout_slot = Some(checkout);
-        Ok((
-            Box::new(ManagedProcessor {
+        Ok(KeyedCheckout {
+            processor: Box::new(ManagedProcessor {
                 inner: Some(processor),
                 keyboard: instance.keyboard().cloned(),
                 instance: instance_id,
                 checkout,
                 releases: self.release_tx.clone(),
             }),
-            latency,
-        ))
+            latency_samples: latency,
+            refusal,
+        })
     }
 
     /// Asks the instance to deactivate/reactivate, normally in response to
