@@ -40,14 +40,17 @@ fn adapter_binds_log_linear_and_discrete_scalars_to_actual_draft() {
         match key {
             "filter1.cutoff" => {
                 assert!(matches!(control.descriptor().taper, Taper::Log));
+                assert_eq!(control.normalized_step(), 0.01);
                 assert_eq!(control.readout(), "1.000 kHz");
             }
             "osc1.pos" => {
                 assert!(matches!(control.descriptor().taper, Taper::Linear));
+                assert_eq!(control.normalized_step(), 0.01);
                 assert_eq!(control.readout(), "0.000");
             }
             "filter1.mode" => {
                 assert!(matches!(control.descriptor().taper, Taper::Choice(_)));
+                assert_eq!(control.normalized_step(), 0.125);
                 assert_eq!(control.readout(), "low");
             }
             _ => unreachable!(),
@@ -81,6 +84,28 @@ fn text_keyboard_and_accessibility_inputs_share_canonical_control_behavior() {
             }
             _ => unreachable!(),
         }
+        assert_eq!(
+            tx.commit(),
+            ScalarGestureEnd::Commit { changed: true },
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn text_entry_accepts_physical_units_and_exact_discrete_labels() {
+    for (key, text, expected) in [
+        ("filter1.cutoff", "2 kHz", "2.000 kHz"),
+        ("osc1.pos", "0.625", "0.625"),
+        ("filter1.mode", "high", "high"),
+    ] {
+        let mut d = draft();
+        let mut tx = ScalarTransaction::begin(&d, key).unwrap();
+        assert!(
+            tx.change(&mut d, Gesture::Type(text.into())).unwrap(),
+            "{key}"
+        );
+        assert_eq!(tx.control().readout(), expected, "{key}");
         assert_eq!(
             tx.commit(),
             ScalarGestureEnd::Commit { changed: true },
