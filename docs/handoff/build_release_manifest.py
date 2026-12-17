@@ -23,7 +23,7 @@ MEDIA_SUFFIXES = {
     ".png", ".jpg", ".jpeg", ".gif", ".webp",
 }
 SCRIPT_SUFFIXES = {".py", ".ps1", ".sh", ".bat", ".cmd"}
-EXECUTABLE_NAMES = {"rizzdaw", "rizzdaw.exe", "rizzdaw-cli", "rizzdaw-cli.exe"}
+EXECUTABLE_NAMES = {"rizzdaw", "rizzdaw.exe", "rizzdaw-cli", "rizzdaw-cli.exe", "studio", "studio.exe"}
 
 
 def classify(path, link):

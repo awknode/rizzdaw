@@ -55,6 +55,7 @@ PROFILES = {
             "minimal style pack": ("examples/styles/minimal/style.json",),
             "dubstep style pack": ("examples/styles/dubstep/style.json",),
             "dubstep style guide": ("examples/styles/dubstep/README.md",),
+            "Rune Studio executable": ("studio.exe", "studio"),
         },
     },
 }
@@ -297,6 +298,7 @@ def audit(path, profile):
     for logical, alternatives in (
         ("desktop", ("rizzdaw.exe", "rizzdaw")),
         ("cli", ("rizzdaw-cli.exe", "rizzdaw-cli")),
+        ("studio", ("studio.exe", "studio")),
     ):
         for name in alternatives:
             entry = paths.get(name)
@@ -313,15 +315,17 @@ def audit(path, profile):
                     "sha256": executable_hash,
                 }
                 break
-    if "desktop" in executables and "cli" in executables:
-        desktop_hash = executables["desktop"]["sha256"]
-        cli_hash = executables["cli"]["sha256"]
-        if desktop_hash is not None and desktop_hash == cli_hash:
-            add_finding(findings, "error", "identical-executables", "rizzdaw/rizzdaw-cli",
-                        "desktop and CLI executable hashes are identical")
+    executable_items = sorted(executables.items())
+    for index, (left_name, left) in enumerate(executable_items):
+        for right_name, right in executable_items[index + 1:]:
+            left_hash, right_hash = left["sha256"], right["sha256"]
+            if left_hash is not None and left_hash == right_hash:
+                add_finding(findings, "error", "identical-executables",
+                            f"{left['path']}/{right['path']}",
+                            f"{left_name} and {right_name} executable hashes are identical")
 
     top_level = Counter(path.split("/", 1)[0] for path in paths)
-    expected_top = {"rizzdaw", "rizzdaw.exe", "rizzdaw-cli", "rizzdaw-cli.exe",
+    expected_top = {"rizzdaw", "rizzdaw.exe", "rizzdaw-cli", "rizzdaw-cli.exe", "studio", "studio.exe",
                     "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_LICENSES.md",
                     "docs", "examples", "scripts"}
     for name in sorted(top_level):

@@ -466,11 +466,11 @@ def relative_package_path(package, root):
         return None
 
 
-def build_inventory(root, root_names=ROOT_PACKAGES, include_dev=False):
+def build_inventory(root, root_names=ROOT_PACKAGES, include_dev=False, targets=TARGET_TRIPLES):
     root = root.resolve()
     metadata = cargo_metadata(root)
     host = rust_host(root)
-    packages, workspace, roots, scopes = dependency_scopes(root, metadata, root_names, include_dev, host=host)
+    packages, workspace, roots, scopes = dependency_scopes(root, metadata, root_names, include_dev, targets=targets, host=host)
     checksums, duplicate_lock_entries = load_lock_checksums(root / "Cargo.lock")
 
     findings = []
@@ -537,7 +537,7 @@ def build_inventory(root, root_names=ROOT_PACKAGES, include_dev=False):
         "tool": "inventory_dependencies",
         "generated_utc": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
         "root_package_names": list(root_names),
-        "target_triples": list(TARGET_TRIPLES),
+        "target_triples": list(targets),
         "target_filtering": "cargo tree is evaluated separately for each release target; compile scopes cover procedural-macro subtrees and build scopes cover build-script subtrees, with feature-accurate all-target cargo-tree edges supplementing host-only build/compile visibility",
         "include_dev_dependencies": include_dev,
         "cargo_version": cargo_version(root),
@@ -609,6 +609,16 @@ def render_markdown(report):
         ])
     else:
         lines.extend(["No missing license metadata, missing checksums, duplicate lock entries, or unexpected source kinds.", ""])
+    git_packages = [row for row in report["packages"] if row["source_kind"] == "git"]
+    if git_packages:
+        lines.extend([
+            "## Git sources requiring release review",
+            "",
+            table(["Package", "Version", "License", "Pinned source"],
+                  [(row["name"], row["version"], row["license"], row["source"])
+                   for row in git_packages]),
+            "",
+        ])
     lines.extend([
         "## Packages with multiple versions",
         "",
@@ -633,10 +643,13 @@ def main():
     parser.add_argument("--include-dev", action="store_true", help="include dev-dependency closure")
     parser.add_argument("--root-package", action="append", dest="root_packages",
                         help="workspace binary package to inventory; repeatable")
+    parser.add_argument("--target", action="append", dest="targets",
+                        help="release target triple to evaluate; repeatable")
     args = parser.parse_args()
     root_names = tuple(args.root_packages or ROOT_PACKAGES)
+    targets = tuple(args.targets or TARGET_TRIPLES)
     try:
-        report = build_inventory(args.root, root_names, args.include_dev)
+        report = build_inventory(args.root, root_names, args.include_dev, targets=targets)
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 2

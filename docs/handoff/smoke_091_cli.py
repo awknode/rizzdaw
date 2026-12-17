@@ -91,9 +91,12 @@ def snapshot(folder):
 def smoke(root, version, work):
     desktop = executable(root, 'rizzdaw')
     cli = executable(root, 'rizzdaw-cli')
-    desktop_hash, cli_hash = digest(desktop), digest(cli)
-    require(desktop_hash != cli_hash, 'desktop and CLI binaries are identical')
+    studio = executable(root, 'studio')
+    desktop_hash, cli_hash, studio_hash = digest(desktop), digest(cli), digest(studio)
+    require(len({desktop_hash, cli_hash, studio_hash}) == 3,
+            'desktop, CLI and Studio binaries are not distinct')
     print(f'{desktop.name} sha256={desktop_hash}')
+    print(f'{studio.name} sha256={studio_hash}')
     env = {key: val for key, val in os.environ.items()
            if not key.upper().startswith(('RIZZ', 'CLAP_', 'VST'))}
     profile = work / 'Empty profile'
