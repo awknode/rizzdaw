@@ -184,7 +184,7 @@ impl Media {
             return Err("Finish the current media operation or edit first".into());
         }
         let generation = editor.edit_generation().ok_or("No edit generation")?;
-        let doc = editor.document().clone();
+        let doc = audio.forge_input(editor.document());
         let path = project.clone();
         let peaks = self.peaks.clone();
         let cache = audio.cache.clone();
