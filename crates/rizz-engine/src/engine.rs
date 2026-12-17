@@ -71,6 +71,8 @@ struct Transport {
     fade_len: u32,
     position: i64,
     play_start: i64,
+    // Musical resume position and original Stop target across a rate switch.
+    rate_resume: Option<(Ticks, Ticks)>,
     /// Loop set by `TransportCmd::SetLoop`; overrides the plan's loop until
     /// the next plan install.
     loop_override: Option<(Option<(Ticks, Ticks)>, bool)>,
@@ -92,6 +94,7 @@ impl Transport {
             fade_len: (TRANSPORT_FADE_MS * 1e-3 * f64::from(sample_rate)).round() as u32,
             position: 0,
             play_start: 0,
+            rate_resume: None,
             loop_override: None,
             loop_samples: None,
             pending_seek: None,
@@ -182,6 +185,16 @@ impl Transport {
         }
     }
 
+    fn start_position(&mut self, plan: Option<&RenderPlan>, position: i64) -> i64 {
+        if let Some((cursor, start)) = self.rate_resume.take()
+            && let Some(map) = plan.map(RenderPlan::time_map)
+            && map.ticks_to_samples(cursor).get() == position
+        {
+            return map.ticks_to_samples(start).get();
+        }
+        position
+    }
+
     /// Commands for a blocked plan stay in musical time. Do not leave them
     /// in the queue: Stop must still reach the audible graph under pressure.
     fn apply(&mut self, order: u64, cmd: TransportCmd, plan: Option<&RenderPlan>, installed: u64) {
@@ -191,13 +204,18 @@ impl Transport {
                 if !self.playing {
                     self.playing = true;
                     self.stopping = false;
-                    self.play_start = self.position;
+                    self.play_start = self.start_position(plan, self.position);
                     self.fade_pos = 0;
                 } else if self.stopping {
                     self.stopping = false;
                 }
             }
             TransportCmd::Stop => {
+                // A prepared resume can be cancelled before its first block.
+                // In that case the replacement never saw its Seek + Play.
+                if let Some((_, start)) = self.rate_resume.take() {
+                    self.seek_tick(start, plan);
+                }
                 self.pending_play = false;
                 if self.playing && !self.stopping {
                     if self.fade_len == 0 || self.fade_pos == 0 {
@@ -207,10 +225,10 @@ impl Transport {
                     }
                 }
             }
-            TransportCmd::Seek(t) => match plan {
-                Some(p) => self.seek_samples(p.time_map().ticks_to_samples(t).get()),
-                None => self.pending_seek = Some(t),
-            },
+            TransportCmd::Seek(t) => {
+                self.rate_resume = self.rate_resume.filter(|&(cursor, _)| cursor == t);
+                self.seek_tick(t, plan);
+            }
             // Loop overrides expire at the next successful install, even
             // if both queues drain in one block or retirement stalls.
             TransportCmd::SetLoop(..) if order < installed => {}
@@ -221,6 +239,13 @@ impl Transport {
                 self.loop_override = Some((range, enabled));
                 self.resolve_loop(plan);
             }
+        }
+    }
+
+    fn seek_tick(&mut self, tick: Ticks, plan: Option<&RenderPlan>) {
+        match plan {
+            Some(p) => self.seek_samples(p.time_map().ticks_to_samples(tick).get()),
+            None => self.pending_seek = Some(tick),
         }
     }
 
@@ -451,6 +476,60 @@ impl Engine {
     #[must_use]
     pub fn position_samples(&self) -> i64 {
         self.transport.position
+    }
+
+    /// Consume the retired driver on the control thread, after the old
+    /// stream has stopped. Include commands accepted since its last callback
+    /// and those deferred behind a plan swap. A loop override expires when
+    /// the replacement plan is installed.
+    #[must_use]
+    pub fn into_rate_change_transport(mut self, replacement: &mut Engine) -> (Ticks, bool) {
+        let t = &self.transport;
+        let tick_at = |sample| {
+            self.active.as_ref().map_or(Ticks(0), |plan| {
+                plan.time_map().samples_to_ticks(Samples(sample))
+            })
+        };
+        let mut seek = t.pending_seek;
+        // The automatic Seek + Play may still be queued on an intermediate
+        // driver. Only that first matching Seek can reuse the old Stop point.
+        let mut inherited = t
+            .rate_resume
+            .filter(|&(cursor, _)| seek.is_none_or(|tick| tick == cursor));
+        let mut playing = t.pending_play || (t.playing && !t.stopping);
+        for _ in 0..self.cmds.slots() {
+            let Ok((_, cmd)) = self.cmds.pop() else { break };
+            match cmd {
+                TransportCmd::Play => playing = true,
+                TransportCmd::Stop => {
+                    if let Some((_, start)) = inherited.take() {
+                        seek = Some(start);
+                    }
+                    playing = false;
+                }
+                TransportCmd::Seek(tick) => {
+                    inherited = inherited.filter(|&(cursor, _)| seek.is_none() && tick == cursor);
+                    seek = Some(tick);
+                }
+                TransportCmd::SetLoop(..) => {}
+            }
+        }
+        // Stop returns to play_start after its fade. A later Play cancels
+        // that fade; Seek while rolling also moves the return point.
+        let sample = if t.playing && !playing {
+            t.play_start
+        } else {
+            t.position
+        };
+        let cursor = seek.unwrap_or_else(|| tick_at(sample));
+        let resume = playing && !self.faulted;
+        if resume && t.playing && seek.is_none() {
+            replacement.transport.rate_resume = Some((cursor, tick_at(t.play_start)));
+        } else if !self.faulted && (resume || seek.is_none()) {
+            // Also covers replacement while the UI still owns the resume pair.
+            replacement.transport.rate_resume = inherited;
+        }
+        (cursor, resume)
     }
 
     /// Driver stream reconfiguration, including a same-rate device change.
@@ -700,7 +779,7 @@ impl Engine {
         transport.loop_override = self.transport.loop_override;
         transport.resolve_loop(Some(&plan));
         transport.position = sample;
-        transport.play_start = sample;
+        transport.play_start = self.transport.start_position(Some(&plan), sample);
         transport.playing = true;
         transport.fade_pos = transport.fade_len;
         self.transport = transport;

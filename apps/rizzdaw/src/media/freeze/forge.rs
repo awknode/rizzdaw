@@ -204,8 +204,9 @@ impl Media {
         doc: Arc<Document>,
         id: TrackId,
         project: PathBuf,
+        audio: &crate::audio::Audio,
     ) -> Result<(), String> {
-        let snapshot = doc.clone();
+        let snapshot = audio.forge_input(&doc);
         let worker = thread::Builder::new()
             .name("verify-forge".into())
             .spawn(move || vec![verify(&snapshot, id, &project).map_err(|e| (None, e))])

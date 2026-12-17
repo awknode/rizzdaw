@@ -50,6 +50,7 @@ struct Replacement {
     handle: EngineHandle,
     collector: Collector,
     config: EngineConfig,
+    transport: (rizz_core::Ticks, bool),
 }
 
 fn engine(rate: u32) -> Result<(Engine, Replacement), String> {
@@ -66,6 +67,7 @@ fn engine(rate: u32) -> Result<(Engine, Replacement), String> {
             handle,
             collector,
             config,
+            transport: (rizz_core::Ticks(0), false),
         },
     ))
 }
@@ -87,8 +89,9 @@ impl AudioRenderer for Renderer {
     // therefore needs neither a new engine nor a new plugin activation.
     fn prepare(&mut self, rate: u32, _: usize) {
         if self.engine.config().sample_rate != rate || self.engine.status().snapshot().fault_reset {
-            let next = engine(rate).map(|(new, parts)| {
-                self.engine = new;
+            let next = engine(rate).map(|(new, mut parts)| {
+                let retired = std::mem::replace(&mut self.engine, new);
+                parts.transport = retired.into_rate_change_transport(&mut self.engine);
                 parts
             });
             let _ = self.replacements.send(next);
@@ -161,6 +164,7 @@ impl Audio {
                 handle,
                 collector,
                 config,
+                ..
             },
         ) = engine(rate)?;
         let (tx, replacements) = mpsc::channel();
@@ -326,7 +330,6 @@ impl Audio {
     /// Poll off-RT. A rate change drops the old collector before host.poll(),
     /// so the host can re-activate the released processors at the new rate.
     pub fn poll(&mut self, doc: &Document) -> Result<bool, String> {
-        self.refresh_playback();
         self.io.poll();
         let mut lost = false;
         while let Some(event) = self.io.try_event() {
@@ -339,11 +342,18 @@ impl Audio {
             }
         }
         let old = self.status();
-        let mut changed = false;
+        let mut resume = None;
         while let Ok(replacement) = self.replacements.try_recv() {
-            self.adopt(replacement?);
-            changed = true;
+            let next = replacement?;
+            // Only the first replaced engine had the user's plan and FIFO.
+            resume.get_or_insert(next.transport);
+            if !lost && !old.fault_reset && matches!(self.recovery, Recovery::Ready) {
+                self.recover_prepared_transport();
+            }
+            self.adopt(next);
         }
+        self.refresh_playback();
+        let changed = resume.is_some();
         let fault = old.fault_reset && matches!(self.recovery, Recovery::Ready);
         if fault {
             self.cancel_playback();
@@ -361,17 +371,27 @@ impl Audio {
                 .iter()
                 .any(|c| matches!(c, TransportCmd::Seek(_)))
         {
-            let map =
-                ConstantTempoMap::new(doc.tempo(), old.sample_rate).map_err(|e| e.to_string())?;
-            self.transport(TransportCmd::Seek(
-                map.samples_to_ticks(Samples(old.position_samples)),
-            ));
+            let tick = match resume {
+                Some((tick, _)) if !fault => tick,
+                _ => ConstantTempoMap::new(doc.tempo(), old.sample_rate)
+                    .map_err(|e| e.to_string())?
+                    .samples_to_ticks(Samples(old.position_samples)),
+            };
+            // Restore the retired driver's position *before* newer commands
+            // waiting for this frame's flush. Otherwise a pending Stop can
+            // return to play_start only to be moved back to the rolling head.
+            self.transport(TransportCmd::Seek(tick));
+            if matches!(self.pending_transport.last(), Some(TransportCmd::Seek(_))) {
+                self.pending_transport.rotate_right(1);
+            }
         }
-        if changed
-            && old.playing
+        if matches!(resume, Some((_, true)))
             && !lost
             && !fault
-            && !self.pending_transport.contains(&TransportCmd::Stop)
+            && !self
+                .pending_transport
+                .iter()
+                .any(|cmd| matches!(cmd, TransportCmd::Stop | TransportCmd::Play))
         {
             self.transport(TransportCmd::Play);
         }
@@ -424,19 +444,29 @@ impl Audio {
         else {
             return Ok(true);
         };
-        match self.handle.transport(TransportCmd::Stop) {
-            Ok(()) => {
-                let mut pos = 0;
-                self.pending_transport.retain(|cmd| {
-                    let keep = pos > i || !matches!(cmd, TransportCmd::Play | TransportCmd::Stop);
-                    pos += 1;
-                    keep
-                });
-                Ok(true)
+        // No audible graph yet. Cancel Play through the last Stop, but
+        // keep Seek then Stop in order for the first plan. A retained
+        // automatic Seek after a forwarded Stop would overwrite play_start.
+        let forward = self.plan.is_some();
+        if forward {
+            match self.handle.transport(TransportCmd::Stop) {
+                Ok(()) => (),
+                Err(SinkError::QueueFull) => return Ok(false),
+                Err(e) => return Err(format!("Transport disconnected: {e:?}")),
             }
-            Err(SinkError::QueueFull) => Ok(false),
-            Err(e) => Err(format!("Transport disconnected: {e:?}")),
         }
+        let mut pos = 0;
+        self.pending_transport.retain(|cmd| {
+            let keep = pos > i
+                || match cmd {
+                    TransportCmd::Play => false,
+                    TransportCmd::Stop => !forward,
+                    _ => true,
+                };
+            pos += 1;
+            keep
+        });
+        Ok(true)
     }
 
     #[cfg(test)]
@@ -663,6 +693,8 @@ mod tests {
         PluginInstanceId, Rgb, Ticks,
     };
     use rizz_engine::ProcessorFactory;
+
+    mod replacement;
 
     // Inject faults on the synchronous fake callback only. Unwinding is not
     // RT-safe, and is intentionally outside normal allocation guard tests.
@@ -1060,14 +1092,24 @@ mod tests {
             }
         };
         seek(&mut audio);
-        // A path-only Save As must invalidate even a queued receipt.
-        audio
-            .flush_project(&doc, &host, Some(&path.with_file_name("Other.rizz")))
-            .unwrap();
+        // A path-only Save As must invalidate even a queued receipt, but
+        // reverify the requested seek without a second user command.
+        let other = path.with_file_name("Other.rizz");
+        std::fs::copy(&path, &other).unwrap();
+        audio.flush_project(&doc, &host, Some(&other)).unwrap();
         render();
         audio.poll(&doc).unwrap();
         assert!(Arc::ptr_eq(&original, audio.plan.as_ref().unwrap()));
-        seek(&mut audio);
+        assert!(audio.pending(), "Save As discarded the pending seek");
+        // A second save can finish while the replacement worker is running.
+        audio.save_forge_paths(&doc, &doc);
+        assert!(audio.pending(), "save completion discarded the retry");
+        let flush = |a: &mut Audio| a.flush_project(&doc, &host, Some(&other));
+        while audio.handle.prepared_capacity() {
+            assert!(Instant::now() < deadline);
+            flush(&mut audio).unwrap();
+            std::thread::yield_now();
+        }
         let actual = render();
         audio.poll(&doc).unwrap();
         assert_eq!(audio.status().position_samples, 6656);

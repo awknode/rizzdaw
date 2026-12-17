@@ -27,7 +27,7 @@ impl Session {
                 .to_owned();
             return self
                 .media
-                .freeze_forge(self.document().clone(), id, project);
+                .freeze_forge(self.document().clone(), id, project, &self.audio);
         }
         if frozen {
             let track = self.document().track(id).ok_or("Missing track")?;
