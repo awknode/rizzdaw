@@ -213,6 +213,19 @@ impl Audio {
         self.config.sample_rate
     }
 
+    /// Only describe the negotiated layout once the callback has installed
+    /// this document's plan. A pending edit can change the bus request.
+    pub fn plugin_key_refusal(&self, device: rizz_core::DeviceId) -> Option<&str> {
+        if self.rebuild || self.pages.preparing() || !matches!(self.recovery, Recovery::Ready) {
+            return None;
+        }
+        rizz_vm::parameter::telemetry::key_refusal(
+            self.plan.as_deref()?,
+            self.handle.installed_generation()?,
+            device,
+        )
+    }
+
     pub fn status(&self) -> EngineStatusSnapshot {
         let mut status = self.handle.status().snapshot();
         let backend = self.backend_status.snapshot();

@@ -950,22 +950,29 @@ fn dock_input(model: &Session, files: LibraryView) -> DockInput {
                     plugin_name,
                     instance,
                     ..
-                } => DeviceCardData {
-                    id,
-                    type_id: "clap".into(),
-                    title: if model.plugins.failed_restore(*instance) {
-                        format!("Restore failed: {plugin_name}")
+                } => {
+                    let (title, plugin_key_refusal) = if model.plugins.failed_restore(*instance) {
+                        (format!("Restore failed: {plugin_name}"), None)
                     } else if model.host().is_missing(*instance) {
-                        format!("Missing plugin: {plugin_name}")
+                        (format!("Missing plugin: {plugin_name}"), None)
                     } else {
-                        plugin_name.clone()
-                    },
-                    enabled: slot.enabled(),
-                    params: vec![],
-                    latency_samples: 0,
-                    compressor: None,
-                    key_peak: None,
-                },
+                        (
+                            plugin_name.clone(),
+                            model.audio.plugin_key_refusal(id).map(str::to_owned),
+                        )
+                    };
+                    DeviceCardData {
+                        id,
+                        type_id: "clap".into(),
+                        title,
+                        enabled: slot.enabled(),
+                        params: vec![],
+                        latency_samples: 0,
+                        compressor: None,
+                        key_peak: None,
+                        plugin_key_refusal,
+                    }
+                }
             };
             card.enabled = slot.enabled();
             card.latency_samples = plan.and_then(|p| p.device_latency(id)).unwrap_or_default();

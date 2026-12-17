@@ -560,6 +560,7 @@ mod tests {
             enabled: true,
             compressor: None,
             key_peak: None,
+            plugin_key_refusal: None,
             latency_samples: 0,
             params: equalizer::params()
                 .iter()

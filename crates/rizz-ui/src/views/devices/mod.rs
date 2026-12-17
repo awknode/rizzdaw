@@ -740,13 +740,6 @@ fn device_menu(
 fn plugin_placeholder(ui: &mut Ui, device: &DeviceCardData) {
     let rect = Rect::from_min_size(ui.cursor().min, Vec2::new(190.0, 74.0));
     let (_, response) = ui.allocate_exact_size(rect.size(), Sense::hover());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::Role::Pane,
-            device.enabled,
-            format!("{} plugin placeholder", device.title),
-        )
-    });
     ui.painter().rect(
         rect,
         RADIUS_PANEL,
@@ -754,6 +747,40 @@ fn plugin_placeholder(ui: &mut Ui, device: &DeviceCardData) {
         Stroke::new(1.0, STROKE),
         StrokeKind::Inside,
     );
+    if let Some(reason) = device.plugin_key_refusal.as_deref() {
+        let heading = "Sidechain unavailable";
+        let detail = "Main input only";
+        response.widget_info(|| {
+            WidgetInfo::labeled(
+                egui::Role::Pane,
+                device.enabled,
+                format!("{}: {heading}. {detail}. {reason}", device.title),
+            )
+        });
+        response.on_hover_text(reason);
+        ui.painter().text(
+            rect.center() - egui::vec2(0., 11.),
+            Align2::CENTER_CENTER,
+            heading,
+            theme::medium(theme::FONT_SMALL + 1.0),
+            theme::WARNING,
+        );
+        ui.painter().text(
+            rect.center() + egui::vec2(0., 10.),
+            Align2::CENTER_CENTER,
+            detail,
+            theme::body(theme::FONT_SMALL),
+            theme::TEXT,
+        );
+        return;
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Pane,
+            device.enabled,
+            format!("{} plugin placeholder", device.title),
+        )
+    });
     Icon::Plug.paint(
         ui,
         Rect::from_center_size(rect.center() + egui::vec2(-52.0, -8.0), Vec2::splat(22.0)),
@@ -781,6 +808,32 @@ mod tests {
     use super::*;
     use rizz_core::edit::DeviceTarget;
     use rizz_core::ids::TrackId;
+
+    #[test]
+    fn plugin_refusal_is_visible_without_hover_and_clears_on_recovery() {
+        let mut chain = FakeDeviceData::chain(DeviceTarget::Master, 42);
+        let add = DevicePickerEntry::clap("test", "Effect").add_command(chain.target, 0);
+        apply_command_to_data(&mut chain, &add);
+        let mut h = egui_kittest::Harness::builder()
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, card: &mut DeviceCardData| plugin_placeholder(ui, card),
+                chain.devices.remove(0),
+            );
+        for reason in [None, Some("Input 1 refused activation"), None] {
+            h.state_mut().plugin_key_refusal = reason.map(str::to_owned);
+            h.run_steps(2);
+            let painted = |label: &str| {
+                h.output()
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label))
+            };
+            assert_eq!(painted("Sidechain unavailable"), reason.is_some());
+            assert_eq!(painted("Main input only"), reason.is_some());
+            assert_eq!(painted("Hosted plugin"), reason.is_none());
+        }
+    }
 
     #[test]
     fn key_meter_rejects_stale_sources_and_preserves_silence() {
