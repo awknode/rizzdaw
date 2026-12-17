@@ -1234,6 +1234,7 @@ fn main() -> anyhow::Result<()> {
             !s.browser.work_active()
                 && !s.song.ctl.browser_import_active()
                 && !s.song.ctl.forge_edit_active()
+                && s.welcome.as_ref().is_none_or(|w| w.idle())
         })
         .modifier_keys()
         .on_placement(float::record_placement)

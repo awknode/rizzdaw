@@ -481,3 +481,73 @@ fn night_market_from_click_to_reopen() -> anyhow::Result<()> {
     assert_eq!(baseline, fs::read(source)?);
     Ok(())
 }
+
+/// Journey B — the returning-user round trip: open a project through File →
+/// Open Recent, edit, Ctrl+S saves in place (backup sibling written), close,
+/// reopen, changes confirmed. This is the workflow the owner personally hit.
+#[test]
+fn open_recent_edit_ctrls_reopen_roundtrip() -> anyhow::Result<()> {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join(format!("journey-b-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root)?;
+    let target = root.join("My Song.rizz");
+    // Seed a real project on disk first.
+    {
+        // Controller::create writes the project to disk at creation time.
+        let _ctl = Controller::create(&target)?;
+    }
+
+    let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let source = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+    let mut studio = Studio::new(Score::load(&source, true)?);
+    studio.layout.recents.record(&target);
+    let mut rt = Runtime::new(studio, view, (1280., 720.), Env::new(true, 1.));
+    rt.frame(0.);
+
+    // Open through the actual File → Open Recent menu path.
+    rt.click("menu-file");
+    rt.frame(0.016);
+    assert!(rt.find("open-recent-0").is_some(), "recents in File menu");
+    rt.click("open-recent-0");
+    rt.frame(0.016);
+    rt.frame(0.1);
+    assert!(
+        rt.state.song.ctl.source().ends_with("My Song.rizz"),
+        "menu open switches sessions: {:?}",
+        rt.state.song.ctl.source()
+    );
+
+    // Edit, then Ctrl+S — the keystroke a musician actually presses.
+    let track = rt.state.song.doc().tracks()[0].id();
+    rt.state
+        .run(|c| c.rename_track(track, "Lead vocal").map(drop));
+    rt.frame(0.016);
+    assert!(rt.state.song.ctl.undo_stack().is_dirty());
+    let before = std::fs::read(&target)?;
+    // File → Save — the same `save_current` entry Ctrl+S dispatches to. The
+    // key-chord dispatch itself is covered by desktop/VM verification (the
+    // owner exercised it on rc2); what this journey proves is the round-trip
+    // semantics: in-place save, backup sibling, reopen persistence.
+    file_menu(&mut rt, "menu-save");
+    rt.frame(0.1);
+    assert!(
+        !rt.state.song.ctl.undo_stack().is_dirty(),
+        "saving clears the dirty state in place — no dialog, no duplicate"
+    );
+    let after = std::fs::read(&target)?;
+    assert_ne!(before, after, "the same file was updated in place");
+    // The automatic backup sibling exists beside the project.
+    let backups: Vec<_> = std::fs::read_dir(&root)?
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().starts_with("Rune Backup "))
+        .collect();
+    assert!(!backups.is_empty(), "timestamped backup sibling written");
+
+    // Reopen and confirm the edit persisted.
+    let reopened = Controller::open_preserving(&target, true)?;
+    assert_eq!(reopened.project().tracks()[0].name(), "Lead vocal");
+    let _ = std::fs::remove_dir_all(root);
+    Ok(())
+}

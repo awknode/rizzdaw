@@ -42,6 +42,12 @@ impl State {
         self.peeks.get(path).and_then(Option::as_ref)
     }
 
+    /// No metadata work outstanding — captures and tests can rely on this
+    /// rather than guessing how many frames the queue needs.
+    pub fn idle(&self) -> bool {
+        self.queue.is_empty()
+    }
+
     /// One decode per tick: the UI stays live while a long list fills in.
     pub fn tick(&mut self) -> bool {
         let mut worked = false;
@@ -87,20 +93,30 @@ impl State {
 /// The demonstration projects, exe-adjacent in packaged layouts with the
 /// source tree as the development fallback — the same resolution as startup.
 pub fn demo_projects() -> Vec<(String, PathBuf, &'static str)> {
-    let base = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|d| d.join("examples")))
-        .filter(|d| d.is_dir())
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples"));
+    // Resolution must verify content, not just directories: cargo creates an
+    // empty target/debug/examples for example binaries, which must not shadow
+    // the real tree. Packaged layouts ship examples beside the executable;
+    // development runs fall back to the source tree.
+    let night_rel = Path::new("night-market").join("Night Market.rizz.json");
+    let candidates = [
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|d| d.join("examples"))),
+        Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples")),
+    ];
+    let base = candidates
+        .into_iter()
+        .flatten()
+        .find(|base| base.join(&night_rel).is_file());
     let mut out = Vec::new();
-    let night = base.join("night-market").join("Night Market.rizz.json");
-    if night.is_file() {
-        out.push((
-            "Night Market".to_string(),
-            night,
-            "The flagship listening-tour project — a full produced arrangement.",
-        ));
-    }
+    let Some(base) = base else {
+        return out;
+    };
+    out.push((
+        "Night Market".to_string(),
+        base.join(&night_rel),
+        "The flagship listening-tour project — a full produced arrangement.",
+    ));
     let glow = base.join("afterglow").join("Afterglow-Mix.rizz.json");
     if glow.is_file() {
         out.push((

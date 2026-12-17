@@ -97,7 +97,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
     };
     let step = &STEPS[state.step.min(STEPS.len() - 1)];
     let card_w = 460. * u;
-    let card_h = 190. * u;
+    let card_h = 214. * u;
     let x = (w - card_w) / 2.;
     let y = h - card_h - 120. * u;
 
@@ -186,4 +186,46 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
         .size(w, h)
         .key("tour-overlay")
         .child(card.absolute(x, y.max(40. * u)))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Score, Studio, view};
+    use rune::{Env, Runtime};
+
+    fn studio() -> Studio {
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let source = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+        Studio::new(Score::load(&source, true).expect("demo loads"))
+    }
+
+    #[test]
+    fn tour_advances_through_every_step_and_persists_completion() {
+        let mut s = studio();
+        s.tour = Some(crate::tour::State::new());
+        let mut rt = Runtime::new(s, view, (1280., 800.), Env::new(true, 1.));
+        rt.frame(0.);
+        assert!(rt.find("tour-overlay").is_some(), "tour must render");
+        let mut clicks = 0;
+        while rt.state.tour.is_some() && clicks < 20 {
+            rt.click("tour-next");
+            rt.frame(0.016);
+            clicks += 1;
+        }
+        assert_eq!(clicks, crate::tour::STEPS.len(), "one click per step");
+        assert!(rt.state.tour.is_none(), "tour completes");
+        assert!(rt.state.layout.tour_done, "completion persists in layout");
+    }
+
+    #[test]
+    fn tour_skip_dismisses_and_persists() {
+        let mut s = studio();
+        s.tour = Some(crate::tour::State::new());
+        let mut rt = Runtime::new(s, view, (1280., 800.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.click("tour-skip");
+        rt.frame(0.016);
+        assert!(rt.state.tour.is_none());
+        assert!(rt.state.layout.tour_done, "skipping is never punished");
+    }
 }
