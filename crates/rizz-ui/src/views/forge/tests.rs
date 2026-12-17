@@ -435,3 +435,24 @@ fn shared_scalar_slider_typed_value_keeps_precision() {
     h.run_steps(3);
     assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.625));
 }
+
+#[test]
+fn shared_scalar_slider_double_click_rail_resets_default() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(720., 160.))
+        .with_step_dt(0.01)
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, d: &mut Draft| {
+                scalar_slider(ui, d, "osc1.pos", "Position");
+            },
+            d,
+        );
+    h.run_steps(3);
+    h.get_by_label("Position · osc1.pos").click();
+    h.run_steps(1);
+    h.get_by_label("Position · osc1.pos").click();
+    h.run_steps(3);
+    assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.));
+}

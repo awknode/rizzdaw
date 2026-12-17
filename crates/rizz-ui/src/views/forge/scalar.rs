@@ -4,11 +4,18 @@ use crate::vm::forge::{
     Draft,
     control::{self, Gesture, Role, ScalarControl},
 };
-use egui::{Key, Response, Slider, SliderClamping, Ui};
+use egui::{Key, PointerButton, Response, Slider, SliderClamping, Ui};
 
 pub struct ScalarOutcome {
     pub response: Response,
     pub error: Option<String>,
+}
+
+fn rail_double_clicked(ui: &Ui, response: &Response, rail_width: f32) -> bool {
+    ui.input(|i| i.pointer.button_double_clicked(PointerButton::Primary))
+        && ui.input(|i| i.pointer.latest_pos()).is_some_and(|pos| {
+            response.rect.contains(pos) && pos.x <= response.rect.left() + rail_width
+        })
 }
 
 /// Render one continuous canonical Forge parameter as a normalized-position
@@ -30,18 +37,23 @@ pub fn scalar_slider(
     let previous_width = ui.spacing().slider_width;
     let available = ui.available_width();
     let compact = available < 340.;
-    ui.spacing_mut().slider_width = if compact {
+    let rail_width = if compact {
         (available - 96.).clamp(64., 160.)
     } else {
         (available - 180.).clamp(160., 420.)
     };
+    ui.spacing_mut().slider_width = rail_width;
     let editing_text = ui.ctx().text_edit_focused();
-    let key_delta = ui.input(|i| {
+    let (key_delta, reset_key) = ui.input(|i| {
         let presses = |key| i.num_presses(key) as f64;
         let arrows = presses(Key::ArrowUp) + presses(Key::ArrowRight)
             - presses(Key::ArrowDown)
             - presses(Key::ArrowLeft);
-        arrows * if i.modifiers.shift { 0.1 } else { 1. }
+        let fine = if i.modifiers.shift { 0.1 } else { 1. };
+        (
+            arrows * fine,
+            i.num_presses(Key::Home) + i.num_presses(Key::Delete) > 0,
+        )
     });
     let response = ui.add(
         Slider::new(&mut x, 0.0..=1.0)
@@ -66,7 +78,7 @@ pub fn scalar_slider(
     );
     let mut error = None;
     let focused_keys = response.has_focus() && !editing_text;
-    let gesture = if response.double_clicked() {
+    let gesture = if rail_double_clicked(ui, &response, rail_width) || (focused_keys && reset_key) {
         Some(Gesture::Reset)
     } else if focused_keys && key_delta != 0. {
         Some(Gesture::Step(key_delta))
