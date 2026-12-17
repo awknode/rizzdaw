@@ -216,12 +216,20 @@ def verify(args):
     available = build_steps(args, output_dir)
     selected = selected_steps(args, available)
     selected_names = {name for name, _ in selected}
+    compare_missing_input = ("manifest-compare" in selected_names and
+                             ("manifest-archive" not in selected_names or
+                              "manifest-tree" not in selected_names))
+    if compare_missing_input:
+        selected = [(name, command) for name, command in selected if name != "manifest-compare"]
+        selected_names.remove("manifest-compare")
     checks = []
     for name, command in selected:
         checks.append(run_step(name, command, output_dir, args.timeout))
     for name in sorted((DEFAULT_STEPS | OPTIONAL_STEPS) - selected_names):
         reason = "not requested"
-        if name == "version" and not args.source_root:
+        if name == "manifest-compare" and compare_missing_input:
+            reason = "requires both manifest-archive and manifest-tree steps"
+        elif name == "version" and not args.source_root:
             reason = "requires --source-root"
         elif name == "smoke-cli" and not args.run_smoke:
             reason = "requires --run-smoke because it executes packaged binaries"
