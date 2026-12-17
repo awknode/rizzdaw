@@ -293,7 +293,7 @@ def audit(path, profile):
     ):
         for name in alternatives:
             entry = paths.get(name)
-            if entry:
+            if entry and not entry.link:
                 executables[logical] = {
                     "path": entry.path,
                     "size": entry.size,
