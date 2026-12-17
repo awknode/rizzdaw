@@ -3,6 +3,8 @@
 
 #[path = "../studio/dock.rs"]
 mod dock;
+#[path = "../studio/fit.rs"]
+mod fit;
 #[path = "../studio/float.rs"]
 mod float;
 #[cfg(test)]
@@ -129,6 +131,8 @@ pub struct Studio {
     layout: layout::Layout,
     /// Live handles of open floating windows, keyed by panel; runtime-only.
     float_handles: std::collections::HashMap<&'static str, rune::WindowHandle>,
+    /// Startup work-area fit; runtime-only, evaluated once.
+    fit: fit::State,
     cursor: Live<[f32; 2]>,
     readout: LiveText,
     viewport: Cell<(f32, f32, f32)>,
@@ -216,6 +220,7 @@ impl Studio {
             zoom: 1,
             layout,
             float_handles: std::collections::HashMap::new(),
+            fit: fit::State::default(),
             cursor: Live::new([0., 0.]),
             readout: LiveText::new("001.1    /    – dB"),
             viewport: Cell::default(),

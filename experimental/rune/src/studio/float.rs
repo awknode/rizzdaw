@@ -85,7 +85,7 @@ impl Panel {
             Panel::Browser => s.layout.placement_browser = placement,
         }
     }
-    fn from_window_key(key: Option<&str>) -> Option<Panel> {
+    pub(crate) fn from_window_key(key: Option<&str>) -> Option<Panel> {
         Panel::all().into_iter().find(|p| Some(p.key()) == key)
     }
 }
@@ -121,6 +121,7 @@ fn decode_placement(s: super::layout::SavedPlacement) -> rune::WindowPlacement {
 /// `on_placement` for every window of the app: remembers where each window was,
 /// keyed by the shared-window key (the main window is anything without one).
 pub fn record_placement(s: &mut Studio, placement: rune::WindowPlacement, tx: &mut Tx) -> bool {
+    super::fit::on_placement(s, &placement, tx);
     let saved = encode_placement(placement);
     if let Some(panel) = Panel::from_window_key(tx.window_key()) {
         panel.set_placement(s, Some(saved));
