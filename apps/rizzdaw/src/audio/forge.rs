@@ -39,7 +39,7 @@ impl super::Audio {
 
     pub(crate) fn save_forge_paths(&mut self, editor: &Document, saved: &Document) {
         self.forge.job = None;
-        self.cancel_playback();
+        self.rebase_native_playback();
         // A saved wrapper can be absent after Undo and reachable by Redo.
         // Don't pin its history entry or retain links from discarded edits.
         self.forge

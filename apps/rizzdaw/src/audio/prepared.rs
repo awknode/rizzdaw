@@ -45,12 +45,13 @@ pub(super) struct Replay {
     generation: Option<u64>,
     blocked: bool,
     interrupted: bool,
+    rebase: Option<Arc<Document>>,
     native: Option<Arc<Native>>,
     worker: Option<mpsc::Receiver<Result<Observed, SeekError>>>,
     ready: Option<Observed>,
     receipt: Option<(PlaybackReceipt, bass::Readings)>,
-    // Original commands may be retried on admission failure or a rate
-    // switch, never after a user cancellation or callback acceptance.
+    // Original commands may be retried on admission failure, Save As or a
+    // rate switch, never after a user cancellation or callback acceptance.
     fallback: Vec<TransportCmd>,
 }
 
@@ -130,15 +131,35 @@ impl Audio {
     }
 
     pub(crate) fn cancel_playback(&mut self) {
-        self.exact.interrupted = false;
         self.settle_playback();
+        self.exact.rebase = None;
+        self.exact.fallback.clear();
+        self.invalidate_preparation();
+    }
+
+    fn invalidate_preparation(&mut self) {
+        self.exact.interrupted = false;
         self.handle.cancel_prepared();
         self.exact.revision = self.exact.revision.wrapping_add(1);
         self.exact.ready = None;
         self.exact.native = None;
-        self.exact.fallback.clear();
         // Keep the receiver until the cancelled worker exits. Rapid scrubs
         // cannot start an unbounded number of simultaneous compiles.
+    }
+
+    /// Only native replay depends on saved media locations. Settle first so
+    /// a callback that already installed the plan never gets a second seek.
+    pub(super) fn rebase_native_playback(&mut self) {
+        if self.exact.native.is_none() {
+            return;
+        }
+        self.settle_playback();
+        // Keep the request interruptible by Stop, edits and newer scrubs
+        // while the single worker finishes with the obsolete paths.
+        if let Some(native) = &self.exact.native {
+            self.exact.rebase = Some(native.document.clone());
+            self.invalidate_preparation();
+        }
     }
 
     /// At rate replacement the old consumer has already stopped. A worker
@@ -197,13 +218,12 @@ impl Audio {
         project: Option<&Path>,
     ) -> Result<bool, String> {
         // Save As can change the relative base without an editor generation.
-        if self
-            .exact
-            .native
-            .as_ref()
-            .is_some_and(|n| Some(n.project.as_path()) != project || n.document.as_ref() != doc)
-        {
-            self.cancel_playback();
+        if let Some(native) = &self.exact.native {
+            if native.document.as_ref() != doc || project.is_none() {
+                self.cancel_playback();
+            } else if Some(native.project.as_path()) != project {
+                self.rebase_native_playback();
+            }
         }
         self.refresh_playback();
         if let Some(rx) = &self.exact.worker {
@@ -217,7 +237,7 @@ impl Audio {
                 Ok(result) => result,
             };
             self.exact.worker = None;
-            if !self.exact.fallback.is_empty() {
+            if self.exact.rebase.is_none() && !self.exact.fallback.is_empty() {
                 match result {
                     Ok(ready) => self.exact.ready = Some(ready),
                     Err(SeekError::Stale) => {
@@ -238,6 +258,15 @@ impl Audio {
                         return Ok(false);
                     }
                 }
+            }
+        }
+        if let Some(original) = self.exact.rebase.take() {
+            // Discard even a successful result from the previous base. Only
+            // the new request below may verify and publish the saved paths.
+            if self.pending_transport.is_empty() && project.is_some() && original.as_ref() == doc {
+                self.pending_transport = std::mem::take(&mut self.exact.fallback);
+            } else {
+                self.exact.fallback.clear();
             }
         }
         if self.exact.ready.is_some() && !self.handle.prepared_capacity() {
