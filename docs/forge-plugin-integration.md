@@ -258,7 +258,7 @@ Not complete; these remain release blockers or later-milestone items:
   release documentation are not done; macOS is not built. A local packaging
   assembler exists, but it only lays out/hash-stamps supplied binaries and does
   not constitute host validation;
-- CLAP feasibility/implementation has not started.
+- CLAP implementation has not started; `docs/forge-clap-adapter-plan.md` records the feasibility decision, extraction prerequisite and implementation gates.
 
 ## Editor adapter boundary
 
