@@ -42,10 +42,16 @@ and add the following tracked inputs at their repository-relative paths:
   The last is the pack guide linked from `styles.md`. No additional genres.
 
 Create parent directories and fail on missing inputs. Keep the CLI beside
-the desktop executable for first-run and browser creation. Keep the tracked
-factory catalogue and media; Forge presets already compile into the binaries
-via `crates/rizz-dsp/src/forge/presets/mod.rs`. When copying the tracked
-factory tree, explicitly exclude `examples/factory/generate.py`,
+the desktop executable for first-run and browser creation. For the Rune
+candidate, build `studio` from the independent `experimental/rune` workspace
+with `--locked` (and `--offline` when requested), a dedicated target dir, and
+an explicit target-triple output contract: either pass `--target <triple>` and
+copy that exact triple-specific output or reject `CARGO_BUILD_TARGET`/config
+target overrides. Never copy from a caller-redirected or stale default target.
+Install `studio.exe` beside the legacy desktop executable and CLI. Keep the
+tracked factory catalogue and media; Forge presets already compile into the
+binaries via `crates/rizz-dsp/src/forge/presets/mod.rs`. When copying the
+tracked factory tree, explicitly exclude `examples/factory/generate.py`,
 `examples/factory/score.py` and `examples/factory/sound.py`. Do not copy style
 generators/checkers/tests (`examples/styles/*.py` and
 `examples/styles/dubstep/*.py`), other source generators, local renders,
@@ -53,11 +59,20 @@ caches or developer evidence. Mark repository-only references as such in
 release copy; review Forge's development-preview wording and use the extracted
 root as the example working directory.
 
+Root `cargo about generate --workspace` does not cover the independent Rune
+workspace or its pinned git dependency graph. Generate separate Studio/Rune
+notices for the real Windows target and merge or ship them beside the root
+notices. This is blocked until the owner decides whether `clipboard-win 5.5.0`
+and `error-code 3.4.0` may ship under BSL-1.0. If approved, include both crate
+notices and the full Boost Software License 1.0 terms; the clipboard archive
+lacks a LICENSE file, so use the exact upstream license at the `.cargo_vcs_info`
+revision and retain its hash evidence.
+
 ## Affected crates and tasks
 
-Desktop and CLI distribution (`rizzdaw`, `rizzdaw-cli`), offline documentation,
-factory browser, and the 0.9.1 release handoff. Versioning, signing, notices
-and publication stay with the integrator.
+Desktop and CLI distribution (`studio`, `rizzdaw`, `rizzdaw-cli`), offline
+documentation, factory browser, and the 0.9.1 release handoff. Versioning,
+signing, notice-policy approval and publication stay with the integrator/owner.
 
 ## Compatibility impact
 
@@ -88,9 +103,9 @@ change; no persistence migration (R-FILE-04). Preserve `-NoticesOnly`.
    extracted trees can be compared byte-for-byte at the payload level.
 5. For a trusted extraction, run `py -3 -B docs/handoff/smoke_091_cli.py <extracted-root>`
    from the checkout with Python 3.12+ (extensible PCM support). This runs
-   the asset checks and requires distinct desktop and CLI executables beside
-   each other (x64 PE on Windows, executable x86-64 ELF on Linux). Retain
-   both printed SHA-256 values. Header checks do not establish authenticity
+   the asset checks and requires distinct desktop, CLI and Studio executables
+   beside each other (x64 PE on Windows, executable x86-64 ELF on Linux). Retain
+   all printed SHA-256 values. Header checks do not establish authenticity
    or launch the desktop. The smoke verifies the CLI version, 128 unique
    Forge presets including 48 macro presets, and `style --check` and
    `style --generate DIR --seed 7` for both directory packs. It checks

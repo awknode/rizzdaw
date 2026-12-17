@@ -3,12 +3,12 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-17T20:14:33Z",
+    "generated_utc": "2026-12-17T20:42:02Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
-    "candidate_source_revision": null,
-    "candidate_tree": null,
-    "intended_frontend": "Pending \u2014 Windows integrator decision; Rune is a candidate input but no release frontend is selected",
+    "candidate_source_revision": "f539c3775567bda360e7b4dc5efef6d81eb24258",
+    "candidate_tree": "068bb5ab00f4d80a39f4a2d0ca483b1f0f9e2c79",
+    "intended_frontend": "Rune \u2014 declared for candidate f539c377; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
     "supported_operating_systems": [
       "Windows 10/11 x64 \u2014 intended packaged target, verification pending",
       "Linux x86-64 \u2014 tested from source, not a packaged verified 0.9.1 target",
@@ -165,7 +165,7 @@
       "status": "in_progress",
       "owner": "Windows integrator",
       "branch_revision": "task/windows-rune-nl1 \u00b7 70929f6aad7bcaad0995f3bd1302e1b260cbaf1c",
-      "include_decision": "Pending; frontend and candidate revision not selected",
+      "include_decision": "Rune selected for active candidate f539c377; visual/license/package acceptance remains open",
       "evidence": [
         {
           "label": "tree_check remediation at a34b1316",
@@ -240,22 +240,32 @@
       "status": "in_progress",
       "owner": "Linux coordinator",
       "branch_revision": "task/091-forge-save-as \u00b7 bcaeda37fe6094c17160997471f6858061c53f94",
-      "include_decision": "Expected release input; final integration decision pending",
+      "include_decision": "Included in active candidate f539c377; focused native save/playback evidence passed, interactive Collect verification remains separate",
       "evidence": [
         {
           "label": "Windows cloud scripted 3/3 result",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7815916280"
+        },
+        {
+          "label": "native MSVC save/playback 3/3 at 4fb31c19",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816987998"
+        },
+        {
+          "label": "native MSVC save-guard 4/4 at 04789fa5",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7818964135"
         }
       ]
     },
     {
       "id": "transport-recovery-091",
       "title": "Transport recovery across device-rate replacement",
-      "status": "in_progress",
+      "status": "passed",
       "owner": "Linux coordinator",
       "branch_revision": "task/091-transport-recovery \u00b7 3c40147587ab542ff9183dd1e73e3717b0cb7f62",
-      "include_decision": "Expected release input; final integration decision pending",
+      "include_decision": "Included in active candidate f539c377; isolated native MSVC verification passed",
       "evidence": [
         {
           "label": "expanded transport verification request",
@@ -266,6 +276,11 @@
           "label": "Windows Verification claim",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816605072"
+        },
+        {
+          "label": "native MSVC transport recovery 17/17 at 3c401475",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816868169"
         }
       ]
     },
@@ -291,6 +306,31 @@
           "label": "current Forge integration contract",
           "type": "repository",
           "url": "https://github.com/mojomast/rizzdaw/blob/fb6638705d4abb16f6aa50668c73f6fef87a1f18/docs/forge-plugin-integration.md"
+        }
+      ]
+    },
+    {
+      "id": "integration-candidate-091",
+      "title": "Declared 0.9.1 Rune integration candidate",
+      "status": "in_progress",
+      "owner": "Windows integrator",
+      "branch_revision": "task/091-integration \u00b7 f539c3775567bda360e7b4dc5efef6d81eb24258",
+      "include_decision": "Active candidate; supersedes 3bfdf0a5 and c02b61eb; full verification and packaging evidence pending",
+      "evidence": [
+        {
+          "label": "candidate respin declaration",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819802003"
+        },
+        {
+          "label": "Linux composition review",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819845207"
+        },
+        {
+          "label": "active candidate coordination",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091"
         }
       ]
     }
@@ -343,7 +383,7 @@
   "artifact_requirements": [
     {
       "id": "artifact-desktop-cli",
-      "title": "Desktop and CLI executables are present, distinct and executable from the same directory",
+      "title": "Rune Studio, legacy desktop and CLI executables are present, distinct and executable from the same directory",
       "gate_type": "existing_gate",
       "status": "pending",
       "owner": "Windows integrator",
@@ -352,6 +392,11 @@
           "label": "0.9.0 install contract",
           "type": "artifact",
           "url": "https://github.com/mojomast/rizzdaw/releases/tag/v0.9.0"
+        },
+        {
+          "label": "Rune packaging inclusion",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/commit/c02b61ebfb429f2e4edcc5fa3dfc77a17da83b99"
         }
       ]
     },
@@ -434,7 +479,7 @@
       "id": "artifact-version-consistency",
       "title": "Workspace, CLI, desktop, release notes, manifest and archive names all report 0.9.1",
       "gate_type": "existing_gate",
-      "status": "failed",
+      "status": "in_progress",
       "owner": "Windows integrator",
       "evidence": [
         {
@@ -456,6 +501,16 @@
           "label": "pre-bump local check fails as expected",
           "type": "local",
           "reference": "python3 -B docs/handoff/check_release_version.py 0.9.1 --root . exited 1 with workspace/desktop/cli source versions at 0.9.0"
+        },
+        {
+          "label": "Linux lockfile composition review",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819845207"
+        },
+        {
+          "label": "candidate respin declaration",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819802003"
         }
       ]
     },
@@ -527,13 +582,18 @@
       "id": "verify-windows-full-gate",
       "title": "Full native Windows repository gate passes on the selected candidate",
       "gate_type": "existing_gate",
-      "status": "pending",
+      "status": "in_progress",
       "owner": "Windows Verification Agent",
       "evidence": [
         {
           "label": "required gate in Windows verification guide",
           "type": "repository",
           "url": "https://github.com/mojomast/rizzdaw/blob/23ace27e9bb7c2f52fcb9fc8d65970cfefa3d063/docs/handoff/windows-verification.md"
+        },
+        {
+          "label": "candidate respin gate request",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819802003"
         }
       ]
     },
@@ -595,9 +655,9 @@
     },
     {
       "id": "verify-transport-recovery",
-      "title": "Expanded transport recovery pin passes 17/17 on native Windows MSVC",
+      "title": "Expanded transport recovery pin passed 17/17 on native Windows MSVC",
       "gate_type": "existing_gate",
-      "status": "in_progress",
+      "status": "passed",
       "owner": "Windows Verification Agent",
       "evidence": [
         {
@@ -609,6 +669,11 @@
           "label": "Windows Verification claim",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816605072"
+        },
+        {
+          "label": "native MSVC transport recovery 17/17 at 3c401475",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816868169"
         }
       ]
     },
@@ -616,13 +681,18 @@
       "id": "verify-save-collect-interactive",
       "title": "Interactive moved-project, Save As, Collect, Undo/Redo, offline-media and trusted-open checks pass on Windows desktop",
       "gate_type": "existing_gate",
-      "status": "pending",
+      "status": "in_progress",
       "owner": "Windows integrator",
       "evidence": [
         {
           "label": "scripted 3/3 passed but manual sequence remains open",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7815916280"
+        },
+        {
+          "label": "integrator interactive verification and delegation",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819684200"
         }
       ]
     },
@@ -689,6 +759,25 @@
           "path": "docs/handoff/091-readiness.json"
         }
       ]
+    },
+    {
+      "id": "verify-rune-save-transport",
+      "title": "Rune Studio/controller Save, Save As and Collect during playback with pending Seek plus Stop and reopen pass on Windows",
+      "gate_type": "existing_gate",
+      "status": "pending",
+      "owner": "Windows Verification Agent",
+      "evidence": [
+        {
+          "label": "Linux Rune save-matrix request",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819845207"
+        },
+        {
+          "label": "active candidate coordination",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091"
+        }
+      ]
     }
   ],
   "dependencies": [
@@ -708,6 +797,30 @@
           "label": "deny policy",
           "type": "repository",
           "path": "deny.toml"
+        }
+      ]
+    },
+    {
+      "id": "dep-rune-independent-inventory",
+      "title": "Machine-readable Windows dependency/license inventories exist for the root binaries and independent Rune Studio graph",
+      "gate_type": "recommendation",
+      "status": "passed",
+      "owner": "Release Engineering Agent",
+      "evidence": [
+        {
+          "label": "root candidate inventory",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-f539-dependency-inventory.md"
+        },
+        {
+          "label": "Rune candidate inventory",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-f539-rune-dependency-inventory.md"
+        },
+        {
+          "label": "Rune BSL license review",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-f539-rune-license-review.md"
         }
       ]
     },
@@ -732,15 +845,30 @@
     },
     {
       "id": "dep-cargo-about",
-      "title": "cargo about notices cover the shipping dependency graph and required crates",
+      "title": "cargo-about notices cover the shipping root graph and independent Rune Studio graph",
       "gate_type": "existing_gate",
-      "status": "pending",
+      "status": "failed",
       "owner": "Windows integrator",
       "evidence": [
         {
-          "label": "package script notice generation",
+          "label": "Rune cargo-about BSL finding",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819684200"
+        },
+        {
+          "label": "packaging target and Rune notice review",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819518471"
+        },
+        {
+          "label": "root package script notice generation",
           "type": "repository",
           "path": "scripts/package.ps1"
+        },
+        {
+          "label": "Rune BSL license review",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-f539-rune-license-review.md"
         }
       ]
     },
@@ -794,12 +922,17 @@
       "gate_type": "recommendation",
       "status": "failed",
       "owner": "Windows integrator",
-      "impact": "Ships development-only generator code and unnecessary scipy/numpy assumptions in the user package; must not carry forward into 0.9.1",
+      "impact": "Released 0.9.0 was contaminated, and static inspection of f539c377 shows the packaging script still copies every tracked examples/factory entry without excluding the generators",
       "evidence": [
         {
           "label": "local audit of released 0.9.0 ZIP",
           "type": "local",
           "path": "docs/evidence/091-release-tree-audit.md"
+        },
+        {
+          "label": "active-candidate static packaging inspection",
+          "type": "local",
+          "reference": "f539c377 scripts/package.ps1 still copies entries from git ls-files -- examples/factory without filtering generate.py, score.py or sound.py"
         }
       ]
     },
@@ -969,79 +1102,94 @@
   "release_blockers": [
     {
       "id": "candidate-not-selected",
-      "title": "No 0.9.1 frontend, integration commit or candidate tree is selected",
+      "title": "Windows integrator declared the active candidate revision and tree",
       "gate_type": "existing_gate",
-      "status": "blocked",
+      "status": "passed",
       "owner": "Windows integrator",
-      "impact": "No authoritative artifact can be built or verified",
-      "recommended_resolution": "Windows integrator publishes the intended frontend, source revision, merge parents/tree and included-feature decision",
-      "required_verification": "Release Engineering records the exact commit/tree and all verification is tied to it",
+      "impact": "Candidate selection exists; correctness and verification are tracked separately",
+      "recommended_resolution": "None for selection; keep f539c377/tree pinned until a verified superseding candidate is explicitly declared",
+      "required_verification": "Candidate declaration evidence retained",
       "evidence": [
         {
-          "label": "ownership map says no RC selected",
-          "type": "repository",
-          "url": "https://github.com/mojomast/rizzdaw/blob/task/091-team-handoff/docs/handoff/091-ownership.md"
+          "label": "candidate respin declaration",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819802003"
+        },
+        {
+          "label": "Linux composition review",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819845207"
         }
       ]
     },
     {
       "id": "version-not-bumped",
-      "title": "Workspace and packaged CLI version are not yet 0.9.1",
+      "title": "Workspace, application and independent internal lock versions are bumped to 0.9.1 in the candidate",
       "gate_type": "existing_gate",
-      "status": "blocked",
+      "status": "passed",
       "owner": "Windows integrator",
-      "impact": "Candidate fails the release smoke version check before other validation",
-      "recommended_resolution": "Integrator applies the release version bump in the selected candidate",
-      "required_verification": "rizzdaw-cli --version reports rizzdaw-cli 0.9.1 from the extracted package",
+      "impact": "Version-source defect is resolved in the candidate composition; packaged artifact names remain separately unverified",
+      "recommended_resolution": "None for source versions; verify artifact/version names after packaging",
+      "required_verification": "Linux composition evidence confirms root/Rune/perf/journeys lock sets at 0.9.1",
       "evidence": [
         {
-          "label": "pre-bump staging correctly failed the version check",
-          "type": "reported",
-          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7813490841"
-        },
-        {
-          "label": "version consistency checker",
+          "label": "workspace version bump",
           "type": "repository",
-          "path": "docs/handoff/check_release_version.py"
+          "url": "https://github.com/mojomast/rizzdaw/commit/626d849e81dd785fdc0dab83a98ecdcac5ded1eb"
         },
         {
-          "label": "pre-bump local check fails as expected",
-          "type": "local",
-          "reference": "python3 -B docs/handoff/check_release_version.py 0.9.1 --root . exited 1 with workspace/desktop/cli source versions at 0.9.0"
+          "label": "Linux lockfile composition review",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819845207"
+        },
+        {
+          "label": "active candidate coordination",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091"
         }
       ]
     },
     {
       "id": "package-script-not-updated",
-      "title": "Integrator-owned package script has not yet applied the 0.9.1 content CR or excluded development generators",
+      "title": "Packaging script is updated but still needs corrected-target and contamination closure",
       "gate_type": "recommendation",
-      "status": "blocked",
+      "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "Release ZIP would miss user-facing 0.9.1 assets and repeat the 0.9.0 generator contamination",
-      "recommended_resolution": "Apply or consciously reject CR-draft-091-package and add generator exclusions; keep root/scripts ownership with integrator",
-      "required_verification": "audit_release_tree.py, check_091_assets.py and smoke_091_cli.py pass on the exact extracted ZIP",
+      "impact": "The package can include the wrong Studio bytes under target overrides and still carries factory source generators; independent Rune notices are incomplete",
+      "recommended_resolution": "Set or reject Studio target overrides explicitly, exclude development generators, and resolve the independent Rune notice policy before packaging",
+      "required_verification": "Static script review plus extracted-package audit, smoke test and content-addressed manifest on the exact candidate",
       "evidence": [
         {
-          "label": "draft packaging CR",
+          "label": "initial Rune asset packaging",
           "type": "repository",
-          "path": "docs/changes/CR-draft-091-package.md"
+          "url": "https://github.com/mojomast/rizzdaw/commit/c02b61ebfb429f2e4edcc5fa3dfc77a17da83b99"
         },
         {
-          "label": "0.9.0 audit found generator scripts",
-          "type": "local",
-          "path": "docs/evidence/091-release-tree-audit.md"
+          "label": "locked dedicated Rune packaging build",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/commit/f539c3775567bda360e7b4dc5efef6d81eb24258"
+        },
+        {
+          "label": "packaging target and Rune notice review",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819518471"
+        },
+        {
+          "label": "active candidate coordination",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091"
         }
       ]
     },
     {
       "id": "windows-candidate-gate-missing",
-      "title": "No selected candidate has passed the full native Windows gate and fault-injection suite",
+      "title": "Active candidate f539c377 has not passed the full native Windows gate and fault-injection suite",
       "gate_type": "existing_gate",
-      "status": "blocked",
+      "status": "in_progress",
       "owner": "Windows Verification Agent",
       "impact": "Release cannot be considered publication-ready",
-      "recommended_resolution": "Run scripts/check.ps1 and cargo test --locked -p rizz-persist --features fault-injection on the exact integrated candidate",
-      "required_verification": "Pinned Windows report with commit/tree, toolchain, commands, exits and pass/fail/ignored counts",
+      "recommended_resolution": "Windows Verification completes scripts/check.ps1, fault-injection, workspace tests, Studio bin tests and transport/save workflows on exact commit f539c377/tree 068bb5ab",
+      "required_verification": "Pinned Windows report with commit/tree, toolchain, commands, exits and pass/fail/ignored counts; do not carry forward 3bfdf0a5 results",
       "evidence": [
         {
           "label": "Windows verification first assignments",
@@ -1052,34 +1200,49 @@
           "label": "native Windows verification results",
           "type": "repository",
           "url": "https://github.com/mojomast/rizzdaw/blob/70929f6aad7bcaad0995f3bd1302e1b260cbaf1c/docs/handoff/nl1-windows-verification-results.md"
+        },
+        {
+          "label": "candidate respin gate request",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819802003"
+        },
+        {
+          "label": "active candidate coordination",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091"
         }
       ]
     },
     {
       "id": "expanded-transport-windows-pending",
-      "title": "Expanded transport recovery pin 3c401475 still needs native MSVC execution",
+      "title": "Expanded transport recovery pin 3c401475 passed native MSVC execution",
       "gate_type": "existing_gate",
-      "status": "in_progress",
+      "status": "passed",
       "owner": "Windows Verification Agent",
-      "impact": "Audio reliability fixes are not release-verified on Windows",
-      "recommended_resolution": "Complete the already claimed isolated 17-case MSVC run",
-      "required_verification": "17/17 replacement tests including delayed paged case, plus physical-device follow-up by integrator",
+      "impact": "Isolated audio reliability fix is verified on Windows; physical-device follow-up remains under manual/hardware acceptance",
+      "recommended_resolution": "None for the isolated pin; retain integrated candidate gate coverage",
+      "required_verification": "17/17 replacement tests including delayed paged case passed on native x64 MSVC",
       "evidence": [
         {
           "label": "Windows Verification claim",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816605072"
+        },
+        {
+          "label": "native MSVC transport recovery 17/17 at 3c401475",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816868169"
         }
       ]
     },
     {
       "id": "manual-desktop-hardware-open",
-      "title": "Interactive Save As/Collect, physical audio switching, mixed-DPI scaling and real-speaker listening remain unverified",
+      "title": "Interactive Collect, physical audio switching, mixed-DPI scaling and real-speaker listening remain unverified",
       "gate_type": "existing_gate",
-      "status": "blocked",
+      "status": "in_progress",
       "owner": "Windows integrator",
       "impact": "Headless and scripted evidence cannot establish these desktop/hardware behaviors",
-      "recommended_resolution": "Windows integrator performs the remaining manual checklist on the selected candidate, including mixed-DPI displays; preserve the partial multi-monitor evidence separately",
+      "recommended_resolution": "Cover the remaining interactive/hardware matrix on the selected candidate; do not duplicate owner-verified traversal, docking, export and Save As continuity evidence",
       "required_verification": "Dated interactive evidence with project copies, device rates, display scale and artifacts preserved",
       "evidence": [
         {
@@ -1091,6 +1254,11 @@
           "label": "J8 multi-monitor evidence",
           "type": "repository",
           "url": "https://github.com/mojomast/rizzdaw/blob/70929f6aad7bcaad0995f3bd1302e1b260cbaf1c/docs/evidence/nl1-windows/j8-multimonitor.md"
+        },
+        {
+          "label": "integrator interactive verification and delegation",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819684200"
         }
       ]
     },
@@ -1107,12 +1275,12 @@
     },
     {
       "id": "rune-visual-keyboard-open",
-      "title": "Conditional Rune visual/keyboard acceptance awaits native verification of focus remediation",
+      "title": "Conditional Rune visual acceptance awaits GPU review and owner decision",
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows integrator",
       "impact": "Blocks Rune as release frontend unless fixed or another frontend is selected",
-      "recommended_resolution": "Verify forward/reverse Notes traversal, composite focus behavior and the seven GPU differences at the current Rune pin, or explicitly choose another frontend/owner acceptance",
+      "recommended_resolution": "Resolve or explicitly accept/re-baseline the seven GPU differences on the selected candidate; retain existing forward/reverse traversal evidence",
       "required_verification": "Native Windows capture/tree_check, snapshot and keyboard evidence on the selected candidate",
       "evidence": [
         {
@@ -1139,6 +1307,48 @@
           "label": "native Windows verification results",
           "type": "repository",
           "url": "https://github.com/mojomast/rizzdaw/blob/70929f6aad7bcaad0995f3bd1302e1b260cbaf1c/docs/handoff/nl1-windows-verification-results.md"
+        },
+        {
+          "label": "integrator interactive verification and delegation",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819684200"
+        },
+        {
+          "label": "active candidate coordination",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091"
+        }
+      ]
+    },
+    {
+      "id": "rune-license-policy-open",
+      "title": "Independent Rune dependency license policy and notices are unresolved",
+      "gate_type": "existing_gate",
+      "status": "blocked",
+      "owner": "Owner / Windows integrator",
+      "impact": "cargo-about cannot currently produce complete Rune notices because clipboard-win 5.5.0 and error-code 3.4.0 are BSL-1.0 and outside the accepted policy",
+      "recommended_resolution": "Owner decides whether to approve BSL-1.0 for these two crates; if approved, add the independent Rune policy and include both notices plus full license terms in the package evidence/notices",
+      "required_verification": "Independent Rune cargo-about/notices generation succeeds for the real Studio Windows target and the extracted package contains complete notices",
+      "evidence": [
+        {
+          "label": "Rune licensing finding",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819684200"
+        },
+        {
+          "label": "owner policy recommendation",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091"
+        },
+        {
+          "label": "license identity verification request",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7819877611"
+        },
+        {
+          "label": "Rune BSL license review",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-f539-rune-license-review.md"
         }
       ]
     }
