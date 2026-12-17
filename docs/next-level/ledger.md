@@ -2246,3 +2246,36 @@ passed 11/11. `cargo fmt --check -p rizz-engine`, `cargo clippy --locked
 --target x86_64-pc-windows-gnu -p rizz-engine --test k4_catalog` passed.
 Log SHA-256 `7e866570ba3b1e1c79ab8f08e5cb9460a15eb3e7f94379a2be582aec26768582`;
 audit `f8ebdb957a27ce67bf2d623bd5b7817d82391d7bd5e9a765a50fd1dd4e082e0e`.
+
+### Windows raw receipts · 2026-12-17
+
+Verified the [Windows transfer](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7790641968),
+22,690 bytes, SHA-256 `3aa08d5896d01ded5efb705ef16be3adb5dafbda1be5efa3a838d6ad936616c1`.
+The initial archive allowlist rejected the included `build.stdout` files and
+manifest. Admitted those three exact names and checked all 25 manifest digests
+and the staged files before auditing the logs.
+
+Both Q3 captures pin `9e5556386e9b0abaf60b6777b48d7a298217d2f1`. Counts
+are process handles at cycles 50 and 150. The first input/normal run failed
+with `unexpected stream fault` before the first count. Its log SHA-256 is
+`498d6ca68d24fccd358339548476235b2ac2010e7ad22c1e8ed5ca73c1486343`.
+
+| Direction / mode | First | Isolated repeat | Repeat priority |
+|---|---:|---:|---:|
+| Input / normal | failed | 221→221 | 13 |
+| Input / fallback | 222→223 | 219→219 | 15 |
+| Input / denied | 219→220 | 219→219 | 0 |
+| Output / normal | 224→224 | 224→224 | 13 |
+| Output / fallback | 221→221 | 219→219 | 15 |
+| Output / denied | 221→222 | 219→219 | 0 |
+
+All 11 successful logs report 1,200 callbacks and 155 MMCSS attempts per
+case, with zero fallback calls in normal mode and 155 otherwise. The retry
+did not reproduce the first fault. Audit SHA-256s: first
+`a4d3243cf660d808830ed23980ccd6eaf5e434524167486d120dbc412139d954`, repeat
+`92fc0f4a4fdb605464b668ccd17b7a7b3dfe644a5437ab4dcdf92aca6445129c`.
+
+Q2 includes the earlier 249→246 immediate-stop failure and two flat reruns
+(248→248 and 252→252). The old rejected-format case failed in all three.
+None have the four isolated child markers or the revised worker rejection.
+[Requested the original revised log](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7790745349).
