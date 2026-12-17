@@ -135,10 +135,10 @@ def check_notices(root, explicit=()):
         if canonical in combined else "canonical BSL-1.0 text is absent or truncated")
 
     for crate, version in REQUIRED_CRATES.items():
-        pattern = re.compile(
-            rf"{re.escape(crate)}[\s\S]{{0,120}}{re.escape(version)}|{re.escape(version)}[\s\S]{{0,120}}{re.escape(crate)}",
-            re.I)
-        matches = [f"{rel} ({heading})" for rel, heading, body in bsl_sections if pattern.search(body)]
+        entry = re.compile(
+            rf"^\s*[-*]?\s*`?{re.escape(crate)}`?\s+{re.escape(version)}`?\s*$",
+            re.I | re.M)
+        matches = [f"{rel} ({heading})" for rel, heading, body in bsl_sections if entry.search(body)]
         add(f"bsl-crate:{crate}", "passed" if matches else "failed",
             f"{crate} {version} attributed in {', '.join(matches)}"
             if matches else f"{crate} {version} is not attributed in a Boost/BSL section")
