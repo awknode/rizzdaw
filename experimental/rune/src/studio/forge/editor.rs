@@ -681,24 +681,44 @@ mod tests {
         panic!("{wanted} unreachable: {visited:?}");
     }
 
-    fn dock_budget(rt: &Runtime<Studio>) {
-        let stops: Vec<_> = rt
-            .elements()
-            .into_iter()
-            .filter(|e| e.focusable && !e.inert && !e.exiting)
-            .map(|e| e.key.unwrap_or_default())
-            .collect();
-        assert!(stops.iter().any(|k| k == "arrangement"));
-        assert!(stops.len() <= 24, "{} stops: {stops:?}", stops.len());
-        assert_eq!(
-            stops
+    // Record each page before checking the window-wide limit. A toolbar
+    // overrun must not prevent us from exercising the remaining interactions.
+    #[derive(Default)]
+    struct FocusBudget(Vec<(&'static str, Vec<String>)>);
+
+    impl FocusBudget {
+        fn record(&mut self, page: &'static str, rt: &Runtime<Studio>) {
+            let stops: Vec<_> = rt
+                .elements()
+                .into_iter()
+                .filter(|e| e.focusable && !e.inert && !e.exiting)
+                .map(|e| e.key.unwrap_or_default())
+                .collect();
+            assert!(stops.iter().any(|k| k == "arrangement"));
+            assert_eq!(
+                stops
+                    .iter()
+                    .filter(|k| k.starts_with("forge-"))
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+                [dock::ROOT]
+            );
+            active_control(rt);
+            self.0.push((page, stops));
+        }
+
+        fn check(self) {
+            let counts: Vec<_> = self
+                .0
                 .iter()
-                .filter(|k| k.starts_with("forge-"))
-                .map(String::as_str)
-                .collect::<Vec<_>>(),
-            [dock::ROOT]
-        );
-        active_control(rt);
+                .map(|(page, stops)| (*page, stops.len()))
+                .collect();
+            let (page, stops) = self.0.iter().max_by_key(|(_, stops)| stops.len()).unwrap();
+            assert!(
+                stops.len() <= 24,
+                "window focus stops {counts:?}; {page}: {stops:?}"
+            );
+        }
     }
 
     #[test]
@@ -729,9 +749,10 @@ mod tests {
         s.layout.bottom_open = true;
         s.layout.bottom_height_devices = 360.;
         let mut rt = Runtime::new(s, crate::view, (1280., 720.), Env::new(true, 1.));
+        let mut budget = FocusBudget::default();
         rt.frame(0.016);
         rt.frame(0.5);
-        dock_budget(&rt);
+        budget.record("Sound", &rt);
         assert_eq!(active_control(&rt), "forge-tab-Sound");
         key(&mut rt, Key::Tab);
         assert_ne!(rt.presented_focus_key(), Some(dock::ROOT));
@@ -752,11 +773,11 @@ mod tests {
         assert_eq!(active_control(&rt), last);
         rt.set_viewport((911., 512.), 1.5);
         rt.frame(0.5);
-        dock_budget(&rt);
+        budget.record("Sound after resize", &rt);
         assert_eq!(active_control(&rt), last);
         reach(&mut rt, "forge-tab-Matrix");
         key(&mut rt, Key::Enter);
-        dock_budget(&rt);
+        budget.record("Matrix", &rt);
         key(&mut rt, Key::PageUp);
         reach(&mut rt, "forge-matrix-16-route");
         let draft = |rt: &Runtime<Studio>| {
@@ -773,6 +794,7 @@ mod tests {
         }
         key(&mut rt, Key::Enter);
         reach(&mut rt, "forge-matrix-16-depth");
+        budget.record("Matrix with slot 16", &rt);
         assert_eq!(draft(&rt), Some(0.));
         key(&mut rt, Key::Down);
         assert!((draft(&rt).unwrap() + 0.01).abs() < 1e-6);
@@ -788,7 +810,7 @@ mod tests {
         key(&mut rt, Key::Enter);
         reach(&mut rt, "forge-perform-filter1.drive-+");
         key(&mut rt, Key::Enter);
-        dock_budget(&rt);
+        budget.record("Perform", &rt);
         let editor = rt.state.forge.editor.as_ref().unwrap();
         assert_eq!(editor.draft.value("lfo1.sync").unwrap(), "1/8T");
         assert!(editor.draft.shaper_requested());
@@ -796,9 +818,10 @@ mod tests {
         reach(&mut rt, "forge-apply");
         key(&mut rt, Key::Enter);
         assert!(rt.state.song.ctl.forge_edit_active());
-        dock_budget(&rt);
+        budget.record("Print pending", &rt);
         assert_eq!(wait(&mut rt.state)?, track);
         assert_eq!(rt.state.song.ctl.document_revision(), revision + 1);
+        budget.check();
         Ok(())
     }
 
@@ -813,10 +836,11 @@ mod tests {
         s.layout.bottom_height_devices = 150.;
         let revision = s.song.ctl.document_revision();
         let mut rt = Runtime::new(s, crate::view, (911., 512.), Env::new(true, 1.5));
+        let mut budget = FocusBudget::default();
         rt.frame(0.016);
         rt.click("forge-edit");
         rt.frame(0.016);
-        dock_budget(&rt);
+        budget.record("Short dock", &rt);
         key(&mut rt, Key::End);
         assert_eq!(active_control(&rt), "forge-enlarge");
         key(&mut rt, Key::Left);
@@ -826,6 +850,7 @@ mod tests {
         assert!(rt.state.forge.editor.is_none());
         assert!(!rt.state.song.ctl.forge_edit_active());
         assert_eq!(rt.state.song.ctl.document_revision(), revision);
+        budget.check();
         Ok(())
     }
 
