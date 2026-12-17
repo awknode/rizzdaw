@@ -2114,12 +2114,22 @@ fn continuous_transport_context(sample: i64, music: f64, tempo: f64) -> ProcessC
     context
 }
 
-fn render_transport_loop_comparison() -> bool {
+fn transport_loop_cases() -> [(&'static str, u8, f32); 3] {
+    [
+        ("Wobble 1/8T", 60, 1.),
+        ("Copper Kite", 72, 0.5),
+        ("Rain Chain", 64, 0.9),
+    ]
+}
+
+fn render_transport_loop_comparison(preset: &str, key: u8, velocity: f32) -> bool {
     unsafe {
+        let raw = presets::find(preset).unwrap().patch_json();
         let c = instance();
+        restore_patch_on_instance(&c, &raw);
         let p = c.cast::<IAudioProcessor>().unwrap();
         prepare(&c, &p, 64);
-        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+        let on = ComWrapper::new(Events(vec![note_on(1, key as i16, velocity)]))
             .to_com_ptr::<IEventList>()
             .unwrap();
         let music64 = 64. * 120. / (60. * 48000.);
@@ -2138,15 +2148,15 @@ fn render_transport_loop_comparison() -> bool {
         );
 
         let mut banks = RecipeBanks::default();
-        let patch = banks.bind(&factory_patch()).unwrap();
+        let patch = banks.bind(&raw).unwrap();
         let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
         let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
         let events = [LiveEvent {
             sample: 1,
             gate: LiveGate::NoteOn {
                 lane: 0,
-                key: 60,
-                velocity: 1.,
+                key,
+                velocity,
             },
         }];
         let mut direct_l = Vec::new();
@@ -2172,7 +2182,12 @@ fn render_transport_loop_comparison() -> bool {
 
 #[test]
 fn host_transport_loop_matches_shared_runtime_bit_exactly() {
-    assert!(render_transport_loop_comparison());
+    for (preset, key, velocity) in transport_loop_cases() {
+        assert!(
+            render_transport_loop_comparison(preset, key, velocity),
+            "{preset} key {key} velocity {velocity}"
+        );
+    }
 }
 
 #[test]
@@ -2644,20 +2659,25 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         }));
     }
 
-    let transport_loop_passed = render_transport_loop_comparison();
-    assert!(transport_loop_passed, "report transport loop case failed");
-    audio_comparisons.push(serde_json::json!({
-        "name": "transport_loopback_3x64_48k",
-        "preset": "Wobble 1/8T",
-        "key": 60,
-        "velocity": 1.0,
-        "sample_rate": 48000,
-        "frames": 192,
-        "transport": "continuous block then jump back to sample 0 / musical 0 at 120 BPM",
-        "comparison": "bitwise stereo f32",
-        "passed": transport_loop_passed,
-        "max_abs_difference": 0.0
-    }));
+    for (case_index, (preset, key, velocity)) in transport_loop_cases().into_iter().enumerate() {
+        let transport_loop_passed = render_transport_loop_comparison(preset, key, velocity);
+        assert!(
+            transport_loop_passed,
+            "report transport loop case failed: {preset}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": format!("transport_loopback_{case_index}_3x64_48k"),
+            "preset": preset,
+            "key": key,
+            "velocity": velocity,
+            "sample_rate": 48000,
+            "frames": 192,
+            "transport": "continuous block then jump back to sample 0 / musical 0 at 120 BPM",
+            "comparison": "bitwise stereo f32",
+            "passed": transport_loop_passed,
+            "max_abs_difference": 0.0
+        }));
+    }
 
     let process_mode_results = render_process_mode_batch();
     for (mode, passed) in ["realtime", "offline", "prefetch"]
@@ -2827,6 +2847,8 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 "comparison": "bitwise stereo f32 with irregular sample offsets including block endpoints"
             },
             "transport_loop": {
+                "case_count": 3,
+                "presets": ["Wobble 1/8T", "Copper Kite", "Rain Chain"],
                 "blocks": 3,
                 "block_frames": 64,
                 "comparison": "bitwise stereo f32 across continuous transport followed by loopback"

@@ -231,10 +231,10 @@ Implemented and covered by the embedded host harness:
   every canonical factory preset across deterministic key/velocity/sample-rate
   matrix cases, the five historical control tuples in fresh instances, all
   seven live matrix destinations plus wheel/pressure/bend under sample-offset
-  automation, host project position, continuous-then-loopback transport and
-  realtime/prefetch/offline processing modes, focused low/mid/high key and
-  velocity combinations, dense irregular cutoff motion, plus cutoff/bend
-  audibility.
+  automation, host project position, continuous-then-loopback transport across
+  three preset/key/velocity combinations and realtime/prefetch/offline
+  processing modes, focused low/mid/high key and velocity combinations, dense
+  irregular cutoff motion, plus cutoff/bend audibility.
 
 Not complete; these remain release blockers or later-milestone items:
 
@@ -245,9 +245,9 @@ Not complete; these remain release blockers or later-milestone items:
 - a professional editor and preset browser UI are not implemented;
 - the complete multidimensional M3 parity matrix does not exist yet; the
   factory catalog, focused key/velocity combinations, dense cutoff motion,
-  basic live-destination motion and one loopback transport case are covered,
-  but expression and further transport-loop/key-range combinations remain
-  incomplete;
+  basic live-destination motion and three loopback transport preset/key/velocity
+  combinations are covered, but expression and broader multidimensional
+  transport/key-range combinations remain incomplete;
 - advanced host transport-loop edge cases, note expression, MPE and per-note
   controllers are not implemented;
 - structural patch controls are not continuous host automation yet; patch
