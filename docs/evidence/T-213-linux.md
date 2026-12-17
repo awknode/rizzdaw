@@ -198,15 +198,30 @@ The raw comparison confirms the mismatch but does not distinguish sinc
 table generation from accumulation or rule out additional downstream drift.
 Comparison log SHA-256 `dbbfe3fd7cbbea63f7705742f8512d7fe72689c6c2dcf164834ad4b648116aca`.
 
-## Next checks and owner decision
+### Sinc generation isolated · `bb4a8f88` · 2026-12-17
 
-Use the [matching MSVC capture](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7757286185)
-then run `python3 -B tools/q4_probe.py ../q4-linux --compare ../q4-win` at
-the experiment pin. Compare each portable mode across hosts; native drift
-is diagnostic. To investigate cost, isolate the per-sample compressor
-detector and gain conversion from coefficient and table preparation. This
-run does not attribute overhead to individual calls. Q8 production activation
-and any reference replacement require a separate owner decision.
+The [Windows rows](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7790619984)
+have the same inputs, cutoff and AVX selection. The scalar fixed-tap and AVX
+fixed-tap results each match their Linux counterpart. Only the table and the
+two outputs using generated taps differ. Windows table BLAKE3
+`54e35c8c4c04e9df34acb73d5577a058a0f348007089d5365802a76783219108`.
+This confirms one source of drift before DSP. Comparison SHA-256
+`94175b11b08667b3576d3f07575b0ff4947acd2b2ebae0af881a8cc142ad7e25`.
+
+The [isolated installer and tests](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7790843963)
+verify the locked crate archives and copy them only into disposable Git
+exports. Rubato's f32 sinc sine and windowfunctions' four f64 cosine terms
+use pinned libm 0.2.16. For each of `arch` and `soft`, run
+`python3 -B q4_coefficients.py export MODE OUT` at the pin, then in
+`OUT/snapshot` with `CARGO_PROFILE_RELEASE_DEBUG=0` run
+`cargo test --offline --locked --release -p rizz-media --test q4_sinc --test q4_media -- --nocapture --test-threads=1`.
+Both Linux modes passed 2/2 and agree on the table and all 25 conversions.
+Table BLAKE3 `12d95baa462b645423ae876f77c353b2e016631136b2368c65cab1d8a01bf32e`;
+media rows SHA-256 `8a022ae1fab1b59b2d918e6b93d951fa62ffad71ad7aab11ac1ec2ec5424679d`;
+audit `84ca832c159b421ac4a9ba3b52bd23fc9846f542d8777982333b535843cf7e95`.
+Source bytes and native-rate PCM match the Linux controls but **all 25**
+converted hashes change. Production activation, Q8 and render-reference
+replacement remain separate owner decisions.
 
 ## Linux compressor attribution · `bb4a8f88` · 2026-12-16
 
