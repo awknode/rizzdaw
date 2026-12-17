@@ -384,7 +384,9 @@ impl Snapshot {
             return Err("The original project changed or is unavailable. Use Save As.".into());
         }
         #[cfg(test)]
-        if let Some(after_preflight) = recovery.after_preflight {
+        if kind != SaveKind::Autosave
+            && let Some(after_preflight) = recovery.after_preflight
+        {
             after_preflight(&target);
         }
         let dsp = rizz_engine::DspProcessorFactory::new();
@@ -451,16 +453,14 @@ impl Snapshot {
                         None,
                     ));
                 }
+                let source = source.as_deref().filter(|p| recovery.origin_matches(p));
+                #[cfg(test)]
+                if let (Some(after_preflight), Some(path)) = (recovery.after_preflight, source) {
+                    after_preflight(path);
+                }
                 recovery
                     .owner
-                    .write_autosave(
-                        &doc,
-                        &ext,
-                        &codec,
-                        &policy,
-                        SystemTime::now(),
-                        source.as_deref().filter(|p| recovery.origin_matches(p)),
-                    )
+                    .write_autosave(&doc, &ext, &codec, &policy, SystemTime::now(), source)
                     .map_err(|e| e.to_string())?
             }
         };
@@ -497,6 +497,22 @@ mod tests {
     use rizz_persist::project::{decode_json_value, to_json_value};
     use rizzdaw_cli::Staging;
 
+    fn save_sibling(target: &Path) {
+        let loaded = load(target).unwrap();
+        let doc = (*loaded.document)
+            .clone()
+            .with_tempo(rizz_core::TempoBpm::new(150.).unwrap());
+        save_atomic(
+            target,
+            &doc,
+            &loaded.extensions,
+            &DspCodec,
+            &SaveOptions::default(),
+        )
+        .unwrap();
+        fs::copy(target, target.with_extension("winner")).unwrap();
+    }
+
     fn sibling_save_after_preflight(kind: SaveKind) {
         let scratch = Staging::new(&std::env::temp_dir()).unwrap();
         let root = canonical_path(scratch.path()).unwrap();
@@ -528,21 +544,7 @@ mod tests {
             .unwrap();
         // Run a second writer to completion inside the first writer's
         // preflight-to-publication window, with the very same project UUID.
-        recovery.after_preflight = Some(|target| {
-            let loaded = load(target).unwrap();
-            let doc = (*loaded.document)
-                .clone()
-                .with_tempo(rizz_core::TempoBpm::new(150.).unwrap());
-            save_atomic(
-                target,
-                &doc,
-                &loaded.extensions,
-                &DspCodec,
-                &SaveOptions::default(),
-            )
-            .unwrap();
-            fs::copy(target, target.with_extension("winner")).unwrap();
-        });
+        recovery.after_preflight = Some(save_sibling);
         let result = snapshot().write(kind, song.clone(), policy, recovery);
         assert_eq!(
             fs::read(&song).unwrap(),
@@ -567,6 +569,79 @@ mod tests {
     #[test]
     fn collect_rejects_sibling_save_after_preflight() {
         sibling_save_after_preflight(SaveKind::Collect);
+    }
+
+    #[test]
+    fn autosave_detaches_sibling_save_after_preflight_even_after_restore() {
+        for (restored, race) in [(false, true), (true, true), (true, false)] {
+            let scratch = Staging::new(&std::env::temp_dir()).unwrap();
+            let root = canonical_path(scratch.path()).unwrap();
+            let paths = AppPaths::under(&root);
+            let song = root.join("song.rizz");
+            let initial = untitled();
+            let ext = Arc::new(Extensions::default());
+            save_atomic(&song, &initial, &ext, &DspCodec, &SaveOptions::default()).unwrap();
+            // Always exercise the overwrite-path check, regardless of clock resolution.
+            let backdate = |path: &Path| {
+                fs::File::options()
+                    .write(true)
+                    .open(path)
+                    .unwrap()
+                    .set_modified(SystemTime::UNIX_EPOCH)
+                    .unwrap();
+            };
+            backdate(&song);
+            let autosave = |recovery, tempo| {
+                Snapshot {
+                    doc: Arc::new(
+                        (*initial)
+                            .clone()
+                            .with_tempo(rizz_core::TempoBpm::new(tempo).unwrap()),
+                    ),
+                    ext: ext.clone(),
+                    source: Some(song.clone()),
+                    locations: Default::default(),
+                }
+                .write(
+                    SaveKind::Autosave,
+                    paths.recovery(),
+                    AutosavePolicy::default(),
+                    recovery,
+                )
+                .unwrap()
+            };
+            let mut recovery = Recovery::new(&paths, initial.meta().id);
+            recovery.origin_hash = Some(rizz_persist::paths::hash_file(&song).unwrap());
+            if restored {
+                autosave(recovery, 125.);
+                let offer = paths.scan().unwrap().pop().unwrap();
+                assert_eq!(offer.restore(&DspCodec).unwrap().1.as_ref(), Some(&song));
+                recovery = Recovery::new(&paths, initial.meta().id);
+                recovery.restored = Some(offer);
+            }
+            if race {
+                recovery.after_preflight = Some(save_sibling);
+            }
+            let saved = autosave(recovery, 130.);
+            backdate(&song);
+            let offer = paths
+                .scan()
+                .unwrap()
+                .into_iter()
+                .find(|o| o.candidate().autosave.path == saved.path)
+                .unwrap();
+            let (loaded, source) = offer.restore(&DspCodec).unwrap();
+            assert_eq!(loaded.document.tempo().get(), 130.);
+            if race {
+                assert_eq!(source, None, "restored={restored}");
+                assert_eq!(
+                    fs::read(&song).unwrap(),
+                    fs::read(song.with_extension("winner")).unwrap()
+                );
+            } else {
+                assert_eq!(source, Some(song));
+            }
+        }
     }
 
     #[test]
