@@ -458,7 +458,7 @@ fn shared_scalar_slider_double_click_rail_resets_default() {
 }
 
 #[test]
-fn shared_scalar_slider_down_arrow_only_navigates_focus() {
+fn shared_scalar_slider_down_arrow_steps_without_moving_focus() {
     let d = fixture();
     let mut h = Harness::builder()
         .with_size(vec2(720., 160.))
@@ -475,7 +475,10 @@ fn shared_scalar_slider_down_arrow_only_navigates_focus() {
     h.run_steps(2);
     h.key_press(egui::Key::ArrowDown);
     h.run_steps(3);
-    assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.5));
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.48));
+    assert!(h.get_by_label(label).is_focused(), "{label}");
 }
 
 #[test]
@@ -517,4 +520,66 @@ fn shared_scalar_slider_number_field_increment_is_width_independent() {
         h.run_steps(3);
         assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.51));
     }
+}
+
+#[test]
+fn shared_scalar_slider_keyboard_step_preserves_entered_precision() {
+    let mut d = fixture();
+    d.set("osc1.pos", json!(0.624)).unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(720., 160.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, d: &mut Draft| {
+                scalar_slider(ui, d, "osc1.pos", "Position");
+            },
+            d,
+        );
+    h.run_steps(3);
+    h.get_by_label("Position · osc1.pos").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.634));
+}
+
+#[test]
+fn shared_scalar_slider_shift_arrow_uses_fine_step() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(720., 160.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, d: &mut Draft| {
+                scalar_slider(ui, d, "osc1.pos", "Position");
+            },
+            d,
+        );
+    h.run_steps(3);
+    h.get_by_label("Position · osc1.pos").focus();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.501));
+}
+
+#[test]
+fn shared_scalar_slider_number_field_arrows_preserve_precision() {
+    let mut d = fixture();
+    d.set("osc1.pos", json!(0.624)).unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(720., 160.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, d: &mut Draft| {
+                scalar_slider(ui, d, "osc1.pos", "Position");
+            },
+            d,
+        );
+    h.run_steps(3);
+    h.get_by_role(egui::accesskit::Role::SpinButton).click();
+    h.run_steps(3);
+    h.key_press(egui::Key::ArrowUp);
+    h.run_steps(3);
+    assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.634));
 }
