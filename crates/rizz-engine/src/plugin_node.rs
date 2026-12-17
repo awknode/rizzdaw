@@ -14,6 +14,8 @@ use rizz_core::{DeviceKind, DeviceSlot, Document, PluginInstanceId};
 use rizz_plugin_clap::host_service::{PluginHostError, PluginHostService};
 
 use crate::adapters::{PluginCheckoutError, PluginDevice, PluginProvider};
+use crate::mix::{Graph, v2::Patch};
+use crate::plan::DeviceSig;
 
 /// Engine-facing provider backed by the UI-thread [`PluginHostService`].
 ///
@@ -119,6 +121,58 @@ impl PluginProvider for ClapPluginProvider<'_> {
     }
 }
 
+/// Live instances requiring retirement before recompiling `doc` against the
+/// last submitted `plan`. Compare requested layouts, even after a refusal:
+/// the negotiated input and the key meter need not reflect that request.
+///
+/// # Errors
+/// Returns the routing error if the proposed graph cannot be resolved.
+pub fn plugin_key_changes(
+    plan: &crate::RenderPlan,
+    doc: &Document,
+) -> Result<Vec<PluginInstanceId>, String> {
+    let graph = Graph::build(doc)?;
+    let mut changes = BTreeSet::new();
+    let mut check = |slot: &DeviceSlot, keyed: bool| {
+        let DeviceKind::Clap {
+            plugin_id,
+            instance,
+            ..
+        } = slot.kind()
+        else {
+            return;
+        };
+        let Some(loc) = plan.find_device(slot.id()) else {
+            return;
+        };
+        let old = plan.device_info(loc);
+        if old.has_instance
+            && let DeviceSig::Plugin {
+                plugin_id: id,
+                instance: owner,
+                keyed: previous,
+            } = &old.sig
+            && id == plugin_id
+            && owner == instance
+            && *previous != keyed
+        {
+            changes.insert(*instance);
+        }
+    };
+    for route in graph.routes {
+        for slot in doc.tracks()[route.document_index].devices() {
+            check(
+                slot,
+                route.keys.iter().any(|(_, key)| key.device == slot.id()),
+            );
+        }
+    }
+    for slot in doc.master().devices() {
+        check(slot, false);
+    }
+    Ok(changes.into_iter().collect())
+}
+
 /// Returns a copy of `doc` with every CLAP device slot whose instance is in
 /// `instances` removed. This is the transitional document used by the plugin
 /// restart workflow: compile/install it to make the engine retire the old
@@ -128,12 +182,16 @@ impl PluginProvider for ClapPluginProvider<'_> {
 /// Device removal is the correct transitional representation because the
 /// compiler never carries a removed device forward. It does **not** discard
 /// project state; use the original document for the final compile.
+/// Invalid routing is left intact for the compiler to diagnose.
 #[must_use]
 pub fn without_plugin_instances(
     doc: &Document,
     instances: impl IntoIterator<Item = PluginInstanceId>,
 ) -> Document {
     let wanted: BTreeSet<PluginInstanceId> = instances.into_iter().collect();
+    if wanted.is_empty() || Graph::build(doc).is_err() {
+        return doc.clone();
+    }
     let keep = |slot: &Arc<DeviceSlot>| match slot.kind() {
         DeviceKind::Clap { instance, .. } => !wanted.contains(instance),
         _ => true,
@@ -151,7 +209,26 @@ pub fn without_plugin_instances(
             if devices.len() == track.devices().len() {
                 Arc::clone(track)
             } else {
-                Arc::new(track.as_ref().clone().with_devices(devices))
+                // Patch::apply validates the previous bindings too, so edit
+                // the routing while all original slots are still present.
+                let filtered = Patch::read(track).and_then(|mut patch| {
+                    let count = patch.device_keys.len();
+                    patch
+                        .device_keys
+                        .retain(|key| devices.iter().any(|d| d.id() == key.device));
+                    if patch.device_keys.len() == count {
+                        Ok(track.as_ref().clone())
+                    } else {
+                        patch.apply(track)
+                    }
+                });
+                // On failure keep the original bindings: a dangling key
+                // must fail compilation rather than silently lose routing.
+                Arc::new(
+                    filtered
+                        .unwrap_or_else(|_| track.as_ref().clone())
+                        .with_devices(devices),
+                )
             }
         })
         .collect();
