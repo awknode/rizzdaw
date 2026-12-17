@@ -1,7 +1,7 @@
 //! Only the explicit trusted-local picker opts into native playback.
 //! The UI retains a single receipt until Session commits it or cancels it.
 //! Never use this for an automatic restore, startup file, or recipe.
-use super::{Arc, Document, DspCodec, LoadedProject, Path, PathBuf, canonical_path, open_project};
+use super::{Arc, Document, DspCodec, LoadedProject, Path, PathBuf, canonical_path};
 use crate::Session;
 use rizz_ui::model::UiModel;
 use std::{sync::mpsc, thread::JoinHandle};
@@ -80,10 +80,14 @@ impl Pending {
 fn read(selected: &Path) -> Result<Verified, String> {
     let path = canonical_path(selected).map_err(|e| e.to_string())?;
     let hash = || rizz_persist::paths::hash_file(&path).map_err(|e| e.to_string());
-    let origin_hash = hash()?;
+    let initial = hash()?;
     let dsp = rizz_engine::DspProcessorFactory::new();
     let host = rizzdaw_cli::forge::ProjectForge::new(&path, &DspCodec, &dsp);
-    let loaded = open_project(&path, &host).map_err(|e| e.to_string())?;
+    let (loaded, origin_hash) =
+        rizz_persist::project::open_project_with_digest(&path, &host).map_err(|e| e.to_string())?;
+    if initial != origin_hash {
+        return Err("Project changed during trusted open".into());
+    }
     let doc = &loaded.document;
     let mut modeled = false;
     for track in doc.tracks() {

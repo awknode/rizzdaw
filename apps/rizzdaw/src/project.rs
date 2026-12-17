@@ -212,24 +212,29 @@ pub(crate) fn load_revision(
     path: &Path,
     #[cfg(test)] before_read: Option<fn(&Path)>,
 ) -> Result<(LoadedProject, String), String> {
-    let digest = rizz_persist::paths::hash_file(path)
-        .map_err(|e| format!("Cannot verify {}: {e}", path.display()))?;
     #[cfg(test)]
     if let Some(replace) = before_read {
         replace(path);
     }
-    Ok((load(path)?, digest))
+    let (project, digest) = rizz_persist::project::open_project_with_digest(path, &DspCodec)
+        .map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
+    log_warnings(&project);
+    Ok((project, digest))
 }
 
 pub(crate) fn load(path: &Path) -> Result<LoadedProject, String> {
     let project = open_project(path, &DspCodec)
         .map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
+    log_warnings(&project);
+    Ok(project)
+}
+
+fn log_warnings(project: &LoadedProject) {
+    // Preserve both candidate paths until the decoder/save worker checks
+    // their hashes. Existence alone is not proof of identity.
     for warning in &project.warnings {
         tracing::warn!(?warning);
     }
-    // Preserve both candidate paths until the decoder/save worker checks
-    // their hashes. Existence alone is not proof of identity.
-    Ok(project)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

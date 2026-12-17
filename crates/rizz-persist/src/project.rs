@@ -245,9 +245,25 @@ pub enum OpenError {
 /// # Errors
 /// [`OpenError`].
 pub fn open_project(path: &Path, codec: &dyn ParamCodec) -> Result<LoadedProject, OpenError> {
-    let bytes = std::fs::read(path).map_err(|source| OpenError::Io {
+    Ok(decode_any(&read_project(path)?, codec)?)
+}
+
+/// Decode a project and return the BLAKE3 hex digest of the same snapshot.
+/// Editors use this digest to guard subsequent saves against sibling writers.
+///
+/// # Errors
+/// [`OpenError`] as for [`open_project`].
+pub fn open_project_with_digest(
+    path: &Path,
+    codec: &dyn ParamCodec,
+) -> Result<(LoadedProject, String), OpenError> {
+    let bytes = read_project(path)?;
+    Ok((decode_any(&bytes, codec)?, blake3::hash(&bytes).to_string()))
+}
+
+fn read_project(path: &Path) -> Result<Vec<u8>, OpenError> {
+    std::fs::read(path).map_err(|source| OpenError::Io {
         path: path.display().to_string(),
         source,
-    })?;
-    Ok(decode_any(&bytes, codec)?)
+    })
 }
