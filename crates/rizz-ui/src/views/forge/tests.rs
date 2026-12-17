@@ -387,6 +387,7 @@ fn shared_scalar_slider_keyboard_updates_canonical_wire() {
             .unwrap()
             .contains("Sweep between table frames")
     );
+    assert_eq!(node.accesskit_node().numeric_value_step(), Some(0.01));
     node.focus();
     h.run_steps(2);
     assert!(h.get_by_label(label).is_focused(), "{label}");

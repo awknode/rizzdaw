@@ -263,6 +263,7 @@ fn osc1_position_control_uses_canonical_wire_and_plain_values() {
     assert_eq!(control.key(), "osc1.pos");
     assert_eq!(control.role(), control::Role::Slider);
     assert_eq!(control.normalized(), 0.);
+    assert_eq!(control.normalized_step(), 0.01);
     assert_eq!(control.plain(), Some(0.));
     assert_eq!(control.readout(), "0.000");
     assert_eq!(

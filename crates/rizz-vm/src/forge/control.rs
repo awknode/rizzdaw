@@ -85,6 +85,16 @@ impl ScalarControl {
         self.descriptor.help
     }
 
+    /// Normalized distance covered by one coarse step.
+    pub fn normalized_step(&self) -> f64 {
+        let d = self.descriptor;
+        let steps = match d.taper {
+            Taper::Linear | Taper::Log => 100.,
+            _ => f64::from(d.max - d.min).max(1.),
+        };
+        1. / steps
+    }
+
     /// Compute the next canonical wire value without mutating a draft.
     pub fn change(&self, gesture: Gesture) -> Result<Value, String> {
         let d = self.descriptor;
@@ -98,11 +108,7 @@ impl ScalarControl {
                 wire(d, x)
             }
             Gesture::Step(delta) if delta.is_finite() => {
-                let steps = match d.taper {
-                    Taper::Linear | Taper::Log => 100.,
-                    _ => f64::from(d.max - d.min).max(1.),
-                };
-                wire(d, current + delta / steps)
+                wire(d, current + delta * self.normalized_step())
             }
             Gesture::Reset => wire(d, default_position(d)),
             Gesture::Type(text) => parse(d, &text)?,

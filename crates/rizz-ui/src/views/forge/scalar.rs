@@ -149,6 +149,10 @@ pub fn scalar_slider(
     let (rail_response, value_response, caption_response) = inner.inner;
     let help = control.accessibility_help();
     let rail_response = describe(rail_response, &control.accessibility_label(caption), help);
+    ui.ctx()
+        .accesskit_node_builder(rail_response.id, |builder| {
+            builder.set_numeric_value_step(control.normalized_step());
+        });
     let value_response = describe(
         value_response,
         &format!("{caption} value · {}", control.key()),
