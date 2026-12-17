@@ -59,6 +59,13 @@ def missing_entries(left, right):
     return rows
 
 
+def same_file(left, right):
+    try:
+        return left.samefile(right)
+    except OSError:
+        return left.resolve() == right.resolve()
+
+
 def compare(left, right):
     left_files, right_files = multiset(left), multiset(right)
     only_left = missing_entries(left_files, right_files)
@@ -123,6 +130,9 @@ def main():
     parser.add_argument("right", type=Path, help="second build_release_manifest JSON")
     parser.add_argument("--json", type=Path, help="write machine-readable comparison report")
     args = parser.parse_args()
+    if args.json and (same_file(args.json, args.left) or same_file(args.json, args.right)):
+        print("FAIL: --json output must not overwrite an input manifest", file=sys.stderr)
+        return 2
     try:
         report = compare(load_manifest(args.left), load_manifest(args.right))
     except ValueError as exc:
