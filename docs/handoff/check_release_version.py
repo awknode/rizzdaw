@@ -38,6 +38,24 @@ def manifest_version(path, workspace_version):
     return None, "missing [package] version"
 
 
+def package_name(path):
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    in_package = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("["):
+            in_package = stripped == "[package]"
+            continue
+        if in_package and stripped.startswith("name"):
+            match = re.match(r'^name\s*=\s*"([^"]+)"', stripped)
+            if match:
+                return match.group(1)
+    return None
+
+
 def workspace_version(root):
     path = root / "Cargo.toml"
     try:
@@ -91,7 +109,7 @@ def check_cli(path, expected, checks):
         expected, actual, "executed CLI --version")
 
 
-def build_report(root, expected, cli=None, package_root=None):
+def build_report(root, expected, cli=None, package_root=None, package_manifests=()):
     checks = []
     try:
         workspace = workspace_version(root)
@@ -108,6 +126,13 @@ def build_report(root, expected, cli=None, package_root=None):
         actual, detail = manifest_version(manifest, workspace)
         add(checks, name,
             "passed" if actual == expected else "failed", expected, actual, detail)
+
+    for manifest in package_manifests or ():
+        actual, detail = manifest_version(manifest, workspace)
+        name = package_name(manifest) or manifest.stem
+        add(checks, f"package-manifest-version:{name}",
+            "passed" if actual == expected else "failed", expected, actual,
+            f"{detail} at {manifest}")
 
     cli_path = cli
     if cli_path is None and package_root is not None:
@@ -143,11 +168,13 @@ def main():
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="source checkout root")
     parser.add_argument("--cli", type=Path, help="built rizzdaw-cli executable to query")
     parser.add_argument("--package-root", type=Path, help="extracted release package root")
+    parser.add_argument("--package-manifest", action="append", dest="package_manifests", type=Path,
+                        help="additional independent package Cargo.toml to check; repeatable")
     parser.add_argument("--json", type=Path, help="write machine-readable report")
     args = parser.parse_args()
 
     try:
-        report = build_report(args.root, args.expected, args.cli, args.package_root)
+        report = build_report(args.root, args.expected, args.cli, args.package_root, args.package_manifests)
     except ValueError as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 2

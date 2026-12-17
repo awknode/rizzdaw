@@ -28,12 +28,22 @@ python3 -B docs/handoff/inventory_dependencies.py \
   --markdown docs/evidence/091-candidate-f539-rune-dependency-inventory.md
 ```
 
+## Result scope
+
+`task/091-integration` later advanced from `f539c377` to
+`15b7afc7dc0c7f97c670d5fbab9f21f6b18701fc`. The complete diff is limited to
+`experimental/rune/src/controller/save.rs` and
+`experimental/rune/src/studio/session.rs`; manifests, locks, policy and the
+package script are unchanged. These f539 inventories therefore carry forward
+as graph-input evidence for 15b7afc7, but they are not final Windows executable
+or ZIP evidence and do not replace exact-pin packaged notice generation.
+
 ## Results
 
 - Root `rizzdaw`/`rizzdaw-cli` graph: exit 0, 259 packages, zero missing
   license metadata/checksum findings, no git sources. Root Cargo.lock SHA-256
   `15ba11616d102cdb11be583c8b0a2525ddb5af444da248bc0b7da1df0dee1a71`.
-- Independent Rune Studio graph: 255 packages. It intentionally reports 22
+- Independent Rune Studio graph: 252 packages. It intentionally reports 22
   explicit-release-review findings because every git package comes from the
   pinned Rune source. There were no missing license metadata or missing
   registry checksum findings. Rune Cargo.lock SHA-256

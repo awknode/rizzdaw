@@ -48,7 +48,11 @@ with `--locked` (and `--offline` when requested), a dedicated target dir, and
 an explicit target-triple output contract: either pass `--target <triple>` and
 copy that exact triple-specific output or reject `CARGO_BUILD_TARGET`/config
 target overrides. Never copy from a caller-redirected or stale default target.
-Install `studio.exe` beside the legacy desktop executable and CLI. Keep the
+Install `studio.exe` beside the legacy desktop executable and CLI. Before
+packaging, make the independent `experimental/rune` package version consistent
+with the approved public Studio artifact-version contract (0.9.1 unless the
+owner explicitly approves otherwise); the candidate currently declares 0.0.1
+while Studio exposes `CARGO_PKG_VERSION`. Keep the
 tracked factory catalogue and media; Forge presets already compile into the
 binaries via `crates/rizz-dsp/src/forge/presets/mod.rs`. When copying the
 tracked factory tree, explicitly exclude `examples/factory/generate.py`,

@@ -3,12 +3,12 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-17T20:42:02Z",
+    "generated_utc": "2026-12-17T20:54:12Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
-    "candidate_source_revision": "f539c3775567bda360e7b4dc5efef6d81eb24258",
-    "candidate_tree": "068bb5ab00f4d80a39f4a2d0ca483b1f0f9e2c79",
-    "intended_frontend": "Rune \u2014 declared for candidate f539c377; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
+    "candidate_source_revision": "15b7afc7dc0c7f97c670d5fbab9f21f6b18701fc",
+    "candidate_tree": "bb8aca2b5191cd1438f55af050ba2ca26f188191",
+    "intended_frontend": "Rune \u2014 declared for the task/091-integration candidate; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
     "supported_operating_systems": [
       "Windows 10/11 x64 \u2014 intended packaged target, verification pending",
       "Linux x86-64 \u2014 tested from source, not a packaged verified 0.9.1 target",
@@ -825,6 +825,39 @@
       ]
     },
     {
+      "id": "dep-rune-git-source-review",
+      "title": "All 22 pinned anomalyco/rune git-source packages receive explicit release review before closeout",
+      "gate_type": "recommendation",
+      "status": "in_progress",
+      "owner": "Owner / Windows integrator",
+      "evidence": [
+        {
+          "label": "Rune candidate inventory",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-f539-rune-dependency-inventory.md"
+        }
+      ]
+    },
+    {
+      "id": "dep-rune-final-windows-notices",
+      "title": "Final exact-pin Windows target graph and generated packaged Studio/Rune notices are retained as release evidence",
+      "gate_type": "recommendation",
+      "status": "pending",
+      "owner": "Windows Verification Agent / Windows integrator",
+      "evidence": [
+        {
+          "label": "Rune candidate inventory",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-f539-rune-dependency-inventory.md"
+        },
+        {
+          "label": "Rune BSL license review",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-f539-rune-license-review.md"
+        }
+      ]
+    },
+    {
       "id": "dep-inventory-automation",
       "title": "Machine-readable dependency/license inventory can be generated for the release binaries",
       "gate_type": "recommendation",
@@ -869,6 +902,11 @@
           "label": "Rune BSL license review",
           "type": "repository",
           "path": "docs/evidence/091-candidate-f539-rune-license-review.md"
+        },
+        {
+          "label": "current candidate carry-forward cross-check",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7820465034"
         }
       ]
     },
@@ -1119,18 +1157,23 @@
           "label": "Linux composition review",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819845207"
+        },
+        {
+          "label": "current candidate carry-forward cross-check",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7820465034"
         }
       ]
     },
     {
       "id": "version-not-bumped",
-      "title": "Workspace, application and independent internal lock versions are bumped to 0.9.1 in the candidate",
+      "title": "Workspace, application, Rune Studio package and independent internal lock versions are bumped to 0.9.1 in the candidate",
       "gate_type": "existing_gate",
-      "status": "passed",
-      "owner": "Windows integrator",
-      "impact": "Version-source defect is resolved in the candidate composition; packaged artifact names remain separately unverified",
-      "recommended_resolution": "None for source versions; verify artifact/version names after packaging",
-      "required_verification": "Linux composition evidence confirms root/Rune/perf/journeys lock sets at 0.9.1",
+      "status": "in_progress",
+      "owner": "Windows integrator / Rune frontend implementer",
+      "impact": "Root workspace/application/internal lock versions are 0.9.1, but the packaged Rune Studio package still declares 0.0.1 while using CARGO_PKG_VERSION",
+      "recommended_resolution": "Bump the independent experimental/rune package version to 0.9.1 or explicitly approve a different public Studio artifact-version contract before packaging",
+      "required_verification": "Exact candidate check_release_version.py run passes with --package-manifest experimental/rune/Cargo.toml and packaged executable/version evidence is exact-pin",
       "evidence": [
         {
           "label": "workspace version bump",
@@ -1146,6 +1189,11 @@
           "label": "active candidate coordination",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091"
+        },
+        {
+          "label": "candidate 15b7 version consistency check",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-15b7-version-consistency.json"
         }
       ]
     },
