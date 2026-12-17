@@ -2,12 +2,23 @@
 //! as a replacement for a v2 patch. Perform the host checkpoint and editability
 //! checks before planning, then validate the completed graph before publication.
 use super::{Action, Duck, Intent, ReturnKind, SendSlot, Strip};
-use rizz_core::{DeviceKind, Document, Track};
+use rizz_core::{DeviceKind, Document, PluginInstanceId, Track};
 use rizz_engine::mix::{Patch, Role, v2};
 use std::sync::Arc;
 
-/// Decode only for a new host revision, sharing source and destination lists.
+/// Project only builtin key controls when no plugin host is available.
 pub fn strips(doc: &Document, revision: u64) -> Vec<Strip> {
+    strips_with_plugin_effects(doc, revision, |_| false)
+}
+
+/// Host opt-in for plugin key controls. Check current instance availability
+/// and effect classification, not just saved plugin metadata. Refresh this
+/// projection when host eligibility changes, even at the same revision.
+pub fn strips_with_plugin_effects(
+    doc: &Document,
+    revision: u64,
+    is_effect: impl Fn(PluginInstanceId) -> bool,
+) -> Vec<Strip> {
     let patches: Vec<_> = doc
         .tracks()
         .iter()
@@ -47,15 +58,18 @@ pub fn strips(doc: &Document, revision: u64) -> Vec<Strip> {
             keys: t
                 .devices()
                 .iter()
-                .filter_map(|d| match d.kind() {
-                    DeviceKind::Builtin(kind) if rizz_dsp::key::supports_key(*kind) => Some((
+                .filter(|d| match d.kind() {
+                    DeviceKind::Builtin(kind) => rizz_dsp::key::supports_key(*kind),
+                    DeviceKind::Clap { instance, .. } => is_effect(*instance),
+                })
+                .map(|d| {
+                    (
                         d.id(),
                         p.device_keys
                             .iter()
                             .find(|k| k.device == d.id())
                             .map(|k| k.source),
-                    )),
-                    _ => None,
+                    )
                 })
                 .collect(),
             sources: sources.clone(),
@@ -77,8 +91,19 @@ pub enum Edit {
 /// Re-resolve the control on the same immutable snapshot used for the edit.
 /// `None` denotes a busy host. No saved patch or history is mutated here.
 pub fn plan(doc: &Document, revision: Option<u64>, intent: Intent) -> Result<Edit, String> {
+    plan_with_plugin_effects(doc, revision, intent, |_| false)
+}
+
+/// Recheck the host's current effect eligibility after checkpointing, using
+/// the same projection and full-patch merge as the builtin-only planner.
+pub fn plan_with_plugin_effects(
+    doc: &Document,
+    revision: Option<u64>,
+    intent: Intent,
+    is_effect: impl Fn(PluginInstanceId) -> bool,
+) -> Result<Edit, String> {
     if revision != Some(intent.revision)
-        || !strips(doc, intent.revision)
+        || !strips_with_plugin_effects(doc, intent.revision, is_effect)
             .iter()
             .any(|s| s.track == intent.track && s.accepts(intent))
     {
@@ -168,5 +193,113 @@ pub fn map_fields(p: &v2::Patch) -> Patch {
         cutoff: p.cutoff.clone(),
         position: p.position,
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rizz_core::{BuiltinKind, DeviceId, DeviceSlot, ProjectId, ProjectMeta, Rgb, TrackId};
+
+    #[test]
+    fn plugin_key_requires_current_host_permission_and_preserves_other_routes() {
+        let color = Rgb::new(10, 20, 30);
+        let owner = TrackId::new();
+        let a = TrackId::new();
+        let b = TrackId::new();
+        let effect = PluginInstanceId::new();
+        let device = DeviceId::new();
+        let builtin = DeviceId::new();
+        let plugin = |id, instance| {
+            Arc::new(DeviceSlot::new(
+                id,
+                DeviceKind::Clap {
+                    plugin_id: "org.rizzdaw.test.effect".into(),
+                    plugin_name: "Effect".into(),
+                    instance,
+                    state: None,
+                },
+            ))
+        };
+        let channel = Track::new(owner, "Lead", color).with_devices(vec![
+            plugin(device, effect),
+            plugin(DeviceId::new(), PluginInstanceId::new()),
+            Arc::new(DeviceSlot::new(
+                builtin,
+                DeviceKind::Builtin(BuiltinKind::Compressor),
+            )),
+        ]);
+        let base = Document::new(ProjectMeta::new(
+            ProjectId::new(),
+            "Test",
+            "2026-12-17T00:00:00Z",
+            "test",
+        ));
+        let document = |track: Arc<Track>| {
+            base.clone()
+                .with_track(track)
+                .with_track(Track::new(a, "Kick", color).into())
+                .with_track(Track::new(b, "Snare", color).into())
+        };
+        let mut patch = v2::Patch {
+            device_keys: vec![
+                v2::DeviceKey {
+                    device,
+                    source: a,
+                    tap: v2::Tap::PreFader,
+                },
+                v2::DeviceKey {
+                    device: builtin,
+                    source: b,
+                    tap: v2::Tap::PostFader,
+                },
+            ],
+            ..Default::default()
+        };
+        let doc = document(patch.apply(&channel).unwrap().into());
+        let allow = |instance| instance == effect;
+        assert_eq!(strips(&doc, 7)[0].keys, [(builtin, Some(b))]);
+        let projected = strips_with_plugin_effects(&doc, 7, allow);
+        assert_eq!(projected[0].keys, [(device, Some(a)), (builtin, Some(b))]);
+        let intent = projected[0]
+            .intent(Action::Key {
+                device,
+                source: Some(b),
+            })
+            .unwrap();
+        assert!(plan(&doc, Some(7), intent).is_err());
+        assert!(plan_with_plugin_effects(&doc, Some(7), intent, |_| false).is_err());
+        assert!(plan_with_plugin_effects(&doc, Some(8), intent, allow).is_err());
+        assert!(plan_with_plugin_effects(&doc, None, intent, allow).is_err());
+        let Edit::Replace { track, .. } =
+            plan_with_plugin_effects(&doc, Some(7), intent, allow).unwrap()
+        else {
+            panic!("expected route edit")
+        };
+        patch.device_keys[0].source = b;
+        assert_eq!(v2::Patch::read(&track).unwrap(), patch);
+
+        let mut doc = document(track);
+        for (revision, source) in [(8, None), (9, Some(a))] {
+            let intent = strips_with_plugin_effects(&doc, revision, allow)[0]
+                .intent(Action::Key { device, source })
+                .unwrap();
+            let Edit::Replace { track, .. } =
+                plan_with_plugin_effects(&doc, Some(revision), intent, allow).unwrap()
+            else {
+                panic!("expected route edit")
+            };
+            if let Some(source) = source {
+                patch.device_keys.push(v2::DeviceKey {
+                    device,
+                    source,
+                    tap: v2::Tap::PostFader,
+                });
+            } else {
+                patch.device_keys.remove(0);
+            }
+            assert_eq!(v2::Patch::read(&track).unwrap(), patch);
+            doc = document(track);
+        }
     }
 }
