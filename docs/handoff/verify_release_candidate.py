@@ -3,8 +3,9 @@
 The orchestrator runs the release-engineering checkers against a trusted
 extracted package and optionally against the exact archive it came from. It
 writes one machine-readable summary plus per-step command/stdout/stderr logs.
-Python 3.10+ is enough for static checks; smoke and cross-version compatibility
-execute packaged binaries, are opt-in, and require Python 3.12+.
+Python 3.10+ is enough for static checks and upgrade/rollback; smoke and
+cross-version compatibility execute packaged binaries, are opt-in, and require
+Python 3.12+.
 """
 
 import argparse
@@ -22,7 +23,7 @@ DEFAULT_STEPS = {
     "audit-archive", "audit-tree", "manifest-archive", "manifest-tree",
     "manifest-compare", "assets", "rune-notices", "version",
 }
-OPTIONAL_STEPS = {"smoke-cli", "compat"}
+OPTIONAL_STEPS = {"smoke-cli", "compat", "upgrade-rollback"}
 ALL_STEPS = DEFAULT_STEPS | OPTIONAL_STEPS
 REVISION_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 
@@ -177,6 +178,10 @@ def build_steps(args, output_dir):
         if cli is not None:
             add("compat", [py, SCRIPT_DIR / "check_091_compat.py", args.old_cli,
                            cli, examples, output_dir / "compat-work"])
+            if args.upgrade_project:
+                add("upgrade-rollback", [py, SCRIPT_DIR / "check_upgrade_rollback.py", args.old_cli,
+                                         cli, args.upgrade_project, output_dir / "upgrade-rollback-work",
+                                         "--json", output_dir / "upgrade-rollback.json"])
     return steps
 
 
@@ -218,6 +223,11 @@ def verify(args):
         raise ValueError(f"--old-cli is not a file: {args.old_cli}")
     if args.old_cli and candidate_cli(root) is None:
         raise ValueError("--old-cli was supplied but the package has no rizzdaw-cli executable")
+    if args.upgrade_project:
+        if not args.upgrade_project.is_file():
+            raise ValueError(f"--upgrade-project is not a file: {args.upgrade_project}")
+        if not args.old_cli:
+            raise ValueError("--upgrade-project requires --old-cli")
 
     available = build_steps(args, output_dir)
     selected = selected_steps(args, available)
@@ -233,6 +243,8 @@ def verify(args):
             reason = "requires --run-smoke because it executes packaged binaries"
         elif name == "compat" and not args.old_cli:
             reason = "requires --old-cli because it executes packaged binaries"
+        elif name == "upgrade-rollback" and not args.upgrade_project:
+            reason = "requires --upgrade-project and --old-cli because it executes packaged binaries"
         elif name in (args.skip or ()):
             reason = "skipped by --skip"
         elif name in {"audit-archive", "manifest-archive", "manifest-compare"} and not args.zip:
@@ -279,6 +291,8 @@ def main():
                         help="execute the packaged CLI smoke suite")
     parser.add_argument("--old-cli", type=Path,
                         help="released old CLI executable; enables cross-version compatibility execution")
+    parser.add_argument("--upgrade-project", type=Path,
+                        help="project fixture for cross-version upgrade/rollback verification")
     parser.add_argument("--examples", type=Path,
                         help="packaged examples directory for compatibility; defaults to ROOT/examples")
     parser.add_argument("--timeout", type=int, default=900,

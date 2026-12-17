@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-17T23:48:39Z",
+    "generated_utc": "2026-12-17T23:56:39Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": "ade891149c697030cdfde09803f814e01df3aea9",
@@ -1193,11 +1193,17 @@
     },
     {
       "id": "verify-upgrade-rollback",
-      "title": "Upgrade and safe-rollback behavior is documented with tested limitations",
+      "title": "Upgrade and safe-rollback behavior is documented with tested limitations; automated cross-version project-format checker is available for exact artifacts",
       "gate_type": "recommendation",
       "status": "pending",
       "owner": "Release Engineering Agent",
-      "evidence": []
+      "evidence": [
+        {
+          "label": "cross-version upgrade/rollback checker",
+          "type": "repository",
+          "path": "docs/handoff/check_upgrade_rollback.py"
+        }
+      ]
     },
     {
       "id": "verify-release-notes",

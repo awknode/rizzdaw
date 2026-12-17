@@ -4,7 +4,7 @@ Generated from `docs/handoff/091-readiness.json` by `docs/handoff/check_release_
 
 ## Readiness verdict
 
-**Not ready for publication** as of 2026-12-17T23:48:39Z. 8 of 11 tracked blockers remain open (0 blocked, 6 in progress, 2 failed, 0 pending).
+**Not ready for publication** as of 2026-12-17T23:56:39Z. 8 of 11 tracked blockers remain open (0 blocked, 6 in progress, 2 failed, 0 pending).
 
 Next actions in ownership order:
 
@@ -23,7 +23,7 @@ Next actions in ownership order:
 | --- | --- |
 | Release version | 0.9.1 |
 | Overall state | in_progress |
-| Generated UTC | 2026-12-17T23:48:39Z |
+| Generated UTC | 2026-12-17T23:56:39Z |
 | Baseline | 0.9.0 · `745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8` |
 | Candidate source revision | ade891149c697030cdfde09803f814e01df3aea9 |
 | Candidate tree | 0791f229611c7080d7b42bb38e301d26bf5cb711 |
@@ -99,7 +99,7 @@ Next actions in ownership order:
 | verify-physical-audio | Physical device-rate switching, Stop during verification, reconnect, playback and rollback limitations are exercised on hardware | existing_gate | pending | Windows integrator | [manual checks retained by Windows integrator](https://github.com/mojomast/rizzdaw/blob/task/091-team-handoff/docs/handoff/091-ownership.md) |
 | verify-windows-gpu-snapshots | WARP software-renderer differences are owner-accepted; one real-GPU visual review remains required before publishing | existing_gate | in_progress | Windows integrator | [ownership map records seven open Windows GPU differences](https://github.com/mojomast/rizzdaw/blob/task/091-team-handoff/docs/handoff/091-ownership.md)<br>[Windows exact-pin gate and rebuild evidence](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823450157)<br>`docs/evidence/091-candidate-ade891-windows-gate.json`<br>[direct owner release decisions](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824258441)<br>`docs/evidence/091-owner-release-decisions.json` |
 | verify-desktop-launch | Desktop launches from the extracted package without the source checkout, including factory samples, Forge audition and first-run creation | existing_gate | in_progress | Windows integrator | `docs/changes/CR-draft-091-package.md`<br>[rc3 corrective package report](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821837062)<br>[Windows exact-pin gate and rebuild evidence](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823450157)<br>[Windows rebuild ZIP identity and extraction addendum](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823549959)<br>`docs/evidence/091-candidate-ade891-windows-gate.json` |
-| verify-upgrade-rollback | Upgrade and safe-rollback behavior is documented with tested limitations | recommendation | pending | Release Engineering Agent | — |
+| verify-upgrade-rollback | Upgrade and safe-rollback behavior is documented with tested limitations; automated cross-version project-format checker is available for exact artifacts | recommendation | pending | Release Engineering Agent | `docs/handoff/check_upgrade_rollback.py` |
 | verify-release-notes | Release notes and known limitations are generated only from verified changes and evidence | recommendation | in_progress | Release Engineering Agent | `docs/handoff/091-readiness.json` |
 | verify-rune-save-transport | Candidate ade89114 Rune Studio/controller verified-open Ctrl+S in-place save, Save As and Collect during playback with pending Seek plus Stop and reopen pass on Windows | existing_gate | passed | Windows Verification Agent | [Linux Rune save-matrix request](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819845207)<br>[15b7 coordination](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091)<br>[candidate save-target adoption commit](https://github.com/mojomast/rizzdaw/commit/15b7afc7dc0c7f97c670d5fbab9f21f6b18701fc)<br>[corrected assembly agreement](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7820641904)<br>[Linux save handback](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7820976090)<br>[candidate assembly handoff](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821235106)<br>`docs/evidence/091-integration-8e4e-composition-review.md`<br>[candidate respin declaration](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821762553)<br>`docs/evidence/091-candidate-ade891-composition-review.md`<br>[focused 8e4e Windows verification](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821615136)<br>[Windows exact-pin gate and rebuild evidence](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823450157)<br>`docs/evidence/091-candidate-ade891-windows-gate.json` |
 
