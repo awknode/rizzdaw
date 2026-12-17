@@ -10,14 +10,20 @@ mod float;
 #[cfg(test)]
 #[path = "../studio/journey.rs"]
 mod journey;
-#[path = "../studio/recents.rs"]
-mod recents;
-#[path = "../studio/projmeta.rs"]
-mod projmeta;
 #[path = "../studio/layout.rs"]
 mod layout;
 #[path = "../studio/link.rs"]
 mod link;
+#[path = "../studio/projmeta.rs"]
+mod projmeta;
+#[path = "../studio/recents.rs"]
+mod recents;
+#[path = "../studio/templates.rs"]
+mod templates;
+#[path = "../studio/tour.rs"]
+mod tour;
+#[path = "../studio/welcome.rs"]
+mod welcome;
 use link::AppPaths;
 type Session = Studio;
 
@@ -152,6 +158,54 @@ pub struct Studio {
     null: bool,
     pending: u8,
     notice: String,
+    /// Startup welcome hub; replaces the studio chrome until entered.
+    welcome: Option<welcome::State>,
+    /// Template chosen for the next New-project transition.
+    pending_template: Option<&'static templates::TemplateSpec>,
+    /// First-run guided tour overlay state.
+    tour: Option<tour::State>,
+    /// Last window title pushed to the OS — avoids redundant title churn.
+    last_title: String,
+}
+
+/// Where blank startups live: a real folder the musician can find, with a
+/// timestamped name so nothing ever collides or needs overwriting. The file
+/// is created by the ordinary `Controller::create` path, which means Ctrl+S
+/// and autosave work from the first second — no untitled-project limbo.
+fn blank_project_path() -> PathBuf {
+    let docs = if cfg!(windows) {
+        std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Documents"))
+    } else {
+        std::env::var_os("HOME").map(|p| PathBuf::from(p).join("Documents"))
+    };
+    let base = docs
+        .unwrap_or_else(|| link::AppPaths::local().local.clone())
+        .join("RizzDAW Projects");
+    let stamp = rizz_persist::autosave::format_utc_compact(std::time::SystemTime::now());
+    base.join(format!("New Project {stamp}.rizz"))
+}
+
+/// Apply the pending template (if any) through the public edit API and save
+/// the result in place, so template projects never open half-configured or
+/// dirty. Failures degrade gracefully: the project is still valid, just less
+/// configured — the notice explains.
+pub(crate) fn apply_pending_template(s: &mut Studio) {
+    let Some(spec) = s.pending_template.take() else {
+        return;
+    };
+    let outcome = templates::apply(&mut s.song.ctl, spec);
+    match outcome {
+        Ok(()) => {
+            if let Some(target) = &mut s.target
+                && let Err(e) = target.save(&mut s.song.ctl)
+            {
+                s.notice = format!("Template saved with a warning: {e:#}");
+            }
+        }
+        Err(e) => {
+            s.notice = format!("Template incomplete: {e:#}");
+        }
+    }
 }
 
 /// The first non-flag argument naming a project file is the positional
@@ -289,6 +343,10 @@ impl Studio {
             null,
             pending: 0,
             notice: String::new(),
+            welcome: None,
+            pending_template: None,
+            tour: None,
+            last_title: String::new(),
         };
         // Adopt the opened file as the save target at every entry point —
         // startup, CLI and session opens alike — so open, edit, Ctrl+S saves
@@ -511,6 +569,32 @@ impl Studio {
 }
 
 fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
+    // The window title carries the project name and an unsaved-changes dot,
+    // the way musicians expect from every document-based application.
+    let stem = s
+        .song
+        .ctl
+        .source()
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .trim_end_matches(".rizz")
+        .to_string();
+    let name = if stem.is_empty() {
+        "Untitled".to_string()
+    } else {
+        stem
+    };
+    let dirty = s.song.ctl.undo_stack().is_dirty() || s.song.ctl.plugin_changes_pending();
+    let title = if dirty {
+        format!("{name} • — RizzDAW")
+    } else {
+        format!("{name} — RizzDAW")
+    };
+    if title != s.last_title {
+        s.last_title = title.clone();
+        tx.set_title(title);
+    }
     let mut finished = output::poll(s, tx);
     finished |= link::poll(s, tx);
     finished |= plugins::poll(s, tx);
@@ -530,6 +614,9 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     if s.layout.dirty {
         let dir = s.paths.local.clone();
         s.layout.save(&dir);
+    }
+    if s.welcome.is_some() && welcome::poll(s) {
+        finished = true;
     }
     if let Some(message) = s.recovery.tick(&s.song.ctl) {
         s.notice = message;
@@ -636,6 +723,16 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let (w, h) = cx.window_size();
     cx.help_look(s.direction().tokens().help_look());
     let palette = Palette::new(s.style, w, h, cx.env().scale);
+    if s.welcome.is_some() {
+        return welcome::view(s, &palette, w, h, cx).on_key_preview(|s: &mut Studio, ev, tx| {
+            if ev.key == rune::Key::Escape {
+                s.welcome = None;
+                tx.instant();
+                return true;
+            }
+            false
+        });
+    }
     let scale = palette.scale;
     let top = 124.0 * scale;
     let footer = 27.0 * scale;
@@ -704,6 +801,10 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
                     return true;
                 }
                 if s.prompt.take().is_some() {
+                    return true;
+                }
+                if s.tour.is_some() {
+                    tour::dismiss(s);
                     return true;
                 }
                 s.switch(Page::Arrange);
@@ -838,6 +939,9 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     if s.menus.is_open() && s.prompt.is_none() && !s.commands.is_open() {
         tree = tree.child(menus::overlay(s, &palette, w, h));
     }
+    if s.tour.is_some() && s.prompt.is_none() {
+        tree = tree.child(tour::view(s, &palette, w, h, cx).absolute(0., 0.));
+    }
     if s.prompt.is_some() {
         tree = tree.child(session::confirmation(&palette, w, h));
     }
@@ -957,9 +1061,41 @@ fn main() -> anyhow::Result<()> {
         _ => dev_demo,
     };
     let positional = positional_project_arg();
-    let path = positional
-        .or_else(|| std::env::var_os("RIZZ_PROJECT").map(PathBuf::from))
-        .unwrap_or_else(|| demo.clone());
+    let explicit = positional.or_else(|| std::env::var_os("RIZZ_PROJECT").map(PathBuf::from));
+    // Startup behavior applies only when no explicit project is given —
+    // double-clicking a project file or passing one on the command line must
+    // never detour through a welcome screen (Logic's chooser works the same).
+    let prefs = layout::Layout::load(&link::AppPaths::local().local);
+    let behavior = if explicit.is_some() {
+        layout::StartupBehavior::LastProject // unused; no welcome either way
+    } else {
+        prefs.startup
+    };
+    let mut pending_template: Option<&'static templates::TemplateSpec> = None;
+    let mut show_welcome = false;
+    let path = match explicit {
+        Some(path) => path,
+        None => match behavior {
+            layout::StartupBehavior::Welcome => {
+                show_welcome = true;
+                demo.clone()
+            }
+            layout::StartupBehavior::LastProject => prefs
+                .recents
+                .last_existing()
+                .map(|e| e.path.clone())
+                .unwrap_or_else(|| {
+                    show_welcome = true;
+                    demo.clone()
+                }),
+            layout::StartupBehavior::Blank => blank_project_path(),
+            layout::StartupBehavior::Template => {
+                let spec = templates::by_id(&prefs.default_template).unwrap_or(&templates::EMPTY);
+                pending_template = Some(spec);
+                blank_project_path()
+            }
+        },
+    };
     let mut state = match Score::open(&path) {
         Ok(song) => Studio::new(song),
         Err(e) if path != demo => {
@@ -971,6 +1107,17 @@ fn main() -> anyhow::Result<()> {
         }
         Err(e) => return Err(e),
     };
+    // A fresh blank/template project is configured through the public edit
+    // API and saved before the first frame, so the musician never sees a
+    // dirty half-built session.
+    if let Some(spec) = pending_template.take() {
+        state.pending_template = Some(spec);
+        apply_pending_template(&mut state);
+    }
+    if show_welcome {
+        state.welcome = Some(welcome::State::default());
+    }
+
     // Opt-in verification hook: start playback as soon as the event loop runs.
     if std::env::var_os("RIZZ_AUTOPLAY").is_some() {
         state.run(Controller::play);
@@ -1047,6 +1194,34 @@ fn main() -> anyhow::Result<()> {
             ("tracks", |s| s.switch(Page::Tracks)),
             ("ideas", |s| s.switch(Page::Ideas)),
             ("settings", |s| s.switch(Page::Settings)),
+            ("welcome", |s| {
+                // The hub exactly as a returning user sees it: pinned and
+                // ordinary recents (the demo project, which really exists on
+                // disk, plus two plausible sessions).
+                let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+                let afterglow = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+                s.layout.recents.record(&afterglow);
+                s.layout
+                    .recents
+                    .record(&std::path::PathBuf::from(r"C:\Music\Neon Sunrise.rizz"));
+                let pinned = std::path::PathBuf::from(r"C:\Music\Night Drive Final.rizz");
+                s.layout.recents.record(&pinned);
+                s.layout.recents.set_pinned(&pinned, true);
+                s.welcome = Some(welcome::State::default());
+            }),
+            ("welcome-fresh", |s| {
+                // First launch: no recents at all.
+                s.welcome = Some(welcome::State::default());
+            }),
+            ("tour", |s| {
+                s.tour = Some(tour::State::new());
+            }),
+            ("unsaved-close", |s| {
+                if let Some(track) = s.song.doc().tracks().first().map(|t| t.id()) {
+                    s.run(|c| c.rename_track(track, "Vocal takes").map(drop));
+                }
+                s.prompt = Some(session::Transition::Quit);
+            }),
         ],
         ..AppSpec::without_init("RizzDAW  /  Rune", (1440., 900.), view)
     }

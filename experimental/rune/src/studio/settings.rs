@@ -1,5 +1,6 @@
 use super::{Palette, Studio};
 use rizz_audio_io::{AudioBackend, AudioSettings, CpalBackend, DeviceInfo};
+use rizzdaw_rune::design::tooltip;
 use rune::{El, el};
 
 #[derive(Default)]
@@ -88,10 +89,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .and_then(|ix| state.devices.get(ix))
         .map_or("System default", |d| d.name.as_str());
     let name: String = name.chars().take(45).collect();
+    let live_rate = s.song.ctl.render_rate().max(1) as f32;
     let buffer = if state.buffer == 0 {
         "Default buffer".into()
     } else {
-        format!("{} samples", BUFFERS[state.buffer])
+        // Musicians think in milliseconds of latency, not samples — show both.
+        let ms = BUFFERS[state.buffer] as f32 / live_rate * 1000.;
+        format!("{} samples · {:.1} ms", BUFFERS[state.buffer], ms)
     };
     let rate = if state.rate == 0 {
         "Default rate".into()
@@ -99,7 +103,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         format!("{} Hz", RATES[state.rate])
     };
     let live = if s.lost {
-        "Offline · retry or choose silent".into()
+        "Audio output offline".into()
+    } else if s.null {
+        "Silent driver — no sound will play".into()
     } else {
         format!(
             "{}    /    {} Hz",
@@ -160,8 +166,15 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute(255. * u, 246. * u),
         )
         .child(
+            tooltip(
+                p.control("output-retry", "Retry output", 140., false, |s| apply(s, false)),
+                "Try the audio device again — useful after plugging headphones back in or closing another audio app",
+            )
+            .absolute(435. * u, 246. * u),
+        )
+        .child(
             p.label(
-                "Refresh to discover devices. Click a setting to cycle its options.",
+                "Click a setting to cycle its options, then Apply. Playback must be stopped.",
                 13.,
                 500.,
                 p.dim,
@@ -170,7 +183,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         )
         .child(
             p.label(
-                "Stop first. For rate changes, reopen before editing or enabling plugins.",
+                if s.lost || s.null {
+                    "No sound? Check that the right device is selected, that it is not in use by another app, then press Retry output. Editing and WAV export keep working even while audio is offline."
+                } else {
+                    "Crackling or glitches usually mean the buffer is too small — try 512 samples or more."
+                },
                 13.,
                 500.,
                 p.dim,

@@ -496,15 +496,53 @@ fn entries(s: &Studio, menu: Menu) -> Vec<Entry> {
             let mut list = vec![
                 item("new-project", "New project…", "Ctrl+N", true),
                 item("open-project", "Open…", "Ctrl+O", true),
-                Sep,
-                item("menu-save", "Save", "Ctrl+S", true),
-                item("save-as", "Save as…", "Ctrl+Shift+S", true),
-                item("save-copy", "Save a copy", "", true),
-                Sep,
-                item("import", "Import audio…", "Ctrl+I", true),
-                item("menu-import-midi", "Import MIDI file…", "", true),
-                item("export", "Export / output…", "Ctrl+8", true),
             ];
+            // Recent projects: name-first rows in recency order (pinned lead),
+            // missing files dimmed but still selectable for relocation. Keys
+            // are positional — the list is re-rendered from state every frame.
+            if !s.layout.recents.entries.is_empty() {
+                for (i, entry) in s.layout.recents.entries.iter().take(6).enumerate() {
+                    let name = entry
+                        .path
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .trim_end_matches(".rizz")
+                        .to_string();
+                    let missing = !entry.path.is_file();
+                    let label = format!(
+                        "{}{}{}",
+                        if entry.pinned { "★ " } else { "" },
+                        name,
+                        if missing { "  (missing)" } else { "" }
+                    );
+                    // Keys must be static for the menu machinery; the display
+                    // count is capped at six, so a fixed key table suffices.
+                    const RECENT_KEYS: [&'static str; 6] = [
+                        "open-recent-0",
+                        "open-recent-1",
+                        "open-recent-2",
+                        "open-recent-3",
+                        "open-recent-4",
+                        "open-recent-5",
+                    ];
+                    list.push(Entry::item(RECENT_KEYS[i], label, "", !missing));
+                }
+                list.push(Entry::item(
+                    "clear-recents",
+                    "Clear recent projects",
+                    "",
+                    true,
+                ));
+            }
+            list.push(Sep);
+            list.push(item("menu-save", "Save", "Ctrl+S", true));
+            list.push(item("save-as", "Save as…", "Ctrl+Shift+S", true));
+            list.push(item("save-copy", "Save a copy", "", true));
+            list.push(Sep);
+            list.push(item("import", "Import audio…", "Ctrl+I", true));
+            list.push(item("menu-import-midi", "Import MIDI file…", "", true));
+            list.push(item("export", "Export / output…", "Ctrl+8", true));
             if s.recovery.candidate().is_some() {
                 list.push(Sep);
                 list.push(item("recover", "Recover autosave", "", true));
@@ -614,6 +652,7 @@ fn entries(s: &Studio, menu: Menu) -> Vec<Entry> {
             item("menu-record", "Record audio…", "Alt+4", true),
         ],
         Menu::Help => vec![
+            item("menu-tour", "Quick tour", "", true),
             item("menu-commands", "Command palette…", "Ctrl+K", true),
             item("menu-help", "Keyboard shortcuts", "", true),
             item("menu-styles", "Style gallery…", "", true),
@@ -701,9 +740,22 @@ fn execute(s: &mut Studio, tx: &mut Tx, key: &str) {
     }
     s.menus.close();
     tx.instant();
+    if let Some(index) = key
+        .strip_prefix("open-recent-")
+        .and_then(|n| n.parse::<usize>().ok())
+    {
+        if let Some(path) = s.layout.recents.entries.get(index).map(|e| e.path.clone()) {
+            s.request(session::Transition::Open(path), tx);
+        }
+        return;
+    }
     match key {
         "new-project" => session::save_dialog(s, tx, true),
         "open-project" => session::open(s, tx),
+        "clear-recents" => {
+            s.layout.recents.clear();
+            s.layout.mark();
+        }
         "menu-save" => s.save_current(tx),
         "save-as" => session::save_dialog(s, tx, false),
         "save-copy" => s.save(),
@@ -763,6 +815,9 @@ fn execute(s: &mut Studio, tx: &mut Tx, key: &str) {
         "menu-tempo-up" => s.apply_action("tempo-up"),
         "menu-tempo-down" => s.apply_action("tempo-down"),
         "menu-record" => s.switch(Page::Record),
+        "menu-tour" => {
+            s.tour = Some(crate::tour::State::new());
+        }
         "menu-commands" => super::commands::open(s),
         "menu-help" => super::dock::help(s),
         "menu-styles" => super::dock::styles(s),

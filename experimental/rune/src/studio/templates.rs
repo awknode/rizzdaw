@@ -98,10 +98,7 @@ fn rgb((r, g, b): (u8, u8, u8)) -> Rgb {
 /// commands a musician would use: rename/recolor the default track, add the
 /// remaining tracks, set the tempo. Errors surface to the caller — a partial
 /// application still leaves a valid project.
-pub fn apply(
-    ctl: &mut crate::Controller,
-    spec: &TemplateSpec,
-) -> anyhow::Result<()> {
+pub fn apply(ctl: &mut crate::Controller, spec: &TemplateSpec) -> anyhow::Result<()> {
     let first = ctl.project().tracks().first().map(|t| t.id());
     if let Some((first_id, &(name, color))) = first.zip(spec.tracks.first()) {
         ctl.rename_track(first_id, name)?;

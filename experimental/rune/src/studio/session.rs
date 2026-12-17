@@ -213,7 +213,23 @@ impl Studio {
                 let style = self.style;
                 let accent = self.layout.accent;
                 let (reduced, hide) = (self.settings.reduced, self.settings.hide_overview);
+                // App-level preferences live in memory and flush debounced; a
+                // session reset reloads layout.json from disk, so carry the
+                // live copies across or recent-project memory and startup
+                // choices would silently revert to the last flush.
+                let recents = std::mem::take(&mut self.layout.recents);
+                let (tour_done, startup, default_template) = (
+                    self.layout.tour_done,
+                    self.layout.startup,
+                    self.layout.default_template.clone(),
+                );
+                let pending_template = self.pending_template.take();
                 *self = Studio::new(song);
+                self.layout.recents = recents;
+                self.layout.tour_done = tour_done;
+                self.layout.startup = startup;
+                self.layout.default_template = default_template;
+                self.pending_template = pending_template;
                 self.settings.reduced = reduced;
                 self.settings.hide_overview = hide;
                 // The constructor adopts the verified save target at every
@@ -223,6 +239,12 @@ impl Studio {
                 // the session reset even if layout.json has not flushed yet.
                 self.set_style(style);
                 self.set_accent(accent);
+                // Chosen projects enter recent-project memory; the demo boot
+                // never passes through here, and recovery artifacts are
+                // filtered by the store itself.
+                self.layout.recents.record(&path);
+                self.layout.mark();
+                crate::apply_pending_template(self);
                 tx.focus("arrangement", false);
                 tx.instant();
             }
@@ -293,14 +315,29 @@ pub fn save_dialog(s: &mut Studio, tx: &mut Tx, new: bool) {
         title: if new {
             "New project"
         } else {
-            "Save as a new sibling"
+            "Save project as"
         }
         .into(),
         directory: s.song.ctl.source().parent().map(PathBuf::from),
         file_name: Some(if new {
             "Untitled.rizz".into()
         } else {
-            "Studio mix.rizz".into()
+            // Save As suggests the current name, not an unrelated stock name —
+            // the musician renames from their own starting point.
+            let stem = s
+                .song
+                .ctl
+                .source()
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .trim_end_matches(".rizz")
+                .to_string();
+            if stem.is_empty() {
+                "Untitled.rizz".into()
+            } else {
+                format!("{stem}.rizz")
+            }
         }),
         ..Default::default()
     }
@@ -369,12 +406,12 @@ pub fn confirmation(p: &Palette, w: f32, h: f32) -> El {
         .radius(8. * u)
         .border(1., p.dim)
         .child(
-            p.label("Discard unsaved changes?", 19., 700., p.accent)
+            p.label("Save changes before closing?", 19., 700., p.accent)
                 .absolute(22. * u, 18. * u),
         )
         .child(
             p.label(
-                "Cancel to keep editing or use Save as first.",
+                "Your work will be lost if you close without saving.",
                 13.,
                 500.,
                 p.dim,
@@ -382,23 +419,42 @@ pub fn confirmation(p: &Palette, w: f32, h: f32) -> El {
             .absolute(22. * u, 52. * u),
         )
         .child(
-            tooltip_keys(
-                p.control("cancel-discard", "Cancel", 96., true, |s| s.prompt = None),
-                "Keep editing this project",
-                ["Esc"],
+            tooltip(
+                p.control("save-and-continue", "Save", 96., true, |_| {})
+                    .on_press(|s: &mut Studio, tx: &mut Tx| {
+                        // Save-then-continue in one click for in-place saving.
+                        // Projects without a target yet open the Save As flow;
+                        // if that completes the project stops being dirty and
+                        // the pending close/open proceeds with it.
+                        s.save_current(tx);
+                        if !s.dirty()
+                            && let Some(action) = s.prompt.take()
+                        {
+                            s.proceed(action, tx);
+                        }
+                    }),
+                "Save the project and continue",
             )
             .autofocus()
-            .absolute(194. * u, 96. * u),
+            .absolute(86. * u, 96. * u),
         )
         .child(
             tooltip(
-                p.control("discard", "Discard", 96., false, |_| {})
+                p.control("discard", "Don't save", 96., false, |_| {})
                     .on_press(|s: &mut Studio, tx: &mut Tx| {
                         if let Some(action) = s.prompt.take() {
                             s.proceed(action, tx);
                         }
                     }),
-                "Discard unsaved changes and continue",
+                "Close without saving — changes will be lost",
+            )
+            .absolute(194. * u, 96. * u),
+        )
+        .child(
+            tooltip_keys(
+                p.control("cancel-discard", "Cancel", 96., true, |s| s.prompt = None),
+                "Keep editing this project",
+                ["Esc"],
             )
             .absolute(302. * u, 96. * u),
         );
