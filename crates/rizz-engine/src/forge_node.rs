@@ -1007,7 +1007,13 @@ fn div_round_half_away_i128(num: i128, den: i128) -> Option<i64> {
     let q = num / den;
     let r = num % den;
     let twice = r.unsigned_abs().checked_mul(2)?;
-    let rounded = if twice >= den as u128 {
+    // Host musical positions are binary64 approximations of a musical time.
+    // Treat residues within a nanotick of an exact half-tick as the intended
+    // tie; otherwise equivalent block-split anchors can fall on either side of
+    // the rounding boundary and change the deterministic voice seed.
+    let tie_slack = (den as u128) / 500_000_000;
+    let near_tie = twice.abs_diff(den as u128) <= tie_slack;
+    let rounded = if twice > den as u128 || near_tie {
         q.checked_add(num.signum())?
     } else {
         q
@@ -1732,6 +1738,40 @@ mod tests {
             &mut (),
         );
         assert_eq!(node.state.slots[0].seed.note_tick, 1040);
+    }
+
+    #[test]
+    fn live_note_seed_half_tick_is_independent_of_anchor_splitting() {
+        let map = ConstantTempoMap::new(TempoBpm::new(108.).unwrap(), 48000).unwrap();
+        let mut first = ForgeNode::prepare(map, Patch::wobble(), &[]).unwrap();
+        first.set_live_transport(108., 0, 0.);
+        first.live_gate(
+            LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: 1.,
+            },
+            125,
+            &mut (),
+        );
+
+        let mut split = ForgeNode::prepare(map, Patch::wobble(), &[]).unwrap();
+        split.set_live_transport(108., 100, 0.00375);
+        split.live_gate(
+            LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: 1.,
+            },
+            125,
+            &mut (),
+        );
+
+        assert_eq!(first.state.slots[0].seed.note_tick, 5);
+        assert_eq!(
+            split.state.slots[0].seed.note_tick,
+            first.state.slots[0].seed.note_tick
+        );
     }
 
     #[test]
