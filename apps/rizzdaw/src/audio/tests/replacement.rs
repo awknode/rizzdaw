@@ -142,6 +142,41 @@ fn replacement_restores_cursor_before_unflushed_stop() {
 }
 
 #[test]
+fn replacement_paged_stop_keeps_return_point_and_later_scrub() {
+    for scrub in [false, true] {
+        let mut rig = Rig::rolling_from(Ticks(960));
+        rig.audio.pages.enabled = true;
+        rig.audio.transport(TransportCmd::Stop);
+        if scrub {
+            rig.audio.transport(TransportCmd::Seek(Ticks(480)));
+        }
+        rig.replace();
+        rig.stays_stopped();
+        assert_eq!(
+            rig.audio.status().position_samples,
+            if scrub { 11_025 } else { 22_050 }
+        );
+    }
+}
+
+#[test]
+fn replacement_paged_stop_survives_verification_before_first_plan() {
+    let mut rig = Rig::rolling_from(Ticks(960));
+    rig.audio.pages.enabled = true;
+    rig.audio.transport(TransportCmd::Stop);
+    rig.audio.pages.rate_pending = true;
+    rig.switch_before_callback(44_100);
+    assert!(rig.audio.plan.is_none());
+    rig.backend.render(256).unwrap();
+    assert!(!rig.audio.status().playing);
+    rig.audio.pages.rate_pending = false;
+    rig.audio.flush(&rig.doc, &rig.host).unwrap();
+    rig.backend.render(256).unwrap();
+    rig.stays_stopped();
+    assert_eq!(rig.audio.status().position_samples, 22_050);
+}
+
+#[test]
 fn replacement_honors_stop_before_callback() {
     let mut rig = Rig::rolling();
     rig.submit(TransportCmd::Stop);

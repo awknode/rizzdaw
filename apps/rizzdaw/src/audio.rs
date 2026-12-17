@@ -444,6 +444,14 @@ impl Audio {
         else {
             return Ok(true);
         };
+        // A fresh replacement has no audible graph. If Stop was already
+        // queued when we restored its cursor, keep Seek then Stop in order
+        // for the first plan. Forwarding Stop alone would let that Seek
+        // overwrite the inherited return point. A queued Play still needs
+        // cancellation while the new plan is waiting for media.
+        if self.plan.is_none() && !self.pending_transport[..i].contains(&TransportCmd::Play) {
+            return Ok(true);
+        }
         match self.handle.transport(TransportCmd::Stop) {
             Ok(()) => {
                 let mut pos = 0;
