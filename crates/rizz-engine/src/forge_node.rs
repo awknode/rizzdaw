@@ -1309,6 +1309,12 @@ impl ForgeNode {
         let mut refresh = ALL_TARGETS;
         let mut live = 0;
         for (index, ((&at, l), r)) in positions.iter().zip(left).zip(right).enumerate() {
+            while let Some(event) = live_events.get(live)
+                && event.sample as usize <= index
+            {
+                self.live_gate(event.gate, at, hooks);
+                live += 1;
+            }
             if at < 0 {
                 self.state.next = Some(-1);
                 self.state.last = [0.; 2];
@@ -1318,12 +1324,6 @@ impl ForgeNode {
                 self.chase(at, hooks);
             }
             self.state.next = at.checked_add(1);
-            while let Some(event) = live_events.get(live)
-                && event.sample as usize <= index
-            {
-                self.live_gate(event.gate, at, hooks);
-                live += 1;
-            }
             [*l, *r] = self.sample(at, hooks, refresh);
             refresh = subsequent;
         }
@@ -1494,6 +1494,29 @@ mod tests {
             &mut (),
         );
         assert!(jumped.state.slots.iter().all(|slot| slot.id.is_none()));
+    }
+
+    #[test]
+    fn negative_preroll_positions_still_deliver_live_gates() {
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let mut node = ForgeNode::prepare(map, Patch::wobble(), &[]).unwrap();
+        let positions: Vec<_> = (-128..0).collect();
+        let on = [LiveEvent {
+            sample: 1,
+            gate: LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: 1.,
+            },
+        }];
+        let mut left = vec![0.; 128];
+        let mut right = vec![0.; 128];
+        node.render_live(&positions, &on, &mut left, &mut right, &mut ());
+        assert!(node.state.slots[0].id.is_some());
+
+        let positions: Vec<_> = (0..128).collect();
+        node.render_live(&positions, &[], &mut left, &mut right, &mut ());
+        assert!(left.iter().chain(&right).any(|x| x.abs() > 0.001));
     }
 
     #[test]
