@@ -748,11 +748,16 @@ impl ForgeNode {
         if !self.live_transport_eligible() || !musical_position.is_finite() {
             return;
         }
+        let continuous = self.transport_anchor_valid
+            && self.map.tempo().get() == bpm
+            && (self.live_tick(sample_position) / 960. - musical_position).abs() <= 1e-9;
         self.set_live_tempo(bpm);
-        self.transport_anchor_sample = sample_position;
-        self.transport_anchor_music = musical_position;
-        self.transport_anchor_tick = musical_position * 960.;
-        self.transport_anchor_valid = true;
+        if !continuous {
+            self.transport_anchor_sample = sample_position;
+            self.transport_anchor_music = musical_position;
+            self.transport_anchor_tick = musical_position * 960.;
+            self.transport_anchor_valid = true;
+        }
     }
 
     fn live_transport_eligible(&self) -> bool {
@@ -784,7 +789,7 @@ impl ForgeNode {
         let rounded = if exp >= 0 {
             div_round_half_away_i128(checked_shl_signed(num, exp)?, rate)?
         } else {
-            div_round_half_away_i128(num, rate.checked_shl(u32::try_from(-exp).ok()?)?)?
+            div_round_half_away_i128(num, checked_shl_signed(rate, -exp)?)?
         };
         Some(rounded)
     }
@@ -1772,6 +1777,46 @@ mod tests {
             split.state.slots[0].seed.note_tick,
             first.state.slots[0].seed.note_tick
         );
+    }
+
+    #[test]
+    fn continuous_reanchors_retain_the_original_segment_anchor() {
+        let tempo = TempoBpm::new(140.).unwrap();
+        let map = ConstantTempoMap::new(tempo, 48000).unwrap();
+        let mut node = ForgeNode::prepare(map, Patch::wobble(), &[]).unwrap();
+        node.set_live_transport(140., 0, 0.);
+        node.set_live_transport(140., 64, 64. * 140. / (60. * 48000.));
+        assert_eq!(node.transport_anchor_sample, 0);
+        node.live_gate(
+            LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: 1.,
+            },
+            75,
+            &mut (),
+        );
+        assert_eq!(node.state.slots[0].seed.note_tick, 4);
+    }
+
+    #[test]
+    fn tempo_change_reanchors_instead_of_extending_the_old_slope() {
+        let tempo = TempoBpm::new(120.).unwrap();
+        let map = ConstantTempoMap::new(tempo, 48000).unwrap();
+        let mut node = ForgeNode::prepare(map, Patch::wobble(), &[]).unwrap();
+        node.set_live_transport(120., 0, 0.);
+        node.set_live_transport(140., 64, 64. * 120. / (60. * 48000.));
+        assert_eq!(node.transport_anchor_sample, 64);
+        node.live_gate(
+            LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: 1.,
+            },
+            75,
+            &mut (),
+        );
+        assert_eq!(node.state.slots[0].seed.note_tick, 3);
     }
 
     #[test]

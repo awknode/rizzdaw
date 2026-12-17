@@ -1165,6 +1165,73 @@ fn host_tempo_changes_tempo_synced_modulation() {
 }
 
 #[test]
+fn plugin_tempo_change_transport_matches_shared_runtime_bit_exactly() {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 128);
+        let mut first_context = continuous_transport_context(0, 0., 120.);
+        let (first_left, first_right) =
+            process_with_context(&p, null_mut(), 64, &mut first_context);
+        let music64 = 64. * 120. / (60. * 48000.);
+        let on = ComWrapper::new(Events(vec![note_on(11, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let mut second_context = continuous_transport_context(64, music64, 140.);
+        let (second_left, second_right) =
+            process_with_context(&p, on.as_ptr(), 64, &mut second_context);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+        let plugin = (
+            [first_left, second_left].concat(),
+            [first_right, second_right].concat(),
+        );
+
+        let mut banks = RecipeBanks::default();
+        let patch = banks.bind(&factory_patch()).unwrap();
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+        node.set_live_transport(120., 0, 0.);
+        let positions: Vec<_> = (0..64).collect();
+        let mut direct_left = vec![0.; 64];
+        let mut direct_right = vec![0.; 64];
+        node.render_live(
+            &positions,
+            &[],
+            &mut direct_left,
+            &mut direct_right,
+            &mut (),
+        );
+        node.set_live_transport(140., 64, music64);
+        let positions: Vec<_> = (64..128).collect();
+        let events = [LiveEvent {
+            sample: 11,
+            gate: LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: 1.,
+            },
+        }];
+        let mut next_left = vec![0.; 64];
+        let mut next_right = vec![0.; 64];
+        node.render_live(
+            &positions,
+            &events,
+            &mut next_left,
+            &mut next_right,
+            &mut (),
+        );
+        direct_left.extend(next_left);
+        direct_right.extend(next_right);
+        assert_eq!(
+            stereo_bits(&plugin),
+            stereo_bits(&(direct_left, direct_right))
+        );
+    }
+}
+
+#[test]
 fn audio_callback_performs_no_heap_allocation_or_deallocation() {
     assert!(rizz_engine::alloc_guard::is_installed());
     unsafe {
@@ -1434,6 +1501,61 @@ fn external_pluginval_validation_when_configured() {
         output.status.success() && stdout.contains("SUCCESS"),
         "pluginval failed\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
+}
+
+fn continuous_transport_context(sample: i64, music: f64, tempo: f64) -> ProcessContext {
+    let mut context: ProcessContext = unsafe { zeroed() };
+    context.state = states_and_flags_to_ffi(
+        ProcessContext_::StatesAndFlags_::kPlaying
+            | ProcessContext_::StatesAndFlags_::kTempoValid
+            | ProcessContext_::StatesAndFlags_::kProjectTimeMusicValid,
+    );
+    context.sampleRate = 48000.;
+    context.projectTimeSamples = sample;
+    context.projectTimeMusic = music;
+    context.tempo = tempo;
+    context
+}
+
+#[test]
+fn plugin_half_tick_seed_survives_continuous_reanchor_blocks() {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 128);
+
+        let wide_on = ComWrapper::new(Events(vec![note_on(75, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let mut wide_context = continuous_transport_context(0, 0., 140.);
+        let wide = process_with_context(&p, wide_on.as_ptr(), 128, &mut wide_context);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 128);
+        let mut first_context = continuous_transport_context(0, 0., 140.);
+        let (first_left, first_right) =
+            process_with_context(&p, null_mut(), 64, &mut first_context);
+        let second_on = ComWrapper::new(Events(vec![note_on(11, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let music64 = 64. * 140. / (60. * 48000.);
+        let mut second_context = continuous_transport_context(64, music64, 140.);
+        let (second_left, second_right) =
+            process_with_context(&p, second_on.as_ptr(), 64, &mut second_context);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+
+        let split = (
+            [first_left, second_left].concat(),
+            [first_right, second_right].concat(),
+        );
+        assert_eq!(stereo_bits(&split), stereo_bits(&wide));
+    }
 }
 
 #[test]
