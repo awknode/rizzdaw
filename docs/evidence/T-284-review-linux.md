@@ -162,6 +162,38 @@ Verified the saved-lane reprint, rack macro, stale-wrapper rejection and
 failed-batch cleanup cases. Audit SHA-256
 `9d1adad93c85893670628edf7a1a5258058e8f3fe74fc0ee5897bd785a56e33f`.
 
+## Rune consumer · Linux host checks
+
+Windows [delegated the deep editor](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7790995495)
+on top of `6652a42a`. The separate `task/rune-forge-draft` worktree hosts
+the Rune code. `29049f2ae39333409965f3530a6e53b2c3ba289a` includes the
+shared staging API, draft binding, guarded project transitions and receipt
+retention through installation. Use the `experimental/rune` workspace with
+the locked dependencies and a headless X display on Linux.
+
+| Command | Result at `29049f2a` |
+|---|---|
+| `cargo test --locked --lib --bin studio --no-run` | Built both test executables |
+| `cargo test --locked --bin studio -- --test-threads=1` | 130 passed, zero ignored |
+| `cargo test --locked --lib -- --test-threads=1` | 168 passed, one failed, four ignored |
+| `cargo clippy --locked --lib --bin studio --tests -- -D warnings` | Passed |
+
+The Studio test drives the 900×360 Devices surface, including matrix changes,
+browser replacement refusal, performance mapping, Grit unlink, missing backing,
+retry and cancellation after undo removes the instrument. Eight controller
+Forge tests passed, including separate undo ownership, cancellation, replaced
+input or output inodes and rack reprint cleanup. Studio log SHA-256
+`4a9219bf669e11fd2ac3a9a81ff6d9b7e10ec5dc66b2fbddef432f5c414890b2`.
+
+The lone library failure was the Unix save fixture
+`controller::save::tests::reject_missing_alias_and_replacement`, also seen
+at `0d88c7bd`. At `save.rs:370` it expected dirty history after opening a
+clean project and changing only the filesystem. Library log SHA-256
+`7944dfc08abdff83abe562b859934b3f454ebcb7e4364837ec6de38909bea66e`.
+`3a1a9560` adds a real pan edit and checks its preservation after every
+refused save. Native device playback, scaling and accessibility need Windows
+verification on the combined branch.
+
 ## Scope
 
 This covers the four editor pages and their Linux host. U2's sample and
