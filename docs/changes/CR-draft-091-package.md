@@ -112,14 +112,20 @@ py -3 -B docs/handoff/verify_release_candidate.py <extracted-root> `
   --run-smoke --strict-warnings
 ```
 
-Add `--old-cli <0.9.0-cli>` for the cross-version compatibility execution. The
-orchestrator requires an empty evidence directory outside the extracted root,
+Add `--old-cli <0.9.0-cli>` for the cross-version compatibility execution.
+Add `--upgrade-project <project.rizz.json>` as well to verify cross-version
+project-format upgrade and safe rollback: the new CLI writes a recipe-updated
+sibling, both CLIs validate/compare it, the old CLI writes a rollback sibling,
+and both CLIs validate/compare that result. The default recipe is a same-value
+master-volume rewrite so user audio is not intentionally changed; a
+release-specific recipe can be supplied to the underlying checker when needed.
+The orchestrator requires an empty evidence directory outside the extracted root,
 records per-step command/stdout/stderr logs, audits both archive and extracted
 tree when `--zip` is supplied, builds/compares payload manifests, checks assets,
 Rune notices and version consistency, and writes `release-verification.json`.
-Smoke/compat steps execute packaged binaries, so run them only on a trusted
-extraction. The individual steps remain available when a narrower diagnosis is
-needed:
+Smoke/compat/upgrade-rollback steps execute packaged binaries, so run them only
+on a trusted extraction. The individual steps remain available when a narrower
+diagnosis is needed:
 
 1. Run `./scripts/check.ps1` and the full `./scripts/package.ps1` workflow
    from the release pin. Review licenses and archive contents. Extract to a
