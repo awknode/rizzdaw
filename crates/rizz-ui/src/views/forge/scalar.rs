@@ -4,7 +4,7 @@ use crate::vm::forge::{
     Draft,
     control::{self, Gesture, Role, ScalarControl},
 };
-use egui::{Event, EventFilter, Key, PointerButton, Response, Slider, SliderClamping, Ui};
+use egui::{DragValue, Event, EventFilter, Key, PointerButton, Response, Slider, Ui};
 
 pub struct ScalarOutcome {
     pub response: Response,
@@ -55,6 +55,14 @@ fn rail_double_clicked(ui: &Ui, response: &Response, rail_width: f32) -> bool {
         })
 }
 
+fn accesskit_steps(ui: &Ui, id: egui::Id) -> f64 {
+    ui.input(|input| {
+        use egui::accesskit::Action;
+        input.num_accesskit_action_requests(id, Action::Increment) as f64
+            - input.num_accesskit_action_requests(id, Action::Decrement) as f64
+    })
+}
+
 /// Render one continuous canonical Forge parameter as a normalized-position
 /// slider while displaying and parsing physical units through the descriptor.
 /// The returned response is host-independent; Apply, undo and automation
@@ -81,38 +89,50 @@ pub fn scalar_slider(
     };
     ui.spacing_mut().slider_width = rail_width;
     let keys = key_input(ui);
-    let response = ui.add(
-        Slider::new(&mut x, 0.0..=1.0)
-            .text(if compact { "" } else { caption })
-            .clamping(SliderClamping::Edits)
-            .drag_value_speed(0.01)
-            .trailing_fill(true)
-            .custom_formatter(move |n, _| {
-                let wire = control::wire(descriptor, n);
-                control::readout(descriptor, &wire)
-            })
-            .custom_parser(move |text| {
-                control::parse(descriptor, text)
-                    .ok()
-                    .and_then(|wire| control::position(descriptor, &wire))
-            }),
-    );
+    let inner = ui.horizontal(|ui| {
+        let rail = ui.add(
+            Slider::new(&mut x, 0.0..=1.0)
+                .show_value(false)
+                .trailing_fill(true),
+        );
+        let value = ui.add(
+            DragValue::new(&mut x)
+                .speed(0.01)
+                .range(0.0..=1.0)
+                .custom_formatter(move |n, _| {
+                    let wire = control::wire(descriptor, n);
+                    control::readout(descriptor, &wire)
+                })
+                .custom_parser(move |text| {
+                    control::parse(descriptor, text)
+                        .ok()
+                        .and_then(|wire| control::position(descriptor, &wire))
+                }),
+        );
+        let caption = (!compact).then(|| ui.label(caption));
+        (rail, value, caption)
+    });
     ui.spacing_mut().slider_width = previous_width;
-    let response = describe(
-        response,
-        &control.accessibility_label(caption),
-        control.accessibility_help(),
-    );
 
-    // Egui's unstepped keyboard/accesskit increments depend on rail geometry,
-    // while its step grid would snap continuous and typed values. Translate
-    // step gestures after layout instead, keeping the canonical draft continuous.
-    let editing_value = response.has_focus() && ui.ctx().text_edit_focused();
-    let rail_focused = response.has_focus() && !editing_value;
+    let (rail_response, value_response, caption_response) = inner.inner;
+    let help = control.accessibility_help();
+    let rail_response = describe(rail_response, &control.accessibility_label(caption), help);
+    let value_response = describe(
+        value_response,
+        &format!("{caption} value · {}", control.key()),
+        help,
+    );
+    let mut response = rail_response.clone().union(value_response.clone());
+    if let Some(caption_response) = caption_response {
+        response = response.union(caption_response);
+    }
+
+    let rail_focused = rail_response.has_focus();
+    let editing_value = value_response.has_focus();
     if rail_focused {
         ui.memory_mut(|memory| {
             memory.set_focus_lock_filter(
-                response.id,
+                rail_response.id,
                 EventFilter {
                     horizontal_arrows: true,
                     vertical_arrows: true,
@@ -122,6 +142,9 @@ pub fn scalar_slider(
         });
     }
 
+    // Egui's unstepped keyboard/accesskit increments depend on rail geometry,
+    // while its step grid would snap continuous and typed values. Translate
+    // step gestures after layout instead, keeping the canonical draft continuous.
     let key_delta = if editing_value {
         keys.vertical
     } else if rail_focused {
@@ -129,11 +152,8 @@ pub fn scalar_slider(
     } else {
         0.
     };
-    let accesskit_delta = ui.input(|input| {
-        use egui::accesskit::Action;
-        input.num_accesskit_action_requests(response.id, Action::Increment) as f64
-            - input.num_accesskit_action_requests(response.id, Action::Decrement) as f64
-    });
+    let accesskit_delta =
+        accesskit_steps(ui, rail_response.id) + accesskit_steps(ui, value_response.id);
     let step_delta = key_delta + accesskit_delta;
 
     let mut error = None;

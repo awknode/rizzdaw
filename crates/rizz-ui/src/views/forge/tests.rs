@@ -584,3 +584,43 @@ fn shared_scalar_slider_number_field_arrows_preserve_precision() {
     h.run_steps(3);
     assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.634));
 }
+
+#[test]
+fn shared_scalar_slider_rail_accesskit_step_while_value_focused() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(720., 160.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, d: &mut Draft| {
+                scalar_slider(ui, d, "osc1.pos", "Position");
+            },
+            d,
+        );
+    h.run_steps(3);
+    h.get_by_role(egui::accesskit::Role::SpinButton).click();
+    h.run_steps(3);
+    h.get_by_label("Position · osc1.pos").increment_accesskit();
+    h.run_steps(3);
+    assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.51));
+}
+
+#[test]
+fn shared_scalar_slider_number_field_accesskit_preserves_precision() {
+    let mut d = fixture();
+    d.set("osc1.pos", json!(0.6244)).unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(720., 160.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, d: &mut Draft| {
+                scalar_slider(ui, d, "osc1.pos", "Position");
+            },
+            d,
+        );
+    h.run_steps(3);
+    h.get_by_role(egui::accesskit::Role::SpinButton)
+        .increment_accesskit();
+    h.run_steps(3);
+    assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.6344));
+}
