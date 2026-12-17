@@ -7,6 +7,144 @@ use rizzdaw_cli::{Staging, forge::ProjectForge};
 use serde_json::json;
 
 #[test]
+fn moved_forge_project_remains_editable_after_save_as_without_reopening() {
+    edit_moved_project(SaveKind::Project);
+}
+
+#[test]
+fn collected_forge_project_remains_editable_without_original_folder() {
+    edit_moved_project(SaveKind::Collect);
+}
+
+fn edit_moved_project(kind: SaveKind) {
+    use crate::{
+        Session,
+        media::PatchOutcome,
+        windows::{forge_synth, settle_forge},
+    };
+    use rizz_ui::vm::forge::{Request, Target};
+
+    let root = Staging::new(&std::env::temp_dir()).unwrap();
+    let a = root.path().join("A");
+    let b = root.path().join("B");
+    let c = root.path().join("C");
+    fs::create_dir(&a).unwrap();
+    fs::create_dir(&c).unwrap();
+    let (mut seed, owner) = forge_synth(&a);
+    let slot = DeviceId::new();
+    let patch = |s: &mut Session, convert: bool, pos: f64| {
+        let request = Request {
+            target: Target {
+                track: owner,
+                slot,
+                revision: s.edit_generation().unwrap(),
+            },
+            body: json!({"set":{"osc1.pos":pos}}),
+            replace: false,
+            last_touched: Some("osc1.pos"),
+            grit: None,
+        };
+        let ticket = s.commit_forge_patch(request, convert).unwrap();
+        settle_forge(s);
+        match ticket.get() {
+            Some(PatchOutcome::Published) => (),
+            Some(PatchOutcome::Failed(message)) => panic!("Forge publication failed: {message}"),
+            _ => panic!("Forge publication cancelled or incomplete"),
+        }
+    };
+    patch(&mut seed, true, 0.25);
+    seed.save_as(a.join("live.rizz")).unwrap();
+    settle_forge(&mut seed);
+    assert!(!seed.is_dirty());
+    drop(seed);
+
+    fs::rename(&a, &b).unwrap();
+    let moved = b.join("live.rizz");
+    let copy = c.join("copy.rizz");
+    let wire = load(&moved).unwrap().document;
+    let wrapper = &wire.track(owner).unwrap().clips()[0];
+    let backing = &wire.media()[&wrapper.media()];
+    let relative = backing.path_relative().unwrap();
+    assert!(!a.exists());
+    assert!(!Path::new(backing.path_absolute()).exists());
+    assert!(b.join(relative).is_file());
+    assert!(!c.join(relative).exists());
+    assert!(matches!(
+        resolve_media(backing, Some(&copy)),
+        MediaLocation::Missing
+    ));
+
+    let mut s = Session::new(&crate::AppOptions {
+        null_audio: true,
+        paths: Some(AppPaths::under(root.path())),
+        ..Default::default()
+    })
+    .unwrap();
+    let trusted_open = |s: &mut Session, path: &Path| {
+        let request = trusted::Pending::start(s, path.to_owned()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !s.poll_trusted_open(&request).unwrap() {
+            assert!(std::time::Instant::now() < deadline);
+            thread::yield_now();
+        }
+        settle_forge(s);
+        assert_eq!(
+            s.project_path(),
+            Some(canonical_path(path).unwrap().as_path())
+        );
+        assert!(!s.is_dirty());
+    };
+    trusted_open(&mut s, &moved);
+    let before = s.document().clone();
+    let score = |doc: &Document| {
+        let track = doc.track(owner).unwrap();
+        assert_eq!(track.native_instrument().unwrap().id, slot);
+        assert_eq!(track.clips()[0].id(), wrapper.id());
+        let rate = doc.media()[&track.clips()[0].media()].native_rate();
+        let map = rizz_core::ConstantTempoMap::new(doc.tempo(), rate).unwrap();
+        rizz_engine::forge_score::read(doc, track, slot, &map, &mut Default::default())
+            .unwrap()
+            .clips
+    };
+    let original = score(&before);
+    assert_eq!(original.len(), 1);
+    s.save(kind, &copy).unwrap();
+    settle_forge(&mut s);
+    assert_eq!(
+        s.project_path(),
+        Some(canonical_path(&copy).unwrap().as_path())
+    );
+    assert!(!s.is_dirty());
+    assert!(Arc::ptr_eq(s.document(), &before));
+    if kind == SaveKind::Collect {
+        fs::rename(&b, root.path().join("Offline")).unwrap();
+    } else {
+        // Save As must not require Collect or a reopen to find the print in B.
+        assert!(!c.join(relative).exists());
+        assert!(b.join(relative).is_file());
+    }
+    let history = s.undo_len();
+    patch(&mut s, false, 0.75);
+    assert!(s.is_dirty());
+    assert_eq!(s.undo_len(), history + 1);
+    let edited = s.document().clone();
+    let track = edited.track(owner).unwrap();
+    let updated = track.native_instrument().unwrap();
+    let body: serde_json::Value = serde_json::from_str(&updated.patch_json).unwrap();
+    assert_eq!(body["set"]["osc1.pos"], 0.75);
+    assert_ne!(track.clips()[0].media(), wrapper.media());
+    assert_eq!(score(&edited), original);
+    s.save_as(&copy).unwrap();
+    settle_forge(&mut s);
+    assert!(!s.is_dirty());
+    trusted_open(&mut s, &copy);
+    let reopened = s.document().track(owner).unwrap();
+    assert_eq!(reopened.native_instrument(), Some(updated));
+    assert_eq!(reopened.clips()[0].media(), track.clips()[0].media());
+    assert_eq!(score(s.document()), original);
+}
+
+#[test]
 fn snapshot_native_round_trips_and_rejects_stale_print_before_replace() {
     let root = Staging::new(&std::env::temp_dir()).unwrap();
     let paths = AppPaths::under(root.path());
