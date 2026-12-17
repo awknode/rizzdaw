@@ -2,7 +2,7 @@
   "cargo_lock_sha256": "15ba11616d102cdb11be583c8b0a2525ddb5af444da248bc0b7da1df0dee1a71",
   "cargo_version": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
   "findings": [],
-  "generated_utc": "2026-12-17T20:44:55Z",
+  "generated_utc": "2026-12-17T20:50:29Z",
   "host_triple": "x86_64-unknown-linux-gnu",
   "include_dev_dependencies": false,
   "license_counts": {
@@ -12,7 +12,7 @@
     "Apache-2.0": 10,
     "Apache-2.0 AND MIT": 1,
     "Apache-2.0 OR GPL-2.0-only": 1,
-    "Apache-2.0 OR MIT": 22,
+    "Apache-2.0 OR MIT": 21,
     "Apache-2.0/MIT": 1,
     "BSD-2-Clause": 1,
     "BSD-2-Clause OR Apache-2.0 OR MIT": 2,
@@ -22,8 +22,8 @@
     "CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception": 1,
     "CC0-1.0 OR MIT-0 OR Apache-2.0": 1,
     "ISC": 1,
-    "MIT": 44,
-    "MIT OR Apache-2.0": 156,
+    "MIT": 28,
+    "MIT OR Apache-2.0": 145,
     "MIT OR Apache-2.0 OR Zlib": 3,
     "MIT OR Zlib OR Apache-2.0": 2,
     "MIT/Apache-2.0": 5,
@@ -49,10 +49,6 @@
       "0.8.9",
       "0.9.1"
     ],
-    "phf_shared": [
-      "0.11.3",
-      "0.14.0"
-    ],
     "rustc-hash": [
       "1.1.0",
       "2.1.4"
@@ -60,10 +56,6 @@
     "syn": [
       "2.0.119",
       "3.0.10"
-    ],
-    "thiserror-impl": [
-      "1.0.69",
-      "2.0.21"
     ],
     "windows-link": [
       "0.101.0",
@@ -77,7 +69,7 @@
     ]
   },
   "ok": true,
-  "package_count": 287,
+  "package_count": 259,
   "packages": [
     {
       "checksum": "4e883d1d28c5fd5568c79ed2d2bd48d9f2fd3945c8974ed0f53690ceddb051be",
@@ -238,38 +230,6 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "source_kind": "registry",
       "version": "0.38.0+1.3.281"
-    },
-    {
-      "checksum": "4f8abc12baad266b1c8cec146854c195b5864b4221d4b2ca7296a7ae82d9e451",
-      "description": "Recursion for async functions",
-      "homepage": null,
-      "license": "MIT OR Apache-2.0",
-      "license_file_metadata_present": false,
-      "name": "async-recursion",
-      "path": null,
-      "repository": "https://github.com/dcchut/async-recursion",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "1.2.0"
-    },
-    {
-      "checksum": "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667",
-      "description": "Type erasure for async trait methods",
-      "homepage": null,
-      "license": "MIT OR Apache-2.0",
-      "license_file_metadata_present": false,
-      "name": "async-trait",
-      "path": null,
-      "repository": "https://github.com/dtolnay/async-trait",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "0.1.92"
     },
     {
       "checksum": "1254ebf6529f3763c491acfb5ab6e960809e3c75a38584cc664f8c5667fb7107",
@@ -993,22 +953,6 @@
       "version": "0.38.0"
     },
     {
-      "checksum": "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099",
-      "description": "A simple endian-handling library",
-      "homepage": null,
-      "license": "MIT",
-      "license_file_metadata_present": false,
-      "name": "endi",
-      "path": null,
-      "repository": "https://github.com/zeenix/endi",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "1.1.1"
-    },
-    {
       "checksum": "d4532960034c15ba2f55e9eee631040ecc473c32e6c4b200828c759840f13a06",
       "description": "A map with C-like enum keys represented internally as an array",
       "homepage": null,
@@ -1041,38 +985,6 @@
       "version": "1.0.1"
     },
     {
-      "checksum": "1027f7680c853e056ebcec683615fb6fbbc07dbaa13b4d5d9442b146ded4ecef",
-      "description": "Enum-based bit flags",
-      "homepage": null,
-      "license": "MIT OR Apache-2.0",
-      "license_file_metadata_present": false,
-      "name": "enumflags2",
-      "path": null,
-      "repository": "https://github.com/meithecatte/enumflags2",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "0.7.12"
-    },
-    {
-      "checksum": "67c78a4d8fdf9953a5c9d458f9efe940fd97a0cab0941c075a813ac594733827",
-      "description": "Do not use directly, use the reexport in the `enumflags2` crate. This allows for better compatibility across versions.",
-      "homepage": null,
-      "license": "MIT OR Apache-2.0",
-      "license_file_metadata_present": false,
-      "name": "enumflags2_derive",
-      "path": null,
-      "repository": "https://github.com/meithecatte/enumflags2",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "0.7.12"
-    },
-    {
       "checksum": "21e2d10b3623c6d8f717d1aade61137eda2a4c40d99d4ddb06395712d3a560ac",
       "description": "Minimal 2D graphics library for GUI work",
       "homepage": "https://github.com/emilk/egui/tree/main/crates/epaint",
@@ -1098,7 +1010,6 @@
       "path": null,
       "repository": "https://github.com/indexmap-rs/equivalent",
       "scopes": [
-        "compile",
         "runtime"
       ],
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1136,22 +1047,6 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "source_kind": "registry",
       "version": "0.1.0"
-    },
-    {
-      "checksum": "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223",
-      "description": "A simple and fast random number generator",
-      "homepage": null,
-      "license": "Apache-2.0 OR MIT",
-      "license_file_metadata_present": false,
-      "name": "fastrand",
-      "path": null,
-      "repository": "https://github.com/smol-rs/fastrand",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "2.5.0"
     },
     {
       "checksum": "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c",
@@ -1280,22 +1175,6 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "source_kind": "registry",
       "version": "0.12.7"
-    },
-    {
-      "checksum": "9fb9654ba8355388abeb8dcb4fc62f511300867002afc858860463bdd9fe0c44",
-      "description": "The futures-rs procedural macro implementations.\n",
-      "homepage": "https://rust-lang.github.io/futures-rs",
-      "license": "MIT OR Apache-2.0",
-      "license_file_metadata_present": false,
-      "name": "futures-macro",
-      "path": null,
-      "repository": "https://github.com/rust-lang/futures-rs",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "0.3.34"
     },
     {
       "checksum": "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f",
@@ -1452,7 +1331,6 @@
       "path": null,
       "repository": "https://github.com/rust-lang/hashbrown",
       "scopes": [
-        "compile",
         "runtime"
       ],
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1517,7 +1395,6 @@
       "path": null,
       "repository": "https://github.com/indexmap-rs/indexmap",
       "scopes": [
-        "compile",
         "runtime"
       ],
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1760,7 +1637,6 @@
       "path": null,
       "repository": "https://github.com/BurntSushi/memchr",
       "scopes": [
-        "compile",
         "runtime"
       ],
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -2104,38 +1980,6 @@
       "version": "0.11.3"
     },
     {
-      "checksum": "aeb62e0959d5a1bebc965f4d15d9e2b7cea002b6b0f5ba8cde6cc26738467100",
-      "description": "PHF generation logic",
-      "homepage": null,
-      "license": "MIT",
-      "license_file_metadata_present": false,
-      "name": "phf_generator",
-      "path": null,
-      "repository": "https://github.com/rust-phf/rust-phf",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "0.14.0"
-    },
-    {
-      "checksum": "5fa8d0ca26d424d27630da600c6624696e7dec8bf7b3b492b383c5dc49e5e085",
-      "description": "Macros to generate types in the phf crate",
-      "homepage": null,
-      "license": "MIT",
-      "license_file_metadata_present": false,
-      "name": "phf_macros",
-      "path": null,
-      "repository": "https://github.com/rust-phf/rust-phf",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "0.14.0"
-    },
-    {
       "checksum": "67eabc2ef2a60eb7faa00097bd1ffdb5bd28e62bf39990626a582201b7a754e5",
       "description": "Support code shared by PHF libraries",
       "homepage": null,
@@ -2150,22 +1994,6 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "source_kind": "registry",
       "version": "0.11.3"
-    },
-    {
-      "checksum": "c6fd9027e2d9319be6349febd1db4e8d02aa544921200c9b777720ac34a3aa89",
-      "description": "Support code shared by PHF libraries",
-      "homepage": null,
-      "license": "MIT",
-      "license_file_metadata_present": false,
-      "name": "phf_shared",
-      "path": null,
-      "repository": "https://github.com/rust-phf/rust-phf",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "0.14.0"
     },
     {
       "checksum": "5be167a7af36ee22fe3115051bc51f6e6c7054c9348e28deb4f49bd6f705a315",
@@ -2296,22 +2124,6 @@
       "version": "0.3.4"
     },
     {
-      "checksum": "e67ba7e9b2b56446f1d419b1d807906278ffa1a658a8a5d8a39dcb1f5a78614f",
-      "description": "Replacement for crate (macro_rules keyword) in proc-macros\n",
-      "homepage": null,
-      "license": "MIT OR Apache-2.0",
-      "license_file_metadata_present": false,
-      "name": "proc-macro-crate",
-      "path": null,
-      "repository": "https://github.com/bkchr/proc-macro-crate",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "3.5.0"
-    },
-    {
       "checksum": "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9",
       "description": "A substitute implementation of the compiler's `proc_macro` API to decouple token-based libraries from the procedural macro use case.",
       "homepage": null,
@@ -2358,22 +2170,6 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "source_kind": "registry",
       "version": "0.2.1"
-    },
-    {
-      "checksum": "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1",
-      "description": "High performance xml reader and writer",
-      "homepage": null,
-      "license": "MIT",
-      "license_file_metadata_present": false,
-      "name": "quick-xml",
-      "path": null,
-      "repository": "https://github.com/tafia/quick-xml",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "0.41.0"
     },
     {
       "checksum": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001",
@@ -2898,7 +2694,6 @@
       "path": null,
       "repository": "https://github.com/serde-rs/serde",
       "scopes": [
-        "compile",
         "runtime"
       ],
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -2915,7 +2710,6 @@
       "path": null,
       "repository": "https://github.com/serde-rs/serde",
       "scopes": [
-        "compile",
         "runtime"
       ],
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -2953,22 +2747,6 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "source_kind": "registry",
       "version": "1.0.157"
-    },
-    {
-      "checksum": "8d3b1629de253c70a0508c3899572da79ca359fdab27c7920ff00406df418906",
-      "description": "Derive Serialize and Deserialize that delegates to the underlying repr of a C-like enum.",
-      "homepage": null,
-      "license": "MIT OR Apache-2.0",
-      "license_file_metadata_present": false,
-      "name": "serde_repr",
-      "path": null,
-      "repository": "https://github.com/dtolnay/serde-repr",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "0.1.21"
     },
     {
       "checksum": "f40ca3c46823713e0d4209592e8d6e826aa57e928f09752619fc696c499637f6",
@@ -3045,7 +2823,6 @@
       "repository": "https://github.com/jedisct1/rust-siphash",
       "scopes": [
         "build",
-        "compile",
         "runtime"
       ],
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -3453,22 +3230,6 @@
       "version": "2.0.21"
     },
     {
-      "checksum": "4fee6c4efc90059e10f81e6d42c60a18f76588c3d74cb83a0b242a2b6c7504c1",
-      "description": "Implementation detail of the `thiserror` crate",
-      "homepage": null,
-      "license": "MIT OR Apache-2.0",
-      "license_file_metadata_present": false,
-      "name": "thiserror-impl",
-      "path": null,
-      "repository": "https://github.com/dtolnay/thiserror",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "1.0.69"
-    },
-    {
       "checksum": "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524",
       "description": "Implementation detail of the `thiserror` crate",
       "homepage": null,
@@ -3531,54 +3292,6 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "source_kind": "registry",
       "version": "0.12.0"
-    },
-    {
-      "checksum": "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49",
-      "description": "A TOML-compatible datetime type",
-      "homepage": null,
-      "license": "MIT OR Apache-2.0",
-      "license_file_metadata_present": false,
-      "name": "toml_datetime",
-      "path": null,
-      "repository": "https://github.com/toml-rs/toml",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "1.1.3+spec-1.1.0"
-    },
-    {
-      "checksum": "88497dab46de5bf343ec66b05c251e48c6213f3e9170c70a70a823f7abe886a4",
-      "description": "Yet another format-preserving TOML parser.",
-      "homepage": null,
-      "license": "MIT OR Apache-2.0",
-      "license_file_metadata_present": false,
-      "name": "toml_edit",
-      "path": null,
-      "repository": "https://github.com/toml-rs/toml",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "0.25.21+spec-1.1.0"
-    },
-    {
-      "checksum": "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a",
-      "description": "Yet another format-preserving TOML parser.",
-      "homepage": null,
-      "license": "MIT OR Apache-2.0",
-      "license_file_metadata_present": false,
-      "name": "toml_parser",
-      "path": null,
-      "repository": "https://github.com/toml-rs/toml",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "1.1.7+spec-1.1.0"
     },
     {
       "checksum": "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100",
@@ -3901,22 +3614,6 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "source_kind": "registry",
       "version": "0.3.0"
-    },
-    {
-      "checksum": "338e30461b3a2b67d70eb30a6d89f8e0c93a833e07d2ae89085cd070c4a00ac0",
-      "description": "Wayland Scanner for generating rust APIs from XML wayland protocol files.",
-      "homepage": null,
-      "license": "MIT",
-      "license_file_metadata_present": false,
-      "name": "wayland-scanner",
-      "path": null,
-      "repository": "https://github.com/smithay/wayland-rs",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "0.31.11"
     },
     {
       "checksum": "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb",
@@ -4351,22 +4048,6 @@
       "version": "0.30.13"
     },
     {
-      "checksum": "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef",
-      "description": "A byte-oriented, zero-copy, parser combinators library",
-      "homepage": null,
-      "license": "MIT",
-      "license_file_metadata_present": false,
-      "name": "winnow",
-      "path": null,
-      "repository": "https://github.com/winnow-rs/winnow",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "1.0.5"
-    },
-    {
       "checksum": "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7",
       "description": "An XML library in pure Rust",
       "homepage": "https://lib.rs/crates/xml",
@@ -4413,102 +4094,6 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "source_kind": "registry",
       "version": "0.8.4"
-    },
-    {
-      "checksum": "6998de05217a084b7578728a9443d04ea4cd80f2a0839b8d78770b76ccd45863",
-      "description": "Keep types in lockstep with DBus XML definitions",
-      "homepage": null,
-      "license": "MIT",
-      "license_file_metadata_present": false,
-      "name": "zbus-lockstep",
-      "path": null,
-      "repository": "https://github.com/luukvanderduim/zbus-lockstep",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "0.5.2"
-    },
-    {
-      "checksum": "10da05367f3a7b7553c8cdf8fa91aee6b64afebe32b51c95177957efc47ca3a0",
-      "description": "Macros to keep types in lockstep with DBus XML definitions",
-      "homepage": null,
-      "license": "MIT",
-      "license_file_metadata_present": false,
-      "name": "zbus-lockstep-macros",
-      "path": null,
-      "repository": "https://github.com/luukvanderduim/zbus-lockstep",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "0.5.2"
-    },
-    {
-      "checksum": "2990635d09ade6df1868f72f8cac69a876a90981e8bd3c40b1be413f8dc88f40",
-      "description": "proc-macros for zbus",
-      "homepage": null,
-      "license": "MIT",
-      "license_file_metadata_present": false,
-      "name": "zbus_macros",
-      "path": null,
-      "repository": "https://github.com/z-galaxy/zbus/",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "5.19.0"
-    },
-    {
-      "checksum": "812a12be4ead7a59e18ea8f047d08add0066b73bc62fc1467066a2472ae088dd",
-      "description": "A collection of D-Bus bus names types (deprecated: merged into zbus)",
-      "homepage": null,
-      "license": "MIT",
-      "license_file_metadata_present": false,
-      "name": "zbus_names",
-      "path": null,
-      "repository": "https://github.com/z-galaxy/zbus/",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "4.3.5"
-    },
-    {
-      "checksum": "d1586c021a01ca0a9216dcd874e546382e156a5cbab5fab6cb5f10087e22682a",
-      "description": "API to handle D-Bus introspection XML",
-      "homepage": null,
-      "license": "MIT",
-      "license_file_metadata_present": false,
-      "name": "zbus_xml",
-      "path": null,
-      "repository": "https://github.com/z-galaxy/zbus/",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "5.2.1"
-    },
-    {
-      "checksum": "2da34e7164b75d803c3197b86e6cf61b874106fbd472c5082575a8bc5fbd0907",
-      "description": "An immutable, cheaply cloneable string type with borrowed, static and shared variants",
-      "homepage": null,
-      "license": "MIT",
-      "license_file_metadata_present": false,
-      "name": "zcheapstr",
-      "path": null,
-      "repository": "https://github.com/z-galaxy/zcheapstr/",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "1.4.0"
     },
     {
       "checksum": "cba8a86aee14fc8cc6c208af60854b3d4ab7185a9a369a12c648faa2716ff42a",
@@ -4637,54 +4222,6 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "source_kind": "registry",
       "version": "2.2.0+zstd.1.6.0"
-    },
-    {
-      "checksum": "80bf6d6cd6a4b601acb64cfb8284cdc643fcfa75ef26ae3c46ec8aa4e8a1fbb7",
-      "description": "D-Bus & GVariant encoding & decoding (deprecated: merged into zbus)",
-      "homepage": null,
-      "license": "MIT",
-      "license_file_metadata_present": false,
-      "name": "zvariant",
-      "path": null,
-      "repository": "https://github.com/z-galaxy/zbus/",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "5.15.1"
-    },
-    {
-      "checksum": "ef2672456ba1cb54b5eaec136e63135b3c7495fb938e53b28a62e633496d486d",
-      "description": "D-Bus & GVariant encoding & decoding (deprecated: merged into zbus)",
-      "homepage": null,
-      "license": "MIT",
-      "license_file_metadata_present": false,
-      "name": "zvariant_derive",
-      "path": null,
-      "repository": "https://github.com/z-galaxy/zbus/",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "5.15.1"
-    },
-    {
-      "checksum": "bad0294361a320b694a328460dc73add56c306150f5cb6bfafc44446120008a3",
-      "description": "Various utilities used internally by the zvariant crate.",
-      "homepage": null,
-      "license": "MIT",
-      "license_file_metadata_present": false,
-      "name": "zvariant_utils",
-      "path": null,
-      "repository": "https://github.com/z-galaxy/zbus/",
-      "scopes": [
-        "compile"
-      ],
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "source_kind": "registry",
-      "version": "4.2.0"
     }
   ],
   "root_package_names": [
@@ -4694,7 +4231,7 @@
   "schema_version": 1,
   "scope_counts": {
     "build": 19,
-    "compile": 56,
+    "compile": 21,
     "root": 2,
     "runtime": 225
   },

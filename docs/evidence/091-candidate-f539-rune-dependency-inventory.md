@@ -1,6 +1,6 @@
 # RizzDAW dependency and license inventory
 
-**INVENTORY FAILED** — metadata/checksum completeness as of 2026-12-17T20:44:58Z. This is not a license-compliance approval; cargo-deny remains the authoritative policy gate.
+**INVENTORY FAILED** — metadata/checksum completeness as of 2026-12-17T20:50:34Z. This is not a license-compliance approval; cargo-deny remains the authoritative policy gate.
 
 | Field | Value |
 | --- | --- |
@@ -9,8 +9,8 @@
 | Host triple | x86_64-unknown-linux-gnu |
 | Cargo | cargo 1.100.1 (3acc79c0c 2026-11-05) |
 | Cargo.lock SHA-256 | `dc7b42daa8bc79dde355c3636772efe1e65f4502ad817bcd4bbae30c339d4b23` |
-| Packages | 275 |
-| Dependency scopes | build: 22<br>compile: 47<br>root: 1<br>runtime: 221 |
+| Packages | 255 |
+| Dependency scopes | build: 22<br>compile: 21<br>root: 1<br>runtime: 221 |
 | Policy gate | cargo deny check licenses bans advisories |
 
 ## License expression counts
@@ -34,8 +34,8 @@
 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | 1 |
 | CC0-1.0 OR MIT-0 OR Apache-2.0 | 1 |
 | ISC | 1 |
-| MIT | 44 |
-| MIT OR Apache-2.0 | 135 |
+| MIT | 34 |
+| MIT OR Apache-2.0 | 125 |
 | MIT OR Apache-2.0 OR Zlib | 2 |
 | MIT OR Zlib OR Apache-2.0 | 2 |
 | MIT/Apache-2.0 | 2 |
@@ -109,7 +109,6 @@
 | miniz_oxide | 0.8.9<br>0.9.1 |
 | rustc-hash | 1.1.0<br>2.1.4 |
 | syn | 2.0.119<br>3.0.10 |
-| thiserror-impl | 1.0.69<br>2.0.21 |
 | windows-link | 0.101.0<br>0.2.1 |
 | windows-sys | 0.101.0<br>0.52.0<br>0.61.2 |
 

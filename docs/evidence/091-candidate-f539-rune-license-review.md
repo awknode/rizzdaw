@@ -30,10 +30,10 @@ python3 -B docs/handoff/inventory_dependencies.py \
 
 ## Results
 
-- Root `rizzdaw`/`rizzdaw-cli` graph: exit 0, 287 packages, zero missing
+- Root `rizzdaw`/`rizzdaw-cli` graph: exit 0, 259 packages, zero missing
   license metadata/checksum findings, no git sources. Root Cargo.lock SHA-256
   `15ba11616d102cdb11be583c8b0a2525ddb5af444da248bc0b7da1df0dee1a71`.
-- Independent Rune Studio graph: 275 packages. It intentionally reports 22
+- Independent Rune Studio graph: 255 packages. It intentionally reports 22
   explicit-release-review findings because every git package comes from the
   pinned Rune source. There were no missing license metadata or missing
   registry checksum findings. Rune Cargo.lock SHA-256

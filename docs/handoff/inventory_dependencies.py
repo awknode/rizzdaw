@@ -384,8 +384,9 @@ def dependency_scopes(root, metadata, root_names, include_dev=False, targets=TAR
     # supported release target or this host. Using cargo tree rather than raw
     # metadata here matters: metadata feature resolution is workspace-wide and
     # can contain test-only optional edges.
-    def edge_kinds_for_supported_platforms(parent_id, child_id):
+    def edge_kinds_for_supported_platforms(parent_id, child_id, parent_scopes):
         kinds = set()
+        host_compiled_context = bool(parent_scopes & {"build", "compile"})
         for dep in nodes.get(parent_id, {}).get("deps", []):
             if dep["pkg"] != child_id:
                 continue
@@ -394,8 +395,13 @@ def dependency_scopes(root, metadata, root_names, include_dev=False, targets=TAR
                 if kind == "dev" and not include_dev:
                     continue
                 cfg_target = dep_kind.get("target")
-                if any(cfg_matches_target(cfg_target, target) for target in targets) or (
-                        host is not None and cfg_matches_target(cfg_target, host)):
+                target_matches = any(cfg_matches_target(cfg_target, target) for target in targets)
+                host_matches = host is not None and cfg_matches_target(cfg_target, host)
+                # Host cfg applicability is relevant only once traversal is in
+                # a host-compiled build/proc-macro context (or for the build
+                # edge entering that context). Applying it to target runtime
+                # edges would import Linux-only subsystems into a Windows graph.
+                if target_matches or (host_matches and (host_compiled_context or kind == "build")):
                     kinds.add("dev" if kind == "dev" else (kind or "runtime"))
         return kinds
 
@@ -416,7 +422,7 @@ def dependency_scopes(root, metadata, root_names, include_dev=False, targets=TAR
             if len(stack) < depth:
                 raise ValueError(f"cargo tree depth jumps at line: {line!r}")
             _parent_key, parent_id, parent_scopes = stack[depth - 1]
-            kinds = edge_kinds_for_supported_platforms(parent_id, child_id)
+            kinds = edge_kinds_for_supported_platforms(parent_id, child_id, parent_scopes)
             if not include_dev:
                 kinds.discard("dev")
             child_scopes = set()
