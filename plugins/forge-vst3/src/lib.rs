@@ -560,6 +560,9 @@ impl Plugin {
     /// Control/UI threads only; the audio callback never uses this path.
     #[allow(dead_code)] // Used by the editor harness now and IPlugView binding next.
     fn host_begin_edit(&self, index: usize) -> tresult {
+        if index >= PARAM_COUNT {
+            return kInvalidArgument;
+        }
         let handler = self.component_handler.lock().unwrap().clone();
         handler.as_ref().map_or(kResultFalse, |handler| unsafe {
             handler.beginEdit(PARAM_IDS[index])
@@ -584,6 +587,9 @@ impl Plugin {
 
     #[allow(dead_code)] // Used by the editor harness now and IPlugView binding next.
     fn host_end_edit(&self, index: usize) -> tresult {
+        if index >= PARAM_COUNT {
+            return kInvalidArgument;
+        }
         let handler = self.component_handler.lock().unwrap().clone();
         handler.as_ref().map_or(kResultFalse, |handler| unsafe {
             handler.endEdit(PARAM_IDS[index])

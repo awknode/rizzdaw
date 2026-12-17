@@ -145,6 +145,7 @@ fn editor_binding_forwards_osc1_pos_gestures_to_host_handler() {
         let plain = edit.normalizedParamToPlain(ID_OSC1_POS, 0.62);
         assert!((plain - 0.62).abs() < 1e-12);
         assert!((edit.plainParamToNormalized(ID_OSC1_POS, plain) - 0.62).abs() < 1e-12);
+        assert_eq!(plugin.host_begin_edit(PARAM_COUNT), kInvalidArgument);
         assert_eq!(plugin.host_begin_edit(index), kResultOk);
         assert_eq!(plugin.host_perform_edit(index, 0.62), kResultOk);
         assert_eq!(plugin.host_end_edit(index), kResultOk);
