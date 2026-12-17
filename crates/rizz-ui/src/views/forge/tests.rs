@@ -723,3 +723,25 @@ fn shared_scalar_slider_endpoint_steps_report_clamped_canonical_result() {
         );
     }
 }
+
+#[test]
+fn shared_scalar_slider_pointer_interaction_focuses_rail_for_keys() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(720., 160.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, d: &mut Draft| {
+                scalar_slider(ui, d, "osc1.pos", "Position");
+            },
+            d,
+        );
+    h.run_steps(3);
+    let label = "Position · osc1.pos";
+    h.get_by_label(label).click();
+    h.run_steps(3);
+    assert!(h.get_by_label(label).is_focused(), "{label}");
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.51));
+}

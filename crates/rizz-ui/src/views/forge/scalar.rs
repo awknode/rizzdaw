@@ -150,6 +150,10 @@ pub fn scalar_slider(
         response = response.union(caption_response);
     }
 
+    if rail_response.drag_started() {
+        ui.memory_mut(|memory| memory.request_focus(rail_response.id));
+    }
+
     let rail_focused = rail_response.has_focus();
     let editing_value = value_response.has_focus();
     if rail_focused {
