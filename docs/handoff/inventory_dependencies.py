@@ -437,6 +437,14 @@ def dependency_scopes(root, metadata, root_names, include_dev=False, targets=TAR
                     else:
                         child_scope = "runtime"
                     child_scopes.add(child_scope)
+            # Target-visible runtime membership is already represented by the
+            # per-target cargo trees. The metadata closure exists only to expose
+            # host-compiled build/proc-macro units hidden inside that graph;
+            # adding runtime edges here would mix target-specific dependency
+            # contexts in multi-target inventories.
+            child_scopes &= {"build", "compile"}
+            if not child_scopes:
+                continue
             before = scopes.setdefault(child_id, set())
             added = child_scopes - before
             if added:

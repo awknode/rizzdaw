@@ -1,6 +1,6 @@
 # RizzDAW dependency and license inventory
 
-**INVENTORY FAILED** — metadata/checksum completeness as of 2026-12-17T21:01:01Z. This is not a license-compliance approval; cargo-deny remains the authoritative policy gate.
+**INVENTORY FAILED** — metadata/checksum completeness as of 2026-12-17T21:09:22Z. This is not a license-compliance approval; cargo-deny remains the authoritative policy gate.
 
 | Field | Value |
 | --- | --- |

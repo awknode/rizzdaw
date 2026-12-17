@@ -2,7 +2,7 @@
   "cargo_lock_sha256": "15ba11616d102cdb11be583c8b0a2525ddb5af444da248bc0b7da1df0dee1a71",
   "cargo_version": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
   "findings": [],
-  "generated_utc": "2026-12-17T21:00:59Z",
+  "generated_utc": "2026-12-17T21:09:21Z",
   "host_triple": "x86_64-unknown-linux-gnu",
   "include_dev_dependencies": false,
   "license_counts": {
