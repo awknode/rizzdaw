@@ -102,11 +102,30 @@ ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
+## Reproducible notice generation evidence
+
+Release Engineering generated a proposed independent Rune notice artifact from
+the exact ade89114 candidate using `docs/handoff/rune-about.toml`,
+`docs/handoff/rune-notices.hbs` and `docs/handoff/generate_rune_notices.py`.
+The reference output is `091-candidate-ade891-rune-notices-proposed.md`; its
+machine-readable reproducibility evidence is
+`091-candidate-ade891-rune-notices-generation.json`.
+
+The generator byte-reproduced SHA-256
+`1b2ed836f8f67f90b748a7cd417eb56d036b0cda3540a19aa0731aa098abd7f9`
+(216,239 bytes). It validated exact `clipboard-win 5.5.0` and `error-code
+3.4.0` entries, the complete canonical Boost text, 241 cargo-about package rows
+against the exact 252-row inventory, and a deterministic appendix for all 22
+pinned git packages. A synthetic fixture with both crate entries moved outside
+the Boost section failed the extracted-package checker as intended. This is
+generation evidence only: it is not proof that the reported rc3 ZIP contains
+the notices.
+
 ## Release implication
 
-Because the owner approved these two dependencies, the Rune/Studio notices must
-identify both crates and include the full BSL-1.0 statement above. Because the
-clipboard crate archive lacks the license file, the notice evidence should
-record the exact upstream revision and SHA-256 above. Release closeout still
-requires generated notices and extracted-package verification; the owner
-approval alone is not notice evidence.
+Because the owner approved these two dependencies, the shipped Rune/Studio
+notices must identify both crates and include the full BSL-1.0 statement above.
+Because the clipboard crate archive lacks the license file, the notice evidence
+records the exact upstream revision and SHA-256 above. Release closeout still
+requires Windows package integration and extracted-package verification; owner
+approval and the proposed generated artifact alone are not package evidence.

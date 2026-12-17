@@ -70,9 +70,12 @@ release copy; review Forge's development-preview wording and use the extracted
 root as the example working directory.
 
 Root `cargo about generate --workspace` does not cover the independent Rune
-workspace or its pinned git dependency graph. Generate separate Studio/Rune
-notices for the real Windows target and merge or ship them beside the root
-notices. The owner has approved `clipboard-win 5.5.0` and `error-code 3.4.0`
+workspace or its pinned git dependency graph. Use the Release Engineering
+proposal in `docs/changes/CR-draft-rune-notices.md`: independent
+`docs/handoff/rune-about.toml`, reproducible
+`docs/handoff/generate_rune_notices.py`, and extracted
+`docs/handoff/check_rune_notices.py`. Generate separate Studio/Rune notices
+for the real Windows target and merge or ship them beside the root notices. The owner has approved `clipboard-win 5.5.0` and `error-code 3.4.0`
 under BSL-1.0. Include both crate notices and the full Boost Software License
 1.0 terms; the clipboard archive lacks a LICENSE file, so use the exact
 upstream license at the `.cargo_vcs_info` revision and retain its hash evidence.

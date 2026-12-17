@@ -1088,7 +1088,7 @@
       "title": "Final exact-pin Windows target graph and generated packaged Studio/Rune notices are retained as release evidence for candidate ade89114 after owner BSL-1.0 approval",
       "gate_type": "recommendation",
       "status": "in_progress",
-      "owner": "Windows Verification Agent / Windows integrator",
+      "owner": "Release Engineering Agent / Windows Verification Agent / Windows integrator",
       "evidence": [
         {
           "label": "Rune candidate inventory",
@@ -1134,6 +1134,31 @@
           "label": "Rune packaged notice checker",
           "type": "repository",
           "path": "docs/handoff/check_rune_notices.py"
+        },
+        {
+          "label": "independent Rune cargo-about proposal",
+          "type": "repository",
+          "path": "docs/changes/CR-draft-rune-notices.md"
+        },
+        {
+          "label": "Rune cargo-about configuration proposal",
+          "type": "repository",
+          "path": "docs/handoff/rune-about.toml"
+        },
+        {
+          "label": "reproducible Rune notice generator",
+          "type": "repository",
+          "path": "docs/handoff/generate_rune_notices.py"
+        },
+        {
+          "label": "exact candidate proposed Rune notices",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-ade891-rune-notices-proposed.md"
+        },
+        {
+          "label": "exact candidate Rune notice reproducibility evidence",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-ade891-rune-notices-generation.json"
         }
       ]
     },
@@ -1161,7 +1186,7 @@
       "title": "cargo-about notices cover the shipping root graph and independent Rune Studio graph including owner-approved BSL-1.0 crates",
       "gate_type": "existing_gate",
       "status": "in_progress",
-      "owner": "Windows integrator",
+      "owner": "Release Engineering Agent / Windows integrator",
       "evidence": [
         {
           "label": "Rune cargo-about BSL finding",
@@ -1207,6 +1232,31 @@
           "label": "Rune packaged notice checker",
           "type": "repository",
           "path": "docs/handoff/check_rune_notices.py"
+        },
+        {
+          "label": "independent Rune cargo-about proposal",
+          "type": "repository",
+          "path": "docs/changes/CR-draft-rune-notices.md"
+        },
+        {
+          "label": "Rune cargo-about configuration proposal",
+          "type": "repository",
+          "path": "docs/handoff/rune-about.toml"
+        },
+        {
+          "label": "reproducible Rune notice generator",
+          "type": "repository",
+          "path": "docs/handoff/generate_rune_notices.py"
+        },
+        {
+          "label": "exact candidate proposed Rune notices",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-ade891-rune-notices-proposed.md"
+        },
+        {
+          "label": "exact candidate Rune notice reproducibility evidence",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-ade891-rune-notices-generation.json"
         }
       ]
     },
@@ -1783,9 +1833,9 @@
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "rc3 is reported at ZIP SHA-256 A26624F1B8CCE82BCA3B6CC6E2D31ABD1AACA3DCF042D1EA70DD942A6AC20EF3 from ade89114 with internal manifest/CLI checks, but Release Engineering has no independent extracted-artifact audit, smoke, manifest comparison or executable checksum set",
-      "recommended_resolution": "Obtain the exact rc3 artifact or explicitly rebuild it from ade89114; independently audit, smoke and hash the fresh extraction, then publish retained artifact hashes to Release Engineering before any release",
-      "required_verification": "Fresh extraction of the exact rc3 ZIP outside checkout passes audit, asset, smoke and compatibility checks; retained evidence names the exact ZIP SHA-256 and executable/content-manifest hashes",
+      "impact": "rc3 is reported at ZIP SHA-256 A26624F1B8CCE82BCA3B6CC6E2D31ABD1AACA3DCF042D1EA70DD942A6AC20EF3 from ade89114 with internal manifest/CLI checks, but Release Engineering has no independent extracted-artifact audit, smoke, manifest comparison or executable checksum set; exact artifact transfer is still unauthorized/pending, so any QA rebuild must remain explicitly distinct from the reported ZIP",
+      "recommended_resolution": "Obtain the exact reported rc3 artifact byte-for-byte or explicitly rebuild it from ade89114 as a separately identified artifact; independently audit, smoke and hash the fresh extraction, then publish retained artifact hashes and provenance to Release Engineering before any release",
+      "required_verification": "Fresh extraction of the exact rc3 ZIP outside checkout passes audit, asset, smoke and compatibility checks; retained evidence names whether it is the reported ZIP or a rebuild, plus exact ZIP SHA-256 and executable/content-manifest hashes",
       "evidence": [
         {
           "label": "candidate assembly handoff",
@@ -1868,13 +1918,13 @@
     },
     {
       "id": "rune-license-policy-open",
-      "title": "Independent Rune BSL-1.0 notices implementation is pending after owner approval",
+      "title": "Independent Rune BSL-1.0 notices integration and extracted verification are pending after owner approval",
       "gate_type": "existing_gate",
       "status": "in_progress",
-      "owner": "Windows integrator",
-      "impact": "Owner approved BSL-1.0 for clipboard-win 5.5.0 and error-code 3.4.0; complete independent Rune notices are still not generated/integrated or verified in the extracted package",
-      "recommended_resolution": "Accept BSL-1.0 in the Rune license policy configuration, generate independent Studio/Rune notices with both crate notices and the full BSL-1.0 text, integrate them beside root notices, then verify the extracted package",
-      "required_verification": "Independent Rune cargo-about/notices generation succeeds for the real Studio Windows target and the extracted package contains both crate notices plus full BSL-1.0 terms beside LICENSE-MIT/LICENSE-APACHE and root notices",
+      "owner": "Release Engineering Agent / Windows integrator",
+      "impact": "Owner approved BSL-1.0 for clipboard-win 5.5.0 and error-code 3.4.0; Release Engineering has generated and reproducibly checked exact-candidate notices, but they are still not integrated or verified in the extracted rc3 package",
+      "recommended_resolution": "Windows integrator integrates the generated or byte-reproduced Studio/Rune notices beside root notices in the package; Release Engineering/QA verifies the extracted package with check_rune_notices.py",
+      "required_verification": "The extracted exact candidate package contains both crate notices plus full BSL-1.0 terms beside LICENSE-MIT/LICENSE-APACHE and root notices; reproducible generation evidence is retained separately",
       "evidence": [
         {
           "label": "Rune licensing finding",
@@ -1905,6 +1955,31 @@
           "label": "Rune packaged notice checker",
           "type": "repository",
           "path": "docs/handoff/check_rune_notices.py"
+        },
+        {
+          "label": "independent Rune cargo-about proposal",
+          "type": "repository",
+          "path": "docs/changes/CR-draft-rune-notices.md"
+        },
+        {
+          "label": "Rune cargo-about configuration proposal",
+          "type": "repository",
+          "path": "docs/handoff/rune-about.toml"
+        },
+        {
+          "label": "reproducible Rune notice generator",
+          "type": "repository",
+          "path": "docs/handoff/generate_rune_notices.py"
+        },
+        {
+          "label": "exact candidate proposed Rune notices",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-ade891-rune-notices-proposed.md"
+        },
+        {
+          "label": "exact candidate Rune notice reproducibility evidence",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-ade891-rune-notices-generation.json"
         }
       ]
     }
