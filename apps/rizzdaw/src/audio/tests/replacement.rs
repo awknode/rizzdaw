@@ -275,6 +275,43 @@ fn replacement_stop_supersedes_prepared_seek_play_before_and_after_handoff() {
 }
 
 #[test]
+fn replacement_stop_during_prepared_auto_resume_returns_to_original_start() {
+    for handed_off in [false, true] {
+        for switch_again in [false, true] {
+            let mut rig = Rig::preparing(true);
+            // Commit the user's original Play at tick 960 and advance to 992.
+            for _ in 0..2 {
+                rig.backend.render(400).unwrap();
+            }
+            rig.audio.poll(&rig.doc).unwrap();
+            assert!(rig.audio.status().playing);
+            assert_eq!(rig.audio.status().position_samples, 24_800);
+
+            // The modulated replacement plan prepares its own resume pair.
+            // Cancel it before the new driver has rendered even one frame.
+            rig.switch_before_callback(44_100);
+            assert!(rig.audio.exact.pending());
+            assert!(rig.audio.handle.prepared_capacity());
+            if handed_off {
+                rig.wait_for_preparation();
+                assert!(!rig.audio.handle.prepared_capacity());
+            }
+            rig.submit(TransportCmd::Stop);
+            if switch_again {
+                rig.switch_before_callback(48_000);
+            }
+            rig.backend.render(256).unwrap();
+            rig.stays_stopped();
+            assert_eq!(
+                rig.audio.status().position_samples,
+                if switch_again { 24_000 } else { 22_050 },
+                "handed_off={handed_off}, switch_again={switch_again}"
+            );
+        }
+    }
+}
+
+#[test]
 fn replacement_after_loss_does_not_replay_pre_loss_play() {
     let mut rig = Rig::rolling();
     rig.backend.remove_device("test");

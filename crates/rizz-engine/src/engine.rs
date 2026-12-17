@@ -211,7 +211,11 @@ impl Transport {
                 }
             }
             TransportCmd::Stop => {
-                self.rate_resume = None;
+                // A prepared resume can be cancelled before its first block.
+                // In that case the replacement never saw its Seek + Play.
+                if let Some((_, start)) = self.rate_resume.take() {
+                    self.seek_tick(start, plan);
+                }
                 self.pending_play = false;
                 if self.playing && !self.stopping {
                     if self.fade_len == 0 || self.fade_pos == 0 {
@@ -221,10 +225,10 @@ impl Transport {
                     }
                 }
             }
-            TransportCmd::Seek(t) => match plan {
-                Some(p) => self.seek_samples(p.time_map().ticks_to_samples(t).get()),
-                None => self.pending_seek = Some(t),
-            },
+            TransportCmd::Seek(t) => {
+                self.rate_resume = self.rate_resume.filter(|&(cursor, _)| cursor == t);
+                self.seek_tick(t, plan);
+            }
             // Loop overrides expire at the next successful install, even
             // if both queues drain in one block or retirement stalls.
             TransportCmd::SetLoop(..) if order < installed => {}
@@ -235,6 +239,13 @@ impl Transport {
                 self.loop_override = Some((range, enabled));
                 self.resolve_loop(plan);
             }
+        }
+    }
+
+    fn seek_tick(&mut self, tick: Ticks, plan: Option<&RenderPlan>) {
+        match plan {
+            Some(p) => self.seek_samples(p.time_map().ticks_to_samples(tick).get()),
+            None => self.pending_seek = Some(tick),
         }
     }
 
@@ -491,9 +502,7 @@ impl Engine {
             match cmd {
                 TransportCmd::Play => playing = true,
                 TransportCmd::Stop => {
-                    if let Some((_, start)) = inherited.take()
-                        && playing
-                    {
+                    if let Some((_, start)) = inherited.take() {
                         seek = Some(start);
                     }
                     playing = false;
