@@ -26,14 +26,20 @@ that directory layout. Windows uses `Contents/x86_64-win/Forge.vst3`.
 Package assembly:
 
 ```sh
-python3 package.py   --linux target/debug/libforge_vst3.so   --windows target/x86_64-pc-windows-gnu/debug/forge_vst3.dll   --parity-report target/forge-parity-report.json
+python3 package.py \
+  --linux target/debug/libforge_vst3.so \
+  --windows target/x86_64-pc-windows-gnu/debug/forge_vst3.dll \
+  --parity-report target/forge-parity-report.json
 ```
 
 Either module may be omitted. The script writes `target/forge-vst3-dist/` with
-`Forge.vst3`, licenses, module hashes, a manifest and zip/tar archives. It
-checks platform magic and required exported-entry strings, but packaging is
-not host compatibility evidence; use fresh validation evidence and the Windows
-MSVC/actual-host pass before release.
+`Forge.vst3`, licenses, module hashes, `THIRD_PARTY_LICENSES.md`, a manifest
+and zip/tar archives. It generates the dependency notices with `cargo-about`
+when available; use `--third-party-notices` to supply a pregenerated
+`cargo about` document instead. It checks platform magic, machine architecture
+and required exported-entry strings, but packaging is not host compatibility
+evidence; use fresh validation evidence and the Windows MSVC/actual-host pass
+before release.
 
 Validation:
 

@@ -17,6 +17,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import re
 import tempfile
 from datetime import datetime, timezone
 
@@ -29,6 +30,51 @@ EXPORTS = {
 }
 MAGICS = {"linux": b"\x7fELF", "windows": b"MZ"}
 MODULE_NAMES = {"linux": "Forge.so", "windows": "Forge.vst3"}
+
+NOTICE_CRATES = ["blake3", "rustfft", "serde_json", "vst3"]
+
+
+def validate_notices(path: Path) -> None:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise ValueError(f"cannot read third-party notices {path}: {error}") from error
+    missing = [
+        crate
+        for crate in NOTICE_CRATES
+        if not re.search(rf"`?{re.escape(crate)} [0-9]", text)
+    ]
+    if missing:
+        raise ValueError(f"third-party notices {path} are missing dependencies {missing}")
+
+
+def generate_notices(destination: Path) -> None:
+    command = [
+        "cargo",
+        "about",
+        "generate",
+        "--locked",
+        "--fail",
+        "--workspace",
+        "--output-file",
+        str(destination),
+        str(REPO / "scripts/notices.hbs"),
+    ]
+    try:
+        result = subprocess.run(
+            command,
+            cwd=ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+    except OSError as error:
+        raise ValueError(f"cannot run cargo-about: {error}") from error
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip().splitlines()
+        suffix = f": {detail[-1]}" if detail else ""
+        raise ValueError(f"cargo-about failed{suffix}")
+    validate_notices(destination)
 
 
 def sha256(path: Path) -> str:
@@ -141,6 +187,11 @@ def main() -> int:
     parser.add_argument("--windows", type=Path, help="Windows forge_vst3.dll to package")
     parser.add_argument("--parity-report", type=Path, help="fresh forge-parity-report.json evidence")
     parser.add_argument(
+        "--third-party-notices",
+        type=Path,
+        help="pregenerated cargo-about THIRD_PARTY_LICENSES.md; generated with cargo-about when omitted",
+    )
+    parser.add_argument(
         "--output",
         type=Path,
         default=ROOT / "target/forge-vst3-dist",
@@ -171,6 +222,15 @@ def main() -> int:
             print(f"cannot read parity report {args.parity_report}: {error}", file=sys.stderr)
             return 2
 
+    supplied_notices = None
+    if args.third_party_notices:
+        try:
+            validate_notices(args.third_party_notices)
+            supplied_notices = args.third_party_notices
+        except ValueError as error:
+            print(str(error), file=sys.stderr)
+            return 2
+
     args.output.parent.mkdir(parents=True, exist_ok=True)
     build_root = Path(tempfile.mkdtemp(prefix=args.output.name + ".tmp-", dir=args.output.parent))
     try:
@@ -187,6 +247,20 @@ def main() -> int:
 
         for license_name in ["LICENSE-APACHE", "LICENSE-MIT"]:
             shutil.copy2(REPO / license_name, staging / license_name)
+
+        notices = build_root / "THIRD_PARTY_LICENSES.md"
+        try:
+            if supplied_notices:
+                shutil.copy2(supplied_notices, notices)
+                validate_notices(notices)
+                notices_source = "caller_supplied"
+            else:
+                generate_notices(notices)
+                notices_source = "cargo_about_generate"
+        except ValueError as error:
+            print(f"cannot prepare third-party notices: {error}", file=sys.stderr)
+            return 2
+        shutil.copy2(notices, staging / "THIRD_PARTY_LICENSES.md")
 
         validation = {"status": "not_supplied"}
         if report is not None:
@@ -214,6 +288,11 @@ def main() -> int:
             "source_commit": commit,
             "generated_utc": datetime.now(timezone.utc).isoformat(),
             "modules": modules,
+            "third_party_notices": {
+                "file": "THIRD_PARTY_LICENSES.md",
+                "sha256": sha256(notices),
+                "source": notices_source,
+            },
             "validation": validation,
             "limitations": [
                 "package assembly is not host compatibility evidence",
