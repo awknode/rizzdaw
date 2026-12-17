@@ -3,7 +3,6 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use rizz_core::engine_api::{EngineStatus, MeterFrame, TransportCmd};
 use rizz_core::time::TimeMap;
@@ -464,7 +463,7 @@ impl Engine {
     pub fn set_position_samples(&mut self, pos: i64) {
         self.prepared.invalidate();
         // Direct driver seeks bypass the handle's transport queue.
-        self.receipt.rolling.store(0, Ordering::Release);
+        self.receipt.invalidate_rolling();
         self.transport.seek_samples(pos);
     }
 
@@ -536,7 +535,6 @@ impl Engine {
             .as_deref()
             .filter(|_| !self.faulted)
             .map_or(0, RenderPlan::generation);
-        self.receipt.generation.store(generation, Ordering::Release);
         // A deferred seek can be popped before its plan is installable.
         // Publish only after the reset has run and playback is moving.
         let rolling = generation != 0
@@ -545,10 +543,8 @@ impl Engine {
             && !self.transport.stopping
             && !self.transport.reset_mix
             && self.transport.pending_seek.is_none();
-        self.receipt.rolling.store(
-            if rolling { self.command_ticket } else { 0 },
-            Ordering::Release,
-        );
+        self.receipt
+            .publish(generation, if rolling { self.command_ticket } else { 0 });
     }
 
     fn enter_fault(&mut self) {

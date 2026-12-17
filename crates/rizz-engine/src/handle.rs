@@ -17,8 +17,39 @@ use crate::plan::RenderPlan;
 /// count the same FIFO entries; a rejected command advances neither end.
 #[derive(Default)]
 pub(crate) struct BlockReceipt {
-    pub generation: AtomicU64,
-    pub rolling: AtomicU64,
+    sequence: AtomicU64,
+    generation: AtomicU64,
+    rolling: AtomicU64,
+}
+
+impl BlockReceipt {
+    pub(crate) fn publish(&self, generation: u64, rolling: u64) {
+        // Sole writer. An acquire of either new field also observes the odd
+        // sequence, even if the reader started on the previous receipt.
+        let seq = self.sequence.load(Ordering::Relaxed);
+        self.sequence.store(seq.wrapping_add(1), Ordering::Relaxed);
+        self.generation.store(generation, Ordering::Release);
+        self.rolling.store(rolling, Ordering::Release);
+        self.sequence.store(seq.wrapping_add(2), Ordering::Release);
+    }
+
+    pub(crate) fn invalidate_rolling(&self) {
+        self.publish(self.generation.load(Ordering::Relaxed), 0);
+    }
+
+    fn live<T>(&self, generation: u64, ticket: u64, read: impl FnOnce() -> Option<T>) -> Option<T> {
+        // One bounded attempt. Never combine a new prepared generation
+        // (which can already have replay observations) with the old ticket.
+        let seq = self.sequence.load(Ordering::Acquire);
+        if seq & 1 != 0
+            || self.generation.load(Ordering::Acquire) != generation
+            || self.rolling.load(Ordering::Acquire) != ticket
+        {
+            return None;
+        }
+        let value = read()?;
+        (self.sequence.load(Ordering::Acquire) == seq).then_some(value)
+    }
 }
 
 pub(crate) fn next_ticket(ticket: u64) -> u64 {
@@ -102,14 +133,15 @@ impl EngineHandle {
         device: rizz_core::DeviceId,
         key: &str,
     ) -> Option<crate::modulators::InsertReading<'a>> {
-        if self.receipt.rolling.load(Ordering::Acquire) != self.command_ticket
-            || self.installed_generation()? != plan.generation()
-        {
+        if self.plans.is_abandoned() {
             return None;
         }
-        let reading = plan.read_insert(device, key, true)?;
-        reading.target_plain?;
-        Some(reading)
+        self.receipt
+            .live(plan.generation(), self.command_ticket, || {
+                let reading = plan.read_insert(device, key, true)?;
+                reading.target_plain?;
+                Some(reading)
+            })
     }
 
     /// Pops one meter frame (`MeterQueue`, R-DSP-06).
@@ -286,5 +318,37 @@ impl Collector {
 impl Drop for Collector {
     fn drop(&mut self) {
         let _ = self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_receipt_rejects_interrupted_publications_and_reads() {
+        let receipt = BlockReceipt::default();
+        receipt.publish(10, 7);
+        assert_eq!(receipt.live(10, 7, || Some(1)), Some(1));
+
+        // Suspend the writer between installing a prepared graph and
+        // clearing the old ticket at the end of a zero-frame callback.
+        receipt.sequence.store(3, Ordering::Relaxed);
+        receipt.generation.store(11, Ordering::Release);
+        assert_eq!(receipt.live(11, 7, || Some(2)), None);
+        receipt.rolling.store(0, Ordering::Release);
+        receipt.sequence.store(4, Ordering::Release);
+        assert_eq!(receipt.live(11, 7, || Some(2)), None);
+
+        // A driver seek can invalidate and resume even the same pair
+        // while the control thread has paused inside a destination read.
+        receipt.publish(11, 7);
+        let interrupted = receipt.live(11, 7, || {
+            receipt.invalidate_rolling();
+            receipt.publish(11, 7);
+            Some(3)
+        });
+        assert_eq!(interrupted, None);
+        assert_eq!(receipt.live(11, 7, || Some(4)), Some(4));
     }
 }
