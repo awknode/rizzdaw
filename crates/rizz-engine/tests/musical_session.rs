@@ -254,6 +254,39 @@ fn exact(a: &[[f32; 2]], b: &[[f32; 2]]) {
 }
 
 #[test]
+#[ignore = "extended 64-bar transport and scaling witness"]
+fn long_session_never_loses_a_beat() {
+    let (doc, media) = rhythm(48000, 64);
+    let cfg = EngineConfig::new(48000, 511);
+    let plan = compile(&doc, &media, &Synth, &NoPlugins, cfg).unwrap();
+    assert!(plan.report().is_clean());
+    let mut player = OfflineRenderer::new(Arc::new(plan), 511).unwrap();
+    let (mut left, mut right) = ([0.; 511], [0.; 511]);
+    let (mut pos, mut beats) = (0, 0);
+    let frames = 64 * 96000;
+    let start = Instant::now();
+    while pos < frames {
+        let n = (frames - pos).min(left.len());
+        assert_no_alloc(|| player.render_into(&mut left[..n], &mut right[..n]));
+        for (i, (&l, &r)) in left[..n].iter().zip(&right[..n]).enumerate() {
+            assert!(l.is_finite() && r.is_finite() && l.abs().max(r.abs()) < 1.);
+            if l.abs() > 0.01 {
+                assert_eq!(pos + i, beats * 24000, "beat {beats}");
+                beats += 1;
+            }
+        }
+        pos += n;
+    }
+    assert_eq!(beats, 256);
+    assert_eq!(player.engine_mut().position_samples(), frames as i64);
+    assert!(!player.engine_mut().is_faulted());
+    println!(
+        "relay frames={frames} beats={beats} block=511 wall_ms={}",
+        start.elapsed().as_millis()
+    );
+}
+
+#[test]
 fn live_chords_rhythm_send_and_automation_match_fresh_export() {
     for rate in [44100, 48000] {
         let (doc, media) = rhythm(rate, 1);
