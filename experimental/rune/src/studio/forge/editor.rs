@@ -501,7 +501,12 @@ mod tests {
         let moved = folder.0.join("missing.wav");
         fs::rename(&file, &moved)?;
         rt.click("forge-apply");
-        assert!(wait(&mut rt.state).is_err());
+        assert!(rt.state.song.ctl.forge_edit_active());
+        let failure = wait(&mut rt.state).unwrap_err();
+        assert!(
+            failure.to_string().contains("Verify Forge source"),
+            "{failure}"
+        );
         assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
         assert_eq!(
             rt.state.forge.editor.as_ref().unwrap().draft.request(),
@@ -513,6 +518,31 @@ mod tests {
         assert_eq!(wait(&mut rt.state)?, track);
         assert!(rt.state.forge.editor.is_none());
         assert_eq!(rt.state.song.ctl.document_revision(), rev + 1);
+        rt.state.song.reindex();
+        rt.frame(0.016);
+        rt.click("forge-edit");
+        let target = rt.state.forge.editor.as_ref().unwrap().draft.target();
+        edit(&mut rt.state, target, |d| {
+            d.set("filter1.drive", serde_json::json!(0.123))
+        });
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(
+            rt.state
+                .song
+                .doc()
+                .track(track)
+                .unwrap()
+                .native_instrument()
+                .is_none()
+        );
+        rt.state.song.reindex();
+        rt.frame(0.016);
+        apply(&mut rt.state, target);
+        assert!(!rt.state.song.ctl.forge_edit_active());
+        assert!(rt.find("forge-cancel").is_some());
+        rt.click("forge-cancel");
+        assert!(!super::super::pending(&rt.state));
         Ok(())
     }
 }

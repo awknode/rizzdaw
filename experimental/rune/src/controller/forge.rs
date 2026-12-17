@@ -927,6 +927,30 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn rack_reprint_never_deletes_a_substituted_file_on_cancellation() -> Result<()> {
+        let dir = folder("rack-cancel")?;
+        let (mut ctl, original, _) = draft_fixture(&dir.0)?;
+        let before = ctl.project().clone();
+        let track = original.track;
+        let rack = forge_rack(before.track(track).unwrap())
+            .map_err(anyhow::Error::msg)?
+            .context("missing rack")?;
+        let value = if rack.macros[0] < 0.5 { 0.75 } else { 0.25 };
+        ctl.start_forge_edit(track, ForgeEdit::SetMacro { index: 0, value })?;
+        let (path, media) = ready(&mut ctl)?;
+        let displaced = dir.0.join("displaced.wav");
+        fs::rename(&path, &displaced)?;
+        fs::write(&path, b"replacement owned by someone else")?;
+        ctl.cancel_forge_edit();
+        assert_eq!(fs::read(&path)?, b"replacement owned by someone else");
+        assert!(original.path.is_file() && displaced.is_file());
+        assert!(ctl.native_audio(media).is_none());
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn completed_draft_rejects_same_bytes_on_a_replaced_inode() -> Result<()> {
         for replace_input in [false, true] {
             let dir = folder("draft-substitution")?;
