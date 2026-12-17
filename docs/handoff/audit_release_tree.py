@@ -121,7 +121,7 @@ def load_zip(path):
             mode = info.external_attr >> 16
             entries.append(Entry(
                 str(name), info.file_size, bool(mode & stat.S_IXUSR),
-                stat.S_ISLNK(mode), ("zip", path, info.filename),
+                stat.S_ISLNK(mode), ("zip", path, info),
             ))
     return entries
 
