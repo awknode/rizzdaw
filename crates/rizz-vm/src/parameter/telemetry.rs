@@ -1,4 +1,4 @@
-//! Control-thread adapter for an installed plan's direct insert observations.
+//! Control-thread adapter for an installed plan's insert observations and diagnostics.
 //! Never hold a reading across a stop, seek, document edit or plan replacement.
 use super::{Id, Value, valid_span};
 use rizz_core::{DeviceId, TrackId, params::ParamDesc};
@@ -49,11 +49,23 @@ pub fn ring(plan: &RenderPlan, installed: u64, id: Id) -> Option<Ring<'_>> {
 /// Linear peak of the aligned stereo key at a device, with source identity.
 /// A newly routed silent signal reads zero. Following audio, the meter
 /// decays 20 dB per 300 ms. This is not gain reduction in dB.
+/// A routed signal can meter even when the plugin runs unkeyed. Consult
+/// [`key_refusal`] before describing the route; a peak never proves delivery.
 pub fn key_peak(plan: &RenderPlan, installed: u64, device: DeviceId) -> Option<(TrackId, f32)> {
     if plan.generation() != installed {
         return None;
     }
     plan.device_key_peak(device)
+}
+
+/// Reason the installed plugin fell back to unkeyed processing. A missing
+/// diagnostic does not establish delivery: the plan may still be pending,
+/// the device absent or the key unrouted.
+pub fn key_refusal(plan: &RenderPlan, installed: u64, device: DeviceId) -> Option<&str> {
+    if installed == 0 || plan.generation() != installed {
+        return None;
+    }
+    plan.device_key_refusal(device)
 }
 
 #[cfg(test)]
@@ -77,6 +89,79 @@ mod tests {
         fn decoded(&self, _: &MediaRef, _: u32) -> Option<Arc<dyn MediaBuffer>> {
             None
         }
+    }
+
+    #[test]
+    fn refusal_requires_the_installed_generation_even_with_a_routed_peak() {
+        use rizz_core::{
+            PluginInstanceId,
+            plugin_api::{ParamEvent, PluginProcessor},
+        };
+        use rizz_engine::{PluginDevice, PluginProvider};
+
+        // Generic providers have no auxiliary ABI. Exercise the compiler's
+        // real fallback path without a platform plugin or a playback host.
+        struct MainOnly;
+        impl PluginProvider for MainOnly {
+            fn processor(&self, _: &DeviceSlot, _: u32, _: usize) -> Result<PluginDevice, String> {
+                Ok(PluginDevice {
+                    processor: Box::new(MainOnly),
+                    latency_samples: 0,
+                })
+            }
+        }
+        impl PluginProcessor for MainOnly {
+            fn process(&mut self, _: &[&[f32]], _: &mut [&mut [f32]], _: usize, _: &[ParamEvent]) {}
+        }
+        let source = TrackId::new();
+        let device = DeviceId::new();
+        let color = Rgb::new(30, 80, 120);
+        let slot = DeviceSlot::new(
+            device,
+            DeviceKind::Clap {
+                plugin_id: "org.rizzdaw.test.main-only".into(),
+                plugin_name: "Main only".into(),
+                instance: PluginInstanceId::new(),
+                state: None,
+            },
+        );
+        let track = Track::new(TrackId::new(), "Lead", color).with_devices(vec![slot.into()]);
+        let patch = Patch {
+            device_keys: vec![DeviceKey {
+                device,
+                source,
+                tap: Tap::PreFader,
+            }],
+            ..Default::default()
+        };
+        let doc = Document::new(ProjectMeta::new(
+            ProjectId::new(),
+            "Test",
+            "2026-12-15T00:00:00Z",
+            "test",
+        ))
+        .with_track(Track::new(source, "Key", color).into())
+        .with_track(patch.apply(&track).unwrap().into());
+        let build = || {
+            compile(
+                &doc,
+                &NoMedia,
+                &DspProcessorFactory::new(),
+                &MainOnly,
+                EngineConfig::new(48000, 512),
+            )
+            .unwrap()
+        };
+        let plan = build();
+        let live = plan.generation();
+        assert_eq!(
+            key_refusal(&plan, live, device),
+            Some("provider has no auxiliary input")
+        );
+        assert_eq!(key_peak(&plan, live, device), Some((source, 0.)));
+        assert_eq!(key_refusal(&plan, 0, device), None);
+        assert_eq!(key_refusal(&plan, build().generation(), device), None);
+        assert_eq!(key_refusal(&plan, live, DeviceId::new()), None);
     }
 
     #[test]

@@ -79,6 +79,7 @@ fn process(engine: &mut Engine) -> f32 {
 #[test]
 fn sidechain_layout_changes_require_retirement_in_both_directions() {
     let (mut host, instance, p, ordinary, removal) = project(SIDECHAIN);
+    let device = p.doc.tracks()[1].devices()[0].id();
     let config = cfg(BLOCK);
     let factory = TestFactory::default();
     let rebuild = |host: &PluginHostService, doc: &Document, previous: &RenderPlan| {
@@ -115,6 +116,8 @@ fn sidechain_layout_changes_require_retirement_in_both_directions() {
         assert!(plan.report().is_clean(), "{}", plan.report());
         let carried = Arc::new(rebuild(&host, current, &plan).unwrap());
         assert!(carried.report().is_clean(), "{}", carried.report());
+        assert_eq!(plan.device_key_refusal(device), None);
+        assert_eq!(carried.device_key_refusal(device), None);
         handle.submit_plan(carried.clone()).unwrap();
         drop(plan);
         assert_eq!(process(&mut engine), expected);
@@ -294,6 +297,8 @@ fn skipped_bypassed_predecessor_transfers_its_checkout_to_the_winner() {
 fn refused_auxiliary_carries_unkeyed_processing_and_warning() {
     // AUXES advertises input 1 but rejects its activation on the real component.
     let (mut host, instance, p, _, _) = project(AUXES);
+    let device = p.doc.tracks()[1].devices()[0].id();
+    let source = p.doc.tracks()[0].id();
     let factory = TestFactory::default();
     let provider = ClapPluginProvider::new(&host);
     let config = cfg(BLOCK);
@@ -312,13 +317,19 @@ fn refused_auxiliary_carries_unkeyed_processing_and_warning() {
         assert_eq!(right, [0.; BLOCK]);
     };
     check_block(&mut engine);
+    let reason = first.device_key_refusal(device).unwrap().to_owned();
+    assert!(!reason.is_empty());
+    assert_eq!(first.device_key_peak(device), Some((source, 0.25)));
     // A pre-linked plan needs the installed predecessor to supply its processor.
     let carried = recompile(&p.doc, &p.media, &factory, &provider, config, &first).unwrap();
     for plan in [first.as_ref(), &carried] {
+        assert_eq!(plan.device_key_refusal(device), Some(reason.as_str()));
         assert!(
             plan.report().warnings.iter().any(|issue| {
                 let message = issue.message.to_ascii_lowercase();
-                message.contains("sidechain") && message.contains("unkeyed")
+                message.contains("sidechain")
+                    && message.contains("unkeyed")
+                    && issue.message.contains(reason.as_str())
             }),
             "{}",
             plan.report()
@@ -327,6 +338,9 @@ fn refused_auxiliary_carries_unkeyed_processing_and_warning() {
     handle.submit_plan(Arc::new(carried)).unwrap();
     drop(first);
     check_block(&mut engine);
+    let installed = engine.active_plan().unwrap();
+    assert_eq!(installed.device_key_refusal(device), Some(reason.as_str()));
+    assert_eq!(installed.device_key_peak(device), Some((source, 0.25)));
     assert_eq!(retired.drain(), 1);
     assert!(
         !host

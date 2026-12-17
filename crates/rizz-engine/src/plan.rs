@@ -667,9 +667,18 @@ impl RenderPlan {
 
     /// Source and linear stereo peak at this device's compensated key input.
     /// Unconnected devices have no reading. Instant attack, 20 dB / 300 ms release.
+    /// Measured before dispatch, even when a plugin refuses its auxiliary input.
+    /// This describes routing, not successful delivery. See [`Self::device_key_refusal`].
     #[must_use]
     pub fn device_key_peak(&self, id: DeviceId) -> Option<(TrackId, f32)> {
         Some(self.device(id)?.key_peak.as_ref()?.read())
+    }
+
+    /// Immutable reason a plugin fell back to unkeyed processing in this plan.
+    /// `None` means no recorded refusal, including absent or unrouted devices.
+    #[must_use]
+    pub fn device_key_refusal(&self, id: DeviceId) -> Option<&str> {
+        self.device(id)?.key_refusal.as_deref()
     }
 
     /// The device's parameter table (empty for plugins and unavailable devices).
