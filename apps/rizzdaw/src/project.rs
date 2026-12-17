@@ -16,7 +16,7 @@ use rizz_persist::paths::{
 };
 use rizz_persist::{
     AutosavePolicy, Extensions, FileFormat, LoadedProject, ParamCodec, SaveOptions,
-    collect_and_save, open_project, save_atomic,
+    collect::collect_and_save_guarded, open_project, save::save_atomic_guarded, save_atomic,
 };
 use rizz_ui::LayoutState;
 use serde::{Deserialize, Serialize};
@@ -75,6 +75,8 @@ pub(crate) struct Recovery {
     // Bind to the version this editor opened/saved. A second editor may
     // have written another project with the same UUID before our autosave.
     pub origin_hash: Option<String>,
+    #[cfg(test)]
+    after_preflight: Option<fn(&Path)>,
 }
 
 impl Recovery {
@@ -83,6 +85,8 @@ impl Recovery {
             owner: RecoverySession::new(&paths.recovery(), project),
             restored: None,
             origin_hash: None,
+            #[cfg(test)]
+            after_preflight: None,
         }
     }
 
@@ -99,12 +103,7 @@ impl Recovery {
 
     fn origin_matches(&self, source: &Path) -> bool {
         if let Some(offer) = &self.restored {
-            return offer
-                .restore(&DspCodec)
-                .ok()
-                .and_then(|(_, path)| path)
-                .as_deref()
-                == Some(source);
+            return offer.verified_origin_digest(source, &DspCodec).is_some();
         }
         self.origin_hash.as_ref().is_some_and(|hash| {
             rizz_persist::paths::hash_file(source).is_ok_and(|actual| actual == *hash)
@@ -374,14 +373,32 @@ impl Snapshot {
         if kind != SaveKind::Autosave {
             protect_inputs(&doc, &target, source.as_deref())?;
         }
-        if matches!(kind, SaveKind::Project | SaveKind::Collect)
-            && source.as_ref() == Some(&target)
-            && !recovery.origin_matches(&target)
-        {
+        let same_origin = matches!(kind, SaveKind::Project | SaveKind::Collect)
+            && source.as_ref() == Some(&target);
+        if same_origin && !recovery.origin_matches(&target) {
             return Err("The original project changed or is unavailable. Use Save As.".into());
+        }
+        #[cfg(test)]
+        if kind != SaveKind::Autosave
+            && let Some(after_preflight) = recovery.after_preflight
+        {
+            after_preflight(&target);
         }
         let dsp = rizz_engine::DspProcessorFactory::new();
         let codec = forge::Writer::new(&doc, &target, &dsp);
+        let mut origin_hash = None;
+        // The early check avoids unnecessary copying; only the check under
+        // the commit lock authorizes replacing this editor's original file.
+        // Explicit Save As still participates in the lock without requiring
+        // the destination to match the source.
+        let check = |digest| {
+            if matches!(kind, SaveKind::Project | SaveKind::Collect) {
+                origin_hash = Some(digest);
+            }
+            !same_origin
+                || (canonical_path(&target).is_ok_and(|p| p == target)
+                    && recovery.origin_matches(&target))
+        };
         let path = match kind {
             SaveKind::Project | SaveKind::Json => {
                 let format = if kind == SaveKind::Json {
@@ -391,24 +408,26 @@ impl Snapshot {
                 };
                 let verified = with_verified_media_paths(&doc, source.as_deref());
                 doc = Arc::new(with_relative_paths(&verified, &target));
-                save_atomic(
+                save_atomic_guarded(
                     &target,
                     &doc,
                     &ext,
                     &codec,
                     &SaveOptions::with_format(format),
+                    check,
                 )
                 .map_err(|e| e.to_string())?
                 .path
             }
             SaveKind::Collect => {
-                let (updated, report) = collect_and_save(
+                let (updated, report) = collect_and_save_guarded(
                     &doc,
                     &ext,
                     &codec,
                     &target,
                     source.as_deref(),
                     &SaveOptions::with_format(FileFormat::Rizz),
+                    check,
                 )
                 .map_err(|e| e.to_string())?;
                 doc = updated;
@@ -429,25 +448,29 @@ impl Snapshot {
                         None,
                     ));
                 }
+                // Pass the revision this editor owns. Only persistence can
+                // compare it with the exact bytes used to bind the generation.
+                let source = source.as_deref().and_then(|path| {
+                    let digest = match &recovery.restored {
+                        Some(offer) => offer.verified_origin_digest(path, &DspCodec),
+                        None => recovery.origin_hash.as_deref(),
+                    }?;
+                    Some((path, digest))
+                });
+                #[cfg(test)]
+                if let (Some(after_preflight), Some((path, _))) = (recovery.after_preflight, source)
+                {
+                    after_preflight(path);
+                }
                 recovery
                     .owner
-                    .write_autosave(
-                        &doc,
-                        &ext,
-                        &codec,
-                        &policy,
-                        SystemTime::now(),
-                        source.as_deref().filter(|p| recovery.origin_matches(p)),
-                    )
+                    .write_autosave_guarded(&doc, &ext, &codec, &policy, SystemTime::now(), source)
                     .map_err(|e| e.to_string())?
             }
         };
-        let origin_hash = if matches!(kind, SaveKind::Project | SaveKind::Collect) {
+        if matches!(kind, SaveKind::Project | SaveKind::Collect) {
             recovery.clear();
-            rizz_persist::paths::hash_file(&path).ok()
-        } else {
-            None
-        };
+        }
         Ok(Saved {
             path,
             origin_hash,
@@ -477,6 +500,153 @@ mod tests {
     use rizz_core::{Clip, ClipId, MediaId, MediaRef, Ticks, Track, TrackId};
     use rizz_persist::project::{decode_json_value, to_json_value};
     use rizzdaw_cli::Staging;
+
+    fn save_sibling(target: &Path) {
+        let loaded = load(target).unwrap();
+        let doc = (*loaded.document)
+            .clone()
+            .with_tempo(rizz_core::TempoBpm::new(150.).unwrap());
+        save_atomic(
+            target,
+            &doc,
+            &loaded.extensions,
+            &DspCodec,
+            &SaveOptions::default(),
+        )
+        .unwrap();
+        fs::copy(target, target.with_extension("winner")).unwrap();
+    }
+
+    fn sibling_save_after_preflight(kind: SaveKind) {
+        let scratch = Staging::new(&std::env::temp_dir()).unwrap();
+        let root = canonical_path(scratch.path()).unwrap();
+        let paths = AppPaths::under(&root);
+        let song = root.join("song.rizz");
+        let initial = untitled();
+        let ext = Arc::new(Extensions::default());
+        save_atomic(&song, &initial, &ext, &DspCodec, &SaveOptions::default()).unwrap();
+        let mut recovery = Recovery::new(&paths, initial.meta().id);
+        recovery.origin_hash = Some(rizz_persist::paths::hash_file(&song).unwrap());
+        let snapshot = || Snapshot {
+            doc: Arc::new(
+                (*initial)
+                    .clone()
+                    .with_tempo(rizz_core::TempoBpm::new(130.).unwrap()),
+            ),
+            ext: ext.clone(),
+            source: Some(song.clone()),
+            locations: Default::default(),
+        };
+        let policy = AutosavePolicy::default();
+        let autosave = snapshot()
+            .write(
+                SaveKind::Autosave,
+                paths.recovery(),
+                policy,
+                recovery.clone(),
+            )
+            .unwrap();
+        // Run a second writer to completion inside the first writer's
+        // preflight-to-publication window, with the very same project UUID.
+        recovery.after_preflight = Some(save_sibling);
+        let result = snapshot().write(kind, song.clone(), policy, recovery);
+        assert_eq!(
+            fs::read(&song).unwrap(),
+            fs::read(song.with_extension("winner")).unwrap()
+        );
+        assert!(matches!(result, Err(message) if message.contains("Save As")));
+        assert_eq!(load(&autosave.path).unwrap().document.tempo().get(), 130.);
+        assert!(fs::read_dir(&root).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("song.rizz.")
+        }));
+    }
+
+    #[test]
+    fn project_rejects_sibling_save_after_preflight() {
+        sibling_save_after_preflight(SaveKind::Project);
+    }
+
+    #[test]
+    fn collect_rejects_sibling_save_after_preflight() {
+        sibling_save_after_preflight(SaveKind::Collect);
+    }
+
+    #[test]
+    fn autosave_detaches_sibling_save_after_preflight_even_after_restore() {
+        for (restored, race) in [(false, true), (true, true), (true, false)] {
+            let scratch = Staging::new(&std::env::temp_dir()).unwrap();
+            let root = canonical_path(scratch.path()).unwrap();
+            let paths = AppPaths::under(&root);
+            let song = root.join("song.rizz");
+            let initial = untitled();
+            let ext = Arc::new(Extensions::default());
+            save_atomic(&song, &initial, &ext, &DspCodec, &SaveOptions::default()).unwrap();
+            // Always exercise the overwrite-path check, regardless of clock resolution.
+            let backdate = |path: &Path| {
+                fs::File::options()
+                    .write(true)
+                    .open(path)
+                    .unwrap()
+                    .set_modified(SystemTime::UNIX_EPOCH)
+                    .unwrap();
+            };
+            backdate(&song);
+            let autosave = |recovery, tempo| {
+                Snapshot {
+                    doc: Arc::new(
+                        (*initial)
+                            .clone()
+                            .with_tempo(rizz_core::TempoBpm::new(tempo).unwrap()),
+                    ),
+                    ext: ext.clone(),
+                    source: Some(song.clone()),
+                    locations: Default::default(),
+                }
+                .write(
+                    SaveKind::Autosave,
+                    paths.recovery(),
+                    AutosavePolicy::default(),
+                    recovery,
+                )
+                .unwrap()
+            };
+            let mut recovery = Recovery::new(&paths, initial.meta().id);
+            recovery.origin_hash = Some(rizz_persist::paths::hash_file(&song).unwrap());
+            if restored {
+                autosave(recovery, 125.);
+                let offer = paths.scan().unwrap().pop().unwrap();
+                assert_eq!(offer.restore(&DspCodec).unwrap().1.as_ref(), Some(&song));
+                recovery = Recovery::new(&paths, initial.meta().id);
+                recovery.restored = Some(offer);
+            }
+            if race {
+                recovery.after_preflight = Some(save_sibling);
+            }
+            let saved = autosave(recovery, 130.);
+            backdate(&song);
+            let offer = paths
+                .scan()
+                .unwrap()
+                .into_iter()
+                .find(|o| o.candidate().autosave.path == saved.path)
+                .unwrap();
+            let (loaded, source) = offer.restore(&DspCodec).unwrap();
+            assert_eq!(loaded.document.tempo().get(), 130.);
+            if race {
+                assert_eq!(source, None, "restored={restored}");
+                assert_eq!(
+                    fs::read(&song).unwrap(),
+                    fs::read(song.with_extension("winner")).unwrap()
+                );
+            } else {
+                assert_eq!(source, Some(song));
+            }
+        }
+    }
 
     #[test]
     fn export_rebases_relative_and_located_media_and_keeps_extension_data() {

@@ -47,6 +47,49 @@ fn save_replaces_existing_file_and_leaves_no_temp() {
 }
 
 #[test]
+fn guarded_save_excludes_competitors_and_releases_on_rejection() {
+    use rizz_persist::save::save_atomic_guarded;
+
+    let dir = TempDir::new("commit");
+    let (target, old) = write_old(&dir);
+    let doc = sample_document();
+    let ext = Extensions::default();
+    let options = SaveOptions::default();
+    let err = save_atomic_guarded(&target, &doc, &ext, &TestCodec, &options, |_| {
+        // Probe from a distinct open handle while the origin is being checked.
+        #[cfg(unix)]
+        assert!(matches!(
+            std::fs::File::open(dir.path()).unwrap().try_lock(),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
+        #[cfg(windows)]
+        assert!(
+            save_atomic_guarded(&target, &doc, &ext, &TestCodec, &options, |_| {
+                panic!("second writer entered the commit window")
+            })
+            .is_err()
+        );
+        false
+    })
+    .unwrap_err();
+    assert_eq!(err.step, SaveStep::Replace);
+    assert_eq!(std::fs::read(&target).unwrap(), old);
+    assert_eq!(dir_entries(dir.path()), vec!["song.rizz"]);
+
+    let mut digest = None;
+    save_atomic_guarded(&target, &doc, &ext, &TestCodec, &options, |hash| {
+        digest = Some(hash);
+        true
+    })
+    .unwrap();
+    assert_eq!(
+        digest.unwrap(),
+        rizz_persist::paths::hash_file(&target).unwrap()
+    );
+    assert_eq!(dir_entries(dir.path()), vec!["song.rizz"]);
+}
+
+#[test]
 fn missing_directory_fails_at_write_temp() {
     let dir = TempDir::new("nodir");
     let target = dir.join("no").join("such").join("song.rizz");

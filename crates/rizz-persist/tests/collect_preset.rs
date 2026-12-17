@@ -326,6 +326,29 @@ fn final_media_check_catches_changed_copy_and_reused_file() {
         );
         assert_eq!(std::fs::read(src.join("kick.wav")).unwrap(), b"kick");
     }
+
+    // A competing write can also finish while Collect waits for the
+    // destination lock. Change the file at the guard's handoff point.
+    std::fs::write(&copy, b"kick").unwrap();
+    let error = rizz_persist::collect::collect_and_save_guarded(
+        &doc,
+        &Extensions::default(),
+        &TestCodec,
+        &target,
+        None,
+        &SaveOptions::default(),
+        |_| {
+            std::fs::write(&copy, b"changed during lock acquisition").unwrap();
+            true
+        },
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("hash mismatch"), "{error}");
+    assert_eq!(std::fs::read(&target).unwrap(), b"existing");
+    assert_eq!(
+        common::dir_entries(proj.path()),
+        ["Song Media", "Song.rizz"]
+    );
 }
 
 /// R-MEDIA-02 persistence part: move a file, reload, locate it (hash check).
