@@ -200,6 +200,11 @@ def main() -> int:
     )
     parser.add_argument("--force", action="store_true", help="replace a non-generated output directory")
     args = parser.parse_args()
+    args.output = args.output.resolve()
+    if args.parity_report:
+        args.parity_report = args.parity_report.resolve()
+    if args.third_party_notices:
+        args.third_party_notices = args.third_party_notices.resolve()
 
     supplied = {"linux": args.linux, "windows": args.windows}
     supplied = {platform: path for platform, path in supplied.items() if path}
