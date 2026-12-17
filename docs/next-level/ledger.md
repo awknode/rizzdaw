@@ -2224,3 +2224,25 @@ test blobs, six changed code/test paths, and exclusion of the private Forge
 trials. Log SHA-256 `c3e51b042b8ed2a11a411516230e27e2b9305a0226d3dd098f3cebb183803d7d`;
 audit `5adaeaebd06133e89e1a5c65a10c5c966ef44ac9fc0d172fc4376270bbe68eae`.
 The published preview is `5cb2f0dc` (58/64 NL1).
+
+### K4 · isolated stereo expression exercise · 2026-12-17
+
+Published test-only [playback regression](https://github.com/mojomast/rizzdaw/blob/23f31895/crates/rizz-engine/tests/k4/legato/playback.rs)
+at `23f3189529398a49598de4d5b7f91ec70496c25f` on `task/T-295-nl-k4`.
+With one 48 kHz legato voice, the test checks retarget without retrigger,
+slide and bend timing, and pressure against a neutral control. Both channels
+place ten periods within two frames of 9,796 for MIDI 31 and 10,083 for
+MIDI 30.5. Pressure more than quadruples energy over frames 34,000–37,999.
+All 73,000 stereo frames match bitwise at partitions 1, 64, 480 and 4,096
+under the allocation guard. The release check establishes continued sound,
+not the time of eventual silence.
+
+`Hooks` substitutes the oscillator increment after the native glide and
+applies a track-wide pressure offset through the matrix smoother. Production
+v2 admission, per-voice expression and the native glide override remain open.
+`cargo test --locked -p rizz-engine --test k4_catalog -- --test-threads=1`
+passed 11/11. `cargo fmt --check -p rizz-engine`, `cargo clippy --locked
+-p rizz-engine --test k4_catalog -- -D warnings` and `cargo check --locked
+--target x86_64-pc-windows-gnu -p rizz-engine --test k4_catalog` passed.
+Log SHA-256 `7e866570ba3b1e1c79ab8f08e5cb9460a15eb3e7f94379a2be582aec26768582`;
+audit `f8ebdb957a27ce67bf2d623bd5b7817d82391d7bd5e9a765a50fd1dd4e082e0e`.
