@@ -54,10 +54,15 @@ try {
         if (!$NoticesOnly) {
             & cargo build @flags --target-dir $targetDir --release -p rizzdaw -p rizzdaw-cli
             if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
+            # The Rune desktop is the 0.9.1 shipping frontend. It lives in its
+            # own workspace under experimental/rune with an unprefixed target dir.
+            & cargo build --release --manifest-path experimental/rune/Cargo.toml --bin studio
+            if ($LASTEXITCODE -ne 0) { throw 'Rune studio release build failed' }
             $suffix = if ($triple -like '*windows*') { '.exe' } else { '' }
             foreach ($name in 'rizzdaw','rizzdaw-cli') {
                 Copy-Item -LiteralPath (Join-Path $targetDir "$triple/release/$name$suffix") -Destination $tmp
             }
+            Copy-Item -LiteralPath (Join-Path $root "experimental/rune/target/release/studio$suffix") -Destination $tmp
             # Include the editable song and the matching action recipe. Use
             # tracked inputs only: a developer may have local renders or edits.
             $guideDir = New-Item -ItemType Directory -Path (Join-Path $tmp 'docs')
@@ -66,6 +71,15 @@ try {
             Copy-Item -LiteralPath 'docs/signal.md','docs/studio.md','docs/flow.md','docs/workspace.md' -Destination $guideDir.FullName
             Copy-Item -LiteralPath 'docs/compose.md','docs/performance.md','docs/sound.md','docs/inspire.md','docs/vst3.md' -Destination $guideDir.FullName
             Copy-Item -Path 'docs/sound-*.md','docs/inspire-*.md','docs/mastering.md' -Destination $guideDir.FullName
+            # 0.9.1 offline guides (CR-091-package): the guides linked from the
+            # shipped documentation must resolve inside the package.
+            Copy-Item -LiteralPath 'docs/agent-modulation.md','docs/agent-sound-design.md','docs/first-run.md','docs/flow-automation.md' -Destination $guideDir.FullName
+            Copy-Item -LiteralPath 'docs/forge.md','docs/forge-design.md','docs/forge-playback.md','docs/forge-warp-quality.md' -Destination $guideDir.FullName
+            Copy-Item -LiteralPath 'docs/listen.md','docs/listen-design.md','docs/modulation.md','docs/modulation-design.md' -Destination $guideDir.FullName
+            Copy-Item -LiteralPath 'docs/routing.md','docs/styles.md' -Destination $guideDir.FullName
+            $schemaDir = New-Item -ItemType Directory -Path (Join-Path $guideDir.FullName 'schema')
+            Copy-Item -LiteralPath 'docs/schema/forge-patch.schema.json','docs/schema/listen.schema.json','docs/schema/modulators.schema.json' -Destination $schemaDir.FullName
+            Copy-Item -LiteralPath 'docs/schema/style.schema.json','docs/schema/rizz-preset-v1.schema.json','docs/schema/rizz-project-v1.schema.json' -Destination $schemaDir.FullName
             $tools = New-Item -ItemType Directory -Path (Join-Path $tmp 'scripts')
             Copy-Item -LiteralPath 'scripts/rizz-mcp.py' -Destination $tools.FullName
             $shots = New-Item -ItemType Directory -Path (Join-Path $guideDir.FullName 'screenshots')
@@ -101,6 +115,15 @@ try {
             Copy-Item -Path (Join-Path 'examples/night-market' '*.wav') -Destination $nightDir.FullName
             $nightWavs = (Get-ChildItem -LiteralPath $nightDir.FullName -Filter '*.wav').Count
             if ($nightWavs -ne 38) { throw "Night Market package incomplete: $nightWavs of 38 WAVs" }
+            # 0.9.1 examples (CR-091-package): the Forge recipe and the two
+            # directory style packs the CLI documentation exercises.
+            $forgeDir = New-Item -ItemType Directory -Path (Join-Path $tmp 'examples/forge') -Force
+            Copy-Item -LiteralPath 'examples/forge/prism-relay.recipe.json' -Destination $forgeDir.FullName
+            foreach ($pack in 'minimal','dubstep') {
+                $packDir = New-Item -ItemType Directory -Path (Join-Path $tmp "examples/styles/$pack") -Force
+                Copy-Item -LiteralPath "examples/styles/$pack/style.json" -Destination $packDir.FullName
+            }
+            Copy-Item -LiteralPath 'examples/styles/dubstep/README.md' -Destination (Join-Path $tmp 'examples/styles/dubstep')
         }
         [IO.Directory]::Move($tmp, $dest)
         Write-Host "Output: $dest ($triple)"
