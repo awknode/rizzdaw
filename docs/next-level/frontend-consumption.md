@@ -6,6 +6,26 @@ feature adds routing and telemetry. Both configurations are headless. The
 [desktop facade](../../crates/rizz-ui/src/vm/mod.rs) re-exports the same
 types. Private application methods below identify host integration points.
 
+### Live insert markers · T-300 `b1e842e8`
+
+With `task/T-300-plan-receipt` merged, request the rolling marker from the
+same audio handle that submitted the current plan:
+
+```rust
+let reading = self.audio.handle.live_modulation(&self.audio.plan, device, key)?;
+let plain = reading.target_plain?;
+plain.is_finite().then(|| reading.desc.normalize(plain))
+```
+
+Keep the editable value and travel arc separate. Re-read each frame; hide
+the marker on `None`. The handle counts successfully enqueued transport
+commands and compares them to the last rolling block's consumed count.
+After a seek, each destination must also publish a new aligned span. This
+works across backward seeks and loop wraps without retaining an absolute
+seek threshold. The ordinary `modulation_reading` API keeps its previous
+last-observed semantics. The live API reports processor targets, not audible
+samples, and the manual base A→B→A limitation below still applies.
+
 ### Rune integration · `07a0be44`
 
 Rune now uses the shared mixer and routing planner (`bc4b14cd`), macro

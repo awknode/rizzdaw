@@ -2148,3 +2148,27 @@ four Windows-target compilation checks on Linux. J1 reached 40× offline in
 two of three runs. Heavy exceeded the 10 ms budget in 163/1,800 ordinary and
 709/12,000 pooled callbacks. V13 stays open. The verified preview remains
 `5cb2f0dc` at 58/64 NL1 cards.
+
+### T-300 · live insert observations · 2026-12-17
+
+Published and verified `task/T-300-plan-receipt` through `53078985` and
+`b1e842e8d0fbd04b7f24640f1fdb2cfc13132a77`. On a disposable Rune `97603270`
+export, the three controller tests plus a fake-backend witness reproduced
+the backward seek and loop issues. At position 16,896, seeking to zero
+left the old 0.46038818 visible before the callback. Seeking to tick 959 in
+loop 0..960 left zero markers visible across 160 callbacks and three wraps.
+With the [shared adapter](frontend-consumption.md) at `53078985`, no old
+reading escaped and all 160 callbacks displayed the updated target. Both
+variants ran `cargo test --locked --manifest-path experimental/rune/Cargo.toml
+--lib -- controller::fx::tests::modulation_observed_ controller::fx::tests::two_edits_before_one_callback_hide_observed_until_acknowledged --nocapture --test-threads=1`.
+
+At `b1e842e8`, `cargo test --locked -p rizz-engine --test modulation_inserts
+--test plan_receipt --test plan_queue --test transport --test rt_safety
+--no-fail-fast -- --test-threads=1` passed 61, one profiling test ignored.
+`cargo clippy --locked -p rizz-engine --all-targets -- -D warnings` and
+`cargo check --locked --target x86_64-pc-windows-gnu --all-targets -p rizz-engine`
+passed. Initial `53078985` Windows batch exited 127 before checks: the
+standalone branch predates the script. `bash scripts/check-windows-targets.sh all`
+passed all four checks on private preview + tip merge `c7a24b7a`, tree
+`aaac164f82b01646eafc231fd3405a7c1fdea7c1`. [Windows adoption requested](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7789868078).
+Audit SHA-256 `48b6c52417c10c22419553165aeb621b4fda759e4a26c0ac98f4d15cc6b3e20a`.
