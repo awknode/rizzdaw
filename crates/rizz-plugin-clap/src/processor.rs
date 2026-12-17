@@ -33,7 +33,7 @@ impl Keyboard {
 }
 
 enum Message {
-    Parameter(ParamValueEvent),
+    Parameter(ParamValueEvent, Option<f64>),
     On(NoteOnEvent),
     Off(NoteOffEvent),
 }
@@ -43,11 +43,11 @@ pub struct InstrumentEvents(Vec<Message>);
 
 impl InstrumentEvents {
     /// Borrow the scheduled native events in sample order for other backends.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = &UnknownEvent> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&UnknownEvent, Option<f64>)> {
         self.0.iter().map(|event| match event {
-            Message::On(e) => e.as_unknown(),
-            Message::Off(e) => e.as_unknown(),
-            Message::Parameter(e) => e.as_unknown(),
+            Message::On(e) => (e.as_unknown(), None),
+            Message::Off(e) => (e.as_unknown(), None),
+            Message::Parameter(e, previous) => (e.as_unknown(), *previous),
         })
     }
 
@@ -83,16 +83,20 @@ impl InstrumentEvents {
 
     /// Queue a global parameter step (plain units).
     pub fn parameter(&mut self, at: u32, id: u32, value: f64) {
+        self.step(at, id, value, None);
+    }
+
+    /// A scheduled step carries its preceding authored value for hosts with
+    /// interpolating queues. It still consumes a single scheduler slot.
+    pub fn step(&mut self, at: u32, id: u32, value: f64, previous: Option<f64>) {
         if self.remaining() > 0
             && value.is_finite()
             && let Some(id) = ClapId::from_raw(id)
         {
-            self.0.push(Message::Parameter(ParamValueEvent::new(
-                at,
-                id,
-                Pckn::match_all(),
-                value,
-            )));
+            self.0.push(Message::Parameter(
+                ParamValueEvent::new(at, id, Pckn::match_all(), value),
+                previous,
+            ));
         }
     }
 }
@@ -113,7 +117,7 @@ impl InputEventBuffer for EventList<'_> {
         Some(match self.1.get(i - self.0.len())? {
             Message::On(e) => e.as_unknown(),
             Message::Off(e) => e.as_unknown(),
-            Message::Parameter(e) => e.as_unknown(),
+            Message::Parameter(e, _) => e.as_unknown(),
         })
     }
 }

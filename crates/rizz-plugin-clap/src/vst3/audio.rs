@@ -387,7 +387,13 @@ impl VstProcessor {
             tables,
             input: std::array::from_fn(|_| vec![0.0; if instrument { 0 } else { size }]),
             output: std::array::from_fn(|_| vec![0.0; size]),
-            automation: Changes::new(&controls.ids, BLOCK_EVENTS + PARAM_QUEUE_CAPACITY, false),
+            // Each authored instrument step can need a preceding hold point.
+            // Reserve both here, outside process, in addition to UI edits.
+            automation: Changes::new(
+                &controls.ids,
+                BLOCK_EVENTS * if instrument { 2 } else { 1 } + PARAM_QUEUE_CAPACITY,
+                false,
+            ),
             feedback: Changes::new(&controls.ids, CHANGE_QUEUE_CAPACITY, true),
             notes: Notes::new(instrument),
             controls,
@@ -472,7 +478,9 @@ impl VstProcessor {
                     self.automation.push(e.param_id, at as i32, e.value);
                 }
             }
-            while let Some(e) = messages.next_if(|e| (e.header().time() as usize) < end) {
+            while let Some((e, previous)) =
+                messages.next_if(|(e, _)| (e.header().time() as usize) < end)
+            {
                 let Some(at) = (e.header().time() as usize).checked_sub(offset) else {
                     continue;
                 };
@@ -480,7 +488,8 @@ impl VstProcessor {
                 match e.as_core_event() {
                     Some(CoreEventSpace::ParamValue(p)) => {
                         if let Some(id) = p.param_id() {
-                            self.automation.push(id.get(), at as i32, p.value());
+                            self.automation
+                                .step(id.get(), at as i32, p.value(), previous);
                         }
                     }
                     Some(CoreEventSpace::NoteOn(on)) => {
