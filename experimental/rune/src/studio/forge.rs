@@ -1,6 +1,14 @@
-//! Forge instrument pedal. Every visible control maps to a verified patch,
-//! rack macro, or source-selection edit; rendering happens in the controller's
-//! print worker and is committed as one undoable document replacement.
+//! Forge instrument pedal. Patch gestures edit one bound VM draft until Apply.
+//! Rack macros remain direct controller commands outside the patch editor.
+
+#[path = "forge/controls.rs"]
+mod controls;
+#[path = "forge/editor.rs"]
+mod editor;
+#[path = "forge/matrix.rs"]
+mod matrix;
+use editor::edit;
+pub(super) use editor::select_for_editor;
 
 use std::rc::Rc;
 
@@ -17,6 +25,9 @@ use super::{
 
 pub struct State {
     pub open: bool,
+    editor: Option<editor::Editor>,
+    controls: controls::State,
+    matrix: matrix::State,
     cutoff_draft: Option<(TrackId, f32)>,
     macro_draft: Option<(TrackId, usize, f32)>,
 }
@@ -25,6 +36,9 @@ impl Default for State {
     fn default() -> Self {
         Self {
             open: true,
+            editor: None,
+            controls: Default::default(),
+            matrix: Default::default(),
             cutoff_draft: None,
             macro_draft: None,
         }
@@ -106,7 +120,7 @@ fn normalized_control(spec: ControlSpec) -> El {
         .range_value(f64::from(value), 0.0, 1.0)
         .a11y_value(format!("{:.0}%", value * 100.0))
         .help(format!(
-            "{label}. Drag vertically; the verified print is rendered when you release. Focused arrows or wheel step the value."
+            "{label}. Drag vertically or use focused arrows or wheel. Shift for fine changes."
         ));
     if !enabled {
         return control.disabled(true);
@@ -271,6 +285,9 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         Style::Minimal => Direction::Technical,
     }
     .tokens();
+    if let Some(editor) = &s.forge.editor {
+        return editor::view(s, editor, t, w, h);
+    }
     let Some(track) = s.song.doc().tracks().get(s.track) else {
         return empty_panel(t, w, h, "Select a track");
     };
@@ -296,6 +313,12 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     let pedal_y = (h - pedal_h) / 2.0;
     let header_h = if compact { 30.0 } else { 38.0 };
     let footer_h = if compact { 34.0 } else { 44.0 };
+    let editable = slot.enabled && !slot.opaque && !locked && !busy && !s.lost;
+    let target = rizz_vm::forge::Target {
+        track: track_id,
+        slot: slot.id,
+        revision: s.song.ctl.document_revision(),
+    };
 
     let preset = model::patch_preset(&slot.patch_json).unwrap_or_else(|| "Custom patch".into());
     let state = if busy {
@@ -327,6 +350,18 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .child(
             fx::button(
                 t,
+                "forge-edit",
+                "Edit patch",
+                82.,
+                false,
+                editable,
+                move |s| editor::open(s, target, None),
+            )
+            .h(24.),
+        )
+        .child(
+            fx::button(
+                t,
                 "forge-open-inserts",
                 "Inserts",
                 if compact { 54.0 } else { 64.0 },
@@ -339,7 +374,6 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             .h(24.0),
         );
 
-    let editable = slot.enabled && !slot.opaque && !locked && !busy;
     let base_cutoff =
         model::patch_control(&slot.patch_json, "filter1.cutoff").unwrap_or_else(|| {
             descriptor("filter1.cutoff")
@@ -352,15 +386,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .filter(|(id, _)| *id == track_id)
         .map_or(base_cutoff, |(_, value)| value);
     let cutoff_commit = Rc::new(move |s: &mut Studio, value: f32| {
-        s.run(|c| {
-            c.start_forge_edit(
-                track_id,
-                ForgeEdit::SetPatchValue {
-                    key: "filter1.cutoff".into(),
-                    value: f64::from(value),
-                },
-            )
-        });
+        editor::open(s, target, Some(value));
     });
     let cutoff_draft = Rc::new(move |s: &mut Studio, value: Option<f32>| {
         s.forge.cutoff_draft = value.map(|v| (track_id, v));
@@ -505,7 +531,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             } else if busy {
                 "PRINTING"
             } else {
-                "REPRINT ON RELEASE"
+                "APPLY PATCH / DIRECT MACROS"
             })
             .font(CAPTION)
             .color(colors.ink.mix(colors.enclosure, 0.25)),
@@ -554,6 +580,7 @@ pub fn poll(s: &mut Studio, tx: &mut rune::Tx) -> bool {
             false
         }
         ForgeEditPoll::Finished(Ok(done)) => {
+            editor::finished(s, Some(done.track));
             let lane = s
                 .song
                 .doc()
@@ -570,6 +597,7 @@ pub fn poll(s: &mut Studio, tx: &mut rune::Tx) -> bool {
             true
         }
         ForgeEditPoll::Finished(Err(error)) => {
+            editor::finished(s, None);
             s.notice = error;
             s.pending = 6;
             true
