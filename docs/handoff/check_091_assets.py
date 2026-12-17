@@ -62,7 +62,10 @@ def factory_media(root, category, path):
         valid = isinstance(data, dict) and isinstance(data.get(field), kind) and data[field]
         if valid and category in {'Templates', 'Songs'}:
             project_folder = PurePosixPath(path).parent.as_posix()
-            for index, media in enumerate(data[field].get('media', [])):
+            media_entries = data[field].get('media', [])
+            if not isinstance(media_entries, list):
+                raise ValueError('project media: expected list')
+            for index, media in enumerate(media_entries):
                 rel = media.get('rel_path') if isinstance(media, dict) else None
                 if not isinstance(rel, str) or not rel:
                     raise ValueError(f'project media {index}: missing rel_path')
