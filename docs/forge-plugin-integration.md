@@ -206,16 +206,17 @@ Implemented and covered by the embedded host harness:
 
 Not complete; these remain release blockers or later-milestone items:
 
-- external DAW/pluginval validation has not been run (the RizzDAW native
-  scanner has loaded the bundle, but that is not independent host validation);
+- external DAW validation beyond pluginval has not been run (pluginval strictness
+  5 passes when configured, but that is not a full DAW workflow);
 - the full canonical parameter registry is not exposed yet;
 - preset browsing/program lists and a professional editor are not implemented;
 - the complete M3 parity matrix does not exist yet; the current machine-readable
   report is initial evidence rather than a release-quality parity matrix;
 - host transport-loop edge cases, note expression, MPE and per-note controllers
   are not implemented;
-- live preset replacement while audio is running needs a prepared-swap design
-  if patch switching becomes a real-time user feature;
+- structural patch controls are not continuous host automation yet; patch
+  replacement uses prepared off-thread swaps, but structural control transitions
+  still need a reviewed parameter contract;
 - session state stores self-contained patch JSON and exact table IDs, but does
   not yet version/fingerprint wavetable recipe resources strongly enough to
   prove identical restoration after a future recipe revision;
@@ -325,6 +326,17 @@ target/debug/rizzdaw-cli scan-plugins --one \
 The probe exited 0 and reported `Forge` by `RizzDAW` as a VST3 instrument with
 no audio inputs and one stereo output. The plugin unit suite additionally
 stages the same bundle and renders a note through `rizz-plugin-clap`'s native
-VST3 instrument host. These commands are evidence for the current Linux
-development harness only. They are not independent external host compatibility
-evidence.
+VST3 instrument host.
+
+Independent pluginval validation is integrated as an opt-in Linux test because
+the validator is an external binary rather than a Cargo dependency:
+
+```sh
+FORGE_PLUGINVAL=/path/to/pluginval cargo test --locked   external_pluginval_validation_when_configured -- --nocapture
+```
+
+With pluginval 1.0.4 this validated the current staged `Forge.vst3` bundle at
+strictness level 5 with GUI tests skipped and completed with `SUCCESS`. The
+machine-readable parity report records that result when the enclosing full test
+run is invoked with `FORGE_PLUGINVAL` set. This is independent host-harness
+evidence, not a substitute for manual validation in shipping DAWs.

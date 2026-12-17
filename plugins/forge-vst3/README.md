@@ -27,6 +27,8 @@ Validation:
 
 ```sh
 cargo test --locked
+# Optional independent validator integration on Linux:
+FORGE_PLUGINVAL=/path/to/pluginval cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
@@ -42,7 +44,8 @@ and a real render through RizzDAW's native VST3 instrument host.
 
 The suite writes `forge-parity-report.json` in the active Cargo target directory (respecting `CARGO_TARGET_DIR`), an initial machine-readable
 registry/preset/parity/performance report. It is not yet the complete M3
-parity matrix or external-host validation evidence.
+parity matrix; pluginval entries are marked `not_run` unless the enclosing
+suite is invoked with `FORGE_PLUGINVAL` set.
 
 See `../../docs/forge-plugin-integration.md` for the architecture and parity
 contract. The integration document is normative for stable parameter IDs.

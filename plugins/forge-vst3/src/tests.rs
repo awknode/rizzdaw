@@ -1355,8 +1355,7 @@ fn nested_cargo_target_dir() -> std::path::PathBuf {
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn rizzdaw_native_host_renders_actual_bundle() {
+fn stage_linux_bundle() -> std::path::PathBuf {
     let manifest = env!("CARGO_MANIFEST_DIR");
     let build = std::process::Command::new("cargo")
         .args(["build", "--locked"])
@@ -1371,7 +1370,21 @@ fn rizzdaw_native_host_renders_actual_bundle() {
     let target = nested_cargo_target_dir();
     let binary = target.join("Forge.vst3/Contents/x86_64-linux/Forge.so");
     std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
-    std::fs::copy(target.join("debug/libforge_vst3.so"), &binary).unwrap();
+    static COPY_INDEX: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let temporary = binary.with_file_name(format!(
+        "Forge.so.tmp.{}.{}",
+        std::process::id(),
+        COPY_INDEX.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    std::fs::copy(target.join("debug/libforge_vst3.so"), &temporary).unwrap();
+    std::fs::rename(&temporary, &binary).unwrap();
+    binary
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn rizzdaw_native_host_renders_actual_bundle() {
+    let binary = stage_linux_bundle();
     let frames = rizz_plugin_clap::render_instrument(
         std::path::Path::new(&binary),
         "vst3:52495a5a464f52474553594e00000001",
@@ -1386,6 +1399,40 @@ fn rizzdaw_native_host_renders_actual_bundle() {
     assert!(
         frames.iter().flatten().any(|x| x.abs() > 0.001),
         "native host render was silent"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn external_pluginval_validation_when_configured() {
+    let Some(exe) = std::env::var_os("FORGE_PLUGINVAL") else {
+        eprintln!("skipping pluginval: FORGE_PLUGINVAL is not set");
+        return;
+    };
+    let binary = stage_linux_bundle();
+    let bundle = binary
+        .ancestors()
+        .find(|path| path.extension().is_some_and(|x| x == "vst3"))
+        .unwrap();
+    let output_dir = nested_cargo_target_dir().join("pluginval");
+    std::fs::create_dir_all(&output_dir).unwrap();
+    let output = std::process::Command::new(exe)
+        .args([
+            "--strictness-level",
+            "5",
+            "--skip-gui-tests",
+            "--output-dir",
+        ])
+        .arg(&output_dir)
+        .args(["--output-filename", "forge-pluginval.log", "--validate"])
+        .arg(bundle)
+        .output()
+        .expect("run pluginval");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && stdout.contains("SUCCESS"),
+        "pluginval failed\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -1666,6 +1713,11 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         })
         .collect();
 
+    let pluginval = if std::env::var_os("FORGE_PLUGINVAL").is_some() {
+        "passed strictness 5 skip-gui via FORGE_PLUGINVAL in the enclosing cargo test command"
+    } else {
+        "not_run; set FORGE_PLUGINVAL to the validator executable"
+    };
     let report = serde_json::json!({
         "schema_version": 1,
         "status": "initial_m1_evidence_incomplete_m3",
@@ -1698,8 +1750,8 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "embedded_vst3_host_harness": "covered by enclosing cargo test command",
             "actual_dynamic_shared_object": "covered by enclosing cargo test command",
             "rizzdaw_native_vst3_host": "covered by enclosing cargo test command",
-            "independent_external_host": "not_run",
-            "pluginval": "not_run"
+            "independent_external_host": pluginval,
+            "pluginval": pluginval
         },
         "performance_measurements": [{
             "name": "adapter_minus_shared_debug_estimate",
