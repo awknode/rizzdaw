@@ -520,7 +520,11 @@ impl IBStreamTrait for Stream {
             count.write(n as i32);
         }
         self.position.set(self.position.get() + n);
-        kResultOk
+        if n == 0 && available == 0 {
+            kResultFalse
+        } else {
+            kResultOk
+        }
     }
 
     unsafe fn write(&self, buf: *mut c_void, n: i32, count: *mut i32) -> tresult {

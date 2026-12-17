@@ -53,7 +53,13 @@ impl Plugin {
         loop {
             let mut chunk = [0u8; 4096];
             let mut size = 0;
-            if unsafe { stream.read(chunk.as_mut_ptr().cast(), 4096, &mut size) } != kResultOk {
+            let result = unsafe { stream.read(chunk.as_mut_ptr().cast(), 4096, &mut size) };
+            if result != kResultOk {
+                // Steinberg streams report end-of-file as kResultFalse with a
+                // zero byte count rather than as a successful short read.
+                if size == 0 {
+                    break;
+                }
                 return kResultFalse;
             }
             if size <= 0 {
