@@ -30,6 +30,7 @@ EXPORTS = {
 }
 MAGICS = {"linux": b"\x7fELF", "windows": b"MZ"}
 MODULE_NAMES = {"linux": "Forge.so", "windows": "Forge.vst3"}
+OS_SUFFIXES = {"linux": "linux", "windows": "win"}
 
 NOTICE_CRATES = ["blake3", "rustfft", "serde_json", "vst3"]
 
@@ -148,7 +149,7 @@ def validate_module(path: Path, platform: str) -> str:
 
 def copy_module(staging: Path, source: Path, platform: str) -> dict:
     architecture = validate_module(source, platform)
-    relative = Path(f"Contents/{architecture}-{platform}") / MODULE_NAMES[platform]
+    relative = Path(f"Contents/{architecture}-{OS_SUFFIXES[platform]}") / MODULE_NAMES[platform]
     destination = staging / "Forge.vst3" / relative
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, destination)
