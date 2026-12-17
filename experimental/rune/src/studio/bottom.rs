@@ -85,8 +85,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         x += 90.0 * u;
     }
     tree = tree.child(strip);
-    // Context hint for the editor tab: what the editor is editing.
+    // Context hint for the editor tab: what the editor is editing. Narrow
+    // panels drop it — the fixed-position Zoom/Float/Close cluster on the
+    // right would otherwise collide with the text.
     if tab == BottomTab::Editor
+        && w > 760.0 * u
         && let Some(track) = s.song.doc().tracks().get(s.track)
     {
         let clip = track.clips().get(s.clip);

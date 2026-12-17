@@ -406,7 +406,9 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
     if rizz_engine::freeze::is_frozen(track) {
         return items;
     }
-    items.push(("notes-import".to_owned(), true));
+    if !tiers.slim {
+        items.push(("notes-import".to_owned(), true));
+    }
     let Some(clip) = current(s).cloned() else {
         items.push(("notes-new".to_owned(), true));
         return items;
@@ -415,7 +417,9 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
         items.push(("notes-new".to_owned(), true));
         return items;
     };
-    items.push(("notes-export".to_owned(), !grid.notes.is_empty()));
+    if !tiers.slim {
+        items.push(("notes-export".to_owned(), !grid.notes.is_empty()));
+    }
     items.push(("notes-new".to_owned(), true));
     let id = clip.id();
     let (_, bar, low) = s
@@ -895,7 +899,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 cursor_key.as_deref() == Some("notes-new"),
                 p.accent,
             )
-            .absolute(w - 138. * u, 10. * u),
+            .absolute(if tiers.slim { 16. * u } else { w - 138. * u }, 10. * u),
         );
     let Some(clip) = current(s) else {
         return panel.child(toolbar).child(
@@ -935,31 +939,35 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .selected
         .as_ref()
         .and_then(|(source, i)| Arc::ptr_eq(&source.upgrade()?, clip).then_some(*i));
-    toolbar = toolbar.child(
-        toolbar_wire(
-            p.control("notes-export", "Export .mid", 94., false, |_| {})
-                .on_press(export)
-                .disabled(grid.notes.is_empty()),
-            "notes-export",
-            cursor_key.as_deref() == Some("notes-export"),
-            p.accent,
-        )
-        .absolute(w - 238. * u, 10. * u),
-    );
-    panel = panel.child(
-        p.label(
-            format!(
-                "{}    ·    {} notes    ·    {} ticks / step",
-                grid.tone,
-                grid.notes.len(),
-                grid.step
-            ),
-            12.,
-            550.,
-            p.dim,
-        )
-        .absolute(w - 610. * u, 17. * u),
-    );
+    if !tiers.slim {
+        toolbar = toolbar.child(
+            toolbar_wire(
+                p.control("notes-export", "Export .mid", 94., false, |_| {})
+                    .on_press(export)
+                    .disabled(grid.notes.is_empty()),
+                "notes-export",
+                cursor_key.as_deref() == Some("notes-export"),
+                p.accent,
+            )
+            .absolute(w - 238. * u, 10. * u),
+        );
+    }
+    if !tiers.slim {
+        panel = panel.child(
+            p.label(
+                format!(
+                    "{}    ·    {} notes    ·    {} ticks / step",
+                    grid.tone,
+                    grid.notes.len(),
+                    grid.step
+                ),
+                12.,
+                550.,
+                p.dim,
+            )
+            .absolute(w - 610. * u, 17. * u),
+        );
+    }
     for (key, name, x, b, k) in [
         ("notes-prev-bar", "‹ Bar", 16., bar - 1, Some(low)),
         ("notes-next-bar", "Bar ›", 180., bar + 1, Some(low)),

@@ -360,24 +360,38 @@ impl Palette {
                 canvas(logo.view_box(30., 28.))
                     .size(30. * u, 28. * u)
                     .absolute(16. * u, 44. * u),
-            )
-            .child(
-                self.label("RizzDAW", 20., 780., self.ink)
-                    .absolute(55. * u, 45. * u),
-            )
-            .child(
-                self.label(short(&s.song.doc().meta().title, 21), 16., 600., self.ink)
-                    .absolute(180. * u, 48. * u),
-            )
-            .child(
-                self.label(
-                    format!("{:.1} BPM    /    4/4", s.song.doc().tempo().get()),
-                    13.,
-                    650.,
-                    self.accent,
-                )
-                .absolute(390. * u, 50. * u),
             );
+        // Compact tier: below 1000xscale the fixed transport cluster
+        // collides with the edit transport anchored at w-158 (at the 640
+        // floor the stop button and position readout overflow the panel).
+        // Identity text and the BPM readout hide, and the cluster slides
+        // left into the freed space, ending ahead of w-158 at the floor.
+        let narrow = w < 1000. * u;
+        if !narrow {
+            head = head
+                .child(
+                    self.label("RizzDAW", 20., 780., self.ink)
+                        .absolute(55. * u, 45. * u),
+                )
+                .child(
+                    self.label(short(&s.song.doc().meta().title, 21), 16., 600., self.ink)
+                        .absolute(180. * u, 48. * u),
+                )
+                .child(
+                    self.label(
+                        format!("{:.1} BPM    /    4/4", s.song.doc().tempo().get()),
+                        13.,
+                        650.,
+                        self.accent,
+                    )
+                    .absolute(390. * u, 50. * u),
+                );
+        }
+        let (play_x, stop_x, pos_x) = if narrow {
+            (180., 251., 321.)
+        } else {
+            (530., 601., 671.)
+        };
         head = head
             .child(
                 self.control(
@@ -387,7 +401,7 @@ impl Palette {
                     s.playing,
                     Studio::toggle,
                 )
-                .absolute(530. * u, 44. * u),
+                .absolute(play_x * u, 44. * u),
             )
             .child(
                 self.control("stop", "Stop", 58., false, |s| {
@@ -396,15 +410,17 @@ impl Palette {
                         c.seek(0)
                     })
                 })
-                .absolute(601. * u, 44. * u),
-            )
-            .child(
+                .absolute(stop_x * u, 44. * u),
+            );
+        if !narrow || w >= 620. * u {
+            head = head.child(
                 self.label("001.1    /    – dB", 12., 650., self.accent)
                     .key("transport-position")
                     .size(125. * u, 20. * u)
                     .live_text(&s.readout)
-                    .absolute(671. * u, 50. * u),
+                    .absolute(pos_x * u, 50. * u),
             );
+        }
         let meter_width = (w - 980. * u).clamp(0., 230. * u);
         s.meter_width.set(meter_width);
         if meter_width > 60. * u {
