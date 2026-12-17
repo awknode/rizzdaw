@@ -82,11 +82,14 @@ def sections(text):
         if level < 2:
             continue
         end = len(text)
+        has_child = False
         for following in headings[index + 1:]:
-            if len(following.group(1)) <= level:
+            following_level = len(following.group(1))
+            if following_level <= level:
                 end = following.start()
                 break
-        yield match.group(2).strip(), text[match.end():end]
+            has_child = True
+        yield match.group(2).strip(), text[match.end():end], has_child
 
 
 def check_notices(root, explicit=()):
@@ -119,10 +122,11 @@ def check_notices(root, explicit=()):
             continue
         rel = path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
         evidence.append({"path": rel, "bytes": path.stat().st_size})
-        for heading, body in sections(text):
+        for heading, body, has_child in sections(text):
             haystack = f"{heading}\n{body}"
-            if ("boost software license" in heading.lower() or "bsl-1.0" in heading.lower()
-                    or "Boost Software License - Version 1.0" in body):
+            heading_is_bsl = ("boost software license" in heading.lower()
+                              or "bsl-1.0" in heading.lower())
+            if heading_is_bsl or (not has_child and "Boost Software License - Version 1.0" in body):
                 bsl_sections.append((rel, heading, haystack))
 
     add("bsl-section-present", "passed" if bsl_sections else "failed",
