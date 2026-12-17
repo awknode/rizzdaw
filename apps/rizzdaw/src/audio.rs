@@ -91,7 +91,7 @@ impl AudioRenderer for Renderer {
         if self.engine.config().sample_rate != rate || self.engine.status().snapshot().fault_reset {
             let next = engine(rate).map(|(new, mut parts)| {
                 let retired = std::mem::replace(&mut self.engine, new);
-                parts.transport = retired.into_rate_change_transport();
+                parts.transport = retired.into_rate_change_transport(&mut self.engine);
                 parts
             });
             let _ = self.replacements.send(next);
@@ -330,7 +330,6 @@ impl Audio {
     /// Poll off-RT. A rate change drops the old collector before host.poll(),
     /// so the host can re-activate the released processors at the new rate.
     pub fn poll(&mut self, doc: &Document) -> Result<bool, String> {
-        self.refresh_playback();
         self.io.poll();
         let mut lost = false;
         while let Some(event) = self.io.try_event() {
@@ -348,8 +347,12 @@ impl Audio {
             let next = replacement?;
             // Only the first replaced engine had the user's plan and FIFO.
             resume.get_or_insert(next.transport);
+            if !lost && !old.fault_reset && matches!(self.recovery, Recovery::Ready) {
+                self.recover_prepared_transport();
+            }
             self.adopt(next);
         }
+        self.refresh_playback();
         let changed = resume.is_some();
         let fault = old.fault_reset && matches!(self.recovery, Recovery::Ready);
         if fault {

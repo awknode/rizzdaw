@@ -10,10 +10,14 @@ struct Rig {
 
 impl Rig {
     fn new() -> Self {
+        Self::with_document(crate::project::untitled())
+    }
+
+    fn with_document(doc: Arc<Document>) -> Self {
         let (backend, mut audio) = fake_audio();
         let host = PluginHostService::new_with_clap(rizz_plugin::ScanCache::new());
-        let doc = crate::project::untitled();
         audio.poll(&doc).unwrap();
+        audio.playback_inputs(Some(1), false);
         audio.flush(&doc, &host).unwrap();
         backend.render(256).unwrap();
         assert_eq!(audio.status().sample_rate, 48_000);
@@ -33,15 +37,65 @@ impl Rig {
     }
 
     fn rolling() -> Self {
+        Self::rolling_from(Ticks(0))
+    }
+
+    fn rolling_from(start: Ticks) -> Self {
         let mut rig = Self::new();
+        if start != Ticks(0) {
+            rig.submit(TransportCmd::Seek(start));
+        }
         rig.submit(TransportCmd::Play);
         // At 120 BPM this advances exactly 32 ticks, past the start fade.
         for _ in 0..2 {
             rig.backend.render(400).unwrap();
         }
         assert!(rig.audio.status().playing);
-        assert_eq!(rig.audio.status().position_samples, 800);
+        assert_eq!(rig.audio.status().position_samples, start.0 * 25 + 800);
         rig
+    }
+
+    fn preparing(handed_off: bool) -> Self {
+        use rizz_core::{Passthrough, Track};
+        let id = DeviceId::new();
+        let fields = serde_json::json!({(rizz_engine::modulators::KEY): {
+            "version": 1, "modulators": [{
+                "slot": 1,
+                "source": {"type":"lfo", "shape":"sine", "sync":"1/4", "retrigger":"transport"},
+                "targets": [{"device":id, "param":"resonance", "depth":0.1, "polarity":"bipolar"}]
+            }]
+        }});
+        let filter = DeviceSlot::new(id, DeviceKind::Builtin(BuiltinKind::AutoFilter));
+        let track = Track::new(TrackId::new(), "Modulated", Rgb::new(4, 5, 6))
+            .with_devices(vec![filter.into()])
+            .with_passthrough(Passthrough::from_json(fields.to_string()));
+        let doc = (*crate::project::untitled())
+            .clone()
+            .with_tracks(vec![track.into()]);
+        let mut rig = Self::with_document(Arc::new(doc));
+        // One flush moves the pair into the replay fallback. No callback
+        // runs between this request and replacement in either case.
+        rig.audio.transport(TransportCmd::Seek(Ticks(960)));
+        rig.submit(TransportCmd::Play);
+        assert!(rig.audio.exact.pending());
+        assert!(rig.audio.handle.prepared_capacity());
+        if handed_off {
+            rig.wait_for_preparation();
+            assert!(!rig.audio.handle.prepared_capacity());
+        }
+        assert!(!rig.audio.status().playing);
+        assert_eq!(rig.audio.status().position_samples, 0);
+        rig
+    }
+
+    fn wait_for_preparation(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while self.audio.pending() && self.audio.handle.prepared_capacity() {
+            assert!(Instant::now() < deadline, "prepared submission timed out");
+            self.audio.poll(&self.doc).unwrap();
+            self.audio.flush(&self.doc, &self.host).unwrap();
+            std::thread::yield_now();
+        }
     }
 
     fn replace(&mut self) {
@@ -54,6 +108,7 @@ impl Rig {
             .unwrap();
         assert!(self.audio.poll(&self.doc).unwrap());
         self.audio.flush(&self.doc, &self.host).unwrap();
+        self.wait_for_preparation();
         self.backend.render(256).unwrap();
         assert_eq!(self.audio.status().sample_rate, 44_100);
     }
@@ -83,13 +138,14 @@ fn replacement_honors_stop_before_callback() {
 
 #[test]
 fn replacement_does_not_revive_an_incomplete_stop_fade() {
-    let mut rig = Rig::rolling();
+    let mut rig = Rig::rolling_from(Ticks(960));
     rig.submit(TransportCmd::Stop);
     rig.backend.render(64).unwrap(); // Stop consumed, still inside the 5 ms fade.
     assert!(rig.audio.status().playing);
-    assert_eq!(rig.audio.status().position_samples, 864);
+    assert_eq!(rig.audio.status().position_samples, 24_864);
     rig.replace();
     rig.stays_stopped();
+    assert_eq!(rig.audio.status().position_samples, 22_050);
 }
 
 #[test]
@@ -133,17 +189,49 @@ fn replacement_newer_play_supersedes_unconsumed_stop() {
 
 #[test]
 fn replacement_advances_from_rolling_cursor_not_last_seek() {
-    let mut rig = Rig::new();
-    rig.submit(TransportCmd::Seek(Ticks(960)));
-    rig.submit(TransportCmd::Play);
-    for _ in 0..2 {
-        rig.backend.render(400).unwrap();
-    }
-    assert_eq!(rig.audio.status().position_samples, 24_800);
+    let mut rig = Rig::rolling_from(Ticks(960));
     rig.replace();
     assert!(rig.audio.status().playing);
     // 960 + 32 ticks, then the first callback at the new rate.
     assert_eq!(rig.audio.status().position_samples, 22_050 + 735 + 256);
+    rig.submit(TransportCmd::Stop);
+    rig.backend.render(400).unwrap();
+    rig.stays_stopped();
+    assert_eq!(rig.audio.status().position_samples, 22_050);
+}
+
+#[test]
+fn replacement_preserves_prepared_seek_play_before_and_after_handoff() {
+    for handed_off in [false, true] {
+        let mut rig = Rig::preparing(handed_off);
+        rig.replace();
+        assert!(rig.audio.status().playing, "handed_off={handed_off}");
+        assert_eq!(
+            rig.audio.status().position_samples,
+            22_050 + 256,
+            "handed_off={handed_off}"
+        );
+        // Settling the receipt must not submit the original pair again.
+        rig.audio.poll(&rig.doc).unwrap();
+        rig.audio.flush(&rig.doc, &rig.host).unwrap();
+        rig.backend.render(256).unwrap();
+        assert_eq!(rig.audio.status().position_samples, 22_050 + 512);
+    }
+}
+
+#[test]
+fn replacement_stop_supersedes_prepared_seek_play_before_and_after_handoff() {
+    for handed_off in [false, true] {
+        let mut rig = Rig::preparing(handed_off);
+        rig.submit(TransportCmd::Stop);
+        rig.replace();
+        rig.stays_stopped();
+        assert_eq!(
+            rig.audio.status().position_samples,
+            0,
+            "handed_off={handed_off}"
+        );
+    }
 }
 
 #[test]

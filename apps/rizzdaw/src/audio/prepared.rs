@@ -48,8 +48,8 @@ pub(super) struct Replay {
     worker: Option<mpsc::Receiver<Result<Observed, SeekError>>>,
     ready: Option<Observed>,
     receipt: Option<(PlaybackReceipt, bass::Readings)>,
-    // Original commands are only used on admission failure, never after
-    // cancellation or after the callback has accepted the replacement.
+    // Original commands may be retried on admission failure or a rate
+    // switch, never after a user cancellation or callback acceptance.
     fallback: Vec<TransportCmd>,
 }
 
@@ -138,6 +138,16 @@ impl Audio {
         self.exact.fallback.clear();
         // Keep the receiver until the cancelled worker exits. Rapid scrubs
         // cannot start an unbounded number of simultaneous compiles.
+    }
+
+    /// At rate replacement the old consumer has already stopped. A worker
+    /// or queued prepared plan may still own the only copy of Seek + Play.
+    /// Settle first: an installed plan already contributed its live cursor.
+    pub(super) fn recover_prepared_transport(&mut self) {
+        self.settle_playback();
+        if self.pending_transport.is_empty() {
+            self.pending_transport.append(&mut self.exact.fallback);
+        }
     }
 
     fn play_sample(&self, doc: &Document, project: Option<&Path>) -> Option<i64> {

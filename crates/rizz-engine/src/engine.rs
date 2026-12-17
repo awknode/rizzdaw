@@ -71,6 +71,8 @@ struct Transport {
     fade_len: u32,
     position: i64,
     play_start: i64,
+    // Musical resume position and original Stop target across a rate switch.
+    rate_resume: Option<(Ticks, Ticks)>,
     /// Loop set by `TransportCmd::SetLoop`; overrides the plan's loop until
     /// the next plan install.
     loop_override: Option<(Option<(Ticks, Ticks)>, bool)>,
@@ -92,6 +94,7 @@ impl Transport {
             fade_len: (TRANSPORT_FADE_MS * 1e-3 * f64::from(sample_rate)).round() as u32,
             position: 0,
             play_start: 0,
+            rate_resume: None,
             loop_override: None,
             loop_samples: None,
             pending_seek: None,
@@ -182,6 +185,16 @@ impl Transport {
         }
     }
 
+    fn start_position(&mut self, plan: Option<&RenderPlan>, position: i64) -> i64 {
+        if let Some((cursor, start)) = self.rate_resume.take()
+            && let Some(map) = plan.map(RenderPlan::time_map)
+            && map.ticks_to_samples(cursor).get() == position
+        {
+            return map.ticks_to_samples(start).get();
+        }
+        position
+    }
+
     /// Commands for a blocked plan stay in musical time. Do not leave them
     /// in the queue: Stop must still reach the audible graph under pressure.
     fn apply(&mut self, order: u64, cmd: TransportCmd, plan: Option<&RenderPlan>, installed: u64) {
@@ -191,13 +204,14 @@ impl Transport {
                 if !self.playing {
                     self.playing = true;
                     self.stopping = false;
-                    self.play_start = self.position;
+                    self.play_start = self.start_position(plan, self.position);
                     self.fade_pos = 0;
                 } else if self.stopping {
                     self.stopping = false;
                 }
             }
             TransportCmd::Stop => {
+                self.rate_resume = None;
                 self.pending_play = false;
                 if self.playing && !self.stopping {
                     if self.fade_len == 0 || self.fade_pos == 0 {
@@ -458,7 +472,7 @@ impl Engine {
     /// and those deferred behind a plan swap. A loop override expires when
     /// the replacement plan is installed.
     #[must_use]
-    pub fn into_rate_change_transport(mut self) -> (Ticks, bool) {
+    pub fn into_rate_change_transport(mut self, replacement: &mut Engine) -> (Ticks, bool) {
         let t = &self.transport;
         let tick_at = |sample| {
             self.active.as_ref().map_or(Ticks(0), |plan| {
@@ -483,10 +497,15 @@ impl Engine {
         } else {
             t.position
         };
-        (
-            seek.unwrap_or_else(|| tick_at(sample)),
-            playing && !self.faulted,
-        )
+        let cursor = seek.unwrap_or_else(|| tick_at(sample));
+        let resume = playing && !self.faulted;
+        if resume && t.playing && seek.is_none() {
+            replacement.transport.rate_resume = Some((cursor, tick_at(t.play_start)));
+        } else if self.active.is_none() && seek.is_none() {
+            // Another device was selected before the UI installed a plan.
+            replacement.transport.rate_resume = t.rate_resume;
+        }
+        (cursor, resume)
     }
 
     /// Driver stream reconfiguration, including a same-rate device change.
@@ -736,7 +755,7 @@ impl Engine {
         transport.loop_override = self.transport.loop_override;
         transport.resolve_loop(Some(&plan));
         transport.position = sample;
-        transport.play_start = sample;
+        transport.play_start = self.transport.start_position(Some(&plan), sample);
         transport.playing = true;
         transport.fade_pos = transport.fade_len;
         self.transport = transport;
