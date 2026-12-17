@@ -208,15 +208,33 @@ pub(crate) fn untitled() -> Arc<Document> {
     )))
 }
 
+pub(crate) fn load_revision(
+    path: &Path,
+    #[cfg(test)] before_read: Option<fn(&Path)>,
+) -> Result<(LoadedProject, String), String> {
+    #[cfg(test)]
+    if let Some(replace) = before_read {
+        replace(path);
+    }
+    let (project, digest) = rizz_persist::project::open_project_with_digest(path, &DspCodec)
+        .map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
+    log_warnings(&project);
+    Ok((project, digest))
+}
+
 pub(crate) fn load(path: &Path) -> Result<LoadedProject, String> {
     let project = open_project(path, &DspCodec)
         .map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
+    log_warnings(&project);
+    Ok(project)
+}
+
+fn log_warnings(project: &LoadedProject) {
+    // Preserve both candidate paths until the decoder/save worker checks
+    // their hashes. Existence alone is not proof of identity.
     for warning in &project.warnings {
         tracing::warn!(?warning);
     }
-    // Preserve both candidate paths until the decoder/save worker checks
-    // their hashes. Existence alone is not proof of identity.
-    Ok(project)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -515,6 +533,29 @@ mod tests {
         )
         .unwrap();
         fs::copy(target, target.with_extension("winner")).unwrap();
+    }
+
+    #[test]
+    fn open_origin_matches_decoded_revision_after_sibling_save() {
+        let scratch = Staging::new(&std::env::temp_dir()).unwrap();
+        let song = canonical_path(scratch.path()).unwrap().join("song.rizz");
+        save_atomic(
+            &song,
+            &untitled(),
+            &Extensions::default(),
+            &DspCodec,
+            &SaveOptions::default(),
+        )
+        .unwrap();
+        let original = fs::read(&song).unwrap();
+        let (opened, digest) = load_revision(&song, Some(save_sibling)).unwrap();
+        assert_eq!(opened.document.tempo().get(), 150.);
+        let mut recovery =
+            Recovery::new(&AppPaths::under(scratch.path()), opened.document.meta().id);
+        recovery.origin_hash = Some(digest);
+        assert!(recovery.origin_matches(&song), "wrong revision at open");
+        fs::write(&song, original).unwrap();
+        assert!(!recovery.origin_matches(&song), "stale revision authorized");
     }
 
     fn sibling_save_after_preflight(kind: SaveKind) {
