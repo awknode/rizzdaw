@@ -1824,11 +1824,14 @@ fn prepared_handoff_is_applied_on_callback_and_retired_off_callback() {
             assert_eq!(plugin.process(&mut data), kResultOk);
         });
         assert!(plugin.published.load(Relaxed).is_null());
-        assert!(
+        assert_eq!(
             plugin
                 .retired
                 .iter()
-                .any(|slot| !slot.load(Relaxed).is_null())
+                .filter(|slot| !slot.load(Relaxed).is_null())
+                .count(),
+            1,
+            "exactly one outgoing generation awaited retirement"
         );
         assert_eq!(plugin.setProcessing(0), kResultOk);
         assert_eq!(plugin.setActive(0), kResultOk);
@@ -2981,4 +2984,536 @@ fn package_output_uses_filesystem_symlink_parent_semantics() {
     );
 
     let _ = std::fs::remove_dir_all(root);
+}
+
+fn restore_state_bytes(c: &ComPtr<IComponent>, bytes: &[u8]) -> tresult {
+    unsafe {
+        let ctrl = c.cast::<IEditController>().unwrap();
+        let stream = ComWrapper::new(Stream::new());
+        stream.bytes.borrow_mut().extend_from_slice(bytes);
+        ctrl.setComponentState(stream.as_com_ref::<IBStream>().unwrap().as_ptr())
+    }
+}
+
+fn save_state_bytes(c: &ComPtr<IComponent>) -> Vec<u8> {
+    unsafe {
+        let ctrl = c.cast::<IEditController>().unwrap();
+        let stream = ComWrapper::new(Stream::new());
+        assert_eq!(
+            ctrl.getState(stream.as_com_ref::<IBStream>().unwrap().as_ptr()),
+            kResultOk
+        );
+        stream.bytes.borrow().clone()
+    }
+}
+
+fn terminate_instance(c: &ComPtr<IComponent>) {
+    unsafe {
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn state_envelope_classification_is_explicit() {
+    let patch = factory_patch();
+    let cases: Vec<(&str, serde_json::Value, tresult)> = vec![
+        (
+            "whole params field absent is invalid",
+            serde_json::json!({"version": 1, "patch": patch}),
+            kResultFalse,
+        ),
+        (
+            "params wrong type is malformed",
+            serde_json::json!({"version": 1, "patch": patch, "params": 0.5}),
+            kResultFalse,
+        ),
+        (
+            "short params array is legacy partial state",
+            serde_json::json!({"version": 1, "patch": patch, "params": [0.25]}),
+            kResultOk,
+        ),
+        (
+            "nonnumeric params member is malformed",
+            serde_json::json!({"version": 1, "patch": patch, "params": ["0.25"]}),
+            kResultFalse,
+        ),
+        (
+            "out-of-range params member is malformed",
+            serde_json::json!({"version": 1, "patch": patch, "params": [1.5]}),
+            kResultFalse,
+        ),
+        (
+            "oversized params array is malformed",
+            serde_json::json!({
+                "version": 1,
+                "patch": patch,
+                "params": vec![0.5; PARAM_COUNT + 1],
+            }),
+            kResultFalse,
+        ),
+        (
+            "whole patch field absent is invalid",
+            serde_json::json!({"version": 1, "params": [0.5]}),
+            kResultFalse,
+        ),
+    ];
+    for (label, state, expected) in cases {
+        let c = instance();
+        let bytes = serde_json::to_vec(&state).unwrap();
+        assert_eq!(restore_state_bytes(&c, &bytes), expected, "{label}");
+        terminate_instance(&c);
+    }
+}
+
+#[test]
+fn invalid_patch_restore_preserves_state_and_rendered_audio_bit_exactly() {
+    unsafe {
+        let tested = instance();
+        let reference = instance();
+        let tested_processor = tested.cast::<IAudioProcessor>().unwrap();
+        let reference_processor = reference.cast::<IAudioProcessor>().unwrap();
+        for c in [&tested, &reference] {
+            let ctrl = c.cast::<IEditController>().unwrap();
+            assert_eq!(ctrl.setParamNormalized(ID_FILTER1_CUTOFF, 0.25), kResultOk);
+        }
+        prepare(&tested, &tested_processor, 256);
+        prepare(&reference, &reference_processor, 256);
+        let before = save_state_bytes(&tested);
+
+        let invalid_patch = r#"{"version":1,"set":{"osc1.table":"No Such Table"}}"#;
+        let invalid = serde_json::to_vec(&serde_json::json!({
+            "version": 1,
+            "patch": invalid_patch,
+            "params": [0.25],
+        }))
+        .unwrap();
+        assert_eq!(restore_state_bytes(&tested, &invalid), kResultFalse);
+        assert_eq!(
+            save_state_bytes(&tested),
+            before,
+            "rejected patch mutated controller/session state"
+        );
+
+        let tested_events = ComWrapper::new(Events(vec![note_on(1, 60, 0.8)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let reference_events = ComWrapper::new(Events(vec![note_on(1, 60, 0.8)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let tested_audio = process(&tested_processor, tested_events.as_ptr(), 256);
+        let reference_audio = process(&reference_processor, reference_events.as_ptr(), 256);
+        assert_eq!(
+            stereo_bits(&tested_audio),
+            stereo_bits(&reference_audio),
+            "rejected patch changed the active render generation"
+        );
+        drop(tested_events);
+        drop(reference_events);
+        terminate_instance(&tested);
+        terminate_instance(&reference);
+    }
+}
+
+#[test]
+fn omitted_default_tables_and_both_oscillators_restore_bit_exactly() {
+    let mut omitted: serde_json::Value = serde_json::from_str(&factory_patch()).unwrap();
+    let set = omitted.get_mut("set").unwrap().as_object_mut().unwrap();
+    set.remove("osc1.table");
+    set.remove("osc2.table");
+    set.insert("osc1.level".into(), serde_json::json!(0.8));
+    set.insert("osc2.level".into(), serde_json::json!(0.5));
+    set.insert("osc1.pos".into(), serde_json::json!(0.25));
+    set.insert("osc2.pos".into(), serde_json::json!(0.75));
+
+    let mut explicit = omitted.clone();
+    let set = explicit.get_mut("set").unwrap().as_object_mut().unwrap();
+    set.insert("osc1.table".into(), serde_json::json!("Basic"));
+    set.insert("osc2.table".into(), serde_json::json!("Basic"));
+
+    let omitted_instance = instance();
+    let explicit_instance = instance();
+    let omitted_processor = omitted_instance.cast::<IAudioProcessor>().unwrap();
+    let explicit_processor = explicit_instance.cast::<IAudioProcessor>().unwrap();
+    restore_patch_on_instance(&omitted_instance, &omitted.to_string());
+    restore_patch_on_instance(&explicit_instance, &explicit.to_string());
+    prepare(&omitted_instance, &omitted_processor, 256);
+    prepare(&explicit_instance, &explicit_processor, 256);
+    let omitted_events = ComWrapper::new(Events(vec![note_on(1, 64, 0.7)]))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+    let explicit_events = ComWrapper::new(Events(vec![note_on(1, 64, 0.7)]))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+    let omitted_audio = process(&omitted_processor, omitted_events.as_ptr(), 256);
+    let explicit_audio = process(&explicit_processor, explicit_events.as_ptr(), 256);
+    assert_eq!(
+        stereo_bits(&omitted_audio),
+        stereo_bits(&explicit_audio),
+        "implicit Basic oscillator defaults differed from explicit Basic"
+    );
+    assert!(
+        omitted_audio
+            .0
+            .iter()
+            .chain(&omitted_audio.1)
+            .any(|x| x.abs() > 0.001),
+        "both-oscillator patch rendered silence"
+    );
+    drop(omitted_events);
+    drop(explicit_events);
+    terminate_instance(&omitted_instance);
+    terminate_instance(&explicit_instance);
+}
+
+#[test]
+fn factory_expanded_references_cover_both_oscillators_and_resolve() {
+    use std::collections::BTreeSet;
+    let mut osc1 = BTreeSet::new();
+    let mut osc2 = BTreeSet::new();
+    let mut implicit_basic = 0;
+    for preset in presets::ALL {
+        let patch: serde_json::Value = serde_json::from_str(&preset.patch_json()).unwrap();
+        let set = patch.get("set").and_then(|v| v.as_object()).unwrap();
+        for (key, names) in [("osc1.table", &mut osc1), ("osc2.table", &mut osc2)] {
+            if let Some(name) = set.get(key).and_then(|v| v.as_str()) {
+                assert!(
+                    rizz_dsp::forge::recipes::find(name).is_some(),
+                    "{} references unknown table {name}",
+                    preset.name
+                );
+                names.insert(name.to_owned());
+            } else {
+                implicit_basic += 1;
+            }
+        }
+    }
+    assert_eq!(presets::ALL.len(), 128);
+    assert!(!osc1.is_empty());
+    assert!(
+        !osc2.is_empty(),
+        "factory expansion never exercises osc2.table"
+    );
+    assert!(
+        implicit_basic > 0,
+        "factory expansion never exercises omitted implicit Basic"
+    );
+}
+
+fn adapter_on(sample: u32, pitch: u8, note_id: i32, velocity: f32) -> AdapterEvent {
+    AdapterEvent::NoteOn {
+        sample,
+        channel: 0,
+        pitch,
+        note_id,
+        velocity,
+    }
+}
+
+fn adapter_off(sample: u32, pitch: u8, note_id: i32) -> AdapterEvent {
+    AdapterEvent::NoteOff {
+        sample,
+        channel: 0,
+        pitch,
+        note_id,
+    }
+}
+
+fn lane_trace(events: Vec<AdapterEvent>) -> (Vec<LiveEvent>, RenderState) {
+    let mut render = RenderState::new();
+    render.adapter_events = events;
+    render.merge_and_convert(512);
+    (render.live_events.clone(), render)
+}
+
+#[test]
+fn golden_lane_trace_overlaps_positive_ids_without_unknown_fallback() {
+    let (trace, _) = lane_trace(vec![
+        adapter_on(1, 60, 10, 0.5),
+        adapter_on(2, 60, 11, 0.7),
+        adapter_off(3, 60, 99),
+        adapter_off(4, 60, 10),
+        adapter_on(5, 60, -1, 0.9),
+        adapter_off(6, 60, -1),
+        adapter_off(7, 60, 11),
+    ]);
+    assert_eq!(
+        trace,
+        vec![
+            LiveEvent {
+                sample: 1,
+                gate: LiveGate::NoteOn {
+                    lane: 0,
+                    key: 60,
+                    velocity: 0.5,
+                },
+            },
+            LiveEvent {
+                sample: 2,
+                gate: LiveGate::NoteOn {
+                    lane: 1,
+                    key: 60,
+                    velocity: 0.7,
+                },
+            },
+            LiveEvent {
+                sample: 4,
+                gate: LiveGate::NoteOff { lane: 0 },
+            },
+            LiveEvent {
+                sample: 5,
+                gate: LiveGate::NoteOff { lane: 1 },
+            },
+            LiveEvent {
+                sample: 5,
+                gate: LiveGate::NoteOn {
+                    lane: 1,
+                    key: 60,
+                    velocity: 0.9,
+                },
+            },
+            LiveEvent {
+                sample: 6,
+                gate: LiveGate::NoteOff { lane: 1 },
+            },
+        ],
+        "positive unknown note IDs must be ignored; negative IDs use the current same-key lane"
+    );
+}
+
+#[test]
+fn golden_lane_trace_wildcard_note_id_uses_current_same_key_lane() {
+    let (trace, _) = lane_trace(vec![adapter_on(1, 61, -1, 0.6), adapter_off(2, 61, -1)]);
+    assert_eq!(
+        trace,
+        vec![
+            LiveEvent {
+                sample: 1,
+                gate: LiveGate::NoteOn {
+                    lane: 0,
+                    key: 61,
+                    velocity: 0.6,
+                },
+            },
+            LiveEvent {
+                sample: 2,
+                gate: LiveGate::NoteOff { lane: 0 },
+            },
+        ]
+    );
+}
+
+#[test]
+fn golden_lane_trace_choke_retires_oldest_lane_once() {
+    let mut events = Vec::new();
+    for lane in 0..32u8 {
+        events.push(adapter_on(0, 32 + lane, i32::from(lane) + 1, 0.5));
+    }
+    events.push(adapter_on(1, 64, 100, 0.9));
+    let (trace, render) = lane_trace(events);
+    assert_eq!(trace.len(), 34);
+    let retirements = trace
+        .iter()
+        .filter(|event| matches!(event.gate, LiveGate::NoteOff { .. }))
+        .count();
+    assert_eq!(retirements, 1, "choke must emit exactly one retirement");
+    assert_eq!(
+        trace[32..],
+        [
+            LiveEvent {
+                sample: 1,
+                gate: LiveGate::NoteOff { lane: 0 },
+            },
+            LiveEvent {
+                sample: 1,
+                gate: LiveGate::NoteOn {
+                    lane: 0,
+                    key: 64,
+                    velocity: 0.9,
+                },
+            },
+        ]
+    );
+    assert_eq!(render.lanes.lane_key[0], 64);
+}
+
+#[test]
+fn golden_lane_trace_sustain_release_is_deferred_and_retrigger_uses_new_lane() {
+    let (trace, _) = lane_trace(vec![
+        AdapterEvent::Sustain {
+            sample: 1,
+            on: true,
+        },
+        adapter_on(2, 60, 1, 0.6),
+        adapter_off(3, 60, 1),
+        adapter_on(4, 60, 2, 0.8),
+        AdapterEvent::Sustain {
+            sample: 5,
+            on: false,
+        },
+        adapter_off(6, 60, 2),
+    ]);
+    assert_eq!(
+        trace,
+        vec![
+            LiveEvent {
+                sample: 2,
+                gate: LiveGate::NoteOn {
+                    lane: 0,
+                    key: 60,
+                    velocity: 0.6,
+                },
+            },
+            LiveEvent {
+                sample: 4,
+                gate: LiveGate::NoteOn {
+                    lane: 1,
+                    key: 60,
+                    velocity: 0.8,
+                },
+            },
+            LiveEvent {
+                sample: 5,
+                gate: LiveGate::NoteOff { lane: 0 },
+            },
+            LiveEvent {
+                sample: 6,
+                gate: LiveGate::NoteOff { lane: 1 },
+            },
+        ]
+    );
+}
+
+#[test]
+fn golden_same_offset_control_events_precede_host_events() {
+    let mut render = RenderState::new();
+    render.automation.initial[SUSTAIN] = 1.0;
+    render.adapter_events = vec![adapter_on(2, 60, 1, 0.6), adapter_off(3, 60, 1)];
+    render.merge_and_convert(512);
+    assert_eq!(
+        render.live_events,
+        vec![LiveEvent {
+            sample: 2,
+            gate: LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: 0.6,
+            },
+        }]
+    );
+
+    render.adapter_events.clear();
+    render.adapter_events.push(adapter_on(4, 60, 2, 0.8));
+    render.automation = AutomationBlock::new();
+    render.automation.initial[SUSTAIN] = 1.0;
+    render.automation.push(SUSTAIN, 4, 0.0, 512);
+    render.merge_and_convert(512);
+    assert_eq!(
+        render.live_events,
+        vec![
+            LiveEvent {
+                sample: 4,
+                gate: LiveGate::NoteOff { lane: 0 },
+            },
+            LiveEvent {
+                sample: 4,
+                gate: LiveGate::NoteOn {
+                    lane: 0,
+                    key: 60,
+                    velocity: 0.8,
+                },
+            },
+        ],
+        "same-offset sustain release retires the lane before the host note-on allocates"
+    );
+}
+
+#[test]
+fn golden_same_offset_parameter_points_use_queue_order_and_piecewise_linear_segments() {
+    let mut automation = AutomationBlock::new();
+    automation.initial[0] = 0.2;
+    automation.push(0, 10, 0.8, 512);
+    automation.push(0, 10, 0.4, 512);
+    automation.push(0, 20, 1.0, 512);
+
+    assert!((automation.value_at(0, 9) - (0.2 + 0.6 * 10. / 11.)).abs() < 1e-12);
+    assert_eq!(automation.value_at(0, 10), 0.4);
+    assert!((automation.value_at(0, 15) - 0.7).abs() < 1e-12);
+    assert_eq!(automation.value_at(0, 20), 1.0);
+    assert_eq!(automation.value_at(0, 21), 1.0);
+}
+
+#[test]
+fn transport_flags_are_block_scoped_and_apply_only_when_valid() {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 64);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+
+        let mut first_context = continuous_transport_context(0, 0., 120.);
+        first_context.state = states_and_flags_to_ffi(ProcessContext_::StatesAndFlags_::kPlaying);
+        let first = process_with_context(&p, on.as_ptr(), 64, &mut first_context);
+
+        let music64 = 64. * 120. / (60. * 48000.);
+        let mut second_context = continuous_transport_context(64, music64, 140.);
+        second_context.state = states_and_flags_to_ffi(
+            ProcessContext_::StatesAndFlags_::kPlaying
+                | ProcessContext_::StatesAndFlags_::kTempoValid,
+        );
+        let second = process_with_context(&p, null_mut(), 64, &mut second_context);
+
+        let music128 = music64 + 64. * 140. / (60. * 48000.);
+        let mut third_context = continuous_transport_context(128, music128, 140.);
+        let third = process_with_context(&p, null_mut(), 64, &mut third_context);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+        let plugin = (
+            [first.0, second.0, third.0].concat(),
+            [first.1, second.1, third.1].concat(),
+        );
+
+        let mut banks = RecipeBanks::default();
+        let patch = banks.bind(&factory_patch()).unwrap();
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+        let events = [LiveEvent {
+            sample: 1,
+            gate: LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: 1.,
+            },
+        }];
+        let mut direct_left = Vec::new();
+        let mut direct_right = Vec::new();
+        for (start, transport) in [
+            (0, None),
+            (64, Some((140., None))),
+            (128, Some((140., Some(music128)))),
+        ] {
+            if let Some((tempo, music)) = transport {
+                if let Some(music) = music {
+                    node.set_live_transport(tempo, start, music);
+                } else {
+                    node.set_live_tempo(tempo);
+                }
+            }
+            let positions: Vec<_> = (start..start + 64).collect();
+            let mut left = vec![0.; 64];
+            let mut right = vec![0.; 64];
+            let events: &[LiveEvent] = if start == 0 { &events } else { &[] };
+            node.render_live(&positions, events, &mut left, &mut right, &mut ());
+            direct_left.extend(left);
+            direct_right.extend(right);
+        }
+        assert_eq!(
+            stereo_bits(&plugin),
+            stereo_bits(&(direct_left, direct_right)),
+            "VST3 transport flags are block-scoped; absent music/tempo validity must not be inferred"
+        );
+    }
 }

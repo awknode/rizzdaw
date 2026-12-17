@@ -193,9 +193,11 @@ output across variable block sizes and emits a machine-readable report at
 source commit, dirty-tree flag, runtime/registry/preset fingerprints, matrix
 coverage metadata, supported and unsupported parameter classifications, the
 bitwise audio results, compatibility coverage and a clearly-labelled debug-only
-adapter-overhead measurement. Future M3 work must expand the remaining matrix
-over additional modulation routings, sustain, panic and further transport-loop
-edge cases, with release-performance evidence.
+adapter-overhead measurement. Transport-loop rows are indexed as
+`transport_loopback_{case_index}_3x64_48k`; consumers must not treat those
+indexed compatibility names as preset names. Future M3 work must expand the
+remaining matrix over additional modulation routings, sustain, panic and
+further transport-loop edge cases, with release-performance evidence.
 A parity failure is release blocking unless it is explicitly classified as a
 host-boundary representation difference and the conversion is tested.
 
@@ -211,6 +213,13 @@ Implemented and covered by the embedded host harness:
 - genuine Forge DSP output, not a placeholder oscillator;
 - sample-accurate note-on/off conversion, velocity, distinct note-ID overlap,
   release tails, sustain, all-notes-off release and all-sound-off panic behavior;
+- golden host-neutral lane/generation traces: overlapping positive note IDs,
+  ignored positive unknown IDs, negative/wildcard same-key fallback, oldest-lane
+  choke with exactly one retirement, sustain-release/retrigger ordering,
+  same-offset control-before-host ordering, same-offset automation queue order,
+  piecewise-linear normalized interpolation, exact generation-retirement slot
+  counts, block-scoped transport-validity flags and continuous/seek/loopback
+  positions treated as distinct cases;
 - block-size-independent rendering across uniform 32-1024 sample blocks and
   irregular changing block sizes;
 - pitch bend through the shared voice path;
@@ -220,7 +229,10 @@ Implemented and covered by the embedded host harness:
   reconfiguration of one instance;
 - multiple independent instances;
 - self-contained session patch/parameter save and reload, including renamed-or-
-  removed preset references and rejection of invalid/oversized state;
+  removed preset references, explicit whole-field/partial/malformed envelope
+  classification, rejection of invalid/oversized state, preservation of the
+  serialized state and bitwise active render after rejection, and bit-exact
+  implicit-versus-explicit `Basic` defaults with both oscillators active;
 - immutable `IUnitInfo` factory program-list exposure and controller-thread
   program selection through prepared patch replacement. The program selector is
   not flagged automatable; processor-queue program points are intentionally

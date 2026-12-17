@@ -192,7 +192,7 @@ impl RenderState {
         self.control_events.retain(|e| (e.sample() as i32) < frames);
     }
 
-    fn merge_and_convert(&mut self, frames: i32) {
+    pub(super) fn merge_and_convert(&mut self, frames: i32) {
         self.control_events(frames);
         self.live_events.clear();
         let mut host = 0;
