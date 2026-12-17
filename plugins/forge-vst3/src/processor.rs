@@ -4,7 +4,13 @@ pub(super) fn flush_automation_params(
     params: &[AtomicU64; PARAM_COUNT],
     automation: &AutomationBlock,
     frames: i32,
+    patch_changed: bool,
 ) {
+    if patch_changed {
+        // Automation captured for the outgoing patch must not overwrite the
+        // replacement patch's prepared parameter values.
+        return;
+    }
     for (index, param) in params.iter().enumerate() {
         let value = automation.final_value(index, frames);
         let current = f64::from_bits(param.load(Relaxed));
@@ -463,9 +469,15 @@ impl IAudioProcessorTrait for Plugin {
         if frames == 0 {
             // Hosts may flush parameter queues with a zero-frame, bufferless
             // process call. Consume that queue without requiring audio buses.
+            let patch_generation = self.patch_generation.load(Acquire);
             render.automation.reset(&self.params);
             unsafe { parse_automation(data.inputParameterChanges, &mut render.automation, 0) };
-            flush_automation_params(&self.params, &render.automation, 0);
+            flush_automation_params(
+                &self.params,
+                &render.automation,
+                0,
+                patch_generation != self.patch_generation.load(Acquire),
+            );
             // Momentary MIDI actions are commands even when their conventionally
             // zero value equals the prior parameter value. Convert them as a
             // notional one-sample control block and retire them immediately;
@@ -490,6 +502,7 @@ impl IAudioProcessorTrait for Plugin {
                 std::slice::from_raw_parts_mut(right_ptr, len),
             )
         };
+        let patch_generation = self.patch_generation.load(Acquire);
         render.automation.reset(&self.params);
         unsafe { parse_automation(data.inputParameterChanges, &mut render.automation, frames) };
         if frames as usize > render.positions.len() {
@@ -563,7 +576,12 @@ impl IAudioProcessorTrait for Plugin {
             right,
             &mut hook,
         );
-        flush_automation_params(&self.params, &render.automation, frames);
+        flush_automation_params(
+            &self.params,
+            &render.automation,
+            frames,
+            patch_generation != self.patch_generation.load(Acquire),
+        );
         render.all_notes_level = render.automation.final_value(ALL_NOTES_OFF, frames) >= 0.5;
         render.panic_level = render.automation.final_value(PANIC, frames) >= 0.5;
         unsafe { (*data.outputs).silenceFlags = 0 };

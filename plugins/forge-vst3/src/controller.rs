@@ -2,6 +2,10 @@ use super::*;
 
 impl Plugin {
     pub(super) fn replace_patch(&self, patch: String, params: [f64; PARAM_COUNT]) -> bool {
+        // Mark the structural transition before writing values. A concurrent
+        // audio block can then discard automation flush data belonging to the
+        // outgoing patch instead of overwriting the replacement settings.
+        self.patch_generation.fetch_add(1, AcqRel);
         for (index, value) in params.into_iter().enumerate() {
             self.params[index].store(normalized(index, value).to_bits(), Relaxed);
         }

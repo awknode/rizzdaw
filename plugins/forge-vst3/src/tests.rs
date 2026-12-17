@@ -1095,7 +1095,7 @@ fn automation_flush_preserves_mid_block_control_write_without_queued_point() {
     // its initial values. Without a queued host point, the gesture survives and
     // becomes the next block's baseline.
     params[index].store(0.8f64.to_bits(), Relaxed);
-    super::processor::flush_automation_params(&params, &automation, 128);
+    super::processor::flush_automation_params(&params, &automation, 128, false);
     assert_eq!(f64::from_bits(params[index].load(Relaxed)), 0.8);
 
     // Explicit host automation still wins for the block it describes.
@@ -1103,8 +1103,17 @@ fn automation_flush_preserves_mid_block_control_write_without_queued_point() {
     automation.reset(&params);
     automation.push(index, 0, 0.9, 128);
     params[index].store(0.8f64.to_bits(), Relaxed);
-    super::processor::flush_automation_params(&params, &automation, 128);
+    super::processor::flush_automation_params(&params, &automation, 128, false);
     assert_eq!(f64::from_bits(params[index].load(Relaxed)), 0.9);
+
+    // A structural patch replacement supersedes automation captured for the
+    // outgoing patch; otherwise the new preset would keep the old block's tail.
+    params[index].store(0.2f64.to_bits(), Relaxed);
+    automation.reset(&params);
+    automation.push(index, 0, 0.9, 128);
+    params[index].store(0.8f64.to_bits(), Relaxed);
+    super::processor::flush_automation_params(&params, &automation, 128, true);
+    assert_eq!(f64::from_bits(params[index].load(Relaxed)), 0.8);
 }
 
 #[test]
