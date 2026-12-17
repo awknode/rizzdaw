@@ -334,7 +334,10 @@ impl Plugins {
         }
     }
 
-    fn restart(&mut self, id: Id) -> Result<(), String> {
+    pub(crate) fn restart(&mut self, id: Id) -> Result<(), String> {
+        if !self.live.contains_key(&id) || self.retiring.contains(&id) {
+            return Ok(());
+        }
         if !self.restarting.contains(&id) {
             if self.host.restart_instance(id).map_err(|e| e.to_string())?
                 == RestartRequestResult::PendingRetirement

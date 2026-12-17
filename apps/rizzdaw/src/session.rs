@@ -801,22 +801,13 @@ impl Session {
     }
 
     pub(crate) fn end_frame(&mut self) -> Result<(), String> {
-        self.audio.rebuild |= self.plugins.take_rebuild();
         let doc = self.editor.document();
-        if self.audio.rebuild {
-            self.plugins.reconcile(doc);
-        }
-        let transition = self.plugins.transition(doc);
         self.audio.playback_inputs(
             self.editor.edit_generation(),
-            self.media.pending() > 0 || transition.is_some(),
+            self.media.pending() > 0 || self.plugins.pending(),
         );
         self.audio
-            .flush_project(
-                transition.as_ref().unwrap_or(doc),
-                &self.plugins.host,
-                self.source.as_deref(),
-            )
+            .flush_session(doc, &mut self.plugins, self.source.as_deref())
             .inspect_err(|_| self.failed_rebuild = self.editor.edit_generation())
     }
 

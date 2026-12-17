@@ -46,6 +46,11 @@ enum Checkout {
     TimedOut,
 }
 
+struct KeyRestart {
+    started: Instant,
+    stopping: bool,
+}
+
 struct Replacement {
     handle: EngineHandle,
     collector: Collector,
@@ -116,6 +121,7 @@ pub(crate) struct Audio {
     backend_status: Arc<EngineStatus>,
     recovery: Recovery,
     checkout: Checkout,
+    key_restart: Option<KeyRestart>,
     awaiting_play: bool,
     pub null: bool,
     pub meters: HashMap<TrackId, MeterReading>,
@@ -195,6 +201,7 @@ impl Audio {
             backend_status,
             recovery: Recovery::Ready,
             checkout: Checkout::Ready,
+            key_restart: None,
             awaiting_play: false,
             null,
             meters: HashMap::new(),
@@ -216,7 +223,11 @@ impl Audio {
     /// Only describe the negotiated layout once the callback has installed
     /// this document's plan. A pending edit can change the bus request.
     pub fn plugin_key_refusal(&self, device: rizz_core::DeviceId) -> Option<&str> {
-        if self.rebuild || self.pages.preparing() || !matches!(self.recovery, Recovery::Ready) {
+        if self.rebuild
+            || self.pages.preparing()
+            || self.key_restart.is_some()
+            || !matches!(self.recovery, Recovery::Ready)
+        {
             return None;
         }
         rizz_vm::parameter::telemetry::key_refusal(
@@ -252,7 +263,7 @@ impl Audio {
         }
         // A stalled disk may defer submission across many UI frames. Keep
         // the final scrub point and never accumulate an unbounded backlog.
-        if self.pages.enabled {
+        if self.pages.enabled || self.key_restart.is_some() {
             if matches!(cmd, TransportCmd::Seek(_))
                 && matches!(self.pending_transport.last(), Some(TransportCmd::Seek(_)))
             {
@@ -284,6 +295,7 @@ impl Audio {
     pub fn pending(&self) -> bool {
         !matches!(self.recovery, Recovery::Blocked)
             && (self.rebuild
+                || self.key_restart.is_some()
                 || self.pages.preparing()
                 || self.exact.pending()
                 || !self.pending_transport.is_empty())
@@ -296,6 +308,7 @@ impl Audio {
         self.handle = next.handle;
         self.pages.cancel();
         self.checkout = Checkout::Ready;
+        self.key_restart = None;
         self.plan = None;
         self.collector = next.collector;
         self.config = next.config;
@@ -457,7 +470,95 @@ impl Audio {
         self.flush_project(doc, host, None)
     }
 
-    /// Keep the last *submitted* plan, never a rejected or transitional draft.
+    /// Negotiate bus changes through the same ownership handoff as a plugin
+    /// restart. Re-read the editor document after release: undo may have
+    /// replaced the requested layout while the old processor was retiring.
+    pub(crate) fn flush_session(
+        &mut self,
+        doc: &Document,
+        plugins: &mut crate::plugins::Plugins,
+        project: Option<&std::path::Path>,
+    ) -> Result<(), String> {
+        self.rebuild |= plugins.take_rebuild();
+        if self.rebuild {
+            self.cancel_playback();
+            plugins.reconcile(doc);
+            if matches!(self.recovery, Recovery::Ready)
+                && let Some(plan) = self.plan.as_deref()
+                && crate::plugins::slots(doc)
+                    .any(|s| matches!(s.kind(), rizz_core::DeviceKind::Clap { .. }))
+            {
+                let changes = rizz_engine::plugin_node::plugin_key_changes(plan, doc)?;
+                for instance in changes {
+                    plugins.restart(instance)?;
+                    self.key_restart.get_or_insert_with(|| KeyRestart {
+                        started: Instant::now(),
+                        stopping: false,
+                    });
+                }
+                // This frame already owns the request. A second rebuild
+                // would cancel a paged transition that just began warming.
+                self.rebuild |= plugins.take_rebuild();
+            }
+        }
+        let transition = plugins.transition(doc);
+        if transition.is_none() || !matches!(self.recovery, Recovery::Ready) {
+            self.key_restart = None;
+        }
+        if let Some(restart) = &self.key_restart {
+            if restart.started.elapsed() >= RESET_TIMEOUT {
+                self.pending_transport.clear();
+                self.key_restart = None;
+                self.checkout = Checkout::TimedOut;
+                self.rebuild = false;
+                return Err(
+                    "Plugin sidechain is still busy. Check the plugin, then press Play to retry."
+                        .into(),
+                );
+            }
+            let user_stop = self.pending_transport.contains(&TransportCmd::Stop);
+            if !self.forward_stop()? {
+                return Ok(());
+            }
+            // Do not play through the temporary graph with a missing effect.
+            // Pause the current graph first. A later user Stop supersedes the
+            // queued resume via forward_stop; an explicit Seek wins too.
+            let status = self.status();
+            if status.playing
+                && let Some(state) = &mut self.key_restart
+            {
+                if !state.stopping && !user_stop {
+                    match self.handle.transport(TransportCmd::Stop) {
+                        Ok(()) => {}
+                        Err(SinkError::QueueFull) => return Ok(()),
+                        Err(e) => return Err(format!("Cannot stop for sidechain change: {e:?}")),
+                    }
+                    if !self
+                        .pending_transport
+                        .iter()
+                        .any(|c| matches!(c, TransportCmd::Seek(_)))
+                    {
+                        let map = ConstantTempoMap::new(doc.tempo(), status.sample_rate)
+                            .map_err(|e| e.to_string())?;
+                        self.pending_transport.insert(
+                            0,
+                            TransportCmd::Seek(
+                                map.samples_to_ticks(Samples(status.position_samples)),
+                            ),
+                        );
+                    }
+                    if !self.pending_transport.contains(&TransportCmd::Play) {
+                        self.pending_transport.push(TransportCmd::Play);
+                    }
+                }
+                state.stopping = true;
+                return Ok(());
+            }
+        }
+        self.flush_project(transition.as_ref().unwrap_or(doc), &plugins.host, project)
+    }
+
+    /// Keep the last *submitted* plan, never a rejected draft.
     pub(crate) fn flush_project(
         &mut self,
         doc: &Document,
@@ -601,6 +702,11 @@ impl Audio {
                 Err(e) => return Err(format!("Audio plan rejected: {e:?}")),
             }
         }
+        if self.key_restart.is_some() {
+            // The temporary graph exists only to release ownership. A Seek
+            // or Play belongs to the final graph, including its tempo map.
+            return Ok(());
+        }
         let notify = recovering && !self.pending_transport.contains(&TransportCmd::Play);
         if !recovering && self.prepare_playback(doc, project)? {
             return Ok(());
@@ -667,6 +773,8 @@ impl Audio {
 
 #[cfg(test)]
 mod tests {
+    mod key_transition;
+
     use super::*;
     use rizz_audio_io::fake::FakeDevice;
     use rizz_core::params::ParamDesc;
