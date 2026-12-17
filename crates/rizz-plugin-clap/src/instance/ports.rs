@@ -277,9 +277,27 @@ impl Ports {
             if flags.ports_invalid.load(Ordering::Acquire) {
                 return Err(changed());
             }
-            let audio = instance
-                .activate(|_, _| (), config)
-                .map_err(|e| PluginError::ActivateFailed(e.to_string()))?;
+            let audio = match instance.activate(|_, _| (), config) {
+                Ok(audio) => audio,
+                Err(e) if self.disabled() && request_key && refusal.is_none() => {
+                    // Some plugins accept set_active but reject the layout at
+                    // activation. Only input 1 differs from the ordinary layout.
+                    // Require explicit deactivation before the single retry.
+                    if flags.ports_invalid.load(Ordering::Acquire) {
+                        return Err(changed());
+                    }
+                    refusal = Some(PluginError::ActivateFailed(e.to_string()));
+                    set(instance, Input, 1, false)?;
+                    disabled.push((Input, 1));
+                    if flags.ports_invalid.load(Ordering::Acquire) {
+                        return Err(changed());
+                    }
+                    instance
+                        .activate(|_, _| (), config)
+                        .map_err(|err| PluginError::ActivateFailed(err.to_string()))?
+                }
+                Err(e) => return Err(PluginError::ActivateFailed(e.to_string())),
+            };
             if flags.ports_invalid.load(Ordering::Acquire) {
                 instance.deactivate(audio);
                 return Err(changed());

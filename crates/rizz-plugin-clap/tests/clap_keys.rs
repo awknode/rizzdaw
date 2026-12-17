@@ -50,7 +50,7 @@ fn keyed_layouts() {
         (policy != "default").then_some(policy.as_str())
     );
     let enabled = policy == "1";
-    for case in ["b4stereo", "b4mono", "b4neutral", "b4refuse"] {
+    for case in ["b4stereo", "b4mono", "b4neutral", "b4refuse", "key", "fail"] {
         eprintln!("policy {policy}: {case}");
         let path = root.join(format!("{case}.clap"));
         let id = format!("org.rizzdaw.layout.{case}");
@@ -83,16 +83,51 @@ fn keyed_layouts() {
 
         let instance = host.instantiate(&id).unwrap();
         let released = PluginHostEvent::ProcessorReleased { instance };
+        // The legacy `key` and `fail` fixtures accept set_active(true)
+        // but refuse component activation until the auxiliary is disabled.
+        // `fail` also rejects the first unkeyed retry. Never hand out a
+        // processor in that case; a fresh checkout requires clean rollback.
+        if case == "fail" {
+            assert!(host.checkout_keyed_effect(instance, 48_000, BLOCK).is_err());
+            assert!(host.checked_out_instances().is_empty());
+            assert!(!host.is_active(instance));
+        }
         let mut checkout = host.checkout_keyed_effect(instance, 48_000, BLOCK).unwrap();
+        let refused = matches!(case, "b4refuse" | "key" | "fail");
         assert_eq!(
             checkout.refusal.is_some(),
-            case == "b4refuse",
+            refused,
             "{case}: {:?}",
             checkout.refusal
         );
+        if case == "key" {
+            // The legacy fixture also has a seven-frame delay. A dry
+            // passthrough or a fallback without latency would fail here.
+            assert_eq!(checkout.latency_samples, 7);
+            let map = ConstantTempoMap::new(TempoBpm::new(120.).unwrap(), 48_000).unwrap();
+            let time = PluginTransport::new(&map, 0, true, None);
+            let (mut left, mut right) = ([f32::NAN; FRAMES], [f32::NAN; FRAMES]);
+            assert_no_alloc(|| {
+                checkout.processor.process_keyed_at(
+                    &[&[0.5; FRAMES], &[-0.25; FRAMES]],
+                    &mut [&mut left, &mut right],
+                    FRAMES,
+                    &[],
+                    time,
+                    Some((&[1.; FRAMES], &[1.; FRAMES])),
+                );
+            });
+            assert_eq!(left[..7], [0.; 7]);
+            assert_eq!(right[..7], [0.; 7]);
+            assert_eq!(left[7..], [0.5; FRAMES - 7]);
+            assert_eq!(right[7..], [-0.25; FRAMES - 7]);
+            drop(checkout);
+            assert!(host.poll().contains(&released));
+            continue;
+        }
         let expected = match case {
             "b4mono" => Key::Mono,
-            "b4refuse" => Key::Silent,
+            _ if refused => Key::Silent,
             _ => Key::Stereo,
         };
         check(&mut checkout.processor, 0, true, expected);
@@ -105,8 +140,13 @@ fn keyed_layouts() {
         assert!(!host.is_active(instance));
 
         let (mut ordinary, _) = host.checkout_processor(instance, 48_000, BLOCK).unwrap();
-        check(&mut ordinary, 3, false, Key::Silent);
+        check(&mut ordinary, 3, true, Key::Silent);
         drop(ordinary);
+        assert!(host.poll().contains(&released));
+        let mut restored = host.checkout_keyed_effect(instance, 48_000, BLOCK).unwrap();
+        assert_eq!(restored.refusal.is_some(), refused);
+        check(&mut restored.processor, 4, true, expected);
+        drop(restored);
         assert!(host.poll().contains(&released));
     }
     eprintln!("B4 CLAP completed: {policy}");
@@ -127,7 +167,14 @@ fn check(processor: &mut ManagedProcessor, pass: usize, supply: bool, expected: 
     };
     let (l, r) = (plane(31, 1. / 64.), plane(47, -1. / 128.));
     let (kl, kr) = (plane(127, -1. / 256.), plane(83, 1. / 128.));
-    let key = supply.then_some((kl.as_slice(), kr.as_slice()));
+    let (kl, kr) = if pass == 4 {
+        // Both inputs end inside different chunks. Preserve the final
+        // partial samples on each plane and clear only the missing suffix.
+        (&kl[..BLOCK + 6], &kr[..2 * BLOCK + 3])
+    } else {
+        (kl.as_slice(), kr.as_slice())
+    };
+    let key = supply.then_some((kl, kr));
     // Distinguish real fallback processing from a dry copy; restore unity
     // inside the last short chunk for the next call on this instance.
     let events = [(BLOCK + 1, 0.5), (2 * BLOCK + 3, 1.)].map(|(offset, value)| ParamEvent {
@@ -152,10 +199,11 @@ fn check(processor: &mut ManagedProcessor, pass: usize, supply: bool, expected: 
         } else {
             1.
         };
+        let sample = |plane: &[f32]| plane.get(i).copied().unwrap_or(0.);
         let [a, b] = match expected {
             Key::Silent => [0.; 2],
-            Key::Mono => [kl[i]; 2],
-            Key::Stereo => [kl[i], kr[i]],
+            Key::Mono => [sample(kl); 2],
+            Key::Stereo => [sample(kl), sample(kr)],
         };
         let want = [l[i] * gain + a * 0.25, r[i] * gain + b * 0.25];
         assert_eq!(
