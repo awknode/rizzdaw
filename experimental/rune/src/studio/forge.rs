@@ -58,6 +58,23 @@ pub(super) fn reveal(s: &mut Studio) {
     s.switch(crate::Page::Devices);
 }
 
+/// Capture/verification entry: open the patch editor on the first track with
+/// an enabled native instrument, mirroring the pedal's "Edit patch" press.
+pub(super) fn open_first_editor(s: &mut Studio) {
+    reveal(s);
+    let found = s.song.doc().tracks().iter().find_map(|track| {
+        let slot = track.native_instrument()?;
+        (slot.enabled && !rizz_engine::freeze::is_frozen(track)).then(|| rizz_vm::forge::Target {
+            track: track.id(),
+            slot: slot.id,
+            revision: s.song.ctl.document_revision(),
+        })
+    });
+    if let Some(target) = found {
+        editor::open(s, target, None);
+    }
+}
+
 fn colors() -> PedalColors {
     let enclosure = Color::srgb(0x252049);
     PedalColors {

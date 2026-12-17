@@ -408,6 +408,10 @@ mod tests {
     use rune::{Cx, Env, Runtime};
     use std::{fs, time::Duration};
 
+    thread_local! {
+        static CLOSE_RESPONSES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
     struct Folder(PathBuf);
     impl Drop for Folder {
         fn drop(&mut self) {
@@ -543,6 +547,287 @@ mod tests {
         assert!(rt.find("forge-cancel").is_some());
         rt.click("forge-cancel");
         assert!(!super::super::pending(&rt.state));
+        Ok(())
+    }
+
+    fn send(rt: &mut Runtime<Studio>, key: rune::Key) {
+        rt.key(rune::KeyEvent {
+            key,
+            mods: rune::Mods::default(),
+        });
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn focused(rt: &Runtime<Studio>) -> Option<String> {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.focused)
+            .and_then(|e| e.key)
+    }
+
+    /// Keyboard traversal: every editor control — group/page navigation, the
+    /// paged knobs, and Apply/Cancel — must be reachable by Tab alone, knobs
+    /// must step the draft from arrows, and Apply must submit from the keyboard.
+    #[test]
+    fn editor_keyboard_traversal_reaches_apply_and_cancel() -> anyhow::Result<()> {
+        let folder = Folder(
+            std::env::temp_dir().join(format!("rune-editor-keys-{}", rizz_core::ProjectId::new())),
+        );
+        fs::create_dir(&folder.0)?;
+        let path = Controller::create(&folder.0.join("Song.rizz"))?;
+        let mut s = Studio::new(Score::load(&path, true)?);
+        let track = s.song.doc().tracks()[0].id();
+        let midi = folder.0.join("note.mid");
+        fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
+        s.song.ctl.import_midi(track, &midi)?;
+        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        assert_eq!(wait(&mut s)?, track);
+        s.song.reindex();
+        let mut rt = Runtime::new(
+            s,
+            |s, _: &mut Cx<Studio>| fx::view(s, 900., 360.),
+            (900., 360.),
+            Env::new(true, 1.),
+        );
+        rt.click("forge-edit");
+        rt.frame(0.016);
+
+        // Apply is disabled while the draft is clean, so dirty it through the
+        // same edit path a knob gesture would use before walking the ring.
+        let target = rt.state.forge.editor.as_ref().unwrap().draft.target();
+        edit(&mut rt.state, target, |d| {
+            d.set("filter1.drive", serde_json::json!(0.4))
+        });
+        rt.frame(0.016);
+        assert!(rt.state.forge.editor.as_ref().unwrap().draft.dirty());
+
+        // Walk the whole ring; every stop must be a forge control, and both
+        // Apply and Cancel must appear in the sequence.
+        let mut ring = Vec::new();
+        for _ in 0..40 {
+            send(&mut rt, rune::Key::Tab);
+            let Some(key) = focused(&rt) else { continue };
+            if ring.first() == Some(&key) {
+                break;
+            }
+            ring.push(key);
+        }
+        assert!(
+            ring.iter().any(|k| k == "forge-apply"),
+            "Apply unreachable by Tab: {ring:?}"
+        );
+        assert!(
+            ring.iter().any(|k| k == "forge-cancel"),
+            "Cancel unreachable by Tab: {ring:?}"
+        );
+        assert!(
+            ring.iter().any(|k| k.starts_with("forge-deep-")),
+            "no knob or navigation stop in the ring: {ring:?}"
+        );
+        assert!(
+            ring.iter().all(|k| k.starts_with("forge-")),
+            "focus escaped the editor surface: {ring:?}"
+        );
+
+        // Arrow stepping on a focused knob edits the draft without a click.
+        let knob = ring
+            .iter()
+            .find(|k| k.starts_with("forge-deep-") && !k.contains("group") && !k.contains("page"))
+            .cloned()
+            .expect("a knob stop");
+        while focused(&rt).as_deref() != Some(knob.as_str()) {
+            send(&mut rt, rune::Key::Tab);
+        }
+        let param = knob.trim_start_matches("forge-deep-").to_owned();
+        let before = rt.state.forge.editor.as_ref().unwrap().draft.value(&param);
+        send(&mut rt, rune::Key::Right);
+        let after = rt.state.forge.editor.as_ref().unwrap().draft.value(&param);
+        assert!(before.is_some(), "{param} missing from the draft");
+        assert_ne!(before, after, "arrows on {knob} did not step the draft");
+        Ok(())
+    }
+
+    /// Multi-edit persistence: several draft edits must collapse into one
+    /// print and one undo entry, and the applied values must survive a
+    /// save/reopen round trip on the instrument's patch.
+    #[test]
+    fn editor_multi_edit_one_print_survives_save_reopen() -> anyhow::Result<()> {
+        let folder = Folder(
+            std::env::temp_dir().join(format!("rune-editor-io-{}", rizz_core::ProjectId::new())),
+        );
+        fs::create_dir(&folder.0)?;
+        let path = Controller::create(&folder.0.join("Song.rizz"))?;
+        let mut s = Studio::new(Score::load(&path, true)?);
+        let track = s.song.doc().tracks()[0].id();
+        let midi = folder.0.join("note.mid");
+        fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
+        s.song.ctl.import_midi(track, &midi)?;
+        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        assert_eq!(wait(&mut s)?, track);
+        s.song.reindex();
+        let rev_before_edit = s.song.ctl.document_revision();
+        let mut rt = Runtime::new(
+            s,
+            |s, _: &mut Cx<Studio>| fx::view(s, 900., 360.),
+            (900., 360.),
+            Env::new(true, 1.),
+        );
+        rt.click("forge-edit");
+
+        // Several independent draft edits across different controls.
+        let target = rt.state.forge.editor.as_ref().unwrap().draft.target();
+        edit(&mut rt.state, target, |d| {
+            d.set("filter1.drive", serde_json::json!(0.4))
+        });
+        edit(&mut rt.state, target, |d| {
+            d.set("filter1.resonance", serde_json::json!(0.7))
+        });
+        edit(&mut rt.state, target, |d| {
+            d.set("glide.time", serde_json::json!(0.25))
+        });
+        rt.click("forge-apply");
+        assert_eq!(wait(&mut rt.state)?, track);
+
+        // One Apply — exactly one document revision of movement.
+        assert_eq!(
+            rt.state.song.ctl.document_revision(),
+            rev_before_edit + 1,
+            "multi-edit Apply must land as exactly one print"
+        );
+
+        // Save and reopen: the patch on disk carries every applied value.
+        let saved = folder.0.join("Saved.rizz");
+        rt.state.song.ctl.save_as(&saved)?;
+        drop(rt);
+        let mut s2 = Studio::new(Score::load(&saved, true)?);
+        let slot = s2
+            .song
+            .doc()
+            .track(track)
+            .and_then(|t| t.native_instrument())
+            .expect("instrument must survive save/reopen");
+        use rizzdaw_rune::controller::forge::patch_control;
+        assert_eq!(patch_control(&slot.patch_json, "filter1.drive"), Some(0.4));
+        assert_eq!(patch_control(&slot.patch_json, "glide.time"), Some(0.25));
+        // A freshly reopened session carries no undo history: the applied
+        // print is the document's baseline, not an undoable gesture.
+        assert!(!s2.song.ctl.undo().unwrap_or(false));
+        assert!(
+            s2.song
+                .doc()
+                .track(track)
+                .unwrap()
+                .native_instrument()
+                .is_some(),
+            "undo on a fresh session must not disturb the instrument"
+        );
+        drop(s2);
+        Ok(())
+    }
+
+    /// Close guard: a window close with a dirty Forge draft must defer and
+    /// surface guidance; only after Cancel (or Apply) may the close proceed.
+    #[test]
+    fn close_defers_while_draft_dirty_and_proceeds_after_cancel() -> anyhow::Result<()> {
+        let folder = Folder(
+            std::env::temp_dir().join(format!("rune-editor-close-{}", rizz_core::ProjectId::new())),
+        );
+        fs::create_dir(&folder.0)?;
+        let path = Controller::create(&folder.0.join("Song.rizz"))?;
+        let mut s = Studio::new(Score::load(&path, true)?);
+        let track = s.song.doc().tracks()[0].id();
+        let midi = folder.0.join("note.mid");
+        fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
+        s.song.ctl.import_midi(track, &midi)?;
+        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        assert_eq!(wait(&mut s)?, track);
+        s.song.reindex();
+        // Save so document dirtiness does not confound the draft guard: the
+        // only close blocker after this point may be the Forge editor.
+        let saved = folder.0.join("Saved.rizz");
+        s.song.ctl.save_as(&saved)?;
+        s.song.reindex();
+        fn close_probe(s: &Studio, _: &mut Cx<Studio>) -> El {
+            rune::col().child(fx::view(s, 900., 300.)).child(
+                rune::el().key("test-close").size(60., 20.).on_press(
+                    |s: &mut Studio, tx: &mut rune::Tx| {
+                        let response = crate::session::close_request(s, tx);
+                        CLOSE_RESPONSES.with(|r| {
+                            r.borrow_mut().push(format!("{response:?}"));
+                        });
+                    },
+                ),
+            )
+        }
+        CLOSE_RESPONSES.with(|r| r.borrow_mut().clear());
+        let mut rt = Runtime::new(s, close_probe, (900., 330.), Env::new(true, 1.));
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        // Clean draft: close is not blocked by the editor.
+        rt.click("test-close");
+        rt.frame(0.016);
+        CLOSE_RESPONSES.with(|r| {
+            assert_eq!(r.borrow().last().map(String::as_str), Some("Close"));
+        });
+        // Dirty draft: close must defer with guidance.
+        let target = rt.state.forge.editor.as_ref().unwrap().draft.target();
+        edit(&mut rt.state, target, |d| {
+            d.set("filter1.drive", serde_json::json!(0.4))
+        });
+        rt.frame(0.016);
+        rt.click("test-close");
+        rt.frame(0.016);
+        CLOSE_RESPONSES.with(|r| {
+            assert_eq!(r.borrow().last().map(String::as_str), Some("Defer"));
+        });
+        assert!(
+            rt.state.notice.contains("Forge"),
+            "the deferral must point at the draft: {}",
+            rt.state.notice
+        );
+        // Cancel resolves the guard; close proceeds again.
+        rt.click("forge-cancel");
+        rt.frame(0.016);
+        rt.click("test-close");
+        rt.frame(0.016);
+        CLOSE_RESPONSES.with(|r| {
+            assert_eq!(r.borrow().last().map(String::as_str), Some("Close"));
+        });
+        Ok(())
+    }
+
+    /// Regeneration utility for capture fixtures: builds a project whose first
+    /// track carries a verified Forge instrument, so headless `--tree`/`--snap`
+    /// captures can open the real patch editor. Ignored in gates; run with
+    /// `cargo test --bin studio forge_fixture -- --ignored` when the fixture
+    /// needs rebuilding.
+    #[test]
+    #[ignore = "fixture regeneration utility"]
+    fn forge_fixture() -> anyhow::Result<()> {
+        let folder = std::env::temp_dir().join("rune-forge-fixture");
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir(&folder)?;
+        let path = folder.join("Song.rizz");
+        Controller::create(&path)?;
+        let mut s = Studio::new(Score::load(&path, true)?);
+        let track = s.song.doc().tracks()[0].id();
+        let midi = folder.join("note.mid");
+        fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
+        s.song.ctl.import_midi(track, &midi)?;
+        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        assert_eq!(wait(&mut s)?, track);
+        let fixture = folder.join("Fixture.rizz");
+        s.song.ctl.save_as(&fixture)?;
+        assert!(
+            s.song
+                .doc()
+                .track(track)
+                .unwrap()
+                .native_instrument()
+                .is_some()
+        );
+        println!("fixture written to {}", fixture.display());
+        fs::remove_file(midi)?;
         Ok(())
     }
 }

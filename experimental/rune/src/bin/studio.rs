@@ -881,6 +881,18 @@ fn main() -> anyhow::Result<()> {
             ("minimal", |s| s.set_style(Style::Minimal)),
             ("mixer", |s| s.switch(Page::Mixer)),
             ("devices", |s| s.switch(Page::Devices)),
+            ("forge-editor", forge::open_first_editor),
+            ("forge-editor-docked", |s| {
+                forge::open_first_editor(s);
+                // Direct layout writes: bottom::select zooms when the tab is
+                // already active, and persisted layout makes captures
+                // non-deterministic across runs.
+                if s.page != Page::Arrange {
+                    s.switch(Page::Arrange);
+                }
+                s.layout.bottom_tab = layout::BottomTab::Devices;
+                s.layout.bottom_open = true;
+            }),
             ("edit", |s| s.switch(Page::Edit)),
             ("notes", |s| s.switch(Page::Notes)),
             ("drums", |s| s.switch(Page::Drums)),
