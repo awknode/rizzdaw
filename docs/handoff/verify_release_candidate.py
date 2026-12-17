@@ -105,6 +105,25 @@ def skipped(name, reason):
     }
 
 
+def git_output(args, cwd):
+    result = subprocess.run(["git", *args], cwd=cwd, text=True, capture_output=True)
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
+        raise ValueError(f"git {' '.join(args)} failed in {cwd}: {detail}")
+    return result.stdout.strip()
+
+
+def validate_source_root(path, revision):
+    if not (path / "Cargo.toml").is_file():
+        raise ValueError(f"--source-root has no Cargo.toml: {path}")
+    head = git_output(["rev-parse", "HEAD"], path)
+    if head.lower() != revision.lower():
+        raise ValueError(f"--source-root HEAD {head} does not match --source-revision {revision}")
+    dirty = git_output(["status", "--porcelain", "--untracked-files=no"], path)
+    if dirty:
+        raise ValueError("--source-root has tracked modifications; use a clean exact checkout")
+
+
 def candidate_cli(root):
     for name in ("rizzdaw-cli.exe", "rizzdaw-cli"):
         path = root / name
@@ -177,6 +196,8 @@ def verify(args):
         raise ValueError("--source-revision must be a full 40-character hexadecimal commit")
     if args.timeout <= 0:
         raise ValueError("--timeout must be positive")
+    if args.source_root:
+        validate_source_root(args.source_root.resolve(), args.source_revision)
     if inside(output_dir, root):
         raise ValueError("--output-dir must be outside the extracted package root")
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -184,8 +205,6 @@ def verify(args):
         raise ValueError(f"--output-dir must be empty: {output_dir}")
     if args.zip and not args.zip.is_file():
         raise ValueError(f"--zip is not a file: {args.zip}")
-    if args.source_root and not (args.source_root / "Cargo.toml").is_file():
-        raise ValueError(f"--source-root has no Cargo.toml: {args.source_root}")
     if args.old_cli and not args.old_cli.is_file():
         raise ValueError(f"--old-cli is not a file: {args.old_cli}")
     if args.old_cli and candidate_cli(root) is None:
