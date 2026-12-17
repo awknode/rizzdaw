@@ -441,6 +441,18 @@ mod tests {
             )
     }
 
+    /// The adoption test needs its own button paths: sharing the appearance
+    /// test's `root()` targets made the outcome depend on parallel scheduling.
+    fn adoption_view(_: &Studio, _: &mut Cx<Studio>) -> El {
+        let open_for_button = isolated_root("in-place").join("open-target.rizz");
+        el().size(200., 40.)
+            .child(el().key("test-adopt-open").size(80., 30.).on_press(
+                move |s: &mut Studio, tx: &mut Tx| {
+                    s.proceed(Transition::Open(open_for_button.clone()), tx);
+                },
+            ))
+    }
+
     fn json_view(_: &Studio, _: &mut Cx<Studio>) -> El {
         let json = isolated_root("interchange").join("interchange.rizz.json");
         el().size(200., 80.)
@@ -496,24 +508,36 @@ mod tests {
         std::fs::create_dir_all(&root)?;
         let open_path = root.join("open-target.rizz");
         Controller::create(&open_path)?;
-        let size_at_create = std::fs::metadata(&open_path)?.len();
 
         let studio = Studio::new(Score::load(&source, true)?);
-        let mut rt = Runtime::new(studio, transition_view, (200., 80.), Env::new(true, 1.));
+        let mut rt = Runtime::new(studio, adoption_view, (200., 40.), Env::new(true, 1.));
         rt.frame(0.);
-        rt.click("test-open-project");
+        rt.click("test-adopt-open");
         rt.frame(0.016);
         assert!(
             rt.state.target.is_some(),
             "opening a native .rizz must adopt the save target"
         );
+        // The session must be editing exactly the file that was selected —
+        // not an alias, a canonicalized sibling or a recovery artifact.
+        assert_eq!(
+            rt.state.song.ctl.source(),
+            std::path::absolute(&open_path)?,
+            "the opened source must be the selected file"
+        );
+        // A real document edit, saved in place, must survive a reopen.
+        let track = rt.state.song.ctl.project().tracks()[0].id();
+        rt.state
+            .run(|c| c.rename_track(track, "Adopted In Place").map(|_| ()));
         let target = rt.state.target.as_mut().expect("adopted target");
         target
             .save(&mut rt.state.song.ctl)
             .expect("in-place save through the adopted target");
-        assert!(
-            std::fs::metadata(&open_path)?.len() >= size_at_create,
-            "the target file must still exist after the in-place save"
+        let reopened = Controller::open_preserving(&open_path, true)?;
+        assert_eq!(
+            reopened.project().tracks()[0].name(),
+            "Adopted In Place",
+            "the in-place save must persist the edit into the original file"
         );
         let _ = std::fs::remove_dir_all(root);
         Ok(())

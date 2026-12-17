@@ -150,6 +150,30 @@ pub struct Studio {
     notice: String,
 }
 
+/// In-place saving may only target a plain file exactly where the musician
+/// pointed. Links, junctions and other reparse points keep the explicit
+/// Save As flow: replacing the alias would destroy it rather than update the
+/// document, and writing through it would silently retarget the link. The
+/// controller already rejects recovery artifacts, reserved names and foreign
+/// generations; this is the entry-point half of the contract.
+fn adoptable_source(path: &std::path::Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return false;
+        }
+    }
+    true
+}
+
 impl Studio {
     fn new(mut song: Score) -> Self {
         let null = song.ctl.telemetry().null_audio;
@@ -243,7 +267,18 @@ impl Studio {
         // in place. Adoption verifies the bytes and fails closed for
         // interchange input, read-only files, aliases and recovery artifacts,
         // which keep the explicit Save As flow.
-        s.target = rizzdaw_rune::controller::save::SaveTarget::adopt(&s.song.ctl).ok();
+        s.target = if adoptable_source(s.song.ctl.source()) {
+            rizzdaw_rune::controller::save::SaveTarget::adopt(&s.song.ctl).ok()
+        } else {
+            None
+        };
+        // First-launch guidance: the silent driver otherwise surfaces only as
+        // a cryptic footer token. Device loss mid-session has its own notice.
+        if s.null {
+            s.notice =
+                "No audio output device · playback is silent — open Settings to choose a device"
+                    .into();
+        }
         s
     }
 
@@ -876,10 +911,29 @@ fn main() -> anyhow::Result<()> {
             rizz_plugin_clap::scan_one,
         ));
     }
-    let demo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    // Project selection: positional argument (double-click association and
+    // shell use), then the RIZZ_PROJECT override, then the demo. The demo is
+    // beside the executable in packaged layouts; the compile-time source-tree
+    // path is the development fallback, never the other way round.
+    let exe_demo = std::env::current_exe().ok().and_then(|exe| {
+        exe.parent().map(|dir| {
+            dir.join("examples")
+                .join("night-market")
+                .join("Night Market.rizz.json")
+        })
+    });
+    let dev_demo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/night-market/Night Market.rizz.json");
-    let path = std::env::var_os("RIZZ_PROJECT")
-        .map(PathBuf::from)
+    let demo = match exe_demo {
+        Some(p) if p.is_file() => p,
+        _ => dev_demo,
+    };
+    let positional = std::env::args_os()
+        .nth(1)
+        .filter(|arg| arg != std::ffi::OsStr::new(rizz_plugin::scan::SCAN_SUBCOMMAND))
+        .map(PathBuf::from);
+    let path = positional
+        .or_else(|| std::env::var_os("RIZZ_PROJECT").map(PathBuf::from))
         .unwrap_or_else(|| demo.clone());
     let mut state = match Score::open(&path) {
         Ok(song) => Studio::new(song),
