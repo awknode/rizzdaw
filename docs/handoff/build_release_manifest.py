@@ -148,8 +148,17 @@ def main():
     args = parser.parse_args()
     display_path = str(args.path)
     try:
+        input_path = args.path.resolve(strict=True)
+        if args.json is not None and input_path.is_dir():
+            output_path = args.json.resolve()
+            try:
+                output_path.relative_to(input_path)
+            except ValueError:
+                pass
+            else:
+                raise ValueError("manifest output must be outside the measured release tree")
         manifest = build_manifest(
-            args.path.resolve(strict=True), args.profile,
+            input_path, args.profile,
             args.release_version, args.source_revision,
         )
         manifest["input"]["path"] = display_path
