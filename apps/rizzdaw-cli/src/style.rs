@@ -292,6 +292,13 @@ fn routing(pack: &Value, roles: &BTreeSet<&str>, actions: &mut Vec<Value>) -> Re
         }
         insert(&t["chain"], Some(role), actions).map_err(|e| format!("{role}.chain: {e}"))?;
     }
+    // Group inserts process the sum once, after the individual feed chains.
+    for bus in array(&mix["buses"]) {
+        if let Some(chain) = bus.get("chain") {
+            let name = text(&bus["name"]);
+            insert(chain, Some(name), actions).map_err(|e| format!("{name}.chain: {e}"))?;
+        }
+    }
     let mut ducks = BTreeMap::new();
     for field in ["sends", "ducks"] {
         let mut seen = BTreeSet::new();
@@ -497,6 +504,68 @@ mod tests {
             "../../../examples/styles/minimal/style.json"
         ))
         .unwrap()
+    }
+
+    #[test]
+    fn group_chain_is_explicit_and_independent_of_feed_count_and_names() {
+        let mut pack = example();
+        let previous = generate(&pack, 7).unwrap();
+        pack["mix"]["buses"][0]["chain"] = json!([]);
+        assert_eq!(generate(&pack, 7).unwrap()["recipe"], previous["recipe"]);
+        let bus = &mut pack["mix"]["buses"][0];
+        bus["name"] = json!("Keyboard sum");
+        let chain = json!([
+            {"type":"builtin.crush", "enabled":true, "params":{"bits":9}},
+            {"type":"builtin.saturation", "enabled":true, "params":{"drive_db":6}}
+        ]);
+        bus["chain"] = chain.clone();
+        for i in [0, 1] {
+            pack["tracks"][i]["mix"]["bus"] = json!("Keyboard sum");
+        }
+        for target in ["Keyboard sum", "lead"] {
+            let plan = generate(&pack, 7).unwrap();
+            let stages: Vec<_> = array(&plan["recipe"]["actions"])
+                .iter()
+                .filter(|a| a["op"] == "insert" && !a["track"].is_null())
+                .map(|a| (text(&a["track"]), text(&a["type"])))
+                .collect();
+            assert_eq!(
+                stages,
+                [(target, "builtin.crush"), (target, "builtin.saturation")]
+            );
+            pack["mix"]["buses"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("chain");
+            pack["tracks"][0]["chain"] = chain.clone();
+        }
+        pack["mix"]["buses"][0]["chain"] = json!("Unknown chain");
+        assert!(
+            generate(&pack, 7)
+                .unwrap_err()
+                .contains("Keyboard sum.chain")
+        );
+        pack["mix"]["buses"][0]["chain"] = json!("Close up");
+        let plan = generate(&pack, 7).unwrap();
+        assert!(
+            array(&plan["recipe"]["actions"])
+                .iter()
+                .any(|a| a["op"] == "insert" && a["track"] == "Keyboard sum")
+        );
+        pack["mix"]["buses"][0]["chain"] =
+            json!([{"type":"builtin.crush","enabled":true,"params":{"bits":-100}}]);
+        assert!(generate(&pack, 7).is_err());
+        pack["mix"]["buses"][0]["chain"] = chain;
+        for i in [0, 1] {
+            pack["tracks"][i]["mix"]
+                .as_object_mut()
+                .unwrap()
+                .remove("bus");
+        }
+        for role in ["room", "echo"] {
+            pack["mix"]["buses"][0]["role"] = json!(role);
+            assert!(generate(&pack, 7).is_err());
+        }
     }
 
     #[test]

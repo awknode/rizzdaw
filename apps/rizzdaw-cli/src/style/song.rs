@@ -387,6 +387,9 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
             _ => Role::Group,
         };
         let track = Track::new(ids[name], label(name), Rgb::new(189, 141, 217));
+        if let Some(stages) = bus.get("chain") {
+            chains.push((DeviceTarget::Track(track.id()), stages));
+        }
         doc = doc.with_track(Arc::new(
             Patch {
                 role,

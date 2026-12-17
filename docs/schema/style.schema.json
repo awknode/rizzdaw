@@ -43,7 +43,10 @@
     }},
     "mix":{"type":"object","additionalProperties":false,"required":["buses","sends","ducks","master","targets"],"properties":{
       "master":{"$ref":"#/$defs/chain"},
-      "buses":{"type":"array","maxItems":16,"items":{"type":"object","additionalProperties":false,"required":["name","role"],"properties":{"name":{"$ref":"#/$defs/text"},"role":{"enum":["group","room","echo"]}}}},
+      "buses":{"type":"array","maxItems":16,"items":{"oneOf":[
+        {"type":"object","additionalProperties":false,"required":["name","role"],"properties":{"name":{"$ref":"#/$defs/text"},"role":{"const":"group"},"chain":{"$ref":"#/$defs/chain"}}},
+        {"type":"object","additionalProperties":false,"required":["name","role"],"properties":{"name":{"$ref":"#/$defs/text"},"role":{"enum":["room","echo"]}}}
+      ]}},
       "sends":{"type":"array","maxItems":10,"items":{"type":"object","additionalProperties":false,"required":["track","send","send_db"],"properties":{"track":{"$ref":"#/$defs/role"},"send":{"$ref":"#/$defs/text"},"send_db":{"type":"number","minimum":-60,"maximum":0}}}},
       "ducks":{"type":"array","maxItems":10,"items":{"type":"object","additionalProperties":false,"required":["track","duck_from","duck_db"],"properties":{"track":{"$ref":"#/$defs/role"},"duck_from":{"$ref":"#/$defs/role"},"duck_db":{"type":"number","minimum":0,"maximum":24}}}},
       "targets":{"type":"object","additionalProperties":false,"required":["integrated_lufs","true_peak_estimate_dbtp","sub_mono_below_hz","tilt_db_per_octave","sidechain_dip_db"],"properties":{
