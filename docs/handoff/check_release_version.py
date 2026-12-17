@@ -73,7 +73,7 @@ def check_cli(path, expected, checks):
             f"CLI binary not found: {path}")
         return
     try:
-        result = subprocess.run([str(path), "--version"], text=True,
+        result = subprocess.run([str(path.resolve()), "--version"], text=True,
                                 capture_output=True, timeout=15)
     except (OSError, subprocess.TimeoutExpired) as exc:
         add(checks, "cli-binary-version", "failed", expected, None,
