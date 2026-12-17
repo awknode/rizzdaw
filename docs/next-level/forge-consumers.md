@@ -91,7 +91,11 @@ musical transport and bufferless parameter tests. As of `a4ba26fb` require
 all 29 named Linux plugin tests including zero-valued panic, plus native
 clock, preroll and note seed regressions. `55e9e687` raises the minimum to
 32 named tests with pluginval strictness 5 (GUI skipped), continuous
-reanchoring and an actual tempo change. Independently check half-tick
+reanchoring and an actual tempo change. From `79485069`, require 34 named
+tests including editor gestures and preset selection. Check the structured
+validator receipt against the executable, staged module bytes and log path.
+The report's compiled-coverage fields identify available harnesses; use
+the actual Cargo results to establish execution. Independently check half-tick
 notes across blocks ([reproduction](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7816241525)):
 at 48 kHz and 140 BPM, frame 75 must yield tick 4 with or without a new
 host position at frame 64. Debug timing remains
