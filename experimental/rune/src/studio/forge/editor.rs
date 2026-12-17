@@ -926,13 +926,15 @@ mod tests {
         let level = "forge-deep-osc1.level";
         let (x, y) = rt.find(level).unwrap();
         let delta = if before > 0.5 { -0.01 } else { 0.01 };
-        rt.wheel(x, y, if delta < 0. { 40. } else { -40. });
+        // Runtime::wheel scrolls directly, bypassing the knob's on_wheel handler.
+        let dy = if delta < 0. { 40. } else { -40. };
+        rt.wheel_event(rune::WheelEvent::new(0., dy).at(x, y));
         rt.frame(0.016);
-        assert_eq!(active_control(&rt), level);
+        assert_eq!(active_control(&rt), level, "after wheel");
         assert!((read(&rt, "osc1.level") - before - delta).abs() < 1e-6);
         rt.set_viewport((1000., 620.), 1.);
         rt.frame(0.5);
-        assert_eq!(active_control(&rt), level);
+        assert_eq!(active_control(&rt), level, "after resize");
         key(&mut rt, if delta < 0. { Key::Down } else { Key::Up });
         assert!((read(&rt, "osc1.level") - before - 2. * delta).abs() < 1e-6);
         key(&mut rt, Key::Delete);
