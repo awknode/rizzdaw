@@ -4,6 +4,39 @@ use super::*;
 #[cfg(test)]
 mod tests;
 
+// Only the direct path can look ahead: no gates, hooks or moving oscillator
+// inputs. Feed the raw mixes back through VoiceMix at their original times.
+struct Ready(Stereo);
+
+impl Hooks for Ready {
+    #[inline]
+    fn oscillators(&mut self, _: VoiceFrame<'_>) -> Stereo {
+        self.0
+    }
+}
+
+fn four(patch: &Patch, slot: &mut Slot) -> [Stereo; 4] {
+    let mut mix = [[0.; 2]; 4];
+    for (i, osc) in slot.osc.iter_mut().enumerate() {
+        let mut params = patch.oscillators[i];
+        params.pos = slot.values[i + 2];
+        let level = slot.values[i + 4];
+        let bank = &patch.tables[i];
+        if level == 0. {
+            for _ in 0..4 {
+                osc.advance_silent(bank, slot.cycles, params);
+            }
+            continue;
+        }
+        let raw = osc.next_four(bank, slot.cycles, params);
+        for (sum, sample) in mix.iter_mut().zip(raw) {
+            sum[0] += level * sample[0];
+            sum[1] += level * sample[1];
+        }
+    }
+    mix
+}
+
 impl ForgeNode {
     fn held_gains(&self) -> Option<[(VoiceId, f32); SLOTS]> {
         let state = &self.state;
@@ -85,7 +118,9 @@ impl ForgeNode {
         {
             self.state.sustained_frames += positions.len();
         }
-        for ((&at, l), r) in positions.iter().zip(left).zip(right) {
+        let mut tiles = [[[0.; 2]; 4]; SLOTS];
+        let tiled = positions.len() / 4 * 4;
+        for (index, ((&at, l), r)) in positions.iter().zip(left).zip(right).enumerate() {
             let changed = if refresh == 0 {
                 0
             } else {
@@ -100,7 +135,11 @@ impl ForgeNode {
                 invalid: &mut state.invalid,
             };
             let mut sum = [0.; 2];
-            for (slot, &(id, amp)) in state.slots[..state.used].iter_mut().zip(gains) {
+            for ((slot, &(id, amp)), tile) in state.slots[..state.used]
+                .iter_mut()
+                .zip(gains)
+                .zip(&mut tiles)
+            {
                 if changed | slot.pending != 0
                     && let Some(target) = state.last_targets[0]
                 {
@@ -108,7 +147,15 @@ impl ForgeNode {
                     slot.values[0] = slot.matrix[0].smooth(dest, target) as f32;
                     slot.pending = u32::from(!slot.matrix[0].settled(dest));
                 }
-                let audio = mix.render(slot, id, amp, &mut ());
+                let audio = if index < tiled {
+                    let offset = index % 4;
+                    if offset == 0 {
+                        *tile = four(&self.patch, slot);
+                    }
+                    mix.render(slot, id, amp, &mut Ready(tile[offset]))
+                } else {
+                    mix.render(slot, id, amp, &mut ())
+                };
                 slot.last = slot.fade.mix(audio);
                 for (out, value) in sum.iter_mut().zip(slot.last) {
                     *out += value;

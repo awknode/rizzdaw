@@ -106,7 +106,7 @@ fn unit(x: f32) -> f32 {
 // The stored phase is in [0,1], the lane rate in [-0.5,0.5]. On this
 // interval rem_euclid(1.) needs at most one adjustment. Leave -0 untouched.
 #[inline]
-fn advance_phase(phase: f64, rate: f64) -> f64 {
+pub(super) fn advance_phase(phase: f64, rate: f64) -> f64 {
     let next = phase + rate;
     if next >= 1. {
         next - 1.
@@ -233,6 +233,45 @@ impl Oscillator for Osc {
 }
 
 impl Osc {
+    /// Four consecutive frames with constant controls. Cold mips, warped
+    /// carriers and non-polynomial banks retain the scalar evaluator.
+    pub fn next_four(&mut self, tables: &Tables, step: f64, p: OscParams) -> [[f32; 2]; 4] {
+        if step.is_finite() && step != 0. && matches!(p.warp, Warp::None) {
+            self.scatter(p.random);
+            let morph = self.morph.resolve(tables, p.pos);
+            let n = p.unison.clamp(1, 16) as usize;
+            if n == 1 {
+                if self.solo.held_rate(step.clamp(-0.5, 0.5))
+                    && let Some(pair) = tables.carrier_pair(morph, &self.solo)
+                {
+                    return self
+                        .solo
+                        .read_four(pair, &mut self.phases[0])
+                        .map(|x| [x; 2]);
+                }
+            } else {
+                self.stack.update(p, n);
+                if self.stack.paired_step == step
+                    && let Some(pair) = tables.carrier_pair(morph, &self.mips[0])
+                {
+                    let mut sums = [([0.; 2], 0.); 4];
+                    for (i, phase) in self.phases[..n].iter_mut().enumerate() {
+                        let samples = self.mips[i].read_four(pair, phase);
+                        for ((out, separate), x) in sums.iter_mut().zip(samples) {
+                            out[0] += self.stack.left[i] * x;
+                            out[1] += self.stack.right[i] * x;
+                            *separate += (f64::from(self.stack.gains[i]) * f64::from(x)).powi(2);
+                        }
+                    }
+                    // Array map visits frames in order, after each lane sum
+                    // has accumulated in exactly the scalar order.
+                    return sums.map(|(out, separate)| self.normalize(step, out, separate));
+                }
+            }
+        }
+        std::array::from_fn(|_| self.next(tables, step, p))
+    }
+
     fn unison<const WARPED: bool>(
         &mut self,
         tables: &Tables,
@@ -286,6 +325,11 @@ impl Osc {
                 0.
             };
         }
+        self.normalize(step, out, separate)
+    }
+
+    #[inline]
+    fn normalize(&mut self, step: f64, out: [f32; 2], separate: f64) -> [f32; 2] {
         // Compare the actual stereo sum with the same voices in isolation.
         // Three carrier cycles average the waveform but follow slow beating.
         // Phase scatter is already latched in phases: neither changing random
@@ -441,6 +485,68 @@ mod tests {
                     assert_eq!(
                         osc.next(bank, rate, p).map(f32::to_bits),
                         expected.map(f32::to_bits)
+                    );
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn four_phase_matches_scalar_history_across_fallback_and_reentry() {
+        let saw = std::array::from_fn(|i| 2. * i as f32 / CYCLE as f32 - 1.);
+        let banks = [
+            Tables::build(&[saw, sine(), saw]).unwrap(),
+            Tables::build(&[sine(), saw, sine()]).unwrap(),
+            Tables::build(&vec![saw; 13]).unwrap(),
+        ];
+        let (mut fast, mut scalar) = (Osc::default(), Osc::default());
+        crate::alloc_guard::assert_no_alloc(|| {
+            for i in 0_usize..1024 {
+                if i.is_multiple_of(127) {
+                    let seed = Seed {
+                        note_tick: i as i64,
+                        key: 42,
+                    };
+                    fast.reset(seed);
+                    scalar.reset(seed);
+                }
+                let bank = &banks[(i / 19) % 3];
+                let step = [0.003, -0.017, 0.125, -0., 0.041][(i / 37) % 5];
+                let p = OscParams {
+                    unison: [7, 1, 16, 2][(i / 11) % 4],
+                    random: 0.85,
+                    pos: if i % 17 == 8 { 0.123 } else { 0.5 },
+                    warp: if i % 13 == 5 {
+                        Warp::MirrorAa
+                    } else {
+                        Warp::None
+                    },
+                    amount: 0.7,
+                    ..P
+                };
+                if i == 1 {
+                    assert_eq!(fast.stack.paired_step, step);
+                }
+                for frame in fast.next_four(bank, step, p) {
+                    assert_eq!(
+                        frame.map(f32::to_bits),
+                        scalar.next(bank, step, p).map(f32::to_bits)
+                    );
+                }
+                assert_eq!(
+                    fast.phases.map(f64::to_bits),
+                    scalar.phases.map(f64::to_bits)
+                );
+                assert_eq!(fast.mixed_energy.to_bits(), scalar.mixed_energy.to_bits());
+                assert_eq!(
+                    fast.separate_energy.to_bits(),
+                    scalar.separate_energy.to_bits()
+                );
+                // Force scalar re-entry with a partial tile and a live cache.
+                for _ in 0..i % 4 {
+                    assert_eq!(
+                        fast.next(bank, step, p).map(f32::to_bits),
+                        scalar.next(bank, step, p).map(f32::to_bits)
                     );
                 }
             }

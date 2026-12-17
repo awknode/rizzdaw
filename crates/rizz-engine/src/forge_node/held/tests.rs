@@ -31,6 +31,42 @@ fn compare_block(pair: &mut [ForgeNode; 2], start: i64, frames: usize, held: usi
 }
 
 #[test]
+fn four_phase_tails_and_short_scalar_blocks_preserve_stereo_on_reentry() {
+    let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+    let notes = [36, 43].map(|key| CompiledNote {
+        start: 0,
+        off: 1536,
+        lane: key - 36,
+        key,
+        velocity: 100,
+        note_tick: 0,
+    });
+    let mut pair = array::from_fn(|_| {
+        let mut patch = Patch::wobble();
+        patch.voices.polyphony = 2;
+        patch.oscillators[0].unison = 7;
+        patch.oscillators[0].pos = 0.;
+        patch.filter_enabled = [true, false];
+        patch.envelopes[0].attack_s = 0.;
+        patch.envelopes[0].decay_s = 0.001;
+        ForgeNode::prepare(map, patch, &notes).unwrap()
+    });
+    compare_block(&mut pair, 0, 512, 0);
+    let mut at = 512;
+    for frames in [129, 1, 130, 2, 131, 3, 132, 7, 489] {
+        compare_block(
+            &mut pair,
+            at,
+            frames,
+            if frames < 16 { 0 } else { frames - 1 },
+        );
+        at += frames as i64;
+    }
+    assert_eq!(at, 1536);
+    compare_block(&mut pair, at, 128, 0);
+}
+
+#[test]
 fn retarget_glide_boundary_then_unmute_across_a_compatible_swap() {
     // Both the rate and glide are powers of two. Glide reaches its exact
     // endpoint on the 256th sample, without accumulating rounding error.

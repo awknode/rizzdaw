@@ -55,6 +55,23 @@ fn coordinate(phase: f64) -> (usize, f32) {
 }
 
 impl Mip {
+    #[inline]
+    pub(super) fn held_rate(&self, rate: f64) -> bool {
+        self.valid && self.rate == rate && self.mix != 0.
+    }
+
+    #[inline]
+    pub(super) fn read_four(&self, pair: &Pair, phase: &mut f64) -> [f32; 4] {
+        // Keep the rounded recurrence across wraps, then expose four
+        // independent cubic evaluations with one shared pair and mix.
+        let phases: [f64; 4] = std::array::from_fn(|_| {
+            let at = *phase;
+            *phase = super::osc::advance_phase(at, self.rate);
+            at
+        });
+        phases.map(|at| self.read_pair(pair, at).0)
+    }
+
     // Test only after all carriers have run the ordinary unwarped path.
     #[inline]
     pub(super) fn common_pair(&self, lanes: &[Self]) -> bool {
@@ -305,9 +322,7 @@ impl Tables {
     /// Use the ordinary path for rate changes, exact mips and morph blends.
     #[inline]
     pub(super) fn read_solo(&self, phase: f64, morph: Morph, rate: f64, mip: &mut Mip) -> f32 {
-        if mip.valid
-            && mip.rate == rate
-            && mip.mix != 0.
+        if mip.held_rate(rate)
             && let Some(pair) = self.carrier_pair(morph, mip)
         {
             return mip.read_pair(pair, phase).0;
