@@ -63,12 +63,19 @@ change; no persistence migration (R-FILE-04). Preserve `-NoticesOnly`.
    (Windows: `py -3 -B docs/handoff/check_091_assets.py <extracted-root>`).
    Use Python 3.10+. The root contains `docs/` and `examples/`. Exit 0 means
    the asset checks passed, 1 indicates asset failures, 2 invalid invocation.
-3. From the extracted root use the bundled CLI for `actions`, `style --check`
-   on both pack directories, and the Prism Relay steps in `docs/forge.md` with
-   an unused destination. Smoke-test the desktop's factory samples, Forge
-   audition and first-run creation without the source tree on the target.
+3. For a trusted extraction, run `py -3 -B docs/handoff/smoke_091_cli.py <extracted-root>`
+   from the checkout with Python 3.12+ (extensible PCM support). This runs
+   the asset checks, verifies the bundled CLI version, checks the preset
+   catalog and both style folders, and creates Prism Relay in a temporary
+   profile outside the checkout. It checks that planning writes nothing,
+   the reopened instrument matches Apply, the source files are intact and
+   64- and 4096-frame blocks produce identical stereo PCM distinct from
+   the starter song. Retain the printed executable and audio hashes. Use
+   `--expect-version 0.9.0` only for a pre-bump development build.
+4. Smoke-test the desktop's factory samples, Forge audition and first-run
+   creation without the source tree on the target.
 
-The checker covers 19 release-relevant guides and their direct inline local
+The static asset checker covers 19 release-relevant guides and their direct inline local
 links, including screenshots. It skips external URLs, anchors and developer
 records under `docs/{changes,evidence,next-level}/`. It checks JSON structure
 and 303 distinct factory paths against regular nonempty files, rejecting
