@@ -25,15 +25,15 @@ for frozen contracts, root files and scripts. The owner initiates new agents.
 
 ### Temporary workers
 
-All three implementation leases are **released**. Linux owns review and
-corrections until the relevant handoff. Local verification pins below are
-not requests to build unpublished commits.
+Linux owns review and corrections through handoff. Local verification pins
+below are not requests to build unpublished commits.
 
 | Worker | Last assignment | Handoff |
 | --- | --- | --- |
-| Audio | Preserve prepared Play/Seek through save completion, `apps/rizzdaw/src/audio*` | Tests `5357df83`, fix `4fb31c19` on local `task/091-save-playback` over transport + Save As. Verify before requesting MSVC. Delayed page-failure retry remains a separate Linux investigation. |
+| Audio | Preserve prepared Play/Seek through save completion, `apps/rizzdaw/src/audio*` | Released. Published `4fb31c19` over transport + Save As. Linux 3/3 and [MSVC 3/3][saveplay]. Separate page-failure retry tests `9d8cf0bc` returned to Linux. |
 | Effects | Package checkers and package CR | [Published `3c96efe3`][assets] on `task/091-package-assets`; transferred to Release Engineering. |
-| Studio | Rune Forge pedal, Matrix selectors, Sound focus and labels | Tests `02836589`, fix `4e803c0e` on local `task/rune-forge-draft`. Checking combined tree `84129072a1ebf9d89415fda34d6c58e6b42c8548` with Windows `df0d39e4` before handback. |
+| Studio | Rune Forge pedal, Matrix selectors, Sound focus and labels | Linux retains `experimental/rune/src/studio/forge.rs` and `forge/` through verification. `4e803c0e` with Windows `df0d39e4` fixed activation but lost wheel selection on resize. Studio follow-up on private `task/091-wheel` from `4e803c0e`. |
+| Durability | Concurrent Project/Collect save conflict, desktop project and persistence save/collect paths | Released. Tests `0b78a925` and isolated fix `4f2e6d79` returned to Linux for verification. |
 
 ## Integration baselines
 
@@ -66,7 +66,11 @@ only on an idle host.
 1. [Forge MSVC][fix] (Plugin owns adapter fixes, Linux shared runtime review).
    For the claimed `df0d39e4` and `55e9e687` pins, `git merge-tree --write-tree`
    yields `5ce1ce767283b2545393d75d69a71e96b539ece3`. The later DSP change
-   `99318803` awaits shared review. Keep the claimed run. It supersedes the earlier
+   `99318803` was [reverted at `9b1238db`][revert]. [Linux owns shared clock
+   review and fixtures][clock]. Preserve the [29/29 MSVC result and separate
+   Windows DLL tests][dll]. The Windows report overstates Cargo coverage:
+   three Linux-only tests did not run there. Live DLL automation and Windows
+   pluginval remain open. No repeat of this run. It supersedes the earlier
    `a1127caa` proposal for unclaimed runs. Keep [six E0308s, zero executed][msvc]
    at `42b03652`. From `plugins/forge-vst3`, run `cargo test --locked` with
    default features on MSVC. Separately scan and load the actual bundle in
@@ -76,7 +80,7 @@ only on an idle host.
    `3c40147587ab542ff9183dd1e73e3717b0cb7f62`, tree
    `c71047bbb7a752ba1351964e516003243e95a849`. Default features, fake backend:
    `cargo test --locked -p rizzdaw --lib -- audio::tests::replacement:: paged_fallback_coalesces_slow_resample_and_rechecks_latest_rate --test-threads=1`.
-   Require 17 passes including Stop during delayed recovery and a later Play.
+   [17/17 passed on MSVC][transportresult] including Stop during delayed recovery and a later Play.
    [Earlier 13 passes][oldtransport] do not cover this pin. Reuse the [3/3
    Save As result][save] at `bcaeda37fe6094c17160997471f6858061c53f94`.
 3. For the selected combined candidate, run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1`
@@ -204,3 +208,8 @@ inputs. Incomplete M1 evidence cannot establish complete parity.
 [interface]: https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816542781
 [control]: https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7816602815
 [chrome]: https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816509366
+[saveplay]: https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816987998
+[transportresult]: https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816868169
+[dll]: https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7816857210
+[revert]: https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7816897178
+[clock]: https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816911990
