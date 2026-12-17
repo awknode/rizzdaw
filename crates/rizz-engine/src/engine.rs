@@ -3,7 +3,6 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use rizz_core::engine_api::{EngineStatus, MeterFrame, TransportCmd};
 use rizz_core::time::TimeMap;
@@ -12,7 +11,7 @@ use rtrb::{Consumer, Producer, PushError, RingBuffer};
 
 use crate::clock::{Clock, MonotonicClock};
 use crate::config::EngineConfig;
-use crate::handle::{EngineHandle, RetireQueue};
+use crate::handle::{BlockReceipt, EngineHandle, RetireQueue, next_ticket};
 use crate::plan::RenderPlan;
 use crate::render::{
     can_install, carry_devices, clear_sources, hand_over, process_graph, render_clips,
@@ -312,7 +311,8 @@ pub struct Engine {
     staged_order: u64,
     installed: u64,
     // Plan identity at block completion, independent of transport ordering.
-    receipt: Arc<AtomicU64>,
+    receipt: Arc<BlockReceipt>,
+    command_ticket: u64,
     retire: Producer<Arc<RenderPlan>>,
     meters: Producer<MeterFrame>,
     scope: Producer<f32>,
@@ -370,7 +370,7 @@ impl Engine {
         let (meter_tx, meter_rx) = RingBuffer::new(cfg.meter_queue_capacity);
         let (scope_tx, scope_rx) = RingBuffer::new(cfg.scope_queue_capacity);
         let status = Arc::new(EngineStatus::new());
-        let receipt = Arc::new(AtomicU64::new(0));
+        let receipt = Arc::new(BlockReceipt::default());
         status.set_stream_format(cfg.sample_rate, cfg.max_block as u32);
         let engine = Self {
             prepared,
@@ -381,6 +381,7 @@ impl Engine {
             staged_order: 0,
             installed: 0,
             receipt: Arc::clone(&receipt),
+            command_ticket: 1,
             retire: retire_tx,
             meters: meter_tx,
             scope: scope_tx,
@@ -461,6 +462,8 @@ impl Engine {
     /// thread runs elsewhere; the engine is `&mut`).
     pub fn set_position_samples(&mut self, pos: i64) {
         self.prepared.invalidate();
+        // Direct driver seeks bypass the handle's transport queue.
+        self.receipt.invalidate_rolling();
         self.transport.seek_samples(pos);
     }
 
@@ -532,7 +535,16 @@ impl Engine {
             .as_deref()
             .filter(|_| !self.faulted)
             .map_or(0, RenderPlan::generation);
-        self.receipt.store(generation, Ordering::Release);
+        // A deferred seek can be popped before its plan is installable.
+        // Publish only after the reset has run and playback is moving.
+        let rolling = generation != 0
+            && frames != 0
+            && self.transport.playing
+            && !self.transport.stopping
+            && !self.transport.reset_mix
+            && self.transport.pending_seek.is_none();
+        self.receipt
+            .publish(generation, if rolling { self.command_ticket } else { 0 });
     }
 
     fn enter_fault(&mut self) {
@@ -718,6 +730,7 @@ impl Engine {
             let Ok((order, cmd)) = self.cmds.pop() else {
                 break;
             };
+            self.command_ticket = next_ticket(self.command_ticket);
             self.transport.apply(order, cmd, plan, self.installed);
         }
         if prepared && ready {
@@ -772,6 +785,9 @@ impl Engine {
                     t.clip_delay.reset();
                     t.signal_delay.reset();
                     for (device, descriptor) in t.devices.iter_mut().zip(&info.devices) {
+                        for binding in &descriptor.modulation {
+                            binding.reset_observation();
+                        }
                         if let Some(key) = &mut device.key {
                             if let Some(meter) = &descriptor.key_peak {
                                 meter.reset();
