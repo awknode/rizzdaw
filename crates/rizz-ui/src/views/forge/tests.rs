@@ -624,3 +624,97 @@ fn shared_scalar_slider_number_field_accesskit_preserves_precision() {
     h.run_steps(3);
     assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.6344));
 }
+
+#[test]
+fn shared_scalar_slider_keyboard_reset_reports_canonical_change() {
+    for key in [egui::Key::Home, egui::Key::Delete] {
+        let d = fixture();
+        let mut h = Harness::builder()
+            .with_size(vec2(720., 160.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, (d, changes): &mut (Draft, Vec<ScalarChange>)| {
+                    if let Some(outcome) = scalar_slider(ui, d, "osc1.pos", "Position") {
+                        changes.push(outcome.canonical_change);
+                    }
+                },
+                (d, Vec::new()),
+            );
+        h.run_steps(3);
+        h.get_by_label("Position · osc1.pos").focus();
+        h.run_steps(2);
+        h.key_press(key);
+        h.run_steps(3);
+        assert_eq!(h.state().0.patch()["set"]["osc1.pos"], json!(0.));
+        assert!(
+            h.state().1.contains(&ScalarChange::Changed),
+            "{key:?}: {:?}",
+            h.state().1
+        );
+    }
+}
+
+#[test]
+fn shared_scalar_slider_typed_noop_reports_no_canonical_change() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(720., 160.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (d, changes): &mut (Draft, Vec<ScalarChange>)| {
+                if let Some(outcome) = scalar_slider(ui, d, "osc1.pos", "Position") {
+                    changes.push(outcome.canonical_change);
+                }
+            },
+            (d, Vec::new()),
+        );
+    h.run_steps(3);
+    h.get_by_role(egui::accesskit::Role::SpinButton).click();
+    h.run_steps(3);
+    h.event(egui::Event::Text("0.5".into()));
+    h.run_steps(3);
+    assert_eq!(h.state().0.patch()["set"]["osc1.pos"], json!(0.5));
+    assert!(
+        !h.state().1.contains(&ScalarChange::Changed),
+        "{:?}",
+        h.state().1
+    );
+}
+
+#[test]
+fn shared_scalar_slider_endpoint_steps_report_clamped_canonical_result() {
+    for (initial, key, expected_change, expected_value) in [
+        (0.995, egui::Key::ArrowRight, ScalarChange::Changed, 1.),
+        (1., egui::Key::ArrowRight, ScalarChange::Unchanged, 1.),
+        (0.005, egui::Key::ArrowLeft, ScalarChange::Changed, 0.),
+        (0., egui::Key::ArrowLeft, ScalarChange::Unchanged, 0.),
+    ] {
+        let mut d = fixture();
+        d.set("osc1.pos", json!(initial)).unwrap();
+        let mut h = Harness::builder()
+            .with_size(vec2(720., 160.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, (d, changes): &mut (Draft, Vec<ScalarChange>)| {
+                    if let Some(outcome) = scalar_slider(ui, d, "osc1.pos", "Position") {
+                        changes.push(outcome.canonical_change);
+                    }
+                },
+                (d, Vec::new()),
+            );
+        h.run_steps(3);
+        h.get_by_label("Position · osc1.pos").focus();
+        h.run_steps(2);
+        h.key_press(key);
+        h.run_steps(3);
+        assert_eq!(
+            h.state().0.patch()["set"]["osc1.pos"],
+            json!(expected_value)
+        );
+        assert!(
+            h.state().1.contains(&expected_change),
+            "{initial} {key:?}: {:?}",
+            h.state().1
+        );
+    }
+}

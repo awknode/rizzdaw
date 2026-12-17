@@ -15,7 +15,7 @@ use serde_json::json;
 mod modulation;
 mod scalar;
 mod sound;
-pub use scalar::{ScalarOutcome, scalar_slider};
+pub use scalar::{ScalarChange, ScalarOutcome, scalar_slider};
 #[cfg(test)]
 mod tests;
 

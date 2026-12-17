@@ -6,9 +6,21 @@ use crate::vm::forge::{
 };
 use egui::{DragValue, Event, EventFilter, Key, PointerButton, Response, Slider, Ui};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ScalarChange {
+    /// No scalar gesture was received in this frame.
+    Idle,
+    /// A scalar gesture was received, but the canonical wire value is unchanged.
+    Unchanged,
+    /// The canonical wire value changed.
+    Changed,
+}
+
 pub struct ScalarOutcome {
     pub response: Response,
     pub error: Option<String>,
+    /// Canonical draft result of the scalar gesture processed in this frame.
+    pub canonical_change: ScalarChange,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -157,6 +169,7 @@ pub fn scalar_slider(
     let step_delta = key_delta + accesskit_delta;
 
     let mut error = None;
+    let mut change = ScalarChange::Idle;
     let gesture = if rail_double_clicked(ui, &response, rail_width) || (rail_focused && keys.reset)
     {
         Some(Gesture::Reset)
@@ -167,10 +180,19 @@ pub fn scalar_slider(
     } else {
         None
     };
-    if let Some(gesture) = gesture
-        && let Err(message) = control.apply(draft, gesture)
-    {
-        error = Some(message);
+    if let Some(gesture) = gesture {
+        match control.apply(draft, gesture) {
+            Ok(true) => change = ScalarChange::Changed,
+            Ok(false) => change = ScalarChange::Unchanged,
+            Err(message) => {
+                change = ScalarChange::Unchanged;
+                error = Some(message);
+            }
+        }
     }
-    Some(ScalarOutcome { response, error })
+    Some(ScalarOutcome {
+        response,
+        error,
+        canonical_change: change,
+    })
 }
