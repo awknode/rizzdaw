@@ -150,6 +150,13 @@ fn process(
     (left, right)
 }
 
+fn stereo_bits(stereo: &(Vec<f32>, Vec<f32>)) -> (Vec<u32>, Vec<u32>) {
+    (
+        stereo.0.iter().map(|x| x.to_bits()).collect(),
+        stereo.1.iter().map(|x| x.to_bits()).collect(),
+    )
+}
+
 #[test]
 fn stable_parameter_ids_are_append_only_and_unique() {
     let mut ids = PARAM_IDS;
@@ -366,7 +373,7 @@ fn actual_plugin_matches_shared_forge_node_bit_exactly() {
             .to_com_ptr::<IEventList>()
             .unwrap();
         let plugin = process(&p, on.as_ptr(), 512);
-        assert_eq!(plugin, direct_forge(512));
+        assert_eq!(stereo_bits(&plugin), stereo_bits(&direct_forge(512)));
         assert_eq!(p.setProcessing(0), kResultOk);
         assert_eq!(c.setActive(0), kResultOk);
         assert_eq!(c.terminate(), kResultOk);
@@ -398,7 +405,7 @@ fn render_matrix_case(preset: &str, key: u8, velocity: f32, rate: u32) -> bool {
         assert_eq!(p.setProcessing(0), kResultOk);
         assert_eq!(c.setActive(0), kResultOk);
         assert_eq!(c.terminate(), kResultOk);
-        plugin == direct
+        stereo_bits(&plugin) == stereo_bits(&direct)
     }
 }
 
@@ -425,7 +432,7 @@ fn sample_offset_cutoff_automation_matches_shared_runtime_bit_exactly() {
         let automation = changes(ID_FILTER1_CUTOFF, POINTS);
         let plugin = process_with(&p, on.as_ptr(), automation.as_ptr(), 512);
         let direct = direct_forge_automated(512, POINTS);
-        assert_eq!(plugin, direct);
+        assert_eq!(stereo_bits(&plugin), stereo_bits(&direct));
         assert_ne!(
             plugin,
             direct_forge(512),
@@ -461,7 +468,11 @@ fn plugin_render_is_block_size_independent() {
         };
         let wide = render(1024);
         for block in [32, 64, 128, 256, 512] {
-            assert_eq!(render(block), wide, "block {block}");
+            assert_eq!(
+                stereo_bits(&render(block)),
+                stereo_bits(&wide),
+                "block {block}"
+            );
         }
 
         let c = instance();
@@ -648,7 +659,11 @@ fn session_state_is_self_contained_when_preset_reference_disappears() {
             .unwrap();
         let plugin = process(&p, on.as_ptr(), 256);
         let direct = direct_forge_patch_at(&serde_json::to_string(&json).unwrap(), 256, 0);
-        assert_eq!(plugin, direct, "self-contained restored patch diverged");
+        assert_eq!(
+            stereo_bits(&plugin),
+            stereo_bits(&direct),
+            "self-contained restored patch diverged"
+        );
         assert_eq!(p.setProcessing(0), kResultOk);
         assert_eq!(c.setActive(0), kResultOk);
         assert_eq!(c.terminate(), kResultOk);
@@ -698,7 +713,7 @@ fn compiled_shared_object_loads_and_renders_through_host_abi() {
         "cargo build failed: {}",
         String::from_utf8_lossy(&build.stderr)
     );
-    let path = format!("{manifest}/target/debug/libforge_vst3.so");
+    let path = nested_cargo_target_dir().join("debug/libforge_vst3.so");
     unsafe {
         let library = libloading::Library::new(path).expect("load Forge shared object");
         let entry: libloading::Symbol<unsafe extern "system" fn() -> *mut IPluginFactory> =
@@ -857,6 +872,40 @@ fn zero_frame_bufferless_process_flushes_parameter_queues() {
 }
 
 #[test]
+fn zero_frame_bufferless_process_applies_zero_valued_panic() {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 512);
+        let notes = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let (left, _) = process(&p, notes.as_ptr(), 512);
+        assert!(left.iter().any(|x| x.abs() > 0.001));
+
+        let panic = changes(ID_PANIC, &[(0, 0.)]);
+        let mut data = ProcessData {
+            numSamples: 0,
+            numOutputs: 0,
+            outputs: null_mut(),
+            inputParameterChanges: panic.as_ptr(),
+            symbolicSampleSize: FLOAT,
+            ..zeroed()
+        };
+        assert_eq!(p.process(&mut data), kResultOk);
+        let (muted_l, muted_r) = process(&p, null_mut(), 512);
+        let peak = muted_l[256..]
+            .iter()
+            .chain(&muted_r[256..])
+            .fold(0f32, |a, b| a.max(b.abs()));
+        assert!(peak < 0.0001, "post-flush panic peak {peak}");
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn unsorted_host_events_are_ordered_without_changing_same_sample_order() {
     unsafe {
         let render = |ordered: bool| {
@@ -876,7 +925,7 @@ fn unsorted_host_events_are_ordered_without_changing_same_sample_order() {
             assert_eq!(c.terminate(), kResultOk);
             rendered
         };
-        assert_eq!(render(false), render(true));
+        assert_eq!(stereo_bits(&render(false)), stereo_bits(&render(true)));
     }
 }
 
@@ -1328,7 +1377,10 @@ fn host_project_position_matches_shared_transport_bit_exactly() {
         context.sampleRate = 48000.;
         context.projectTimeSamples = 1000;
         let plugin = process_with_context(&p, on.as_ptr(), 512, &mut context);
-        assert_eq!(plugin, direct_forge_at(512, 1000));
+        assert_eq!(
+            stereo_bits(&plugin),
+            stereo_bits(&direct_forge_at(512, 1000))
+        );
         assert_eq!(p.setProcessing(0), kResultOk);
         assert_eq!(c.setActive(0), kResultOk);
         assert_eq!(c.terminate(), kResultOk);
@@ -1371,7 +1423,7 @@ fn host_musical_position_anchors_tempo_synced_modulation() {
         let mut left = vec![0.; 512];
         let mut right = vec![0.; 512];
         node.render_live(&positions, &events, &mut left, &mut right, &mut ());
-        assert_eq!(plugin, (left, right));
+        assert_eq!(stereo_bits(&plugin), stereo_bits(&(left, right)));
         assert_eq!(p.setProcessing(0), kResultOk);
         assert_eq!(c.setActive(0), kResultOk);
         assert_eq!(c.terminate(), kResultOk);
@@ -1453,7 +1505,11 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             .unwrap();
         let plugin = process(&p, on.as_ptr(), 512);
         let direct = direct_forge(512);
-        assert_eq!(plugin, direct, "report input parity render diverged");
+        assert_eq!(
+            stereo_bits(&plugin),
+            stereo_bits(&direct),
+            "report input parity render diverged"
+        );
         assert_eq!(p.setProcessing(0), kResultOk);
         assert_eq!(c.setActive(0), kResultOk);
         assert_eq!(c.terminate(), kResultOk);

@@ -763,7 +763,7 @@ impl ForgeNode {
             self.transport_anchor_tick
                 + (sample as f64 - self.transport_anchor_sample as f64) * scale
         } else {
-            sample as f64 * scale
+            sample as f64 * self.map.tempo().get() * 960. / (60. * rate)
         }
     }
 }
@@ -978,10 +978,10 @@ impl ForgeNode {
                 velocity,
             } => {
                 // Live MIDI has no score note identity. Use the canonical
-                // transport conversion rather than a raw frame number so the
-                // deterministic per-note seed remains musical and follows
-                // host tempo instead of changing units with sample rate.
-                let note_tick = self.live_tick(at).round() as i64;
+                // exact transport conversion rather than the floating-point
+                // anchored modulation clock; anchor splitting must not change
+                // deterministic per-note oscillator scatter across block sizes.
+                let note_tick = self.map.samples_to_ticks(rizz_core::Samples(at)).get();
                 self.state
                     .voices
                     .on(lane, Seed { note_tick, key }, velocity)
@@ -993,6 +993,15 @@ impl ForgeNode {
             }
         };
         self.apply_gate(event, hooks);
+    }
+
+    /// Apply already converted live gates without advancing time. Hosts use
+    /// this only for zero-frame control flushes; normal rendering consumes
+    /// gates sample-accurately through `render_live`.
+    pub fn apply_live_events(&mut self, events: &[LiveEvent]) {
+        for event in events {
+            self.live_gate(event.gate, 0, &mut ());
+        }
     }
 
     /// Retire all live voices without reallocating or altering compiled-score
@@ -1608,6 +1617,41 @@ mod tests {
         assert!((node.live_tick(49000) - 1040.).abs() < 1e-9);
         node.set_live_transport(120., 49000, 1.0833333333333333);
         assert!((node.live_tick(50000) - 1080.).abs() < 1e-6);
+    }
+
+    #[test]
+    fn live_note_seed_is_exact_and_independent_of_anchor_splitting() {
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let make = |sample, music| {
+            let mut node = ForgeNode::prepare(map, Patch::wobble(), &[]).unwrap();
+            node.set_live_transport(120., sample, music);
+            node
+        };
+        let mut wide = make(0, 0.);
+        let mut split = make(512, 512. * 120. / (60. * 48000.));
+        let gate = LiveGate::NoteOn {
+            lane: 0,
+            key: 60,
+            velocity: 1.,
+        };
+        wide.live_gate(gate, 768, &mut ());
+        split.live_gate(gate, 768, &mut ());
+        assert_eq!(
+            wide.state.slots[0].seed.note_tick,
+            split.state.slots[0].seed.note_tick
+        );
+        assert_eq!(
+            wide.state.slots[0].seed.note_tick,
+            map.samples_to_ticks(rizz_core::Samples(768)).get()
+        );
+    }
+
+    #[test]
+    fn unanchored_live_tick_preserves_native_rounding_order() {
+        let tempo = TempoBpm::new(108.).unwrap();
+        let map = ConstantTempoMap::new(tempo, 48000).unwrap();
+        let node = ForgeNode::prepare(map, Patch::wobble(), &[]).unwrap();
+        assert_eq!(node.live_tick(400000), 14400.);
     }
 
     #[test]

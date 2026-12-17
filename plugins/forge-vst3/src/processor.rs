@@ -445,6 +445,16 @@ impl IAudioProcessorTrait for Plugin {
                 let value = render.automation.final_value(index, 0);
                 param.store(value.to_bits(), Relaxed);
             }
+            // Momentary MIDI actions are commands even when their conventionally
+            // zero value equals the prior parameter value. Convert them as a
+            // notional one-sample control block and retire them immediately;
+            // there is no audio frame on which they could otherwise be redelivered.
+            render.adapter_events.clear();
+            render.merge_and_convert(1);
+            if let Some(node) = &mut render.node {
+                node.apply_live_events(&render.live_events);
+            }
+            render.live_events.clear();
             return kResultOk;
         }
         let Some((left_ptr, right_ptr)) = (unsafe { stereo_output(data) }) else {
