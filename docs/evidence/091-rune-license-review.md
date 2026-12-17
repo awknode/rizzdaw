@@ -112,11 +112,14 @@ machine-readable reproducibility evidence is
 `091-candidate-ade891-rune-notices-generation.json`.
 
 The generator byte-reproduced SHA-256
-`1b2ed836f8f67f90b748a7cd417eb56d036b0cda3540a19aa0731aa098abd7f9`
-(216,239 bytes). It validated exact `clipboard-win 5.5.0` and `error-code
-3.4.0` entries, the complete canonical Boost text, 241 cargo-about package rows
-against the exact 252-row inventory, and a deterministic appendix for all 22
-pinned git packages. A synthetic fixture with both crate entries moved outside
+`8efe739d2bcc899400c1b6f61c6989f5da9cf7fafd58ab087bc884fb8884311d`
+(217,333 bytes). It validated exact `clipboard-win 5.5.0` and `error-code
+3.4.0` entries, the complete canonical Boost text, the upstream Rune MIT
+copyright attribution (`Copyright (c) 2026 Anomaly`, root LICENSE SHA-256
+`b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021`) for the 17
+workspace-inheriting Rune crates, 241 cargo-about package rows against the
+exact 252-row inventory, and a deterministic appendix for all 22 pinned git
+packages. A synthetic fixture with both crate entries moved outside
 the Boost section failed the extracted-package checker as intended. This is
 generation evidence only: it is not proof that the reported rc3 ZIP contains
 the notices.

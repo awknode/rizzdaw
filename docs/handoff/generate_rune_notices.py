@@ -124,6 +124,14 @@ def validate_notice_text(text, inventory, about_crates):
             re.I | re.M)
         if not entry.search(text):
             failures.append(f"exact BSL crate entry missing: {crate} {version}")
+    if check_rune_notices.RUNE_MIT_COPYRIGHT not in text:
+        failures.append(f"Rune MIT copyright attribution missing: {check_rune_notices.RUNE_MIT_COPYRIGHT}")
+    for crate, version in check_rune_notices.RUNE_MIT_CRATES.items():
+        entry = re.compile(
+            rf"^\s*[-*]?\s*`?{re.escape(crate)}`?\s+{re.escape(version)}`?\s*$",
+            re.I | re.M)
+        if not entry.search(text):
+            failures.append(f"exact Rune MIT crate entry missing: {crate} {version}")
 
     inventory_rows = {(pkg["name"], pkg["version"]) for pkg in inventory["packages"]}
     about_rows = {(crate["package"]["name"], crate["package"]["version"]) for crate in about_crates}

@@ -1,4 +1,4 @@
-"""Check packaged Rune/Studio license notices for required BSL-1.0 coverage.
+"""Check packaged Rune/Studio license notices for required BSL-1.0 and Rune MIT attribution coverage.
 
 Python 3.10+. This verifies notice content in a trusted extracted package; it
 is not a license-policy decision and does not replace cargo-deny/cargo-about.
@@ -17,6 +17,30 @@ REQUIRED_CRATES = {
     "clipboard-win": "5.5.0",
     "error-code": "3.4.0",
 }
+# Rune workspace crates whose package manifests inherit the upstream repository
+# root MIT license rather than carrying license files in each crate directory.
+RUNE_MIT_CRATES = {
+    "procwatch": "0.1.0",
+    "rune": "0.0.1",
+    "rune-core": "0.0.1",
+    "rune-edit": "0.0.1",
+    "rune-gpu": "0.0.1",
+    "rune-image": "0.0.1",
+    "rune-justify": "0.1.0",
+    "rune-motion": "0.1.0",
+    "rune-paint": "0.0.1",
+    "rune-present": "0.0.1",
+    "rune-preview": "0.0.1",
+    "rune-render": "0.0.1",
+    "rune-spell": "0.0.1",
+    "rune-staging": "0.0.1",
+    "rune-taffy": "0.0.1",
+    "rune-text": "0.0.1",
+    "rune-transfer": "0.0.1",
+}
+
+RUNE_MIT_COPYRIGHT = "Copyright (c) 2026 Anomaly"
+
 
 BSL_TEXT = """Boost Software License - Version 1.0 - August 17th, 2003
 
@@ -114,6 +138,7 @@ def check_notices(root, explicit=()):
         f"{len(files)} candidate notice files" if files else "no license/notice Markdown or text files found")
 
     bsl_sections = []
+    rune_mit_sections = []
     for path in files:
         try:
             text = path.read_text(encoding="utf-8-sig")
@@ -128,6 +153,9 @@ def check_notices(root, explicit=()):
                               or "bsl-1.0" in heading.lower())
             if heading_is_bsl or (not has_child and "Boost Software License - Version 1.0" in body):
                 bsl_sections.append((rel, heading, haystack))
+            heading_is_mit = re.search(r"\bmit\b", heading, re.I) is not None
+            if heading_is_mit and not has_child and RUNE_MIT_COPYRIGHT in body:
+                rune_mit_sections.append((rel, heading, haystack))
 
     add("bsl-section-present", "passed" if bsl_sections else "failed",
         f"{len(bsl_sections)} Boost/BSL sections found" if bsl_sections else "no Boost/BSL license section found")
@@ -147,6 +175,18 @@ def check_notices(root, explicit=()):
             f"{crate} {version} attributed in {', '.join(matches)}"
             if matches else f"{crate} {version} is not attributed in a Boost/BSL section")
 
+    add("rune-mit-anomaly-attribution", "passed" if rune_mit_sections else "failed",
+        f"{len(rune_mit_sections)} MIT sections contain {RUNE_MIT_COPYRIGHT}"
+        if rune_mit_sections else f"no MIT section contains {RUNE_MIT_COPYRIGHT}")
+    for crate, version in RUNE_MIT_CRATES.items():
+        entry = re.compile(
+            rf"^\s*[-*]?\s*`?{re.escape(crate)}`?\s+{re.escape(version)}`?\s*$",
+            re.I | re.M)
+        matches = [f"{rel} ({heading})" for rel, heading, body in rune_mit_sections if entry.search(body)]
+        add(f"rune-mit-crate:{crate}", "passed" if matches else "failed",
+            f"{crate} {version} attributed in {', '.join(matches)}"
+            if matches else f"{crate} {version} is not attributed in an MIT section with Anomaly copyright")
+
     return checks, evidence
 
 
@@ -159,6 +199,7 @@ def build_report(root, explicit=()):
         "generated_utc": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
         "package_root": str(root),
         "required_bsl_crates": REQUIRED_CRATES,
+        "required_rune_mit_crates": RUNE_MIT_CRATES,
         "checks": checks,
         "notice_files": evidence,
         "ok": failed == 0,

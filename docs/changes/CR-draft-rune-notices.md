@@ -18,16 +18,20 @@ with the Release Engineering-owned files added in PR #9:
 
 - `docs/handoff/rune-about.toml` — proposed cargo-about configuration. It
   accepts the owner-approved BSL-1.0 only inside the independent Rune
-  configuration and clarifies `clipboard-win` against the upstream LICENSE at
+  configuration, clarifies `clipboard-win` against the upstream LICENSE at
   `.cargo_vcs_info` commit `a71229f8eab05000491982a0e6b4b3e66b3e0c6c`, SHA-256
-  `c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566`.
+  `c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566`, and
+  clarifies the 17 workspace-inheriting Rune crates against the upstream root
+  MIT LICENSE at pinned revision `be411453add75cc6c9fae62d627a54d7a4e9a8a3`,
+  SHA-256 `b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021`.
 - `docs/handoff/rune-notices.hbs` — Markdown template retaining exact crate
   names and versions.
 - `docs/handoff/generate_rune_notices.py` — reproducible generation/check
   driver. It verifies a clean exact checkout, the expected source revision,
   the exact `experimental/rune/Cargo.lock` hash from the target-filtered
   inventory, cargo-about 0.9.3, the owner-approved BSL crate entries and full
-  Boost text, and appends a deterministic pinned-git-source appendix.
+  Boost text, exact Rune workspace crate entries with Anomaly MIT copyright
+  attribution, and appends a deterministic pinned-git-source appendix.
 - `docs/handoff/check_rune_notices.py` — extracted-package checker. It remains
   the acceptance check after packaging; generation success is not package
   evidence.
@@ -74,8 +78,8 @@ pin:
 
 - `docs/evidence/091-candidate-ade891-rune-notices-proposed.md`
 - `docs/evidence/091-candidate-ade891-rune-notices-generation.json`
-- notice SHA-256 `1b2ed836f8f67f90b748a7cd417eb56d036b0cda3540a19aa0731aa098abd7f9`
-- 216,239 bytes; 241 cargo-about package rows; 252 exact inventory rows;
+- notice SHA-256 `8efe739d2bcc899400c1b6f61c6989f5da9cf7fafd58ab087bc884fb8884311d`
+- 217,333 bytes; 241 cargo-about package rows; 252 exact inventory rows;
   22 pinned-git packages in the source appendix.
 
 This reference is a proposed notice artifact, not evidence that the shipped
@@ -99,8 +103,10 @@ composition. Recommended integration:
 py -3 -B docs/handoff/check_rune_notices.py <extracted-root> --json <notices-json>
 ```
 
-Exit 0 requires both exact BSL crate/version attributions and the complete
-canonical Boost Software License 1.0 text after whitespace normalization. The
+Exit 0 requires both exact BSL crate/version attributions, the complete
+canonical Boost Software License 1.0 text after whitespace normalization, and
+exact Rune workspace crate/version attributions in an MIT section containing
+`Copyright (c) 2026 Anomaly`. The
 existing audit, smoke, payload-manifest and checksum comparisons remain
 separate required evidence.
 
