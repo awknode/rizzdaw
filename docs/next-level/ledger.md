@@ -2190,3 +2190,25 @@ passed all four stages on private merge `7904558047d8f87f36f0765d935bbb72f535f59
 with preview `5cb2f0dc`. Audit SHA-256
 `57013105fbc754ccd582a582ab462500e158367046be939cb53a84e5d55d154c`.
 [Native adoption requested](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7790266635).
+
+### T-298 · Forge minor keys · 2026-12-17
+
+Published `task/T-298-rizz-vm` at `b461ef6804037c1ee82acb4eb7213fa32b203b55`.
+Forge `key:` now uses the shared audition tonic for musical keys; explicit
+octaves and exact sample keys retain their own semantics. Independent review
+and `nl1-tonic-b461ef6804` passed. Commands at the task pin:
+
+- `cargo fmt --check -p rizz-vm`
+- `cargo test --locked -p rizz-vm -- --test-threads=1` (25 passed)
+- `cargo test --locked -p rizz-vm --features engine -- --test-threads=1` (26 passed)
+- `cargo clippy --locked -p rizz-vm --all-targets --all-features -- -D warnings`
+- `cargo check --locked --target x86_64-pc-windows-gnu -p rizz-vm --all-targets --all-features`
+
+On a disposable export, `cargo test --locked -p rizz-vm --test rune_keys
+-- --nocapture --test-threads=1` compared the actual `cycle_key_filter`
+and `filtered` functions from Rune `be10ba77` with its original `key_accepts`
+oracle. With other filters empty, all 128 presets span every pitch class.
+The parent `2f9285eb` matched 13/25 menu states; each minor key lost all
+128 presets. The new matcher passed all 25 in original order. This isolated
+adapter test does not exercise native UI events. [Windows handoff](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7790409472).
+Audit SHA-256 `912daaebef9bfc72d81b1d02bbb9e39208858f199a3eb35fd26185df12158e94`.

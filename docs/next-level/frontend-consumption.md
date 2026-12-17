@@ -194,6 +194,17 @@ host-verified kit flag, or `Sample::forge` with a factory preset. `Filter::searc
 combines category, tags, tonic, shelf and sort. Row indices expire with that
 catalogue. Keep exact paths or full preset identities, including slashes.
 
+Pass the scan-relative name to `file` and reuse that item for audition.
+An absolute parent named `Loops` outside the scan root must not turn an
+indexed one-shot into a loop. Refresh derived rows after metadata or root
+changes even if the file size and mtime match. Preserve user preferences.
+
+Pass scoped search text directly to `Filter::search`: `genre:hip-hop` and
+`character:half-time` each denote one term. Use `type:audio` for samples
+and loops together, `type:project` for both songs and templates. For Forge,
+`key:F#m` asks whether the playable range includes an F♯, while `key:F♯3`
+requires MIDI note 54. A file tagged `F#m` still differs from one tagged `F#`.
+
 Build [audition::Plan](../../crates/rizz-vm/src/browser/audition.rs) from
 the selected item, tonic, tempo and sync flag. Cancel keyed requests on tonic
 changes. Only collect the latest request, validate PCM and call `remember`
