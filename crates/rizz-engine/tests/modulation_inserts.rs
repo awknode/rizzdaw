@@ -807,15 +807,152 @@ fn live_marker_survives_short_loops_and_waits_for_the_actual_winning_plan() {
     assert_eq!(marker(&mut driver, &winner), Some(0.25));
 }
 
-#[test]
-fn direct_seek_and_a_rejected_command_do_not_leak_or_strand_the_marker() {
-    use rizz_core::engine_api::{SinkError, TransportCmd};
-
+fn square_pan() -> (Proj, DeviceId) {
     let mut p = Proj::new();
     let pan = builtin(BuiltinKind::GainPan);
     let id = pan.id();
     let t = hard_left(track(vec![])).with_devices(vec![pan.into()]);
     p.add_track(modulated(t, vec![slot(1, &[id], "pan", 0.25)]));
+    (p, id)
+}
+
+fn pressure_block(engine: &mut rizz_engine::Engine) {
+    assert_no_alloc(|| engine.process_block(&mut [&mut [0.; 64]], 64));
+}
+
+#[test]
+fn prepared_replay_is_historical_until_the_first_rolling_block() {
+    let (p, id) = square_pan();
+    let old = fresh(&p, 64);
+    let mut driver = OfflineRenderer::new(old.clone(), 64).unwrap();
+    guarded(&mut driver, 64);
+    let handle = driver.handle_mut();
+    assert!(handle.live_modulation(&old, id, "pan").is_some());
+    let ready = handle
+        .request_playback(Arc::new(p.doc.clone()), 1, 1000)
+        .prepare(&p.media)
+        .unwrap();
+    let pin = ready.receipt();
+    handle.submit_prepared(ready, 1).unwrap();
+    assert_no_alloc(|| driver.engine_mut().process_block(&mut [], 0));
+    let plan = pin.settle().unwrap();
+    let handle = driver.handle_mut();
+    assert_eq!(handle.installed_generation(), Some(plan.generation()));
+    assert_eq!(
+        plan.modulation_reading(id, "pan").unwrap().target_plain,
+        Some(-0.5)
+    );
+    assert!(handle.live_modulation(&old, id, "pan").is_none());
+    assert!(handle.live_modulation(&plan, id, "pan").is_none());
+    guarded(&mut driver, 1);
+    let reading = driver
+        .handle_mut()
+        .live_modulation(&plan, id, "pan")
+        .unwrap();
+    assert_eq!(reading.target_plain, Some(-0.5));
+}
+
+#[test]
+fn a_consumed_seek_stays_hidden_while_retirement_defers_its_install() {
+    use rizz_core::{Ticks, engine_api::TransportCmd};
+    let (p, id) = square_pan();
+    let mut config = cfg(64);
+    config.retire_queue_capacity = 1;
+    let parts = rizz_engine::Engine::create(config).unwrap();
+    let (mut engine, mut handle, mut retired) = (parts.engine, parts.handle, parts.retired);
+    let old = fresh(&p, 64);
+    handle.submit_plan(old.clone()).unwrap();
+    handle.transport(TransportCmd::Play).unwrap();
+    pressure_block(&mut engine);
+    assert!(handle.live_modulation(&old, id, "pan").is_some());
+    let winner = fresh(&p, 64);
+    for plan in [fresh(&p, 64), fresh(&p, 64), winner.clone()] {
+        handle.submit_plan(plan).unwrap();
+    }
+    handle.transport(TransportCmd::Seek(Ticks(40))).unwrap();
+    for _ in 0..2 {
+        pressure_block(&mut engine);
+        assert!(engine.has_held_plan());
+        assert_eq!(handle.installed_generation(), Some(old.generation()));
+        assert_eq!(
+            old.modulation_reading(id, "pan").unwrap().target_plain,
+            Some(0.5)
+        );
+        assert!(handle.live_modulation(&old, id, "pan").is_none());
+        assert!(handle.live_modulation(&winner, id, "pan").is_none());
+    }
+    assert_eq!(retired.drain(), 1);
+    pressure_block(&mut engine);
+    assert_eq!(engine.position_samples(), 1064);
+    assert_eq!(
+        handle
+            .live_modulation(&winner, id, "pan")
+            .unwrap()
+            .target_plain,
+        Some(-0.5)
+    );
+}
+
+#[test]
+fn a_fault_after_observation_hides_the_retained_graph_until_recovery() {
+    use rizz_core::engine_api::TransportCmd;
+    let (p, id) = square_pan();
+    let mut config = cfg(64);
+    config.retire_queue_capacity = 1;
+    let parts = rizz_engine::Engine::create(config).unwrap();
+    let (mut engine, mut handle, mut retired) = (parts.engine, parts.handle, parts.retired);
+    for _ in 0..2 {
+        let plan = fresh(&p, 64);
+        handle.submit_plan(plan.clone()).unwrap();
+        handle.transport(TransportCmd::Play).unwrap();
+        pressure_block(&mut engine);
+        assert!(handle.live_modulation(&plan, id, "pan").is_some());
+    }
+
+    // Fill the observation mailbox before the next processor fails. The
+    // full retirement queue leaves this graph resident even after the fault.
+    let mut bad = Proj::new();
+    let pan = builtin(BuiltinKind::GainPan);
+    let target = pan.id();
+    let broken = builtin(BuiltinKind::Filter);
+    let factory = TestFactory::default()
+        .with(target, || Box::new(ReadPan))
+        .with(broken.id(), || Box::new(PanicProc));
+    let t = track(vec![]).with_devices(vec![pan.into(), broken.into()]);
+    bad.add_track(modulated(t, vec![slot(0, &[target], "pan", 0.25)]));
+    let failed = Arc::new(bad.compile_with(&factory, 64));
+    handle.submit_plan(failed.clone()).unwrap();
+    engine.process_block(&mut [&mut [0.; 64]], 64); // injected panic unwinds
+    assert!(engine.is_faulted() && engine.has_held_plan());
+    assert_eq!(
+        engine.active_plan().unwrap().generation(),
+        failed.generation()
+    );
+    assert_eq!(
+        failed
+            .modulation_reading(target, "pan")
+            .unwrap()
+            .target_plain,
+        Some(0.5)
+    );
+    assert!(handle.live_modulation(&failed, target, "pan").is_none());
+    assert_eq!(retired.drain(), 1);
+    pressure_block(&mut engine);
+    assert_eq!(retired.drain(), 1);
+    let recovered = fresh(&p, 64);
+    handle.submit_plan(recovered.clone()).unwrap();
+    handle.transport(TransportCmd::Play).unwrap();
+    pressure_block(&mut engine);
+    assert!(!engine.is_faulted());
+    assert!(handle.live_modulation(&failed, target, "pan").is_none());
+    assert!(handle.live_modulation(&recovered, id, "pan").is_some());
+}
+
+#[test]
+fn direct_seek_and_a_rejected_command_do_not_leak_or_strand_the_marker() {
+    use rizz_core::engine_api::{SinkError, TransportCmd};
+
+    let (p, id) = square_pan();
     let plan = fresh(&p, 64);
     let mut driver = OfflineRenderer::new(plan.clone(), 64).unwrap();
     let live = |d: &mut OfflineRenderer| {
