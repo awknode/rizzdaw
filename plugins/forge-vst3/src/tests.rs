@@ -36,16 +36,38 @@ fn bus(channels: &mut [*mut f32; 2]) -> AudioBusBuffers {
     }
 }
 
+fn states_and_flags_to_ffi(flags: ProcessContext_::StatesAndFlags) -> u32 {
+    #[cfg(target_os = "windows")]
+    {
+        flags as u32
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        flags
+    }
+}
+
+fn process_mode_to_ffi(mode: ProcessModes) -> i32 {
+    #[cfg(target_os = "windows")]
+    {
+        mode
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        mode as i32
+    }
+}
+
 fn prepare_custom(
     c: &ComPtr<IComponent>,
     p: &ComPtr<IAudioProcessor>,
     frames: i32,
     sample_rate: f64,
-    mode: u32,
+    mode: ProcessModes,
 ) {
     unsafe {
         let mut setup = ProcessSetup {
-            processMode: mode as i32,
+            processMode: process_mode_to_ffi(mode),
             symbolicSampleSize: FLOAT,
             maxSamplesPerBlock: frames,
             sampleRate: sample_rate,
@@ -1126,8 +1148,10 @@ fn host_tempo_changes_tempo_synced_modulation() {
                 .to_com_ptr::<IEventList>()
                 .unwrap();
             let mut context: ProcessContext = zeroed();
-            context.state = ProcessContext_::StatesAndFlags_::kPlaying
-                | ProcessContext_::StatesAndFlags_::kTempoValid;
+            context.state = states_and_flags_to_ffi(
+                ProcessContext_::StatesAndFlags_::kPlaying
+                    | ProcessContext_::StatesAndFlags_::kTempoValid,
+            );
             context.sampleRate = 48000.;
             context.tempo = tempo;
             let rendered = process_with_context(&p, on.as_ptr(), 512, &mut context);
@@ -1315,6 +1339,7 @@ fn current_target_dir() -> std::path::PathBuf {
     profile.parent().unwrap().to_path_buf()
 }
 
+#[cfg(target_os = "linux")]
 fn nested_cargo_target_dir() -> std::path::PathBuf {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     if let Some(dir) = std::env::var_os("CARGO_TARGET_DIR") {
@@ -1374,7 +1399,7 @@ fn host_project_position_matches_shared_transport_bit_exactly() {
             .to_com_ptr::<IEventList>()
             .unwrap();
         let mut context: ProcessContext = zeroed();
-        context.state = ProcessContext_::StatesAndFlags_::kPlaying;
+        context.state = states_and_flags_to_ffi(ProcessContext_::StatesAndFlags_::kPlaying);
         context.sampleRate = 48000.;
         context.projectTimeSamples = 1000;
         let plugin = process_with_context(&p, on.as_ptr(), 512, &mut context);
@@ -1398,9 +1423,11 @@ fn host_musical_position_anchors_tempo_synced_modulation() {
             .to_com_ptr::<IEventList>()
             .unwrap();
         let mut context: ProcessContext = zeroed();
-        context.state = ProcessContext_::StatesAndFlags_::kPlaying
-            | ProcessContext_::StatesAndFlags_::kTempoValid
-            | ProcessContext_::StatesAndFlags_::kProjectTimeMusicValid;
+        context.state = states_and_flags_to_ffi(
+            ProcessContext_::StatesAndFlags_::kPlaying
+                | ProcessContext_::StatesAndFlags_::kTempoValid
+                | ProcessContext_::StatesAndFlags_::kProjectTimeMusicValid,
+        );
         context.sampleRate = 48000.;
         context.projectTimeSamples = 48000;
         context.projectTimeMusic = 1.;
