@@ -14,7 +14,7 @@ use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, TrackType};
-use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
+use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
 
 use crate::buffer::DecodedBuffer;
@@ -142,18 +142,105 @@ pub fn decode_file_bounded(
     limit: DecodeLimit,
     progress: &mut dyn FnMut(f32) -> bool,
 ) -> Result<BoundedDecode, MediaError> {
+    check_limit(limit)?;
+    let file = File::open(path)?;
+    let len = file.metadata()?.len();
+    decode_prefix(path, file, len, limit, progress).map(|(prefix, _)| prefix)
+}
+
+fn check_limit(limit: DecodeLimit) -> Result<(), MediaError> {
     if limit.max_frames == 0 || limit.max_packets == 0 {
         return Err(MediaError::Unsupported(
             "decode limits must be non-zero".into(),
         ));
     }
-    let mut file = File::open(path)?;
-    let declared = declared_frames(&mut file, || !progress(0.))?;
-    file.rewind()?;
-    let mss = MediaSourceStream::new(Box::new(file), MediaSourceStreamOptions::default());
+    Ok(())
+}
+
+fn decode_prefix(
+    path: &Path,
+    mut source: impl MediaSource + 'static,
+    len: u64,
+    limit: DecodeLimit,
+    progress: &mut dyn FnMut(f32) -> bool,
+) -> Result<(BoundedDecode, bool), MediaError> {
+    let declared = declared_frames(&mut source, len, || !progress(0.))?;
+    source.rewind()?;
+    let mss = MediaSourceStream::new(Box::new(source), MediaSourceStreamOptions::default());
     let mut prefix = decode_stream(path, mss, Mode::Prefix(limit), progress)?;
     prefix.truncated |= declared.is_some_and(|n| n != prefix.audio.buffer.frames() as u64);
-    Ok(prefix)
+    let complete = declared.is_some() && !prefix.truncated;
+    Ok((prefix, complete))
+}
+
+/// Decode a browser prefix on a worker. Only `Some(hash)` authorizes caching
+/// full-source peaks: the digest covers the exact encoded bytes decoded, not
+/// necessarily the file now at `path`. Never associate it with a later open.
+///
+/// Files exceeding `max_snapshot_bytes` stream from the same open handle and
+/// return no digest. Zero disables snapshots. A limit hit or unknown frame
+/// count also yields transient audio only, even on apparent clean EOF.
+/// Snapshot capture uses the first half of progress; decode uses the rest.
+///
+/// # Errors
+/// As for [`decode_file_bounded`], plus non-regular files, failed snapshot
+/// allocation or a length change during capture. Returning false from
+/// `progress` cancels the operation without returning audio or a cache key.
+pub fn decode_file_bounded_verified(
+    path: &Path,
+    limit: DecodeLimit,
+    max_snapshot_bytes: u64,
+    progress: &mut dyn FnMut(f32) -> bool,
+) -> Result<(BoundedDecode, Option<blake3::Hash>), MediaError> {
+    check_limit(limit)?;
+    if !progress(0.) {
+        return Err(MediaError::Cancelled);
+    }
+    let mut file = File::open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(MediaError::Unsupported(
+            "expected a regular preview file".into(),
+        ));
+    }
+    let len = meta.len();
+    if max_snapshot_bytes == 0 || len > max_snapshot_bytes {
+        return decode_prefix(path, file, len, limit, progress).map(|(prefix, _)| (prefix, None));
+    }
+
+    let size = usize::try_from(len)
+        .map_err(|_| MediaError::Unsupported("preview snapshot too large".into()))?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(size)
+        .map_err(|_| MediaError::Unsupported("cannot allocate preview snapshot".into()))?;
+    let mut hash = blake3::Hasher::new();
+    while bytes.len() < size {
+        let start = bytes.len();
+        let count = (size - start).min(64 * 1024);
+        bytes.resize(start + count, 0);
+        file.read_exact(&mut bytes[start..])?;
+        hash.update(&bytes[start..]);
+        if !progress(0.5 * (bytes.len() as f64 / size as f64) as f32) {
+            return Err(MediaError::Cancelled);
+        }
+    }
+    if file.read(&mut [0])? != 0 {
+        return Err(MediaError::Corrupt("preview grew during capture".into()));
+    }
+    drop(file);
+    // A complete data chunk alone cannot vouch for a cut-off RIFF container.
+    let extent_matches = !bytes.starts_with(b"RIFF")
+        || bytes.get(4..8).is_some_and(|size| {
+            u64::from(u32::from_le_bytes([size[0], size[1], size[2], size[3]])) + 8 == len
+        });
+    let (prefix, complete) = decode_prefix(path, Cursor::new(bytes), len, limit, &mut |p| {
+        progress(0.5 + p * 0.5)
+    })?;
+    Ok((
+        prefix,
+        (complete && extent_matches).then(|| hash.finalize()),
+    ))
 }
 
 /// Browser-only native PCM policy. Never use a partial preview for import.
@@ -183,7 +270,8 @@ pub fn decode_preview(
     }
     let mut file = File::open(path)?;
     let declared = if mode == Preview::Loop {
-        let count = declared_frames(&mut file, || cancel.load(Ordering::Relaxed))?;
+        let len = file.metadata()?.len();
+        let count = declared_frames(&mut file, len, || cancel.load(Ordering::Relaxed))?;
         file.rewind()?;
         count
     } else {
@@ -203,10 +291,10 @@ pub fn decode_preview(
 // handle: a demuxer may clamp the WAV payload to the bytes actually present,
 // and track.num_frames can be an estimate or include lossy codec padding.
 fn declared_frames(
-    file: &mut File,
+    file: &mut (impl Read + Seek),
+    len: u64,
     mut cancelled: impl FnMut() -> bool,
 ) -> Result<Option<u64>, MediaError> {
-    let len = file.metadata()?.len();
     if len < 26 {
         return Ok(None);
     }

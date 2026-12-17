@@ -5,7 +5,10 @@ mod common;
 
 use common::TempDir;
 use rizz_fixtures::{WavFormat, dc, flac_bytes, noise, sine, wav_bytes, write_flac, write_wav};
-use rizz_media::{DecodeLimit, MediaError, MediaWarning, decode_file, decode_file_bounded};
+use rizz_media::{
+    DecodeLimit, MediaError, MediaWarning, decode_file, decode_file_bounded,
+    decode_file_bounded_verified,
+};
 
 /// Max allowed decode error for a format. Integer fixtures are quantized with
 /// full scale 2^(b-1)-1 while the decoder divides by 2^(b-1), so allow two
@@ -166,6 +169,113 @@ fn browser_packet_limit_cancellation_and_invalid_budgets_are_distinct() {
 }
 
 #[test]
+fn verified_prefix_aba_hash_and_pcm_come_from_the_same_snapshot() {
+    let dir = TempDir::new("verified-aba");
+    let path = dir.file("preview.wav");
+    let a = wav_bytes(&[dc(0.25, 4800)], 48_000, WavFormat::Float32).unwrap();
+    let b = wav_bytes(&[dc(-0.75, 4800)], 48_000, WavFormat::Float32).unwrap();
+    assert_eq!(a.len(), b.len());
+    let limit = DecodeLimit {
+        max_frames: 4801,
+        max_packets: 64,
+    };
+    for replace_path in [true, false] {
+        std::fs::write(&path, &a).unwrap();
+        let before = rizz_media::hash_file(&path).unwrap();
+        let mut updates = Vec::new();
+        let mut restored = false;
+        let (prefix, identity) =
+            decode_file_bounded_verified(&path, limit, b.len() as u64, &mut |p| {
+                if updates.is_empty() {
+                    // Substitute B before the worker opens the source.
+                    std::fs::write(&path, &b).unwrap();
+                } else if !restored && p >= 0.5 {
+                    // Restore A after capture, before declaration parsing/decoding.
+                    // Also cover in-place updates: pinning a handle alone is insufficient.
+                    if replace_path {
+                        std::fs::rename(&path, dir.file("moved.wav")).unwrap();
+                    }
+                    std::fs::write(&path, &a).unwrap();
+                    restored = true;
+                }
+                updates.push(p);
+                true
+            })
+            .unwrap();
+        assert!(restored && updates.is_sorted());
+        assert_eq!(updates.last(), Some(&1.));
+        assert_eq!(rizz_media::hash_file(&path).unwrap(), before);
+        assert_ne!(identity, Some(before));
+        assert_eq!(identity, Some(blake3::hash(&b)));
+        assert!(!prefix.truncated);
+        assert_eq!(prefix.audio.buffer.channel(0), dc(-0.75, 4800).as_slice());
+    }
+}
+
+#[test]
+fn verified_prefix_streams_over_budget_and_withholds_limited_identities() {
+    let dir = TempDir::new("verified-bounds");
+    let path = dir.file("preview.wav");
+    let bytes = wav_bytes(&[dc(0.25, 4800)], 48_000, WavFormat::Float32).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let len = bytes.len() as u64;
+    let limit = DecodeLimit {
+        max_frames: 4801,
+        max_packets: 64,
+    };
+    for (budget, frames, packets, truncated) in [
+        (0, 4801, 64, false),
+        (len - 1, 4801, 64, false),
+        (len - 1, 1000, 64, true),
+        (len, 4800, 64, true),
+        (len, 4801, 1, true),
+    ] {
+        let bounds = DecodeLimit {
+            max_frames: frames,
+            max_packets: packets,
+        };
+        let (prefix, identity) =
+            decode_file_bounded_verified(&path, bounds, budget, &mut |_| true).unwrap();
+        assert_eq!(identity, None);
+        assert_eq!(prefix.truncated, truncated);
+        let reference = decode_file_bounded(&path, bounds, &mut |_| true).unwrap();
+        assert_eq!(prefix.audio.buffer, reference.audio.buffer);
+    }
+    std::fs::write(&path, &bytes[..bytes.len() - 64]).unwrap();
+    assert!(matches!(
+        decode_file_bounded_verified(&path, limit, len, &mut |_| true),
+        Err(MediaError::Corrupt(_))
+    ));
+}
+
+#[test]
+fn verified_prefix_cancels_before_open_during_capture_and_during_decode() {
+    let dir = TempDir::new("verified-cancel");
+    let path = dir.file("preview.wav");
+    let limit = DecodeLimit {
+        max_frames: 96_001,
+        max_packets: 1024,
+    };
+    assert!(matches!(
+        decode_file_bounded_verified(&path, limit, 0, &mut |_| false),
+        Err(MediaError::Cancelled)
+    ));
+    write_wav(&path, &[dc(0.25, 96_000)], 48_000, WavFormat::Float32).unwrap();
+    for (budget, threshold) in [(1_000_000, 0.), (1_000_000, 0.5), (0, 0.)] {
+        let mut last = 0.;
+        let result = decode_file_bounded_verified(&path, limit, budget, &mut |p| {
+            last = p;
+            p <= threshold
+        });
+        assert!(matches!(result, Err(MediaError::Cancelled)));
+        assert!(last > threshold && last < 1.);
+        if budget > 0 && threshold == 0. {
+            assert!(last < 0.5, "cancellation must interrupt snapshot capture");
+        }
+    }
+}
+
+#[test]
 fn loop_preview_rejects_truncated_wav_but_a_six_second_prefix_still_plays() {
     use rizz_media::decode::{Preview, decode_preview};
     let dir = TempDir::new("loop-completion");
@@ -225,10 +335,18 @@ fn loop_preview_checks_flac_streaminfo_only_when_the_total_is_known() {
         short.truncated,
         "a complete packet is not a complete source"
     );
+    let verified =
+        || decode_file_bounded_verified(&path, bounds, 1_000_000, &mut |_| true).unwrap();
+    assert_eq!(verified().1, None);
+    std::fs::write(&path, &bytes).unwrap();
+    assert_eq!(verified().1, Some(blake3::hash(&bytes)));
     // Zero in the 36-bit STREAMINFO total means unknown, not empty.
     bytes[21] &= 0xf0;
     bytes[22..26].fill(0);
     std::fs::write(&path, bytes).unwrap();
+    let (unknown, identity) = verified();
+    assert_eq!(unknown.audio.buffer.frames(), 32_768);
+    assert_eq!(identity, None);
     let complete = decode_preview(&path, Preview::Loop, &cancel).unwrap();
     assert_eq!(complete.buffer.frames(), 32_768);
     assert_eq!(
