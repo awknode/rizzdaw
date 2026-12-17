@@ -200,16 +200,22 @@ def main() -> int:
     )
     parser.add_argument("--force", action="store_true", help="replace a non-generated output directory")
     args = parser.parse_args()
-    args.output = args.output.resolve()
+    # Make subprocess paths absolute without following output symlinks: replacing
+    # a symlink must never mean replacing the directory it points to.
+    args.output = Path(os.path.abspath(args.output))
     if args.parity_report:
-        args.parity_report = args.parity_report.resolve()
+        args.parity_report = Path(os.path.abspath(args.parity_report))
     if args.third_party_notices:
-        args.third_party_notices = args.third_party_notices.resolve()
+        args.third_party_notices = Path(os.path.abspath(args.third_party_notices))
 
     supplied = {"linux": args.linux, "windows": args.windows}
     supplied = {platform: path for platform, path in supplied.items() if path}
     if not supplied:
         parser.error("supply at least one of --linux or --windows")
+
+    if args.output.is_symlink():
+        print(f"refusing to replace symlink output directory: {args.output}", file=sys.stderr)
+        return 2
 
     if args.output.exists() and not args.force and not (args.output / ".forge-vst3-package-output").exists():
         print(
