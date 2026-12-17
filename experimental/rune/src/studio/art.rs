@@ -1282,17 +1282,39 @@ impl Palette {
                 // undoable trim command on release.
                 if cw >= 24. * u && editable {
                     let grip = (8. * u).min(cw * 0.25);
+                    let clip_name = c.name().to_owned();
+                    let clip_row = i;
+                    let clip_index = j;
                     for (edge, suffix, edge_x) in [
                         (rizz_core::edit::TrimEdge::Start, "start", 0.),
                         (rizz_core::edit::TrimEdge::End, "end", cw - grip),
                     ] {
+                        // Names must stay unique across clips that share a
+                        // title: position text disambiguates them in the
+                        // accessibility tree.
+                        let grip_name = format!(
+                            "Trim {} of {}: {}, bar {:.2}",
+                            if suffix == "start" { "start" } else { "end" },
+                            t.name(),
+                            clip_name,
+                            1. + c.start().get() as f32 / BAR
+                        );
                         item = item.child(
                             el().key(format!("trim-clip-{}-{suffix}", c.id()))
                                 .absolute(edge_x, 0.)
                                 .size(grip, ch)
                                 .hit()
                                 .cursor(rune::Cursor::ResizeEw)
-                                .a11y_hidden()
+                                .role("button")
+                                .label(format!(
+                                    "{grip_name}. Drag horizontally to resize the clip edge."
+                                ))
+                                .focusable(false)
+                                .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+                                    s.select_clip(clip_row, clip_index);
+                                    tx.instant();
+                                    tx.focus("arrangement", false);
+                                })
                                 .pointer_buttons([rune::PointerButton::Primary])
                                 .on_drag(move |s: &mut Studio, d, tx| {
                                     tx.instant();
@@ -2077,6 +2099,47 @@ mod tests {
         rt.secondary_down(x, y);
         rt.secondary_up(x, y);
         rt.frame(0.016);
+    }
+
+    #[test]
+    fn trim_grips_are_named_accessible_nonfocusable_buttons() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        let clips: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| {
+                e.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("clip-") && !k.contains("trim"))
+                    && !e.exiting
+                    && e.rect[2] > 30.
+            })
+            .collect();
+        assert!(!clips.is_empty(), "wide fixture clips exist");
+        let elements = rt.elements();
+        let mut names = std::collections::HashSet::new();
+        for clip in &clips {
+            let id = clip.key.as_deref().unwrap().trim_start_matches("clip-");
+            for suffix in ["start", "end"] {
+                let key = format!("trim-clip-{id}-{suffix}");
+                let Some(grip) = elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key.as_str()))
+                else {
+                    continue;
+                };
+                assert!(!grip.focusable, "{key} must stay out of the tab order");
+                let name = grip.label.clone().unwrap_or_default();
+                assert!(
+                    name.contains("Trim") && name.contains("bar"),
+                    "{key} carries a descriptive unique name, got {name:?}"
+                );
+                assert!(names.insert(name), "grip names must be unique");
+            }
+        }
+        assert!(!names.is_empty(), "at least one grip is exposed");
+        Ok(())
     }
 
     #[test]
