@@ -214,9 +214,7 @@ Implemented and covered by the embedded host harness:
   reconfiguration of one instance;
 - multiple independent instances;
 - self-contained session patch/parameter save and reload, including renamed-or-
-  removed preset references, exact wavetable table IDs plus content
-  fingerprints, and rejection of invalid/oversized or fingerprint-mismatched
-  state;
+  removed preset references and rejection of invalid/oversized state;
 - immutable `IUnitInfo` factory program-list exposure and controller-thread
   program selection through prepared patch replacement;
 - no allocator calls in the guarded audio callback;
@@ -238,21 +236,13 @@ Not complete; these remain release blockers or later-milestone items:
 - structural patch controls are not continuous host automation yet; patch
   replacement uses prepared off-thread swaps, but structural control transitions
   still need a reviewed parameter contract;
+- session state stores self-contained patch JSON and exact table IDs, but does
+  not yet version/fingerprint wavetable recipe resources strongly enough to
+  prove identical restoration after a future recipe revision;
 - the Windows x64 GNU cross-build compiles and is staged, but no Windows host
   has loaded or executed it; MSVC build, signing, packaging, performance
   measurement and release documentation are not done; macOS is not built;
 - CLAP feasibility/implementation has not started.
-
-## Session resource identity
-
-Session state remains self-contained patch JSON plus exact stable host parameter
-values. For each oscillator table reference it also records the durable recipe
-ID and the canonical `Bank::fingerprint()` of the source wavetable frames.
-States written before that field existed remain loadable through the immutable
-table IDs. When fingerprints are present, a mismatch rejects the state rather
-than silently restoring different audio after a future recipe revision; a
-deliberate recipe revision therefore needs an explicit migration decision and
-tests instead of invisible sonic drift.
 
 ## Editor adapter boundary
 

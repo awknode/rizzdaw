@@ -830,16 +830,6 @@ fn session_state_round_trip_preserves_patch_and_parameters() {
         assert_eq!(ctrl.setParamNormalized(ID_FILTER1_CUTOFF, 0.25), kResultOk);
         assert_eq!(ctrl.setParamNormalized(ID_BEND, 0.75), kResultOk);
         assert_eq!(c.getState(ptr), kResultOk);
-        let saved: serde_json::Value = serde_json::from_slice(&stream.bytes.borrow()).unwrap();
-        let tables = saved["tables"].as_object().unwrap();
-        assert_eq!(tables.len(), 2);
-        for key in ["osc1.table", "osc2.table"] {
-            let entry = tables[key].as_object().unwrap();
-            assert!(!entry["id"].as_str().unwrap().is_empty());
-            let fingerprint = entry["fingerprint"].as_str().unwrap();
-            assert_eq!(fingerprint.len(), 64);
-            assert!(fingerprint.chars().all(|c| c.is_ascii_hexdigit()));
-        }
         assert_eq!(ctrl.setParamNormalized(ID_FILTER1_CUTOFF, 0.8), kResultOk);
         assert_eq!(ctrl.setParamNormalized(ID_BEND, 0.5), kResultOk);
         stream.position.set(0);
@@ -940,23 +930,6 @@ fn invalid_session_state_is_rejected_without_replacing_current_patch() {
             .extend_from_slice(vec![b'x'; 160_000].as_slice());
         let ptr = stream.as_com_ref::<IBStream>().unwrap().as_ptr();
         assert_eq!(ctrl.setComponentState(ptr), kResultFalse);
-        assert_eq!(ctrl.getParamNormalized(ID_FILTER1_CUTOFF), 0.25);
-
-        // A fingerprinted state whose recipe content no longer matches the
-        // durable table ID must not silently restore different wavetable audio.
-        let valid = ComWrapper::new(Stream::new());
-        let valid_ptr = valid.as_com_ref::<IBStream>().unwrap().as_ptr();
-        assert_eq!(c.getState(valid_ptr), kResultOk);
-        let mut saved: serde_json::Value = serde_json::from_slice(&valid.bytes.borrow()).unwrap();
-        saved["tables"]["osc1.table"]["fingerprint"] =
-            serde_json::json!("0000000000000000000000000000000000000000000000000000000000000000");
-        let tampered = ComWrapper::new(Stream::new());
-        tampered
-            .bytes
-            .borrow_mut()
-            .extend_from_slice(serde_json::to_string(&saved).unwrap().as_bytes());
-        let tampered_ptr = tampered.as_com_ref::<IBStream>().unwrap().as_ptr();
-        assert_eq!(ctrl.setComponentState(tampered_ptr), kResultFalse);
         assert_eq!(ctrl.getParamNormalized(ID_FILTER1_CUTOFF), 0.25);
         assert_eq!(c.terminate(), kResultOk);
     }
