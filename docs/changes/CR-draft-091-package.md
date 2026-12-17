@@ -18,6 +18,12 @@ Forge, modulation and Listen. The screenshot pass cannot catch these.
 Built-in style IDs work without disk packs, but the documented directory-based
 `style --check` and `style --generate` commands need actual files.
 
+Release Engineering's baseline audit of the released 0.9.0 ZIP also found the
+factory source generators `examples/factory/generate.py`, `score.py` and
+`sound.py` in the user package. They are development inputs, require
+`numpy`/`scipy`, and must not carry forward. See
+`docs/evidence/091-release-tree-audit.md`.
+
 ## New behaviour
 
 In the full package branch of `scripts/package.ps1`, retain existing contents
@@ -38,10 +44,14 @@ and add the following tracked inputs at their repository-relative paths:
 Create parent directories and fail on missing inputs. Keep the CLI beside
 the desktop executable for first-run and browser creation. Keep the tracked
 factory catalogue and media; Forge presets already compile into the binaries
-via `crates/rizz-dsp/src/forge/presets/mod.rs`. Do not copy source generators,
-local renders, caches or developer evidence. Mark repository-only references
-as such in release copy; review Forge's development-preview wording and use
-the extracted root as the example working directory.
+via `crates/rizz-dsp/src/forge/presets/mod.rs`. When copying the tracked
+factory tree, explicitly exclude `examples/factory/generate.py`,
+`examples/factory/score.py` and `examples/factory/sound.py`. Do not copy style
+generators/checkers/tests (`examples/styles/*.py` and
+`examples/styles/dubstep/*.py`), other source generators, local renders,
+caches or developer evidence. Mark repository-only references as such in
+release copy; review Forge's development-preview wording and use the extracted
+root as the example working directory.
 
 ## Affected crates and tasks
 
@@ -51,7 +61,9 @@ and publication stay with the integrator.
 
 ## Compatibility impact
 
-Additive package contents only. No source, serialization or file-format
+Mostly additive package contents. The removal of development-only factory
+generator scripts changes payload composition but not application behavior;
+those scripts are not runtime assets. No source, serialization or file-format
 change; no persistence migration (R-FILE-04). Preserve `-NoticesOnly`.
 
 ## Checks to rerun
@@ -63,7 +75,13 @@ change; no persistence migration (R-FILE-04). Preserve `-NoticesOnly`.
    (Windows: `py -3 -B docs/handoff/check_091_assets.py <extracted-root>`).
    Use Python 3.10+. The root contains `docs/` and `examples/`. Exit 0 means
    the asset checks passed, 1 indicates asset failures, 2 invalid invocation.
-3. For a trusted extraction, run `py -3 -B docs/handoff/smoke_091_cli.py <extracted-root>`
+3. Run `python3 -B docs/handoff/audit_release_tree.py <extracted-root-or-zip> --profile rizzdaw-0.9.1 --json <evidence-json>`
+   (Windows: use `py -3 -B`).
+   Exit 0 means the inventory/contamination audit passed. It must not report
+   source generators, test tools, caches, credentials, developer paths,
+   internal evidence trees or build artifacts. Retain the machine-readable
+   inventory and executable hashes with the release evidence.
+4. For a trusted extraction, run `py -3 -B docs/handoff/smoke_091_cli.py <extracted-root>`
    from the checkout with Python 3.12+ (extensible PCM support). This runs
    the asset checks and requires distinct desktop and CLI executables beside
    each other (x64 PE on Windows, executable x86-64 ELF on Linux). Retain
@@ -79,7 +97,7 @@ change; no persistence migration (R-FILE-04). Preserve `-NoticesOnly`.
    64- and 4096-frame blocks produce identical stereo PCM distinct from
    the starter song. Retain the printed executable and audio hashes. Use
    `--expect-version 0.9.0` only for a pre-bump development build.
-4. Smoke-test the desktop's factory samples, Forge audition and first-run
+5. Smoke-test the desktop's factory samples, Forge audition and first-run
    creation without the source tree on the target.
 
 The static asset checker covers 19 release-relevant guides and their direct inline local

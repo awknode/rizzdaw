@@ -1,0 +1,1133 @@
+{
+  "schema_version": 1,
+  "release": {
+    "version": "0.9.1",
+    "status": "in_progress",
+    "generated_utc": "2026-12-17T18:41:43Z",
+    "baseline_version": "0.9.0",
+    "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
+    "candidate_source_revision": null,
+    "candidate_tree": null,
+    "intended_frontend": "Pending — Windows integrator decision; Rune is a candidate input but no release frontend is selected",
+    "supported_operating_systems": [
+      "Windows 10/11 x64 — intended packaged target, verification pending",
+      "Linux x86-64 — tested from source, not a packaged verified 0.9.1 target",
+      "macOS — unsupported"
+    ],
+    "build_toolchain": [
+      "Rust 1.100.1 pinned by rust-toolchain.toml",
+      "Windows x64 MSVC for native release verification",
+      "Linux x86-64 GNU for platform-independent release-engineering checks",
+      "Python 3.12+ for smoke/compatibility checks"
+    ]
+  },
+  "ownership": [
+    {
+      "role": "Windows integrator",
+      "status": "active",
+      "responsibilities": [
+        "release frontend and candidate selection",
+        "workspace version and root/package-script integration",
+        "native packaging, signing, tagging and publication authority",
+        "interactive desktop and physical-device checks"
+      ],
+      "evidence": [
+        {
+          "label": "0.9.1 ownership map",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/blob/task/091-team-handoff/docs/handoff/091-ownership.md"
+        }
+      ]
+    },
+    {
+      "role": "Linux coordinator",
+      "status": "active",
+      "responsibilities": [
+        "shared runtime, engine, persistence and Linux integration",
+        "worker coordination and cross-component review"
+      ],
+      "evidence": [
+        {
+          "label": "Linux coordinator assignment",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7816351101"
+        }
+      ]
+    },
+    {
+      "role": "Windows Verification Agent",
+      "status": "active",
+      "responsibilities": [
+        "independent native MSVC verification",
+        "isolated combined-candidate runs",
+        "actual Windows package and plugin execution evidence"
+      ],
+      "evidence": [
+        {
+          "label": "Windows Verification queue claim",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816605072"
+        }
+      ]
+    },
+    {
+      "role": "Release Engineering Agent",
+      "status": "active",
+      "responsibilities": [
+        "single readiness report and machine-readable manifest",
+        "package inventory, contamination audit, dependency/license inventory",
+        "compatibility and clean-install evidence coordination",
+        "release notes and distribution automation",
+        "separate Forge VST3 distribution requirements"
+      ],
+      "evidence": [
+        {
+          "label": "Release Engineering introduction",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816549827"
+        },
+        {
+          "label": "Release Engineering transfer confirmation",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816602685"
+        }
+      ]
+    },
+    {
+      "role": "Forge Plugin Agent",
+      "status": "active",
+      "responsibilities": [
+        "VST3 adapter, ABI, stable host IDs, gestures, state, lifecycle, RT behavior and parity"
+      ],
+      "evidence": [
+        {
+          "label": "Forge Plugin acknowledgement",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7816369447"
+        }
+      ]
+    },
+    {
+      "role": "Shared Forge Interface Agent",
+      "status": "active",
+      "responsibilities": [
+        "reusable Forge visual controls and interaction tests",
+        "host-independent harness evidence until editor embedding exists"
+      ],
+      "evidence": [
+        {
+          "label": "Shared Forge Interface acknowledgement",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816542781"
+        }
+      ]
+    }
+  ],
+  "source_inputs": [
+    {
+      "id": "control-v090",
+      "title": "Released 0.9.0 compatibility control",
+      "status": "passed",
+      "owner": "Release Engineering Agent",
+      "branch_revision": "v0.9.0 · 745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
+      "include_decision": "Compatibility control only",
+      "evidence": [
+        {
+          "label": "0.9.0 GitHub release",
+          "type": "artifact",
+          "url": "https://github.com/mojomast/rizzdaw/releases/tag/v0.9.0"
+        },
+        {
+          "label": "0.9.1 project-compatibility evidence",
+          "type": "repository",
+          "path": "docs/evidence/091-project-compat.md"
+        }
+      ]
+    },
+    {
+      "id": "linux-preview-nl1",
+      "title": "Published Linux NL1 preview",
+      "status": "passed",
+      "owner": "Linux coordinator",
+      "branch_revision": "preview/next-level-nl1 · 405340f3e6e8101263a3b70c8591ad6bb5bd4bd8",
+      "include_decision": "Pending Windows integrator candidate decision",
+      "evidence": [
+        {
+          "label": "43/43 Linux stages at 405340f3",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7793563576"
+        }
+      ]
+    },
+    {
+      "id": "windows-rune-nl1",
+      "title": "Windows combined Rune integration branch",
+      "status": "in_progress",
+      "owner": "Windows integrator",
+      "branch_revision": "task/windows-rune-nl1 · 5b9f46a3e8facb5179913a9ed7011530ae92d753",
+      "include_decision": "Pending; frontend and candidate revision not selected",
+      "evidence": [
+        {
+          "label": "tree_check remediation at a34b1316",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816509366"
+        },
+        {
+          "label": "Rune branch integrated in ownership map",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/blob/task/091-team-handoff/docs/handoff/091-ownership.md"
+        }
+      ]
+    },
+    {
+      "id": "package-assets-091",
+      "title": "Package content CR and asset/smoke checkers",
+      "status": "passed",
+      "owner": "Release Engineering Agent",
+      "branch_revision": "task/091-package-assets · 3c96efe341df55b72b0732dbd0b4313ab8b87584",
+      "include_decision": "Accepted as release-engineering input; integrator approval still required for package script changes",
+      "evidence": [
+        {
+          "label": "packaging handoff",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7812672292"
+        },
+        {
+          "label": "transfer confirmation",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816602685"
+        }
+      ]
+    },
+    {
+      "id": "project-compat-091",
+      "title": "0.9.0 to 0.9.1 project-compatibility checker",
+      "status": "passed",
+      "owner": "Release Engineering Agent",
+      "branch_revision": "task/091-project-compat · 844703e15c632d7dabd25f36e5a070ba52aa088c",
+      "include_decision": "Accepted as release-engineering input",
+      "evidence": [
+        {
+          "label": "compatibility and clean-install handoff",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7813490841"
+        },
+        {
+          "label": "Linux compatibility evidence",
+          "type": "repository",
+          "path": "docs/evidence/091-project-compat.md"
+        }
+      ]
+    },
+    {
+      "id": "forge-save-as-091",
+      "title": "Forge Save As and Collect fixes",
+      "status": "in_progress",
+      "owner": "Linux coordinator",
+      "branch_revision": "task/091-forge-save-as · bcaeda37fe6094c17160997471f6858061c53f94",
+      "include_decision": "Expected release input; final integration decision pending",
+      "evidence": [
+        {
+          "label": "Windows cloud scripted 3/3 result",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7815916280"
+        }
+      ]
+    },
+    {
+      "id": "transport-recovery-091",
+      "title": "Transport recovery across device-rate replacement",
+      "status": "in_progress",
+      "owner": "Linux coordinator",
+      "branch_revision": "task/091-transport-recovery · 3c40147587ab542ff9183dd1e73e3717b0cb7f62",
+      "include_decision": "Expected release input; final integration decision pending",
+      "evidence": [
+        {
+          "label": "expanded transport verification request",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7815896280"
+        },
+        {
+          "label": "Windows Verification claim",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816605072"
+        }
+      ]
+    },
+    {
+      "id": "forge-plugin-vst3",
+      "title": "Independent Forge VST3 adapter",
+      "status": "in_progress",
+      "owner": "Forge Plugin Agent",
+      "branch_revision": "task/forge-plugin · 993188038bd6e1fd5c6608897a7f63f7b0e0e713",
+      "include_decision": "Not a RizzDAW 0.9.1 dependency; independent future distribution track",
+      "evidence": [
+        {
+          "label": "Forge VST3 PR",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/6"
+        },
+        {
+          "label": "Forge plugin integration contract",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
+        }
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "artifact-090-windows-zip",
+      "title": "Released rizzdaw-0.9.0-windows-x64.zip baseline",
+      "status": "passed",
+      "owner": "Windows integrator",
+      "sha256": "657779a9fe83549ad8e3fd63e00fe8828c82ebb4d1a13cd854d485f7c54d7592",
+      "evidence": [
+        {
+          "label": "0.9.0 release assets",
+          "type": "artifact",
+          "url": "https://github.com/mojomast/rizzdaw/releases/tag/v0.9.0"
+        },
+        {
+          "label": "local release-tree audit",
+          "type": "local",
+          "path": "docs/handoff/audit_release_tree.py"
+        }
+      ]
+    },
+    {
+      "id": "artifact-091-windows-zip",
+      "title": "Candidate rizzdaw-0.9.1-windows-x64.zip",
+      "status": "pending",
+      "owner": "Windows integrator",
+      "sha256": null,
+      "evidence": []
+    },
+    {
+      "id": "artifact-091-sha256sums",
+      "title": "Candidate SHA256SUMS.txt",
+      "status": "pending",
+      "owner": "Windows integrator",
+      "sha256": null,
+      "evidence": []
+    },
+    {
+      "id": "artifact-091-executables",
+      "title": "Candidate rizzdaw.exe and rizzdaw-cli.exe pair",
+      "status": "pending",
+      "owner": "Windows integrator",
+      "sha256": null,
+      "evidence": []
+    }
+  ],
+  "artifact_requirements": [
+    {
+      "id": "artifact-desktop-cli",
+      "title": "Desktop and CLI executables are present, distinct and executable from the same directory",
+      "gate_type": "existing_gate",
+      "status": "pending",
+      "owner": "Windows integrator",
+      "evidence": [
+        {
+          "label": "0.9.0 install contract",
+          "type": "artifact",
+          "url": "https://github.com/mojomast/rizzdaw/releases/tag/v0.9.0"
+        }
+      ]
+    },
+    {
+      "id": "artifact-licenses-notices",
+      "title": "LICENSE-MIT, LICENSE-APACHE and complete THIRD_PARTY_LICENSES.md are shipped",
+      "gate_type": "existing_gate",
+      "status": "pending",
+      "owner": "Windows integrator",
+      "evidence": [
+        {
+          "label": "packaging workflow",
+          "type": "repository",
+          "path": "docs/packaging.md"
+        }
+      ]
+    },
+    {
+      "id": "artifact-runtime-independence",
+      "title": "Packaged applications operate independently of the development checkout",
+      "gate_type": "existing_gate",
+      "status": "pending",
+      "owner": "Windows Verification Agent",
+      "evidence": [
+        {
+          "label": "0.9.1 ownership map package extraction requirement",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/blob/task/091-team-handoff/docs/handoff/091-ownership.md"
+        }
+      ]
+    },
+    {
+      "id": "artifact-factory-presets",
+      "title": "Factory catalogue, media, presets, templates and example projects are complete",
+      "gate_type": "existing_gate",
+      "status": "in_progress",
+      "owner": "Release Engineering Agent",
+      "evidence": [
+        {
+          "label": "asset checker",
+          "type": "repository",
+          "path": "docs/handoff/check_091_assets.py"
+        },
+        {
+          "label": "package handoff reports 303 factory paths checked in a Git export",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7812672292"
+        }
+      ]
+    },
+    {
+      "id": "artifact-forge-styles-schemas",
+      "title": "Forge resources, Prism Relay, minimal/dubstep style definitions, six schemas and linked guides are packaged",
+      "gate_type": "recommendation",
+      "status": "in_progress",
+      "owner": "Windows integrator",
+      "evidence": [
+        {
+          "label": "draft packaging CR",
+          "type": "repository",
+          "path": "docs/changes/CR-draft-091-package.md"
+        }
+      ]
+    },
+    {
+      "id": "artifact-no-dev-content",
+      "title": "No source generators, test tools, caches, renders, developer paths, credentials or internal-only evidence are distributed",
+      "gate_type": "recommendation",
+      "status": "failed",
+      "owner": "Windows integrator",
+      "evidence": [
+        {
+          "label": "local audit of released 0.9.0 ZIP",
+          "type": "local",
+          "path": "docs/evidence/091-release-tree-audit.md"
+        }
+      ]
+    },
+    {
+      "id": "artifact-version-consistency",
+      "title": "Workspace, CLI, desktop, release notes, manifest and archive names all report 0.9.1",
+      "gate_type": "existing_gate",
+      "status": "failed",
+      "owner": "Windows integrator",
+      "evidence": [
+        {
+          "label": "workspace inputs still at 0.9.0",
+          "type": "local",
+          "reference": "git grep of Cargo.toml on preview, windows-rune and package branches"
+        },
+        {
+          "label": "smoke checker expects 0.9.1",
+          "type": "repository",
+          "path": "docs/handoff/smoke_091_cli.py"
+        }
+      ]
+    },
+    {
+      "id": "artifact-checksums",
+      "title": "ZIP, executables and verification manifests have retained SHA-256 checksums",
+      "gate_type": "existing_gate",
+      "status": "pending",
+      "owner": "Release Engineering Agent",
+      "evidence": [
+        {
+          "label": "0.9.0 SHA256SUMS asset",
+          "type": "artifact",
+          "url": "https://github.com/mojomast/rizzdaw/releases/tag/v0.9.0"
+        }
+      ]
+    },
+    {
+      "id": "artifact-config-defaults",
+      "title": "No developer-specific configuration or user data is included; first-run defaults are created outside the package",
+      "gate_type": "recommendation",
+      "status": "in_progress",
+      "owner": "Release Engineering Agent",
+      "evidence": [
+        {
+          "label": "release tree auditor contamination checks",
+          "type": "repository",
+          "path": "docs/handoff/audit_release_tree.py"
+        }
+      ]
+    }
+  ],
+  "verification_requirements": [
+    {
+      "id": "verify-windows-full-gate",
+      "title": "Full native Windows repository gate passes on the selected candidate",
+      "gate_type": "existing_gate",
+      "status": "pending",
+      "owner": "Windows Verification Agent",
+      "evidence": [
+        {
+          "label": "required gate in Windows verification guide",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/blob/23ace27e9bb7c2f52fcb9fc8d65970cfefa3d063/docs/handoff/windows-verification.md"
+        }
+      ]
+    },
+    {
+      "id": "verify-fault-injection",
+      "title": "rizz-persist fault-injection suite passes separately on native Windows",
+      "gate_type": "existing_gate",
+      "status": "pending",
+      "owner": "Windows Verification Agent",
+      "evidence": [
+        {
+          "label": "required separate fault-injection run",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/blob/23ace27e9bb7c2f52fcb9fc8d65970cfefa3d063/docs/handoff/windows-verification.md"
+        }
+      ]
+    },
+    {
+      "id": "verify-assets-extracted",
+      "title": "check_091_assets.py passes against the exact extracted candidate ZIP",
+      "gate_type": "recommendation",
+      "status": "pending",
+      "owner": "Windows Verification Agent",
+      "evidence": [
+        {
+          "label": "checker ready but release ZIP pending",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7812672292"
+        }
+      ]
+    },
+    {
+      "id": "verify-clean-install-smoke",
+      "title": "smoke_091_cli.py passes from a fresh extraction outside the checkout with version 0.9.1",
+      "gate_type": "recommendation",
+      "status": "pending",
+      "owner": "Windows Verification Agent",
+      "evidence": [
+        {
+          "label": "smoke checker handoff",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7813490841"
+        }
+      ]
+    },
+    {
+      "id": "verify-cross-version-compat",
+      "title": "check_091_compat.py passes on Windows using the released 0.9.0 CLI and candidate CLI on one host",
+      "gate_type": "recommendation",
+      "status": "pending",
+      "owner": "Windows Verification Agent",
+      "evidence": [
+        {
+          "label": "Linux 14/14 WAV-pair result; native Windows remains open",
+          "type": "repository",
+          "path": "docs/evidence/091-project-compat.md"
+        }
+      ]
+    },
+    {
+      "id": "verify-transport-recovery",
+      "title": "Expanded transport recovery pin passes 17/17 on native Windows MSVC",
+      "gate_type": "existing_gate",
+      "status": "in_progress",
+      "owner": "Windows Verification Agent",
+      "evidence": [
+        {
+          "label": "expanded transport request",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7815896280"
+        },
+        {
+          "label": "Windows Verification claim",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816605072"
+        }
+      ]
+    },
+    {
+      "id": "verify-save-collect-interactive",
+      "title": "Interactive moved-project, Save As, Collect, Undo/Redo, offline-media and trusted-open checks pass on Windows desktop",
+      "gate_type": "existing_gate",
+      "status": "pending",
+      "owner": "Windows integrator",
+      "evidence": [
+        {
+          "label": "scripted 3/3 passed but manual sequence remains open",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7815916280"
+        }
+      ]
+    },
+    {
+      "id": "verify-physical-audio",
+      "title": "Physical device-rate switching, Stop during verification, reconnect, playback and rollback limitations are exercised on hardware",
+      "gate_type": "existing_gate",
+      "status": "pending",
+      "owner": "Windows integrator",
+      "evidence": [
+        {
+          "label": "manual checks retained by Windows integrator",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/blob/task/091-team-handoff/docs/handoff/091-ownership.md"
+        }
+      ]
+    },
+    {
+      "id": "verify-windows-gpu-snapshots",
+      "title": "Seven Windows GPU snapshot differences are resolved or explicitly accepted by the owner",
+      "gate_type": "existing_gate",
+      "status": "blocked",
+      "owner": "Windows integrator",
+      "evidence": [
+        {
+          "label": "ownership map records seven open Windows GPU differences",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/blob/task/091-team-handoff/docs/handoff/091-ownership.md"
+        }
+      ]
+    },
+    {
+      "id": "verify-desktop-launch",
+      "title": "Desktop launches from the extracted package without the source checkout, including factory samples, Forge audition and first-run creation",
+      "gate_type": "existing_gate",
+      "status": "pending",
+      "owner": "Windows integrator",
+      "evidence": [
+        {
+          "label": "desktop smoke requirement in packaging CR",
+          "type": "repository",
+          "path": "docs/changes/CR-draft-091-package.md"
+        }
+      ]
+    },
+    {
+      "id": "verify-upgrade-rollback",
+      "title": "Upgrade and safe-rollback behavior is documented with tested limitations",
+      "gate_type": "recommendation",
+      "status": "pending",
+      "owner": "Release Engineering Agent",
+      "evidence": []
+    },
+    {
+      "id": "verify-release-notes",
+      "title": "Release notes and known limitations are generated only from verified changes and evidence",
+      "gate_type": "recommendation",
+      "status": "in_progress",
+      "owner": "Release Engineering Agent",
+      "evidence": [
+        {
+          "label": "this readiness manifest",
+          "type": "repository",
+          "path": "docs/handoff/091-readiness.json"
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "id": "dep-cargo-deny",
+      "title": "cargo deny licenses, advisories, bans and sources pass for the selected candidate",
+      "gate_type": "existing_gate",
+      "status": "in_progress",
+      "owner": "Windows Verification Agent",
+      "evidence": [
+        {
+          "label": "Linux preview reported dependency checks passed",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7793563576"
+        },
+        {
+          "label": "deny policy",
+          "type": "repository",
+          "path": "deny.toml"
+        }
+      ]
+    },
+    {
+      "id": "dep-cargo-about",
+      "title": "cargo about notices cover the shipping dependency graph and required crates",
+      "gate_type": "existing_gate",
+      "status": "pending",
+      "owner": "Windows integrator",
+      "evidence": [
+        {
+          "label": "package script notice generation",
+          "type": "repository",
+          "path": "scripts/package.ps1"
+        }
+      ]
+    },
+    {
+      "id": "dep-bundled-assets",
+      "title": "Inter, JetBrains Mono and Lucide notices remain bundled and complete",
+      "gate_type": "existing_gate",
+      "status": "pending",
+      "owner": "Windows integrator",
+      "evidence": [
+        {
+          "label": "package script bundled asset notices",
+          "type": "repository",
+          "path": "scripts/package.ps1"
+        }
+      ]
+    },
+    {
+      "id": "dep-mpl-source",
+      "title": "MPL-2.0 source-availability and unmodified-dependency obligations are reviewed before distribution",
+      "gate_type": "recommendation",
+      "status": "pending",
+      "owner": "Release Engineering Agent",
+      "evidence": [
+        {
+          "label": "packaging documentation MPL review instruction",
+          "type": "repository",
+          "path": "docs/packaging.md"
+        }
+      ]
+    },
+    {
+      "id": "dep-vst3-trademark-license",
+      "title": "Future Forge VST3 distribution includes Steinberg/license/trademark review and required notices",
+      "gate_type": "recommendation",
+      "status": "in_progress",
+      "owner": "Forge Plugin Agent",
+      "evidence": [
+        {
+          "label": "Forge plugin dependency decision",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
+        }
+      ]
+    }
+  ],
+  "known_defects": [
+    {
+      "id": "defect-factory-generators-in-090-package",
+      "title": "Released 0.9.0 ZIP includes examples/factory/generate.py, score.py and sound.py source generators",
+      "gate_type": "recommendation",
+      "status": "failed",
+      "owner": "Windows integrator",
+      "impact": "Ships development-only generator code and unnecessary scipy/numpy assumptions in the user package; must not carry forward into 0.9.1",
+      "evidence": [
+        {
+          "label": "local audit of released 0.9.0 ZIP",
+          "type": "local",
+          "path": "docs/evidence/091-release-tree-audit.md"
+        }
+      ]
+    },
+    {
+      "id": "defect-package-missing-091-content",
+      "title": "Current packaging script omits 0.9.1 Forge/routing/modulation/listen guides, six schemas, Prism Relay and style packs",
+      "gate_type": "recommendation",
+      "status": "failed",
+      "owner": "Windows integrator",
+      "impact": "Offline help and documented CLI examples are incomplete in the proposed candidate content",
+      "evidence": [
+        {
+          "label": "draft packaging CR old/new behavior",
+          "type": "repository",
+          "path": "docs/changes/CR-draft-091-package.md"
+        }
+      ]
+    },
+    {
+      "id": "defect-version-not-bumped",
+      "title": "Candidate input branches still report workspace version 0.9.0",
+      "gate_type": "existing_gate",
+      "status": "failed",
+      "owner": "Windows integrator",
+      "impact": "The 0.9.1 smoke checker rejects the candidate CLI before a version bump",
+      "evidence": [
+        {
+          "label": "package handoff notes pre-bump version failure",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7813490841"
+        }
+      ]
+    },
+    {
+      "id": "defect-rune-focus-budget",
+      "title": "Rune Arrange focus budget exceeds 24 stops in some sessions and Notes traversal needs verification",
+      "gate_type": "existing_gate",
+      "status": "in_progress",
+      "owner": "Windows integrator",
+      "impact": "Conditional release defect if Rune is selected as the 0.9.1 frontend",
+      "evidence": [
+        {
+          "label": "Windows tree_check remediation and remaining structural failure",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816509366"
+        },
+        {
+          "label": "Linux independent Notes/Arrange probe",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816464593"
+        }
+      ]
+    },
+    {
+      "id": "defect-windows-gpu-diffs",
+      "title": "Seven Windows GPU snapshot differences remain open",
+      "gate_type": "existing_gate",
+      "status": "blocked",
+      "owner": "Windows integrator",
+      "impact": "Blocks visual acceptance of the NL1 candidate unless fixed or explicitly accepted",
+      "evidence": [
+        {
+          "label": "ownership map open GPU differences",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/blob/task/091-team-handoff/docs/handoff/091-ownership.md"
+        }
+      ]
+    },
+    {
+      "id": "defect-forge-msvc-prior-compile",
+      "title": "Earlier Forge VST3 combined pin failed MSVC test compilation with six E0308 errors and zero tests executed",
+      "gate_type": "informational",
+      "status": "in_progress",
+      "owner": "Forge Plugin Agent",
+      "impact": "Does not block RizzDAW 0.9.1 unless the integrator includes Forge VST3; native verification of fixed pin is in progress",
+      "evidence": [
+        {
+          "label": "original zero-test MSVC failure",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7815977755"
+        },
+        {
+          "label": "Windows Verification claim for fixed pin",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7816605423"
+        }
+      ]
+    }
+  ],
+  "deferred_features": [
+    {
+      "id": "deferred-additional-genres",
+      "title": "Additional genre packs and their listening/capture work",
+      "gate_type": "informational",
+      "status": "explicitly_deferred",
+      "owner": "Linux coordinator",
+      "reason": "Owner priority change: preserve G2-G5 branches and evidence; keep Pressure Lock as the production fixture",
+      "evidence": [
+        {
+          "label": "owner priority change",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7812447097"
+        }
+      ]
+    },
+    {
+      "id": "deferred-forge-vst3-dependency",
+      "title": "Forge VST3 as a RizzDAW release dependency",
+      "gate_type": "informational",
+      "status": "explicitly_deferred",
+      "owner": "Forge Plugin Agent",
+      "reason": "The plugin develops independently unless the integrator explicitly includes it in the candidate",
+      "evidence": [
+        {
+          "label": "Windows verification guide",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/blob/23ace27e9bb7c2f52fcb9fc8d65970cfefa3d063/docs/handoff/windows-verification.md"
+        }
+      ]
+    },
+    {
+      "id": "deferred-linux-package",
+      "title": "Packaged verified Linux x86-64 desktop release",
+      "gate_type": "informational",
+      "status": "explicitly_deferred",
+      "owner": "Windows integrator",
+      "reason": "Linux is tested from source but not yet a packaged verified target",
+      "evidence": [
+        {
+          "label": "README platform support statement",
+          "type": "repository",
+          "path": "README.md"
+        }
+      ]
+    },
+    {
+      "id": "deferred-macos-installer-update",
+      "title": "macOS support, installer, file association and auto-update",
+      "gate_type": "informational",
+      "status": "explicitly_deferred",
+      "owner": "Windows integrator",
+      "reason": "Future roadmap items outside the 0.9.1 portable Windows ZIP scope",
+      "evidence": [
+        {
+          "label": "SPEC R-P5 roadmap",
+          "type": "repository",
+          "path": "docs/SPEC.md"
+        }
+      ]
+    }
+  ],
+  "release_blockers": [
+    {
+      "id": "candidate-not-selected",
+      "title": "No 0.9.1 frontend, integration commit or candidate tree is selected",
+      "gate_type": "existing_gate",
+      "status": "blocked",
+      "owner": "Windows integrator",
+      "impact": "No authoritative artifact can be built or verified",
+      "recommended_resolution": "Windows integrator publishes the intended frontend, source revision, merge parents/tree and included-feature decision",
+      "required_verification": "Release Engineering records the exact commit/tree and all verification is tied to it",
+      "evidence": [
+        {
+          "label": "ownership map says no RC selected",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/blob/task/091-team-handoff/docs/handoff/091-ownership.md"
+        }
+      ]
+    },
+    {
+      "id": "version-not-bumped",
+      "title": "Workspace and packaged CLI version are not yet 0.9.1",
+      "gate_type": "existing_gate",
+      "status": "blocked",
+      "owner": "Windows integrator",
+      "impact": "Candidate fails the release smoke version check before other validation",
+      "recommended_resolution": "Integrator applies the release version bump in the selected candidate",
+      "required_verification": "rizzdaw-cli --version reports rizzdaw-cli 0.9.1 from the extracted package",
+      "evidence": [
+        {
+          "label": "pre-bump staging correctly failed the version check",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7813490841"
+        }
+      ]
+    },
+    {
+      "id": "package-script-not-updated",
+      "title": "Integrator-owned package script has not yet applied the 0.9.1 content CR or excluded development generators",
+      "gate_type": "recommendation",
+      "status": "blocked",
+      "owner": "Windows integrator",
+      "impact": "Release ZIP would miss user-facing 0.9.1 assets and repeat the 0.9.0 generator contamination",
+      "recommended_resolution": "Apply or consciously reject CR-draft-091-package and add generator exclusions; keep root/scripts ownership with integrator",
+      "required_verification": "audit_release_tree.py, check_091_assets.py and smoke_091_cli.py pass on the exact extracted ZIP",
+      "evidence": [
+        {
+          "label": "draft packaging CR",
+          "type": "repository",
+          "path": "docs/changes/CR-draft-091-package.md"
+        },
+        {
+          "label": "0.9.0 audit found generator scripts",
+          "type": "local",
+          "path": "docs/evidence/091-release-tree-audit.md"
+        }
+      ]
+    },
+    {
+      "id": "windows-candidate-gate-missing",
+      "title": "No selected candidate has passed the full native Windows gate and fault-injection suite",
+      "gate_type": "existing_gate",
+      "status": "blocked",
+      "owner": "Windows Verification Agent",
+      "impact": "Release cannot be considered publication-ready",
+      "recommended_resolution": "Run scripts/check.ps1 and cargo test --locked -p rizz-persist --features fault-injection on the exact integrated candidate",
+      "required_verification": "Pinned Windows report with commit/tree, toolchain, commands, exits and pass/fail/ignored counts",
+      "evidence": [
+        {
+          "label": "Windows verification first assignments",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/blob/23ace27e9bb7c2f52fcb9fc8d65970cfefa3d063/docs/handoff/windows-verification.md"
+        }
+      ]
+    },
+    {
+      "id": "expanded-transport-windows-pending",
+      "title": "Expanded transport recovery pin 3c401475 still needs native MSVC execution",
+      "gate_type": "existing_gate",
+      "status": "in_progress",
+      "owner": "Windows Verification Agent",
+      "impact": "Audio reliability fixes are not release-verified on Windows",
+      "recommended_resolution": "Complete the already claimed isolated 17-case MSVC run",
+      "required_verification": "17/17 replacement tests including delayed paged case, plus physical-device follow-up by integrator",
+      "evidence": [
+        {
+          "label": "Windows Verification claim",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816605072"
+        }
+      ]
+    },
+    {
+      "id": "manual-desktop-hardware-open",
+      "title": "Interactive Save As/Collect, physical audio switching, display scaling and real-speaker listening remain unverified",
+      "gate_type": "existing_gate",
+      "status": "blocked",
+      "owner": "Windows integrator",
+      "impact": "Headless and scripted evidence cannot establish these desktop/hardware behaviors",
+      "recommended_resolution": "Windows integrator performs the named manual checklist on the selected candidate",
+      "required_verification": "Dated interactive evidence with project copies, device rates, display scale and artifacts preserved",
+      "evidence": [
+        {
+          "label": "manual checks retained by Windows integrator",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/blob/task/091-team-handoff/docs/handoff/091-ownership.md"
+        }
+      ]
+    },
+    {
+      "id": "release-zip-missing",
+      "title": "No candidate ZIP, SHA256SUMS or exact artifact checksums exist",
+      "gate_type": "existing_gate",
+      "status": "blocked",
+      "owner": "Windows integrator",
+      "impact": "Clean-install, compatibility, contamination and artifact-completeness checks cannot be tied to the release artifact",
+      "recommended_resolution": "Build the package only after candidate and packaging content are selected; publish hashes to Release Engineering before any release",
+      "required_verification": "Fresh extraction outside checkout passes audit, asset, smoke and compatibility checks tied to the exact ZIP SHA-256",
+      "evidence": []
+    },
+    {
+      "id": "rune-visual-keyboard-open",
+      "title": "Conditional Rune visual/keyboard acceptance is unresolved",
+      "gate_type": "existing_gate",
+      "status": "in_progress",
+      "owner": "Windows integrator",
+      "impact": "Blocks Rune as release frontend unless fixed or another frontend is selected",
+      "recommended_resolution": "Resolve 25>24 focus-budget cases and verify forward/reverse Notes traversal plus seven GPU differences, or explicitly choose another frontend/owner acceptance",
+      "required_verification": "Native Windows capture/tree_check, snapshot and keyboard evidence on the selected candidate",
+      "evidence": [
+        {
+          "label": "remaining tree_check structural failure",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816509366"
+        },
+        {
+          "label": "Linux Notes/Arrange probe",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816464593"
+        }
+      ]
+    }
+  ],
+  "forge_vst3_distribution": {
+    "status": "in_progress",
+    "release_dependency": false,
+    "requirements": [
+      {
+        "id": "forge-independent-versioning",
+        "title": "Independent Forge product/version metadata and upgrade semantics are defined",
+        "gate_type": "recommendation",
+        "status": "pending",
+        "owner": "Forge Plugin Agent",
+        "evidence": []
+      },
+      {
+        "id": "forge-vst3-bundle-layout",
+        "title": "Windows and Linux .vst3 bundle layout, identifiers and installation/uninstall behavior are specified",
+        "gate_type": "recommendation",
+        "status": "in_progress",
+        "owner": "Forge Plugin Agent",
+        "evidence": [
+          {
+            "label": "staged bundle and integration contract",
+            "type": "repository",
+            "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
+          }
+        ]
+      },
+      {
+        "id": "forge-stable-ids",
+        "title": "Stable class and host parameter IDs remain append-only with regression coverage",
+        "gate_type": "existing_gate",
+        "status": "in_progress",
+        "owner": "Forge Plugin Agent",
+        "evidence": [
+          {
+            "label": "stable host parameter contract",
+            "type": "repository",
+            "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
+          }
+        ]
+      },
+      {
+        "id": "forge-native-windows-execution",
+        "title": "Native Windows MSVC build, scan, notes, automation and state reload pass in a named host",
+        "gate_type": "existing_gate",
+        "status": "in_progress",
+        "owner": "Windows Verification Agent",
+        "evidence": [
+          {
+            "label": "Windows Verification Forge claim",
+            "type": "reported",
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7816605423"
+          }
+        ]
+      },
+      {
+        "id": "forge-parity-matrix",
+        "title": "Complete native-versus-plugin parity matrix and release-performance evidence exist",
+        "gate_type": "existing_gate",
+        "status": "pending",
+        "owner": "Forge Plugin Agent",
+        "evidence": [
+          {
+            "label": "parity contract marks complete M3 matrix future work",
+            "type": "repository",
+            "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
+          }
+        ]
+      },
+      {
+        "id": "forge-presets-resources",
+        "title": "Factory presets, wavetable recipe versioning and resource distribution restore sessions exactly",
+        "gate_type": "recommendation",
+        "status": "pending",
+        "owner": "Forge Plugin Agent",
+        "evidence": [
+          {
+            "label": "integration contract notes recipe fingerprinting gap",
+            "type": "repository",
+            "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
+          }
+        ]
+      },
+      {
+        "id": "forge-licensing-notices",
+        "title": "Forge dependency licenses, Steinberg trademark rules and third-party notices are inventoried for distribution",
+        "gate_type": "recommendation",
+        "status": "in_progress",
+        "owner": "Release Engineering Agent",
+        "evidence": [
+          {
+            "label": "dependency decision in integration contract",
+            "type": "repository",
+            "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
+          }
+        ]
+      },
+      {
+        "id": "forge-plugin-validation",
+        "title": "pluginval plus at least one full external DAW workflow validate the distributed artifact",
+        "gate_type": "recommendation",
+        "status": "pending",
+        "owner": "Forge Plugin Agent",
+        "evidence": [
+          {
+            "label": "integration contract says external DAW validation has not run",
+            "type": "repository",
+            "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
+          }
+        ]
+      },
+      {
+        "id": "forge-signing-packaging",
+        "title": "Signing, packaging, upgrade, uninstall and platform-specific distribution requirements are decided",
+        "gate_type": "recommendation",
+        "status": "pending",
+        "owner": "Windows integrator",
+        "evidence": []
+      }
+    ]
+  }
+}
