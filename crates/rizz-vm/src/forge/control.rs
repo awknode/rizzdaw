@@ -3,7 +3,7 @@
 //! The model owns canonical wire conversion, stepping, reset, formatting and
 //! accessibility text. Hosts still own drawing, focus, gestures, undo and
 //! publication.
-use super::{Draft, json};
+use super::{Draft, Target, json};
 use rizz_dsp::forge::params::{Descriptor, Taper, V1};
 use serde_json::Value;
 
@@ -47,23 +47,47 @@ pub enum ScalarGestureEnd {
 /// One focused scalar edit session against a draft.
 ///
 /// The transaction applies every `change` through the canonical `ScalarControl`
-/// immediately, while retaining the pre-gesture wire value so a host-cancelled
-/// gesture can restore just that scalar. Hosts serialize scalar transactions
-/// and still own physical input routing, undo and publication.
+/// immediately, while retaining the pre-gesture wire representation so exact
+/// reversal or cancellation restores even an originally implicit value. Hosts
+/// serialize scalar transactions and still own physical input routing, undo and
+/// publication.
 #[derive(Clone, Debug)]
 pub struct ScalarTransaction {
     control: ScalarControl,
+    target: Target,
     baseline: Value,
+    baseline_entry: Option<Value>,
+    current_entry: Option<Value>,
     last_touched: Option<&'static str>,
     grit: Option<f64>,
+}
+
+fn explicit_entry(draft: &Draft, key: &str) -> Option<Value> {
+    draft.patch()["set"].as_object()?.get(key).cloned()
+}
+
+fn restore_entry(draft: &mut Draft, key: &str, entry: &Option<Value>) -> Result<(), String> {
+    let mut next = draft.patch().clone();
+    if let Some(value) = entry {
+        next["set"][key] = value.clone();
+    } else if let Some(set) = next["set"].as_object_mut() {
+        set.remove(key);
+    }
+    super::modulation::check(&next)?;
+    draft.current = next;
+    Ok(())
 }
 
 impl ScalarTransaction {
     pub fn begin(draft: &Draft, key: &str) -> Option<Self> {
         let control = ScalarControl::bind(draft, key)?;
+        let entry = explicit_entry(draft, key);
         Some(Self {
             baseline: control.value.clone(),
             control,
+            target: draft.target(),
+            baseline_entry: entry.clone(),
+            current_entry: entry,
             last_touched: draft.last_touched(),
             grit: draft.grit,
         })
@@ -73,35 +97,68 @@ impl ScalarTransaction {
         &self.control
     }
 
+    fn validate_draft(&self, draft: &Draft) -> Result<(), String> {
+        if draft.target() != self.target {
+            return Err("Stale Forge scalar transaction target".into());
+        }
+        let current =
+            ScalarControl::bind(draft, self.control.key()).ok_or("Missing Forge control")?;
+        if current.value() != self.control.value()
+            || explicit_entry(draft, self.control.key()) != self.current_entry
+        {
+            return Err("Stale Forge scalar control".into());
+        }
+        Ok(())
+    }
+
+    fn restore_metadata(&self, draft: &mut Draft) {
+        draft.last = self.last_touched;
+        draft.grit = self.grit;
+    }
+
+    fn finish_noop(&self, draft: &mut Draft) -> Result<(), String> {
+        if self.current_entry != self.baseline_entry {
+            restore_entry(draft, self.control.key(), &self.baseline_entry)?;
+        }
+        self.restore_metadata(draft);
+        Ok(())
+    }
+
     /// Apply one canonical control input and report whether this input mutated
-    /// the wire value.
+    /// the wire value. The target and scalar state are validated before any
+    /// mutation so a stale transaction cannot overwrite a newer draft.
     pub fn change(&mut self, draft: &mut Draft, gesture: Gesture) -> Result<bool, String> {
+        self.validate_draft(draft)?;
         let changed = self.control.apply(draft, gesture)?;
         self.control =
             ScalarControl::bind(draft, self.control.key()).ok_or("Missing Forge control")?;
+        self.current_entry = explicit_entry(draft, self.control.key());
         Ok(changed)
     }
 
     /// End the gesture normally. `changed` compares the final canonical wire
-    /// value with the value captured at `begin`, so an edit followed by an
-    /// exact reverse edit is a no-op for host undo/publication purposes.
-    pub fn commit(self) -> ScalarGestureEnd {
-        ScalarGestureEnd::Commit {
-            changed: self.control.value != self.baseline,
+    /// value with the value captured at `begin`. Exact reversal also restores
+    /// the baseline representation, including an originally absent override.
+    pub fn commit(self, draft: &mut Draft) -> Result<ScalarGestureEnd, String> {
+        self.validate_draft(draft)?;
+        let changed = self.control.value != self.baseline;
+        if !changed {
+            self.finish_noop(draft)?;
         }
+        Ok(ScalarGestureEnd::Commit { changed })
     }
 
-    /// End the gesture as a cancellation, restoring the scalar wire value and
-    /// scalar-edit metadata captured at `begin` without discarding unrelated
-    /// draft edits.
+    /// End the gesture as a cancellation, restoring the scalar representation
+    /// and edit metadata captured at `begin` without discarding unrelated draft
+    /// edits.
     pub fn cancel(self, draft: &mut Draft) -> Result<ScalarGestureEnd, String> {
-        let changed = self.control.value != self.baseline;
-        if changed {
-            draft.set(self.control.key(), self.baseline)?;
+        self.validate_draft(draft)?;
+        let restored = self.current_entry != self.baseline_entry;
+        if restored {
+            restore_entry(draft, self.control.key(), &self.baseline_entry)?;
         }
-        draft.last = self.last_touched;
-        draft.grit = self.grit;
-        Ok(ScalarGestureEnd::Cancel { restored: changed })
+        self.restore_metadata(draft);
+        Ok(ScalarGestureEnd::Cancel { restored })
     }
 }
 

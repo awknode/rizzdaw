@@ -57,7 +57,7 @@ fn main() -> Result<(), String> {
             tx.control().readout(),
             tx.control().normalized()
         );
-        match tx.commit() {
+        match tx.commit(&mut draft)? {
             ScalarGestureEnd::Commit { changed } => {
                 println!("commit {key}: changed={changed}");
             }

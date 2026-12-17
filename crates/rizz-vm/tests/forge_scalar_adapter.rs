@@ -1,7 +1,7 @@
 use rizz_core::{DeviceId, TrackId};
 use rizz_dsp::forge::params::Taper;
 use rizz_vm::forge::control::{Gesture, Role, ScalarGestureEnd, ScalarTransaction};
-use rizz_vm::forge::{Draft, Target};
+use rizz_vm::forge::{Draft, Mapping, Target};
 use serde_json::json;
 
 fn target() -> Target {
@@ -89,7 +89,7 @@ fn text_keyboard_and_accessibility_inputs_share_canonical_control_behavior() {
             _ => unreachable!(),
         }
         assert_eq!(
-            tx.commit(),
+            tx.commit(&mut d).unwrap(),
             ScalarGestureEnd::Commit { changed: true },
             "{key}"
         );
@@ -111,7 +111,7 @@ fn text_entry_accepts_physical_units_and_exact_discrete_labels() {
         );
         assert_eq!(tx.control().readout(), expected, "{key}");
         assert_eq!(
-            tx.commit(),
+            tx.commit(&mut d).unwrap(),
             ScalarGestureEnd::Commit { changed: true },
             "{key}"
         );
@@ -133,7 +133,7 @@ fn reset_and_exact_round_trips_report_noop() {
             "{key} repeated reset should be a no-op"
         );
         assert_eq!(
-            tx.commit(),
+            tx.commit(&mut d).unwrap(),
             ScalarGestureEnd::Commit { changed: false },
             "{key} exact round trip should not produce a host edit"
         );
@@ -149,7 +149,7 @@ fn commit_and_cancel_restore_only_the_gesture_scalar() {
         let mut committed = ScalarTransaction::begin(&d, key).unwrap();
         assert!(committed.change(&mut d, Gesture::Step(1.)).unwrap());
         assert_eq!(
-            committed.commit(),
+            committed.commit(&mut d).unwrap(),
             ScalarGestureEnd::Commit { changed: true },
             "{key}"
         );
@@ -180,7 +180,7 @@ fn commit_and_cancel_restore_only_the_gesture_scalar() {
 }
 
 #[test]
-fn cancel_exact_round_trip_restores_metadata_without_wire_restore() {
+fn cancel_exact_round_trip_restores_implicit_absence_and_metadata() {
     let mut d = draft();
     d.set_plain("osc2.pos", 0.25).unwrap();
     let last_before = d.last_touched();
@@ -196,8 +196,197 @@ fn cancel_exact_round_trip_restores_metadata_without_wire_restore() {
     assert_eq!(tx.control().value(), &baseline);
     assert_eq!(
         tx.cancel(&mut d).unwrap(),
-        ScalarGestureEnd::Cancel { restored: false }
+        ScalarGestureEnd::Cancel { restored: true }
     );
     assert_eq!(d.value("filter1.cutoff"), Some(baseline));
+    assert!(d.patch()["set"].get("filter1.cutoff").is_none());
     assert_eq!(d.last_touched(), last_before);
+}
+
+#[test]
+fn cancel_restores_implicit_absence_and_full_clean_patch() {
+    let original = json!({"version":1,"set":{}});
+    let mut d = Draft::new(target(), original.clone()).unwrap();
+    let mut tx = ScalarTransaction::begin(&d, "osc1.pos").unwrap();
+
+    assert!(tx.change(&mut d, Gesture::Step(1.)).unwrap());
+    assert!(d.dirty());
+    assert!(d.request().is_some());
+    assert_eq!(
+        tx.cancel(&mut d).unwrap(),
+        ScalarGestureEnd::Cancel { restored: true }
+    );
+    assert_eq!(d.patch(), &original);
+    assert!(!d.dirty());
+    assert!(d.request().is_none());
+}
+
+#[test]
+fn exact_reversal_commit_restores_implicit_absence_and_full_clean_patch() {
+    let original = json!({"version":1,"set":{}});
+    let mut d = Draft::new(target(), original.clone()).unwrap();
+    let mut tx = ScalarTransaction::begin(&d, "osc1.pos").unwrap();
+
+    assert!(tx.change(&mut d, Gesture::Step(1.)).unwrap());
+    assert!(tx.change(&mut d, Gesture::Reset).unwrap());
+    assert_eq!(
+        tx.commit(&mut d).unwrap(),
+        ScalarGestureEnd::Commit { changed: false }
+    );
+    assert_eq!(d.patch(), &original);
+    assert!(!d.dirty());
+    assert!(d.request().is_none());
+}
+
+#[test]
+fn exact_reversal_commit_preserves_explicit_baseline_override() {
+    let original = json!({"version":1,"set":{"osc1.pos":0.0}});
+    let mut d = Draft::new(target(), original.clone()).unwrap();
+    let mut tx = ScalarTransaction::begin(&d, "osc1.pos").unwrap();
+
+    assert!(tx.change(&mut d, Gesture::Step(1.)).unwrap());
+    assert!(tx.change(&mut d, Gesture::Reset).unwrap());
+    assert_eq!(
+        tx.commit(&mut d).unwrap(),
+        ScalarGestureEnd::Commit { changed: false }
+    );
+    assert_eq!(d.patch(), &original);
+    assert!(!d.dirty());
+    assert!(d.request().is_none());
+}
+
+#[test]
+fn cancel_restores_implicit_route_depth_without_touching_unrelated_keys() {
+    let route = json!({"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":-0.5});
+    let original = json!({"version":1,"set":{"osc2.pos":0.4},"route":[route]});
+    let mut d = Draft::new(target(), original.clone()).unwrap();
+    let mut tx = ScalarTransaction::begin(&d, "matrix.1.depth").unwrap();
+    assert_eq!(tx.control().normalized(), 0.25);
+
+    assert!(tx.change(&mut d, Gesture::Step(1.)).unwrap());
+    assert!(d.patch()["set"].get("matrix.1.depth").is_some());
+    assert_eq!(
+        tx.cancel(&mut d).unwrap(),
+        ScalarGestureEnd::Cancel { restored: true }
+    );
+    assert_eq!(d.patch(), &original);
+    assert!(!d.dirty());
+    assert!(d.request().is_none());
+}
+
+#[test]
+fn transaction_validates_track_slot_and_revision_before_cancel() {
+    let base = target();
+    let mut a = Draft::new(base, json!({"version":1,"set":{}})).unwrap();
+    for (label, changed_target) in [
+        (
+            "track",
+            Target {
+                track: TrackId::new(),
+                ..base
+            },
+        ),
+        (
+            "slot",
+            Target {
+                slot: DeviceId::new(),
+                ..base
+            },
+        ),
+        (
+            "revision",
+            Target {
+                revision: base.revision + 1,
+                ..base
+            },
+        ),
+    ] {
+        let mut b =
+            Draft::new(changed_target, json!({"version":1,"set":{"osc1.pos":0.8}})).unwrap();
+        let before = b.patch().clone();
+        let before_last = b.last_touched();
+        let mut tx = ScalarTransaction::begin(&a, "osc1.pos").unwrap();
+        assert!(tx.change(&mut a, Gesture::Step(1.)).unwrap());
+
+        assert!(
+            tx.change(&mut b, Gesture::Step(1.)).is_err(),
+            "{label} mismatch must reject change"
+        );
+        assert_eq!(b.patch(), &before, "{label}");
+        assert_eq!(b.last_touched(), before_last, "{label}");
+        assert!(
+            tx.cancel(&mut b).is_err(),
+            "{label} mismatch must reject cancellation"
+        );
+        assert_eq!(b.patch(), &before, "{label}");
+        assert_eq!(b.last_touched(), before_last, "{label}");
+
+        let mut tx = ScalarTransaction::begin(&a, "osc1.pos").unwrap();
+        assert!(tx.change(&mut a, Gesture::Step(1.)).unwrap());
+        assert!(
+            tx.commit(&mut b).is_err(),
+            "{label} mismatch must reject commit"
+        );
+        assert_eq!(b.patch(), &before, "{label}");
+        assert_eq!(b.last_touched(), before_last, "{label}");
+    }
+}
+
+#[test]
+fn stale_same_field_update_rejects_change_and_cancel_before_mutation() {
+    let mut d = draft();
+    let mut tx = ScalarTransaction::begin(&d, "osc1.pos").unwrap();
+    assert!(tx.change(&mut d, Gesture::Step(1.)).unwrap());
+    d.set("osc1.pos", json!(0.8)).unwrap();
+    let before = d.patch().clone();
+    let before_last = d.last_touched();
+
+    assert!(tx.change(&mut d, Gesture::Step(1.)).is_err());
+    assert_eq!(d.patch(), &before);
+    assert_eq!(d.last_touched(), before_last);
+    assert!(tx.cancel(&mut d).is_err());
+    assert_eq!(d.patch(), &before);
+    assert_eq!(d.last_touched(), before_last);
+}
+
+#[test]
+fn exact_reversal_commit_restores_grit_metadata() {
+    let mut d = draft();
+    let grit = Mapping {
+        label: "Grit".into(),
+        key: "filter1.drive".into(),
+    };
+    d.performance(&grit, 9.).unwrap();
+    let before = d.request().unwrap();
+    assert_eq!(before.grit, Some(0.5));
+
+    let mut tx = ScalarTransaction::begin(&d, "filter1.drive").unwrap();
+    let start = tx.control().normalized();
+    assert!(tx.change(&mut d, Gesture::Step(1.)).unwrap());
+    assert_eq!(d.request().unwrap().grit, None);
+    assert!(tx.change(&mut d, Gesture::SetPosition(start)).unwrap());
+    assert_eq!(
+        tx.commit(&mut d).unwrap(),
+        ScalarGestureEnd::Commit { changed: false }
+    );
+    assert_eq!(d.request().unwrap(), before);
+}
+
+#[test]
+fn exact_reversal_commit_restores_implicit_route_depth_representation() {
+    let route = json!({"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":-0.5});
+    let original = json!({"version":1,"set":{"osc2.pos":0.4},"route":[route]});
+    let mut d = Draft::new(target(), original.clone()).unwrap();
+    let mut tx = ScalarTransaction::begin(&d, "matrix.1.depth").unwrap();
+    let start = tx.control().normalized();
+
+    assert!(tx.change(&mut d, Gesture::Step(1.)).unwrap());
+    assert!(tx.change(&mut d, Gesture::SetPosition(start)).unwrap());
+    assert_eq!(
+        tx.commit(&mut d).unwrap(),
+        ScalarGestureEnd::Commit { changed: false }
+    );
+    assert_eq!(d.patch(), &original);
+    assert!(!d.dirty());
+    assert!(d.request().is_none());
 }
