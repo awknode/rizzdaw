@@ -440,7 +440,7 @@ impl Score {
             mut instance,
             flags,
             state_ext,
-            ports,
+            mut ports,
         } = prepared;
         let handle = instance.plugin_handle();
         let latency = handle.get_extension::<PluginLatency>();
@@ -451,8 +451,9 @@ impl Score {
             max_frames_count: BLOCK as u32,
         };
         let mut audio: PluginAudioProcessor<_> = ports
-            .activate(&mut instance, &flags, config)
+            .activate(&mut instance, &flags, config, false)
             .map_err(|e| format!("CLAP instrument activation failed: {e}"))?
+            .0
             .into();
         let latency = latency.map_or(0, |ext| ext.get(&instance.plugin_handle()));
         flags.latency_changed.store(false, Ordering::Release);

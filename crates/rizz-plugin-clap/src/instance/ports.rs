@@ -57,6 +57,8 @@ pub(crate) struct Ports {
     flags: Vec<AudioPortFlags>,
     pub kind: Kind,
     policy: Policy,
+    /// True only after successful activation of physical input 1.
+    pub keyed: bool,
     pub effective: AudioPortLayout,
 }
 
@@ -150,6 +152,7 @@ impl Ports {
                 flags: native_flags,
                 kind,
                 policy: Policy::Strict,
+                keyed: false,
                 effective: AudioPortLayout {
                     inputs: vec![],
                     outputs: vec![1],
@@ -190,6 +193,7 @@ impl Ports {
             flags: native_flags,
             kind,
             policy,
+            keyed: false,
             effective,
         })
     }
@@ -207,14 +211,35 @@ impl Ports {
     }
 
     pub fn activate<H>(
-        &self,
+        &mut self,
         instance: &mut PluginInstance<H>,
         flags: &HostFlags,
         config: PluginAudioConfiguration,
-    ) -> Result<StoppedPluginAudioProcessor<H>, PluginError>
+        request_key: bool,
+    ) -> Result<(StoppedPluginAudioProcessor<H>, Option<PluginError>), PluginError>
     where
         H: for<'a> HostHandlers<AudioProcessor<'a> = ()>,
     {
+        // A verified effect has exactly one main at physical index zero.
+        // Never substitute a later bus if the first auxiliary is unusable.
+        self.keyed = false;
+        let mut refusal = None;
+        if request_key
+            && (self.kind != Kind::Effect
+                || self.policy == Policy::Strict
+                || !matches!(
+                    self.side(Input).get(1),
+                    Some(Port {
+                        role: Role::Auxiliary,
+                        channels: 1 | 2,
+                        ..
+                    })
+                ))
+        {
+            refusal = Some(PluginError::Unsupported(
+                "CLAP input 1 is not an available mono or stereo auxiliary".into(),
+            ));
+        }
         let mut disabled = Vec::new();
         let result = (|| {
             if flags.ports_invalid.load(Ordering::Acquire) {
@@ -227,10 +252,21 @@ impl Ports {
                     .map_err(unsupported)?;
                 for dir in [Input, Output] {
                     for (index, _, action) in plan.ports(dir) {
-                        let active = action == Disposition::Main;
-                        set(instance, dir, index, active)?;
-                        if !active {
-                            disabled.push((dir, index));
+                        let key = request_key && refusal.is_none() && dir == Input && index == 1;
+                        if key && let Err(reason) = set(instance, dir, index, true) {
+                            // A refused activation does not establish the current
+                            // state. Require a successful explicit deactivation.
+                            if flags.ports_invalid.load(Ordering::Acquire) {
+                                return Err(changed());
+                            }
+                            refusal = Some(reason);
+                        }
+                        if !key || refusal.is_some() {
+                            let active = action == Disposition::Main;
+                            set(instance, dir, index, active)?;
+                            if !active {
+                                disabled.push((dir, index));
+                            }
                         }
                         if flags.ports_invalid.load(Ordering::Acquire) {
                             return Err(changed());
@@ -266,7 +302,11 @@ impl Ports {
                 ));
             }
         }
-        result
+        let audio = result?;
+        // Without the activation extension the neutral policy already has
+        // valid active buffers for every physical port.
+        self.keyed = request_key && refusal.is_none();
+        Ok((audio, refusal))
     }
 }
 
@@ -294,6 +334,7 @@ fn disabled_buffers_cover_every_channel_and_survive_poison() {
         inventory,
         flags: vec![AudioPortFlags::empty(); 6],
         policy: Policy::Deactivate,
+        keyed: false,
         kind: Kind::Effect,
         effective: AudioPortLayout {
             inputs: vec![2],

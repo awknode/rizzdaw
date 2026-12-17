@@ -180,6 +180,7 @@ pub(crate) struct PortBuffers {
     descriptors: AudioPorts,
     masks: Vec<u64>,
     main: bool,
+    keyed: bool,
 }
 
 impl PortBuffers {
@@ -207,6 +208,7 @@ impl PortBuffers {
             ports,
             masks,
             main: side.first().is_some_and(|p| p.role == Role::Main),
+            keyed: dir == Direction::Input && layout.keyed,
         }
     }
 
@@ -215,18 +217,30 @@ impl PortBuffers {
     }
 
     pub fn output(&mut self, n: usize) -> OutputAudioBuffers<'_> {
-        self.prepare(n, &[], 0)
+        self.prepare(n, &[], 0, None)
     }
 
-    fn prepare(&mut self, n: usize, inputs: &[&[f32]], offset: usize) -> OutputAudioBuffers<'_> {
+    fn prepare(
+        &mut self,
+        n: usize,
+        inputs: &[&[f32]],
+        offset: usize,
+        key: Option<(&[f32], &[f32])>,
+    ) -> OutputAudioBuffers<'_> {
         let channels = self.main().map_or(0, <[Vec<f32>]>::len);
-        for (ch, buf) in self.ports.iter_mut().flatten().enumerate() {
-            if ch < channels
-                && let Some(src) = inputs.get(ch)
-            {
-                buf[..n].copy_from_slice(&src[offset..offset + n]);
-            } else {
-                buf[..n].fill(0.);
+        let key = key.filter(|_| self.keyed);
+        for (index, port) in self.ports.iter_mut().enumerate() {
+            for (ch, buf) in port.iter_mut().enumerate() {
+                let src = match index {
+                    0 if ch < channels => inputs.get(ch).copied(),
+                    1 => key.map(|(left, right)| if ch == 0 { left } else { right }),
+                    _ => None,
+                };
+                if let Some(data) = src.and_then(|s| s.get(offset..offset + n)) {
+                    buf[..n].copy_from_slice(data);
+                } else {
+                    buf[..n].fill(0.);
+                }
             }
         }
         let mut audio = self
@@ -237,20 +251,40 @@ impl PortBuffers {
                     port.iter_mut().map(|b| &mut b[..n]),
                 ),
             }));
-        for (buffer, &mask) in audio.as_raw_buffers().iter_mut().zip(&self.masks) {
-            buffer.constant_mask = mask;
+        for (index, (buffer, &mask)) in audio
+            .as_raw_buffers()
+            .iter_mut()
+            .zip(&self.masks)
+            .enumerate()
+        {
+            buffer.constant_mask = if index == 1 && key.is_some() { 0 } else { mask };
         }
         audio
     }
 
     pub fn input(&mut self, n: usize, inputs: &[&[f32]], offset: usize) -> InputAudioBuffers<'_> {
+        self.keyed_input(n, inputs, offset, None)
+    }
+
+    fn keyed_input(
+        &mut self,
+        n: usize,
+        inputs: &[&[f32]],
+        offset: usize,
+        key: Option<(&[f32], &[f32])>,
+    ) -> InputAudioBuffers<'_> {
         // The clack input builder sets a bit per PORT, not per channel.
         // Build writable descriptors first; publish only a shared view.
-        let raw = self.prepare(n, inputs, offset).into_raw_buffers();
+        let raw = self.prepare(n, inputs, offset, key).into_raw_buffers();
         // SAFETY: each pointer references a distinct initialized n-frame
         // f32 slice in self, borrowed through the returned buffer's lifetime.
         unsafe { InputAudioBuffers::from_raw_buffers(raw, n as u32) }
     }
+}
+
+struct InputPlanes<'a> {
+    main: &'a [&'a [f32]],
+    key: Option<(&'a [f32], &'a [f32])>,
 }
 
 /// RT-side CLAP processor (implements [`PluginProcessor`]).
@@ -297,7 +331,7 @@ impl ClapProcessor {
     /// `offset..offset + n`.
     fn process_chunk(
         &mut self,
-        inputs: &[&[f32]],
+        inputs: InputPlanes<'_>,
         outputs: &mut [&mut [f32]],
         range: std::ops::Range<usize>,
         events: &[ParamEvent],
@@ -347,7 +381,7 @@ impl ClapProcessor {
         let ok = !self.flags.ports_invalid.load(Ordering::Acquire)
             && match audio.ensure_processing_started() {
                 Ok(started) => {
-                    let input_audio = in_bufs.input(n, inputs, offset);
+                    let input_audio = in_bufs.keyed_input(n, inputs.main, offset, inputs.key);
                     let mut output_audio = out_bufs.output(n);
                     let list = EventList(ev_list, timeline);
                     let input_events = InputEvents::from_buffer(&list);
@@ -399,7 +433,17 @@ impl ClapProcessor {
     ) {
         let n = l.len().min(r.len()).min(self.max_block);
         if n > 0 {
-            self.process_chunk(&[], &mut [l, r], 0..n, &[], &events.0, time);
+            self.process_chunk(
+                InputPlanes {
+                    main: &[],
+                    key: None,
+                },
+                &mut [l, r],
+                0..n,
+                &[],
+                &events.0,
+                time,
+            );
             self.stats.blocks.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -426,18 +470,19 @@ impl PluginProcessor for ClapProcessor {
         frames: usize,
         events: &[ParamEvent],
     ) {
-        self.render(inputs, outputs, frames, events, None);
+        self.render_keyed(inputs, outputs, frames, events, None, None);
     }
 }
 
 impl ClapProcessor {
-    pub(crate) fn render(
+    pub(crate) fn render_keyed(
         &mut self,
         inputs: &[&[f32]],
         outputs: &mut [&mut [f32]],
         frames: usize,
         events: &[ParamEvent],
         time: Option<PluginTransport>,
+        key: Option<(&[f32], &[f32])>,
     ) {
         let frames = inputs
             .iter()
@@ -451,7 +496,14 @@ impl ClapProcessor {
             if n == 0 {
                 break;
             }
-            self.process_chunk(inputs, outputs, offset..offset + n, events, &[], time);
+            self.process_chunk(
+                InputPlanes { main: inputs, key },
+                outputs,
+                offset..offset + n,
+                events,
+                &[],
+                time,
+            );
             offset += n;
             first = false;
         }

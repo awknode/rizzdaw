@@ -12,16 +12,8 @@ use rizz_core::plugin_api::{ParamEvent, PluginError, PluginInstance, PluginProce
 pub(crate) trait NativeInstance: PluginInstance {
     /// UI thread only. An accepted unkeyed fallback carries the original
     /// refusal. A failed recovery must never produce a checkout.
-    fn activate_keyed(
-        &mut self,
-        rate: u32,
-        block: u32,
-    ) -> Result<Option<PluginError>, PluginError> {
-        self.activate(rate, block)?;
-        Ok(Some(PluginError::Unsupported(
-            "This host cannot activate an auxiliary input for this plugin".into(),
-        )))
-    }
+    fn activate_keyed(&mut self, rate: u32, block: u32)
+    -> Result<Option<PluginError>, PluginError>;
     fn is_active(&self) -> bool;
     fn supports_state(&self) -> bool;
     fn enable_instrument(&mut self) -> Result<(), PluginError>;
@@ -51,28 +43,16 @@ pub(crate) trait NativeProcessor: PluginProcessor {
     );
 }
 
-// CLAP currently admits strict stereo effects only. A key request uses the
-// explicit unkeyed fallback above. Do not pass extra channels to that layout.
-impl ClapProcessor {
-    fn render_keyed(
-        &mut self,
-        inputs: &[&[f32]],
-        outputs: &mut [&mut [f32]],
-        frames: usize,
-        events: &[ParamEvent],
-        time: Option<PluginTransport>,
-        _key: Option<(&[f32], &[f32])>,
-    ) {
-        self.render(inputs, outputs, frames, events, time);
-    }
-}
-
 macro_rules! backend {
-    ($instance:ty, $processor:ty $(, $activation:ident)?) => {
+    ($instance:ty, $processor:ty) => {
         impl NativeInstance for $instance {
-            $(fn activate_keyed(&mut self, rate: u32, block: u32) -> Result<Option<PluginError>, PluginError> {
-                <$instance>::$activation(self, rate, block)
-            })?
+            fn activate_keyed(
+                &mut self,
+                rate: u32,
+                block: u32,
+            ) -> Result<Option<PluginError>, PluginError> {
+                <$instance>::activate_with_key(self, rate, block)
+            }
             fn is_active(&self) -> bool {
                 <$instance>::is_active(self)
             }
@@ -124,4 +104,4 @@ macro_rules! backend {
 }
 
 backend!(ClapInstance, ClapProcessor);
-backend!(VstInstance, VstProcessor, activate_with_key);
+backend!(VstInstance, VstProcessor);

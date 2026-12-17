@@ -627,8 +627,21 @@ fn bytes_to_string(bytes: &[u8]) -> String {
     String::from_utf8_lossy(&bytes[..end]).into_owned()
 }
 
-impl PluginInstance for ClapInstance {
-    fn activate(&mut self, sample_rate: u32, max_block: u32) -> Result<(), PluginError> {
+impl ClapInstance {
+    pub(crate) fn activate_with_key(
+        &mut self,
+        sample_rate: u32,
+        max_block: u32,
+    ) -> Result<Option<PluginError>, PluginError> {
+        self.activate_layout(sample_rate, max_block, true)
+    }
+
+    fn activate_layout(
+        &mut self,
+        sample_rate: u32,
+        max_block: u32,
+        keyed: bool,
+    ) -> Result<Option<PluginError>, PluginError> {
         if self.active.is_some() {
             return Err(PluginError::AlreadyActivated);
         }
@@ -654,9 +667,9 @@ impl PluginInstance for ClapInstance {
             min_frames_count: 1,
             max_frames_count: max_block,
         };
-        let audio = self
-            .ports
-            .activate(self.instance.get_mut(), &self.flags, config)?;
+        let (audio, refusal) =
+            self.ports
+                .activate(self.instance.get_mut(), &self.flags, config, keyed)?;
         let (to_proc, from_host) = rtrb::RingBuffer::new(PARAM_QUEUE_CAPACITY);
         let (to_host, from_proc) = rtrb::RingBuffer::new(CHANGE_QUEUE_CAPACITY);
         self.stats = Arc::new(ProcessorStats::default());
@@ -676,7 +689,14 @@ impl PluginInstance for ClapInstance {
             max_block: max_block as usize,
         });
         self.query_latency();
-        Ok(())
+        Ok(refusal)
+    }
+}
+
+impl PluginInstance for ClapInstance {
+    fn activate(&mut self, sample_rate: u32, max_block: u32) -> Result<(), PluginError> {
+        self.activate_layout(sample_rate, max_block, false)
+            .map(|_| ())
     }
 
     fn deactivate(&mut self) {
