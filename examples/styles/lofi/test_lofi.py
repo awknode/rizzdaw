@@ -23,9 +23,11 @@ class ReceiptDrawer(unittest.TestCase):
         self.assertGreater(sum(v > 0 for v in hits['hat'][1::2]), 1)
 
     def test_keys_feed_and_noise_break(self):
-        self.assertEqual(PACK['mix']['buses'], [dict(name='Keys', role='group')])
+        keys, = PACK['mix']['buses']
+        self.assertEqual((keys['name'], keys['role']), ('Keys', 'group'))
         self.assertEqual([r for r, t in TRACKS.items() if t['mix'].get('bus') == 'Keys'], ['chords'])
-        crush, tape = TRACKS['chords']['chain']
+        self.assertEqual(TRACKS['chords']['chain'], [])
+        crush, tape = keys['chain']
         self.assertEqual((crush['type'], tape['type']), ('builtin.crush', 'builtin.saturation'))
         self.assertTrue(all(d['enabled'] and d['params']['mix'] > 0 for d in (crush, tape)))
         self.assertEqual(crush['params'], {'bits': 9, 'rate_hz': 9200, 'jitter': 0, 'mix': 42})

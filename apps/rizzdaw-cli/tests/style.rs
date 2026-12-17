@@ -226,7 +226,11 @@ fn g5_sections_plan_on_blank_projects_without_replacing_the_master() {
             assert_eq!(part("Keys")["mix"]["role"], "Group");
             assert_eq!(part("Keys")["clips"], json!([]));
             assert_eq!(part("chords")["mix"]["output"], part("Keys")["id"]);
-            let chain = &part("chords")["devices"];
+            assert_eq!(part("chords")["devices"], json!([]));
+            let chain = &part("Keys")["devices"];
+            assert_eq!(chain.as_array().unwrap().len(), 2);
+            assert_eq!(chain[0]["enabled"], true);
+            assert_eq!(chain[1]["enabled"], true);
             assert_eq!(chain[0]["type"], "builtin.crush");
             assert_eq!(chain[0]["params"]["jitter"].as_f64(), Some(0.));
             assert_eq!(chain[1]["type"], "builtin.saturation");
@@ -240,10 +244,38 @@ fn g5_sections_plan_on_blank_projects_without_replacing_the_master() {
         // session must neither replace the user's chain nor append to it.
         let with_master = json!({"version":1,"actions":[
             recipe["actions"][0],
+            {"op":"bus","name":"Existing","role":"group"},
+            {"op":"insert","track":"Existing","type":"builtin.filter","params":{"freq_hz":880}},
             {"op":"insert","track":null,"type":"builtin.filter","params":{"freq_hz":440}},
             recipe["actions"][1]
         ]});
         let populated = cli(root, &["plan", "Blank.rizz", "-"], Some(&with_master), true);
+        if id == "lofi" {
+            let keys = populated["state"]["tracks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["name"] == "Keys")
+                .unwrap();
+            let kinds: Vec<_> = keys["devices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|d| d["type"].as_str().unwrap())
+                .collect();
+            assert_eq!(kinds, ["builtin.crush", "builtin.saturation"]);
+        }
+        let existing = populated["state"]["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "Existing")
+            .unwrap();
+        assert_eq!(existing["devices"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            existing["devices"][0]["params"]["freq_hz"].as_f64(),
+            Some(880.)
+        );
         let devices = populated["state"]["master"]["devices"].as_array().unwrap();
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0]["type"], "builtin.filter");

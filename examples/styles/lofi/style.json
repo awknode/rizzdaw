@@ -7,10 +7,7 @@
   },
   "tracks":[
     {"role":"chords","source":{"compose":{"style":"chords","tone":"Silk","root":50,"scale":"minor","progression":[1,4,6,3,4,1,7,5]}},
-     "chain":[
-       {"type":"builtin.crush","enabled":true,"params":{"bits":9,"rate_hz":9200,"jitter":0,"mix":42}},
-       {"type":"builtin.saturation","enabled":true,"params":{"mode":0,"drive_db":6,"tone":-24,"mix":65,"output_db":-4}}
-     ],"mix":{"gain_db":-7,"pan":0,"bus":"Keys"}},
+     "chain":[],"mix":{"gain_db":-7,"pan":0,"bus":"Keys"}},
     {"role":"bass","source":{"compose":{"style":"bass","tone":"Hollow","root":50,"scale":"minor","progression":[1,4,6,3,4,1,7,5]}},
      "chain":[],"mix":{"gain_db":-9,"pan":0}},
     {"role":"perc","source":{"rack":{"version":2,"length":16,"swing":16,"pads":[
@@ -33,7 +30,10 @@
     {"name":"Clean Copy","bars":4,"energy":1,"active":["chords","bass","perc"],"variations":[4,6]}
   ],
   "mix":{
-    "buses":[{"name":"Keys","role":"group"}],"sends":[],"ducks":[],
+    "buses":[{"name":"Keys","role":"group","chain":[
+      {"type":"builtin.crush","enabled":true,"params":{"bits":9,"rate_hz":9200,"jitter":0,"mix":42}},
+      {"type":"builtin.saturation","enabled":true,"params":{"mode":0,"drive_db":6,"tone":-24,"mix":65,"output_db":-4}}
+    ]}],"sends":[],"ducks":[],
     "master":[{"type":"builtin.limiter","enabled":true,"params":{"drive_db":4,"ceiling_db":-1.5}}],
     "targets":{"integrated_lufs":[-23,-14],"true_peak_estimate_dbtp":-1,"sub_mono_below_hz":100,
                "tilt_db_per_octave":[-8,-2],"sidechain_dip_db":[0,1]}

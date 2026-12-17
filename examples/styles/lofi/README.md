@@ -12,11 +12,9 @@ different turnaround.
 Bypass Crush first, then tape Saturation. Crush blends 42% of a 9-bit,
 9.2 kHz signal. Jitter is zero because it follows the track ID, which
 changes on each new generation even with the same style seed.
-Both inserts are on `chords`, the only
-feed to the `Keys` group. Style v1 buses accept only name and role. For
-shared processing, move both inserts in order to the group after generation
-and rebalance the drive before adding other feeds. Native bus chains need
-schema, recipe and native arranger support.
+Both inserts are on the `Keys` group. Solo `chords` to hear the clean feed,
+then listen to `Keys` to hear the processed sum. Try routing a second part
+to that group and trimming its gain to control the saturation drive.
 
 `fx` plays a low fixed cluster through Forge's noise-family Library Air
 table with the pitched helper oscillator muted. This is pitched, repeating

@@ -65,6 +65,56 @@ def compare(cli, native, directory, bars):
     print(f'{native.name}: {len(expected)} matching backings; master SHA-256 {renders[0]}', flush=True)
 
 
+def check_keys(cli, song):
+    """Check the saved arrangement before making any diagnostic edits."""
+    view = json.loads(subprocess.check_output([cli, 'inspect', song]))
+    tracks = {t['name']: t for t in view['tracks']}
+    if len(tracks) != len(view['tracks']):
+        raise ValueError('ambiguous Lo-fi track names')
+    keys = tracks['Keys']
+    if (keys['mix']['role'] != 'Group' or keys['clips'] or not tracks['chords']['clips']
+            or keys['mix'].get('output') is not None
+            or [t['name'] for t in view['tracks'] if t['mix'].get('output') == keys['id']] != ['chords']):
+        raise ValueError('expected chords → empty Keys group → master')
+    chain = keys['devices']
+    types = ['builtin.crush', 'builtin.saturation']
+    if ([d['type'] for d in chain] != types or chain[0]['params']['jitter'] != 0
+            or not all(d['enabled'] and d['params']['mix'] > 0 for d in chain)):
+        raise ValueError('expected active zero-jitter Crush then Saturation on Keys')
+    for owner in [*view['tracks'], view['master']]:
+        if owner is not keys and any(d['type'] in types for d in owner['devices']):
+            raise ValueError('Lo-fi Keys inserts duplicated outside the group')
+
+    def levels(path, name):
+        # Bar 8 exposes the keys after the noise part has released.
+        report = json.loads(subprocess.check_output(
+            [cli, 'listen', path, '--range', '8:8', '--track', name]))
+        # At 80 BPM each 4/4 bar spans exactly three seconds.
+        rate = report['sample_rate_hz']
+        if (report['tap'] != 'track_post_fader' or report['track'] != name or rate <= 0
+                or (report['start_sample'], report['end_sample']) != (21 * rate, 24 * rate)
+                or [bar['bar'] for bar in report['per_bar']] != [8]):
+            raise ValueError(f'{name}: expected the post-fader tap at bar 8')
+        values = tuple(report['summary'][key] for key in
+                       ('integrated_lufs', 'true_peak_estimate_dbtp'))
+        if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in values):
+            raise ValueError(f'{name}: missing finite bar 8 levels')
+        return values
+
+    feed, wet = levels(song, 'chords'), levels(song, 'Keys')
+    for device in chain:
+        # Independent copies, each bypassing exactly one existing group slot.
+        copy = song.with_name(f"without-{device['type']}.rizz")
+        action = dict(op='device', track=keys['id'], device=device['id'], enabled=False)
+        recipe = dict(version=1, revision=view['revision'], actions=[action])
+        subprocess.check_output([cli, 'apply', song, '-', copy], input=json.dumps(recipe).encode())
+        bypassed = levels(copy, 'Keys')
+        delta = max(abs(a - b) for a, b in zip(wet, bypassed, strict=True))
+        if levels(copy, 'chords') != feed or delta < 0.01:
+            raise ValueError(f"{device['type']}: expected only the downstream levels to change")
+        print(f"{device['type']}: unchanged feed, group LUFS/dBTP {wet} → {bypassed}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('cli', type=Path)
@@ -91,6 +141,10 @@ def main():
                 other = Path(scratch) / 'directory'
                 shutil.copyfile(build(cli, pack, args.seed, other, unity_backing=True), other / 'Song.rizz')
                 compare(cli, folder, other, bars)
+            if name == 'lofi':
+                check_keys(cli, song)
+                if args.compare:
+                    check_keys(cli, other / 'Song.rizz')
             output = subprocess.check_output([cli, 'listen', song, '--range', f'1:{bars}'])
             print(name, check_master(json.loads(output), bpm, bars, targets), flush=True)
 
