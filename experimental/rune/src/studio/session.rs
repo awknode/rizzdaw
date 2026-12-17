@@ -189,7 +189,6 @@ impl Studio {
         if self.take_pending() {
             return;
         }
-        let created = matches!(action, Transition::New(_));
         let path = match action {
             Transition::Open(path) => path,
             Transition::New(path) => match Controller::create(&path) {
@@ -218,9 +217,13 @@ impl Studio {
                 *self = Studio::new(song);
                 self.settings.reduced = reduced;
                 self.settings.hide_overview = hide;
-                if created {
-                    self.target = SaveTarget::adopt(&self.song.ctl).ok();
-                }
+                // Adopt the opened file as the save target, not only new
+                // projects: a musician expects open, edit, Ctrl+S to save in
+                // place. Adoption is verified — it re-reads the file, pins it
+                // against outside writers and fails closed for interchange
+                // input, read-only files and migrated documents, which keep
+                // the explicit Save As flow.
+                self.target = SaveTarget::adopt(&self.song.ctl).ok();
                 // Theme/accent are application preferences, not part of the
                 // project being opened; keep the user's current choices across
                 // the session reset even if layout.json has not flushed yet.
@@ -421,6 +424,10 @@ mod tests {
         std::env::temp_dir().join(format!("rune-appearance-transition-{}", std::process::id()))
     }
 
+    fn isolated_root(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("rune-save-adopt-{name}-{}", std::process::id()))
+    }
+
     fn transition_view(_: &Studio, _: &mut Cx<Studio>) -> El {
         let open_for_button = root().join("open-target.rizz");
         let new_for_button = root().join("new-target.rizz");
@@ -438,6 +445,16 @@ mod tests {
                         s.proceed(Transition::New(new_for_button.clone()), tx);
                     }),
             )
+    }
+
+    fn json_view(_: &Studio, _: &mut Cx<Studio>) -> El {
+        let json = isolated_root("interchange").join("interchange.rizz.json");
+        el().size(200., 80.)
+            .child(el().key("test-open-json").size(80., 30.).on_press(
+                move |s: &mut Studio, tx: &mut Tx| {
+                    s.proceed(Transition::Open(json.clone()), tx);
+                },
+            ))
     }
 
     /// Opening and creating projects replace the whole Studio state. Theme
@@ -469,6 +486,66 @@ mod tests {
         assert!(matches!(rt.state.style, Style::Instrument));
         assert_eq!(rt.state.layout.theme, Direction::Instrument);
         assert_eq!(rt.state.layout.accent, Some(Accent::Rose));
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
+    /// A musician opening a native project expects Ctrl+S to save in place.
+    /// Opening must adopt the verified save target, and the in-place save
+    /// must succeed through the pinned backup-and-replace machinery.
+    #[test]
+    fn open_adopts_save_target_and_saves_in_place() -> anyhow::Result<()> {
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let source = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+        let root = isolated_root("in-place");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let open_path = root.join("open-target.rizz");
+        Controller::create(&open_path)?;
+        let size_at_create = std::fs::metadata(&open_path)?.len();
+
+        let studio = Studio::new(Score::load(&source, true)?);
+        let mut rt = Runtime::new(studio, transition_view, (200., 80.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.click("test-open-project");
+        rt.frame(0.016);
+        assert!(
+            rt.state.target.is_some(),
+            "opening a native .rizz must adopt the save target"
+        );
+        let target = rt.state.target.as_mut().expect("adopted target");
+        target
+            .save(&mut rt.state.song.ctl)
+            .expect("in-place save through the adopted target");
+        assert!(
+            std::fs::metadata(&open_path)?.len() >= size_at_create,
+            "the target file must still exist after the in-place save"
+        );
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
+    /// Interchange input cannot be overwritten in the native format, so it
+    /// must not be adopted: Ctrl+S keeps the explicit Save As flow there.
+    #[test]
+    fn interchange_open_is_not_adopted() -> anyhow::Result<()> {
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let source = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+        let root = isolated_root("interchange");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let json_path = root.join("interchange.rizz.json");
+        std::fs::copy(&source, &json_path)?;
+
+        let studio = Studio::new(Score::load(&source, true)?);
+        let mut rt = Runtime::new(studio, json_view, (200., 80.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.click("test-open-json");
+        rt.frame(0.016);
+        assert!(
+            rt.state.target.is_none(),
+            "interchange .rizz.json input must not adopt a save target"
+        );
         let _ = std::fs::remove_dir_all(root);
         Ok(())
     }

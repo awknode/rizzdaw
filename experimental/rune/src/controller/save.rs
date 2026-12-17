@@ -1,5 +1,8 @@
-//! Session-local permission to replace a project. Only explicit New and Save As
-//! may adopt a target; opening a path (even the same path) grants no permission.
+//! Session-local permission to replace a project. A target may be adopted by
+//! New, Save As, or a verified Open whose in-memory document provably matches
+//! the file bytes: adoption re-reads the file, compares the parsed document
+//! and pins it against outside writers. Interchange input, read-only files
+//! and migrated documents fail closed and keep the explicit Save As flow.
 
 use super::Controller;
 use anyhow::Result;
@@ -156,7 +159,8 @@ mod guarded {
     }
 
     impl SaveTarget {
-        /// Call only after successful create-new publication, never on Open.
+        /// Call only when the in-memory document verifiably matches the file
+        /// bytes: after create-new publication or a freshly verified open.
         pub fn adopt(ctl: &Controller) -> Result<Self> {
             Self::adopt_snapshot(ctl, ctl.project().clone())
         }
