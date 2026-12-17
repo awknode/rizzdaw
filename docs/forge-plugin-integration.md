@@ -68,8 +68,10 @@ preset or patch DSP.
 rizz-dsp Forge DSP / parameter descriptors / presets
         +
 rizz-engine canonical patch binding + ForgeNode rendering/voice runtime
+        +
+rizz-engine::forge_live host-neutral adapter machinery
         |
-        +-- native RizzDAW adapter (existing)
+        +-- native RizzDAW adapter (existing; not yet migrated)
         +-- plugins/forge-vst3 (thin host adapter)
         +-- future CLAP/standalone adapters
 ```
@@ -78,17 +80,21 @@ The VST3 crate owns only:
 
 - VST3 factory, component, processor, controller and MIDI-mapping ABI;
 - host bus validation and stereo buffer adaptation;
-- host event ordering, channel/pitch/note-ID to lane mapping, sustain policy
-  and bounded event queues;
-- host parameter IDs, normalized/plain conversion and automation curves;
-- session-state serialization around the canonical patch JSON;
-- transport/sample-position feeding into the shared runtime.
+- VST3 event-list and parameter-queue parsing into host-neutral events;
+- VST3 parameter IDs, unit metadata and host formatting;
+- VST3 stream read/write around the shared session-state codec;
+- transport/sample-position conversion feeding into the shared runtime.
 
-The shared engine now exposes a bounded live-event entry point on `ForgeNode`.
-It consumes lane gates through the same voice manager and rendering path used
-for compiled scores. Transport jumps in live mode feed modulation positions but
-do not chase or silently retire live voices. Pitch bend is applied in the
-shared voice manager so native and external adapters use the same pitch path.
+`rizz-engine::forge_live` owns the host-neutral machinery: canonical patch
+preparation, coupled render/parameter generations, wait-free publication and
+retirement, lane allocation/note-ID routing, sustain/all-notes-off/panic
+conversion, bounded block automation, session-state encode/decode and recipe
+identity validation. It invokes the canonical `ForgeNode`; it is not a second
+renderer or DSP implementation. `ForgeNode` consumes lane gates through the
+same voice manager and rendering path used for compiled scores. Transport jumps
+in live mode feed modulation positions but do not chase or silently retire live
+voices. Pitch bend is applied in the shared voice manager so native and
+external adapters use the same pitch path.
 
 ## Stable host parameter contract
 
@@ -239,6 +245,13 @@ Implemented and covered by the embedded host harness:
   ignored because preset automation is disallowed for this contract and a
   structural patch swap cannot allocate or prepare inside the audio callback;
 - no allocator calls in the guarded audio callback;
+- extraction of the host-neutral runtime into `rizz-engine::forge_live`, with
+  VST3 reduced to the format-specific ABI/parser/stream layer;
+- portable recipe identity in newly saved session envelopes: exact immutable
+  recipe names, nonzero semantic revisions and independent catalog version for
+  both oscillators including implicit defaults; whole-field-absent state is
+  explicitly legacy, while malformed/partial/unknown/mismatched identity is
+  rejected before publication;
 - bitwise plugin-versus-shared-runtime parity for the initial factory case,
   every canonical factory preset across deterministic key/velocity/sample-rate
   matrix cases, the five historical control tuples in fresh instances, all
@@ -270,18 +283,20 @@ Not complete; these remain release blockers or later-milestone items:
 - structural patch controls are not continuous host automation yet; patch
   replacement uses prepared off-thread swaps, but structural control transitions
   still need a reviewed parameter contract;
-- session state stores self-contained patch JSON and exact table IDs, but does
-  not yet prove identical restoration after a future recipe revision;
-  `docs/changes/CR-draft-forge-recipe-identity.md` proposes the portable
-  per-recipe revision contract after rejecting generated-frame fingerprints as
-  non-portable;
+- session state now records portable recipe identities and rejects mismatched
+  current catalogs before publication, but no owner-approved migration exists
+  for a future changed recipe revision. Such a revision requires an explicit
+  semantic migration/classification decision before exact restoration can be
+  claimed across it;
 - the Windows x64 GNU cross-build compiles and is staged, but no Windows host
   has loaded or executed it; MSVC build, signing, performance measurement and
   target-machine performance measurement and final release approval are not
   done; macOS is not built. A local packaging assembler exists, but it only
   lays out/hash-stamps supplied binaries and does not constitute host
   validation; `docs/forge-plugin-release.md` is the draft release procedure;
-- CLAP implementation has not started; `docs/forge-clap-adapter-plan.md` records the feasibility decision, extraction prerequisite and implementation gates.
+- CLAP implementation has not started; the host-neutral extraction prerequisite
+  is implemented in this branch, and `docs/forge-clap-adapter-plan.md` records
+  the remaining format contract and implementation gates.
 
 ## Editor adapter boundary
 

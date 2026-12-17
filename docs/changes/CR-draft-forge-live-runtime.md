@@ -142,4 +142,11 @@ Before/after on the exact same source baseline:
 
 ## Status
 
-draft — prepared by the Forge Plugin agent, awaiting integrator/owner review.
+owner-approved and implemented on `task/forge-plugin`; final integration review
+remains with the PR rather than this draft. The implementation introduces
+`rizz-engine::forge_live` as the shared host-neutral runtime. The VST3 crate now
+keeps only VST3 ABI parsing, numeric-ID/unit metadata, stream I/O and transport
+conversion, while prepared generations, lane/control conversion, bounded render
+state, generation exchange, session-state codec and recipe classification are
+shared. `ForgeNode` and all DSP are unchanged; native RizzDAW is intentionally
+not migrated in this first extraction.

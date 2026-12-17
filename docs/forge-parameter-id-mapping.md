@@ -1,9 +1,9 @@
 # Forge external parameter identity mapping
 
-Status: proposed adapter contract for Linux/integrator review. This document
-characterizes the existing VST3 mapping and the proposed CLAP mapping before
-any host-neutral runtime extraction. It does not authorize extraction or a new
-plugin crate by itself.
+Status: frozen as the adapter identity contract used by the owner-approved
+host-neutral runtime extraction. VST3 IDs are immutable compatibility IDs. The
+CLAP column remains a proposed reuse of the same numeric values until the CLAP
+adapter's format-specific flags and event semantics are separately approved.
 
 ## Identity rules
 

@@ -2,6 +2,8 @@
 
 Isolated plugin workspace. The crate consumes `rizz-dsp` and `rizz-engine` by
 path and does not add plugin-format dependencies to the native DAW workspace.
+Host-neutral patch/session/render-generation, lane and automation machinery
+lives in `rizz-engine::forge_live`; this crate is the thin VST3 ABI adapter.
 
 Build on Linux:
 
@@ -67,9 +69,9 @@ sustain, all-notes-off/all-sound-off behavior, pitch bend, host tempo,
 sample-rate changes, offline mode, multiple instances, an allocation guard
 and a real render through RizzDAW's native VST3 instrument host.
 
-The suite writes `forge-parity-report.json` in the active Cargo target directory (respecting `CARGO_TARGET_DIR`), an initial machine-readable
-registry/preset/parity/performance report. It is not yet the complete M3
-parity matrix. Compatibility entries distinguish compiled harness coverage
+The suite writes `forge-parity-report.json` in the active Cargo target directory (respecting `CARGO_TARGET_DIR`), a machine-readable
+registry/preset/parity/performance report. It is still not the complete
+multidimensional M3 matrix. Compatibility entries distinguish compiled harness coverage
 from filtered/not-run coverage; when `FORGE_PLUGINVAL` is set the report
 executes pluginval itself and records independently observed pass/fail
 evidence rather than inferring execution from the environment variable.

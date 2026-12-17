@@ -1,7 +1,9 @@
 # Forge CLAP adapter feasibility and implementation plan
 
-Status: M6 planning complete; implementation has not started. This document is
-a plan, not compatibility evidence.
+Status: M6 planning complete; the M6.1 host-neutral runtime extraction is
+implemented in the Forge plugin branch and is undergoing final validation.
+CLAP implementation has not started. This document is a plan, not compatibility
+evidence.
 
 ## Feasibility decision
 
@@ -27,13 +29,13 @@ contains host-neutral machinery that CLAP also needs:
 - host transport anchoring and deterministic live automation control input;
 - parameter identity, conversion, formatting and immutable factory-preset data.
 
-Before the CLAP audio adapter is implemented, extract only that host-neutral
-adapter runtime into shared ownership (probably `rizz-engine` or a small
-integrator-approved crate) through the normal CR procedure. The extraction must
-not alter DSP or voice rendering. VST3 then consumes the same extraction first;
-CLAP is added only after the VST3 bitwise parity suite remains green. This is
-the main architectural gate for M6. `docs/changes/CR-draft-forge-live-runtime.md`
-is the coordination draft for that extraction.
+Before the CLAP audio adapter is implemented, the host-neutral adapter runtime
+must live in shared ownership. That extraction now exists as
+`rizz-engine::forge_live`; it reuses canonical `ForgeNode` and does not alter
+DSP or voice rendering. VST3 consumes the extraction first. CLAP is added only
+after the post-extraction VST3 bitwise parity suite remains green. This is the
+main architectural gate for M6. `docs/changes/CR-draft-forge-live-runtime.md`
+records the approved contract.
 
 ## Proposed crate and dependencies
 

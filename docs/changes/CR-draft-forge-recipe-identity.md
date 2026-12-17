@@ -104,7 +104,13 @@ recipes without owner review.
 
 ## Status
 
-draft — prepared by the Forge Plugin agent, awaiting integrator/owner review.
+owner-approved and implemented on `task/forge-plugin`; final integration review
+remains with the PR rather than this draft. Implementation uses
+`rizz-dsp::forge::recipes::{RecipeIdentity, identity, CATALOG_VERSION}` and the
+shared host-neutral session codec in `rizz-engine::forge_live`. Newly saved
+exact state writes both oscillator identities; whole-field-absent old state is
+explicitly legacy and malformed/partial/unknown/mismatched identity is rejected
+before generation publication. No FFT/frame hash is serialized.
 
 Linux has published a catalog witness at `12787b1f2efc61af3114c4bd72589212c3cccecc`
 (`crates/rizz-engine/tests/recipe_catalog.rs`) covering 48 exact recipe
