@@ -194,6 +194,66 @@ fn callback(engine: &mut Engine, n: usize) -> Vec<f32> {
 
 #[test]
 #[cfg(any(windows, target_os = "linux"))]
+fn vst3_authored_steps_hold_until_the_exact_sample() {
+    use vst_fixture::{SYNTH, fixture};
+    let path = fixture();
+    let mut cache = ScanCache::new();
+    cache.upsert(CacheEntry {
+        key: FileKey::from_file(path).unwrap(),
+        status: EntryStatus::Ok {
+            plugins: scan_one(path).unwrap(),
+        },
+    });
+    for block in [64, 127, 256, 480, 512, 4096] {
+        let mut host = PluginHostService::new_with_clap(cache.clone());
+        let id = PluginInstanceId::new();
+        host.authorize_instrument(id, SYNTH).unwrap();
+        host.instantiate_with_id(SYNTH, id).unwrap();
+        let p = project(id);
+        let slot = DeviceSlot::new(
+            DeviceId::new(),
+            DeviceKind::Clap {
+                plugin_id: SYNTH.into(),
+                plugin_name: SYNTH.into(),
+                instance: id,
+                state: None,
+            },
+        );
+        // The fixture interpolates from offset -1 to each supplied point.
+        // A timeline step must hold the preceding level through frame 474.
+        let steps = json!({"org.rizzdaw.live-params":{"version":1,"instance":id,"points":[
+            {"tick":12,"id":2,"value":0.75},{"tick":19,"id":2,"value":0.25}
+        ]}});
+        let track = p.doc.tracks()[0]
+            .as_ref()
+            .clone()
+            .with_devices(vec![Arc::new(slot)])
+            .with_passthrough(Passthrough::from_json(steps.to_string()));
+        let doc = p.doc.with_tracks(vec![Arc::new(track)]);
+        let plan = compile(
+            &doc,
+            &p.media,
+            &TestFactory::default(),
+            &ClapPluginProvider::new(&host),
+            cfg(block),
+        )
+        .unwrap();
+        assert!(plan.report().is_clean());
+        let (left, right) = render(plan, block, 1024);
+        for (frame, sample) in left.iter().enumerate() {
+            let expected = match frame {
+                300..475 => 0.75,
+                475..800 => 0.25,
+                _ => 0.,
+            };
+            assert_eq!(*sample, expected, "block {block}, frame {frame}");
+        }
+        assert!(right.iter().all(|v| *v == 0.));
+    }
+}
+
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
 fn vst3_instrument_feeds_effect_in_a_real_plan() {
     use vst_fixture::{FX, SYNTH, fixture};
     let path = fixture();
