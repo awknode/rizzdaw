@@ -23,6 +23,9 @@ MATRIX = (
     ('Rain Chain', 64, 0.9, 192000),
 )
 RUNTIME = {
+    'continuous_reanchors_retain_the_original_segment_anchor',
+    'tempo_change_reanchors_instead_of_extending_the_old_slope',
+    'live_note_seed_half_tick_is_independent_of_anchor_splitting',
     'live_stream_is_sample_accurate_block_independent_and_jump_safe',
     'negative_preroll_positions_still_deliver_live_gates',
     'live_gates_crossing_project_zero_are_block_independent',
@@ -33,6 +36,9 @@ RUNTIME = {
     'live_note_seed_integrates_anchored_tempo_changes',
 }
 REQUIRED = {
+    'external_pluginval_validation_when_configured',
+    'plugin_half_tick_seed_survives_continuous_reanchor_blocks',
+    'plugin_tempo_change_transport_matches_shared_runtime_bit_exactly',
     'factory_patch_expands_and_exposes_live_values',
     'genuine_forge_audio_note_on_tail_and_panic',
     'parameter_queue_drives_sample_accurate_sustain_and_panic',
@@ -85,6 +91,10 @@ def validate_report(report, revision):
     require(report['working_tree_dirty'] is False and
             report['source_commit'] == report['forge_runtime']['revision'] == revision,
             'Report does not describe this clean combined revision')
+    validation = report['compatibility_results']
+    require(validation['independent_external_host'] == validation['pluginval'] and
+            validation['pluginval'].startswith('passed strictness 5 skip-gui '),
+            'External validator missing or coverage changed')
     registry = report['registry']
     for section in ('forge_runtime', 'registry', 'presets'):
         require(re.fullmatch('[0-9a-f]{16}', report[section]['fingerprint']), section)
@@ -173,6 +183,11 @@ def main():
         return path.read_text()
 
     try:
+        # Without this setting the plugin test returns early and Cargo still counts a pass.
+        validator = Path(env.get('FORGE_PLUGINVAL', ''))
+        require(validator.is_absolute() and validator.is_file() and os.access(validator, os.X_OK),
+                'Set FORGE_PLUGINVAL to an absolute path to the trusted pluginval executable')
+        evidence['validator'] = digest(validator)
         vm = run(root, 'editor', 'cargo test --locked -p rizz-vm --no-default-features --lib forge')
         require(re.search(r'test result: ok\. [1-9]\d* passed; 0 failed; 0 ignored;', vm),
                 'Missing headless editor checks')
@@ -182,6 +197,12 @@ def main():
         env['CARGO_TARGET_DIR'] = str(target)
         text = run(plugin, 'plugin', 'cargo test --locked')
         evidence['plugin_passed'] = verify_suite(text)
+        require(digest(validator) == evidence['validator'], 'Validator changed during tests')
+        validation_log = target / 'pluginval/forge-pluginval.log'
+        require(validation_log.is_file() and validation_log.stat().st_size,
+                'Missing external validation log')
+        shutil.copyfile(validation_log, out / validation_log.name)
+        evidence['validation_log'] = digest(validation_log)
         report = target / 'forge-parity-report.json'
         shutil.copyfile(report, out / report.name)
         evidence['report'] = digest(report)

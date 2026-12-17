@@ -61,6 +61,7 @@ Git checkout. Include both reviewed histories. Keep `plugins/forge-vst3`
 identical to the reviewed plugin pin. On Linux x86_64 with Python 3.11+:
 
 ```sh
+export FORGE_PLUGINVAL=/absolute/path/to/pluginval
 python3 -B docs/handoff/check_forge_consumers.py "$native_sha" "$plugin_sha" "$new_evidence_dir"
 ```
 
@@ -71,7 +72,11 @@ and `cargo test --locked` from `plugins/forge-vst3` with default features.
 The plugin tests build and load the actual shared object, then
 stage it for the native host. The checker sets a fresh plugin-local target
 so nested Cargo builds and both loaders use the same binary. Preserve the
-three logs, `forge-parity-report.json` and `receipt.json`. Check the receipt
+three Cargo logs, `forge-pluginval.log`, `forge-parity-report.json` and
+`receipt.json`. Use a trusted external [pluginval](https://github.com/Tracktion/pluginval/releases)
+executable (Linux reference v1.0.4). The receipt records its SHA-256. The
+adapter test returns early without this setting; a Cargo pass alone cannot
+establish external validation. Check the receipt
 against the reviewed combined tree. A failure, skipped test, absent or stale
 report, unexplained host ID change or missing suite blocks Forge sign-off.
 
@@ -84,7 +89,9 @@ adds five preset/key/velocity comparisons over 44.1–192 kHz. Require all
 six rows, the distinct release and panic IDs, the prepared-state handoff,
 musical transport and bufferless parameter tests. As of `a4ba26fb` require
 all 29 named Linux plugin tests including zero-valued panic, plus native
-clock, preroll and note seed regressions. Independently check half-tick
+clock, preroll and note seed regressions. `55e9e687` raises the minimum to
+32 named tests with pluginval strictness 5 (GUI skipped), continuous
+reanchoring and an actual tempo change. Independently check half-tick
 notes across blocks ([reproduction](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7816241525)):
 at 48 kHz and 140 BPM, frame 75 must yield tick 4 with or without a new
 host position at frame 64. Debug timing remains
