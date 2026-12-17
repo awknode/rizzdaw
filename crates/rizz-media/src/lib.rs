@@ -25,7 +25,7 @@ pub use buffer::DecodedBuffer;
 pub use cache::{CacheKey, CacheStats, MediaCache};
 pub use decode::{
     BoundedDecode, DecodeLimit, DecodedAudio, MediaWarning, decode_file, decode_file_bounded,
-    decode_file_with_progress,
+    decode_file_bounded_verified, decode_file_with_progress,
 };
 pub use error::MediaError;
 pub use hash::{hash_file, to_hex};
