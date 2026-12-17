@@ -356,13 +356,15 @@ fn stale_file_chooser_cannot_replace_a_newer_session() -> anyhow::Result<()> {
     rt.state = Studio::new(Score::load(&source, true)?);
     let id = rt.state.session_id;
     let file = source.with_file_name(format!("Stale-{}.rizz", rizz_core::ProjectId::new()));
+    // The contract is that resolving the stale dialog changes nothing:
+    // compare against the session's own source captured beforehand rather
+    // than a recomputed canonical path — platforms diverge on whether
+    // `..` components are normalized, and verbatim retention is intended.
+    let before = rt.state.song.ctl.source().to_path_buf();
     rt.resolve_file_dialog(Some(file.clone())).unwrap();
     rt.frame(0.016);
     assert_eq!(id, rt.state.session_id);
-    assert_eq!(
-        rt.state.song.ctl.source(),
-        rizz_persist::paths::canonical_path(&source)?
-    );
+    assert_eq!(rt.state.song.ctl.source(), before);
     assert!(!file.exists());
     Ok(())
 }

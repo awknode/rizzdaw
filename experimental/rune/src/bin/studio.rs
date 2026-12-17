@@ -150,6 +150,33 @@ pub struct Studio {
     notice: String,
 }
 
+/// The first non-flag argument naming a project file is the positional
+/// project path. Framework and verification flags (`--snap`, `--tree`,
+/// `--size`, ...) and their values must never be mistaken for it, so a
+/// candidate must both avoid the dash prefix and carry the project
+/// extension; everything after a bare `--` is positional by convention.
+fn positional_project_arg() -> Option<PathBuf> {
+    let mut after_separator = false;
+    for arg in std::env::args_os().skip(1) {
+        if after_separator {
+            return Some(PathBuf::from(arg));
+        }
+        if arg == "--" {
+            after_separator = true;
+            continue;
+        }
+        let text = arg.to_string_lossy();
+        if text.starts_with('-') {
+            continue;
+        }
+        let lower = text.to_lowercase();
+        if lower.ends_with(".rizz") || lower.ends_with(".rizz.json") {
+            return Some(PathBuf::from(arg));
+        }
+    }
+    None
+}
+
 /// In-place saving may only target a plain file exactly where the musician
 /// pointed. Links, junctions and other reparse points keep the explicit
 /// Save As flow: replacing the alias would destroy it rather than update the
@@ -160,9 +187,6 @@ fn adoptable_source(path: &std::path::Path) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return false;
     };
-    if !meta.is_file() || meta.file_type().is_symlink() {
-        return false;
-    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -171,7 +195,7 @@ fn adoptable_source(path: &std::path::Path) -> bool {
             return false;
         }
     }
-    true
+    meta.is_file() && !meta.file_type().is_symlink()
 }
 
 impl Studio {
@@ -928,10 +952,7 @@ fn main() -> anyhow::Result<()> {
         Some(p) if p.is_file() => p,
         _ => dev_demo,
     };
-    let positional = std::env::args_os()
-        .nth(1)
-        .filter(|arg| arg != std::ffi::OsStr::new(rizz_plugin::scan::SCAN_SUBCOMMAND))
-        .map(PathBuf::from);
+    let positional = positional_project_arg();
     let path = positional
         .or_else(|| std::env::var_os("RIZZ_PROJECT").map(PathBuf::from))
         .unwrap_or_else(|| demo.clone());

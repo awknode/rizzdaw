@@ -2791,7 +2791,7 @@ dependencies = [
 
 [[package]]
 name = "rizzdaw-rune"
-version = "0.0.1"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "blake3",
