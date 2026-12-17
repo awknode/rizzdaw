@@ -3,6 +3,8 @@
 
 #[path = "forge/controls.rs"]
 mod controls;
+#[path = "forge/dock.rs"]
+mod dock;
 #[path = "forge/editor.rs"]
 mod editor;
 #[path = "forge/matrix.rs"]
@@ -28,6 +30,7 @@ pub struct State {
     editor: Option<editor::Editor>,
     controls: controls::State,
     matrix: matrix::State,
+    dock_cursor: Option<String>,
     cutoff_draft: Option<(TrackId, f32)>,
     macro_draft: Option<(TrackId, usize, f32)>,
 }
@@ -39,6 +42,7 @@ impl Default for State {
             editor: None,
             controls: Default::default(),
             matrix: Default::default(),
+            dock_cursor: None,
             cutoff_draft: None,
             macro_draft: None,
         }
@@ -676,7 +680,7 @@ pub fn poll(s: &mut Studio, tx: &mut rune::Tx) -> bool {
             let submitted = s.forge.editor.as_ref().is_some_and(|e| e.submitted);
             editor::finished(s, None);
             if submitted {
-                tx.focus(editor::retry_key(s), true);
+                dock::focus(s, tx, editor::retry_key(s));
             }
             s.notice = error;
             s.pending = 6;

@@ -1,5 +1,6 @@
 //! One slot per page. Only navigation lives here; the bound Draft owns every edit.
 use super::super::{Studio, fx};
+use super::dock::{self, Dock, Gesture};
 use rizz_dsp::forge::params::{DESCRIPTORS, DESTINATIONS, V1};
 use rizz_vm::forge::{Draft, Target, modulation::SOURCES};
 use rizzdaw_rune::design::{CAPTION, LABEL, NUMBER, Tokens};
@@ -13,6 +14,8 @@ pub(super) struct State {
 
 const SLOTS: usize = 16;
 const GAP: f32 = 6.;
+const PREV: &str = "forge-matrix-prev";
+const NEXT: &str = "forge-matrix-next";
 
 fn route(draft: &Draft, slot: u64) -> Option<&Value> {
     draft.routes().iter().find(|r| r["slot"] == slot)
@@ -69,15 +72,23 @@ struct Page {
 }
 
 impl Page {
-    fn choice(self, route: &Value, field: &'static str, label: &str, width: f32) -> El {
+    fn choice(
+        self,
+        route: &Value,
+        field: &'static str,
+        label: &str,
+        width: f32,
+        dock: &Dock,
+    ) -> El {
         let value = route[field].as_str().unwrap_or("None");
         let slot = self.slot;
+        let key = format!("forge-matrix-{slot}-{field}");
         let change = move |s: &mut Studio, back| {
             super::edit(s, self.target, |d| cycle(d, slot, field, back));
         };
         let face = fx::button(
             self.t,
-            format!("forge-matrix-{slot}-{field}"),
+            key.clone(),
             &format!("{label}: {value}"),
             width,
             false,
@@ -96,13 +107,31 @@ impl Page {
         if !self.enabled {
             return face;
         }
-        face.on_step(move |s: &mut Studio, delta, tx| {
+        let face = face.on_step(move |s: &mut Studio, delta, tx| {
             change(s, (delta as f64) < 0.);
+            tx.instant();
+        });
+        let face = if dock.enabled() {
+            let focus_key = key.clone();
+            face.on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+                dock::focus(s, tx, focus_key.clone());
+                change(s, false);
+                tx.instant();
+            })
+        } else {
+            face
+        };
+        dock.bind(face, key, move |s, gesture, tx| {
+            match gesture {
+                Gesture::Press => change(s, false),
+                Gesture::Step(delta) => change(s, delta < 0),
+                Gesture::Reset | Gesture::Page(_) => return,
+            }
             tx.instant();
         })
     }
 
-    fn depth(self, draft: &Draft, width: f32) -> El {
+    fn depth(self, draft: &Draft, width: f32, dock: &Dock) -> El {
         let slot = self.slot;
         let key = format!("matrix.{slot}.depth");
         let (Some(desc), Some(value)) = (V1::get(&key), draft.plain(&key)) else {
@@ -128,8 +157,9 @@ impl Page {
         let center = width * 0.5;
         let extent = value as f32 * (center - 6.);
         let readout = format!("{:+.1}%", value * 100.);
+        let control = format!("forge-matrix-{slot}-depth");
         let face = el()
-            .key(format!("forge-matrix-{slot}-depth"))
+            .key(control.clone())
             .role("slider")
             .label(format!("Matrix slot {slot} signed depth"))
             .range_value(value, min, max)
@@ -158,7 +188,9 @@ impl Page {
         if !self.enabled {
             return face.disabled(true);
         }
-        face.focusable(true)
+        let docked = dock.enabled();
+        let face = face
+            .focusable(true)
             .focus_ring(2., 1., t.text)
             .hover_fill(t.stroke)
             .on_key_preview(move |s: &mut Studio, ev, tx| {
@@ -192,6 +224,9 @@ impl Page {
             })
             .on_drag(move |s: &mut Studio, drag, tx| {
                 if drag.phase == Phase::Down {
+                    if docked {
+                        dock::focus(s, tx, format!("forge-matrix-{slot}-depth"));
+                    }
                     drag.data = value as f32;
                 } else if !drag.cancelled() && (drag.dx != 0. || drag.data != value as f32) {
                     let scale =
@@ -199,27 +234,60 @@ impl Page {
                     set(s, f64::from(drag.data) + f64::from(drag.dx) * scale);
                     tx.instant();
                 }
-            })
+            });
+        dock.bind(face, control, move |s, gesture, tx| {
+            match gesture {
+                Gesture::Step(delta) => set(s, value + f64::from(delta) / 100.),
+                Gesture::Reset => set(s, f64::from(desc.default)),
+                Gesture::Press | Gesture::Page(_) => return,
+            }
+            tx.instant();
+        })
     }
 }
 
-pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, h: f32, enabled: bool) -> El {
+pub(super) fn view(
+    s: &Studio,
+    draft: &Draft,
+    t: Tokens,
+    w: f32,
+    h: f32,
+    enabled: bool,
+    dock: &Dock,
+) -> El {
     let page = s.forge.matrix.page;
     let slot = page as u64 + 1;
     let target = draft.target();
     let current = route(draft, slot);
     let add = current.is_none();
+    let docked = dock.enabled();
+    if enabled && docked {
+        dock.pager(|s, delta, tx| {
+            let (offset, key) = if delta < 0 {
+                (SLOTS - 1, PREV)
+            } else {
+                (1, NEXT)
+            };
+            s.forge.matrix.page = (s.forge.matrix.page + offset) % SLOTS;
+            dock::focus(s, tx, key);
+            tx.instant();
+        });
+    }
     let nav = |key: &'static str, label: &'static str, offset: usize| {
-        fx::button(t, key, label, 64., false, enabled, move |s| {
+        let face = fx::button(t, key, label, 64., false, enabled, |_| {})
+            .label(format!("{label} matrix slot, currently {slot} of {SLOTS}"))
+            .help("Page Up and Page Down move between matrix slots.");
+        if !enabled {
+            return face;
+        }
+        dock.button(face, key, move |s, _| {
             s.forge.matrix.page = (page + offset) % SLOTS;
         })
-        .label(format!("{label} matrix slot, currently {slot} of {SLOTS}"))
-        .help("Page Up and Page Down move between matrix slots.")
     };
     let header = row()
         .gap(GAP)
         .items_center()
-        .child(nav("forge-matrix-prev", "Prev", SLOTS - 1))
+        .child(nav(PREV, "Prev", SLOTS - 1))
         .child(
             el().size(w - 240. - 3. * GAP, 30.).center().child(
                 text(format!(
@@ -230,34 +298,40 @@ pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, h: f32, enabled
                 .color(t.text),
             ),
         )
-        .child(nav("forge-matrix-next", "Next", 1))
-        .child(
-            fx::button(
-                t,
-                format!("forge-matrix-{slot}-route"),
-                if add { "Add route" } else { "Remove" },
-                112.,
-                add && enabled,
-                enabled,
-                move |s| super::edit(s, target, |d| populate(d, slot, add)),
-            )
-            .label(format!(
-                "{} route in matrix slot {slot}",
-                if add { "Add" } else { "Remove" }
-            ))
-            .help(if add {
-                "Start at zero depth."
-            } else {
-                "Remove this route and its depth override."
-            }),
-        );
+        .child(nav(NEXT, "Next", 1));
+    let route_key = format!("forge-matrix-{slot}-route");
+    let face = fx::button(
+        t,
+        route_key.clone(),
+        if add { "Add route" } else { "Remove" },
+        112.,
+        add && enabled,
+        enabled,
+        |_| {},
+    )
+    .label(format!(
+        "{} route in matrix slot {slot}",
+        if add { "Add" } else { "Remove" }
+    ))
+    .help(if add {
+        "Start at zero depth."
+    } else {
+        "Remove this route and its depth override."
+    });
+    let header = header.child(if enabled {
+        dock.button(face, route_key, move |s, _| {
+            super::edit(s, target, |d| populate(d, slot, add));
+        })
+    } else {
+        face
+    });
     let body = col()
         .size(w, h)
         .gap(GAP)
         .justify_center()
         .child(header)
         .on_key_preview(move |s: &mut Studio, ev, tx| {
-            if !enabled || ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo {
+            if docked || !enabled || ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo {
                 return false;
             }
             let offset = match ev.key {
@@ -266,14 +340,7 @@ pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, h: f32, enabled
                 _ => return false,
             };
             s.forge.matrix.page = (page + offset) % SLOTS;
-            tx.focus(
-                if offset == 1 {
-                    "forge-matrix-next"
-                } else {
-                    "forge-matrix-prev"
-                },
-                true,
-            );
+            tx.focus(if offset == 1 { NEXT } else { PREV }, true);
             tx.instant();
             true
         });
@@ -294,11 +361,11 @@ pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, h: f32, enabled
     body.child(
         row()
             .gap(GAP)
-            .child(p.choice(current, "source", "Source", width * 0.32))
-            .child(p.choice(current, "via", "Via", width * 0.28))
-            .child(p.choice(current, "dest", "To", width * 0.40)),
+            .child(p.choice(current, "source", "Source", width * 0.32, dock))
+            .child(p.choice(current, "via", "Via", width * 0.28, dock))
+            .child(p.choice(current, "dest", "To", width * 0.40, dock)),
     )
-    .child(p.depth(draft, w))
+    .child(p.depth(draft, w, dock))
 }
 
 #[cfg(test)]
