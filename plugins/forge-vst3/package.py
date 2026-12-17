@@ -147,6 +147,29 @@ def validate_module(path: Path, platform: str) -> str:
     return architecture
 
 
+def output_path(path: Path) -> Path:
+    """Make an output path absolute while preserving its final symlink component.
+
+    Lexical abspath normalization is wrong for `symlink/../name`: the filesystem
+    resolves the symlink before the parent traversal. Resolve the parent with
+    filesystem semantics, but do not resolve the leaf itself; an output symlink
+    must be detected and refused rather than silently retargeted.
+    """
+    path = Path(path)
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    if path.name in {"", ".", ".."}:
+        return path.resolve()
+    return path.parent.resolve() / path.name
+
+
+def input_path(path: Path) -> Path:
+    path = Path(path)
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    return path.resolve()
+
+
 def copy_module(staging: Path, source: Path, platform: str) -> dict:
     architecture = validate_module(source, platform)
     relative = Path(f"Contents/{architecture}-{OS_SUFFIXES[platform]}") / MODULE_NAMES[platform]
@@ -202,11 +225,11 @@ def main() -> int:
     args = parser.parse_args()
     # Make subprocess paths absolute without following output symlinks: replacing
     # a symlink must never mean replacing the directory it points to.
-    args.output = Path(os.path.abspath(args.output))
+    args.output = output_path(args.output)
     if args.parity_report:
-        args.parity_report = Path(os.path.abspath(args.parity_report))
+        args.parity_report = input_path(args.parity_report)
     if args.third_party_notices:
-        args.third_party_notices = Path(os.path.abspath(args.third_party_notices))
+        args.third_party_notices = input_path(args.third_party_notices)
 
     supplied = {"linux": args.linux, "windows": args.windows}
     supplied = {platform: path for platform, path in supplied.items() if path}
