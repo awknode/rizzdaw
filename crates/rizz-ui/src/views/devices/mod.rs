@@ -342,9 +342,14 @@ impl DeviceChainView {
                         if let Some(db) = level {
                             paint_key_level(ui, response.rect, db);
                         }
-                        response.on_hover_text(format!(
-                            "Key input: {selected}. Set the Key control to External to use this source."
-                        ));
+                        let help = if device.plugin_key_refusal.is_some() {
+                            "The plugin is using its main input only. Choose None to remove the route."
+                        } else if device.type_id == "clap" {
+                            "Request the plugin’s first sidechain input. Choose None to disconnect it."
+                        } else {
+                            "Set the Key control to External to use this source."
+                        };
+                        response.on_hover_text(format!("Key input: {selected}. {help}"));
                     });
                 }
             },

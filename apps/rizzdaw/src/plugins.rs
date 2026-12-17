@@ -58,6 +58,7 @@ pub(crate) struct Plugins {
     slider_drag: Option<Id>,
     pub(crate) last_touched: Option<(Id, u32)>,
     rebuild: bool,
+    routing_changed: bool,
     pub warnings: Vec<String>,
 }
 
@@ -106,6 +107,7 @@ impl Plugins {
             slider_drag: None,
             last_touched: None,
             rebuild: false,
+            routing_changed: true,
             warnings: vec![],
         };
         let result = plugins.scan_with(folders, ChildScanner::new(&plugins.scanner).for_startup());
@@ -190,6 +192,12 @@ impl Plugins {
     pub fn take_rebuild(&mut self) -> bool {
         std::mem::take(&mut self.rebuild)
     }
+
+    /// A restore can change which inserts accept key requests without
+    /// changing any saved document fields or its edit generation.
+    pub(crate) fn take_routing_change(&mut self) -> bool {
+        std::mem::take(&mut self.routing_changed)
+    }
     pub fn active(&self) -> bool {
         !self.live.is_empty() || self.pending() || self.host.scan_running()
     }
@@ -200,6 +208,7 @@ impl Plugins {
     }
 
     fn remove(&mut self, id: Id) {
+        self.routing_changed = true;
         self.live.remove(&id);
         self.failed_restore.remove(&id);
         self.requested.retain(|(instance, _), _| *instance != id);
@@ -216,6 +225,7 @@ impl Plugins {
     }
 
     fn report(&mut self, instance: Id, outcome: RestoreOutcome) {
+        self.routing_changed = true;
         match outcome {
             RestoreOutcome::Restored => (),
             RestoreOutcome::Missing(reason) => {
@@ -274,6 +284,7 @@ impl Plugins {
                 return Err(format!("Cannot save state for {plugin_id}: {e}"));
             }
             self.live.insert(*instance, kind.clone());
+            self.routing_changed = true;
         }
         Ok(())
     }

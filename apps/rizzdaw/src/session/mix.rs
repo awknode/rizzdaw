@@ -54,15 +54,33 @@ pub(super) fn apply_edit(editor: &mut DocumentController, action: &ModelAction) 
 }
 
 impl Session {
+    // A hosted effect may refuse a key at activation. The request is still
+    // editable; only a real effect can negotiate it, never an instrument.
+    fn can_request_plugin_key(&self, instance: rizz_core::PluginInstanceId) -> bool {
+        let host = self.host();
+        !self.plugins.failed_restore(instance)
+            && !host.is_missing(instance)
+            && !host.is_instrument(instance)
+            && host.instance_plugin_id(instance).is_some()
+    }
+
     pub(crate) fn mixer_strips(&self) -> Vec<Strip> {
         self.edit_generation().map_or_else(Vec::new, |revision| {
-            routing::strips(self.document(), revision)
+            routing::strips_with_plugin_effects(self.document(), revision, |id| {
+                self.can_request_plugin_key(id)
+            })
         })
     }
 
     pub(crate) fn apply_mixer_intent(&mut self, intent: Intent) -> Result<(), String> {
         self.prepare_mix_edit()?;
-        match routing::plan(self.document(), self.edit_generation(), intent)? {
+        let edit = routing::plan_with_plugin_effects(
+            self.document(),
+            self.edit_generation(),
+            intent,
+            |id| self.can_request_plugin_key(id),
+        )?;
+        match edit {
             routing::Edit::Add(kind) => self.add_prepared_return(kind).map(|_| ()),
             routing::Edit::Replace { label, track } => {
                 self.commit_prepared_mix(label, None, None, |t| {

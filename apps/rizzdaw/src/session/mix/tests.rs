@@ -326,6 +326,99 @@ fn mixer_compressor_header_key_uses_native_undo() {
 }
 
 #[test]
+#[ignore = "build the normal rizz-test-plugin first"]
+fn mixer_plugin_header_key_uses_native_undo_and_rejects_stale_picker() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    use rizz_core::DeviceSlot;
+    use rizz_ui::views::devices::{DeviceCardData, DeviceChainData, DeviceChainView};
+
+    let root = Staging::new(&std::env::temp_dir()).unwrap();
+    let mut s = session(root.path());
+    s.plugins.host = crate::audio::tests::host_with_fixture(root.path());
+    let plugin_id = "org.rizzdaw.test-plugin";
+    let instance = s.plugins.host.instantiate(plugin_id).unwrap();
+    let device = DeviceId::new();
+    let id = TrackId::new();
+    let source = TrackId::new();
+    let slot = DeviceSlot::new(
+        device,
+        DeviceKind::Clap {
+            plugin_id: plugin_id.into(),
+            plugin_name: "Test effect".into(),
+            instance,
+            state: None,
+        },
+    );
+    let track = Track::new(id, "Lead", Rgb::new(10, 20, 30)).with_devices(vec![Arc::new(slot)]);
+    let doc = (**s.document()).clone().with_tracks(vec![
+        Arc::new(track),
+        Arc::new(Track::new(source, "Kick", Rgb::new(30, 20, 10))),
+    ]);
+    s.plugins.remember_states(&doc);
+    s.editor = DocumentController::new(Arc::new(doc));
+    let chain = DeviceChainData {
+        target: DeviceTarget::Track(id),
+        owner_name: Some("Lead".into()),
+        sample_rate: 48000,
+        devices: vec![DeviceCardData {
+            id: device,
+            type_id: "clap".into(),
+            title: "Test effect".into(),
+            enabled: true,
+            params: vec![],
+            latency_samples: 0,
+            compressor: None,
+            key_peak: None,
+            plugin_key_refusal: None,
+        }],
+        available_devices: vec![],
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(820., 480.))
+        .with_context_setup(rizz_ui::theme::install)
+        .build_ui_state(
+            move |ui, (s, view, last): &mut (Session, DeviceChainView, Option<Intent>)| {
+                let (_, edit) = view.show_routed(ui, &chain, s.mixer_strips().first());
+                if let Some(intent) = edit {
+                    s.apply_mixer_intent(intent).unwrap();
+                    *last = Some(intent);
+                }
+            },
+            (s, DeviceChainView::new(), None),
+        );
+    h.run_steps(3);
+    h.get_by_role_and_label(egui::Role::Button, "Key").click();
+    h.run_steps(4);
+    assert_eq!(h.state().0.undo_len(), 0);
+    h.get_by_label("Kick").click();
+    h.run_steps(4);
+    let (s, _, last) = h.state_mut();
+    let stale = last.take().expect("plugin picker emitted a routing intent");
+    let keys = |s: &Session| {
+        v2::Patch::read(s.document().track(id).unwrap())
+            .unwrap()
+            .device_keys
+    };
+    let expected = v2::DeviceKey {
+        device,
+        source,
+        tap: v2::Tap::PostFader,
+    };
+    assert_eq!(s.undo_len(), 1);
+    assert_eq!(keys(s).as_slice(), std::slice::from_ref(&expected));
+    s.apply(ModelAction::Undo).unwrap();
+    assert_eq!(s.undo_len(), 0);
+    assert!(keys(s).is_empty());
+    // The same binding is valid again, but the original menu revision is not.
+    assert!(s.apply_mixer_intent(stale).is_err());
+    assert!(keys(s).is_empty());
+    assert_eq!(s.undo_len(), 0);
+    s.apply(ModelAction::Redo).unwrap();
+    assert_eq!(keys(s), [expected]);
+    assert_eq!(s.undo_len(), 1);
+}
+
+#[test]
 fn folders_save_reopen_ungroup_without_rerouting_or_submitting_a_plan() {
     use rizz_ui::model::folders::FolderEdit;
     let root = Staging::new(&std::env::temp_dir()).unwrap();

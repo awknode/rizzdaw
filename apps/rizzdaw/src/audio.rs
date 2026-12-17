@@ -826,7 +826,7 @@ impl Audio {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     mod key_transition;
 
     use super::*;
@@ -885,7 +885,7 @@ mod tests {
         (fake, audio)
     }
 
-    fn host_with_fixture(dir: &std::path::Path) -> PluginHostService {
+    pub(crate) fn host_with_fixture(dir: &std::path::Path) -> PluginHostService {
         use rizz_plugin::{CacheEntry, EntryStatus, FileKey, ScanCache};
         use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
         let exe = std::env::current_exe().unwrap();

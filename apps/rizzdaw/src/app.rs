@@ -408,6 +408,9 @@ impl RizzApp {
             self.files.stop();
             self.files.view.tempo = tempo;
         }
+        if self.session.plugins.take_routing_change() {
+            self.shell.project_mixer_strips(None, Vec::new);
+        }
         self.shell
             .project_mixer_strips(self.session.edit_generation(), || {
                 self.session.mixer_strips()
