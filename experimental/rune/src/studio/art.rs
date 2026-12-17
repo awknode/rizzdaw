@@ -1615,8 +1615,33 @@ impl Palette {
                     }
                 });
             };
+            // One keyboard stop per row, following the tempo transport
+            // pattern: the row is a focusable slider-role control handling
+            // arrow adjustment itself, and the −/+ faces are presentation
+            // affordances that click through but never take focus.
+            let mut rowctl = el()
+                .key(key)
+                .role("slider")
+                .label(format!("{scope} {value}"))
+                .focusable(true)
+                .focus_ring(2., 1., self.accent)
+                .size(60. * u, 28. * u)
+                .a11y_value(&value)
+                .range_value(f64::from(db), f64::from(floor), 24.)
+                .on_key_preview(move |s: &mut Studio, ev, _| {
+                    if ev.mods.cmd || ev.mods.alt || ev.mods.ctrl || ev.mods.logo {
+                        return false;
+                    }
+                    let delta = match ev.key {
+                        rune::Key::Left | rune::Key::Down => -1.,
+                        rune::Key::Right | rune::Key::Up => 1.,
+                        _ => return false,
+                    };
+                    step(s, if ev.mods.shift { delta * 0.1 } else { delta });
+                    true
+                });
             for (i, (label, delta)) in [("−", -1.), ("+", 1.)].into_iter().enumerate() {
-                panel = panel.child(
+                rowctl = rowctl.child(
                     self.control(&format!("{key}-{i}"), label, 28., false, move |s| {
                         step(s, delta)
                     })
@@ -1624,21 +1649,12 @@ impl Palette {
                         "{scope} {value}, {} by 1 dB",
                         if i == 0 { "decrease" } else { "increase" }
                     ))
-                    .on_key_preview(move |s: &mut Studio, ev, _| {
-                        if ev.mods.cmd || ev.mods.alt || ev.mods.ctrl || ev.mods.logo {
-                            return false;
-                        }
-                        let delta = match ev.key {
-                            rune::Key::Left | rune::Key::Down => -1.,
-                            rune::Key::Right | rune::Key::Up => 1.,
-                            _ => return false,
-                        };
-                        step(s, if ev.mods.shift { delta * 0.1 } else { delta });
-                        true
-                    })
-                    .absolute((161. + 32. * i as f32) * u, y),
+                    .role("presentation")
+                    .focusable(false)
+                    .absolute(32. * i as f32 * u, 0.),
                 );
             }
+            panel = panel.child(rowctl.absolute(161. * u, y));
         }
         let area = w - x - 16. * u;
         let height = h - 30. * u;

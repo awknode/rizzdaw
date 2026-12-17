@@ -917,7 +917,16 @@ fn main() -> anyhow::Result<()> {
             ("drums", |s| s.switch(Page::Drums)),
             ("commands", commands::open),
             ("link", link::show),
-            ("dock", bottom::toggle),
+            ("dock", |s| {
+                // Direct layout write: toggle() depends on the incoming open
+                // state, which made captures profile-dependent — a fresh
+                // profile defaults to open, so toggling closed the panel and
+                // the scene never contained bottom-slot.
+                if s.page != Page::Arrange {
+                    s.switch(Page::Arrange);
+                }
+                s.layout.bottom_open = true;
+            }),
             ("help", dock::help),
             ("styles", dock::styles),
             ("diagnostics", dock::diagnostics),

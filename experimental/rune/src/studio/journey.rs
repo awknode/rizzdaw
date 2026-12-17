@@ -448,7 +448,7 @@ fn night_market_from_click_to_reopen() -> anyhow::Result<()> {
     rt.click("Undo");
     assert_eq!(rt.state.song.doc().tracks()[2].volume_db().get(), -10.);
     rt.click("Redo");
-    rt.update(|_, tx| tx.focus("volume-1", true));
+    rt.update(|_, tx| tx.focus("volume", true));
     key(&mut rt, Key::Up, true);
     assert_eq!(rt.state.song.doc().tracks()[2].volume_db().get(), -8.9);
     key(&mut rt, Key::Down, true);
