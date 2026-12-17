@@ -160,9 +160,10 @@ The initial executable contract is:
 5. render through the actual plugin ABI and directly through `ForgeNode`;
 6. compare stereo `f32` output bitwise.
 
-The current suite implements this contract for a live note at 48 kHz, checks
-bit-identical output across variable block sizes and emits an initial
-machine-readable report at
+The current suite implements this contract for a live note at 48 kHz, a
+representative matrix across five factory presets, keys, velocities and sample
+rates (44.1, 48, 88.2, 96 and 192 kHz), checks bit-identical output across
+variable block sizes and emits an initial machine-readable report at
 `plugins/forge-vst3/target/forge-parity-report.json`. The report includes the
 source commit, dirty-tree flag, runtime/registry/preset fingerprints, supported
 and unsupported parameter classifications, the bitwise audio result,
@@ -197,7 +198,8 @@ Implemented and covered by the embedded host harness:
   removed preset references and rejection of invalid/oversized state;
 - no allocator calls in the guarded audio callback;
 - bitwise plugin-versus-shared-runtime parity for the initial factory case,
-  host project position and sample-offset cutoff automation.
+  a representative preset/key/velocity/sample-rate matrix, host project
+  position and sample-offset cutoff automation.
 
 Not complete; these remain release blockers or later-milestone items:
 

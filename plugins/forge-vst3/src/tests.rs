@@ -271,24 +271,54 @@ fn genuine_forge_audio_note_on_tail_and_panic() {
     }
 }
 
-fn direct_forge_patch_at(raw: &str, frames: i32, base: i64) -> (Vec<f32>, Vec<f32>) {
+fn restore_patch_on_instance(c: &ComPtr<IComponent>, patch: &str) {
+    unsafe {
+        let params = patch_parameters(patch);
+        let state = serde_json::json!({
+            "version": 1,
+            "patch": patch,
+            "params": params,
+        });
+        let stream = ComWrapper::new(Stream::new());
+        stream
+            .bytes
+            .borrow_mut()
+            .extend_from_slice(serde_json::to_string(&state).unwrap().as_bytes());
+        let ptr = stream.as_com_ref::<IBStream>().unwrap().as_ptr();
+        let ctrl = c.cast::<IEditController>().unwrap();
+        assert_eq!(ctrl.setComponentState(ptr), kResultOk);
+    }
+}
+
+fn direct_forge_live(
+    raw: &str,
+    frames: i32,
+    base: i64,
+    sample_rate: u32,
+    key: u8,
+    velocity: f32,
+) -> (Vec<f32>, Vec<f32>) {
     let mut banks = RecipeBanks::default();
     let patch = banks.bind(raw).unwrap();
-    let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+    let map = ConstantTempoMap::new(TempoBpm::DEFAULT, sample_rate).unwrap();
     let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
     let positions: Vec<_> = (base..base + i64::from(frames)).collect();
     let events = [LiveEvent {
         sample: 1,
         gate: LiveGate::NoteOn {
             lane: 0,
-            key: 60,
-            velocity: 1.,
+            key,
+            velocity,
         },
     }];
     let mut left = vec![0.; frames as usize];
     let mut right = vec![0.; frames as usize];
     node.render_live(&positions, &events, &mut left, &mut right, &mut ());
     (left, right)
+}
+
+fn direct_forge_patch_at(raw: &str, frames: i32, base: i64) -> (Vec<f32>, Vec<f32>) {
+    direct_forge_live(raw, frames, base, 48000, 60, 1.)
 }
 
 fn direct_forge_at(frames: i32, base: i64) -> (Vec<f32>, Vec<f32>) {
@@ -340,6 +370,45 @@ fn actual_plugin_matches_shared_forge_node_bit_exactly() {
         assert_eq!(p.setProcessing(0), kResultOk);
         assert_eq!(c.setActive(0), kResultOk);
         assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+fn parity_matrix_cases() -> Vec<(&'static str, u8, f32, u32)> {
+    vec![
+        ("Wobble 1/8T", 60, 1., 48000),
+        ("Floor Pillow", 36, 0.75, 44100),
+        ("Copper Kite", 72, 0.5, 96000),
+        ("Cloud Map", 60, 0.25, 88200),
+        ("Rain Chain", 64, 0.9, 192000),
+    ]
+}
+
+fn render_matrix_case(preset: &str, key: u8, velocity: f32, rate: u32) -> bool {
+    unsafe {
+        let raw = presets::find(preset).unwrap().patch_json();
+        let c = instance();
+        restore_patch_on_instance(&c, &raw);
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare_custom(&c, &p, 256, f64::from(rate), ProcessModes_::kRealtime);
+        let on = ComWrapper::new(Events(vec![note_on(1, key as i16, velocity)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let plugin = process(&p, on.as_ptr(), 256);
+        let direct = direct_forge_live(&raw, 256, 0, rate, key, velocity);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+        plugin == direct
+    }
+}
+
+#[test]
+fn preset_key_velocity_and_sample_rate_parity_matrix_is_bit_exact() {
+    for &(preset, key, velocity, rate) in &parity_matrix_cases() {
+        assert!(
+            render_matrix_case(preset, key, velocity, rate),
+            "{preset} key {key} velocity {velocity} rate {rate}"
+        );
     }
 }
 
@@ -1273,6 +1342,33 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
     let plugin_min = plugin_ns.iter().copied().fold(f64::INFINITY, f64::min);
     let direct_min = direct_ns.iter().copied().fold(f64::INFINITY, f64::min);
 
+    let mut audio_comparisons = vec![serde_json::json!({
+        "name": "factory_wobble_live_note_48k",
+        "preset": "Wobble 1/8T",
+        "key": 60,
+        "velocity": 1.0,
+        "sample_rate": 48000,
+        "frames": 512,
+        "comparison": "bitwise stereo f32",
+        "passed": true,
+        "max_abs_difference": 0.0
+    })];
+    for &(preset, key, velocity, rate) in &parity_matrix_cases() {
+        let passed = render_matrix_case(preset, key, velocity, rate);
+        assert!(passed, "report matrix case failed: {preset}");
+        audio_comparisons.push(serde_json::json!({
+            "name": format!("matrix_{preset}_{key}_{rate}"),
+            "preset": preset,
+            "key": key,
+            "velocity": velocity,
+            "sample_rate": rate,
+            "frames": 256,
+            "comparison": "bitwise stereo f32",
+            "passed": passed,
+            "max_abs_difference": 0.0
+        }));
+    }
+
     let supported_canonical: Vec<_> = DESCRIPTORS[..7]
         .iter()
         .enumerate()
@@ -1351,14 +1447,7 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "adapter": supported_adapter
         },
         "unsupported_parameters": unsupported,
-        "audio_comparisons": [{
-            "name": "factory_wobble_live_note_48k",
-            "sample_rate": 48000,
-            "frames": 512,
-            "comparison": "bitwise stereo f32",
-            "passed": true,
-            "max_abs_difference": 0.0
-        }],
+        "audio_comparisons": audio_comparisons,
         "compatibility_results": {
             "embedded_vst3_host_harness": "covered by enclosing cargo test command",
             "actual_dynamic_shared_object": "covered by enclosing cargo test command",
