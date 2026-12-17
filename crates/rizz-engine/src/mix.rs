@@ -334,10 +334,11 @@ pub mod v2 {
                     .iter()
                     .find(|d| d.id() == key.device)
                     .ok_or_else(|| format!("Key device {} is not on this track", key.device))?;
-                if !matches!(
-                    slot.kind(),
-                    DeviceKind::Builtin(kind) if rizz_dsp::key::supports_key(*kind)
-                ) {
+                // Native auxiliary support is negotiated on the host thread,
+                // not when reading a project (the plugin may be offline).
+                if let DeviceKind::Builtin(kind) = slot.kind()
+                    && !rizz_dsp::key::supports_key(*kind)
+                {
                     return Err(format!("Device {} does not support a key", key.device));
                 }
             }

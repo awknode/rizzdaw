@@ -255,6 +255,7 @@ pub(crate) fn bind(
                 DeviceSig::Plugin {
                     plugin_id: actual,
                     instance,
+                    ..
                 },
             ) if actual == plugin_id => {
                 match host {
@@ -468,6 +469,7 @@ pub(crate) fn plugin<'a>(
     [left, right]: [&mut [f32]; 2],
     mut positions: impl Iterator<Item = &'a i64>,
     time: rizz_plugin_clap::PluginTransport,
+    key: Option<(&[f32], &[f32])>,
 ) {
     // Offset-major ordering, including both sides of a step. Subdivide for
     // the CLAP/VST3 wrapper limits, never truncate a dense timeline block.
@@ -499,6 +501,7 @@ pub(crate) fn plugin<'a>(
             end - start,
             &events[..count],
             time.offset(start),
+            key.map(|(l, r)| (&l[start..end], &r[start..end])),
         );
     }
 }

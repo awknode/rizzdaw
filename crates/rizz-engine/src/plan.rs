@@ -228,9 +228,10 @@ impl Effect {
         frames: usize,
         events: &[rizz_core::plugin_api::ParamEvent],
         time: rizz_plugin_clap::PluginTransport,
+        key: Option<(&[f32], &[f32])>,
     ) {
         match self {
-            Self::Managed(p) => p.process_at(inputs, outputs, frames, events, time),
+            Self::Managed(p) => p.process_keyed_at(inputs, outputs, frames, events, time, key),
             Self::Generic(p) => p.process(inputs, outputs, frames, events),
         }
     }
@@ -243,11 +244,14 @@ pub(crate) enum DeviceSig {
     Plugin {
         plugin_id: String,
         instance: PluginInstanceId,
+        // A new source or tap can reuse the layout. Adding or removing
+        // the bus requires a fresh checkout after processor retirement.
+        keyed: bool,
     },
 }
 
 impl DeviceSig {
-    fn of(kind: &DeviceKind) -> Self {
+    fn of(kind: &DeviceKind, keyed: bool) -> Self {
         match kind {
             DeviceKind::Builtin(k) => Self::Builtin(*k),
             DeviceKind::Clap {
@@ -257,6 +261,7 @@ impl DeviceSig {
             } => Self::Plugin {
                 plugin_id: plugin_id.clone(),
                 instance: *instance,
+                keyed,
             },
         }
     }
@@ -272,6 +277,8 @@ pub(crate) struct DeviceInfo {
     pub(crate) sig: DeviceSig,
     pub(crate) crush_owner: Option<TrackId>,
     pub(crate) key_peak: Option<Box<crate::key_peak::KeyPeak>>,
+    /// Keep the negotiated fallback visible on pre-linked successor plans.
+    pub(crate) key_refusal: Option<Arc<str>>,
     pub(crate) enabled: bool,
     pub(crate) latency: u32,
     pub(crate) has_instance: bool,
@@ -963,8 +970,12 @@ impl Compiler<'_> {
         };
         for route in &graph.routes {
             let t = &doc.tracks()[route.document_index];
-            let (mut devices, device_rts) =
-                self.devices(t.devices(), doc.tempo().get() as f32, Some(t.id()))?;
+            let (mut devices, device_rts) = self.devices(
+                t.devices(),
+                doc.tempo().get() as f32,
+                Some(t.id()),
+                &route.keys,
+            )?;
             if devices.iter().skip(1).any(|d| d.score.is_some()) {
                 self.report.error(
                     CompileIssueKind::Validation,
@@ -1175,7 +1186,7 @@ impl Compiler<'_> {
         // added so an edit can automate audio still in the device chains.
         let mut history_len = tracks.iter().map(|t| t.departure).max().unwrap_or(0);
         let (mut mdevices, mut mdevice_rts) =
-            self.devices(doc.master().devices(), doc.tempo().get() as f32, None)?;
+            self.devices(doc.master().devices(), doc.tempo().get() as f32, None, &[])?;
         let mut master_arrival = history_len;
         for d in &mut mdevices {
             d.arrival = master_arrival;
@@ -1656,11 +1667,13 @@ impl Compiler<'_> {
         slots: &[Arc<DeviceSlot>],
         bpm: f32,
         owner: Option<TrackId>,
+        keys: &[(usize, crate::mix::v2::DeviceKey)],
     ) -> Result<(Vec<DeviceInfo>, Vec<DeviceRt>), CompileReport> {
         let mut infos = Vec::with_capacity(slots.len());
         let mut rts = Vec::with_capacity(slots.len());
         for slot in slots {
-            let (info, rt) = self.device(slot, bpm, owner)?;
+            let keyed = keys.iter().any(|(_, key)| key.device == slot.id());
+            let (info, rt) = self.device(slot, bpm, owner, keyed)?;
             infos.push(info);
             rts.push(rt);
         }
@@ -1672,6 +1685,7 @@ impl Compiler<'_> {
         slot: &DeviceSlot,
         bpm: f32,
         owner: Option<TrackId>,
+        keyed: bool,
     ) -> Result<(DeviceInfo, DeviceRt), CompileReport> {
         // Time belongs to this immutable plan. Set it on the draft before
         // comparing against a carried block, never mutate the live block.
@@ -1685,7 +1699,7 @@ impl Compiler<'_> {
             block
         };
         let cfg = self.config;
-        let sig = DeviceSig::of(slot.kind());
+        let sig = DeviceSig::of(slot.kind(), keyed);
         let crush_owner = owner.filter(|_| matches!(sig, DeviceSig::Builtin(BuiltinKind::Crush)));
         let instrument_host = match sig {
             DeviceSig::Plugin { instance, .. } => self
@@ -1694,6 +1708,16 @@ impl Compiler<'_> {
                 .filter(|host| host.is_instrument(instance)),
             _ => None,
         };
+        if keyed && instrument_host.is_some() {
+            self.report.error(
+                CompileIssueKind::Validation,
+                format!(
+                    "instrument {} cannot receive an effect sidechain",
+                    slot.id()
+                ),
+            );
+            return Err(std::mem::take(&mut self.report));
+        }
         let carried = self.previous.and_then(|p| {
             let d = p.device(slot.id())?;
             (d.has_instance
@@ -1704,6 +1728,7 @@ impl Compiler<'_> {
                 .then_some(d)
         });
 
+        let mut key_refusal = carried.and_then(|d| d.key_refusal.clone());
         let (proc, latency, descs, params, has_instance) = if let Some(prev) = carried {
             let draft = draft_params_for(prev.descs);
             (
@@ -1762,7 +1787,16 @@ impl Compiler<'_> {
                     instance,
                     ..
                 } => match if let Some(host) = self.plugins.instrument_host() {
-                    host.checkout_processor(*instance, cfg.sample_rate, cfg.max_block)
+                    let checkout = if keyed {
+                        host.checkout_keyed_effect(*instance, cfg.sample_rate, cfg.max_block)
+                            .map(|device| {
+                                key_refusal = device.refusal.map(|e| Arc::from(e.to_string()));
+                                (device.processor, device.latency_samples)
+                            })
+                    } else {
+                        host.checkout_processor(*instance, cfg.sample_rate, cfg.max_block)
+                    };
+                    checkout
                         .map(|(p, latency)| {
                             if instrument_host.is_none() {
                                 return (DeviceProc::Plugin(Effect::Managed(p)), latency);
@@ -1789,6 +1823,9 @@ impl Compiler<'_> {
                     self.plugins
                         .checkout(slot, cfg.sample_rate, cfg.max_block)
                         .map(|pd| {
+                            if keyed {
+                                key_refusal = Some(Arc::from("provider has no auxiliary input"));
+                            }
                             (
                                 DeviceProc::Plugin(Effect::Generic(pd.processor)),
                                 pd.latency_samples,
@@ -1822,6 +1859,15 @@ impl Compiler<'_> {
                 },
             }
         };
+        if let Some(reason) = &key_refusal {
+            self.report.warn(
+                CompileIssueKind::Validation,
+                format!(
+                    "device {} sidechain unavailable: {reason}; running unkeyed",
+                    slot.id()
+                ),
+            );
+        }
         let nonfinite = self
             .previous
             .and_then(|p| p.device(slot.id()))
@@ -1839,6 +1885,7 @@ impl Compiler<'_> {
                 sig,
                 crush_owner,
                 key_peak: None,
+                key_refusal,
                 enabled: slot.enabled(),
                 latency,
                 has_instance,

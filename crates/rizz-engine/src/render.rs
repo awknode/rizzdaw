@@ -242,12 +242,13 @@ fn run_chain(
                 }
                 Some(DeviceProc::Builtin(p)) => p.process(l, r, n, &info.params),
                 Some(DeviceProc::Plugin(p)) => {
+                    let key = key.filter(|_| info.key_refusal.is_none());
                     d.in_l[..n].copy_from_slice(l);
                     d.in_r[..n].copy_from_slice(r);
                     let inputs: [&[f32]; 2] = [&d.in_l[..n], &d.in_r[..n]];
                     let mut outputs: [&mut [f32]; 2] = [&mut *l, &mut *r];
                     if info.curves.is_empty() {
-                        p.process(&inputs, &mut outputs, n, &[], time);
+                        p.process(&inputs, &mut outputs, n, &[], time, key);
                     } else {
                         crate::automation::plugin(
                             p,
@@ -256,6 +257,7 @@ fn run_chain(
                             outputs,
                             history.delayed(info.arrival, positions),
                             time,
+                            key,
                         );
                     }
                 }
@@ -582,6 +584,7 @@ fn compatible_owner(from: &RenderPlan, to: &RenderPlan, loc: DevLoc) -> Option<D
     let source = from.device_info(old_loc);
     (source.has_instance
         && source.sig == target.sig
+        && source.key_refusal.is_some() == target.key_refusal.is_some()
         && source.crush_owner == target.crush_owner
         && source.latency == target.latency
         && source.descs == target.descs)
