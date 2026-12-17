@@ -271,6 +271,7 @@ fn footswitch(
     let switch = if movable {
         switch
             .focusable(true)
+            .press_on_return()
             .focus_ring(2., 1., t.text)
             .hover_border(colors.ink)
             .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
@@ -347,6 +348,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         editable,
         move |s| editor::open(s, target, None),
     )
+    .press_on_return()
     .h(24.);
     let switch = footswitch(
         t,
@@ -389,6 +391,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         if w >= 304. && !matches!(s.page, crate::Page::Devices) {
             strip = strip.child(
                 fx::button(t, "forge-show-rack", "Macros", 62., false, true, reveal)
+                    .press_on_return()
                     .label("Open full Devices for Forge macros")
                     .h(24.),
             );
@@ -441,6 +444,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                 s.forge.open = false;
             },
         )
+        .press_on_return()
         .h(24.0),
     );
 
@@ -611,6 +615,10 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                     "PRINT ONLY"
                 } else if busy {
                     "PRINTING"
+                } else if !slot.enabled {
+                    "FORGE BYPASSED"
+                } else if !editable {
+                    "EDITING UNAVAILABLE"
                 } else {
                     "APPLY PATCH / DIRECT MACROS"
                 })

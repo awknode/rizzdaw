@@ -97,20 +97,23 @@ impl Page {
         )
         .label(format!("Matrix slot {slot} {label}: {value}"))
         .help(format!(
-            "{} Press to advance; arrows step both ways.",
+            "{} Enter advances; {} step both ways.",
             match field {
                 "via" => "Scale the source by an optional second signal.",
                 "dest" => V1::get(value).map_or("Control to modulate.", |d| d.help),
                 _ => "Choose the modulation signal.",
-            }
+            },
+            if dock.enabled() { "Up/Down" } else { "arrows" }
         ));
         if !self.enabled {
             return face;
         }
-        let face = face.on_step(move |s: &mut Studio, delta, tx| {
-            change(s, (delta as f64) < 0.);
-            tx.instant();
-        });
+        let face = face
+            .press_on_return()
+            .on_step(move |s: &mut Studio, delta, tx| {
+                change(s, (delta as f64) < 0.);
+                tx.instant();
+            });
         let face = if dock.enabled() {
             let focus_key = key.clone();
             face.on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
@@ -166,8 +169,9 @@ impl Page {
             .range_value(value, min, max)
             .a11y_value(readout.clone())
             .help(format!(
-                "{} Drag horizontally, arrows step 1%, Delete or double press resets.",
-                desc.help
+                "{} Drag horizontally, {} step 1%, Delete or double press resets.",
+                desc.help,
+                if dock.enabled() { "Up/Down" } else { "arrows" }
             ))
             .size(width, 30.)
             .center()

@@ -204,8 +204,8 @@ fn knob(
             }
         })
         .on_double_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+            cursor.move_by(s, tx, 0);
             update(s, Change::Reset);
-            tx.instant();
         })
         .on_wheel(move |s: &mut Studio, wheel, tx| {
             if wheel.cancelled || wheel.momentum || wheel.mods.cmd || wheel.mods.alt {
@@ -222,8 +222,10 @@ fn knob(
                 _ if wheel.mods.shift => ticks / 10.,
                 _ => ticks,
             };
+            // Wheel input need not start with a pointer down. Keep subsequent
+            // keyboard edits and the reflow anchor on the knob just edited.
+            cursor.move_by(s, tx, 0);
             update(s, Change::Step(f64::from(step)));
-            tx.instant();
             true
         })
         .on_drag(move |s: &mut Studio, drag, tx| {

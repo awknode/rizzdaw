@@ -364,10 +364,18 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
                 .color(t.text)
                 .max_lines(1),
         );
-    if w >= 700. && (dock.enabled() || e.page == Page::Sound) {
+    if ready && h >= 182. && w >= 700. && (dock.enabled() || e.page == Page::Sound) {
         title = title.child(spacer().key("forge-hint-space")).child(
             text(if dock.enabled() {
-                "← → move · ↑ ↓ adjust · Enter select"
+                match e.page {
+                    Page::Sound if w >= 900. => {
+                        "← → move · ↑ ↓ adjust · Enter select · PgUp/PgDn knob · Delete reset"
+                    }
+                    Page::Matrix if w >= 900. => {
+                        "← → move · ↑ ↓ adjust · PgUp/PgDn slot · Enter select"
+                    }
+                    _ => "← → move · ↑ ↓ adjust · Enter select",
+                }
             } else {
                 "PgUp / PgDn: control · Delete: reset"
             })
@@ -827,6 +835,19 @@ mod tests {
             }
             rt.click("forge-matrix-1-route");
             rt.frame(0.016);
+            let elements = rt.elements();
+            for field in ["source", "via", "dest", "depth"] {
+                let id = format!("forge-matrix-1-{field}");
+                let help = elements
+                    .iter()
+                    .find(|e| !e.exiting && e.key.as_deref() == Some(id.as_str()))
+                    .and_then(|e| e.help.as_deref())
+                    .unwrap();
+                assert!(
+                    help.contains(if docked { "Up/Down" } else { "arrows" }),
+                    "{id}: {help}"
+                );
+            }
             for (field, first, second) in [
                 ("source", SOURCES[1], SOURCES[2]),
                 ("via", SOURCES[0], SOURCES[1]),
