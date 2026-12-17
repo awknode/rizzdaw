@@ -22,7 +22,28 @@ MATRIX = (
     ('Cloud Map', 60, 0.25, 88200),
     ('Rain Chain', 64, 0.9, 192000),
 )
+RUNTIME = {
+    'live_stream_is_sample_accurate_block_independent_and_jump_safe',
+    'negative_preroll_positions_still_deliver_live_gates',
+    'live_gates_crossing_project_zero_are_block_independent',
+    'compiled_score_nodes_keep_their_plan_tempo_map',
+    'unanchored_live_tick_preserves_native_rounding_order',
+    'live_transport_anchor_integrates_tempo_changes',
+    'live_note_seed_is_exact_and_independent_of_anchor_splitting',
+    'live_note_seed_integrates_anchored_tempo_changes',
+}
 REQUIRED = {
+    'factory_patch_expands_and_exposes_live_values',
+    'genuine_forge_audio_note_on_tail_and_panic',
+    'parameter_queue_drives_sample_accurate_sustain_and_panic',
+    'zero_frame_bufferless_process_applies_zero_valued_panic',
+    'unsorted_host_events_are_ordered_without_changing_same_sample_order',
+    'same_sample_host_event_order_is_preserved',
+    'distinct_note_ids_overlap_and_instances_are_independent',
+    'sample_rate_changes_and_offline_mode_render_finite_forge_audio',
+    'host_tempo_changes_tempo_synced_modulation',
+    'processing_teardown_retires_held_notes_before_restart',
+    'velocity_pitch_bend_work_and_voice_stealing_is_exercised',
     'preset_key_velocity_and_sample_rate_parity_matrix_is_bit_exact',
     'host_musical_position_anchors_tempo_synced_modulation',
     'prepared_handoff_is_applied_on_callback_and_retired_off_callback',
@@ -71,7 +92,8 @@ def validate_report(report, revision):
             'Review descriptor or preset inventory change')
     audio = report['audio_comparisons']
     require(any(row['name'] == 'factory_wobble_live_note_48k' and row['frames'] == 512
-                and row['sample_rate'] == 48000 for row in audio), 'Missing factory comparison')
+                and (row['preset'], row['key'], row['velocity'], row['sample_rate']) == MATRIX[0]
+                for row in audio), 'Missing factory comparison')
     require(len({row['name'] for row in audio}) == len(audio), 'Duplicate comparison name')
     for preset, key, velocity, rate in MATRIX:
         # JSON represents the f32 velocity as a decimal. The audio check remains exact.
@@ -96,12 +118,17 @@ def validate_report(report, revision):
                 f'{group} host IDs: expected {expected}, reported {actual}')
 
 
-def verify_suite(text):
-    passed = re.findall(r'^test tests::(\w+) \.\.\. ok$', text, re.M)
-    require(len(set(passed)) == len(passed) >= 28 and REQUIRED <= set(passed),
-            f'Incomplete plugin suite: {len(passed)} tests, missing {sorted(REQUIRED-set(passed))}')
-    require(f'test result: ok. {len(passed)} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' in text,
-            'Skipped or filtered plugin tests')
+def verify_suite(text, *, runtime=False):
+    prefix = 'forge_node::tests' if runtime else 'tests'
+    required = RUNTIME if runtime else REQUIRED
+    passed = re.findall(rf'^test {prefix}::(\w+) \.\.\. ok$', text, re.M)
+    require(len(set(passed)) == len(passed) and required <= set(passed),
+            f'Incomplete {prefix} suite: {len(passed)} tests, missing {sorted(required-set(passed))}')
+    # Only the engine command selects a subset (the ForgeNode module).
+    filtered = r'\d+' if runtime else '0'
+    require(re.search(rf'^test result: ok\. {len(passed)} passed; 0 failed; 0 ignored; '
+                      rf'0 measured; {filtered} filtered out;', text, re.M),
+            f'Skipped or filtered {prefix} tests')
     return len(passed)
 
 
@@ -149,7 +176,9 @@ def main():
         vm = run(root, 'editor', 'cargo test --locked -p rizz-vm --no-default-features --lib forge')
         require(re.search(r'test result: ok\. [1-9]\d* passed; 0 failed; 0 ignored;', vm),
                 'Missing headless editor checks')
-        # The embedded host invokes cargo build and loads a module under this exact path.
+        runtime = run(root, 'runtime', 'cargo test --locked -p rizz-engine --lib forge_node::tests::')
+        evidence['runtime_passed'] = verify_suite(runtime, runtime=True)
+        # Keep both nested Cargo builds and loaders on the same fresh target.
         env['CARGO_TARGET_DIR'] = str(target)
         text = run(plugin, 'plugin', 'cargo test --locked')
         evidence['plugin_passed'] = verify_suite(text)

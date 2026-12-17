@@ -66,11 +66,12 @@ python3 -B docs/handoff/check_forge_consumers.py "$native_sha" "$plugin_sha" "$n
 
 Use full commit IDs and a new output directory outside the checkout.
 The [checker](../handoff/check_forge_consumers.py) runs the headless editor
-test above and `cargo test --locked` from `plugins/forge-vst3` with default
-features. The plugin tests build and load the actual shared object, then
+test above, `cargo test --locked -p rizz-engine --lib forge_node::tests::`
+and `cargo test --locked` from `plugins/forge-vst3` with default features.
+The plugin tests build and load the actual shared object, then
 stage it for the native host. The checker sets a fresh plugin-local target
 so nested Cargo builds and both loaders use the same binary. Preserve the
-two logs, `forge-parity-report.json` and `receipt.json`. Check the receipt
+three logs, `forge-parity-report.json` and `receipt.json`. Check the receipt
 against the reviewed combined tree. A failure, skipped test, absent or stale
 report, unexplained host ID change or missing suite blocks Forge sign-off.
 
@@ -81,7 +82,12 @@ reload evidence. [Windows coordination](https://github.com/mojomast/rizzdaw/pull
 The initial report covered one factory comparison. The `9a6a5032` suite
 adds five preset/key/velocity comparisons over 44.1–192 kHz. Require all
 six rows, the distinct release and panic IDs, the prepared-state handoff,
-musical transport and bufferless parameter tests. Debug timing remains
+musical transport and bufferless parameter tests. As of `a4ba26fb` require
+all 29 named Linux plugin tests including zero-valued panic, plus native
+clock, preroll and note seed regressions. Independently check half-tick
+notes across blocks ([reproduction](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7816241525)):
+at 48 kHz and 140 BPM, frame 75 must yield tick 4 with or without a new
+host position at frame 64. Debug timing remains
 informational. Passing these checks does not close the full M3 matrix,
 external-host validation, shared editor coverage or callback safety review.
 Track [RT concerns](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7815125140)
