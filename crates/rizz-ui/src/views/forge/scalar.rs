@@ -28,6 +28,7 @@ struct KeyInput {
     horizontal: f64,
     vertical: f64,
     reset: bool,
+    modified_horizontal: bool,
 }
 
 fn key_input(ui: &Ui) -> KeyInput {
@@ -44,6 +45,9 @@ fn key_input(ui: &Ui) -> KeyInput {
                 continue;
             };
             if modifiers.alt || modifiers.ctrl || modifiers.command || modifiers.mac_cmd {
+                if matches!(key, Key::ArrowLeft | Key::ArrowRight) {
+                    keys.modified_horizontal = true;
+                }
                 continue;
             }
             let amount = if modifiers.shift { 0.1 } else { 1. };
@@ -216,6 +220,11 @@ pub fn scalar_slider(
         || accesskit_set_value_requested(ui, value_response.id);
     let step_delta = key_delta + accesskit_delta;
 
+    // Horizontal egui slider keys ignore keyboard modifiers internally. Do not
+    // mistake their geometry-sized movement for a canonical direct edit when
+    // the shared contract deliberately leaves modified arrows to the host.
+    let ignore_internal_key_edit = rail_focused && keys.modified_horizontal;
+
     let mut error = None;
     let mut change = ScalarChange::Idle;
     let gesture = if rail_double_clicked(ui, &response, rail_width) || (rail_focused && keys.reset)
@@ -223,7 +232,10 @@ pub fn scalar_slider(
         Some(Gesture::Reset)
     } else if step_delta != 0. {
         Some(Gesture::Step(step_delta))
-    } else if response.changed() || (editing_value && text_edited) || accesskit_value_edited {
+    } else if (response.changed() && !ignore_internal_key_edit)
+        || (editing_value && text_edited)
+        || accesskit_value_edited
+    {
         Some(Gesture::SetPosition(x))
     } else {
         None
