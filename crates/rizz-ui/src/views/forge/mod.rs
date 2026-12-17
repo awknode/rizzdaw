@@ -13,7 +13,9 @@ use rizz_core::params::ParamUnit;
 use rizz_dsp::forge::params::{Taper, V1};
 use serde_json::json;
 mod modulation;
+mod scalar;
 mod sound;
+pub use scalar::{ScalarOutcome, scalar_slider};
 #[cfg(test)]
 mod tests;
 

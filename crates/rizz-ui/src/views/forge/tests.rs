@@ -365,3 +365,53 @@ fn full_bank_search_and_page_switches_keep_controls_reachable() {
         }
     }
 }
+
+#[test]
+fn shared_scalar_slider_keyboard_updates_canonical_wire() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(720., 160.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, d: &mut Draft| {
+                scalar_slider(ui, d, "osc1.pos", "Position");
+            },
+            d,
+        );
+    h.run_steps(3);
+    let label = "Position · osc1.pos";
+    let node = h.get_by_label(label);
+    assert!(
+        node.accesskit_node()
+            .description()
+            .unwrap()
+            .contains("Sweep between table frames")
+    );
+    node.focus();
+    h.run_steps(2);
+    assert!(h.get_by_label(label).is_focused(), "{label}");
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    let value = h.state().patch()["set"]["osc1.pos"].as_f64().unwrap();
+    assert!(value > 0.5, "osc1.pos after ArrowRight: {value}");
+    assert!(value <= 0.51, "osc1.pos coarse step: {value}");
+}
+
+#[test]
+fn shared_scalar_slider_compacts_within_narrow_width() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(240., 120.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (d, width): &mut (Draft, f32)| {
+                if let Some(outcome) = scalar_slider(ui, d, "osc1.pos", "Position") {
+                    *width = outcome.response.rect.width();
+                }
+            },
+            (d, 0.),
+        );
+    h.run_steps(3);
+    h.get_by_label("Position · osc1.pos");
+    assert!(h.state().1 <= 240., "control width {}", h.state().1);
+}
