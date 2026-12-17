@@ -5,11 +5,12 @@ Python 3.10+. The inventory is derived from `cargo metadata --locked` and
 """
 
 import argparse
-from collections import Counter, deque
+from collections import Counter
 from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -237,7 +238,75 @@ def cargo_version(root):
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def dependency_scopes(metadata, root_names, include_dev=False, targets=TARGET_TRIPLES):
+def cargo_tree(root, root_names, target, include_dev):
+    edges = "normal,build,dev" if include_dev else "normal,build"
+    command = ["cargo", "tree", "--locked"]
+    for name in root_names:
+        command.extend(("-p", name))
+    command.extend((
+        "--edges", edges,
+        "--target", target,
+        "--prefix", "depth",
+        "--format", "{p};{l}",
+        "--no-dedupe",
+        "--color", "never",
+    ))
+    result = subprocess.run(command, cwd=root, text=True, capture_output=True)
+    if result.returncode:
+        raise ValueError(f"cargo tree failed for {target}: " + result.stderr.strip())
+    return result.stdout
+
+
+def package_key(package):
+    return package["name"], package["version"]
+
+
+def is_proc_macro(package):
+    return any("proc-macro" in target.get("kind", []) for target in package.get("targets", []))
+
+
+def rust_host(root):
+    result = subprocess.run(["rustc", "-vV"], cwd=root, text=True, capture_output=True)
+    if result.returncode:
+        return None
+    for line in result.stdout.splitlines():
+        if line.startswith("host: "):
+            return line.split(": ", 1)[1].strip()
+    return None
+
+
+def edge_kinds(nodes, parent_id, child_id, target, host):
+    kinds = set()
+    node = nodes.get(parent_id)
+    if node is None:
+        return kinds
+    for dep in node.get("deps", []):
+        if dep.get("pkg") != child_id:
+            continue
+        for dep_kind in dep.get("dep_kinds", []):
+            cfg_target = dep_kind.get("target")
+            if not (cfg_matches_target(cfg_target, target)
+                    or (host is not None and cfg_matches_target(cfg_target, host))):
+                continue
+            kind = dep_kind.get("kind")
+            if kind is None:
+                kinds.add("runtime")
+            elif kind == "build":
+                kinds.add("build")
+            elif kind == "dev":
+                kinds.add("dev")
+    return kinds
+
+
+def parse_tree_line(line):
+    match = re.match(r"^(\d+)(\S+) v(\S+)(.*);(.*)$", line.rstrip("\n"))
+    if not match:
+        raise ValueError(f"unrecognized cargo tree line: {line.rstrip()!r}")
+    depth, name, version, annotations, _license = match.groups()
+    return int(depth), (name, version), "(proc-macro)" in annotations
+
+
+def dependency_scopes(root, metadata, root_names, include_dev=False, targets=TARGET_TRIPLES, host=None):
     packages = {package["id"]: package for package in metadata["packages"]}
     nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
     workspace = set(metadata["workspace_members"])
@@ -249,34 +318,63 @@ def dependency_scopes(metadata, root_names, include_dev=False, targets=TARGET_TR
     if missing:
         raise ValueError("workspace root packages not found: " + ", ".join(missing))
 
+    key_to_ids = {}
+    for package_id, package in packages.items():
+        key_to_ids.setdefault(package_key(package), []).append(package_id)
+    ambiguous = sorted(key for key, ids in key_to_ids.items() if len(ids) > 1)
+    if ambiguous:
+        raise ValueError("ambiguous package identities: " + ", ".join(f"{n} {v}" for n, v in ambiguous))
+    key_to_id = {key: ids[0] for key, ids in key_to_ids.items()}
+
+    if host is None:
+        host = rust_host(root)
     scopes = {package_id: {"root"} for package_id in roots}
-    queue = deque((package_id, "root") for package_id in roots)
-    while queue:
-        package_id, current_scope = queue.popleft()
-        node = nodes.get(package_id)
-        if node is None:
-            continue
-        for dep in node.get("deps", []):
-            edge_scopes = set()
-            for dep_kind in dep.get("dep_kinds", []):
-                if not cfg_matches_any_target(dep_kind.get("target"), targets):
-                    continue
-                kind = dep_kind.get("kind")
-                if kind is None:
-                    edge_scopes.add("runtime")
-                elif kind == "build":
-                    edge_scopes.add("build")
-                elif kind == "dev" and include_dev:
-                    edge_scopes.add("dev")
-            for edge_scope in edge_scopes:
-                if current_scope in {"build", "dev"} or edge_scope in {"build", "dev"}:
-                    child_scope = "dev" if current_scope == "dev" or edge_scope == "dev" else "build"
-                else:
-                    child_scope = "runtime"
-                child_scopes = scopes.setdefault(dep["pkg"], set())
-                if child_scope not in child_scopes:
-                    child_scopes.add(child_scope)
-                    queue.append((dep["pkg"], child_scope))
+    unresolved_edges = []
+    for target in targets:
+        output = cargo_tree(root, root_names, target, include_dev)
+        stack = []
+        for line in output.splitlines():
+            if not line.strip():
+                continue
+            depth, key, tree_marks_proc_macro = parse_tree_line(line)
+            child_id = key_to_id.get(key)
+            if child_id is None:
+                raise ValueError(f"cargo tree package missing from metadata: {key[0]} {key[1]}")
+            child_proc_macro = tree_marks_proc_macro or is_proc_macro(packages[child_id])
+            if depth == 0:
+                child_scopes = {"root"}
+                scopes.setdefault(child_id, set()).add("root")
+            else:
+                if len(stack) < depth:
+                    raise ValueError(f"cargo tree depth jumps at line: {line!r}")
+                parent_key, parent_id, parent_scopes = stack[depth - 1]
+                kinds = edge_kinds(nodes, parent_id, child_id, target, host)
+                if not include_dev:
+                    kinds.discard("dev")
+                if not kinds:
+                    unresolved_edges.append((target, parent_key, key))
+                    kinds = {"runtime"}
+                child_scopes = set()
+                for parent_scope in parent_scopes:
+                    for edge_scope in kinds:
+                        if edge_scope == "dev" or parent_scope == "dev":
+                            child_scope = "dev"
+                        elif child_proc_macro or parent_scope == "compile":
+                            child_scope = "compile"
+                        elif edge_scope == "build" or parent_scope == "build":
+                            child_scope = "build"
+                        else:
+                            child_scope = "runtime"
+                        child_scopes.add(child_scope)
+                scopes.setdefault(child_id, set()).update(child_scopes)
+            stack = stack[:depth] + [(key, child_id, child_scopes)]
+
+    if unresolved_edges:
+        sample = ", ".join(
+            f"{target}: {parent[0]} {parent[1]} -> {child[0]} {child[1]}"
+            for target, parent, child in unresolved_edges[:5]
+        )
+        raise ValueError("cargo tree edges missing from metadata: " + sample)
     return packages, workspace, roots, scopes
 
 
@@ -307,7 +405,8 @@ def relative_package_path(package, root):
 def build_inventory(root, root_names=ROOT_PACKAGES, include_dev=False):
     root = root.resolve()
     metadata = cargo_metadata(root)
-    packages, workspace, roots, scopes = dependency_scopes(metadata, root_names, include_dev)
+    host = rust_host(root)
+    packages, workspace, roots, scopes = dependency_scopes(root, metadata, root_names, include_dev, host=host)
     checksums, duplicate_lock_entries = load_lock_checksums(root / "Cargo.lock")
 
     findings = []
@@ -375,9 +474,10 @@ def build_inventory(root, root_names=ROOT_PACKAGES, include_dev=False):
         "generated_utc": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
         "root_package_names": list(root_names),
         "target_triples": list(TARGET_TRIPLES),
-        "target_filtering": "conservative union; unrecognized cfg atoms are treated as unknown and retained",
+        "target_filtering": "cargo tree is evaluated separately for each release target; compile scopes cover procedural-macro subtrees and build scopes cover build-script subtrees",
         "include_dev_dependencies": include_dev,
         "cargo_version": cargo_version(root),
+        "host_triple": host,
         "cargo_lock_sha256": sha256_file(root / "Cargo.lock"),
         "license_policy": {
             "authoritative_gate": "cargo deny check licenses bans advisories",
@@ -421,6 +521,7 @@ def render_markdown(report):
         table(["Field", "Value"], [
             ("Root packages", report["root_package_names"]),
             ("Target triples", report["target_triples"]),
+            ("Host triple", report["host_triple"]),
             ("Cargo", report["cargo_version"]),
             ("Cargo.lock SHA-256", f"`{report['cargo_lock_sha256']}`"),
             ("Packages", report["package_count"]),
