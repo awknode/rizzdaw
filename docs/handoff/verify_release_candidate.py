@@ -1,0 +1,275 @@
+"""Run repeatable RizzDAW release-candidate artifact verification (Python 3.10+).
+
+The orchestrator runs the release-engineering checkers against a trusted
+extracted package and optionally against the exact archive it came from. It
+writes one machine-readable summary plus per-step command/stdout/stderr logs.
+Smoke and cross-version compatibility execute packaged binaries and are opt-in.
+"""
+
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+DEFAULT_STEPS = {
+    "audit-archive", "audit-tree", "manifest-archive", "manifest-tree",
+    "manifest-compare", "assets", "rune-notices", "version",
+}
+OPTIONAL_STEPS = {"smoke-cli", "compat"}
+ALL_STEPS = DEFAULT_STEPS | OPTIONAL_STEPS
+REVISION_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+
+
+def utcnow():
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def inside(child, parent):
+    try:
+        child.relative_to(parent)
+        return True
+    except ValueError:
+        return False
+
+
+def output_ref(path, output_dir):
+    try:
+        return path.relative_to(output_dir).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def write_json(path, payload):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def run_step(name, command, output_dir, timeout):
+    step_dir = output_dir / "steps" / name
+    step_dir.mkdir(parents=True, exist_ok=False)
+    rendered = [str(part) for part in command]
+    write_json(step_dir / "command.json", {
+        "argv": rendered,
+        "cwd": str(Path.cwd()),
+    })
+    try:
+        result = subprocess.run(rendered, capture_output=True, timeout=timeout)
+        exit_code = result.returncode
+        stdout = result.stdout
+        stderr = result.stderr
+        error = None
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        exit_code = None
+        stdout = getattr(exc, "stdout", None) or b""
+        stderr = getattr(exc, "stderr", None) or b""
+        error = str(exc)
+    (step_dir / "stdout.log").write_bytes(stdout)
+    (step_dir / "stderr.log").write_bytes(stderr)
+    if error is not None:
+        (step_dir / "error.txt").write_text(error + "\n", encoding="utf-8")
+    status = "passed" if exit_code == 0 else "failed"
+    return {
+        "name": name,
+        "status": status,
+        "exit_code": exit_code,
+        "command": rendered,
+        "stdout_log": output_ref(step_dir / "stdout.log", output_dir),
+        "stderr_log": output_ref(step_dir / "stderr.log", output_dir),
+        "error": error,
+    }
+
+
+def skipped(name, reason):
+    return {
+        "name": name,
+        "status": "skipped",
+        "exit_code": None,
+        "command": [],
+        "stdout_log": None,
+        "stderr_log": None,
+        "error": reason,
+    }
+
+
+def candidate_cli(root):
+    for name in ("rizzdaw-cli.exe", "rizzdaw-cli"):
+        path = root / name
+        if path.is_file():
+            return path
+    return None
+
+
+def build_steps(args, output_dir):
+    py = sys.executable
+    steps = []
+
+    def add(name, command):
+        steps.append((name, command))
+
+    audit_extra = ["--strict-warnings"] if args.strict_warnings else []
+    if args.zip:
+        add("audit-archive", [py, SCRIPT_DIR / "audit_release_tree.py", args.zip,
+                              "--profile", args.profile, "--json", output_dir / "audit-archive.json"]
+                            + audit_extra)
+        add("manifest-archive", [py, SCRIPT_DIR / "build_release_manifest.py", args.zip,
+                                 "--profile", args.profile, "--release-version", args.release_version,
+                                 "--source-revision", args.source_revision,
+                                 "--json", output_dir / "manifest-archive.json"])
+    add("audit-tree", [py, SCRIPT_DIR / "audit_release_tree.py", args.root,
+                       "--profile", args.profile, "--json", output_dir / "audit-tree.json"]
+                      + audit_extra)
+    add("manifest-tree", [py, SCRIPT_DIR / "build_release_manifest.py", args.root,
+                          "--profile", args.profile, "--release-version", args.release_version,
+                          "--source-revision", args.source_revision,
+                          "--json", output_dir / "manifest-tree.json"])
+    if args.zip:
+        add("manifest-compare", [py, SCRIPT_DIR / "compare_release_manifests.py",
+                                 output_dir / "manifest-archive.json", output_dir / "manifest-tree.json",
+                                 "--json", output_dir / "manifest-compare.json"])
+    add("assets", [py, SCRIPT_DIR / "check_091_assets.py", args.root])
+    add("rune-notices", [py, SCRIPT_DIR / "check_rune_notices.py", args.root,
+                         "--json", output_dir / "rune-notices.json"])
+    if args.source_root:
+        add("version", [py, SCRIPT_DIR / "check_release_version.py", args.release_version,
+                        "--root", args.source_root, "--package-root", args.root,
+                        "--package-manifest", Path("experimental/rune/Cargo.toml"),
+                        "--json", output_dir / "version.json"])
+    if args.run_smoke:
+        add("smoke-cli", [py, SCRIPT_DIR / "smoke_091_cli.py", args.root,
+                          "--expect-version", args.release_version])
+    if args.old_cli:
+        cli = candidate_cli(args.root)
+        examples = args.examples or args.root / "examples"
+        if cli is not None:
+            add("compat", [py, SCRIPT_DIR / "check_091_compat.py", args.old_cli,
+                           cli, examples, output_dir / "compat-work"])
+    return steps
+
+
+def selected_steps(args, available):
+    skip = set(args.skip or ())
+    unknown_skip = skip - ALL_STEPS
+    if unknown_skip:
+        raise ValueError("unknown --skip step(s): " + ", ".join(sorted(unknown_skip)))
+    return [(name, command) for name, command in available if name not in skip]
+
+
+def verify(args):
+    root = args.root.resolve()
+    output_dir = args.output_dir.resolve()
+    if not root.is_dir():
+        raise ValueError(f"extracted package root is not a directory: {root}")
+    if not REVISION_RE.fullmatch(args.source_revision):
+        raise ValueError("--source-revision must be a full 40-character hexadecimal commit")
+    if args.timeout <= 0:
+        raise ValueError("--timeout must be positive")
+    if inside(output_dir, root):
+        raise ValueError("--output-dir must be outside the extracted package root")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    if any(output_dir.iterdir()):
+        raise ValueError(f"--output-dir must be empty: {output_dir}")
+    if args.zip and not args.zip.is_file():
+        raise ValueError(f"--zip is not a file: {args.zip}")
+    if args.source_root and not (args.source_root / "Cargo.toml").is_file():
+        raise ValueError(f"--source-root has no Cargo.toml: {args.source_root}")
+    if args.old_cli and not args.old_cli.is_file():
+        raise ValueError(f"--old-cli is not a file: {args.old_cli}")
+    if args.old_cli and candidate_cli(root) is None:
+        raise ValueError("--old-cli was supplied but the package has no rizzdaw-cli executable")
+
+    available = build_steps(args, output_dir)
+    selected = selected_steps(args, available)
+    selected_names = {name for name, _ in selected}
+    checks = []
+    for name, command in selected:
+        checks.append(run_step(name, command, output_dir, args.timeout))
+    for name in sorted((DEFAULT_STEPS | OPTIONAL_STEPS) - selected_names):
+        reason = "not requested"
+        if name == "version" and not args.source_root:
+            reason = "requires --source-root"
+        elif name == "smoke-cli" and not args.run_smoke:
+            reason = "requires --run-smoke because it executes packaged binaries"
+        elif name == "compat" and not args.old_cli:
+            reason = "requires --old-cli because it executes packaged binaries"
+        elif name in (args.skip or ()):
+            reason = "skipped by --skip"
+        elif name in {"audit-archive", "manifest-archive", "manifest-compare"} and not args.zip:
+            reason = "requires --zip"
+        checks.append(skipped(name, reason))
+
+    failed = [check for check in checks if check["status"] == "failed"]
+    passed = [check for check in checks if check["status"] == "passed"]
+    report = {
+        "schema_version": 1,
+        "tool": "verify_release_candidate",
+        "generated_utc": utcnow(),
+        "ok": not failed,
+        "root": str(root),
+        "zip": str(args.zip.resolve()) if args.zip else None,
+        "zip_sha256": sha256_file(args.zip) if args.zip else None,
+        "profile": args.profile,
+        "release_version": args.release_version,
+        "source_revision": args.source_revision,
+        "smoke_requested": bool(args.run_smoke),
+        "compat_requested": bool(args.old_cli),
+        "passed_count": len(passed),
+        "failed_count": len(failed),
+        "skipped_count": sum(check["status"] == "skipped" for check in checks),
+        "checks": checks,
+    }
+    write_json(output_dir / "release-verification.json", report)
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path, help="trusted extracted release package root")
+    parser.add_argument("--zip", type=Path, help="exact archive the extraction came from")
+    parser.add_argument("--output-dir", type=Path, required=True,
+                        help="empty output directory outside the extracted root")
+    parser.add_argument("--release-version", default="0.9.1")
+    parser.add_argument("--source-revision", required=True,
+                        help="exact candidate source revision recorded in manifests")
+    parser.add_argument("--profile", default="rizzdaw-0.9.1")
+    parser.add_argument("--source-root", type=Path,
+                        help="matching source checkout for source/package version consistency")
+    parser.add_argument("--run-smoke", action="store_true",
+                        help="execute the packaged CLI smoke suite")
+    parser.add_argument("--old-cli", type=Path,
+                        help="released old CLI executable; enables cross-version compatibility execution")
+    parser.add_argument("--examples", type=Path,
+                        help="packaged examples directory for compatibility; defaults to ROOT/examples")
+    parser.add_argument("--timeout", type=int, default=900,
+                        help="per-step timeout in seconds (default 900)")
+    parser.add_argument("--strict-warnings", action="store_true",
+                        help="pass --strict-warnings to both release-tree audits")
+    parser.add_argument("--skip", action="append", choices=sorted(ALL_STEPS),
+                        help="skip a named step; repeatable")
+    args = parser.parse_args()
+    try:
+        report = verify(args)
+    except (OSError, ValueError) as exc:
+        print(f"FAIL: {exc}", file=sys.stderr)
+        return 2
+    print(f"verify_release_candidate: {'passed' if report['ok'] else 'failed'} "
+          f"({report['passed_count']} passed, {report['failed_count']} failed, "
+          f"{report['skipped_count']} skipped); report {args.output_dir / 'release-verification.json'}")
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

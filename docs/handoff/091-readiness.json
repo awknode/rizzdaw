@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-17T23:12:00Z",
+    "generated_utc": "2026-12-17T23:20:00Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": "ade891149c697030cdfde09803f814e01df3aea9",
@@ -887,6 +887,11 @@
           "label": "tier-B cloud-verifiable closeout synthesis",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823841998"
+        },
+        {
+          "label": "consolidated release candidate verifier",
+          "type": "repository",
+          "path": "docs/handoff/verify_release_candidate.py"
         }
       ]
     },
@@ -916,6 +921,11 @@
           "label": "manifest comparison tool",
           "type": "repository",
           "path": "docs/handoff/compare_release_manifests.py"
+        },
+        {
+          "label": "consolidated release candidate verifier",
+          "type": "repository",
+          "path": "docs/handoff/verify_release_candidate.py"
         }
       ]
     },
@@ -2050,6 +2060,11 @@
           "label": "tier-B cloud-verifiable closeout synthesis",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823841998"
+        },
+        {
+          "label": "consolidated release candidate verifier",
+          "type": "repository",
+          "path": "docs/handoff/verify_release_candidate.py"
         }
       ]
     },
@@ -2258,6 +2273,11 @@
           "label": "tier-B cloud-verifiable closeout synthesis",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823841998"
+        },
+        {
+          "label": "consolidated release candidate verifier",
+          "type": "repository",
+          "path": "docs/handoff/verify_release_candidate.py"
         }
       ]
     },

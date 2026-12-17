@@ -100,6 +100,27 @@ change; no persistence migration (R-FILE-04). Preserve `-NoticesOnly`.
 
 ## Checks to rerun
 
+For a consolidated extracted-artifact verification run, use
+`docs/handoff/verify_release_candidate.py` from the helper checkout:
+
+```powershell
+py -3 -B docs/handoff/verify_release_candidate.py <extracted-root> `
+  --zip <exact-candidate.zip> `
+  --output-dir <empty-evidence-dir-outside-extracted-root> `
+  --source-revision ade891149c697030cdfde09803f814e01df3aea9 `
+  --source-root <candidate-checkout> `
+  --run-smoke --strict-warnings
+```
+
+Add `--old-cli <0.9.0-cli>` for the cross-version compatibility execution. The
+orchestrator requires an empty evidence directory outside the extracted root,
+records per-step command/stdout/stderr logs, audits both archive and extracted
+tree when `--zip` is supplied, builds/compares payload manifests, checks assets,
+Rune notices and version consistency, and writes `release-verification.json`.
+Smoke/compat steps execute packaged binaries, so run them only on a trusted
+extraction. The individual steps remain available when a narrower diagnosis is
+needed:
+
 1. Run `./scripts/check.ps1` and the full `./scripts/package.ps1` workflow
    from the release pin. Review licenses and archive contents. Extract to a
    fresh directory outside the checkout, preferably with spaces in its name.
