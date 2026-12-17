@@ -745,3 +745,45 @@ fn shared_scalar_slider_pointer_interaction_focuses_rail_for_keys() {
     h.run_steps(3);
     assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.51));
 }
+
+#[test]
+fn shared_scalar_slider_accesskit_set_value_reports_canonical_result() {
+    for (role, label) in [
+        (egui::accesskit::Role::Slider, "Position · osc1.pos"),
+        (
+            egui::accesskit::Role::SpinButton,
+            "Position value · osc1.pos",
+        ),
+    ] {
+        let d = fixture();
+        let mut h = Harness::builder()
+            .with_size(vec2(720., 160.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, (d, changes): &mut (Draft, Vec<ScalarChange>)| {
+                    if let Some(outcome) = scalar_slider(ui, d, "osc1.pos", "Position") {
+                        changes.push(outcome.canonical_change);
+                    }
+                },
+                (d, Vec::new()),
+            );
+        h.run_steps(3);
+        h.get_by_role_and_label(role, label)
+            .set_value_accesskit(0.5);
+        h.run_steps(3);
+        assert!(
+            h.state().1.contains(&ScalarChange::Unchanged),
+            "{label}: {:?}",
+            h.state().1
+        );
+        h.get_by_role_and_label(role, label)
+            .set_value_accesskit(0.625);
+        h.run_steps(3);
+        assert_eq!(h.state().0.patch()["set"]["osc1.pos"], json!(0.625));
+        assert!(
+            h.state().1.contains(&ScalarChange::Changed),
+            "{label}: {:?}",
+            h.state().1
+        );
+    }
+}

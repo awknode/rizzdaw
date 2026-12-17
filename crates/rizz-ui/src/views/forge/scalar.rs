@@ -85,6 +85,15 @@ fn accesskit_steps(ui: &Ui, id: egui::Id) -> f64 {
     })
 }
 
+fn accesskit_set_value_requested(ui: &Ui, id: egui::Id) -> bool {
+    ui.input(|input| {
+        input
+            .accesskit_action_requests(id, egui::accesskit::Action::SetValue)
+            .next()
+            .is_some()
+    })
+}
+
 /// Render one continuous canonical Forge parameter as a normalized-position
 /// slider while displaying and parsing physical units through the descriptor.
 /// The returned response is host-independent; Apply, undo and automation
@@ -181,6 +190,8 @@ pub fn scalar_slider(
     };
     let accesskit_delta =
         accesskit_steps(ui, rail_response.id) + accesskit_steps(ui, value_response.id);
+    let accesskit_value_edited = accesskit_set_value_requested(ui, rail_response.id)
+        || accesskit_set_value_requested(ui, value_response.id);
     let step_delta = key_delta + accesskit_delta;
 
     let mut error = None;
@@ -190,7 +201,7 @@ pub fn scalar_slider(
         Some(Gesture::Reset)
     } else if step_delta != 0. {
         Some(Gesture::Step(step_delta))
-    } else if response.changed() || (editing_value && text_edited) {
+    } else if response.changed() || (editing_value && text_edited) || accesskit_value_edited {
         Some(Gesture::SetPosition(x))
     } else {
         None
