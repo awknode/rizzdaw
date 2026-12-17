@@ -49,6 +49,9 @@ pub struct State {
     send_pre_drafts: HashMap<(TrackId, usize), bool>,
     duck_trigger_drafts: HashMap<TrackId, bool>,
     popup: Option<RoutingPopup>,
+    cursor: Option<MixerStrip>,
+    control_row: MixerControlRow,
+    control_column: usize,
 }
 
 struct Entry {
@@ -70,14 +73,336 @@ enum RoutingPopup {
     AddReturn,
 }
 
-impl RoutingPopup {
-    fn trigger_key(self) -> String {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MixerStrip {
+    Track(TrackId),
+    Master,
+}
+
+impl MixerStrip {
+    fn key_part(self) -> String {
         match self {
-            Self::Send { track, index } => send_target_key(track, index),
-            Self::Duck { track } => duck_row_key(track),
-            Self::AddReturn => "mix-add-return".into(),
+            Self::Track(id) => id.to_string(),
+            Self::Master => "master".into(),
         }
     }
+}
+
+/// Vertical control rows inside one mixer strip. Pan and the mute/solo row
+/// have horizontal sub-items; `control_column` addresses those without making
+/// them independent focus stops.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum MixerControlRow {
+    AddReturn,
+    #[default]
+    Select,
+    Pan,
+    Switches,
+    Send(usize),
+    SendControl,
+    Duck,
+    Volume,
+    VolumeReadout,
+    Peak,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MixerControlItem {
+    AddReturn,
+    Select(TrackId),
+    GroupFold(TrackId),
+    Pan { target: Target, readout: bool },
+    Mute(TrackId),
+    Solo(TrackId),
+    SendTarget { track: TrackId, index: usize },
+    SendLevel { target: RoutingTarget },
+    SendAdd { track: TrackId, index: usize },
+    SendExpander { track: TrackId },
+    Duck { track: TrackId },
+    Volume { target: Target, readout: bool },
+    Peak { bus: Option<TrackId> },
+}
+
+impl MixerControlItem {
+    fn key(self) -> String {
+        match self {
+            Self::AddReturn => "mix-add-return".into(),
+            Self::Select(track) => format!("mix-select-{track}"),
+            Self::GroupFold(track) => format!("mix-group-fold-{track}"),
+            Self::Pan { target, readout } | Self::Volume { target, readout } => {
+                if readout {
+                    format!("mix-readout-{}", target.key())
+                } else {
+                    format!("mix-{}", target.key())
+                }
+            }
+            Self::Mute(track) => format!("mix-mute-{track}"),
+            Self::Solo(track) => format!("mix-solo-{track}"),
+            Self::SendTarget { track, index } | Self::SendAdd { track, index } => {
+                send_target_key(track, index)
+            }
+            Self::SendLevel { target } => target.control_key(),
+            Self::SendExpander { track } => format!("mix-send-expander-{track}"),
+            Self::Duck { track } => duck_row_key(track),
+            Self::Peak { bus } => format!(
+                "mix-peak-{}",
+                bus.map_or_else(|| "master".into(), |id| id.to_string())
+            ),
+        }
+    }
+
+    fn value_target(self) -> Option<Target> {
+        match self {
+            Self::Pan { target, .. } | Self::Volume { target, .. } => Some(target),
+            _ => None,
+        }
+    }
+}
+
+fn send_control_item_at(
+    strip: &RoutingStrip,
+    expanded: bool,
+    column: usize,
+) -> Option<MixerControlItem> {
+    let track = strip.track;
+    let len = strip.sends.len();
+    let can_add = len < 8;
+    let add_index = len;
+    if !expanded && len > 2 {
+        return (column == 0).then_some(MixerControlItem::SendExpander { track });
+    }
+    if expanded && len > 2 {
+        if can_add {
+            return match column {
+                0 => Some(MixerControlItem::SendAdd {
+                    track,
+                    index: add_index,
+                }),
+                1 => Some(MixerControlItem::SendExpander { track }),
+                _ => None,
+            };
+        }
+        return (column == 0).then_some(MixerControlItem::SendExpander { track });
+    }
+    if can_add {
+        return (column == 0).then_some(MixerControlItem::SendAdd {
+            track,
+            index: add_index,
+        });
+    }
+    None
+}
+
+fn control_rows(
+    master: bool,
+    routing: Option<&RoutingStrip>,
+    expanded: bool,
+    layout: Option<RoutingLayout>,
+) -> Vec<MixerControlRow> {
+    if master {
+        return vec![
+            MixerControlRow::AddReturn,
+            MixerControlRow::Volume,
+            MixerControlRow::VolumeReadout,
+            MixerControlRow::Peak,
+        ];
+    }
+    let mut rows = vec![
+        MixerControlRow::Select,
+        MixerControlRow::Pan,
+        MixerControlRow::Switches,
+    ];
+    if let (Some(strip), Some(layout)) = (routing, layout)
+        && layout.viewport_height > 0.0
+    {
+        rows.extend((0..layout.visible).map(MixerControlRow::Send));
+        if send_control_item_at(strip, expanded, 0).is_some() {
+            rows.push(MixerControlRow::SendControl);
+        }
+        rows.push(MixerControlRow::Duck);
+    }
+    rows.extend([
+        MixerControlRow::Volume,
+        MixerControlRow::VolumeReadout,
+        MixerControlRow::Peak,
+    ]);
+    rows
+}
+
+struct StripRoving<'a> {
+    active_strip: MixerStrip,
+    strip: MixerStrip,
+    rows: &'a [MixerControlRow],
+    strip_position: usize,
+    group: bool,
+    route: Option<&'a RoutingStrip>,
+    expanded: bool,
+    layout: Option<RoutingLayout>,
+}
+
+impl StripRoving<'_> {
+    fn item_at(&self, row: MixerControlRow, column: usize) -> Option<MixerControlItem> {
+        match (self.strip, row) {
+            (MixerStrip::Master, MixerControlRow::AddReturn) if column == 0 => {
+                Some(MixerControlItem::AddReturn)
+            }
+            (MixerStrip::Master, MixerControlRow::Volume) if column == 0 => {
+                Some(MixerControlItem::Volume {
+                    target: Target::Volume(None),
+                    readout: false,
+                })
+            }
+            (MixerStrip::Master, MixerControlRow::VolumeReadout) if column == 0 => {
+                Some(MixerControlItem::Volume {
+                    target: Target::Volume(None),
+                    readout: true,
+                })
+            }
+            (MixerStrip::Master, MixerControlRow::Peak) if column == 0 => {
+                Some(MixerControlItem::Peak { bus: None })
+            }
+            (MixerStrip::Track(track), MixerControlRow::Select) => match column {
+                0 => Some(MixerControlItem::Select(track)),
+                1 if self.group => Some(MixerControlItem::GroupFold(track)),
+                _ => None,
+            },
+            (MixerStrip::Track(track), MixerControlRow::Pan) => match column {
+                0 => Some(MixerControlItem::Pan {
+                    target: Target::Pan(track),
+                    readout: false,
+                }),
+                1 => Some(MixerControlItem::Pan {
+                    target: Target::Pan(track),
+                    readout: true,
+                }),
+                _ => None,
+            },
+            (MixerStrip::Track(track), MixerControlRow::Switches) => match column {
+                0 => Some(MixerControlItem::Mute(track)),
+                1 => Some(MixerControlItem::Solo(track)),
+                _ => None,
+            },
+            (MixerStrip::Track(_), MixerControlRow::Send(index)) => {
+                let layout = self.layout.filter(|layout| layout.viewport_height > 0.0)?;
+                let strip = self.route?;
+                if index >= layout.visible || strip.sends.get(index).is_none() {
+                    return None;
+                }
+                match column {
+                    0 => Some(MixerControlItem::SendTarget {
+                        track: strip.track,
+                        index,
+                    }),
+                    1 => Some(MixerControlItem::SendLevel {
+                        target: RoutingTarget::SendLevel {
+                            track: strip.track,
+                            index,
+                        },
+                    }),
+                    _ => None,
+                }
+            }
+            (MixerStrip::Track(_), MixerControlRow::SendControl) => {
+                if self
+                    .layout
+                    .is_none_or(|layout| layout.viewport_height <= 0.0)
+                {
+                    return None;
+                }
+                send_control_item_at(self.route?, self.expanded, column)
+            }
+            (MixerStrip::Track(_), MixerControlRow::Duck) if column == 0 => {
+                if self
+                    .layout
+                    .is_none_or(|layout| layout.viewport_height <= 0.0)
+                {
+                    return None;
+                }
+                Some(MixerControlItem::Duck {
+                    track: self.route?.track,
+                })
+            }
+            (MixerStrip::Track(track), MixerControlRow::Volume) if column == 0 => {
+                Some(MixerControlItem::Volume {
+                    target: Target::Volume(Some(track)),
+                    readout: false,
+                })
+            }
+            (MixerStrip::Track(track), MixerControlRow::VolumeReadout) if column == 0 => {
+                Some(MixerControlItem::Volume {
+                    target: Target::Volume(Some(track)),
+                    readout: true,
+                })
+            }
+            (MixerStrip::Track(track), MixerControlRow::Peak) if column == 0 => {
+                Some(MixerControlItem::Peak { bus: Some(track) })
+            }
+            _ => None,
+        }
+    }
+
+    fn item_count(&self, row: MixerControlRow) -> usize {
+        (0..4)
+            .find(|&column| self.item_at(row, column).is_none())
+            .unwrap_or(4)
+    }
+
+    fn item_column(&self, row: MixerControlRow, item: MixerControlItem) -> usize {
+        (0..4)
+            .find(|&column| self.item_at(row, column) == Some(item))
+            .unwrap_or(0)
+    }
+
+    fn active_position(&self, s: &Studio) -> (MixerControlRow, usize) {
+        let row = if self.rows.contains(&s.mix.control_row) {
+            s.mix.control_row
+        } else if self.rows.contains(&MixerControlRow::Volume) {
+            MixerControlRow::Volume
+        } else {
+            self.rows[0]
+        };
+        let count = self.item_count(row).max(1);
+        (row, s.mix.control_column.min(count - 1))
+    }
+
+    fn is_active(&self, s: &Studio, row: MixerControlRow, item: MixerControlItem) -> bool {
+        if self.active_strip != self.strip {
+            return false;
+        }
+        let (active_row, column) = self.active_position(s);
+        active_row == row && self.item_at(row, column) == Some(item)
+    }
+}
+
+/// Mark one strip control as composite content: pointer behavior stays local,
+/// while keyboard focus and arrows belong to `mix-bank`. Pressing the item
+/// also publishes its position to the virtual cursor.
+fn roving_item(
+    s: &Studio,
+    element: El,
+    row: MixerControlRow,
+    item: MixerControlItem,
+    context: &StripRoving,
+    t: Tokens,
+) -> El {
+    let active = context.is_active(s, row, item);
+    let row_index = context.rows.iter().position(|r| *r == row).unwrap_or(0) + 1;
+    let column = context.item_column(row, item);
+    let strip = context.strip;
+    let mut element = element
+        .focusable(false)
+        .focus_selected(active)
+        .row_index(row_index)
+        .column_index(context.strip_position * 2 + column + 1)
+        .chain_on_press(move |s: &mut Studio| {
+            s.mix.cursor = Some(strip);
+            s.mix.control_row = row;
+            s.mix.control_column = column;
+        });
+    if active {
+        element = element.focus_ring_for("mix-bank", 2.0, 1.0, t.accent);
+    }
+    element
 }
 
 #[derive(Default)]
@@ -125,7 +450,7 @@ impl Meters {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Target {
     Pan(TrackId),
     Volume(Option<TrackId>),
@@ -566,7 +891,7 @@ fn submit_entry(s: &mut Studio, target: Target, tx: &mut Tx) {
             for change in changes {
                 handle_change(s, target, change, tx);
             }
-            tx.focus(format!("mix-{}", target.key()), false);
+            tx.focus("mix-bank", false);
         }
         Err(error) => {
             s.notice = match error {
@@ -606,7 +931,7 @@ fn submit_routing_entry(s: &mut Studio, target: RoutingTarget, tx: &mut Tx) {
             for change in changes {
                 handle_routing_change(s, target, change, tx);
             }
-            tx.focus(target.control_key(), false);
+            tx.focus("mix-bank", false);
         }
         Err(error) => {
             s.notice = match error {
@@ -681,7 +1006,7 @@ fn routing_entry_field(
                     .is_some_and(|entry| entry.target == target)
                 {
                     s.mix.routing_entry = None;
-                    tx.focus(target.control_key(), false);
+                    tx.focus("mix-bank", false);
                 }
                 true
             } else {
@@ -1453,17 +1778,15 @@ fn switch_button(
                 .font(LABEL)
                 .color(text_color),
         );
-    t.interactive(face)
-        .press_on_return()
-        .on_press(move |s: &mut Studio| {
-            s.run(|c| {
-                if label == "Mute" {
-                    c.set_mute(track, !active)
-                } else {
-                    c.set_solo(track, !active)
-                }
-            })
+    t.interactive_roving(face).on_press(move |s: &mut Studio| {
+        s.run(|c| {
+            if label == "Mute" {
+                c.set_mute(track, !active)
+            } else {
+                c.set_solo(track, !active)
+            }
         })
+    })
 }
 
 fn entry_field(
@@ -1524,7 +1847,7 @@ fn entry_field(
                     .is_some_and(|entry| entry.target == target)
                 {
                     s.mix.entry = None;
-                    tx.focus(format!("mix-{}", target.key()), false);
+                    tx.focus("mix-bank", false);
                 }
                 true
             } else {
@@ -1534,15 +1857,29 @@ fn entry_field(
     Some(field)
 }
 
+struct ValueControlSpec {
+    rect: [f32; 4],
+    label: String,
+    compact: bool,
+    row: MixerControlRow,
+    item: MixerControlItem,
+}
+
 fn value_control(
     s: &Studio,
     target: Target,
     control: &Control,
-    rect: [f32; 4],
-    label: String,
-    compact: bool,
+    spec: ValueControlSpec,
+    roving: &StripRoving,
     t: Tokens,
 ) -> El {
+    let ValueControlSpec {
+        rect,
+        label,
+        compact,
+        row,
+        item,
+    } = spec;
     if let Some(field) = entry_field(s, target, rect[2], rect[3], label.clone(), t) {
         return field.absolute(rect[0], rect[1]);
     }
@@ -1564,10 +1901,18 @@ fn value_control(
                 .font(if compact { SMALL_NUMBER } else { NUMBER })
                 .color(t.text),
         );
-    t.interactive(face)
-        .press_on_return()
-        .on_press(move |s: &mut Studio, tx: &mut Tx| dispatch_input(s, target, Input::Enter, tx))
-        .absolute(rect[0], rect[1])
+    roving_item(
+        s,
+        t.interactive_roving(face)
+            .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                dispatch_input(s, target, Input::Enter, tx)
+            }),
+        row,
+        item,
+        roving,
+        t,
+    )
+    .absolute(rect[0], rect[1])
 }
 
 fn open_routing_popup(s: &mut Studio, popup: RoutingPopup, tx: &mut Tx) {
@@ -1577,9 +1922,9 @@ fn open_routing_popup(s: &mut Studio, popup: RoutingPopup, tx: &mut Tx) {
 }
 
 fn close_routing_popup(s: &mut Studio, tx: &mut Tx, restore_focus: bool) {
-    let popup = s.mix.popup.take();
-    if restore_focus && let Some(popup) = popup {
-        tx.focus(popup.trigger_key(), false);
+    s.mix.popup.take();
+    if restore_focus {
+        tx.focus("mix-bank", false);
     }
     tx.instant();
 }
@@ -1680,6 +2025,7 @@ fn send_level_control(
     index: usize,
     width: f32,
     height: f32,
+    roving: &StripRoving,
     t: Tokens,
 ) -> El {
     let track = strip.track;
@@ -1716,15 +2062,23 @@ fn send_level_control(
                 .fill(t.accent.alpha(0.72))
                 .a11y_hidden(),
         );
-    rizzdaw_rune::bind_rune_control!(
-        face,
-        &control,
-        target.control_key(),
-        label,
-        Studio,
-        move |s: &mut Studio, input: Input, tx: &mut Tx| {
-            dispatch_routing_input(s, target, input, tx)
-        }
+    roving_item(
+        s,
+        rizzdaw_rune::bind_rune_composite_control!(
+            face,
+            &control,
+            target.control_key(),
+            label,
+            Studio,
+            move |s: &mut Studio, input: Input, tx: &mut Tx| {
+                dispatch_routing_input(s, target, input, tx)
+            },
+            "mix-bank"
+        ),
+        MixerControlRow::Send(index),
+        MixerControlItem::SendLevel { target },
+        roving,
+        t,
     )
 }
 
@@ -1734,6 +2088,7 @@ fn send_row(
     index: usize,
     width: f32,
     level_width: f32,
+    roving: &StripRoving,
     t: Tokens,
 ) -> El {
     let track = strip.track;
@@ -1787,45 +2142,99 @@ fn send_row(
         );
     el().size(width, ROUTE_ROW_H)
         .child(
-            t.interactive(face)
-                .press_on_return()
-                .on_press(move |s: &mut Studio, tx: &mut Tx| {
-                    open_routing_popup(s, RoutingPopup::Send { track, index }, tx);
-                })
-                .absolute(0.0, 0.0),
+            roving_item(
+                s,
+                t.interactive_roving(face)
+                    .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                        open_routing_popup(s, RoutingPopup::Send { track, index }, tx);
+                    }),
+                MixerControlRow::Send(index),
+                MixerControlItem::SendTarget { track, index },
+                roving,
+                t,
+            )
+            .absolute(0.0, 0.0),
         )
         .child(
-            send_level_control(s, strip, index, level_width, ROUTE_ROW_H, t)
+            send_level_control(s, strip, index, level_width, ROUTE_ROW_H, roving, t)
                 .absolute(target_width + ROUTE_GAP, 0.0),
         )
 }
 
-fn send_control_row(strip: &RoutingStrip, expanded: bool, width: f32, t: Tokens) -> El {
+fn send_control_row(
+    s: &Studio,
+    strip: &RoutingStrip,
+    expanded: bool,
+    width: f32,
+    roving: &StripRoving,
+    t: Tokens,
+) -> El {
     let len = strip.sends.len();
     let hidden = len.saturating_sub(2);
     let can_add = len < 8;
     let add_index = len;
     let half = ((width - ROUTE_GAP) / 2.0).max(24.0);
     if !expanded && len > 2 {
-        return send_expander_button(strip.track, false, hidden, width, ROUTE_ROW_H, t);
+        return roving_item(
+            s,
+            send_expander_button(strip.track, false, hidden, width, ROUTE_ROW_H, t),
+            MixerControlRow::SendControl,
+            MixerControlItem::SendExpander { track: strip.track },
+            roving,
+            t,
+        );
     }
     if expanded && len > 2 {
         if can_add {
             return el()
                 .size(width, ROUTE_ROW_H)
                 .child(
-                    send_add_button(strip.track, add_index, half, ROUTE_ROW_H, t)
-                        .absolute(0.0, 0.0),
+                    roving_item(
+                        s,
+                        send_add_button(strip.track, add_index, half, ROUTE_ROW_H, t),
+                        MixerControlRow::SendControl,
+                        MixerControlItem::SendAdd {
+                            track: strip.track,
+                            index: add_index,
+                        },
+                        roving,
+                        t,
+                    )
+                    .absolute(0.0, 0.0),
                 )
                 .child(
-                    send_expander_button(strip.track, true, hidden, half, ROUTE_ROW_H, t)
-                        .absolute(width - half, 0.0),
+                    roving_item(
+                        s,
+                        send_expander_button(strip.track, true, hidden, half, ROUTE_ROW_H, t),
+                        MixerControlRow::SendControl,
+                        MixerControlItem::SendExpander { track: strip.track },
+                        roving,
+                        t,
+                    )
+                    .absolute(width - half, 0.0),
                 );
         }
-        return send_expander_button(strip.track, true, hidden, width, ROUTE_ROW_H, t);
+        return roving_item(
+            s,
+            send_expander_button(strip.track, true, hidden, width, ROUTE_ROW_H, t),
+            MixerControlRow::SendControl,
+            MixerControlItem::SendExpander { track: strip.track },
+            roving,
+            t,
+        );
     }
     if can_add {
-        return send_add_button(strip.track, add_index, width, ROUTE_ROW_H, t);
+        return roving_item(
+            s,
+            send_add_button(strip.track, add_index, width, ROUTE_ROW_H, t),
+            MixerControlRow::SendControl,
+            MixerControlItem::SendAdd {
+                track: strip.track,
+                index: add_index,
+            },
+            roving,
+            t,
+        );
     }
     // Invalid imported projects are quarantined by graph validation, but keep
     // a legible inert row if one somehow reaches the projection.
@@ -1837,7 +2246,7 @@ fn send_control_row(strip: &RoutingStrip, expanded: bool, width: f32, t: Tokens)
     )
 }
 
-fn duck_row(strip: &RoutingStrip, width: f32, t: Tokens) -> El {
+fn duck_row(s: &Studio, strip: &RoutingStrip, width: f32, roving: &StripRoving, t: Tokens) -> El {
     let track = strip.track;
     let duck = strip.duck;
     let source = match duck.source {
@@ -1886,11 +2295,17 @@ fn duck_row(strip: &RoutingStrip, width: f32, t: Tokens) -> El {
             .color(if active { t.text } else { t.secondary })
             .absolute(width - value_width, 4.0),
         );
-    t.interactive(face)
-        .press_on_return()
-        .on_press(move |s: &mut Studio, tx: &mut Tx| {
-            open_routing_popup(s, RoutingPopup::Duck { track }, tx);
-        })
+    roving_item(
+        s,
+        t.interactive_roving(face)
+            .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                open_routing_popup(s, RoutingPopup::Duck { track }, tx);
+            }),
+        MixerControlRow::Duck,
+        MixerControlItem::Duck { track },
+        roving,
+        t,
+    )
 }
 
 fn routing_section(
@@ -1899,6 +2314,7 @@ fn routing_section(
     expanded: bool,
     layout: RoutingLayout,
     strip_width: f32,
+    roving: &StripRoving,
     t: Tokens,
 ) -> El {
     let width = (strip_width - 14.0).max(44.0);
@@ -1914,7 +2330,8 @@ fn routing_section(
         .size(width, layout.content_height);
     let mut y = 2.0;
     for index in 0..layout.visible {
-        content = content.child(send_row(s, strip, index, width, level_width, t).absolute(0.0, y));
+        content = content
+            .child(send_row(s, strip, index, width, level_width, roving, t).absolute(0.0, y));
         y += ROUTE_ROW_H + ROUTE_GAP;
     }
     let control_y = (layout.viewport_height - ROUTE_ROW_H * 2.0 - ROUTE_GAP).max(0.0);
@@ -1941,8 +2358,11 @@ fn routing_section(
                 .fill(t.stroke.alpha(0.32))
                 .a11y_hidden(),
         )
-        .child(send_control_row(strip, expanded, width, t).absolute(0.0, control_y))
-        .child(duck_row(strip, width, t).absolute(0.0, layout.viewport_height - ROUTE_ROW_H))
+        .child(send_control_row(s, strip, expanded, width, roving, t).absolute(0.0, control_y))
+        .child(
+            duck_row(s, strip, width, roving, t)
+                .absolute(0.0, layout.viewport_height - ROUTE_ROW_H),
+        )
 }
 
 fn popup_frame(width: f32, height: f32, anchor: String, label: String, t: Tokens) -> El {
@@ -1995,7 +2415,7 @@ fn choose_send_destination(
         );
     }
     s.mix.popup = None;
-    tx.focus(send_target_key(track, index), false);
+    tx.focus("mix-bank", false);
     tx.instant();
 }
 
@@ -2021,7 +2441,7 @@ fn set_send_pre(s: &mut Studio, track: TrackId, index: usize, pre: bool, tx: &mu
 fn disconnect_send(s: &mut Studio, track: TrackId, index: usize, tx: &mut Tx) {
     apply_send(s, track, index, None);
     s.mix.popup = None;
-    tx.focus(format!("mix-volume-{track}"), false);
+    tx.focus("mix-bank", false);
     tx.instant();
 }
 
@@ -2432,9 +2852,11 @@ fn choose_add_return(s: &mut Studio, kind: ReturnKind, tx: &mut Tx) {
     });
     s.mix.popup = None;
     if let Some(id) = added {
-        let key = format!("mix-strip-{id}");
-        tx.scroll_into_view(key.clone());
-        tx.focus(key, false);
+        s.mix.cursor = Some(MixerStrip::Track(id));
+        s.mix.control_row = MixerControlRow::Select;
+        s.mix.control_column = 0;
+        tx.scroll_into_view(format!("mix-strip-{id}"));
+        tx.focus("mix-bank", false);
     }
     tx.instant();
 }
@@ -2548,15 +2970,29 @@ fn routing_overlay(s: &Studio, w: f32, h: f32, t: Tokens, strips: &[RoutingStrip
         .child(popup_el)
 }
 
+#[derive(Clone, Copy)]
+struct StripSpec {
+    width: f32,
+    height: f32,
+    mode: WidthMode,
+    position: usize,
+    active: MixerStrip,
+}
+
 fn strip(
     s: &Studio,
     channel: Option<(usize, &Track)>,
     route_strip: Option<&RoutingStrip>,
-    width: f32,
-    h: f32,
-    mode: WidthMode,
+    spec: StripSpec,
     t: Tokens,
 ) -> El {
+    let StripSpec {
+        width,
+        height: h,
+        mode,
+        position: strip_position,
+        active: active_strip,
+    } = spec;
     let id = channel.map(|(_, track)| track.id());
     let key = id.map_or_else(|| "master".to_owned(), |id| id.to_string());
     let name = channel.map_or("Master", |(_, track)| track.name());
@@ -2570,6 +3006,18 @@ fn strip(
     let routing = route_strip.filter(|_| !master);
     let routing_expanded = routing.is_some_and(|strip| s.mix.expanded_sends.contains(&strip.track));
     let routing_layout = routing.map(|strip| routing_layout(strip, routing_expanded, h));
+    let strip_cursor = id.map_or(MixerStrip::Master, MixerStrip::Track);
+    let roving_rows = control_rows(master, routing, routing_expanded, routing_layout);
+    let roving = StripRoving {
+        active_strip,
+        strip: strip_cursor,
+        rows: &roving_rows,
+        strip_position,
+        group: kind == ChannelKind::Group,
+        route: routing,
+        expanded: routing_expanded,
+        layout: routing_layout,
+    };
     let g = Geometry::routed(
         width,
         h,
@@ -2624,7 +3072,8 @@ fn strip(
         && layout.viewport_height > 0.0
     {
         body = body.child(
-            routing_section(s, route, routing_expanded, layout, width, t).absolute(7.0, ROUTE_Y),
+            routing_section(s, route, routing_expanded, layout, width, &roving, t)
+                .absolute(7.0, ROUTE_Y),
         );
     }
 
@@ -2680,72 +3129,99 @@ fn strip(
                     .absolute(title_x, 29.0),
             )
             .child(
-                t.interactive(header)
-                    .press_on_return()
-                    .on_press(move |s: &mut Studio| {
-                        if let Some(index) = s
-                            .song
-                            .doc()
-                            .tracks()
-                            .iter()
-                            .position(|track| track.id() == track_id)
-                        {
-                            s.select_track(index);
-                        }
-                    })
-                    .absolute(0.0, 0.0),
+                roving_item(
+                    s,
+                    t.interactive_roving(header)
+                        .on_press(move |s: &mut Studio| {
+                            if let Some(index) = s
+                                .song
+                                .doc()
+                                .tracks()
+                                .iter()
+                                .position(|track| track.id() == track_id)
+                            {
+                                s.select_track(index);
+                            }
+                        }),
+                    MixerControlRow::Select,
+                    MixerControlItem::Select(track_id),
+                    &roving,
+                    t,
+                )
+                .absolute(0.0, 0.0),
             );
         if kind == ChannelKind::Group {
             let folded = s.mix.folded_groups.contains(&track_id);
             body = body.child(
-                route_text_button(
-                    format!("mix-group-fold-{track_id}"),
-                    if folded {
-                        format!("Expand group {full_name}")
-                    } else {
-                        format!("Fold group {full_name}")
-                    },
-                    if folded { "+" } else { "−" },
-                    folded,
-                    [18.0, 18.0],
-                    "Hide or show the channels routed into this group. This changes only the mixer arrangement.".into(),
+                roving_item(
+                    s,
+                    route_text_button(
+                        format!("mix-group-fold-{track_id}"),
+                        if folded {
+                            format!("Expand group {full_name}")
+                        } else {
+                            format!("Fold group {full_name}")
+                        },
+                        if folded { "+" } else { "−" },
+                        folded,
+                        [18.0, 18.0],
+                        "Hide or show the channels routed into this group. This changes only the mixer arrangement.".into(),
+                        t,
+                    )
+                    .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                        if folded {
+                            s.mix.folded_groups.remove(&track_id);
+                        } else {
+                            s.mix.folded_groups.insert(track_id);
+                        }
+                        tx.instant();
+                    }),
+                    MixerControlRow::Select,
+                    MixerControlItem::GroupFold(track_id),
+                    &roving,
                     t,
                 )
-                .on_press(move |s: &mut Studio, tx: &mut Tx| {
-                    if folded {
-                        s.mix.folded_groups.remove(&track_id);
-                    } else {
-                        s.mix.folded_groups.insert(track_id);
-                    }
-                    tx.instant();
-                })
                 .absolute(5.0, 7.0),
             );
         }
         body = body
             .child(
-                switch_button(
-                    track_id,
-                    full_name.as_str(),
-                    "Mute",
-                    track.mute(),
-                    [g.button_x, BUTTON_Y, g.button_w, BUTTON_H],
+                roving_item(
+                    s,
+                    switch_button(
+                        track_id,
+                        full_name.as_str(),
+                        "Mute",
+                        track.mute(),
+                        [g.button_x, BUTTON_Y, g.button_w, BUTTON_H],
+                        t,
+                    ),
+                    MixerControlRow::Switches,
+                    MixerControlItem::Mute(track_id),
+                    &roving,
                     t,
                 )
                 .absolute(g.button_x, BUTTON_Y),
             )
             .child(
-                switch_button(
-                    track_id,
-                    full_name.as_str(),
-                    "Solo",
-                    track.solo(),
-                    [
-                        g.button_x + g.button_w + g.button_gap,
-                        BUTTON_Y,
-                        g.button_w,
-                        BUTTON_H,
-                    ],
+                roving_item(
+                    s,
+                    switch_button(
+                        track_id,
+                        full_name.as_str(),
+                        "Solo",
+                        track.solo(),
+                        [
+                            g.button_x + g.button_w + g.button_gap,
+                            BUTTON_Y,
+                            g.button_w,
+                            BUTTON_H,
+                        ],
+                        t,
+                    ),
+                    MixerControlRow::Switches,
+                    MixerControlItem::Solo(track_id),
+                    &roving,
                     t,
                 )
                 .absolute(g.button_x + g.button_w + g.button_gap, BUTTON_Y),
@@ -2804,15 +3280,26 @@ fn strip(
                 "Drag vertically. Shift for fine adjustment. Focused wheel steps. Double-click or Ctrl-click to centre.",
             );
         body = body.child(
-            rizzdaw_rune::bind_rune_control!(
-                pan_face,
-                &pan,
-                format!("mix-pan-{}", track.id()),
-                format!("{} pan", track.name()),
-                Studio,
-                move |s: &mut Studio, input: Input, tx: &mut Tx| {
-                    dispatch_input(s, target, input, tx)
-                }
+            roving_item(
+                s,
+                rizzdaw_rune::bind_rune_composite_control!(
+                    pan_face,
+                    &pan,
+                    format!("mix-pan-{}", track.id()),
+                    format!("{} pan", track.name()),
+                    Studio,
+                    move |s: &mut Studio, input: Input, tx: &mut Tx| {
+                        dispatch_input(s, target, input, tx)
+                    },
+                    "mix-bank"
+                ),
+                MixerControlRow::Pan,
+                MixerControlItem::Pan {
+                    target,
+                    readout: false,
+                },
+                &roving,
+                t,
             )
             .absolute(5.0, PAN_Y),
         );
@@ -2821,9 +3308,17 @@ fn strip(
             s,
             target,
             &pan,
-            [readout_x, PAN_Y + 10.0, width - readout_x - 9.0, 24.0],
-            format!("{} pan", track.name()),
-            width < 135.0,
+            ValueControlSpec {
+                rect: [readout_x, PAN_Y + 10.0, width - readout_x - 9.0, 24.0],
+                label: format!("{} pan", track.name()),
+                compact: width < 135.0,
+                row: MixerControlRow::Pan,
+                item: MixerControlItem::Pan {
+                    target,
+                    readout: true,
+                },
+            },
+            &roving,
             t,
         ));
     }
@@ -2836,15 +3331,26 @@ fn strip(
         .focus_ring(2.0, 1.0, t.text)
         .help("Drag vertically. Shift for fine adjustment. Focused wheel steps. Double-click or Ctrl-click resets to unity.");
     body = body.child(
-        rizzdaw_rune::bind_rune_control!(
-            volume_face,
-            &volume,
-            format!("mix-volume-{key}"),
-            format!("{name} volume"),
-            Studio,
-            move |s: &mut Studio, input: Input, tx: &mut Tx| {
-                dispatch_input(s, volume_target, input, tx)
-            }
+        roving_item(
+            s,
+            rizzdaw_rune::bind_rune_composite_control!(
+                volume_face,
+                &volume,
+                format!("mix-volume-{key}"),
+                format!("{name} volume"),
+                Studio,
+                move |s: &mut Studio, input: Input, tx: &mut Tx| {
+                    dispatch_input(s, volume_target, input, tx)
+                },
+                "mix-bank"
+            ),
+            MixerControlRow::Volume,
+            MixerControlItem::Volume {
+                target: volume_target,
+                readout: false,
+            },
+            &roving,
+            t,
         )
         .absolute(g.fader_x - (g.cap_w + 8.0) / 2.0, g.fader_top),
     );
@@ -2854,9 +3360,17 @@ fn strip(
         s,
         volume_target,
         &volume,
-        [9.0, h - 60.0, readout_w, 25.0],
-        format!("{name} volume"),
-        width < 135.0,
+        ValueControlSpec {
+            rect: [9.0, h - 60.0, readout_w, 25.0],
+            label: format!("{name} volume"),
+            compact: width < 135.0,
+            row: MixerControlRow::VolumeReadout,
+            item: MixerControlItem::Volume {
+                target: volume_target,
+                readout: true,
+            },
+        },
+        &roving,
         t,
     ));
 
@@ -2904,30 +3418,209 @@ fn strip(
                 })),
         );
     body.child(
-        t.interactive(clear)
-            .press_on_return()
-            .on_press(move |s: &mut Studio| {
+        roving_item(
+            s,
+            t.interactive_roving(clear).on_press(move |s: &mut Studio| {
                 s.mix.meters.get_mut().buses.remove(&id);
-            })
-            .absolute(9.0, h - 31.0),
+            }),
+            MixerControlRow::Peak,
+            MixerControlItem::Peak { bus: id },
+            &roving,
+            t,
+        )
+        .absolute(9.0, h - 31.0),
     )
 }
 
-fn move_selection(s: &mut Studio, index: usize, tx: &mut Tx) {
-    let Some(track) = s.song.doc().tracks().get(index) else {
-        return;
+fn mixer_strip_order(tracks: &[Arc<Track>], folded: &HashSet<TrackId>) -> Vec<MixerStrip> {
+    let (channels, returns) = arrange_mixer_channels(tracks, folded);
+    channels
+        .into_iter()
+        .chain(returns)
+        .map(|index| MixerStrip::Track(tracks[index].id()))
+        .chain(std::iter::once(MixerStrip::Master))
+        .collect()
+}
+
+fn resolve_mixer_cursor(s: &Studio, order: &[MixerStrip]) -> Option<MixerStrip> {
+    if let Some(cursor) = s.mix.cursor.filter(|cursor| order.contains(cursor)) {
+        return Some(cursor);
+    }
+    if let Some(selected) = s
+        .song
+        .doc()
+        .tracks()
+        .get(s.track)
+        .map(|track| MixerStrip::Track(track.id()))
+        .filter(|selected| order.contains(selected))
+    {
+        return Some(selected);
+    }
+    order.first().copied()
+}
+
+struct MixerContext<'a> {
+    group: bool,
+    route: Option<&'a RoutingStrip>,
+    expanded: bool,
+    layout: Option<RoutingLayout>,
+}
+
+fn mixer_context<'a>(
+    tracks: &[Arc<Track>],
+    routing_strips: &'a [RoutingStrip],
+    expanded_sends: &HashSet<TrackId>,
+    strip: MixerStrip,
+    strip_height: f32,
+) -> Option<MixerContext<'a>> {
+    let MixerStrip::Track(id) = strip else {
+        return Some(MixerContext {
+            group: false,
+            route: None,
+            expanded: false,
+            layout: None,
+        });
     };
-    let key = format!("mix-strip-{}", track.id());
-    s.select_track(index);
+    let track = tracks.iter().find(|track| track.id() == id)?;
+    let group = v2::Patch::read(track.as_ref()).is_ok_and(|patch| patch.role == v2::Role::Group);
+    let route = routing_strips.iter().find(|strip| strip.track == id);
+    let expanded = expanded_sends.contains(&id);
+    let layout = route.map(|strip| routing_layout(strip, expanded, strip_height));
+    Some(MixerContext {
+        group,
+        route,
+        expanded,
+        layout,
+    })
+}
+
+struct ActiveControl {
+    row: MixerControlRow,
+    item: MixerControlItem,
+    rows: Vec<MixerControlRow>,
+}
+
+fn resolve_mixer_control(
+    tracks: &[Arc<Track>],
+    routing_strips: &[RoutingStrip],
+    expanded_sends: &HashSet<TrackId>,
+    strip: MixerStrip,
+    desired_row: MixerControlRow,
+    desired_column: usize,
+    strip_height: f32,
+) -> Option<ActiveControl> {
+    let context = mixer_context(tracks, routing_strips, expanded_sends, strip, strip_height)?;
+    let rows = control_rows(
+        matches!(strip, MixerStrip::Master),
+        context.route,
+        context.expanded,
+        context.layout,
+    );
+    let row = if rows.contains(&desired_row) {
+        desired_row
+    } else if rows.contains(&MixerControlRow::Volume) {
+        MixerControlRow::Volume
+    } else {
+        *rows.first()?
+    };
+    let roving = StripRoving {
+        active_strip: strip,
+        strip,
+        rows: &rows,
+        strip_position: 0,
+        group: context.group,
+        route: context.route,
+        expanded: context.expanded,
+        layout: context.layout,
+    };
+    let count = roving.item_count(row).max(1);
+    let column = desired_column.min(count - 1);
+    let item = roving.item_at(row, column)?;
+    Some(ActiveControl { row, item, rows })
+}
+
+fn move_mixer_cursor(s: &mut Studio, strip: MixerStrip, tx: &mut Tx) {
+    s.mix.cursor = Some(strip);
+    let key = format!("mix-strip-{}", strip.key_part());
+    if let MixerStrip::Track(id) = strip
+        && let Some(index) = s
+            .song
+            .doc()
+            .tracks()
+            .iter()
+            .position(|track| track.id() == id)
+    {
+        s.select_track(index);
+    }
     tx.scroll_into_view(key);
     tx.instant();
 }
 
-fn bank_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+fn activate_mixer_item(s: &mut Studio, item: MixerControlItem, tx: &mut Tx) {
+    match item {
+        MixerControlItem::AddReturn => open_routing_popup(s, RoutingPopup::AddReturn, tx),
+        MixerControlItem::Select(track) => {
+            if let Some(index) = s
+                .song
+                .doc()
+                .tracks()
+                .iter()
+                .position(|candidate| candidate.id() == track)
+            {
+                s.select_track(index);
+            }
+        }
+        MixerControlItem::GroupFold(track) => {
+            if !s.mix.folded_groups.remove(&track) {
+                s.mix.folded_groups.insert(track);
+            }
+        }
+        MixerControlItem::Pan { target, .. } | MixerControlItem::Volume { target, .. } => {
+            dispatch_input(s, target, Input::Enter, tx);
+        }
+        MixerControlItem::Mute(track) => {
+            if let Some(track) = s.song.doc().track(track) {
+                let id = track.id();
+                let value = !track.mute();
+                s.run(|c| c.set_mute(id, value));
+            }
+        }
+        MixerControlItem::Solo(track) => {
+            if let Some(track) = s.song.doc().track(track) {
+                let id = track.id();
+                let value = !track.solo();
+                s.run(|c| c.set_solo(id, value));
+            }
+        }
+        MixerControlItem::SendTarget { track, index }
+        | MixerControlItem::SendAdd { track, index } => {
+            open_routing_popup(s, RoutingPopup::Send { track, index }, tx);
+        }
+        MixerControlItem::SendLevel { target } => {
+            dispatch_routing_input(s, target, Input::Enter, tx);
+        }
+        MixerControlItem::SendExpander { track } => {
+            if !s.mix.expanded_sends.remove(&track) {
+                s.mix.expanded_sends.insert(track);
+            }
+        }
+        MixerControlItem::Duck { track } => {
+            open_routing_popup(s, RoutingPopup::Duck { track }, tx);
+        }
+        MixerControlItem::Peak { bus } => {
+            s.mix.meters.get_mut().buses.remove(&bus);
+        }
+    }
+    tx.instant();
+}
+
+fn bank_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx, strip_height: f32) -> bool {
     if event.mods.cmd || event.mods.alt || event.mods.ctrl || event.mods.logo {
         return false;
     }
-    if s.song.doc().tracks().is_empty() {
+    // Exact-entry fields are transient focusable descendants of the composite.
+    // Their editing keys must never be reinterpreted as roving navigation.
+    if s.mix.entry.is_some() || s.mix.routing_entry.is_some() {
         return false;
     }
     if let Key::Text(text) = &event.key {
@@ -2949,39 +3642,95 @@ fn bank_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
-    let (channels, returns) = arrange_mixer_channels(s.song.doc().tracks(), &s.mix.folded_groups);
-    let order: Vec<_> = channels.into_iter().chain(returns).collect();
-    if order.is_empty() {
+    let order = mixer_strip_order(s.song.doc().tracks(), &s.mix.folded_groups);
+    let Some(cursor) = resolve_mixer_cursor(s, &order) else {
         return false;
-    }
-    let last = order.len() - 1;
-    let position = order.iter().position(|&index| index == s.track);
-    let current = position.unwrap_or_else(|| {
-        order
-            .iter()
-            .position(|&index| index > s.track)
-            .unwrap_or(order.len())
-    });
-    let target_position = match event.key {
-        Key::Left => current.saturating_sub(1),
-        Key::Right => {
-            if position.is_some() {
-                (current + 1).min(last)
-            } else {
-                current.min(last)
-            }
-        }
-        Key::Home => 0,
-        Key::End => last,
-        Key::PageUp => current.saturating_sub(8),
-        Key::PageDown => (current + 8).min(last),
-        _ => return false,
     };
-    let index = order[target_position];
-    if index != s.track {
-        move_selection(s, index, tx);
+    let routing_strips = s.song.ctl.mixer_strips();
+    let active = resolve_mixer_control(
+        s.song.doc().tracks(),
+        &routing_strips,
+        &s.mix.expanded_sends,
+        cursor,
+        s.mix.control_row,
+        s.mix.control_column,
+        strip_height,
+    );
+    let Some(active) = active else {
+        return false;
+    };
+    s.mix.cursor = Some(cursor);
+
+    if matches!(event.key, Key::Left | Key::Right) && active.row == MixerControlRow::Switches {
+        s.mix.control_column = if event.key == Key::Right { 1 } else { 0 };
+        tx.instant();
+        return true;
     }
-    true
+
+    let position = order.iter().position(|strip| *strip == cursor).unwrap_or(0);
+    let last = order.len() - 1;
+    match event.key {
+        Key::Left | Key::Right | Key::Home | Key::End => {
+            let target = match event.key {
+                Key::Left => position.saturating_sub(1),
+                Key::Right => (position + 1).min(last),
+                Key::Home => 0,
+                Key::End => last,
+                _ => unreachable!(),
+            };
+            if target != position {
+                move_mixer_cursor(s, order[target], tx);
+            } else {
+                tx.instant();
+            }
+            true
+        }
+        Key::Up | Key::Down => {
+            let row_position = active
+                .rows
+                .iter()
+                .position(|row| *row == active.row)
+                .unwrap_or(0);
+            let target = if event.key == Key::Up {
+                row_position.saturating_sub(1)
+            } else {
+                (row_position + 1).min(active.rows.len() - 1)
+            };
+            s.mix.control_row = active.rows[target];
+            tx.instant();
+            true
+        }
+        Key::Enter => {
+            activate_mixer_item(s, active.item, tx);
+            true
+        }
+        Key::PageUp | Key::PageDown => {
+            if let Some(target) = active.item.value_target() {
+                let steps = if event.key == Key::PageUp { 10 } else { -10 };
+                dispatch_input(
+                    s,
+                    target,
+                    Input::Key {
+                        steps,
+                        fine: event.mods.shift,
+                    },
+                    tx,
+                );
+                dispatch_input(s, target, Input::KeyUp, tx);
+                return true;
+            }
+            let target = if event.key == Key::PageUp {
+                position.saturating_sub(8)
+            } else {
+                (position + 8).min(last)
+            };
+            if target != position {
+                move_mixer_cursor(s, order[target], tx);
+            }
+            true
+        }
+        _ => false,
+    }
 }
 
 pub fn view(s: &Studio, w: f32, h: f32) -> El {
@@ -3022,6 +3771,45 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     let selected_key = tracks
         .get(s.track)
         .map(|track| format!("mix-strip-{}", track.id()));
+    let strip_order: Vec<_> = channel_indices
+        .iter()
+        .chain(bus_indices.iter())
+        .map(|&index| MixerStrip::Track(tracks[index].id()))
+        .chain(std::iter::once(MixerStrip::Master))
+        .collect();
+    let active_strip = resolve_mixer_cursor(s, &strip_order).unwrap_or(MixerStrip::Master);
+    let active_control = resolve_mixer_control(
+        tracks,
+        routing_strips.as_slice(),
+        &s.mix.expanded_sends,
+        active_strip,
+        s.mix.control_row,
+        s.mix.control_column,
+        strip_h,
+    );
+    let active_key = active_control.as_ref().map(|control| control.item.key());
+    let row_count = strip_order
+        .iter()
+        .filter_map(|&strip| {
+            let context = mixer_context(
+                tracks,
+                routing_strips.as_slice(),
+                &s.mix.expanded_sends,
+                strip,
+                strip_h,
+            )?;
+            Some(control_rows(
+                matches!(strip, MixerStrip::Master),
+                context.route,
+                context.expanded,
+                context.layout,
+            ))
+        })
+        .fold(0usize, |rows, strip_rows| rows.max(strip_rows.len()))
+        .max(1);
+    // Each visual strip occupies a sparse pair of grid columns so two-item
+    // rows (pan/readout, mute/solo, send target/level) have distinct cells.
+    let column_count = strip_order.len().max(1) * 2;
 
     let channel_key_indices = channel_indices.clone();
     let channel_build_indices = channel_indices.clone();
@@ -3047,28 +3835,29 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                     s,
                     Some((doc_index, track)),
                     route,
-                    strip_w,
-                    strip_h,
-                    mode,
+                    StripSpec {
+                        width: strip_w,
+                        height: strip_h,
+                        mode,
+                        position: i,
+                        active: active_strip,
+                    },
                     t,
                 )
             },
         )
         .reveal_selected(true)
         .virtual_selected_row(selected_key.as_deref());
-    let bank = row()
-        .key("mix-bank")
-        .role("group")
-        .label("Channel strips. Left and Right select channels; wheel scrolls horizontally.")
+    let channel_bank = row()
+        .key("mix-channel-scroll")
         .size(bank_w, strip_h)
         .scroll_x()
         .scroll_x_wheel(true)
         .scroll_edge_fade(18.0)
-        .focusable(true)
-        .focus_ring(2.0, 2.0, t.accent)
-        .on_key(move |s: &mut Studio, event, tx| bank_key(s, event, tx))
+        .focusable(false)
         .child(strips);
 
+    let channel_count = channel_indices.len();
     let bus_key_indices = bus_indices.clone();
     let bus_build_indices = bus_indices.clone();
     let bus_projections = routing_strips.clone();
@@ -3093,9 +3882,13 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                     s,
                     Some((doc_index, track)),
                     route,
-                    strip_w,
-                    strip_h,
-                    mode,
+                    StripSpec {
+                        width: strip_w,
+                        height: strip_h,
+                        mode,
+                        position: channel_count + i,
+                        active: active_strip,
+                    },
                     t,
                 )
             },
@@ -3105,20 +3898,82 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     let bus_bank = row()
         .key("mix-bus-bank")
         .role("group")
-        .label("Echo, room and return strips. Left and Right select channels; wheel scrolls horizontally.")
+        .label("Echo, room and return strips. Wheel scrolls horizontally.")
         .size(bus_bank_w, strip_h)
         .scroll_x()
         .scroll_x_wheel(true)
         .scroll_edge_fade(18.0)
-        .focusable(true)
-        .focus_ring(2.0, 2.0, t.accent)
-        .on_key(move |s: &mut Studio, event, tx| bank_key(s, event, tx))
+        .focusable(false)
         .child(bus_strips);
     let hint = "M mute · S solo · ←/→ channel · drag · Shift fine · double-click reset · click a value to type";
     let bus_present = !bus_indices.is_empty();
     let bus_x = t.inset + bank_w + bus_gap;
     let master_x = bus_x + bus_bank_w + gutter;
     let console_w = (bank_w + bus_gap + bus_bank_w + gutter + master_w).min(w - 2.0 * t.inset);
+    let master_position = strip_order.len() - 1;
+    let master_strip = strip(
+        s,
+        None,
+        None,
+        StripSpec {
+            width: master_w,
+            height: strip_h,
+            mode,
+            position: master_position,
+            active: active_strip,
+        },
+        t,
+    );
+    let master_rows = control_rows(true, None, false, None);
+    let add_roving = StripRoving {
+        active_strip,
+        strip: MixerStrip::Master,
+        rows: &master_rows,
+        strip_position: master_position,
+        group: false,
+        route: None,
+        expanded: false,
+        layout: None,
+    };
+    let add_return = roving_item(
+        s,
+        route_text_button(
+            "mix-add-return".into(),
+            "Add a return or group".into(),
+            "+ Return",
+            false,
+            [76.0, 22.0],
+            "Add a Reverb, Delay or empty return, or create a group bus.".into(),
+            t,
+        )
+        .on_press(|s: &mut Studio, tx: &mut Tx| open_routing_popup(s, RoutingPopup::AddReturn, tx)),
+        MixerControlRow::AddReturn,
+        MixerControlItem::AddReturn,
+        &add_roving,
+        t,
+    );
+    let mut bank = row()
+        .key("mix-bank")
+        .role("grid")
+        .label("Mixer strips. Left and Right move between strips; Up and Down move through controls; Enter activates; Page Up and Page Down adjust values.")
+        .row_count(row_count)
+        .column_count(column_count)
+        .size(console_w, strip_h)
+        .focusable(true)
+        .focus_ring(2.0, 2.0, t.accent)
+        .on_key(move |s: &mut Studio, event, tx| bank_key(s, event, tx, strip_h));
+    if let Some(active_key) = active_key {
+        bank = bank.active_descendant(active_key);
+    }
+    bank = bank.child(channel_bank.absolute(0.0, 0.0));
+    if bus_present {
+        bank = bank.child(bus_bank.absolute(bank_w + bus_gap, 0.0));
+    }
+    let add_x = (w - t.inset - 76.0).max(t.inset) - t.inset;
+    let bank = bank
+        .child(master_strip.absolute(master_x - t.inset, 0.0))
+        .child(add_return.absolute(add_x, -42.0));
+
     let mut root = el()
         .key("mix-panel")
         .role("group")
@@ -3138,21 +3993,6 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                 .absolute(t.inset + 210.0, 20.0),
         )
         .child(
-            route_text_button(
-                "mix-add-return".into(),
-                "Add a return or group".into(),
-                "+ Return",
-                false,
-                [76.0, 22.0],
-                "Add a Reverb, Delay or empty return, or create a group bus.".into(),
-                t,
-            )
-            .on_press(|s: &mut Studio, tx: &mut Tx| {
-                open_routing_popup(s, RoutingPopup::AddReturn, tx)
-            })
-            .absolute((w - t.inset - 76.0).max(t.inset), 14.0),
-        )
-        .child(
             el().absolute(t.inset, 56.0)
                 .size(console_w, strip_h)
                 .fill(t.panel)
@@ -3166,15 +4006,14 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                 .a11y_hidden(),
         );
     if bus_present {
-        root = root.child(bus_bank.absolute(bus_x, 56.0)).child(
+        root = root.child(
             el().absolute(master_x - gutter + 2.0, 56.0)
                 .size(1.0, strip_h)
                 .fill(t.stroke)
                 .a11y_hidden(),
         );
     }
-    root.child(strip(s, None, None, master_w, strip_h, mode, t).absolute(master_x, 56.0))
-        .child(routing_overlay(s, w, h, t, routing_strips.as_slice()))
+    root.child(routing_overlay(s, w, h, t, routing_strips.as_slice()))
 }
 
 fn master_width(strip_w: f32, mode: WidthMode) -> f32 {
@@ -3287,6 +4126,42 @@ mod tests {
         rt.key(event.clone());
         rt.key_up(event);
         rt.frame(0.016);
+    }
+
+    fn focused_key(rt: &Runtime<Studio>) -> Option<String> {
+        rt.elements()
+            .into_iter()
+            .find(|element| element.focused)
+            .and_then(|element| element.key)
+    }
+
+    fn item_selected(rt: &Runtime<Studio>, key: &str) -> bool {
+        rt.elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key))
+            .is_some_and(|element| element.item_selected)
+    }
+
+    fn accessibility_node<'a>(
+        node: &'a serde_json::Value,
+        key: &str,
+    ) -> Option<&'a serde_json::Value> {
+        if node.get("key").and_then(|key_value| key_value.as_str()) == Some(key) {
+            return Some(node);
+        }
+        node.get("children")
+            .and_then(|children| children.as_array())
+            .into_iter()
+            .flatten()
+            .find_map(|child| accessibility_node(child, key))
+    }
+
+    fn bank_active_descendant(rt: &Runtime<Studio>) -> Option<String> {
+        let tree = rt.accessibility_json();
+        accessibility_node(&tree, "mix-bank")
+            .and_then(|bank| bank.get("activeDescendant"))
+            .and_then(|active| active.as_str())
+            .map(str::to_owned)
     }
 
     #[test]
@@ -3761,27 +4636,220 @@ mod tests {
     }
 
     #[test]
-    fn strip_keys_navigate_only_when_controls_do_not_claim_them() -> anyhow::Result<()> {
+    fn mixer_bank_is_the_only_focusable_mixer_stop() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        let first = rt.state.song.doc().tracks()[0].id();
+        rt.frame(0.0);
+        let focusable: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|element| {
+                element.focusable
+                    && element
+                        .key
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with("mix-"))
+            })
+            .map(|element| element.key.expect("filtered keyed element"))
+            .collect();
+        assert_eq!(focusable, vec!["mix-bank".to_string()]);
+        let bank = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("mix-bank"))
+            .expect("mixer composite");
+        assert_eq!(bank.role, "grid");
+        assert!(bank.label.as_deref().is_some_and(|label| !label.is_empty()));
+
+        for key in [
+            format!("mix-select-{first}"),
+            format!("mix-mute-{first}"),
+            format!("mix-solo-{first}"),
+            format!("mix-pan-{first}"),
+            format!("mix-readout-pan-{first}"),
+            format!("mix-volume-{first}"),
+            format!("mix-readout-volume-{first}"),
+            format!("mix-peak-{first}"),
+            "mix-volume-master".into(),
+            "mix-readout-volume-master".into(),
+            "mix-peak-master".into(),
+            "mix-add-return".into(),
+        ] {
+            let element = rt
+                .elements()
+                .into_iter()
+                .find(|element| element.key.as_deref() == Some(key.as_str()))
+                .unwrap_or_else(|| panic!("{key} remains in the tree"));
+            assert!(!element.focusable, "{key} is roving content, not a stop");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn mixer_arrows_rove_controls_and_enter_activates() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        let first = rt.state.song.doc().tracks()[0].id();
+        let second = rt.state.song.doc().tracks()[1].id();
+        rt.frame(0.0);
+        rt.click(&format!("mix-select-{first}"));
+        rt.frame(0.016);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+        assert_eq!(rt.state.mix.cursor, Some(MixerStrip::Track(first)));
+        assert_eq!(rt.state.mix.control_row, MixerControlRow::Select);
+        assert_eq!(
+            bank_active_descendant(&rt).as_deref(),
+            Some(format!("mix-select-{first}").as_str())
+        );
+
+        key(&mut rt, Key::Right);
+        assert_eq!(rt.state.track, 1);
+        assert_eq!(rt.state.mix.cursor, Some(MixerStrip::Track(second)));
+        assert_eq!(
+            bank_active_descendant(&rt).as_deref(),
+            Some(format!("mix-select-{second}").as_str())
+        );
+        key(&mut rt, Key::Down);
+        assert_eq!(rt.state.mix.control_row, MixerControlRow::Pan);
+        assert_eq!(
+            bank_active_descendant(&rt).as_deref(),
+            Some(format!("mix-pan-{second}").as_str())
+        );
+        assert!(item_selected(&rt, &format!("mix-pan-{second}")));
+        key(&mut rt, Key::Down);
+        assert_eq!(rt.state.mix.control_row, MixerControlRow::Switches);
+        key(&mut rt, Key::Right);
+        assert_eq!(rt.state.mix.control_column, 1);
+        assert!(item_selected(&rt, &format!("mix-solo-{second}")));
+        key(&mut rt, Key::Enter);
+        assert!(rt.state.song.doc().tracks()[1].solo());
+        key(&mut rt, Key::Left);
+        assert_eq!(rt.state.mix.control_column, 0);
+        key(&mut rt, Key::Enter);
+        assert!(rt.state.song.doc().tracks()[1].mute());
+
+        for _ in 0..12 {
+            if rt.state.mix.control_row == MixerControlRow::Volume {
+                break;
+            }
+            key(&mut rt, Key::Down);
+        }
+        assert_eq!(rt.state.mix.control_row, MixerControlRow::Volume);
+        let volume_before = rt.state.song.doc().tracks()[1].volume_db().get();
+        key(&mut rt, Key::Up);
+        assert_eq!(
+            rt.state.song.doc().tracks()[1].volume_db().get(),
+            volume_before
+        );
+        assert_ne!(rt.state.mix.control_row, MixerControlRow::Volume);
+        for _ in 0..12 {
+            if rt.state.mix.control_row == MixerControlRow::Volume {
+                break;
+            }
+            key(&mut rt, Key::Down);
+        }
+        assert_eq!(rt.state.mix.control_row, MixerControlRow::Volume);
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, Key::PageUp);
+        let raised = rt.state.song.doc().tracks()[1].volume_db().get();
+        assert!(raised > volume_before);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), undo_before + 1);
+        key(&mut rt, Key::PageDown);
+        assert!(rt.state.song.doc().tracks()[1].volume_db().get() < raised);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), undo_before + 2);
+        key(&mut rt, Key::Enter);
+        assert!(rt.state.mix.entry.as_ref().is_some_and(|entry| {
+            entry.target == Target::Volume(Some(second)) && entry.error.is_none()
+        }));
+        key(&mut rt, Key::Escape);
+        assert!(rt.state.mix.entry.is_none());
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+
+        key(&mut rt, Key::End);
+        assert_eq!(rt.state.mix.cursor, Some(MixerStrip::Master));
+        key(&mut rt, Key::Home);
+        assert_eq!(rt.state.mix.cursor, Some(MixerStrip::Track(first)));
+        Ok(())
+    }
+
+    #[test]
+    fn mixer_pointer_clicks_keep_actions_and_move_the_roving_cursor() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        let first = rt.state.song.doc().tracks()[0].id();
+        rt.frame(0.0);
+        rt.click(&format!("mix-mute-{first}"));
+        rt.frame(0.016);
+        assert!(rt.state.song.doc().tracks()[0].mute());
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+        assert_eq!(rt.state.mix.cursor, Some(MixerStrip::Track(first)));
+        assert_eq!(rt.state.mix.control_row, MixerControlRow::Switches);
+        assert_eq!(rt.state.mix.control_column, 0);
+
+        rt.click("mix-readout-volume-master");
+        rt.frame(0.016);
+        assert!(rt.state.mix.entry.as_ref().is_some_and(|entry| {
+            entry.target == Target::Volume(None) && entry.error.is_none()
+        }));
+        assert_eq!(rt.state.mix.cursor, Some(MixerStrip::Master));
+        assert_eq!(rt.state.mix.control_row, MixerControlRow::VolumeReadout);
+        key(&mut rt, Key::Escape);
+        Ok(())
+    }
+
+    #[test]
+    fn mixer_text_hotkeys_still_toggle_mute_and_solo() -> anyhow::Result<()> {
         let mut rt = studio_runtime()?;
         let first = rt.state.song.doc().tracks()[0].id();
         rt.frame(0.0);
         rt.click(&format!("mix-select-{first}"));
         key(&mut rt, Key::Right);
-        assert_eq!(rt.state.track, 1);
         key(&mut rt, Key::Text("m".into()));
         assert!(rt.state.song.doc().tracks()[1].mute());
         key(&mut rt, Key::Text("S".into()));
         assert!(rt.state.song.doc().tracks()[1].solo());
+        Ok(())
+    }
 
-        let volume_before = rt.state.song.doc().master().volume_db().get();
-        rt.click("mix-volume-master");
+    #[test]
+    fn mixer_enter_on_add_return_opens_its_popup() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        let first = rt.state.song.doc().tracks()[0].id();
+        rt.frame(0.0);
+        rt.click(&format!("mix-select-{first}"));
+        rt.frame(0.016);
+        key(&mut rt, Key::End);
         key(&mut rt, Key::Up);
-        assert!(rt.state.song.doc().master().volume_db().get() > volume_before);
-        key(&mut rt, Key::Right);
+        assert_eq!(rt.state.mix.cursor, Some(MixerStrip::Master));
+        assert_eq!(rt.state.mix.control_row, MixerControlRow::AddReturn);
+        key(&mut rt, Key::Enter);
+        assert_eq!(rt.state.mix.popup, Some(RoutingPopup::AddReturn));
+        assert!(rt.find("mix-routing-popup").is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn mixer_roving_crosses_channel_return_and_master_strips() -> anyhow::Result<()> {
+        let (mut rt, originals, _group, empty) = grouped_runtime()?;
+        rt.frame(0.0);
+        rt.click(&format!("mix-select-{}", originals[0]));
+        rt.frame(0.016);
+        assert_eq!(focused_key(&rt).as_deref(), Some("mix-bank"));
+
+        key(&mut rt, Key::End);
+        assert_eq!(rt.state.mix.cursor, Some(MixerStrip::Master));
+        key(&mut rt, Key::Left);
+        assert_eq!(rt.state.mix.cursor, Some(MixerStrip::Track(empty)));
         assert_eq!(
-            rt.state.track, 1,
-            "a focused fader owns Right as a value adjustment"
+            rt.state.song.doc().tracks()[rt.state.track].id(),
+            empty,
+            "moving onto a return preserves the existing track-selection behavior"
         );
+        key(&mut rt, Key::Left);
+        assert!(
+            matches!(rt.state.mix.cursor, Some(MixerStrip::Track(id)) if id != empty),
+            "the next Left moves from the right-pinned return bank back to channel strips"
+        );
+        key(&mut rt, Key::End);
+        assert_eq!(rt.state.mix.cursor, Some(MixerStrip::Master));
         Ok(())
     }
 

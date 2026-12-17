@@ -232,6 +232,25 @@ impl Tokens {
                 Curve::tween(0.12, Easing::EASE_OUT),
             )
     }
+
+    /// The same pointer treatment as [`Tokens::interactive`] for an item whose
+    /// keyboard focus is owned by a composite ancestor.
+    pub fn interactive_roving(self, element: El) -> El {
+        element
+            .focusable(false)
+            .focus_ring(2.0, 1.0, self.text)
+            .hover_border(self.text)
+            .press_border(self.accent)
+            .press_scale(0.97)
+            .hover_motion(
+                Curve::tween(0.12, Easing::EASE_OUT),
+                Curve::tween(0.16, Easing::EASE_OUT),
+            )
+            .press_motion(
+                Curve::tween(0.06, Easing::EASE_OUT),
+                Curve::tween(0.12, Easing::EASE_OUT),
+            )
+    }
 }
 
 /// Attach a concise functional tooltip to a control.
