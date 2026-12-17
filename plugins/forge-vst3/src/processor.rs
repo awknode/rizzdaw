@@ -455,6 +455,8 @@ impl IAudioProcessorTrait for Plugin {
                 node.apply_live_events(&render.live_events);
             }
             render.live_events.clear();
+            render.all_notes_level = render.automation.final_value(ALL_NOTES_OFF, 0) >= 0.5;
+            render.panic_level = render.automation.final_value(PANIC, 0) >= 0.5;
             return kResultOk;
         }
         let Some((left_ptr, right_ptr)) = (unsafe { stereo_output(data) }) else {
