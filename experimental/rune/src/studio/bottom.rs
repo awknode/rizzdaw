@@ -480,6 +480,25 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn two_panels_float_without_recursing() -> anyhow::Result<()> {
+        let mut rt = full_studio_runtime()?;
+        rt.on_key = Some(crate::studio_key);
+        rt.frame(0.0);
+        // Regression harness for the native two-float stack overflow: opening
+        // a second shared window must not re-enter view evaluation unboundedly.
+        rt.update(|s, tx| crate::float::float(s, crate::float::Panel::Mixer, tx));
+        rt.frame(0.016);
+        rt.frame(0.032);
+        rt.update(|s, tx| crate::float::float(s, crate::float::Panel::Browser, tx));
+        rt.frame(0.048);
+        rt.frame(0.064);
+        assert!(rt.state.layout.float_mixer && rt.state.layout.float_browser);
+        assert!(rt.state.float_handles.contains_key("float-mixer"));
+        assert!(rt.state.float_handles.contains_key("float-browser"));
+        Ok(())
+    }
+
     fn full_studio_runtime() -> anyhow::Result<Runtime<Studio>> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples/afterglow/Afterglow.rizz.json");
