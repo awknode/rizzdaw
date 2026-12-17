@@ -1253,8 +1253,11 @@ impl Compiler<'_> {
                 history_len = history_len.max(d.arrival);
                 timed = true;
             }
+            // Ordinary parameter curves also need the source tempo when an
+            // upstream delay spans one or more live tempo edits.
             if let DeviceSig::Builtin(kind) = d.sig
-                && rizz_dsp::clocked::Effect::requires_time(kind)
+                && (rizz_dsp::clocked::Effect::requires_time(kind)
+                    || (d.arrival != 0 && !d.curves.is_empty()))
             {
                 history_len = history_len.max(d.arrival);
                 timed = true;

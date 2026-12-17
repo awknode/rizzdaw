@@ -300,7 +300,9 @@ pub(crate) fn bind(
             })
             .collect();
         let clock_points = match device.sig {
-            DeviceSig::Builtin(k) if rizz_dsp::clocked::Effect::requires_time(k) => {
+            DeviceSig::Builtin(k)
+                if device.arrival != 0 || rizz_dsp::clocked::Effect::requires_time(k) =>
+            {
                 lane.points.clone()
             }
             _ => Vec::new(),
@@ -323,10 +325,15 @@ fn copy_controls(info: &DeviceInfo, scratch: &ParamBlock) {
     }
 }
 
-fn override_controls(info: &DeviceInfo, scratch: &ParamBlock, at: i64) {
+fn override_controls(
+    info: &DeviceInfo,
+    scratch: &ParamBlock,
+    at: i64,
+    previous: Option<&ConstantTempoMap>,
+) {
     if at >= 0 {
         for c in &info.curves {
-            scratch.set(c.id as usize, c.value(at) as f32);
+            scratch.set(c.id as usize, c.value_on(at, previous) as f32);
         }
     }
 }
@@ -361,9 +368,7 @@ pub(crate) fn clocked(
         let mut end = first + 1;
         let params = if automated {
             let previous = (tempo != map.tempo()).then_some(&source);
-            for c in &info.curves {
-                scratch.set(c.id as usize, c.value_on(start, previous) as f32);
-            }
+            override_controls(info, scratch, start, previous);
             controls.apply(info, start, l.len() - first - 1, previous);
             scratch
         } else {
@@ -448,7 +453,7 @@ fn process_builtin(
     let frames = l.len();
     copy_controls(info, scratch);
     for (i, ((left, right), (at, previous))) in l.iter_mut().zip(r).zip(positions).enumerate() {
-        override_controls(info, scratch, at);
+        override_controls(info, scratch, at, previous.as_ref());
         controls.apply(info, at, frames - i - 1, previous.as_ref());
         let l = std::slice::from_mut(left);
         let r = std::slice::from_mut(right);
