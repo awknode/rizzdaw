@@ -18,6 +18,7 @@ import re
 import stat
 import sys
 import zipfile
+import zlib
 
 
 COMMON_REQUIRED = {
@@ -86,6 +87,7 @@ DEV_PATH_RE = re.compile(
     rb"(?:[A-Za-z]:(?:\\+|/)Users(?:\\+|/)[^\s\r\n\"']+|/home/[^\s\r\n\"']+|/Users/[^\s\r\n\"']+)"
 )
 MAX_TEXT_SCAN = 2 * 1024 * 1024
+PAYLOAD_READ_ERRORS = (OSError, RuntimeError, zipfile.BadZipFile, zlib.error, EOFError)
 
 
 @dataclass(frozen=True)
@@ -278,7 +280,7 @@ def audit(path, profile):
         if suffix in TEXT_SUFFIXES and not entry.link:
             try:
                 data = text_bytes(entry)
-            except (OSError, RuntimeError, zipfile.BadZipFile) as exc:
+            except PAYLOAD_READ_ERRORS as exc:
                 add_finding(findings, "error", "unreadable-file", entry.path,
                             f"payload file could not be read for scanning: {exc}")
                 continue
@@ -306,7 +308,7 @@ def audit(path, profile):
             if entry and not entry.link:
                 try:
                     executable_hash = sha256_entry(entry)
-                except (OSError, RuntimeError, zipfile.BadZipFile) as exc:
+                except PAYLOAD_READ_ERRORS as exc:
                     executable_hash = None
                     add_finding(findings, "error", "unreadable-executable", entry.path,
                                 f"required executable could not be hashed: {exc}")
@@ -321,14 +323,16 @@ def audit(path, profile):
         try:
             checksum_data = text_bytes(checksum_entry)
             checksum_text = checksum_data.decode("utf-8-sig") if checksum_data is not None else None
-        except (OSError, RuntimeError, zipfile.BadZipFile, UnicodeError) as exc:
+        except PAYLOAD_READ_ERRORS + (UnicodeError,) as exc:
             checksum_text = None
             add_finding(findings, "error", "unreadable-checksums", checksum_entry.path,
                         f"SHA256SUMS.txt could not be read: {exc}")
-        if checksum_text is None:
+        if checksum_text is None and not any(
+                item["code"] == "unreadable-checksums" and item["path"] == checksum_entry.path
+                for item in findings):
             add_finding(findings, "error", "unreadable-checksums", checksum_entry.path,
                         "SHA256SUMS.txt exceeds the audit scan limit")
-        else:
+        if checksum_text is not None:
             rows = {}
             malformed = 0
             for number, raw in enumerate(checksum_text.splitlines(), 1):
@@ -369,7 +373,7 @@ def audit(path, profile):
                     continue
                 try:
                     actual_hash = sha256_entry(entry)
-                except (OSError, RuntimeError, zipfile.BadZipFile) as exc:
+                except PAYLOAD_READ_ERRORS as exc:
                     add_finding(findings, "error", "unreadable-checksum-target", rel,
                                 f"checksum target could not be hashed: {exc}")
                     continue
