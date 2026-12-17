@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-17T23:28:35Z",
+    "generated_utc": "2026-12-17T23:48:39Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": "ade891149c697030cdfde09803f814e01df3aea9",
@@ -2203,13 +2203,13 @@
     },
     {
       "id": "usability-sprint-rc4-pending",
-      "title": "Usability sprint must pass Windows Verification and be folded into the exact RC4 candidate",
+      "title": "Usability sprint currently fails RC4-input evaluation and must be corrected, verified, and folded into exact RC4",
       "gate_type": "existing_gate",
-      "status": "in_progress",
+      "status": "failed",
       "owner": "Windows Verification Agent / Windows integrator",
-      "impact": "The owner directed task/091x-usability-sprint to be included in 0.9.1 as RC4 once Windows Verification passes it; until a verified stable pin is folded in, RC4 composition is incomplete",
-      "recommended_resolution": "Windows Verification completes exact-pin usability verification, then Windows integrator folds that exact result into the RC4 respin and declares the final commit/tree",
-      "required_verification": "Exact usability source pin/tree, test/capture evidence and RC4 ancestry/composition evidence; do not treat a moving usability branch or post-RC maintenance pin as release evidence",
+      "impact": "Phase 1 exact-pin evaluation at 0d6af6dc confirmed Blank/Template startup crashes, a real tour semantic layout overflow, and incorrect packaged Rune attribution; this is pre-fix evaluation input only, not final RC4 evidence, but the usability input cannot currently pass",
+      "recommended_resolution": "Windows integrator corrects the confirmed startup and tour defects plus package notice generation/integration, declares a corrected exact usability/RC4-input pin, and obtains Windows Verification pass evidence before folding it into final RC4",
+      "required_verification": "Exact corrected pin/tree with startup matrix, capture/semantic layout, focused tests and extracted-package verification; distinguish owner eval ZIP, independent rebuilds, RC3 transfer, and final RC4 artifact identities",
       "evidence": [
         {
           "label": "direct owner release decisions",
@@ -2220,6 +2220,16 @@
           "label": "machine-readable owner decision ingest",
           "type": "repository",
           "path": "docs/evidence/091-owner-release-decisions.json"
+        },
+        {
+          "label": "Windows QA Phase 1 RC4-input usability evaluation",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824892127"
+        },
+        {
+          "label": "machine-readable Phase 1 usability ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-usability-0d6af6dc-phase1.json"
         }
       ]
     },
@@ -2472,7 +2482,7 @@
       "gate_type": "existing_gate",
       "status": "failed",
       "owner": "Release Engineering Agent / Windows integrator",
-      "impact": "The owner directly reconfirmed BSL-1.0 approval, and Release Engineering generated reproducible exact-candidate notices bit-for-bit on Linux and native Windows; however Windows QA independently confirmed the RC3 rebuild package omits clipboard-win, error-code, BSL-1.0, pinned-git Rune dependencies and the separate Rune notice file",
+      "impact": "The owner directly reconfirmed BSL-1.0 approval, and Release Engineering generated reproducible exact-candidate notices bit-for-bit on Linux and native Windows; however Windows QA independently confirmed the RC3 rebuild package omits the notices, and the 0d6af6dc usability evaluation package contains a notice file that passes BSL rows/full text but fails Anomaly attribution and all 17 exact Rune crate checks",
       "recommended_resolution": "Windows integrator applies only the generated or byte-reproduced Studio/Rune notice integration beside root notices in scripts/package.ps1/package composition for RC4; Release Engineering/QA verifies the extracted RC4 package with check_rune_notices.py",
       "required_verification": "The extracted exact candidate package contains exact clipboard-win/error-code BSL rows, full BSL-1.0 terms, all 17 Rune MIT crate rows in an Anomaly-copyright MIT section, LICENSE-MIT/LICENSE-APACHE and root notices; reproducible generation evidence is retained separately",
       "evidence": [
@@ -2570,6 +2580,16 @@
           "label": "machine-readable owner decision ingest",
           "type": "repository",
           "path": "docs/evidence/091-owner-release-decisions.json"
+        },
+        {
+          "label": "Windows QA usability-package notice failure evidence",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824892127"
+        },
+        {
+          "label": "machine-readable Phase 1 usability ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-usability-0d6af6dc-phase1.json"
         }
       ]
     }
