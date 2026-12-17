@@ -3,7 +3,8 @@
 The orchestrator runs the release-engineering checkers against a trusted
 extracted package and optionally against the exact archive it came from. It
 writes one machine-readable summary plus per-step command/stdout/stderr logs.
-Smoke and cross-version compatibility execute packaged binaries and are opt-in.
+Python 3.10+ is enough for static checks; smoke and cross-version compatibility
+execute packaged binaries, are opt-in, and require Python 3.12+.
 """
 
 import argparse
@@ -196,6 +197,8 @@ def verify(args):
         raise ValueError("--source-revision must be a full 40-character hexadecimal commit")
     if args.timeout <= 0:
         raise ValueError("--timeout must be positive")
+    if (args.run_smoke or args.old_cli) and sys.version_info < (3, 12):
+        raise ValueError("--run-smoke and --old-cli compatibility require Python 3.12+; rerun with Python 3.12 or newer")
     if args.source_root:
         validate_source_root(args.source_root.resolve(), args.source_revision)
     if inside(output_dir, root):
