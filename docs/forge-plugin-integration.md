@@ -179,16 +179,20 @@ The initial executable contract is:
 5. render through the actual plugin ABI and directly through `ForgeNode`;
 6. compare stereo `f32` output bitwise.
 
-The current suite implements this contract for a live note at 48 kHz, a
-representative matrix across five factory presets, keys, velocities and sample
-rates (44.1, 48, 88.2, 96 and 192 kHz), checks bit-identical output across
-variable block sizes and emits an initial machine-readable report at
+The current suite implements this contract for a live note at 48 kHz and a
+factory-catalog matrix covering every canonical preset. Each matrix case uses
+the deterministic midpoint of that preset's key range, cycles velocities
+0.25/0.5/0.75/1.0 and rotates through 44.1, 48, 88.2, 96 and 192 kHz. The
+first case covers fresh activation; subsequent cases intentionally reuse one
+instance through processing teardown/reactivation and compare against the same
+canonical live reset in the reference node. The suite also checks bit-identical
+output across variable block sizes and emits a machine-readable report at
 `plugins/forge-vst3/target/forge-parity-report.json`. The report includes the
-source commit, dirty-tree flag, runtime/registry/preset fingerprints, supported
-and unsupported parameter classifications, the bitwise audio result,
-compatibility coverage and a clearly-labelled debug-only adapter-overhead
-measurement. Future M3 work must expand this into a matrix over presets, keys,
-velocities, parameter motion, pitch bend, sustain, panic, sample rates,
+source commit, dirty-tree flag, runtime/registry/preset fingerprints, matrix
+coverage metadata, supported and unsupported parameter classifications, the
+bitwise audio results, compatibility coverage and a clearly-labelled debug-only
+adapter-overhead measurement. Future M3 work must expand the remaining matrix
+over additional keys/velocities, parameter motion, pitch bend, sustain, panic,
 transport loops and offline/realtime modes, with release-performance evidence.
 A parity failure is release blocking unless it is explicitly classified as a
 host-boundary representation difference and the conversion is tested.
@@ -219,8 +223,8 @@ Implemented and covered by the embedded host harness:
   program selection through prepared patch replacement;
 - no allocator calls in the guarded audio callback;
 - bitwise plugin-versus-shared-runtime parity for the initial factory case,
-  a representative preset/key/velocity/sample-rate matrix, host project
-  position and sample-offset cutoff automation.
+  every canonical factory preset across deterministic key/velocity/sample-rate
+  matrix cases, host project position and sample-offset cutoff automation.
 
 Not complete; these remain release blockers or later-milestone items:
 
@@ -229,8 +233,9 @@ Not complete; these remain release blockers or later-milestone items:
   workflow);
 - the full canonical parameter registry is not exposed yet;
 - a professional editor and preset browser UI are not implemented;
-- the complete M3 parity matrix does not exist yet; the current machine-readable
-  report is initial evidence rather than a release-quality parity matrix;
+- the complete multidimensional M3 parity matrix does not exist yet; the
+  factory catalog is covered, but parameter motion, expression, transport-loop
+  and broader key/velocity combinations remain incomplete;
 - host transport-loop edge cases, note expression, MPE and per-note controllers
   are not implemented;
 - structural patch controls are not continuous host automation yet; patch

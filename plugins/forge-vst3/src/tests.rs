@@ -522,18 +522,23 @@ fn restore_patch_on_instance(c: &ComPtr<IComponent>, patch: &str) {
     }
 }
 
-fn direct_forge_live(
+#[allow(clippy::too_many_arguments)]
+fn direct_forge_live_with_banks(
     raw: &str,
     frames: i32,
     base: i64,
     sample_rate: u32,
     key: u8,
     velocity: f32,
+    banks: &mut RecipeBanks,
+    reset: bool,
 ) -> (Vec<f32>, Vec<f32>) {
-    let mut banks = RecipeBanks::default();
     let patch = banks.bind(raw).unwrap();
     let map = ConstantTempoMap::new(TempoBpm::DEFAULT, sample_rate).unwrap();
     let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+    if reset {
+        node.reset_live();
+    }
     let positions: Vec<_> = (base..base + i64::from(frames)).collect();
     let events = [LiveEvent {
         sample: 1,
@@ -547,6 +552,27 @@ fn direct_forge_live(
     let mut right = vec![0.; frames as usize];
     node.render_live(&positions, &events, &mut left, &mut right, &mut ());
     (left, right)
+}
+
+fn direct_forge_live(
+    raw: &str,
+    frames: i32,
+    base: i64,
+    sample_rate: u32,
+    key: u8,
+    velocity: f32,
+) -> (Vec<f32>, Vec<f32>) {
+    let mut banks = RecipeBanks::default();
+    direct_forge_live_with_banks(
+        raw,
+        frames,
+        base,
+        sample_rate,
+        key,
+        velocity,
+        &mut banks,
+        false,
+    )
 }
 
 fn direct_forge_patch_at(raw: &str, frames: i32, base: i64) -> (Vec<f32>, Vec<f32>) {
@@ -617,41 +643,62 @@ fn actual_plugin_matches_shared_forge_node_bit_exactly() {
 }
 
 fn parity_matrix_cases() -> Vec<(&'static str, u8, f32, u32)> {
-    vec![
-        ("Wobble 1/8T", 60, 1., 48000),
-        ("Floor Pillow", 36, 0.75, 44100),
-        ("Copper Kite", 72, 0.5, 96000),
-        ("Cloud Map", 60, 0.25, 88200),
-        ("Rain Chain", 64, 0.9, 192000),
-    ]
+    const RATES: [u32; 5] = [44100, 48000, 88200, 96000, 192000];
+    presets::ALL
+        .iter()
+        .enumerate()
+        .map(|(index, preset)| {
+            let [low, high] = preset.key_range;
+            let key = low + (high - low) / 2;
+            let velocity = [0.25, 0.5, 0.75, 1.][index % 4];
+            (preset.name, key, velocity, RATES[index % RATES.len()])
+        })
+        .collect()
 }
 
-fn render_matrix_case(preset: &str, key: u8, velocity: f32, rate: u32) -> bool {
+fn render_matrix_batch(cases: &[(&'static str, u8, f32, u32)]) -> Vec<bool> {
     unsafe {
-        let raw = presets::find(preset).unwrap().patch_json();
         let c = instance();
-        restore_patch_on_instance(&c, &raw);
         let p = c.cast::<IAudioProcessor>().unwrap();
-        prepare_custom(&c, &p, 256, f64::from(rate), ProcessModes_::kRealtime);
-        let on = ComWrapper::new(Events(vec![note_on(1, key as i16, velocity)]))
-            .to_com_ptr::<IEventList>()
-            .unwrap();
-        let plugin = process(&p, on.as_ptr(), 256);
-        let direct = direct_forge_live(&raw, 256, 0, rate, key, velocity);
-        assert_eq!(p.setProcessing(0), kResultOk);
-        assert_eq!(c.setActive(0), kResultOk);
+        let mut banks = RecipeBanks::default();
+        let mut passed = Vec::with_capacity(cases.len());
+        for (case_index, &(preset, key, velocity, rate)) in cases.iter().enumerate() {
+            let raw = presets::find(preset).unwrap().patch_json();
+            restore_patch_on_instance(&c, &raw);
+            prepare_custom(&c, &p, 256, f64::from(rate), ProcessModes_::kRealtime);
+            let on = ComWrapper::new(Events(vec![note_on(1, key as i16, velocity)]))
+                .to_com_ptr::<IEventList>()
+                .unwrap();
+            let plugin = process(&p, on.as_ptr(), 256);
+            // The first activation starts a fresh node. Later cases intentionally
+            // reuse the instance across processing teardown/reactivation, so the
+            // adapter applies its host-requested live reset before rendering;
+            // model that same canonical reset in the reference node.
+            let direct = direct_forge_live_with_banks(
+                &raw,
+                256,
+                0,
+                rate,
+                key,
+                velocity,
+                &mut banks,
+                case_index > 0,
+            );
+            passed.push(stereo_bits(&plugin) == stereo_bits(&direct));
+            assert_eq!(p.setProcessing(0), kResultOk);
+            assert_eq!(c.setActive(0), kResultOk);
+        }
         assert_eq!(c.terminate(), kResultOk);
-        stereo_bits(&plugin) == stereo_bits(&direct)
+        passed
     }
 }
 
 #[test]
 fn preset_key_velocity_and_sample_rate_parity_matrix_is_bit_exact() {
-    for &(preset, key, velocity, rate) in &parity_matrix_cases() {
-        assert!(
-            render_matrix_case(preset, key, velocity, rate),
-            "{preset} key {key} velocity {velocity} rate {rate}"
-        );
+    let cases = parity_matrix_cases();
+    assert_eq!(cases.len(), presets::ALL.len());
+    for (&(preset, key, velocity, rate), passed) in cases.iter().zip(render_matrix_batch(&cases)) {
+        assert!(passed, "{preset} key {key} velocity {velocity} rate {rate}");
     }
 }
 
@@ -2190,8 +2237,11 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         "passed": true,
         "max_abs_difference": 0.0
     })];
-    for &(preset, key, velocity, rate) in &parity_matrix_cases() {
-        let passed = render_matrix_case(preset, key, velocity, rate);
+    let matrix_cases = parity_matrix_cases();
+    let matrix_results = render_matrix_batch(&matrix_cases);
+    for (case_index, (&(preset, key, velocity, rate), passed)) in
+        matrix_cases.iter().zip(matrix_results).enumerate()
+    {
         assert!(passed, "report matrix case failed: {preset}");
         audio_comparisons.push(serde_json::json!({
             "name": format!("matrix_{preset}_{key}_{rate}"),
@@ -2200,6 +2250,7 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "velocity": velocity,
             "sample_rate": rate,
             "frames": 256,
+            "reference_state": if case_index == 0 { "fresh_activation" } else { "host_requested_live_reset_after_reactivation" },
             "comparison": "bitwise stereo f32",
             "passed": passed,
             "max_abs_difference": 0.0
@@ -2322,6 +2373,14 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 "parameter_host_id": format!("0x{ID_PROGRAM_CHANGE:08x}"),
                 "selection_model": "control-thread prepared patch replacement; processor automation points ignored"
             }
+        },
+        "parity_matrix": {
+            "factory_preset_coverage": format!("{}/{}", matrix_cases.len(), presets::ALL.len()),
+            "case_count": matrix_cases.len(),
+            "sample_rates": [44100, 48000, 88200, 96000, 192000],
+            "key_selection": "deterministic midpoint of each canonical preset key_range",
+            "velocity_cycle": [0.25, 0.5, 0.75, 1.0],
+            "reference_model": "first activation fresh; subsequent reused-instance reactivations model the host-requested live reset"
         },
         "supported_parameters": {
             "canonical": supported_canonical,
