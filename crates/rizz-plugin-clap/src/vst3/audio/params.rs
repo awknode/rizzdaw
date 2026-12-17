@@ -211,6 +211,28 @@ impl Changes {
         }
     }
 
+    /// A lone VST3 point describes a ramp from the preceding value. End
+    /// the hold one sample before the step, unless a point already does so.
+    pub(super) fn step(&self, id: u32, offset: i32, value: f64) {
+        if !(0.0..=1.0).contains(&value) || !(0..self.pool.frames.get()).contains(&offset) {
+            return;
+        }
+        let remaining = self.pool.points.len().saturating_sub(self.pool.used.get());
+        if remaining > 0
+            && let Some((queue, _)) = self.activate(id)
+        {
+            if remaining > 1
+                && offset > 0
+                && queue.count.get() > 0
+                && let Some(last) = self.pool.points.get(queue.last.get()).map(Cell::get)
+                && last.offset < offset - 1
+            {
+                queue.append(offset - 1, last.value);
+            }
+            queue.append(offset, value);
+        }
+    }
+
     pub(super) fn publish(&self, sink: &mut rtrb::Producer<PluginParamChange>) {
         // The pool preserves insertion order across parameter IDs. Never wait
         // for UI polling if a plugin fills the feedback queue with meter data.

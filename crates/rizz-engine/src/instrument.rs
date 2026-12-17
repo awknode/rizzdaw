@@ -266,7 +266,7 @@ impl Player {
                 if i != 0 {
                     let (t, v) = points[i - 1];
                     if jump || t == first {
-                        self.events.parameter(offset, id, v);
+                        self.events.step(offset, id, v);
                     }
                 }
             }
@@ -308,7 +308,7 @@ impl Player {
             }
             let at = offset + (time - first) as u32;
             match edge {
-                Edge::Step(id, v) => self.events.parameter(at, id, v),
+                Edge::Step(id, v) => self.events.step(at, id, v),
                 Edge::Off(i) => self.release(at, i),
                 Edge::On(i, n) => self.attack(at, i, n),
             }

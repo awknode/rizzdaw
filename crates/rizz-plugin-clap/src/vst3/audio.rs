@@ -31,6 +31,46 @@ mod tests;
 // reserved note releases). UI edits have their own additional budget.
 const BLOCK_EVENTS: usize = 4096;
 
+// Start a fresh process call when the previous value isn't known within
+// this call: the plugin may have received a manual edit or changed state.
+// Never split a timestamp (including simultaneous notes). At most 64 step
+// times give 1 + 63 * 2 points per lane, within Forge's 128-point budget.
+fn step_end(start: usize, end: usize, events: impl Iterator<Item = (usize, Option<u32>)>) -> usize {
+    let mut lanes = [None; 64];
+    let mut count = 0;
+    let mut last = start;
+    let mut times = 1;
+    for (at, id) in events {
+        if at >= end {
+            break;
+        }
+        let Some(id) = id else { continue };
+        if at == start {
+            if let Some(slot) = lanes.get_mut(count) {
+                *slot = Some(id);
+                count += 1;
+            }
+        } else if at > start {
+            if at != last {
+                times += 1;
+                last = at;
+            }
+            if times > 64 || !lanes.contains(&Some(id)) {
+                return at;
+            }
+        }
+    }
+    end
+}
+
+#[test]
+fn dense_steps_fit_a_bounded_queue_without_splitting_simultaneous_events() {
+    let dense = (0..142).flat_map(|i| [(i * 25, None), (i * 25, Some(2)), (i * 25, Some(3))]);
+    assert_eq!(step_end(0, 4096, dense), 1600);
+    let first = [(0, Some(2)), (25, None), (25, Some(2)), (25, Some(3))];
+    assert_eq!(step_end(0, 4096, first.into_iter()), 25);
+}
+
 struct AudioQueues {
     edits: rtrb::Consumer<(u32, f64)>,
     changes: rtrb::Producer<PluginParamChange>,
@@ -387,7 +427,13 @@ impl VstProcessor {
             tables,
             input: std::array::from_fn(|_| vec![0.0; if instrument { 0 } else { size }]),
             output: std::array::from_fn(|_| vec![0.0; size]),
-            automation: Changes::new(&controls.ids, BLOCK_EVENTS + PARAM_QUEUE_CAPACITY, false),
+            // Each authored instrument step can need a preceding hold point.
+            // Reserve both here, outside process, in addition to UI edits.
+            automation: Changes::new(
+                &controls.ids,
+                BLOCK_EVENTS * if instrument { 2 } else { 1 } + PARAM_QUEUE_CAPACITY,
+                false,
+            ),
             feedback: Changes::new(&controls.ids, CHANGE_QUEUE_CAPACITY, true),
             notes: Notes::new(instrument),
             controls,
@@ -443,7 +489,14 @@ impl VstProcessor {
                 }
                 break;
             }
-            let end = offset + n;
+            let end = step_end(
+                offset,
+                offset + n,
+                messages
+                    .clone()
+                    .map(|(e, id)| (e.header().time() as usize, id)),
+            );
+            let n = end - offset;
             let block = time.map(|t| t.offset(offset));
             let mut context = block.map(PluginTransport::vst);
             self.automation.reset(n as i32);
@@ -472,14 +525,18 @@ impl VstProcessor {
                     self.automation.push(e.param_id, at as i32, e.value);
                 }
             }
-            while let Some(e) = messages.next_if(|e| (e.header().time() as usize) < end) {
+            while let Some((e, step)) =
+                messages.next_if(|(e, _)| (e.header().time() as usize) < end)
+            {
                 let Some(at) = (e.header().time() as usize).checked_sub(offset) else {
                     continue;
                 };
                 let ppq = block.map_or(0.0, |t| t.offset(at).ppq());
                 match e.as_core_event() {
                     Some(CoreEventSpace::ParamValue(p)) => {
-                        if let Some(id) = p.param_id() {
+                        if let Some(id) = step {
+                            self.automation.step(id, at as i32, p.value());
+                        } else if let Some(id) = p.param_id() {
                             self.automation.push(id.get(), at as i32, p.value());
                         }
                     }
