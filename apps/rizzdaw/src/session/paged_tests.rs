@@ -395,6 +395,7 @@ fn paged_fallback_coalesces_slow_resample_and_rechecks_latest_rate() {
     settle(&mut s);
     fake.render(250).unwrap();
     assert!(s.audio.status().playing);
+    assert_eq!(s.audio.status().position_samples, 24_250);
 
     // Hold the resident job before slot publication. A second scheduling
     // pass would observe the empty slot and enqueue a duplicate instead of
@@ -436,7 +437,9 @@ fn paged_fallback_coalesces_slow_resample_and_rechecks_latest_rate() {
     settle(&mut s);
     fake.render(256).unwrap();
     assert!(!s.audio.status().playing);
-    assert_eq!(s.audio.status().position_samples, 24_250);
+    // Stop returns to the start (tick 960), not the interrupted cursor
+    // (tick 970), even when another driver replaces the silent one.
+    assert_eq!(s.audio.status().position_samples, 24_000);
     assert!(s.audio.cache.contains(paged, 48_000));
     assert!(s.audio.cache.contains(resident, 48_000));
 }

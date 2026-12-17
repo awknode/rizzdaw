@@ -177,6 +177,33 @@ fn replacement_paged_stop_survives_verification_before_first_plan() {
 }
 
 #[test]
+fn replacement_paged_stop_after_automatic_resume_is_queued() {
+    for restart in [false, true] {
+        let mut rig = Rig::rolling_from(Ticks(960));
+        rig.audio.pages.enabled = true;
+        rig.audio.pages.rate_pending = true;
+        rig.switch_before_callback(44_100);
+        assert!(rig.audio.plan.is_none());
+        rig.submit(TransportCmd::Stop);
+        if restart {
+            rig.submit(TransportCmd::Play);
+        }
+        rig.backend.render(256).unwrap();
+        assert!(!rig.audio.status().playing);
+        rig.audio.pages.rate_pending = false;
+        rig.audio.flush(&rig.doc, &rig.host).unwrap();
+        rig.backend.render(256).unwrap();
+        if restart {
+            assert!(rig.audio.status().playing);
+            assert_eq!(rig.audio.status().position_samples, 22_050 + 256);
+        } else {
+            rig.stays_stopped();
+            assert_eq!(rig.audio.status().position_samples, 22_050);
+        }
+    }
+}
+
+#[test]
 fn replacement_honors_stop_before_callback() {
     let mut rig = Rig::rolling();
     rig.submit(TransportCmd::Stop);

@@ -444,27 +444,29 @@ impl Audio {
         else {
             return Ok(true);
         };
-        // A fresh replacement has no audible graph. If Stop was already
-        // queued when we restored its cursor, keep Seek then Stop in order
-        // for the first plan. Forwarding Stop alone would let that Seek
-        // overwrite the inherited return point. A queued Play still needs
-        // cancellation while the new plan is waiting for media.
-        if self.plan.is_none() && !self.pending_transport[..i].contains(&TransportCmd::Play) {
-            return Ok(true);
-        }
-        match self.handle.transport(TransportCmd::Stop) {
-            Ok(()) => {
-                let mut pos = 0;
-                self.pending_transport.retain(|cmd| {
-                    let keep = pos > i || !matches!(cmd, TransportCmd::Play | TransportCmd::Stop);
-                    pos += 1;
-                    keep
-                });
-                Ok(true)
+        // No audible graph yet. Cancel Play through the last Stop, but
+        // keep Seek then Stop in order for the first plan. A retained
+        // automatic Seek after a forwarded Stop would overwrite play_start.
+        let forward = self.plan.is_some();
+        if forward {
+            match self.handle.transport(TransportCmd::Stop) {
+                Ok(()) => (),
+                Err(SinkError::QueueFull) => return Ok(false),
+                Err(e) => return Err(format!("Transport disconnected: {e:?}")),
             }
-            Err(SinkError::QueueFull) => Ok(false),
-            Err(e) => Err(format!("Transport disconnected: {e:?}")),
         }
+        let mut pos = 0;
+        self.pending_transport.retain(|cmd| {
+            let keep = pos > i
+                || match cmd {
+                    TransportCmd::Play => false,
+                    TransportCmd::Stop => !forward,
+                    _ => true,
+                };
+            pos += 1;
+            keep
+        });
+        Ok(true)
     }
 
     #[cfg(test)]
