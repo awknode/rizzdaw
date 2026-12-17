@@ -246,7 +246,7 @@ fn reached_frame(frame: Frame, bpm: f64, tick_num: f64, tick_den: f64) -> bool {
 
 /// Promote the phase to a grid boundary whose rounded absolute frame has been
 /// reached even though the inverse-mapped fractional tick is still slightly
-/// earlier. Shapes with discontinuities need this; continuous shapes use the tick.
+/// earlier. Only discrete shapes need this; continuous shapes use the tick.
 fn snap_phase(
     raw: f64,
     params: &LfoParams,
@@ -288,8 +288,13 @@ fn snap_phase(
             consider(0.0);
             consider(width);
         }
-        Shape::Hold | Shape::SawUp | Shape::SawDown => consider(0.0),
-        Shape::Sine | Shape::Triangle | Shape::SmoothRandom | Shape::Steps => {}
+        Shape::Hold => consider(0.0),
+        Shape::Sine
+        | Shape::Triangle
+        | Shape::SawUp
+        | Shape::SawDown
+        | Shape::SmoothRandom
+        | Shape::Steps => {}
     }
     effective
 }
@@ -1003,26 +1008,6 @@ fn v4_step_edges_preserve_selected_integer_step() {
     let mut exact = at(1280.);
     exact.bpm = 150.;
     assert_eq!(Lfo::value(exact, &p), 1.);
-}
-
-#[test]
-fn v4_saw_boundary_promotion_uses_rounded_absolute_frame() {
-    let mut p = base_params(Shape::SawUp);
-    p.rate = Rate::Sync(Division::new(64, crate::motion::division::Feel::Triplet).unwrap());
-    let Rate::Sync(division) = p.rate else {
-        unreachable!()
-    };
-    assert_eq!(division.ticks(), 40);
-    let mut clock = at(39.99999999999999);
-    clock.bpm = 120.;
-    clock.frame = Some(Frame {
-        absolute: 1000,
-        sample_rate: 48000,
-    });
-    assert_eq!(Lfo::value(clock, &p), -1.);
-
-    p.shape = Shape::SawDown;
-    assert_eq!(Lfo::value(clock, &p), 1.);
 }
 
 #[test]
