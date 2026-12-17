@@ -19,10 +19,10 @@ struct Probe {
     chain: Chain,
     take: Take,
     sample: i64,
-    gates: [Gate; 3],
+    gates: [Gate; 5],
     count: usize,
     owner: Option<VoiceId>,
-    pitch: f64,
+    pitch: Option<f64>,
     sources: Sources,
 }
 
@@ -31,6 +31,10 @@ impl Hooks for Probe {
         self.gates[self.count] = event;
         self.count += 1;
         if let Gate::Start { id, .. } = event {
+            // The hook owns expression, not ForgeNode. Rebind on a real Start,
+            // never on Release: the tail still belongs to the old generation.
+            self.pitch = None;
+            self.sources = Sources::default();
             self.owner = Some(id);
         }
     }
@@ -39,11 +43,11 @@ impl Hooks for Probe {
         self.sample = inputs[0].sample;
         if let Some(row) = self.chain.at(self.sample) {
             let bent = row.apply(&mut self.sources);
-            self.pitch = if self.take == Take::Slide {
+            self.pitch = Some(if self.take == Take::Slide {
                 row.base
             } else {
                 bent
-            };
+            });
         } // Hold the last sounding pitch and pressure through B's release.
         // Test-only pressure mapping: the public offset goes through the real
         // matrix and smoother. It is track-wide, not a per-voice Pressure route.
@@ -54,43 +58,52 @@ impl Hooks for Probe {
 
     fn oscillators(&mut self, mut frame: VoiceFrame<'_>) -> Stereo {
         assert_eq!(Some(frame.id), self.owner);
+        let Some(pitch) = self.pitch else {
+            // Only the later, unexpressed A4 uses the node's own pitch.
+            assert_eq!(frame.cycles, 440. / 48000.);
+            assert_eq!(frame.values[4], 0.25);
+            return ().oscillators(frame);
+        };
         match self.sample {
             24000 => {
-                assert_eq!(self.pitch, 24.);
+                assert_eq!(pitch, 24.);
                 // The real constant-rate glide has already advanced one step.
                 assert!(frame.cycles > 32.703_195_662_574_83 / 48000.);
             }
-            28800 => assert_eq!(self.pitch, 27.5),
-            31200 => assert_eq!(self.pitch, 29.25), // A ended at 30000
-            33600 => assert_eq!(self.pitch, 31.),
+            28800 => assert_eq!(pitch, 27.5),
+            31200 => assert_eq!(pitch, 29.25), // A ended at 30000
+            33600 => assert_eq!(pitch, 31.),
             36000 if self.take == Take::Both => {
                 assert_eq!(self.sources.pressure, 112. / 127.);
                 assert!((0.65..0.70).contains(&frame.values[4]));
             }
             54000 if self.take != Take::Slide => {
-                assert_eq!(self.pitch, 30.75);
+                assert_eq!(pitch, 30.75);
                 assert_eq!(self.sources.bend, -25. / 2400.);
                 assert_eq!(self.sources.pressure, 56. / 127.);
             }
-            72000 if self.take != Take::Slide => assert_eq!(self.pitch, 30.5),
+            72000 if self.take != Take::Slide => assert_eq!(pitch, 30.5),
             _ => {}
         }
-        frame.cycles = 440. * 2f64.powf((self.pitch - 69.) / 12.) / 48000.;
+        frame.cycles = 440. * 2f64.powf((pitch - 69.) / 12.) / 48000.;
         ().oscillators(frame)
     }
 }
 
-fn render(take: Take, block: usize) -> [Vec<f32>; 2] {
-    let mut probe = Probe {
-        chain: Chain::prepare(FIXTURE, 48000, 0, Mode::Legato).unwrap(),
+fn probe(bytes: &[u8], take: Take) -> Probe {
+    Probe {
+        chain: Chain::prepare(bytes, 48000, 0, Mode::Legato).unwrap(),
         take,
         sample: -1,
-        gates: [Gate::None; 3],
+        gates: [Gate::None; 5],
         count: 0,
         owner: None,
-        pitch: 0.,
+        pitch: None,
         sources: Sources::default(),
-    };
+    }
+}
+
+fn legato_patch() -> Patch {
     let mut patch = Patch::wobble();
     patch.voices.mode = Mode::Legato;
     patch.voices.polyphony = 1;
@@ -101,18 +114,26 @@ fn render(take: Take, block: usize) -> [Vec<f32>; 2] {
     patch.levels = [0.25, 0.];
     patch.oscillators[0].pos = 1.;
     patch.oscillators[0].detune_cents = 0.;
-    let notes = [(0, 30000, 0, 24, 110), (24000, 72000, 1, 31, 100)].map(
-        |(start, off, lane, key, velocity)| CompiledNote {
+    patch
+}
+
+fn slide_notes() -> [CompiledNote; 2] {
+    [(0, 30000, 0, 24, 110), (24000, 72000, 1, 31, 100)].map(|(start, off, lane, key, velocity)| {
+        CompiledNote {
             start,
             off,
             lane,
             key,
             velocity,
             note_tick: start / 25,
-        },
-    );
+        }
+    })
+}
+
+fn render(take: Take, block: usize) -> [Vec<f32>; 2] {
+    let mut probe = probe(FIXTURE, take);
     let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
-    let mut node = ForgeNode::prepare(map, patch, &notes).unwrap();
+    let mut node = ForgeNode::prepare(map, legato_patch(), &slide_notes()).unwrap();
     let at: Vec<i64> = (0..73000).collect();
     let mut left = vec![0.; at.len()];
     let mut right = vec![0.; at.len()];
@@ -134,6 +155,8 @@ fn render(take: Take, block: usize) -> [Vec<f32>; 2] {
             retrigger: false,
         },
         Gate::Release(end),
+        Gate::None,
+        Gate::None,
     ] = probe.gates
     else {
         panic!("unexpected legato events: {:?}", probe.gates);
@@ -176,6 +199,92 @@ fn expressive_legato_reaches_stereo_and_is_partition_invariant() {
             for (i, (a, b)) in expected.iter().zip(output).enumerate() {
                 assert_eq!(a.to_bits(), b.to_bits(), "block {block}, frame {i}");
             }
+        }
+    }
+}
+
+#[test]
+fn expressive_release_ends_and_reused_slot_matches_fresh_a4() {
+    // End B on a conspicuous pressure plateau instead of fading to zero.
+    // The pitch curve already holds -50 cents. C is outside the K4 chain.
+    let mut fixture: serde_json::Value = serde_json::from_slice(FIXTURE).unwrap();
+    fixture["midi"]["notes"][1]["pressure"][2] = serde_json::json!({"tick":1200,"value":56});
+    let mut probe = probe(&serde_json::to_vec(&fixture).unwrap(), Take::Both);
+    let [a, b] = slide_notes();
+    let c = CompiledNote {
+        start: 78100,
+        off: 84100,
+        note_tick: 3124,
+        lane: 1,
+        key: 69,
+        velocity: 100,
+    };
+    let make = |notes: &[CompiledNote]| {
+        let mut patch = legato_patch();
+        patch.envelopes[0].release_s = 0.125;
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        ForgeNode::prepare(map, patch, notes).unwrap()
+    };
+    let mut reused = make(&[a, b, c]);
+    let mut fresh = make(&[c]);
+    let at: Vec<i64> = (0..90200).collect();
+    let mut l = vec![0.; at.len()];
+    let mut r = vec![0.; at.len()];
+    let mut clean_l = vec![0.; at.len()];
+    let mut clean_r = vec![0.; at.len()];
+    assert_no_alloc(|| {
+        // 125 ms at 48 kHz: release ticks 1..=6000 occupy 72000..=77999.
+        reused.render_with(&at[..77999], &mut l[..77999], &mut r[..77999], &mut probe);
+        assert!(reused.has_pending_tail());
+        assert_eq!(probe.pitch, Some(30.5));
+        assert_eq!(probe.sources.bend, -50. / 2400.);
+        assert_eq!(probe.sources.pressure, 56. / 127.);
+        reused.render_with(
+            &at[77999..78000],
+            &mut l[77999..78000],
+            &mut r[77999..78000],
+            &mut probe,
+        );
+        assert!(!reused.has_pending_tail());
+        // No chase, new hook or manual clearing between B and C.
+        reused.render_with(&at[78000..], &mut l[78000..], &mut r[78000..], &mut probe);
+        // Same absolute clock and oscillator seed, no slide or test injection.
+        fresh.render_with(&at, &mut clean_l, &mut clean_r, &mut ());
+    });
+    let [
+        Gate::Start { id, .. },
+        Gate::Retarget {
+            id: legato,
+            retrigger: false,
+            ..
+        },
+        Gate::Release(old),
+        Gate::Start {
+            id: new,
+            note,
+            stolen: None,
+        },
+        Gate::Release(end),
+    ] = probe.gates
+    else {
+        panic!("unexpected lifecycle: {:?}", probe.gates);
+    };
+    assert_eq!((legato, old), (id, id));
+    assert_eq!((new.slot, note.seed.key, end), (id.slot, 69, new));
+    assert_ne!(id.generation, new.generation);
+    assert_eq!(probe.pitch, None);
+    assert_eq!((probe.sources.bend, probe.sources.pressure), (0., 0.));
+    for node in [&reused, &fresh] {
+        assert!(!node.has_pending_tail());
+        assert_eq!(node.invalid_samples(), 0);
+    }
+    for (audio, reference) in [(&l, &clean_l), (&r, &clean_r)] {
+        assert!(audio[76000..77999].iter().any(|x| x.abs() > 0.001));
+        assert!(audio[77999..78100].iter().all(|&x| x == 0.));
+        assert!(audio[78100..84100].iter().any(|x| x.abs() > 0.001));
+        assert!(audio[90099..].iter().all(|&x| x == 0.));
+        for i in 78100..at.len() {
+            assert_eq!(audio[i].to_bits(), reference[i].to_bits(), "frame {i}");
         }
     }
 }
