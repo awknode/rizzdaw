@@ -131,7 +131,7 @@ def build_report(root, expected, cli=None, package_root=None):
         "tool": "check_release_version",
         "generated_utc": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
         "expected_version": expected,
-        "source_root": ".",
+        "source_root": str(root),
         "checks": checks,
         "ok": failed == 0,
     }
