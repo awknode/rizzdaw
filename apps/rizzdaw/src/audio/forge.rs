@@ -5,7 +5,7 @@ use rizz_engine::{DspProcessorFactory, forge_node::Patch};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, mpsc},
+    sync::{Arc, Weak, mpsc},
 };
 
 pub(super) type Patches = HashMap<DeviceId, (TrackId, Patch)>;
@@ -19,40 +19,49 @@ struct Job {
 #[derive(Default)]
 pub(super) struct Verifier {
     job: Option<Job>,
-    saved: HashMap<MediaId, Arc<MediaRef>>,
+    saved: HashMap<MediaId, SavedLink>,
     // Keep only the completion handle after cancellation. No obsolete
     // document or patch map remains pinned by an idle UI session.
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
+struct SavedLink {
+    original: Weak<MediaRef>,
+    saved: Arc<MediaRef>,
+}
+
 impl super::Audio {
-    // The controller and its history retain the original document. Only
-    // successful Save As / Collect can change the base for subsequent jobs.
-    pub(crate) fn set_forge_paths(&mut self, saved: Option<&Document>) {
+    pub(crate) fn clear_forge_paths(&mut self) {
         self.forge.job = None;
         self.cancel_playback();
-        let Some(doc) = saved else {
-            self.forge.saved.clear();
-            return;
-        };
-        // Reprinting leaves the previous media in the document for Undo.
-        // Refresh those links too, bounded by this save's media inventory.
-        self.forge.saved.retain(|id, old| {
-            let Some(media) = doc.media().get(id) else {
-                return false;
+        self.forge.saved.clear();
+    }
+
+    pub(crate) fn save_forge_paths(&mut self, editor: &Document, saved: &Document) {
+        self.forge.job = None;
+        self.cancel_playback();
+        // A saved wrapper can be absent after Undo and reachable by Redo.
+        // Don't pin its history entry or retain links from discarded edits.
+        self.forge
+            .saved
+            .retain(|_, link| link.original.strong_count() != 0);
+        for (&id, media) in saved.media() {
+            let Some(original) = editor.media().get(&id) else {
+                continue;
             };
-            if media.content_hash() != old.content_hash() {
-                return false;
-            }
-            *old = media.clone();
-            true
-        });
-        for track in doc.tracks() {
-            if let [clip] = track.clips()
-                && crate::media::freeze::forge::present(track)
-                && let Some(media) = doc.media().get(&clip.media())
+            if original.content_hash() == media.content_hash()
+                && (original.path_absolute() != media.path_absolute()
+                    || original.path_relative() != media.path_relative())
             {
-                self.forge.saved.insert(media.id(), media.clone());
+                self.forge.saved.insert(
+                    id,
+                    SavedLink {
+                        original: Arc::downgrade(original),
+                        saved: media.clone(),
+                    },
+                );
+            } else {
+                self.forge.saved.remove(&id);
             }
         }
     }
@@ -71,12 +80,12 @@ impl Verifier {
         for track in doc.tracks() {
             let [clip] = track.clips() else { continue };
             let id = clip.media();
-            let (Some(saved), Some(current)) = (self.saved.get(&id), doc.media().get(&id)) else {
+            let (Some(link), Some(current)) = (self.saved.get(&id), doc.media().get(&id)) else {
                 continue;
             };
+            let saved = &link.saved;
             if current.content_hash() == saved.content_hash()
-                && (current.path_absolute() != saved.path_absolute()
-                    || current.path_relative() != saved.path_relative())
+                && link.original.as_ptr() == Arc::as_ptr(current)
             {
                 let media = (**current)
                     .clone()

@@ -22,7 +22,10 @@ fn edit_moved_project(kind: SaveKind) {
         media::PatchOutcome,
         windows::{forge_synth, settle_forge},
     };
-    use rizz_ui::vm::forge::{Request, Target};
+    use rizz_ui::{
+        model::UiModel,
+        vm::forge::{Request, Target},
+    };
 
     let root = Staging::new(&std::env::temp_dir()).unwrap();
     let a = root.path().join("A");
@@ -48,7 +51,9 @@ fn edit_moved_project(kind: SaveKind) {
         settle_forge(s);
         match ticket.get() {
             Some(PatchOutcome::Published) => (),
-            Some(PatchOutcome::Failed(message)) => panic!("Forge publication failed: {message}"),
+            Some(PatchOutcome::Failed(message)) => {
+                panic!("Forge publication at {pos} failed: {message}")
+            }
             _ => panic!("Forge publication cancelled or incomplete"),
         }
     };
@@ -151,14 +156,41 @@ fn edit_moved_project(kind: SaveKind) {
     );
     let last = s.document().clone();
     let expected = last.track(owner).unwrap();
-    s.save_as(&copy).unwrap();
+    let patch_json = &expected.native_instrument().unwrap().patch_json;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(patch_json).unwrap()["set"]["osc1.pos"],
+        0.5
+    );
+    // Collect the latest edit elsewhere, then save the preceding revision.
+    // The print reachable by Redo is absent from that saved inventory.
+    let bundle = root.path().join("bundle.rizz");
+    s.save(SaveKind::Collect, &bundle).unwrap();
+    settle_forge(&mut s);
+    fs::rename(&c, root.path().join("OldCopy")).unwrap();
+    s.apply(rizz_ui::model::ModelAction::Undo).unwrap();
+    settle_forge(&mut s);
+    assert!(Arc::ptr_eq(s.document(), &before));
+    s.save_as(&bundle).unwrap();
+    settle_forge(&mut s);
+    s.apply(rizz_ui::model::ModelAction::Redo).unwrap();
+    settle_forge(&mut s);
+    assert!(Arc::ptr_eq(s.document(), &last));
+    assert_eq!(
+        s.audio.plan.as_ref().unwrap().device_available(slot),
+        Some(true)
+    );
+    s.save_as(&bundle).unwrap();
     settle_forge(&mut s);
     assert!(!s.is_dirty());
-    trusted_open(&mut s, &copy);
+    trusted_open(&mut s, &bundle);
     let reopened = s.document().track(owner).unwrap();
     assert_eq!(reopened.native_instrument(), expected.native_instrument());
     assert_eq!(reopened.clips()[0].media(), expected.clips()[0].media());
     assert_eq!(score(s.document()), original);
+    assert_eq!(
+        s.audio.plan.as_ref().unwrap().device_available(slot),
+        Some(true)
+    );
 }
 
 #[test]
