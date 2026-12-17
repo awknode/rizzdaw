@@ -272,7 +272,12 @@ def audit(path, profile):
 
         suffix = PurePosixPath(lowered).suffix
         if suffix in TEXT_SUFFIXES and not entry.link:
-            data = text_bytes(entry)
+            try:
+                data = text_bytes(entry)
+            except (OSError, RuntimeError, zipfile.BadZipFile) as exc:
+                add_finding(findings, "error", "unreadable-file", entry.path,
+                            f"payload file could not be read for scanning: {exc}")
+                continue
             if data is None or len(data) > MAX_TEXT_SCAN:
                 add_finding(findings, "warning", "unscanned-large-text", entry.path,
                             "text-like file exceeds the audit scan limit")
@@ -294,14 +299,22 @@ def audit(path, profile):
         for name in alternatives:
             entry = paths.get(name)
             if entry and not entry.link:
+                try:
+                    executable_hash = sha256_entry(entry)
+                except (OSError, RuntimeError, zipfile.BadZipFile) as exc:
+                    executable_hash = None
+                    add_finding(findings, "error", "unreadable-executable", entry.path,
+                                f"required executable could not be hashed: {exc}")
                 executables[logical] = {
                     "path": entry.path,
                     "size": entry.size,
-                    "sha256": sha256_entry(entry),
+                    "sha256": executable_hash,
                 }
                 break
     if "desktop" in executables and "cli" in executables:
-        if executables["desktop"]["sha256"] == executables["cli"]["sha256"]:
+        desktop_hash = executables["desktop"]["sha256"]
+        cli_hash = executables["cli"]["sha256"]
+        if desktop_hash is not None and desktop_hash == cli_hash:
             add_finding(findings, "error", "identical-executables", "rizzdaw/rizzdaw-cli",
                         "desktop and CLI executable hashes are identical")
 
