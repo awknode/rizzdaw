@@ -160,6 +160,136 @@ fn sidechain_layout_changes_require_retirement_in_both_directions() {
     );
 }
 
+// Each edit must install its own graph while retaining the one live checkout.
+fn check_carries(
+    host: &mut PluginHostService,
+    instance: PluginInstanceId,
+    p: &Proj,
+    edits: &[(&Document, f32)],
+) {
+    let config = cfg(BLOCK);
+    let factory = TestFactory::default();
+    let parts = Engine::create(config).unwrap();
+    let (mut engine, mut handle, mut retired) = (parts.engine, parts.handle, parts.retired);
+    let first = compile(
+        &p.doc,
+        &p.media,
+        &factory,
+        &ClapPluginProvider::new(host),
+        config,
+    )
+    .unwrap();
+    assert!(first.report().is_clean(), "{}", first.report());
+    handle.submit_plan(Arc::new(first)).unwrap();
+    engine.start_without_fade();
+    assert_eq!(process(&mut engine), 0.1875);
+    let released = PluginHostEvent::ProcessorReleased { instance };
+    for &(doc, expected) in edits {
+        let next = recompile(
+            doc,
+            &p.media,
+            &factory,
+            &ClapPluginProvider::new(host),
+            config,
+            engine.active_plan().unwrap(),
+        )
+        .unwrap();
+        assert!(next.report().is_clean(), "{}", next.report());
+        let generation = next.generation();
+        handle.submit_plan(Arc::new(next)).unwrap();
+        assert_eq!(process(&mut engine), expected);
+        assert_eq!(engine.active_plan().unwrap().generation(), generation);
+        assert_eq!(retired.drain(), 1);
+        assert!(!host.poll().contains(&released));
+        assert_eq!(host.checked_out_instances(), [instance]);
+        assert!(host.is_active(instance));
+    }
+    drop(engine);
+    assert!(host.poll().contains(&released));
+    assert!(host.checked_out_instances().is_empty());
+}
+
+#[test]
+fn source_and_tap_edits_reroute_the_same_sidechain_checkout() {
+    let (mut host, instance, mut p, _, _) = project(SIDECHAIN);
+    let main = p.doc.tracks()[1].clone();
+    let media = p.add_media(vec![dc(-0.25, 24_000), dc(0., 24_000)]);
+    let alternate = p.add_track(track(vec![clip(media, 0, BEAT)]).with_mute(true));
+    let initial = p.doc.clone();
+    let mut patch = Patch::read(&main).unwrap();
+    patch.device_keys[0].source = alternate;
+    p.replace_track(patch.apply(&main).unwrap());
+    let changed_source = p.doc.clone();
+    patch.device_keys[0].tap = Tap::PostFader;
+    p.replace_track(patch.apply(&main).unwrap());
+    let changed_tap = std::mem::replace(&mut p.doc, initial);
+    // The negative pre-fader signal subtracts 1/16. Post-fader sees the mute.
+    check_carries(
+        &mut host,
+        instance,
+        &p,
+        &[
+            (&changed_source, 0.0625),
+            (&changed_tap, 0.125),
+            (&changed_source, 0.0625),
+            (&p.doc, 0.1875),
+        ],
+    );
+}
+
+fn bypassed(p: &Proj) -> Document {
+    let mut tracks = p.doc.tracks().to_vec();
+    let slot = tracks[1].devices()[0].as_ref().clone().with_enabled(false);
+    tracks[1] = Arc::new(
+        tracks[1]
+            .as_ref()
+            .clone()
+            .with_devices(vec![Arc::new(slot)]),
+    );
+    p.doc.clone().with_tracks(tracks)
+}
+
+#[test]
+fn bypass_and_reenable_keep_the_keyed_checkout() {
+    let (mut host, instance, p, _, _) = project(SIDECHAIN);
+    check_carries(
+        &mut host,
+        instance,
+        &p,
+        &[(&bypassed(&p), 0.25), (&p.doc, 0.1875)],
+    );
+}
+
+#[test]
+fn skipped_bypassed_predecessor_transfers_its_checkout_to_the_winner() {
+    let (mut host, instance, p, _, _) = project(SIDECHAIN);
+    let factory = TestFactory::default();
+    let provider = ClapPluginProvider::new(&host);
+    let config = cfg(BLOCK);
+    let parts = Engine::create(config).unwrap();
+    let (mut engine, mut handle, mut retired) = (parts.engine, parts.handle, parts.retired);
+    let first = compile(&bypassed(&p), &p.media, &factory, &provider, config).unwrap();
+    assert!(first.report().is_clean(), "{}", first.report());
+    assert_eq!(host.checked_out_instances(), [instance]);
+    let winner = recompile(&p.doc, &p.media, &factory, &provider, config, &first).unwrap();
+    assert!(winner.report().is_clean(), "{}", winner.report());
+    let generation = winner.generation();
+    // Neither plan has rendered. Only the skipped plan owns a native processor.
+    handle.submit_plan(Arc::new(first)).unwrap();
+    handle.submit_plan(Arc::new(winner)).unwrap();
+    engine.start_without_fade();
+    assert_eq!(process(&mut engine), 0.1875);
+    assert_eq!(engine.active_plan().unwrap().generation(), generation);
+    assert_eq!(retired.drain(), 1);
+    let released = PluginHostEvent::ProcessorReleased { instance };
+    assert!(!host.poll().contains(&released));
+    assert_eq!(host.checked_out_instances(), [instance]);
+    assert_eq!(process(&mut engine), 0.1875);
+    drop(engine);
+    assert!(host.poll().contains(&released));
+    assert!(host.checked_out_instances().is_empty());
+}
+
 #[test]
 fn refused_auxiliary_carries_unkeyed_processing_and_warning() {
     // AUXES advertises input 1 but rejects its activation on the real component.
