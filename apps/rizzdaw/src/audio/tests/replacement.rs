@@ -225,6 +225,7 @@ impl Rig {
 fn paged_retry_restores_explicit_seek_only_on_fresh_play() {
     let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let mut rig = Rig::new();
+    rig.audio.pages.enabled = true;
     rig.audio.transport(TransportCmd::Seek(Ticks(960)));
     rig.audio.transport(TransportCmd::Play);
     rig.fail_paged_prime(root.path(), 48_000);
@@ -236,6 +237,7 @@ fn paged_retry_respects_later_stop_or_scrub() {
     for stop in [true, false] {
         let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
         let mut rig = Rig::new();
+        rig.audio.pages.enabled = true;
         rig.audio.transport(TransportCmd::Seek(Ticks(960)));
         rig.audio.transport(TransportCmd::Play);
         rig.fail_paged_prime(root.path(), 48_000);
@@ -248,6 +250,24 @@ fn paged_retry_respects_later_stop_or_scrub() {
         rig.stays_stopped();
         rig.retry_from(if stop { 0 } else { 12_000 });
     }
+}
+
+#[test]
+fn paged_retry_stop_during_reprime_cancels_the_replayed_seek() {
+    let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut rig = Rig::new();
+    rig.audio.pages.enabled = true;
+    rig.audio.transport(TransportCmd::Seek(Ticks(960)));
+    rig.audio.transport(TransportCmd::Play);
+    rig.fail_paged_prime(root.path(), 48_000);
+    rig.submit(TransportCmd::Play);
+    assert!(rig.audio.pages.preparing());
+    rig.submit(TransportCmd::Stop);
+    rig.wait_for_preparation();
+    rig.backend.render(256).unwrap();
+    assert_eq!(rig.audio.status().position_samples, 0);
+    rig.stays_stopped();
+    rig.retry_from(0);
 }
 
 #[test]
