@@ -222,7 +222,10 @@ Implemented and covered by the embedded host harness:
 - self-contained session patch/parameter save and reload, including renamed-or-
   removed preset references and rejection of invalid/oversized state;
 - immutable `IUnitInfo` factory program-list exposure and controller-thread
-  program selection through prepared patch replacement;
+  program selection through prepared patch replacement. The program selector is
+  not flagged automatable; processor-queue program points are intentionally
+  ignored because preset automation is disallowed for this contract and a
+  structural patch swap cannot allocate or prepare inside the audio callback;
 - no allocator calls in the guarded audio callback;
 - bitwise plugin-versus-shared-runtime parity for the initial factory case,
   every canonical factory preset across deterministic key/velocity/sample-rate

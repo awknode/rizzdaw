@@ -48,6 +48,13 @@ cargo test --locked
 # Optional independent validator integration on Linux:
 FORGE_PLUGINVAL=/path/to/pluginval cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
+
+# Release-profile parity evidence and validator coverage:
+FORGE_PLUGINVAL=/path/to/pluginval \
+  cargo test --locked --release machine_readable_parity_report -- --nocapture
+python3 package.py \
+  --linux target/release/libforge_vst3.so \
+  --parity-report target/forge-parity-report.json
 ```
 
 The unit suite includes a host-ABI harness that rebuilds and `dlopen`s the
