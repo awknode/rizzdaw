@@ -3334,6 +3334,8 @@ fn strip(
                 text(format!("STEREO BUS  /  {detail}"))
                     .font(MICRO)
                     .color(t.secondary)
+                    .w((width - 22.0).max(24.0))
+                    .truncate_fade()
                     .absolute(13.0, 35.0)
                     .a11y_hidden(),
             )
