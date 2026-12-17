@@ -2,6 +2,8 @@
 use crate::forge::Seed;
 use crate::motion::division::Division;
 
+mod segment;
+
 #[derive(Clone, Copy)]
 pub enum Shape {
     Sine,
@@ -49,7 +51,9 @@ pub struct Frame {
 #[derive(Clone, Copy)]
 pub struct Segment {
     pub frame: i64,
-    pub tick: f64,
+    /// Original quarter notes. Converting to ticks first loses information
+    /// that distinguishes values on opposite sides of a half-frame.
+    pub music: f64,
 }
 
 /// M7 resolves at most 32 rate steps to this constant-size input. Includes
@@ -257,32 +261,23 @@ pub(super) fn reached_frame(
     tick_den: f64,
     segment: Option<Segment>,
 ) -> bool {
-    let (tick_num, delta) = match segment {
-        Some(origin) => (
-            (-origin.tick).mul_add(tick_den, tick_num),
-            i128::from(frame.absolute) - i128::from(origin.frame),
-        ),
-        None => (tick_num, i128::from(frame.absolute)),
-    };
+    if let Some(origin) = segment {
+        return segment::reached(frame, bpm, tick_num, tick_den, origin);
+    }
     // Every binary64 BPM in [20,999] is an integer multiple of 2^-48.
     // Reduce 960 / 60 / 2 to 8 before scaling. Keep the exact integer
     // grid (including fractional steps) through the comparison, as in core.
     const SCALE: i128 = 1 << 48;
     if tick_num.fract() == 0. && tick_den.fract() == 0. {
         let lhs = (tick_num as i128).checked_mul(i128::from(frame.sample_rate) * SCALE);
-        let rhs = (2 * delta + 1).checked_mul((bpm * SCALE as f64) as i128 * 8 * tick_den as i128);
+        let rhs = (2 * i128::from(frame.absolute) + 1)
+            .checked_mul((bpm * SCALE as f64) as i128 * 8 * tick_den as i128);
         if let (Some(lhs), Some(rhs)) = (lhs, rhs) {
             return lhs < rhs || (lhs == rhs && frame.absolute < 0);
         }
     }
     // Non-grid modulation or positions beyond the integer product range.
     let frames = tick_num * f64::from(frame.sample_rate) / (16. * bpm * tick_den);
-    if segment.is_some() {
-        // Compare relative distances without rounding the origin separately.
-        // Ties depend on the sign of the absolute frame, not the delta.
-        let limit = delta as f64 + 0.5;
-        return frames < limit || (frames == limit && frame.absolute < 0);
-    }
     frame.absolute >= frames.round() as i64
 }
 

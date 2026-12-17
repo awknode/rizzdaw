@@ -1137,7 +1137,7 @@ impl ForgeNode {
         };
         let segment = self.transport_anchor_valid.then_some(Segment {
             frame: self.transport_anchor_sample,
-            tick: self.transport_anchor_tick,
+            music: self.transport_anchor_music,
         });
         let shared = array::from_fn(|i| {
             if !self.dependencies.lfo[i] || !self.patch.global[i] {
@@ -2187,6 +2187,27 @@ mod tests {
         node.set_live_transport(240., 48000, 1.);
         let gate = [59999, 60000].map(|at| node.controls(at, &mut ()).shared[0]);
         assert_eq!(gate, [0., 1.]);
+    }
+
+    #[test]
+    fn live_grid_preserves_adjacent_host_positions_at_a_gate() {
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        // The two adjacent PPQs both convert to 959.46 in binary64 ticks,
+        // but are on opposite sides of the frame-24013.5 gate transition.
+        for (bits, edge) in [
+            (0x3fef_fb64_5a1c_ac08, 24014),
+            (0x3fef_fb64_5a1c_ac09, 24013),
+        ] {
+            let mut patch = Patch::wobble();
+            patch.lfos[0].shape = Shape::Square;
+            patch.lfos[0].delay_bars = 0.25;
+            let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+            node.set_live_transport(120., 24000, f64::from_bits(bits));
+            let gate = crate::alloc_guard::assert_no_alloc(|| {
+                [edge - 1, edge].map(|at| node.controls(at, &mut ()).shared[0])
+            });
+            assert_eq!(gate, [0., 1.], "PPQ bits {bits:x}");
+        }
     }
 
     #[test]
