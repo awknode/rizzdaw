@@ -151,6 +151,7 @@ fn process(
 }
 
 fn stereo_bits(stereo: &(Vec<f32>, Vec<f32>)) -> (Vec<u32>, Vec<u32>) {
+    assert!(stereo.0.iter().chain(&stereo.1).all(|x| x.is_finite()));
     (
         stereo.0.iter().map(|x| x.to_bits()).collect(),
         stereo.1.iter().map(|x| x.to_bits()).collect(),
