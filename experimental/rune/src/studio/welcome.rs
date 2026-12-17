@@ -168,9 +168,10 @@ fn recent_rows(
             .key(card_key("welcome-recent", i))
             .role("button")
             .label(format!(
-                "Open {name}{}{}",
+                "Open {name}{}{} — {}",
                 if entry.pinned { ", pinned" } else { "" },
-                if exists { "" } else { " (file missing)" }
+                if exists { "" } else { " (file missing)" },
+                entry.path.to_string_lossy()
             ))
             .size(width, row_h - 6. * u)
             .radius(6. * u)
@@ -206,7 +207,9 @@ fn recent_rows(
             row = row.child(p.label(facts, 12., 500., p.dim).absolute(12. * u, 30. * u));
         }
         let path_text = if exists {
-            entry.path.to_string_lossy().to_string()
+            // Two lines fit the row: name + facts. The full path stays in the
+            // row's tooltip for orientation without crowding.
+            String::new()
         } else {
             format!("Missing — {}", entry.path.to_string_lossy())
         };
