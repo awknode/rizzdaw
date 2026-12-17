@@ -466,6 +466,7 @@ fn shared_scalar_slider_down_arrow_steps_without_moving_focus() {
         .build_ui_state(
             |ui, d: &mut Draft| {
                 scalar_slider(ui, d, "osc1.pos", "Position");
+                let _ = ui.button("Below");
             },
             d,
         );

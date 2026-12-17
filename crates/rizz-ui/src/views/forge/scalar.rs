@@ -4,7 +4,7 @@ use crate::vm::forge::{
     Draft,
     control::{self, Gesture, Role, ScalarControl},
 };
-use egui::{Event, Key, Modifiers, PointerButton, Response, Slider, SliderClamping, Ui};
+use egui::{Event, EventFilter, Key, PointerButton, Response, Slider, SliderClamping, Ui};
 
 pub struct ScalarOutcome {
     pub response: Response,
@@ -53,13 +53,6 @@ fn rail_double_clicked(ui: &Ui, response: &Response, rail_width: f32) -> bool {
         && ui.input(|i| i.pointer.latest_pos()).is_some_and(|pos| {
             response.rect.contains(pos) && pos.x <= response.rect.left() + rail_width
         })
-}
-
-fn consume_key(ui: &Ui, key: Key) {
-    ui.input_mut(|input| {
-        input.count_and_consume_key(Modifiers::NONE, key);
-        input.count_and_consume_key(Modifiers::SHIFT, key);
-    });
 }
 
 /// Render one continuous canonical Forge parameter as a normalized-position
@@ -117,17 +110,16 @@ pub fn scalar_slider(
     let editing_value = response.has_focus() && ui.ctx().text_edit_focused();
     let rail_focused = response.has_focus() && !editing_value;
     if rail_focused {
-        for key in [
-            Key::ArrowLeft,
-            Key::ArrowRight,
-            Key::ArrowUp,
-            Key::ArrowDown,
-        ] {
-            consume_key(ui, key);
-        }
-    } else if editing_value {
-        consume_key(ui, Key::ArrowUp);
-        consume_key(ui, Key::ArrowDown);
+        ui.memory_mut(|memory| {
+            memory.set_focus_lock_filter(
+                response.id,
+                EventFilter {
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    ..Default::default()
+                },
+            );
+        });
     }
 
     let key_delta = if editing_value {
