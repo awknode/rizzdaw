@@ -32,8 +32,8 @@ below are not requests to build unpublished commits.
 | --- | --- | --- |
 | Audio | Preserve prepared Play/Seek through save completion, `apps/rizzdaw/src/audio*` | Released. Published `4fb31c19` over transport + Save As. Linux 3/3 and [MSVC 3/3][saveplay]. Separate page-failure retry tests `9d8cf0bc` returned to Linux. |
 | Effects | Package checkers and package CR | [Published `3c96efe3`][assets] on `task/091-package-assets`; transferred to Release Engineering. |
-| Studio | Rune Forge pedal, Matrix selectors, Sound focus and labels | Linux retains `experimental/rune/src/studio/forge.rs` and `forge/` through verification. `4e803c0e` with Windows `df0d39e4` fixed activation but lost wheel selection on resize. Studio follow-up on private `task/091-wheel` from `4e803c0e`. |
-| Durability | Concurrent Project/Collect save conflict, desktop project and persistence save/collect paths | Released. Tests `0b78a925` and isolated fix `4f2e6d79` returned to Linux for verification. |
+| Studio | Rune Forge pedal, Matrix selectors, Sound focus and labels | [Released to Windows](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7818063835) at `e6274e3e`. The original wheel harness bypassed the handler before resize. Real dispatch, Return and seven 24-stop cases passed on `5b9f46a3` with the draft. See handback for the debug warning and parser replay. |
+| Durability | Concurrent Project/Collect save conflict and recovery origin | Released to Linux. Both sibling-writer controls failed at `0b78a925` and passed at `4f2e6d79`. Delivered-media recheck and autosave origin follow-ups are in Linux verification. |
 
 ## Integration baselines
 
@@ -43,7 +43,7 @@ below are not requests to build unpublished commits.
 | [Published Linux gate][preview] | `preview/next-level-nl1` | `405340f3e6e8101263a3b70c8591ad6bb5bd4bd8` |
 | [Claimed Windows Rune baseline][rune] | `task/windows-rune-nl1` | `df0d39e4c9ae7bb1f5e9a11b1ce319fc20625e7d` |
 | [Later Rune chrome][chrome] | `task/windows-rune-nl1` | `a34b131601e7d384f45b0fe64a25f3b8f5f505a0` |
-| [Native Forge dock][dock] included in Rune | `task/rune-forge-draft` | `9e18d0043539837b906e6f01f40b986012dc7e5c` |
+| [Native Forge dock][dock] handed back to Windows | `task/rune-forge-draft` | `e6274e3e4b95b87cd28d2a8b9fb4051979b12862` |
 | [Plugin runtime and adapter][fix] | `task/forge-plugin` | `55e9e687bc6f0de7fa3784b283bcf83bf7a26fb5` |
 
 No RC selected. Verify the candidate Windows names; do not assume Rune,
