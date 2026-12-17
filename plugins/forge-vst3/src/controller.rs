@@ -1,5 +1,40 @@
 use super::*;
 
+fn table_fingerprints(patch: &str, banks: &mut RecipeBanks) -> Option<serde_json::Value> {
+    let json: serde_json::Value = serde_json::from_str(patch).ok()?;
+    let set = json.get("set").and_then(|value| value.as_object());
+    let mut tables = serde_json::Map::new();
+    for key in ["osc1.table", "osc2.table"] {
+        let name = match set.and_then(|set| set.get(key)) {
+            None => Some("Basic"),
+            Some(value) => value.as_str(),
+        }?;
+        let bank = banks.resolve(name)?;
+        tables.insert(
+            key.to_owned(),
+            serde_json::json!({
+                "id": name,
+                "fingerprint": bank.fingerprint().to_string(),
+            }),
+        );
+    }
+    Some(serde_json::Value::Object(tables))
+}
+
+fn table_fingerprints_match(
+    patch: &str,
+    saved: Option<&serde_json::Value>,
+    banks: &mut RecipeBanks,
+) -> bool {
+    // States written before this field existed remain loadable: their exact
+    // table IDs still resolve immutably. When fingerprints are present they
+    // must match exactly rather than silently restoring revised wavetable content.
+    let Some(saved) = saved else {
+        return true;
+    };
+    table_fingerprints(patch, banks).is_some_and(|current| saved == &current)
+}
+
 impl Plugin {
     pub(super) fn replace_patch(&self, patch: String, params: [f64; PARAM_COUNT]) -> bool {
         let values = std::array::from_fn(|index| normalized(index, params[index]));
@@ -42,19 +77,23 @@ impl Plugin {
         let Some(stream) = stream else {
             return kInvalidArgument;
         };
-        let Ok(control) = self.control.lock() else {
+        let Ok(mut control) = self.control.lock() else {
             return kResultFalse;
         };
         let params = std::array::from_fn::<f64, PARAM_COUNT, _>(|i| {
             f64::from_bits(control.current_params.values[i].load(Relaxed))
         });
         let patch = control.patch_json.clone();
+        let Some(tables) = table_fingerprints(&patch, &mut control.banks) else {
+            return kResultFalse;
+        };
         self.reclaim_retired();
         drop(control);
         let state = serde_json::json!({
             "version": 1,
             "patch": patch,
             "params": params,
+            "tables": tables,
         })
         .to_string();
         let mut bytes = state.into_bytes();
@@ -124,7 +163,10 @@ impl Plugin {
         let valid = self
             .control
             .lock()
-            .map(|mut control| control.banks.bind(patch).is_ok())
+            .map(|mut control| {
+                control.banks.bind(patch).is_ok()
+                    && table_fingerprints_match(patch, state.get("tables"), &mut control.banks)
+            })
             .unwrap_or(false);
         if !valid {
             return kResultFalse;
