@@ -21,6 +21,7 @@ use rune::{Cx, El, Tx, el};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 
+#[derive(Default)]
 pub struct State {
     /// Lazily peeked metadata per project path; `None` means unreadable.
     peeks: BTreeMap<PathBuf, Option<Peek>>,
@@ -28,17 +29,6 @@ pub struct State {
     /// Recovery checkpoints discovered beside recent projects at scan time.
     pub recovery: Vec<PathBuf>,
     scanned: bool,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            peeks: BTreeMap::new(),
-            queue: VecDeque::new(),
-            recovery: Vec::new(),
-            scanned: false,
-        }
-    }
 }
 
 impl State {
@@ -145,13 +135,18 @@ fn recent_rows(
     for (i, entry) in entries.iter().enumerate() {
         let y = y0 + row_h * i as f32;
         let exists = entry.path.is_file();
-        let name = entry
+        let file_name = entry
             .path
             .file_stem()
             .unwrap_or_default()
             .to_string_lossy()
             .trim_end_matches(".rizz")
             .to_string();
+        let name = welcome
+            .and_then(|w| w.peeked(&entry.path))
+            .map(|p| p.title.clone())
+            .filter(|t| !t.is_empty())
+            .unwrap_or(file_name);
         let ink = if exists { p.ink } else { p.dim };
         let mut row = el()
             .key(card_key("welcome-recent", i))
@@ -175,9 +170,22 @@ fn recent_rows(
                 .absolute(12. * u, 8. * u),
             );
         if let Some(peek) = welcome.and_then(|w| w.peeked(&entry.path)) {
+            let modified = crate::projmeta::display_modified(&entry.path, &peek.modified_utc);
             let facts = format!(
-                "{:.0} BPM · {} tracks · {} bars",
-                peek.tempo_bpm, peek.track_count, peek.length_bars
+                "{:.0} BPM · {} tracks · {} bars{}{}",
+                peek.tempo_bpm,
+                peek.track_count,
+                peek.length_bars,
+                if modified.is_empty() {
+                    String::new()
+                } else {
+                    format!("  ·  {modified}")
+                },
+                if peek.interchange {
+                    "  ·  demo format"
+                } else {
+                    ""
+                },
             );
             row = row.child(p.label(facts, 12., 500., p.dim).absolute(12. * u, 30. * u));
         }
@@ -272,7 +280,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
             .absolute(margin + 4. * u, 78. * u),
     );
     root = root.child(
-        p.label(format!("0.9.1 · Rune"), 12., 500., p.dim)
+        p.label("0.9.1 · Rune", 12., 500., p.dim)
             .absolute(w - margin - 120. * u, 40. * u),
     );
 
@@ -474,7 +482,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
         p.label("LEARN", 12., 700., p.dim)
             .absolute(learn_x, strip_y),
     );
-    let learn_items: [(&str, &str, fn(&mut Studio, &mut Tx)); 3] = [
+    type LearnItem = (&'static str, &'static str, fn(&mut Studio, &mut Tx));
+    let learn_items: [LearnItem; 3] = [
         (
             "Quick tour",
             "A two-minute guided look at the essentials",

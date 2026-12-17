@@ -155,12 +155,6 @@ impl Recents {
     pub fn last_existing(&self) -> Option<&RecentEntry> {
         self.entries.iter().find(|e| e.path.is_file())
     }
-
-    pub fn partition(&self) -> (Vec<&RecentEntry>, Vec<&RecentEntry>) {
-        let pins = self.entries.iter().filter(|e| e.pinned).collect();
-        let rest = self.entries.iter().filter(|e| !e.pinned).collect();
-        (pins, rest)
-    }
 }
 
 #[cfg(test)]

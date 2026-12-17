@@ -15,7 +15,6 @@ pub struct Peek {
     /// Arrangement length in bars of 4/4 at the project grid, rounded up.
     pub length_bars: u32,
     pub modified_utc: String,
-    pub app_version: String,
     /// The interchange format opens read-convert; native is the save-ready form.
     pub interchange: bool,
 }
@@ -36,7 +35,7 @@ pub fn peek(path: &Path) -> Option<Peek> {
         .map(|c| c.end().get())
         .max()
         .unwrap_or(0);
-    let bar_ticks = rizz_core::PPQ as i64 * 4;
+    let bar_ticks = rizz_core::PPQ * 4;
     let bar = bar_ticks.max(1);
     let length_bars = ((ticks + bar - 1) / bar) as u32;
     let interchange = path
@@ -49,7 +48,6 @@ pub fn peek(path: &Path) -> Option<Peek> {
         track_count: doc.tracks().len(),
         length_bars,
         modified_utc: meta.modified_utc.clone(),
-        app_version: meta.app_version.clone(),
         interchange,
     })
 }

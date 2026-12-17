@@ -518,7 +518,7 @@ fn entries(s: &Studio, menu: Menu) -> Vec<Entry> {
                     );
                     // Keys must be static for the menu machinery; the display
                     // count is capped at six, so a fixed key table suffices.
-                    const RECENT_KEYS: [&'static str; 6] = [
+                    const RECENT_KEYS: [&str; 6] = [
                         "open-recent-0",
                         "open-recent-1",
                         "open-recent-2",
