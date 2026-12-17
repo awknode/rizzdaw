@@ -35,6 +35,76 @@ pub struct ScalarControl {
     value: Value,
 }
 
+/// Terminal result of one host scalar gesture. Hosts use this to decide
+/// whether the gesture produced a canonical wire edit; undo, publication and
+/// automation notification remain host responsibilities.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScalarGestureEnd {
+    Commit { changed: bool },
+    Cancel { restored: bool },
+}
+
+/// One focused scalar edit session against a draft.
+///
+/// The transaction applies every `change` through the canonical `ScalarControl`
+/// immediately, while retaining the pre-gesture wire value so a host-cancelled
+/// gesture can restore just that scalar. Hosts serialize scalar transactions
+/// and still own physical input routing, undo and publication.
+#[derive(Clone, Debug)]
+pub struct ScalarTransaction {
+    control: ScalarControl,
+    baseline: Value,
+    last_touched: Option<&'static str>,
+    grit: Option<f64>,
+}
+
+impl ScalarTransaction {
+    pub fn begin(draft: &Draft, key: &str) -> Option<Self> {
+        let control = ScalarControl::bind(draft, key)?;
+        Some(Self {
+            baseline: control.value.clone(),
+            control,
+            last_touched: draft.last_touched(),
+            grit: draft.grit,
+        })
+    }
+
+    pub fn control(&self) -> &ScalarControl {
+        &self.control
+    }
+
+    /// Apply one canonical control input and report whether this input mutated
+    /// the wire value.
+    pub fn change(&mut self, draft: &mut Draft, gesture: Gesture) -> Result<bool, String> {
+        let changed = self.control.apply(draft, gesture)?;
+        self.control =
+            ScalarControl::bind(draft, self.control.key()).ok_or("Missing Forge control")?;
+        Ok(changed)
+    }
+
+    /// End the gesture normally. `changed` compares the final canonical wire
+    /// value with the value captured at `begin`, so an edit followed by an
+    /// exact reverse edit is a no-op for host undo/publication purposes.
+    pub fn commit(self) -> ScalarGestureEnd {
+        ScalarGestureEnd::Commit {
+            changed: self.control.value != self.baseline,
+        }
+    }
+
+    /// End the gesture as a cancellation, restoring the scalar wire value and
+    /// scalar-edit metadata captured at `begin` without discarding unrelated
+    /// draft edits.
+    pub fn cancel(self, draft: &mut Draft) -> Result<ScalarGestureEnd, String> {
+        let changed = self.control.value != self.baseline;
+        if changed {
+            draft.set(self.control.key(), self.baseline)?;
+        }
+        draft.last = self.last_touched;
+        draft.grit = self.grit;
+        Ok(ScalarGestureEnd::Cancel { restored: changed })
+    }
+}
+
 impl ScalarControl {
     pub fn bind(draft: &Draft, key: &str) -> Option<Self> {
         let descriptor = V1::get(key)?;
