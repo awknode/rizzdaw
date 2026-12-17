@@ -31,30 +31,39 @@ future CLAP adapter.
 Add an integrator-owned, deterministic recipe identity contract independent of
 generated sample bits:
 
-1. Every canonical recipe has a stable `name` plus explicit integer
-   `revision`. The revision starts at `1` for the current catalog.
+1. Every canonical recipe has an exact immutable `name` plus explicit nonzero
+   integer semantic `revision`. Current v1 names/revisions are pinned in a
+   no-DSP fixture so accidental catalog drift fails before serialization work.
 2. Any change to recipe mathematics, harmonic count, phase behavior, seeds,
    normalization, mip generation or meaning of the morph position must increment
    that recipe's revision. Editorial description-only changes do not.
-3. The catalog has a schema/version constant describing the identity format
-   itself. The constant is not a substitute for per-recipe revisions.
+3. The catalog has an independent schema/version constant describing the
+   identity format itself. Schema version is not a substitute for per-recipe
+   semantic revisions and does not imply that every recipe changed.
 4. Public read-only identity data is available without generating frames,
    preferably as a compact value such as:
    - `name: &'static str`
    - `family: Family`
    - `revision: u32`
    - `catalog_version: u32`
-5. Patch/session state may record the exact identities for every referenced
-   table. Restoration compares names and revisions before binding:
+5. Patch/session state records exact identities for every referenced table,
+   including omitted default table fields, both oscillators and every table
+   reference emitted by expanded factory presets. Restoration validates all of
+   those identities before binding or publication:
    - exact match: canonical restore;
-   - missing identity from an older file: legacy migration path with explicit
-     compatibility classification;
+   - whole identity-field absence in an older file: legacy classification,
+     never a silent rewrite and never exact parity inferred from the current
+     recipe name alone;
+   - malformed or partial identity data: reject;
+   - unknown recipe name or revision: reject;
    - known different revision: migrate only through an owner-approved semantic
-     mapping, otherwise restore as non-parity/compatibility state rather than
-     claiming exact sonic restoration;
-   - unknown recipe: reject as today.
+     mapping, otherwise restore as explicitly classified non-parity/compatibility
+     state rather than claiming exact sonic restoration.
+   Validation failure preserves the currently published render/parameter
+   generation unchanged.
 6. `Bank::fingerprint()` remains a worker-local generated-content diagnostic
-   and is documented as non-portable. It is not serialized as the identity.
+   and is documented as non-portable. FFT/output/frame hashes are never
+   serialized or accepted as recipe identity.
 
 The exact Rust type names and module placement are integrator decisions. The
 important contract is stable source-level identity, not generated-frame bits.
@@ -84,8 +93,11 @@ recipes without owner review.
 - `./scripts/check.ps1` on the integrator branch.
 - `cargo test --locked -p rizz-dsp -p rizz-engine`.
 - `cd plugins/forge-vst3 && FORGE_PLUGINVAL=/path/to/pluginval cargo test --locked`.
-- Plugin state restore tests covering exact identity, missing legacy identity,
-  unknown recipe, changed revision and rejected malformed revisions.
+- Plugin state restore tests covering exact identity, whole-field-absent legacy
+  state, omitted defaults, both oscillators, expanded factory references,
+  unknown recipe, changed revision, malformed/partial identity rejection and
+  preservation of the current generation on rejection.
+- A no-DSP fixture pinning all v1 recipe names and nonzero semantic revisions.
 - Native patch/preset round-trip tests once native persistence adopts the field.
 - The bitwise parity matrix must remain unchanged when no recipe semantics
   change.

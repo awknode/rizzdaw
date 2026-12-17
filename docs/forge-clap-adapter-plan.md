@@ -58,10 +58,10 @@ output, one CLAP-note input port, zero latency, and dynamic tail.
 |---|---|---|
 | stereo output bus | one main stereo output port | host probes port count/type/flags |
 | live MIDI notes | CLAP note dialect on one input note port | overlapping note IDs and release tails bit-match shared runtime |
-| VST3 note IDs | CLAP note IDs where supplied; otherwise adapter lane assignment with no fallback collisions | overlapping same-key notes remain independent |
-| sample-offset parameter points | CLAP parameter value events | dense, block-edge and irregular-block parity |
+| VST3 note IDs | CLAP note IDs where supplied, including wildcard/unknown-ID behavior defined explicitly; otherwise adapter lane assignment with no fallback collisions | overlapping same-key notes remain independent and wildcard/unknown IDs are traced separately |
+| sample-offset interpolated VST3 parameter queues | CLAP parameter value events as discrete sample-offset values; do not assume identical interpolation | dense, block-edge, same-offset and irregular-block traces before extraction |
 | wheel/pressure/bend controls | CLAP note expression where appropriate plus plain parameters for global controls | explicit contract decision before implementation |
-| sustain/all-notes-off/panic | CLAP note end/choke semantics and adapter momentary parameters only where no host-native semantic exists | release versus hard retirement tests |
+| sustain/all-notes-off/panic | host input semantics remain adapter controls; CLAP `NOTE_END` is plugin-to-host voice retirement notification, not host sustain; use choke semantics only for hard retirement | choke, sustain-release and all-notes-off versus panic tests separately |
 | `projectTimeSamples` | `transport.song_pos_seconds` converted at the actual sample rate | sample-exact anchor tests |
 | `projectTimeMusic` | `transport.song_pos_beats` using CLAP timeline semantics | tempo-change, loopback and half-tick parity against the shared anchor contract |
 | factory program list | CLAP preset discovery or nonautomatable stepped parameter; do not silently reuse VST3 program-change semantics | owner/interface decision |
@@ -75,12 +75,17 @@ momentary or structural.
 
 ## Implementation slices
 
-1. **M6.0 — contract freeze.** Record final plugin ID, feature flags, parameter
-   ID table, note-expression mapping, transport interpretation and state magic.
-   Include the shared-runtime extraction CR.
+1. **M6.0 — contract freeze.** Record final plugin ID, feature flags, canonical
+   key/VST3/CLAP parameter ID table, note-expression mapping, transport
+   interpretation and state magic. Include the shared-runtime extraction CR.
+   First produce Plugin-owned golden VST3 adapter traces and retirement counters
+   for lane/generation behavior, same-offset ordering, choke, sustain-release,
+   wildcard note IDs, in-block transport flags and seeks. This characterization
+   creates no new crate, no parallel DSP implementation and no RC3 dependency.
 2. **M6.1 — extraction.** Move host-neutral prepared-generation/state/parameter
-   machinery out of the VST3 crate without behavior changes. Gate: existing
-   VST3 46-test/pluginval/bitwise suite remains green.
+   machinery out of the VST3 crate without behavior changes, reusing
+   `ForgeNode` and the original 960 PPQ musical tick contract. Gate: existing
+   VST3 pluginval/bitwise suite and golden traces remain green.
 3. **M6.2 — loadable shell.** Build `Forge.clap`, export entry/factory, expose
    audio/note/params/state extensions, and scan/instantiate through an actual
    CLAP host harness. Compilation alone is not evidence.
@@ -100,8 +105,8 @@ momentary or structural.
 
 ## Non-goals and risks
 
-- No second synth, voice allocator, preset representation, parameter registry
-  or rendering engine.
+- No second synth, voice allocator, preset representation, parameter registry,
+  rendering engine or pre-extraction crate scaffold.
 - No CLAP GUI before the shared professional Forge editor exists.
 - No claim of host compatibility from scanning, compilation or unit-only calls.
 - CLAP note-expression semantics and preset discovery are the largest format

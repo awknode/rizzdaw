@@ -69,11 +69,23 @@ minimal contract needed by external adapters:
 5. **Parameter identity boundary**
    - canonical semantic parameter keys/order remain host-independent;
    - stable VST3 numeric IDs and future CLAP IDs stay adapter-local mappings,
-     preserving existing VST3 host automation compatibility.
+     preserving existing VST3 host automation compatibility;
+   - the proposed canonical-key/VST3/CLAP ID mapping is documented and frozen
+     before extraction.
 
-The initial migration should move behavior, not redesign it. VST3 becomes a
-thin FFI parser/state serializer around the shared runtime. CLAP is implemented
-only after the VST3 refactor proves bitwise parity.
+The initial migration should move behavior, not redesign it. Before extraction,
+the Plugin-owned VST3 harness must characterize current behavior with golden
+traces and retirement counters for lane allocation/reuse/choke, generation
+publication/retirement, parameter mapping and same-offset event ordering. The
+traces must separately cover sustain-release, wildcard/unknown note IDs,
+in-block transport flags and seeks. They are the extraction compatibility
+contract, not a new crate, parallel DSP implementation or RC3 dependency.
+
+VST3 becomes a thin FFI parser/state serializer around the shared runtime.
+CLAP is implemented only after the VST3 refactor proves bitwise parity. The
+extraction must preserve VST3 queue interpolation semantics while leaving room
+for CLAP discrete value events; CLAP `NOTE_END` is plugin-to-host voice
+retirement notification, not host sustain semantics.
 
 ## Affected crates and tasks
 
@@ -113,6 +125,10 @@ Before/after on the exact same source baseline:
 - Allocation-counter tests covering no callback allocation during prepared
   replacement, note traffic, automation, sustain/all-notes-off/panic and large
   blocks.
+- Golden adapter traces and retirement counters for lane/generation behavior,
+  parameter mapping, same-offset ordering, choke, sustain-release,
+  wildcard/unknown note IDs, in-block transport flags and seeks, unchanged
+  before/after extraction.
 - Windows MSVC actual-DLL validation after any merged extraction; GNU compile
   output remains compile-only evidence.
 
