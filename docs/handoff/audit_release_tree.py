@@ -81,7 +81,7 @@ SECRET_RE = re.compile(
     rb"BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY)"
 )
 DEV_PATH_RE = re.compile(
-    rb"(?:[A-Za-z]:\\Users\\[^\s\r\n\"']+|/home/[^\s\r\n\"']+|/Users/[^\s\r\n\"']+)"
+    rb"(?:[A-Za-z]:(?:\\+|/)Users(?:\\+|/)[^\s\r\n\"']+|/home/[^\s\r\n\"']+|/Users/[^\s\r\n\"']+)"
 )
 MAX_TEXT_SCAN = 2 * 1024 * 1024
 
