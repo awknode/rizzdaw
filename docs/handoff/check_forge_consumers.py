@@ -36,6 +36,8 @@ RUNTIME = {
     'live_note_seed_integrates_anchored_tempo_changes',
 }
 REQUIRED = {
+    'editor_binding_forwards_osc1_pos_gestures_to_host_handler',
+    'editor_preset_selection_uses_canonical_patch_and_prepared_handoff',
     'external_pluginval_validation_when_configured',
     'plugin_half_tick_seed_survives_continuous_reanchor_blocks',
     'plugin_tempo_change_transport_matches_shared_runtime_bit_exactly',
@@ -85,16 +87,40 @@ def git(*args):
     return subprocess.check_output(['git', '--no-replace-objects', *args], text=True).strip()
 
 
+def validate_external(validation, target, validator):
+    for name in ('embedded_vst3_host_harness', 'actual_dynamic_shared_object',
+                 'rizzdaw_native_vst3_host'):
+        row = validation[name]
+        require(row['classification'] == 'compiled_coverage' and
+                row['status'] == 'compiled_coverage_present', f'Missing Linux harness: {name}')
+    observed = validation['pluginval']
+    require(isinstance(observed, dict) and validation['independent_external_host'] == observed,
+            'Missing independent validation receipt')
+    bundle = target / 'Forge.vst3'
+    binary = bundle / 'Contents/x86_64-linux/Forge.so'
+    expected = dict(status='passed', classification='independently_observed_pass',
+                    strictness_level=5, skip_gui_tests=True, success_marker=True, exit_code=0,
+                    executable=str(validator), validated_bundle=str(bundle),
+                    validated_binary=str(binary), validated_binary_len=binary.stat().st_size,
+                    log_file=str(target / 'pluginval/forge-pluginval.log'))
+    for key, value in expected.items():
+        require(type(observed[key]) is type(value) and observed[key] == value,
+                f'Unexpected pluginval {key}: {observed[key]!r}')
+    # Match the adapter's pre-validation fingerprint to the final staged module.
+    # The receipt also records SHA-256 and compares the actual loader binaries.
+    fingerprint = 0xcbf29ce484222325
+    for byte in binary.read_bytes():
+        fingerprint = ((fingerprint ^ byte) * 0x100000001b3) & 0xffffffffffffffff
+    require(observed['validated_binary_fnv1a64'] == f'{fingerprint:016x}',
+            'Validator saw different module bytes')
+
+
 def validate_report(report, revision):
     require(report['schema_version'] == 1 and report['status'] == 'initial_m1_evidence_incomplete_m3',
             'Review new report schema or coverage level')
     require(report['working_tree_dirty'] is False and
             report['source_commit'] == report['forge_runtime']['revision'] == revision,
             'Report does not describe this clean combined revision')
-    validation = report['compatibility_results']
-    require(validation['independent_external_host'] == validation['pluginval'] and
-            validation['pluginval'].startswith('passed strictness 5 skip-gui '),
-            'External validator missing or coverage changed')
     registry = report['registry']
     for section in ('forge_runtime', 'registry', 'presets'):
         require(re.fullmatch('[0-9a-f]{16}', report[section]['fingerprint']), section)
@@ -214,6 +240,7 @@ def main():
         data = json.loads(report.read_text())
         evidence['coverage'] = data['status']
         validate_report(data, head)
+        validate_external(data['compatibility_results'], target, validator)
         evidence['consumer_checks'] = 'passed'
     except Exception as error:
         evidence.update(consumer_checks='failed', error=str(error))
