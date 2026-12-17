@@ -427,9 +427,11 @@ impl Session {
         }
         let path = rizz_persist::paths::canonical_path(path)
             .map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
-        let origin_hash = rizz_persist::paths::hash_file(&path)
-            .map_err(|e| format!("Cannot verify {}: {e}", path.display()))?;
-        let loaded = project::load(&path)?;
+        let (loaded, origin_hash) = project::load_revision(
+            &path,
+            #[cfg(test)]
+            None,
+        )?;
         self.settings.remember(&path);
         self.reset(
             loaded.document,
