@@ -251,8 +251,10 @@ Not complete; these remain release blockers or later-milestone items:
   replacement uses prepared off-thread swaps, but structural control transitions
   still need a reviewed parameter contract;
 - session state stores self-contained patch JSON and exact table IDs, but does
-  not yet version/fingerprint wavetable recipe resources strongly enough to
-  prove identical restoration after a future recipe revision;
+  not yet prove identical restoration after a future recipe revision;
+  `docs/changes/CR-draft-forge-recipe-identity.md` proposes the portable
+  per-recipe revision contract after rejecting generated-frame fingerprints as
+  non-portable;
 - the Windows x64 GNU cross-build compiles and is staged, but no Windows host
   has loaded or executed it; MSVC build, signing, performance measurement and
   release documentation are not done; macOS is not built. A local packaging
