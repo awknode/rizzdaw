@@ -175,7 +175,7 @@ pub fn readout(d: &Descriptor, value: &Value) -> String {
         return match d.unit {
             "r" => format!("{plain:.3}"),
             "s" if plain < 1. => format!("{:.1} ms", plain * 1000.),
-            "Hz" if plain >= 1000. => format!("{:.3} kHz", plain / 1000.),
+            "Hz" if plain >= 1000. * (1. - 1e-12) => format!("{:.3} kHz", plain / 1000.),
             "" => format!("{plain:.2}"),
             unit => format!("{plain:.2} {unit}"),
         };
