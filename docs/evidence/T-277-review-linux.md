@@ -1278,3 +1278,28 @@ J1 cleared throughput 8/9 and mean core 9/9. Ordinary misses per 5,400:
 J1 7, Heavy 268, Dry 22, single-unison 5, four-per-track 96. V13 remains open.
 Bundle SHA-256 `c561457d5bfffa88e23c13d9147e37c95ce7bd041711e3bc9b666fe6e97e8b03`;
 audit `44b145046431e5fd47fd910afac5b7c1dbee7af2950d6da8277d4150f5486c77`.
+
+### Fixed-cutoff sustained filter · private `7e5d46aa` · rejected
+
+Compared `7e5d46aa98d26392513678d50c331effe4d4d9bc` against its parent
+`c65954157eaba64563c5e9c65a127c99681bad56`. The trial reuses already-warm
+low-pass coefficients for an entire settled, unrouted span. It targets 32
+supersaw voices per Heavy/Dry block. The four J1 voices are modulated.
+
+`cargo test --locked --release -p rizz-dsp -p rizz-engine --lib -- fixed_low forge_node::held:: --test-threads=1`
+passed 4/4, including cache/history equality, interrupted ramps, release and
+re-entry. Formatting and strict release Clippy passed for both crates.
+The same paired harness as the previous trial checked 15 DSP tests, 24
+spectral comparisons and 132 exact stereo windows. Six adjacent pairs per
+fixture, three orders each way; median paired changes in µs per 480 frames:
+
+| Case | CPU change | CPU faster | Wall change | Wall faster |
+|---|---:|---:|---:|---:|
+| J1 | +16.0205 | 0/6 | +15.5360 | 0/6 |
+| Dry | +14.5570 | 1/6 | −22.3089 | 4/6 |
+| Heavy | −3.1753 | 3/6 | −49.2633 | 3/6 |
+
+Heavy did not improve consistently. The J1 control regressed in every pair.
+Reject without a promotion benchmark. Summary SHA-256
+`689256cef8faef7e51803ba18631cbd37234602cace80e6a6a751adfb01ee9f0`;
+audit `9c47654bb40aedc3887f2f51638772fa50eef5e09a2f623889d627632f002f9d`.
