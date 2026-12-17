@@ -1,6 +1,6 @@
 # RizzDAW dependency and license inventory
 
-**INVENTORY COMPLETE** — metadata/checksum completeness as of 2026-12-17T19:39:15Z. This is not a license-compliance approval; cargo-deny remains the authoritative policy gate.
+**INVENTORY COMPLETE** — metadata/checksum completeness as of 2026-12-17T19:57:24Z. This is not a license-compliance approval; cargo-deny remains the authoritative policy gate.
 
 | Field | Value |
 | --- | --- |
@@ -9,8 +9,8 @@
 | Host triple | x86_64-unknown-linux-gnu |
 | Cargo | cargo 1.100.1 (3acc79c0c 2026-11-05) |
 | Cargo.lock SHA-256 | `1f93f80bedab2d268b5f7ffe9d7029243e7702018e0e824c7219bd1fca87ff95` |
-| Packages | 392 |
-| Dependency scopes | build: 28<br>compile: 58<br>root: 2<br>runtime: 338 |
+| Packages | 387 |
+| Dependency scopes | build: 19<br>compile: 57<br>root: 2<br>runtime: 338 |
 | Policy gate | cargo deny check licenses bans advisories |
 
 ## License expression counts
@@ -35,8 +35,8 @@
 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | 1 |
 | CC0-1.0 OR MIT-0 OR Apache-2.0 | 1 |
 | ISC | 1 |
-| MIT | 77 |
-| MIT OR Apache-2.0 | 185 |
+| MIT | 75 |
+| MIT OR Apache-2.0 | 182 |
 | MIT OR Apache-2.0 OR Zlib | 4 |
 | MIT OR Zlib OR Apache-2.0 | 2 |
 | MIT/Apache-2.0 | 12 |
@@ -66,10 +66,7 @@ No missing license metadata, missing checksums, duplicate lock entries, or unexp
 | objc2-app-kit | 0.2.2<br>0.3.2 |
 | objc2-foundation | 0.2.2<br>0.3.2 |
 | phf | 0.11.3<br>0.14.0 |
-| phf_generator | 0.11.3<br>0.14.0 |
-| phf_macros | 0.11.3<br>0.14.0 |
 | phf_shared | 0.11.3<br>0.14.0 |
-| rand_core | 0.10.1<br>0.6.4 |
 | rustc-hash | 1.1.0<br>2.1.4 |
 | rustix | 0.38.44<br>1.1.6 |
 | syn | 2.0.119<br>3.0.10 |

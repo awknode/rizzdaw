@@ -377,36 +377,68 @@ def dependency_scopes(root, metadata, root_names, include_dev=False, targets=TAR
         raise ValueError("cargo tree edges missing from metadata: " + sample)
 
     # Build scripts and procedural macros are compiled for the host. A Linux
-    # inventory therefore cannot see host-Windows-only edges through cargo
-    # tree (for example jobserver -> getrandom). Conservatively supplement
-    # already-discovered build/compile subtrees from metadata for the union of
-    # the release targets and this host.
-    work = [
-        (package_id, scope)
-        for package_id, package_scopes in scopes.items()
-        for scope in package_scopes
-        if scope in {"build", "compile"}
-    ]
-    index = 0
-    while index < len(work):
-        package_id, scope = work[index]
-        index += 1
-        for dep in nodes.get(package_id, {}).get("deps", []):
-            applicable = False
+    # inventory therefore cannot see host-Windows-only edges through the
+    # target-filtered cargo trees (for example jobserver -> getrandom). Parse
+    # cargo tree's all-target union as a second, feature-accurate source, but
+    # merge only compile/build scopes and only across cfg edges applicable to a
+    # supported release target or this host. Using cargo tree rather than raw
+    # metadata here matters: metadata feature resolution is workspace-wide and
+    # can contain test-only optional edges.
+    def edge_kinds_for_supported_platforms(parent_id, child_id):
+        kinds = set()
+        for dep in nodes.get(parent_id, {}).get("deps", []):
+            if dep["pkg"] != child_id:
+                continue
             for dep_kind in dep.get("dep_kinds", []):
-                if dep_kind.get("kind") == "dev" and not include_dev:
+                kind = dep_kind.get("kind")
+                if kind == "dev" and not include_dev:
                     continue
                 cfg_target = dep_kind.get("target")
                 if any(cfg_matches_target(cfg_target, target) for target in targets) or (
                         host is not None and cfg_matches_target(cfg_target, host)):
-                    applicable = True
-                    break
-            if not applicable:
-                continue
-            child_scopes = scopes.setdefault(dep["pkg"], set())
-            if scope not in child_scopes:
-                child_scopes.add(scope)
-                work.append((dep["pkg"], scope))
+                    kinds.add("dev" if kind == "dev" else (kind or "runtime"))
+        return kinds
+
+    all_target_scopes = {}
+    output = cargo_tree(root, root_names, "all", include_dev)
+    stack = []
+    for line in output.splitlines():
+        if not line.strip():
+            continue
+        depth, key, tree_marks_proc_macro = parse_tree_line(line)
+        child_id = key_to_id.get(key)
+        if child_id is None:
+            raise ValueError(f"cargo tree package missing from metadata: {key[0]} {key[1]}")
+        child_proc_macro = tree_marks_proc_macro or is_proc_macro(packages[child_id])
+        if depth == 0:
+            child_scopes = {"root"}
+        else:
+            if len(stack) < depth:
+                raise ValueError(f"cargo tree depth jumps at line: {line!r}")
+            _parent_key, parent_id, parent_scopes = stack[depth - 1]
+            kinds = edge_kinds_for_supported_platforms(parent_id, child_id)
+            if not include_dev:
+                kinds.discard("dev")
+            child_scopes = set()
+            for parent_scope in parent_scopes:
+                for edge_scope in kinds:
+                    if edge_scope == "dev" or parent_scope == "dev":
+                        child_scope = "dev"
+                    elif child_proc_macro or parent_scope == "compile":
+                        child_scope = "compile"
+                    elif edge_scope == "build" or parent_scope == "build":
+                        child_scope = "build"
+                    else:
+                        child_scope = "runtime"
+                    child_scopes.add(child_scope)
+        if child_scopes:
+            all_target_scopes.setdefault(child_id, set()).update(child_scopes)
+        stack = stack[:depth] + [(key, child_id, child_scopes)]
+
+    for package_id, package_scopes in all_target_scopes.items():
+        host_scopes = package_scopes & {"build", "compile"}
+        if host_scopes:
+            scopes.setdefault(package_id, set()).update(host_scopes)
     return packages, workspace, roots, scopes
 
 
@@ -506,7 +538,7 @@ def build_inventory(root, root_names=ROOT_PACKAGES, include_dev=False):
         "generated_utc": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
         "root_package_names": list(root_names),
         "target_triples": list(TARGET_TRIPLES),
-        "target_filtering": "cargo tree is evaluated separately for each release target; compile scopes cover procedural-macro subtrees and build scopes cover build-script subtrees, with host-target metadata edges conservatively supplemented",
+        "target_filtering": "cargo tree is evaluated separately for each release target; compile scopes cover procedural-macro subtrees and build scopes cover build-script subtrees, with feature-accurate all-target cargo-tree edges supplementing host-only build/compile visibility",
         "include_dev_dependencies": include_dev,
         "cargo_version": cargo_version(root),
         "host_triple": host,
