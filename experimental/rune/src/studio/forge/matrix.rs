@@ -135,7 +135,7 @@ impl Page {
             .range_value(value, min, max)
             .a11y_value(readout.clone())
             .help(format!(
-                "{} Drag horizontally, arrows step 1%, double press to reset.",
+                "{} Drag horizontally, arrows step 1%, Delete or double press resets.",
                 desc.help
             ))
             .size(width, 30.)
@@ -161,6 +161,19 @@ impl Page {
         face.focusable(true)
             .focus_ring(2., 1., t.text)
             .hover_fill(t.stroke)
+            .on_key_preview(move |s: &mut Studio, ev, tx| {
+                if ev.key != rune::Key::Delete
+                    || ev.mods.cmd
+                    || ev.mods.ctrl
+                    || ev.mods.alt
+                    || ev.mods.logo
+                {
+                    return false;
+                }
+                set(s, f64::from(desc.default));
+                tx.instant();
+                true
+            })
             .on_step(move |s: &mut Studio, delta, tx| {
                 set(s, value + delta as f64 / 100.);
                 tx.instant();
@@ -201,6 +214,7 @@ pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, h: f32, enabled
             s.forge.matrix.page = (page + offset) % SLOTS;
         })
         .label(format!("{label} matrix slot, currently {slot} of {SLOTS}"))
+        .help("Page Up and Page Down move between matrix slots.")
     };
     let header = row()
         .gap(GAP)
@@ -237,7 +251,32 @@ pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, h: f32, enabled
                 "Remove this route and its depth override."
             }),
         );
-    let body = col().size(w, h).gap(GAP).justify_center().child(header);
+    let body = col()
+        .size(w, h)
+        .gap(GAP)
+        .justify_center()
+        .child(header)
+        .on_key_preview(move |s: &mut Studio, ev, tx| {
+            if !enabled || ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo {
+                return false;
+            }
+            let offset = match ev.key {
+                rune::Key::PageUp => SLOTS - 1,
+                rune::Key::PageDown => 1,
+                _ => return false,
+            };
+            s.forge.matrix.page = (page + offset) % SLOTS;
+            tx.focus(
+                if offset == 1 {
+                    "forge-matrix-next"
+                } else {
+                    "forge-matrix-prev"
+                },
+                true,
+            );
+            tx.instant();
+            true
+        });
     let Some(current) = current else {
         return body.child(
             text("Empty slot · Add a route, then set its signed depth.")

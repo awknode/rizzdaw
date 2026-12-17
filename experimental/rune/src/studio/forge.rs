@@ -328,7 +328,9 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             return empty_panel(t, w, h, "Unsupported Forge instrument · original preserved");
         }
     };
-    let compact = h < 480.0;
+    // A tall floating window can still have a narrow inspector beside the
+    // browser and pedalboard. The macro bank needs 593 pt at full size.
+    let compact = h < 480.0 || w < 660.;
     let colors = colors();
     let locked = rizz_engine::freeze::is_frozen(track);
     let busy = s.song.ctl.forge_edit_active();
@@ -349,6 +351,66 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         slot: slot.id,
         revision: s.song.ctl.document_revision(),
     };
+    let edit_patch = fx::button(
+        t,
+        "forge-edit",
+        "Edit patch",
+        82.,
+        false,
+        editable,
+        move |s| editor::open(s, target, None),
+    )
+    .h(24.);
+    let switch = footswitch(
+        t,
+        colors,
+        track_id,
+        slot.enabled,
+        slot.enabled && !slot.opaque,
+        !locked && !busy,
+        compact,
+    );
+    // A single compact row needs 78 + 12 + 8×48 + 7×3 points. Split the
+    // bank before shrinking the knobs; labels and hit areas keep their size.
+    let split = pedal_w < 524.;
+    let stacked = split && pedal_w < 320.;
+    let minimum_h = if stacked {
+        352.
+    } else if split {
+        244.
+    } else {
+        192.
+    };
+    if pedal_w < 278. || pedal_h < minimum_h {
+        // At minimum dock height only one row is visible. Do not create
+        // offscreen knobs that still intercept tabs, arrows and wheel input.
+        if w < 92. || h < 32. {
+            return empty_panel(t, w, h, "Enlarge Devices");
+        }
+        let mut strip = row()
+            .key("forge-pedal")
+            .role("group")
+            .label("Forge synthesizer instrument")
+            .size(w, h)
+            .padding(4.)
+            .center_y()
+            .justify_center()
+            .gap(8.)
+            .fill(colors.enclosure)
+            .radius(8.)
+            .child(edit_patch);
+        if w >= 304. && !matches!(s.page, crate::Page::Devices) {
+            strip = strip.child(
+                fx::button(t, "forge-show-rack", "Macros", 62., false, true, reveal)
+                    .label("Open full Devices for Forge macros")
+                    .h(24.),
+            );
+        }
+        if w >= 232. && h >= 40. {
+            strip = strip.child(switch);
+        }
+        return strip;
+    }
 
     let preset = model::patch_preset(&slot.patch_json).unwrap_or_else(|| "Custom patch".into());
     let state = if busy {
@@ -375,38 +437,25 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                 .color(if slot.enabled { colors.ink } else { t.warning }),
         )
         .child(spacer());
-    if pedal_w >= 580. {
+    if pedal_w >= 700. {
         header = header
             .child(text(preset).font(LABEL).color(colors.accent).max_lines(1))
             .child(text(state.0).font(CAPTION).color(state.1).max_lines(1));
     }
-    let header = header
-        .child(
-            fx::button(
-                t,
-                "forge-edit",
-                "Edit patch",
-                82.,
-                false,
-                editable,
-                move |s| editor::open(s, target, None),
-            )
-            .h(24.),
+    let header = header.child(edit_patch).child(
+        fx::button(
+            t,
+            "forge-open-inserts",
+            "Inserts",
+            if compact { 54.0 } else { 64.0 },
+            false,
+            true,
+            |s| {
+                s.forge.open = false;
+            },
         )
-        .child(
-            fx::button(
-                t,
-                "forge-open-inserts",
-                "Inserts",
-                if compact { 54.0 } else { 64.0 },
-                false,
-                true,
-                |s| {
-                    s.forge.open = false;
-                },
-            )
-            .h(24.0),
-        );
+        .h(24.0),
+    );
 
     let base_cutoff =
         model::patch_control(&slot.patch_json, "filter1.cutoff").unwrap_or_else(|| {
@@ -448,11 +497,19 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     );
 
     let rack = model::forge_rack(track).ok().flatten();
-    let mut macros = row()
-        .center_y()
-        .justify_center()
-        .gap(if compact { 3.0 } else { 7.0 });
+    let macro_row = || {
+        row()
+            .center_y()
+            .justify_center()
+            .gap(if compact { 3.0 } else { 7.0 })
+    };
+    let mut macros = macro_row();
+    let mut first_row = None;
     for index in 0..8 {
+        if split && index == 4 {
+            first_row = Some(macros);
+            macros = macro_row();
+        }
         let (label, base, mapped) =
             rack.as_ref()
                 .map_or((format!("M{}", index + 1), 0.0, false), |rack| {
@@ -473,7 +530,8 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         let draft = Rc::new(move |s: &mut Studio, value: Option<f32>| {
             s.forge.macro_draft = value.map(|v| (track_id, index, v));
         });
-        let short = if label.len() > 8 {
+        let max_label = if compact { 6 } else { 8 };
+        let short = if label.len() > max_label {
             format!("M{}", index + 1)
         } else {
             label.clone()
@@ -510,7 +568,11 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         ));
     }
 
-    let content = if compact {
+    let macros = match first_row {
+        Some(first) => col().items_center().gap(4.).child(first).child(macros),
+        None => macros,
+    };
+    let content = if compact && !stacked {
         row()
             .center_y()
             .justify_center()
@@ -535,50 +597,43 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     } else {
         "No single compatibility print".into()
     };
-    let footer = row()
-        .h(footer_h)
-        .center_y()
-        .gap(8.0)
-        .child(
-            text(if slot.enabled && !slot.opaque {
-                "LIVE SOURCE"
-            } else {
-                "PRINT SOURCE"
-            })
-            .font(CAPTION)
-            .color(if slot.enabled && !slot.opaque {
-                colors.accent
-            } else {
-                t.warning
-            }),
-        )
-        .child(
-            text(print)
+    let mut footer = row().h(footer_h).center_y().gap(8.0).child(
+        text(if slot.enabled && !slot.opaque {
+            "LIVE SOURCE"
+        } else {
+            "PRINT SOURCE"
+        })
+        .font(CAPTION)
+        .color(if slot.enabled && !slot.opaque {
+            colors.accent
+        } else {
+            t.warning
+        }),
+    );
+    if pedal_w >= 700. {
+        footer = footer
+            .child(
+                text(print)
+                    .font(CAPTION)
+                    .color(colors.ink.mix(colors.enclosure, 0.20))
+                    .max_lines(1),
+            )
+            .child(spacer())
+            .child(
+                text(if locked || slot.opaque {
+                    "PRINT ONLY"
+                } else if busy {
+                    "PRINTING"
+                } else {
+                    "APPLY PATCH / DIRECT MACROS"
+                })
                 .font(CAPTION)
-                .color(colors.ink.mix(colors.enclosure, 0.20))
-                .max_lines(1),
-        )
-        .child(spacer())
-        .child(
-            text(if locked || slot.opaque {
-                "PRINT ONLY"
-            } else if busy {
-                "PRINTING"
-            } else {
-                "APPLY PATCH / DIRECT MACROS"
-            })
-            .font(CAPTION)
-            .color(colors.ink.mix(colors.enclosure, 0.25)),
-        )
-        .child(footswitch(
-            t,
-            colors,
-            track_id,
-            slot.enabled,
-            slot.enabled && !slot.opaque,
-            !locked && !busy,
-            compact,
-        ));
+                .color(colors.ink.mix(colors.enclosure, 0.25)),
+            );
+    } else {
+        footer = footer.child(spacer());
+    }
+    let footer = footer.child(switch);
 
     let pedal = col()
         .key("forge-pedal")
@@ -614,6 +669,7 @@ pub fn poll(s: &mut Studio, tx: &mut rune::Tx) -> bool {
             false
         }
         ForgeEditPoll::Finished(Ok(done)) => {
+            let submitted = s.forge.editor.as_ref().is_some_and(|e| e.submitted);
             editor::finished(s, Some(done.track));
             let lane = s
                 .song
@@ -626,12 +682,19 @@ pub fn poll(s: &mut Studio, tx: &mut rune::Tx) -> bool {
                 s.select_clip(lane, 0);
             }
             s.forge.open = true;
+            if submitted && !editing(s) {
+                tx.focus("forge-edit", true);
+            }
             s.notice = format!("{} / verified print ready", done.label);
             s.pending = 6;
             true
         }
         ForgeEditPoll::Finished(Err(error)) => {
+            let submitted = s.forge.editor.as_ref().is_some_and(|e| e.submitted);
             editor::finished(s, None);
+            if submitted {
+                tx.focus(editor::retry_key(s), true);
+            }
             s.notice = error;
             s.pending = 6;
             true

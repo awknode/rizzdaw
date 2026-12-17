@@ -10,8 +10,34 @@ use serde_json::{Value, json};
 #[derive(Default)]
 pub(super) struct State {
     group: usize,
-    // Anchor to an item rather than a page number when the panel resizes.
+    // The roving keyboard stop is also the resize anchor, not the page start.
     anchor: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Cursor {
+    section: usize,
+    index: usize,
+    selected: bool,
+}
+
+impl Cursor {
+    fn move_by(self, s: &mut Studio, tx: &mut rune::Tx, delta: isize) {
+        let state = &mut s.forge.controls;
+        if state.group != self.section {
+            return;
+        }
+        let items: Vec<_> = DESCRIPTORS
+            .iter()
+            .filter(|d| group(d.key) == Some(self.section))
+            .collect();
+        if items.is_empty() {
+            return;
+        }
+        state.anchor = (self.index as isize + delta).rem_euclid(items.len() as isize) as usize;
+        tx.focus(format!("forge-deep-{}", items[state.anchor].key), true);
+        tx.instant();
+    }
 }
 
 const GROUPS: &[&str] = &[
@@ -122,7 +148,7 @@ fn knob(
     x: f64,
     label: &str,
     size: f32,
-    enabled: bool,
+    cursor: Option<Cursor>,
 ) -> El {
     let colors = fx::PedalColors {
         enclosure: t.raised,
@@ -131,24 +157,35 @@ fn knob(
         ink: t.text,
         metal: t.secondary,
     };
-    let face = fx::knob_face(size, x as f32, colors, enabled, None)
+    let face = fx::knob_face(size, x as f32, colors, cursor.is_some(), None)
         .key(format!("forge-deep-{}", d.key))
         .role("slider")
         .label(d.key)
         .range_value(x, 0., 1.)
         .a11y_value(label.to_owned())
         .help(format!(
-            "{} Drag then release to edit the draft. Arrows or wheel step; double-click resets.",
+            "{} Page Up/Down selects a control. Arrows or wheel step; Delete or double-click resets.",
             d.help
         ));
-    if !enabled {
+    let Some(cursor) = cursor else {
         return face.disabled(true);
-    }
+    };
     let update = move |s: &mut Studio, change| {
         super::edit(s, target, move |draft| apply(draft, d, change));
     };
-    face.focusable(true)
-        .focus_ring(2., 1., t.text)
+    face.focus_ring(2., 1., t.text)
+        .on_key_preview(move |s: &mut Studio, ev, tx| {
+            if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo {
+                return false;
+            }
+            match ev.key {
+                rune::Key::PageUp => cursor.move_by(s, tx, -1),
+                rune::Key::PageDown => cursor.move_by(s, tx, 1),
+                rune::Key::Delete => update(s, Change::Reset),
+                _ => return false,
+            }
+            true
+        })
         .on_step(move |s: &mut Studio, delta, _| update(s, Change::Step(delta as f64)))
         .on_step_limit(move |s: &mut Studio, end, _| {
             update(s, Change::Set(if end { 1. } else { 0. }))
@@ -184,6 +221,7 @@ fn knob(
         .on_drag(move |s: &mut Studio, drag, tx| {
             if drag.phase == Phase::Down {
                 drag.data = x as f32;
+                cursor.move_by(s, tx, 0);
             } else if drag.phase == Phase::Up && !drag.cancelled() {
                 let delta = if drag.dx.abs() > drag.dy.abs() {
                     drag.dx
@@ -197,9 +235,17 @@ fn knob(
                 }
             }
         })
+        .focusable(cursor.selected)
 }
 
-fn tile(draft: &Draft, d: &'static Descriptor, t: Tokens, w: f32, h: f32, enabled: bool) -> El {
+fn tile(
+    draft: &Draft,
+    d: &'static Descriptor,
+    t: Tokens,
+    w: f32,
+    h: f32,
+    cursor: Option<Cursor>,
+) -> El {
     let value = draft.value(d.key).unwrap_or_default();
     let x = position(d, &value);
     let label = readout(d, &value);
@@ -219,7 +265,7 @@ fn tile(draft: &Draft, d: &'static Descriptor, t: Tokens, w: f32, h: f32, enable
             x.unwrap_or_default(),
             &label,
             size,
-            enabled && x.is_some(),
+            cursor.filter(|_| x.is_some()),
         ))
         .child(text(label).font(NUMBER).color(t.text).max_lines(1))
 }
@@ -256,6 +302,7 @@ pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, h: f32, enabled
                 state.anchor = 0;
             },
         )
+        .press_on_return()
     };
     let page_button = |forward: bool| {
         let (key, label) = if forward {
@@ -278,6 +325,7 @@ pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, h: f32, enabled
                 }
             },
         )
+        .press_on_return()
     };
     let nav = row()
         .center_y()
@@ -297,10 +345,21 @@ pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, h: f32, enabled
     let width = (w - 6. * (columns - 1) as f32) / columns as f32;
     let height = (h - 36. - 6. * (rows - 1) as f32) / rows as f32;
     let start = page * count;
-    for line in items[start..(start + count).min(items.len())].chunks(columns) {
-        let mut strip = row().gap(6.);
-        for d in line {
-            strip = strip.child(tile(draft, d, t, width, height, enabled));
+    for (row_index, line) in items[start..(start + count).min(items.len())]
+        .chunks(columns)
+        .enumerate()
+    {
+        let mut strip = row().key(format!("forge-row-{row_index}")).gap(6.);
+        for (column, d) in line.iter().enumerate() {
+            let index = start + row_index * columns + column;
+            let cursor = enabled.then_some(Cursor {
+                section,
+                index,
+                selected: index == state.anchor,
+            });
+            strip = strip.child(
+                tile(draft, d, t, width, height, cursor).key(format!("forge-tile-{}", d.key)),
+            );
         }
         body = body.child(strip);
     }
