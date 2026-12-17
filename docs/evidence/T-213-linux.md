@@ -223,6 +223,32 @@ Source bytes and native-rate PCM match the Linux controls but **all 25**
 converted hashes change. Production activation, Q8 and render-reference
 replacement remain separate owner decisions.
 
+### Full Linux coefficient experiment · `bb4a8f88`
+
+`python3 -B q4_coefficients.py probe OUT` initially stopped before any
+measurements: the compiler cache socket path exceeded `SUN_LEN`. The
+uncached retry completed both vector suites, 18 timings and 27 showcase
+renders (512, 64 and 4,096 frames). Reparsed all nine archived WAVs, feature
+graphs and benchmark rows. All three native payloads and both portable modes
+of Gravity and Neon Cathedral match the earlier Linux capture exactly.
+
+Only portable Paper Lanterns changed: 6,358,389 channel samples per mode
+versus earlier Linux portable math. The first change is at frame 7,855,
+channel 0, maximum absolute delta 1.7881393432617188e−7. Arch and soft now
+both yield PCM SHA-256 `9c4e8b26b4a9cb73d60018248c6e19e6c879c7783124022113c51ada63d87af6`.
+These are within-host comparisons. They do not establish Windows equality.
+
+| Mode | Median seconds | Median × | Added elapsed |
+|---|---:|---:|---:|
+| Native | 1.7425215 | 9.1830 | — |
+| Arch | 3.3870040 | 4.7240 | +94.37% |
+| Soft | 3.4506555 | 4.6365 | +98.03% |
+
+All performance fixture fingerprints match the corresponding prior modes.
+The overhead is for the entire portable intervention, not the table alone.
+Both modes fail the 3% cost threshold. Audit SHA-256
+`b801c813ddfa448bda334e45a2cc47c72bfa826b6ba8717a3fb9af9ec4f9c4c7`.
+
 ## Linux compressor attribution · `bb4a8f88` · 2026-12-16
 
 In a disposable export with the same 137 substitutions, restore just the
