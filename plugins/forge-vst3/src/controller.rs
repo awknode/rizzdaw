@@ -23,6 +23,19 @@ impl Plugin {
         }
     }
 
+    /// Select a canonical factory preset for editor/program control. This is
+    /// control-thread only and uses the same prepared render handoff as state
+    /// restore; it never mutates audio-owned render state directly.
+    #[allow(dead_code)] // Used by the editor harness now and IPlugView binding next.
+    pub(super) fn select_factory_preset(&self, name: &str) -> bool {
+        let Some(preset) = presets::find(name) else {
+            return false;
+        };
+        let patch = preset.patch_json();
+        let params = patch_parameters(&patch);
+        self.replace_patch(patch, params)
+    }
+
     pub(super) fn save(&self, stream: Option<ComRef<'_, IBStream>>) -> tresult {
         let Some(stream) = stream else {
             return kInvalidArgument;

@@ -111,7 +111,7 @@ Initial plugin-side harness coverage should be executable without a custom UI:
 
 ```sh
 cd plugins/forge-vst3
-cargo test --locked editor_binding -- --nocapture
+cargo test --locked editor_ -- --nocapture
 ```
 
 Required cases:
@@ -136,5 +136,5 @@ named host on each supported OS.
   shared control path is being agreed.
 - Host component-handler gesture storage/forwarding is plugin-side work and
   must be covered before an embedded editor lands.
-- Preset browser, structural patch editing UX, visual modulation telemetry,
+- Preset browser UI, structural patch editing UX, visual modulation telemetry,
   accessibility and DPI behavior belong to the shared editor milestone.

@@ -1625,6 +1625,30 @@ fn plugin_half_tick_seed_survives_continuous_reanchor_blocks() {
 }
 
 #[test]
+fn editor_preset_selection_uses_canonical_patch_and_prepared_handoff() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let c = plugin.to_com_ptr::<IComponent>().unwrap();
+        let p = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 256);
+        assert!(!plugin.select_factory_preset("not a factory preset"));
+        assert!(plugin.select_factory_preset("Rain Chain"));
+        let patch = plugin.control.lock().unwrap().patch_json.clone();
+        let json: serde_json::Value = serde_json::from_str(&patch).unwrap();
+        assert_eq!(json["preset"], "Rain Chain");
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let (left, right) = process(&p, on.as_ptr(), 256);
+        assert!(left.iter().chain(&right).all(|x| x.is_finite()));
+        assert!(left.iter().chain(&right).any(|x| x.abs() > 0.0001));
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn host_project_position_matches_shared_transport_bit_exactly() {
     unsafe {
         let c = instance();
