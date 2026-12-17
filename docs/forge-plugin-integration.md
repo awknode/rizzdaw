@@ -110,6 +110,7 @@ Host automation IDs are append-only and are never derived from dense plan-local
 | `0x46470104` | Sustain pedal switch | active |
 | `0x46470105` | MIDI all-notes-off momentary action, normal release | active |
 | `0x46470106` | MIDI all-sound-off / panic momentary action | active |
+| `0x46470107` | Factory program selector, immutable canonical preset list | active |
 
 There are no tombstones yet. Retiring or replacing any control requires an
 append-only entry here and a regression test proving old IDs keep their prior
@@ -117,6 +118,14 @@ behavior. The first seven entries intentionally cover only destinations that
 are live in the canonical Forge matrix today. The full 394-key registry is not
 yet exposed; exposing unimplemented keys would violate the rule that no host
 control may silently do nothing.
+
+The factory program selector is a list/program-change parameter, not continuous
+automation. Controller-thread selection prepares a complete canonical patch
+replacement off the audio callback and publishes it through the render handoff.
+Processor-side automation points for this parameter are ignored rather than
+allocating or pretending to be sample-accurate structural edits. The matching
+`IUnitInfo` program list exposes all canonical factory presets as immutable
+programs; modified patches remain self-contained component/session state.
 
 ## Real-time contract
 
@@ -199,6 +208,8 @@ Implemented and covered by the embedded host harness:
 - multiple independent instances;
 - self-contained session patch/parameter save and reload, including renamed-or-
   removed preset references and rejection of invalid/oversized state;
+- immutable `IUnitInfo` factory program-list exposure and controller-thread
+  program selection through prepared patch replacement;
 - no allocator calls in the guarded audio callback;
 - bitwise plugin-versus-shared-runtime parity for the initial factory case,
   a representative preset/key/velocity/sample-rate matrix, host project
@@ -210,7 +221,7 @@ Not complete; these remain release blockers or later-milestone items:
   5 is independently observed when configured, but that is not a full DAW
   workflow);
 - the full canonical parameter registry is not exposed yet;
-- preset browsing/program lists and a professional editor are not implemented;
+- a professional editor and preset browser UI are not implemented;
 - the complete M3 parity matrix does not exist yet; the current machine-readable
   report is initial evidence rather than a release-quality parity matrix;
 - host transport-loop edge cases, note expression, MPE and per-note controllers

@@ -246,6 +246,14 @@ fn stereo_bits(stereo: &(Vec<f32>, Vec<f32>)) -> (Vec<u32>, Vec<u32>) {
     )
 }
 
+fn wide_text(text: &String128) -> String {
+    let len = text
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(text.len());
+    String::from_utf16_lossy(&text[..len])
+}
+
 #[test]
 fn stable_parameter_ids_are_append_only_and_unique() {
     let mut ids = PARAM_IDS;
@@ -324,6 +332,132 @@ fn factory_bus_mapping_and_parameter_contracts() {
             );
             assert_eq!(id, expected);
         }
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn factory_program_parameter_and_unit_info_expose_canonical_presets() {
+    unsafe {
+        let c = instance();
+        let ctrl = c.cast::<IEditController>().unwrap();
+        let rain = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Rain Chain")
+            .unwrap();
+        let rain_normalized = normalized_program(rain);
+        let mut info: ParameterInfo = zeroed();
+        assert_eq!(ctrl.getParameterInfo(PROGRAM as i32, &mut info), kResultOk);
+        assert_eq!(info.id, ID_PROGRAM_CHANGE);
+        assert_eq!(info.stepCount, program_steps());
+        assert_ne!(
+            info.flags & ParameterInfo_::ParameterFlags_::kIsProgramChange,
+            0
+        );
+        assert_ne!(info.flags & ParameterInfo_::ParameterFlags_::kIsList, 0);
+        assert_eq!(
+            info.flags & ParameterInfo_::ParameterFlags_::kCanAutomate,
+            0
+        );
+        assert_eq!(
+            ctrl.normalizedParamToPlain(ID_PROGRAM_CHANGE, rain_normalized),
+            rain as f64
+        );
+        assert_eq!(
+            ctrl.plainParamToNormalized(ID_PROGRAM_CHANGE, rain as f64),
+            rain_normalized
+        );
+        let mut text: String128 = zeroed();
+        assert_eq!(
+            ctrl.getParamStringByValue(ID_PROGRAM_CHANGE, rain_normalized, &mut text),
+            kResultOk
+        );
+        assert_eq!(wide_text(&text), "Rain Chain");
+        let mut input = wide("Rain Chain");
+        let mut value = 0.;
+        assert_eq!(
+            ctrl.getParamValueByString(ID_PROGRAM_CHANGE, input.as_mut_ptr(), &mut value),
+            kResultOk
+        );
+        assert_eq!(value, rain_normalized);
+
+        let units = c.cast::<IUnitInfo>().unwrap();
+        assert_eq!(units.getUnitCount(), 1);
+        let mut unit: UnitInfo = zeroed();
+        assert_eq!(units.getUnitInfo(0, &mut unit), kResultOk);
+        assert_eq!(unit.id, kRootUnitId);
+        assert_eq!(unit.programListId, PROGRAM_LIST_ID);
+        assert_eq!(units.getProgramListCount(), 1);
+        let mut list: ProgramListInfo = zeroed();
+        assert_eq!(units.getProgramListInfo(0, &mut list), kResultOk);
+        assert_eq!(list.id, PROGRAM_LIST_ID);
+        assert_eq!(list.programCount, program_count() as i32);
+        let mut name: String128 = zeroed();
+        assert_eq!(
+            units.getProgramName(PROGRAM_LIST_ID, rain as i32, &mut name),
+            kResultOk
+        );
+        assert_eq!(wide_text(&name), "Rain Chain");
+        let mut attribute: String128 = zeroed();
+        assert_eq!(
+            units.getProgramInfo(
+                PROGRAM_LIST_ID,
+                rain as i32,
+                PresetAttributes::kInstrument,
+                &mut attribute
+            ),
+            kResultOk
+        );
+        assert_eq!(wide_text(&attribute), "Synth");
+        assert_eq!(
+            units.hasProgramPitchNames(PROGRAM_LIST_ID, rain as i32),
+            kResultFalse
+        );
+        assert_eq!(units.getSelectedUnit(), kRootUnitId);
+        assert_eq!(units.selectUnit(kRootUnitId), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn program_change_parameter_selects_factory_preset_off_audio() {
+    unsafe {
+        let c = instance();
+        let ctrl = c.cast::<IEditController>().unwrap();
+        let rain = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Rain Chain")
+            .unwrap();
+        let rain_normalized = normalized_program(rain);
+        assert_eq!(
+            ctrl.setParamNormalized(ID_PROGRAM_CHANGE, rain_normalized),
+            kResultOk
+        );
+        assert_eq!(ctrl.getParamNormalized(ID_PROGRAM_CHANGE), rain_normalized);
+        let stream = ComWrapper::new(Stream::new());
+        let ptr = stream.as_com_ref::<IBStream>().unwrap().as_ptr();
+        assert_eq!(c.getState(ptr), kResultOk);
+        let state: serde_json::Value = serde_json::from_slice(&stream.bytes.borrow()).unwrap();
+        assert_eq!(state["params"][PROGRAM], rain_normalized);
+        let patch: serde_json::Value =
+            serde_json::from_str(state["patch"].as_str().unwrap()).unwrap();
+        assert_eq!(patch["preset"], "Rain Chain");
+        assert_eq!(ctrl.setParamNormalized(ID_PROGRAM_CHANGE, 0.), kResultOk);
+        stream.position.set(0);
+        assert_eq!(ctrl.setComponentState(ptr), kResultOk);
+        assert_eq!(ctrl.getParamNormalized(ID_PROGRAM_CHANGE), rain_normalized);
+
+        // A host must not turn the structural program selector into continuous
+        // audio automation. Processor queues for it are ignored so they cannot
+        // corrupt the controller-visible selection or allocate in render.
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 128);
+        static POINTS: &[(i32, f64)] = &[(0, 0.)];
+        let automation = changes(ID_PROGRAM_CHANGE, POINTS);
+        let _ = process_with(&p, null_mut(), automation.as_ptr(), 128);
+        assert_eq!(ctrl.getParamNormalized(ID_PROGRAM_CHANGE), rain_normalized);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
         assert_eq!(c.terminate(), kResultOk);
     }
 }
@@ -945,6 +1079,30 @@ fn parameter_queue_drives_sample_accurate_sustain_and_panic() {
         assert_eq!(c.setActive(0), kResultOk);
         assert_eq!(c.terminate(), kResultOk);
     }
+}
+
+#[test]
+fn automation_flush_preserves_mid_block_control_write_without_queued_point() {
+    let params = std::array::from_fn::<AtomicU64, PARAM_COUNT, _>(|_| AtomicU64::new(0));
+    let index = param_index(ID_OSC1_POS).unwrap();
+    params[index].store(0.2f64.to_bits(), Relaxed);
+    let mut automation = AutomationBlock::new();
+    automation.reset(&params);
+
+    // Simulate the control-thread write arriving after the audio block captured
+    // its initial values. Without a queued host point, the gesture survives and
+    // becomes the next block's baseline.
+    params[index].store(0.8f64.to_bits(), Relaxed);
+    super::processor::flush_automation_params(&params, &automation, 128);
+    assert_eq!(f64::from_bits(params[index].load(Relaxed)), 0.8);
+
+    // Explicit host automation still wins for the block it describes.
+    params[index].store(0.2f64.to_bits(), Relaxed);
+    automation.reset(&params);
+    automation.push(index, 0, 0.9, 128);
+    params[index].store(0.8f64.to_bits(), Relaxed);
+    super::processor::flush_automation_params(&params, &automation, 128);
+    assert_eq!(f64::from_bits(params[index].load(Relaxed)), 0.9);
 }
 
 #[test]
@@ -2016,6 +2174,11 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "performance.all_sound_off",
             "momentary all-sound-off/panic action",
         ),
+        (
+            ID_PROGRAM_CHANGE,
+            "programs.factory",
+            "factory preset selector using control-thread prepared patch replacement",
+        ),
     ];
     let supported_adapter: Vec<_> = adapter_controls
         .iter()
@@ -2088,7 +2251,13 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         "presets": {
             "count": presets::ALL.len(),
             "fingerprint": preset_fingerprint,
-            "factory_default": "Wobble 1/8T"
+            "factory_default": "Wobble 1/8T",
+            "program_list": {
+                "interface": "IUnitInfo",
+                "immutable": true,
+                "parameter_host_id": format!("0x{ID_PROGRAM_CHANGE:08x}"),
+                "selection_model": "control-thread prepared patch replacement; processor automation points ignored"
+            }
         },
         "supported_parameters": {
             "canonical": supported_canonical,

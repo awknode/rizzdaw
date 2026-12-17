@@ -49,6 +49,7 @@ const ID_BEND: ParamID = 0x4647_0103;
 const ID_SUSTAIN: ParamID = 0x4647_0104;
 const ID_ALL_NOTES_OFF: ParamID = 0x4647_0105;
 const ID_PANIC: ParamID = 0x4647_0106;
+const ID_PROGRAM_CHANGE: ParamID = 0x4647_0107;
 
 const WHEEL: usize = 7;
 const PRESSURE: usize = 8;
@@ -56,7 +57,9 @@ const BEND: usize = 9;
 const SUSTAIN: usize = 10;
 const ALL_NOTES_OFF: usize = 11;
 const PANIC: usize = 12;
-const PARAM_COUNT: usize = 13;
+const PROGRAM: usize = 13;
+const PARAM_COUNT: usize = 14;
+const PROGRAM_LIST_ID: ProgramListID = 0;
 const MAX_POINTS: usize = 128;
 const MAX_HOST_EVENTS: usize = 256;
 const MAX_CONTROL_EVENTS: usize = 128;
@@ -76,6 +79,7 @@ const PARAM_IDS: [ParamID; PARAM_COUNT] = [
     ID_SUSTAIN,
     ID_ALL_NOTES_OFF,
     ID_PANIC,
+    ID_PROGRAM_CHANGE,
 ];
 
 fn param_index(id: ParamID) -> Option<usize> {
@@ -106,28 +110,67 @@ fn normalized(index: usize, value: f64) -> f64 {
     }
 }
 
+fn program_count() -> usize {
+    presets::ALL.len()
+}
+
+fn program_steps() -> i32 {
+    program_count().saturating_sub(1) as i32
+}
+
+fn normalized_program(index: usize) -> f64 {
+    if program_count() <= 1 {
+        0.
+    } else {
+        index as f64 / program_steps() as f64
+    }
+}
+
+fn program_index_for_normalized(value: f64) -> usize {
+    if !value.is_finite() || program_count() == 0 {
+        return 0;
+    }
+    ((value.clamp(0., 1.) * program_steps() as f64).round() as usize)
+        .min(program_count().saturating_sub(1))
+}
+
+fn factory_program_index() -> usize {
+    presets::ALL
+        .iter()
+        .position(|preset| preset.name == "Wobble 1/8T")
+        .unwrap_or(0)
+}
+
 fn default_normalized(index: usize) -> f64 {
     match index {
         0..=6 => DESCRIPTORS[index]
             .normalize(f64::from(DESCRIPTORS[index].default))
             .unwrap_or(0.),
         BEND => 0.5,
+        PROGRAM => normalized_program(factory_program_index()),
         _ => 0.,
     }
 }
 
 fn patch_parameters(raw: &str) -> [f64; PARAM_COUNT] {
     let mut values = std::array::from_fn(default_normalized);
-    if let Ok(json) = serde_json::from_str::<serde_json::Value>(raw)
-        && let Some(set) = json.get("set").and_then(|v| v.as_object())
-    {
-        for index in 0..7 {
-            if let Some(value) = set
-                .get(DESCRIPTORS[index].key)
-                .and_then(|v| v.as_f64())
-                .filter(|v| (0.0..=1.0).contains(v))
-            {
-                values[index] = value;
+    if let Ok(json) = serde_json::from_str::<serde_json::Value>(raw) {
+        if let Some(program) = json
+            .get("preset")
+            .and_then(|v| v.as_str())
+            .and_then(|name| presets::ALL.iter().position(|preset| preset.name == name))
+        {
+            values[PROGRAM] = normalized_program(program);
+        }
+        if let Some(set) = json.get("set").and_then(|v| v.as_object()) {
+            for index in 0..7 {
+                if let Some(value) = set
+                    .get(DESCRIPTORS[index].key)
+                    .and_then(|v| v.as_f64())
+                    .filter(|v| (0.0..=1.0).contains(v))
+                {
+                    values[index] = value;
+                }
             }
         }
     }
@@ -578,10 +621,19 @@ impl Plugin {
         if index >= PARAM_COUNT || !(0.0..=1.0).contains(&value) {
             return kInvalidArgument;
         }
-        self.params[index].store(value.to_bits(), Relaxed);
+        let local_value = if index == PROGRAM {
+            let program = program_index_for_normalized(value);
+            if !self.select_factory_preset(presets::ALL[program].name) {
+                return kResultFalse;
+            }
+            normalized_program(program)
+        } else {
+            self.params[index].store(value.to_bits(), Relaxed);
+            value
+        };
         let handler = self.component_handler.lock().unwrap().clone();
         handler.as_ref().map_or(kResultFalse, |handler| unsafe {
-            handler.performEdit(PARAM_IDS[index], value)
+            handler.performEdit(PARAM_IDS[index], local_value)
         })
     }
 
@@ -602,7 +654,13 @@ impl Plugin {
 }
 
 impl Class for Plugin {
-    type Interfaces = (IComponent, IAudioProcessor, IEditController, IMidiMapping);
+    type Interfaces = (
+        IComponent,
+        IAudioProcessor,
+        IEditController,
+        IMidiMapping,
+        IUnitInfo,
+    );
 }
 
 const fn assert_send_sync<T: Send + Sync>() {}

@@ -1,5 +1,23 @@
 use super::*;
 
+pub(super) fn flush_automation_params(
+    params: &[AtomicU64; PARAM_COUNT],
+    automation: &AutomationBlock,
+    frames: i32,
+) {
+    for (index, param) in params.iter().enumerate() {
+        let value = automation.final_value(index, frames);
+        let current = f64::from_bits(param.load(Relaxed));
+        // A control-thread write made while this block was being processed is
+        // the next block's initial value. Do not overwrite it with this block's
+        // stale snapshot. Explicit host automation points still win for the
+        // block they describe.
+        if automation.count[index] > 0 || current == automation.initial[index] {
+            param.store(value.to_bits(), Relaxed);
+        }
+    }
+}
+
 fn push_adapter(render: &mut RenderState, event: AdapterEvent) {
     if render.adapter_events.len() < MAX_HOST_EVENTS {
         render.adapter_events.push(event);
@@ -235,6 +253,12 @@ unsafe fn parse_automation(
             let Some(index) = param_index(queue.getParameterId()) else {
                 continue;
             };
+            if index == PROGRAM {
+                // Program changes are structural patch swaps prepared on the
+                // controller thread. They are intentionally not continuous
+                // audio automation and must never allocate in this callback.
+                continue;
+            }
             for point in 0..queue.getPointCount().min(MAX_POINTS as i32) {
                 let (mut offset, mut value) = (0, 0.);
                 if queue.getPoint(point, &mut offset, &mut value) == kResultOk {
@@ -441,10 +465,7 @@ impl IAudioProcessorTrait for Plugin {
             // process call. Consume that queue without requiring audio buses.
             render.automation.reset(&self.params);
             unsafe { parse_automation(data.inputParameterChanges, &mut render.automation, 0) };
-            for (index, param) in self.params.iter().enumerate() {
-                let value = render.automation.final_value(index, 0);
-                param.store(value.to_bits(), Relaxed);
-            }
+            flush_automation_params(&self.params, &render.automation, 0);
             // Momentary MIDI actions are commands even when their conventionally
             // zero value equals the prior parameter value. Convert them as a
             // notional one-sample control block and retire them immediately;
@@ -542,10 +563,7 @@ impl IAudioProcessorTrait for Plugin {
             right,
             &mut hook,
         );
-        for (index, param) in self.params.iter().enumerate() {
-            let value = render.automation.final_value(index, frames);
-            param.store(value.to_bits(), Relaxed);
-        }
+        flush_automation_params(&self.params, &render.automation, frames);
         render.all_notes_level = render.automation.final_value(ALL_NOTES_OFF, frames) >= 0.5;
         render.panic_level = render.automation.final_value(PANIC, frames) >= 0.5;
         unsafe { (*data.outputs).silenceFlags = 0 };
