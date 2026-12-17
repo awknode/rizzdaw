@@ -34,7 +34,7 @@ struct Point {
 enum Edge {
     Off(usize),
     On(usize, Note),
-    Step(u32, f64, Option<f64>),
+    Step(u32, f64),
 }
 
 #[derive(Default)]
@@ -100,11 +100,11 @@ impl Score {
                 continue;
             }
             let at = map.ticks_to_samples(Ticks(point.tick)).get();
-            let lane = self.steps.entry(point.id).or_default();
-            let previous = lane.last().map(|&(_, value)| value);
-            lane.push((at, point.value));
-            self.edges
-                .push((at, Edge::Step(point.id, point.value, previous)));
+            self.steps
+                .entry(point.id)
+                .or_default()
+                .push((at, point.value));
+            self.edges.push((at, Edge::Step(point.id, point.value)));
         }
     }
 
@@ -266,7 +266,7 @@ impl Player {
                 if i != 0 {
                     let (t, v) = points[i - 1];
                     if jump || t == first {
-                        self.events.parameter(offset, id, v);
+                        self.events.step(offset, id, v);
                     }
                 }
             }
@@ -308,7 +308,7 @@ impl Player {
             }
             let at = offset + (time - first) as u32;
             match edge {
-                Edge::Step(id, v, previous) => self.events.step(at, id, v, previous),
+                Edge::Step(id, v) => self.events.step(at, id, v),
                 Edge::Off(i) => self.release(at, i),
                 Edge::On(i, n) => self.attack(at, i, n),
             }
