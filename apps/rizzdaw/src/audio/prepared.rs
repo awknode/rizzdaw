@@ -7,6 +7,7 @@ type Observed = (PreparedPlayback, bass::Readings);
 
 struct Native {
     document: Arc<Document>,
+    source: Arc<Document>,
     project: PathBuf,
 }
 
@@ -26,7 +27,7 @@ fn verify_native(input: &Arc<Native>) -> Result<forge::Patches, SeekError> {
         }
         if let Some(slot) = track.native_instrument() {
             let patch = host
-                .verify(&input.document, track, slot)
+                .verify(&input.source, track, slot)
                 .ok()
                 .flatten()
                 .ok_or(SeekError::InvalidPlan)?;
@@ -256,6 +257,7 @@ impl Audio {
             .map(|p| {
                 Arc::new(Native {
                     project: p.to_owned(),
+                    source: self.forge_input(&document),
                     document: document.clone(),
                 })
             });

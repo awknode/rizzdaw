@@ -399,6 +399,7 @@ impl Session {
         self.plugins.load(&doc);
         self.library.clear_project();
         self.media.load(&doc, source.as_deref(), &mut self.audio);
+        self.audio.set_forge_paths(None);
         self.audio.rebuild = true;
         self.extensions = Arc::new(ext);
         self.saved_extensions = self.extensions.clone();
@@ -685,7 +686,7 @@ impl Session {
                     }
                 }
             }
-            self.audio.cancel_playback();
+            self.audio.set_forge_paths(Some(&saved.snapshot));
             self.media.rebind_collected(rebind, &self.audio);
         }
         if saved.kind != SaveKind::Autosave {

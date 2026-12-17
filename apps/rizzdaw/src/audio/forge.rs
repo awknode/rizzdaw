@@ -1,6 +1,6 @@
 //! One verifier per desktop session, outside the callback and UI. Only a
 //! modeled slot can start a job; ordinary and opaque projects use the WAV.
-use rizz_core::{DeviceId, Document, TrackId};
+use rizz_core::{DeviceId, Document, MediaId, MediaRef, TrackId};
 use rizz_engine::{DspProcessorFactory, forge_node::Patch};
 use std::{
     collections::HashMap,
@@ -19,12 +19,64 @@ struct Job {
 #[derive(Default)]
 pub(super) struct Verifier {
     job: Option<Job>,
+    saved: HashMap<MediaId, Arc<MediaRef>>,
     // Keep only the completion handle after cancellation. No obsolete
     // document or patch map remains pinned by an idle UI session.
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
+impl super::Audio {
+    // The controller and its history retain the original document. Only
+    // successful Save As / Collect can change the base for subsequent jobs.
+    pub(crate) fn set_forge_paths(&mut self, saved: Option<&Document>) {
+        self.forge.job = None;
+        self.cancel_playback();
+        self.forge.saved.clear();
+        if let Some(doc) = saved {
+            for track in doc.tracks() {
+                if let [clip] = track.clips()
+                    && crate::media::freeze::forge::present(track)
+                    && let Some(media) = doc.media().get(&clip.media())
+                {
+                    self.forge.saved.insert(media.id(), media.clone());
+                }
+            }
+        }
+    }
+
+    pub(crate) fn forge_input(&self, doc: &Arc<Document>) -> Arc<Document> {
+        self.forge.relocated(doc).unwrap_or_else(|| doc.clone())
+    }
+}
+
 impl Verifier {
+    // Keep the original snapshot as the revision/cancellation token. Rebase
+    // only the worker's copy, including a frozen wrapper about to be thawed.
+    // ProjectForge still checks the actual bytes and score on the worker.
+    fn relocated(&self, doc: &Document) -> Option<Arc<Document>> {
+        let mut result = None;
+        for (id, saved) in &self.saved {
+            let Some(current) = doc.media().get(id) else {
+                continue;
+            };
+            if current.content_hash() == saved.content_hash()
+                && (current.path_absolute() != saved.path_absolute()
+                    || current.path_relative() != saved.path_relative())
+            {
+                let media = (**current)
+                    .clone()
+                    .with_path_absolute(saved.path_absolute())
+                    .with_path_relative(saved.path_relative().map(str::to_owned));
+                result = Some(
+                    result
+                        .unwrap_or_else(|| doc.clone())
+                        .with_media(Arc::new(media)),
+                );
+            }
+        }
+        result.map(Arc::new)
+    }
+
     /// Never queue a second disk scan behind an obsolete edit. Retain the
     /// worker handle until it exits, discard stale results and then
     /// verify the most recent document and project-relative media base.
@@ -56,6 +108,7 @@ impl Verifier {
         }
         let snapshot = Arc::new(doc.clone());
         let input = snapshot.clone();
+        let relocated = self.relocated(doc);
         let path = project.to_owned();
         let (tx, result) = mpsc::sync_channel(1);
         let worker = std::thread::Builder::new()
@@ -65,14 +118,15 @@ impl Verifier {
                 let host =
                     rizzdaw_cli::forge::ProjectForge::new(&path, &rizz_persist::NoCodec, &dsp);
                 let mut verified = Patches::new();
-                for track in input.tracks() {
+                let source = relocated.as_deref().unwrap_or(&input);
+                for track in source.tracks() {
                     // A replaced or dropped session cannot interrupt a file
                     // read, but must not start another after that read ends.
                     if Arc::strong_count(&input) == 1 {
                         return;
                     }
                     if let Some(slot) = track.native_instrument().filter(|s| s.enabled)
-                        && let Ok(Some(patch)) = host.verify(&input, track, slot)
+                        && let Ok(Some(patch)) = host.verify(source, track, slot)
                     {
                         verified.insert(slot.id, (track.id(), patch));
                     }
