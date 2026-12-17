@@ -98,16 +98,20 @@ impl Rig {
         }
     }
 
-    fn replace(&mut self) {
+    fn switch_before_callback(&mut self, rate: u32) {
         self.audio
             .io
             .open(AudioSettings {
-                sample_rate: Some(44_100),
+                sample_rate: Some(rate),
                 ..Default::default()
             })
             .unwrap();
         assert!(self.audio.poll(&self.doc).unwrap());
         self.audio.flush(&self.doc, &self.host).unwrap();
+    }
+
+    fn replace(&mut self) {
+        self.switch_before_callback(44_100);
         self.wait_for_preparation();
         self.backend.render(256).unwrap();
         assert_eq!(self.audio.status().sample_rate, 44_100);
@@ -198,6 +202,42 @@ fn replacement_advances_from_rolling_cursor_not_last_seek() {
     rig.backend.render(400).unwrap();
     rig.stays_stopped();
     assert_eq!(rig.audio.status().position_samples, 22_050);
+}
+
+#[test]
+fn replacement_twice_before_callback_keeps_stop_anchor() {
+    let mut rig = Rig::rolling_from(Ticks(960));
+    rig.switch_before_callback(44_100);
+    rig.switch_before_callback(48_000);
+    rig.backend.render(256).unwrap();
+    assert!(rig.audio.status().playing);
+    assert_eq!(rig.audio.status().position_samples, 24_800 + 256);
+    rig.submit(TransportCmd::Stop);
+    rig.backend.render(400).unwrap();
+    rig.stays_stopped();
+    assert_eq!(rig.audio.status().position_samples, 24_000);
+}
+
+#[test]
+fn replacement_twice_honors_intervening_stop_or_seek() {
+    for cmd in [TransportCmd::Stop, TransportCmd::Seek(Ticks(480))] {
+        let mut rig = Rig::rolling_from(Ticks(960));
+        rig.switch_before_callback(44_100);
+        rig.submit(cmd);
+        rig.switch_before_callback(48_000);
+        rig.backend.render(256).unwrap();
+        if cmd == TransportCmd::Stop {
+            rig.stays_stopped();
+            assert_eq!(rig.audio.status().position_samples, 24_000);
+        } else {
+            assert!(rig.audio.status().playing);
+            assert_eq!(rig.audio.status().position_samples, 12_000 + 256);
+            rig.submit(TransportCmd::Stop);
+            rig.backend.render(400).unwrap();
+            rig.stays_stopped();
+            assert_eq!(rig.audio.status().position_samples, 12_000);
+        }
+    }
 }
 
 #[test]

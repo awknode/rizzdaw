@@ -480,13 +480,28 @@ impl Engine {
             })
         };
         let mut seek = t.pending_seek;
+        // The automatic Seek + Play may still be queued on an intermediate
+        // driver. Only that first matching Seek can reuse the old Stop point.
+        let mut inherited = t
+            .rate_resume
+            .filter(|&(cursor, _)| seek.is_none_or(|tick| tick == cursor));
         let mut playing = t.pending_play || (t.playing && !t.stopping);
         for _ in 0..self.cmds.slots() {
             let Ok((_, cmd)) = self.cmds.pop() else { break };
             match cmd {
                 TransportCmd::Play => playing = true,
-                TransportCmd::Stop => playing = false,
-                TransportCmd::Seek(tick) => seek = Some(tick),
+                TransportCmd::Stop => {
+                    if let Some((_, start)) = inherited.take()
+                        && playing
+                    {
+                        seek = Some(start);
+                    }
+                    playing = false;
+                }
+                TransportCmd::Seek(tick) => {
+                    inherited = inherited.filter(|&(cursor, _)| seek.is_none() && tick == cursor);
+                    seek = Some(tick);
+                }
                 TransportCmd::SetLoop(..) => {}
             }
         }
@@ -501,9 +516,9 @@ impl Engine {
         let resume = playing && !self.faulted;
         if resume && t.playing && seek.is_none() {
             replacement.transport.rate_resume = Some((cursor, tick_at(t.play_start)));
-        } else if self.active.is_none() && seek.is_none() {
-            // Another device was selected before the UI installed a plan.
-            replacement.transport.rate_resume = t.rate_resume;
+        } else if !self.faulted && (resume || seek.is_none()) {
+            // Also covers replacement while the UI still owns the resume pair.
+            replacement.transport.rate_resume = inherited;
         }
         (cursor, resume)
     }
