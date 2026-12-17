@@ -241,11 +241,10 @@ impl PortBuffers {
                     1 => key.map(|(left, right)| if ch == 0 { left } else { right }),
                     _ => None,
                 };
-                if let Some(data) = src.and_then(|s| s.get(offset..offset + n)) {
-                    buf[..n].copy_from_slice(data);
-                } else {
-                    buf[..n].fill(0.);
-                }
+                let data = src.and_then(|s| s.get(offset..)).unwrap_or_default();
+                let copied = data.len().min(n);
+                buf[..copied].copy_from_slice(&data[..copied]);
+                buf[copied..n].fill(0.);
             }
         }
         let mut audio = self
@@ -380,7 +379,7 @@ impl ClapProcessor {
 
         let ok = !self.flags.ports_invalid.load(Ordering::Acquire)
             && match audio.ensure_processing_started() {
-                Ok(started) => {
+                Ok(started) if !self.flags.ports_invalid.load(Ordering::Acquire) => {
                     let input_audio = in_bufs.keyed_input(n, inputs.main, offset, inputs.key);
                     let mut output_audio = out_bufs.output(n);
                     let list = EventList(ev_list, timeline);
@@ -400,8 +399,9 @@ impl ClapProcessor {
                             transport.as_ref(),
                         )
                         .is_ok()
+                        && !self.flags.ports_invalid.load(Ordering::Acquire)
                 }
-                Err(_) => false,
+                _ => false,
             };
         // Release the slots only after a successful call. On failure the
         // uncommitted chunk stays queued for retry or inactive flush.
