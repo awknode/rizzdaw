@@ -570,6 +570,9 @@ pub struct ForgeNode {
     lanes: [Vec<CompiledNote>; SLOTS],
     edges: Vec<Edge>,
     compatibility: u64,
+    transport_anchor_sample: i64,
+    transport_anchor_tick: f64,
+    transport_anchor_valid: bool,
     state: Box<State>,
 }
 
@@ -699,6 +702,9 @@ impl ForgeNode {
             lanes,
             edges,
             compatibility: key.finish(),
+            transport_anchor_sample: 0,
+            transport_anchor_tick: 0.,
+            transport_anchor_valid: false,
             state,
         })
     }
@@ -721,11 +727,43 @@ impl ForgeNode {
     /// score nodes keep their plan map because lanes and automation were
     /// resolved from it off-thread.
     pub fn set_live_tempo(&mut self, bpm: f64) {
+        if !self.live_transport_eligible() {
+            return;
+        }
         if let Ok(tempo) = rizz_core::TempoBpm::new(bpm)
             && tempo != self.map.tempo()
             && let Ok(map) = ConstantTempoMap::new(tempo, self.map.sample_rate())
         {
             self.map = map;
+        }
+    }
+
+    /// Anchor live musical time to an authoritative host transport position.
+    /// `musical_position` is in quarter notes at `sample_position`. Reanchoring
+    /// each host block preserves the project grid across tempo changes without
+    /// accumulating floating-point transport drift.
+    pub fn set_live_transport(&mut self, bpm: f64, sample_position: i64, musical_position: f64) {
+        if !self.live_transport_eligible() || !musical_position.is_finite() {
+            return;
+        }
+        self.set_live_tempo(bpm);
+        self.transport_anchor_sample = sample_position;
+        self.transport_anchor_tick = musical_position * 960.;
+        self.transport_anchor_valid = true;
+    }
+
+    fn live_transport_eligible(&self) -> bool {
+        self.edges.is_empty() && self.automation.is_empty()
+    }
+
+    fn live_tick(&self, sample: i64) -> f64 {
+        let rate = f64::from(self.map.sample_rate());
+        let scale = self.map.tempo().get() * 960. / (60. * rate);
+        if self.transport_anchor_valid {
+            self.transport_anchor_tick
+                + (sample as f64 - self.transport_anchor_sample as f64) * scale
+        } else {
+            sample as f64 * scale
         }
     }
 }
@@ -943,7 +981,7 @@ impl ForgeNode {
                 // transport conversion rather than a raw frame number so the
                 // deterministic per-note seed remains musical and follows
                 // host tempo instead of changing units with sample rate.
-                let note_tick = self.map.samples_to_ticks(rizz_core::Samples(at)).get();
+                let note_tick = self.live_tick(at).round() as i64;
                 self.state
                     .voices
                     .on(lane, Seed { note_tick, key }, velocity)
@@ -987,7 +1025,7 @@ impl ForgeNode {
                 absolute: sample,
                 sample_rate: rate,
             }),
-            tick: sample as f64 * bpm * 960. / (60. * f64::from(rate)),
+            tick: self.live_tick(sample),
             bpm,
             pattern: None,
             voice_start: 0,
@@ -1315,7 +1353,7 @@ impl ForgeNode {
                 self.live_gate(event.gate, at, hooks);
                 live += 1;
             }
-            if at < 0 {
+            if at < 0 && chase_jumps {
                 self.state.next = Some(-1);
                 self.state.last = [0.; 2];
                 continue;
@@ -1513,10 +1551,81 @@ mod tests {
         let mut right = vec![0.; 128];
         node.render_live(&positions, &on, &mut left, &mut right, &mut ());
         assert!(node.state.slots[0].id.is_some());
+        assert!(left.iter().chain(&right).any(|x| x.abs() > 0.001));
 
         let positions: Vec<_> = (0..128).collect();
         node.render_live(&positions, &[], &mut left, &mut right, &mut ());
         assert!(left.iter().chain(&right).any(|x| x.abs() > 0.001));
+    }
+
+    #[test]
+    fn live_gates_crossing_project_zero_are_block_independent() {
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let positions: Vec<_> = (-64..64).collect();
+        let on = [LiveEvent {
+            sample: 1,
+            gate: LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: 1.,
+            },
+        }];
+        let render = |split: bool| {
+            let mut node = ForgeNode::prepare(map, Patch::wobble(), &[]).unwrap();
+            let mut left = vec![0.; 128];
+            let mut right = vec![0.; 128];
+            if split {
+                node.render_live(
+                    &positions[..64],
+                    &on,
+                    &mut left[..64],
+                    &mut right[..64],
+                    &mut (),
+                );
+                node.render_live(
+                    &positions[64..],
+                    &[],
+                    &mut left[64..],
+                    &mut right[64..],
+                    &mut (),
+                );
+            } else {
+                node.render_live(&positions, &on, &mut left, &mut right, &mut ());
+            }
+            (left, right)
+        };
+        let wide = render(false);
+        assert!(wide.0.iter().chain(&wide.1).any(|x| x.abs() > 0.001));
+        assert_eq!(render(true), wide);
+    }
+
+    #[test]
+    fn live_transport_anchor_integrates_tempo_changes() {
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let mut node = ForgeNode::prepare(map, Patch::wobble(), &[]).unwrap();
+        node.set_live_transport(240., 48000, 1.0);
+        assert!((node.live_tick(48000) - 960.).abs() < 1e-9);
+        assert!((node.live_tick(49000) - 1040.).abs() < 1e-9);
+        node.set_live_transport(120., 49000, 1.0833333333333333);
+        assert!((node.live_tick(50000) - 1080.).abs() < 1e-6);
+    }
+
+    #[test]
+    fn compiled_score_nodes_keep_their_plan_tempo_map() {
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let note = CompiledNote {
+            start: 0,
+            off: 100,
+            lane: 0,
+            key: 60,
+            velocity: 100,
+            note_tick: 0,
+        };
+        let mut node = ForgeNode::prepare(map, Patch::wobble(), &[note]).unwrap();
+        node.set_live_tempo(240.);
+        node.set_live_transport(240., 0, 0.);
+        assert_eq!(node.map.tempo(), TempoBpm::DEFAULT);
+        assert!(!node.transport_anchor_valid);
     }
 
     #[test]

@@ -1257,6 +1257,49 @@ fn host_project_position_matches_shared_transport_bit_exactly() {
     }
 }
 
+#[test]
+fn host_musical_position_anchors_tempo_synced_modulation() {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 512);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let mut context: ProcessContext = zeroed();
+        context.state = ProcessContext_::StatesAndFlags_::kPlaying
+            | ProcessContext_::StatesAndFlags_::kTempoValid
+            | ProcessContext_::StatesAndFlags_::kProjectTimeMusicValid;
+        context.sampleRate = 48000.;
+        context.projectTimeSamples = 48000;
+        context.projectTimeMusic = 1.;
+        context.tempo = 240.;
+        let plugin = process_with_context(&p, on.as_ptr(), 512, &mut context);
+
+        let mut banks = RecipeBanks::default();
+        let patch = banks.bind(&factory_patch()).unwrap();
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+        node.set_live_transport(240., 48000, 1.);
+        let positions: Vec<_> = (48000..48512).collect();
+        let events = [LiveEvent {
+            sample: 1,
+            gate: LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: 1.,
+            },
+        }];
+        let mut left = vec![0.; 512];
+        let mut right = vec![0.; 512];
+        node.render_live(&positions, &events, &mut left, &mut right, &mut ());
+        assert_eq!(plugin, (left, right));
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
 fn fingerprint(parts: impl IntoIterator<Item = String>) -> String {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for part in parts {

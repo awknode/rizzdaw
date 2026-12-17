@@ -501,12 +501,6 @@ impl IAudioProcessorTrait for Plugin {
         render.merge_and_convert(frames);
 
         let context = unsafe { data.processContext.as_ref() };
-        if let Some(context) = context
-            && context.state & ProcessContext_::StatesAndFlags_::kTempoValid as u32 != 0
-            && let Some(node) = &mut render.node
-        {
-            node.set_live_tempo(context.tempo);
-        }
         let playing = context
             .is_some_and(|c| c.state & ProcessContext_::StatesAndFlags_::kPlaying as u32 != 0);
         let base = if playing {
@@ -514,6 +508,19 @@ impl IAudioProcessorTrait for Plugin {
         } else {
             render.frame
         };
+        if let Some(context) = context
+            && context.state & ProcessContext_::StatesAndFlags_::kTempoValid as u32 != 0
+            && let Some(node) = &mut render.node
+        {
+            if playing
+                && context.state & ProcessContext_::StatesAndFlags_::kProjectTimeMusicValid as u32
+                    != 0
+            {
+                node.set_live_transport(context.tempo, base, context.projectTimeMusic);
+            } else {
+                node.set_live_tempo(context.tempo);
+            }
+        }
         for (index, position) in render.positions[..len].iter_mut().enumerate() {
             *position = base + index as i64;
         }
