@@ -15,6 +15,7 @@ LIVE = ('filter1.cutoff', 'filter2.cutoff', 'osc1.pos', 'osc2.pos',
         'osc1.level', 'osc2.level', 'glide.time')
 PERFORMANCE = ('performance.wheel', 'performance.pressure', 'performance.bend',
                'performance.sustain', 'performance.all_notes_off', 'performance.all_sound_off')
+ADAPTER = PERFORMANCE + ('programs.factory',)
 MATRIX = (
     ('Wobble 1/8T', 60, 1.0, 48000),
     ('Floor Pillow', 36, 0.75, 44100),
@@ -36,6 +37,11 @@ RUNTIME = {
     'live_note_seed_integrates_anchored_tempo_changes',
 }
 REQUIRED = {
+    'factory_program_parameter_and_unit_info_expose_canonical_presets',
+    'program_change_parameter_selects_factory_preset_off_audio',
+    'automation_flush_preserves_mid_block_control_write_without_queued_point',
+    'editor_gesture_drives_rendered_osc1_pos_bit_exactly',
+    'editor_host_queue_overrides_gesture_from_queued_point',
     'editor_binding_forwards_osc1_pos_gestures_to_host_handler',
     'editor_preset_selection_uses_canonical_patch_and_prepared_handoff',
     'external_pluginval_validation_when_configured',
@@ -126,6 +132,13 @@ def validate_report(report, revision):
         require(re.fullmatch('[0-9a-f]{16}', report[section]['fingerprint']), section)
     require(registry['count'] == 394 and report['presets']['count'] == 128,
             'Review descriptor or preset inventory change')
+    programs = report['presets']['program_list']
+    require(report['presets']['factory_default'] == 'Wobble 1/8T' and
+            programs['interface'] == 'IUnitInfo' and programs['immutable'] is True and
+            programs['parameter_host_id'] == '0x46470107' and
+            programs['selection_model'] == ('control-thread prepared patch replacement; '
+                                            'processor automation points ignored'),
+            'Review factory program binding or selection semantics')
     audio = report['audio_comparisons']
     require(any(row['name'] == 'factory_wobble_live_note_48k' and row['frames'] == 512
                 and (row['preset'], row['key'], row['velocity'], row['sample_rate']) == MATRIX[0]
@@ -146,7 +159,7 @@ def validate_report(report, revision):
             len({row['key'] for row in unsupported} | set(LIVE)) == registry['count'] and
             all(row['status'] == 'unsupported' and row['reason'] for row in unsupported),
             'Unaccounted or duplicate registry entries')
-    for group, keys, start in [('canonical', LIVE, 0x46470001), ('adapter', PERFORMANCE, 0x46470101)]:
+    for group, keys, start in [('canonical', LIVE, 0x46470001), ('adapter', ADAPTER, 0x46470101)]:
         expected = {f'0x{start + i:08x}': key for i, key in enumerate(keys)}
         rows = supported[group]
         actual = {row['host_id']: row['key'] for row in rows if row['status'] == 'active'}
