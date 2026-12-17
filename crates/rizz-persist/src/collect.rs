@@ -163,6 +163,51 @@ pub fn collect_and_save(
     source_project_file: Option<&Path>,
     options: &SaveOptions,
 ) -> Result<(Arc<Document>, CollectReport), CollectError> {
+    collect_checked(
+        doc,
+        ext,
+        codec,
+        project_file,
+        source_project_file,
+        options,
+        |_| Ok(()),
+    )
+}
+
+/// Like [`collect_and_save`], with the same final origin check and commit
+/// lock as [`crate::save::save_atomic_guarded`], after media verification.
+///
+/// # Errors
+/// As for [`collect_and_save`], including a busy destination or stale origin.
+pub fn collect_and_save_guarded(
+    doc: &Document,
+    ext: &Extensions,
+    codec: &dyn ParamCodec,
+    project_file: &Path,
+    source_project_file: Option<&Path>,
+    options: &SaveOptions,
+    check: impl FnOnce(String) -> bool,
+) -> Result<(Arc<Document>, CollectReport), CollectError> {
+    collect_checked(
+        doc,
+        ext,
+        codec,
+        project_file,
+        source_project_file,
+        options,
+        |bytes| crate::save::guard_commit(project_file, bytes, check),
+    )
+}
+
+fn collect_checked<G>(
+    doc: &Document,
+    ext: &Extensions,
+    codec: &dyn ParamCodec,
+    project_file: &Path,
+    source_project_file: Option<&Path>,
+    options: &SaveOptions,
+    before_replace: impl FnOnce(&[u8]) -> Result<G, SaveError>,
+) -> Result<(Arc<Document>, CollectReport), CollectError> {
     // Preflight every source before creating anything. Neither an existing
     // but stale absolute path nor a changed relative one is authoritative.
     let mut sources = Vec::with_capacity(doc.media().len());
@@ -247,7 +292,7 @@ pub fn collect_and_save(
     }
 
     let out = Arc::new(out);
-    let saved = save_atomic_checked(project_file, &out, ext, codec, options, |_| {
+    let saved = save_atomic_checked(project_file, &out, ext, codec, options, |bytes| {
         // Re-read the actual destinations, including reused files, after
         // project verification and immediately before replacing the target.
         for m in out.media().values() {
@@ -257,7 +302,7 @@ pub fn collect_and_save(
                 cleanup_error: None,
             })?;
         }
-        Ok(())
+        before_replace(bytes)
     })?;
     Ok((
         out,

@@ -280,15 +280,84 @@ pub fn save_atomic(
     save_atomic_checked(target, doc, ext, codec, opts, |_| Ok(()))
 }
 
-/// Run a last check on the verified generation before (and never after)
-/// committing it. Used by Collect to recheck the actual delivered files.
-pub(crate) fn save_atomic_checked(
+// Lock a stable name, not the inode about to be replaced. In particular a
+// second writer may already have opened that inode before our rename.
+#[cfg(unix)]
+fn commit_lock(target: &Path) -> std::io::Result<fs::File> {
+    // Serialize only the final check + rename in this directory. Waiting
+    // here on the worker lets unrelated siblings in the same folder save.
+    let dir = fs::File::open(crate::paths::project_dir(target))?;
+    dir.lock()?;
+    Ok(dir)
+}
+
+#[cfg(windows)]
+fn commit_lock(target: &Path) -> std::io::Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // Windows byte-range locks on the original would block re-reading it.
+    // Reserve a sibling exclusively, removed by the OS even on process death.
+    const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+    let mut name = target.as_os_str().to_owned();
+    name.push(".rizz-commit");
+    fs::File::options()
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+        .open(name)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn commit_lock(_: &Path) -> std::io::Result<fs::File> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+/// Final check for cooperating project writers. The callback receives the
+/// staged file's BLAKE3 hex digest so the next save need not trust a re-read
+/// of the destination after releasing the lock. Return false to abort.
+///
+/// # Errors
+/// As for [`save_atomic`], including a busy destination or stale origin.
+pub fn save_atomic_guarded(
     target: &Path,
     doc: &Document,
     ext: &Extensions,
     codec: &dyn ParamCodec,
     opts: &SaveOptions,
-    before_replace: impl FnOnce(&[u8]) -> Result<(), SaveError>,
+    check: impl FnOnce(String) -> bool,
+) -> Result<SaveOutcome, SaveError> {
+    save_atomic_checked(target, doc, ext, codec, opts, |bytes| {
+        guard_commit(target, bytes, check)
+    })
+}
+
+pub(crate) fn guard_commit(
+    target: &Path,
+    bytes: &[u8],
+    check: impl FnOnce(String) -> bool,
+) -> Result<fs::File, SaveError> {
+    let digest = blake3::hash(bytes).to_string();
+    let lock = commit_lock(target).map_err(|e| SaveError::io(SaveStep::Replace, &e))?;
+    if !check(digest) {
+        return Err(SaveError::new(
+            SaveStep::Replace,
+            SaveErrorKind::Io(
+                "The original project changed or is unavailable. Use Save As.".into(),
+            ),
+        ));
+    }
+    Ok(lock)
+}
+
+/// Run a last check on the verified generation and hold the returned guard
+/// through replacement. Collect verifies the delivered files before locking.
+pub(crate) fn save_atomic_checked<G>(
+    target: &Path,
+    doc: &Document,
+    ext: &Extensions,
+    codec: &dyn ParamCodec,
+    opts: &SaveOptions,
+    before_replace: impl FnOnce(&[u8]) -> Result<G, SaveError>,
 ) -> Result<SaveOutcome, SaveError> {
     let format = opts.format.unwrap_or_else(|| FileFormat::from_path(target));
 
@@ -345,10 +414,11 @@ pub(crate) fn save_atomic_checked(
 
         verify(&temp, doc, ext, &expected, codec)?;
         check_fault(opts, SaveStep::Verify)?;
-        before_replace(&bytes)?;
+        let guard = before_replace(&bytes)?;
 
         // 6. Atomic replace (rename replaces existing files on Windows too).
         fs::rename(&temp, target).map_err(|e| SaveError::io(SaveStep::Replace, &e))?;
+        drop(guard);
         // 7. Sync the directory (best effort; the save already succeeded).
         Ok::<_, SaveError>(sync_dir(target))
     })();

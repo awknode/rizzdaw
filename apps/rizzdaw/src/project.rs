@@ -16,7 +16,7 @@ use rizz_persist::paths::{
 };
 use rizz_persist::{
     AutosavePolicy, Extensions, FileFormat, LoadedProject, ParamCodec, SaveOptions,
-    collect_and_save, open_project, save_atomic,
+    collect::collect_and_save_guarded, open_project, save::save_atomic_guarded, save_atomic,
 };
 use rizz_ui::LayoutState;
 use serde::{Deserialize, Serialize};
@@ -378,10 +378,9 @@ impl Snapshot {
         if kind != SaveKind::Autosave {
             protect_inputs(&doc, &target, source.as_deref())?;
         }
-        if matches!(kind, SaveKind::Project | SaveKind::Collect)
-            && source.as_ref() == Some(&target)
-            && !recovery.origin_matches(&target)
-        {
+        let same_origin = matches!(kind, SaveKind::Project | SaveKind::Collect)
+            && source.as_ref() == Some(&target);
+        if same_origin && !recovery.origin_matches(&target) {
             return Err("The original project changed or is unavailable. Use Save As.".into());
         }
         #[cfg(test)]
@@ -390,6 +389,19 @@ impl Snapshot {
         }
         let dsp = rizz_engine::DspProcessorFactory::new();
         let codec = forge::Writer::new(&doc, &target, &dsp);
+        let mut origin_hash = None;
+        // The early check avoids unnecessary copying; only the check under
+        // the commit lock authorizes replacing this editor's original file.
+        // Explicit Save As still participates in the lock without requiring
+        // the destination to match the source.
+        let check = |digest| {
+            if matches!(kind, SaveKind::Project | SaveKind::Collect) {
+                origin_hash = Some(digest);
+            }
+            !same_origin
+                || (canonical_path(&target).is_ok_and(|p| p == target)
+                    && recovery.origin_matches(&target))
+        };
         let path = match kind {
             SaveKind::Project | SaveKind::Json => {
                 let format = if kind == SaveKind::Json {
@@ -399,24 +411,26 @@ impl Snapshot {
                 };
                 let verified = with_verified_media_paths(&doc, source.as_deref());
                 doc = Arc::new(with_relative_paths(&verified, &target));
-                save_atomic(
+                save_atomic_guarded(
                     &target,
                     &doc,
                     &ext,
                     &codec,
                     &SaveOptions::with_format(format),
+                    check,
                 )
                 .map_err(|e| e.to_string())?
                 .path
             }
             SaveKind::Collect => {
-                let (updated, report) = collect_and_save(
+                let (updated, report) = collect_and_save_guarded(
                     &doc,
                     &ext,
                     &codec,
                     &target,
                     source.as_deref(),
                     &SaveOptions::with_format(FileFormat::Rizz),
+                    check,
                 )
                 .map_err(|e| e.to_string())?;
                 doc = updated;
@@ -450,12 +464,9 @@ impl Snapshot {
                     .map_err(|e| e.to_string())?
             }
         };
-        let origin_hash = if matches!(kind, SaveKind::Project | SaveKind::Collect) {
+        if matches!(kind, SaveKind::Project | SaveKind::Collect) {
             recovery.clear();
-            rizz_persist::paths::hash_file(&path).ok()
-        } else {
-            None
-        };
+        }
         Ok(Saved {
             path,
             origin_hash,
