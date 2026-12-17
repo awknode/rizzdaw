@@ -24,6 +24,8 @@ fn resolved_intent_survives_refusal_and_tracks_master_moves() {
     let source = p.add_track(track(vec![]));
     let other = p.add_track(track(vec![]));
     let ordinary = p.compile(128);
+    assert!(!ordinary.plugin_key_requested(slot.id()));
+    assert_eq!(ordinary.plugin_checkout_error(slot.id()), None);
     let keyed = |source, tap| {
         Patch {
             device_keys: vec![DeviceKey {
@@ -41,6 +43,10 @@ fn resolved_intent_survives_refusal_and_tracks_master_moves() {
     assert_eq!(plugin_key_changes(&ordinary, &p.doc).unwrap(), vec![id]);
     // The generic provider refuses the auxiliary, but owns a live processor.
     let refused = p.compile(128);
+    assert!(refused.plugin_key_requested(slot.id()));
+    assert_eq!(refused.device_available(slot.id()), Some(true));
+    assert!(refused.device_key_refusal(slot.id()).is_some());
+    assert_eq!(refused.plugin_checkout_error(slot.id()), None);
     assert!(plugin_key_changes(&refused, &p.doc).unwrap().is_empty());
     for (src, tap) in [(source, Tap::PostFader), (other, Tap::PreFader)] {
         p.replace_track(keyed(src, tap));
@@ -62,6 +68,43 @@ fn resolved_intent_survives_refusal_and_tracks_master_moves() {
         plugin_key_changes(&master_plan, &requested).unwrap(),
         vec![id]
     );
+}
+
+#[test]
+fn checkout_error_is_distinct_from_key_refusal_and_builtin_routing() {
+    let mut p = Proj::new();
+    let source = p.add_track(track(vec![]));
+    let missing = Arc::new(plugin_slot("missing"));
+    let builtin = Arc::new(common::builtin(rizz_core::BuiltinKind::Compressor));
+    let owner = track(vec![]).with_devices(vec![missing.clone(), builtin.clone()]);
+    p.add_track(owner.clone());
+    let ordinary = p.compile(128);
+    let id = missing.id();
+    assert!(!ordinary.plugin_key_requested(id));
+    let reason = ordinary.plugin_checkout_error(id).unwrap();
+    assert!(!reason.is_empty());
+
+    let patch = Patch {
+        device_keys: [id, builtin.id()]
+            .map(|device| DeviceKey {
+                device,
+                source,
+                tap: Tap::PreFader,
+            })
+            .to_vec(),
+        ..Default::default()
+    };
+    p.replace_track(patch.apply(&owner).unwrap());
+    let keyed = p.compile(128);
+    assert!(keyed.plugin_key_requested(id));
+    assert_eq!(keyed.device_available(id), Some(false));
+    assert_eq!(keyed.plugin_checkout_error(id), Some(reason));
+    assert_eq!(keyed.device_key_refusal(id), None);
+    assert!(keyed.device_key_peak(builtin.id()).is_some());
+    for other in [builtin.id(), rizz_core::DeviceId::new()] {
+        assert!(!keyed.plugin_key_requested(other));
+        assert_eq!(keyed.plugin_checkout_error(other), None);
+    }
 }
 
 #[test]

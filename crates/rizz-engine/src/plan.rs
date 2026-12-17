@@ -279,6 +279,8 @@ pub(crate) struct DeviceInfo {
     pub(crate) key_peak: Option<Box<crate::key_peak::KeyPeak>>,
     /// Keep the negotiated fallback visible on pre-linked successor plans.
     pub(crate) key_refusal: Option<Arc<str>>,
+    // Unavailable slots have no processor to carry. Recompute on each checkout.
+    plugin_checkout_error: Option<String>,
     pub(crate) enabled: bool,
     pub(crate) latency: u32,
     pub(crate) has_instance: bool,
@@ -679,6 +681,21 @@ impl RenderPlan {
     #[must_use]
     pub fn device_key_refusal(&self, id: DeviceId) -> Option<&str> {
         self.device(id)?.key_refusal.as_deref()
+    }
+
+    /// Why this plugin was unavailable and compiled as a pass-through.
+    /// A successful unkeyed fallback has only a [`Self::device_key_refusal`].
+    #[must_use]
+    pub fn plugin_checkout_error(&self, id: DeviceId) -> Option<&str> {
+        self.device(id)?.plugin_checkout_error.as_deref()
+    }
+
+    /// Whether the resolved layout requested a plugin key, even if checkout
+    /// failed or the plugin fell back to processing only its main inputs.
+    #[must_use]
+    pub fn plugin_key_requested(&self, id: DeviceId) -> bool {
+        self.device(id)
+            .is_some_and(|d| matches!(d.sig, DeviceSig::Plugin { keyed: true, .. }))
     }
 
     /// The device's parameter table (empty for plugins and unavailable devices).
@@ -1738,6 +1755,7 @@ impl Compiler<'_> {
         });
 
         let mut key_refusal = carried.and_then(|d| d.key_refusal.clone());
+        let mut plugin_checkout_error = None;
         let (proc, latency, descs, params, has_instance) = if let Some(prev) = carried {
             let draft = draft_params_for(prev.descs);
             (
@@ -1860,9 +1878,10 @@ impl Compiler<'_> {
                             CompileIssueKind::DeviceUnavailable,
                             format!(
                                 "plugin \"{plugin_name}\" ({plugin_id}) is unavailable: \
-                                 {why}; it passes audio through"
+                                  {why}; it passes audio through"
                             ),
                         );
+                        plugin_checkout_error = Some(why);
                         (None, 0, &[][..], Arc::new(ParamBlock::new(0)), false)
                     }
                 },
@@ -1895,6 +1914,7 @@ impl Compiler<'_> {
                 crush_owner,
                 key_peak: None,
                 key_refusal,
+                plugin_checkout_error,
                 enabled: slot.enabled(),
                 latency,
                 has_instance,
