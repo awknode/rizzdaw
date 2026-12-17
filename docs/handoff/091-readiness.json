@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-17T19:18:28Z",
+    "generated_utc": "2026-12-17T19:58:50Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": null,
@@ -164,7 +164,7 @@
       "title": "Windows combined Rune integration branch",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "branch_revision": "task/windows-rune-nl1 \u00b7 5b9f46a3e8facb5179913a9ed7011530ae92d753",
+      "branch_revision": "task/windows-rune-nl1 \u00b7 70929f6aad7bcaad0995f3bd1302e1b260cbaf1c",
       "include_decision": "Pending; frontend and candidate revision not selected",
       "evidence": [
         {
@@ -176,6 +176,21 @@
           "label": "Rune branch integrated in ownership map",
           "type": "repository",
           "url": "https://github.com/mojomast/rizzdaw/blob/task/091-team-handoff/docs/handoff/091-ownership.md"
+        },
+        {
+          "label": "arrange focus-budget remediation commit",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/commit/70929f6aad7bcaad0995f3bd1302e1b260cbaf1c"
+        },
+        {
+          "label": "native Windows verification results",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/blob/70929f6aad7bcaad0995f3bd1302e1b260cbaf1c/docs/handoff/nl1-windows-verification-results.md"
+        },
+        {
+          "label": "Rune focus-budget static analysis",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/blob/70929f6aad7bcaad0995f3bd1302e1b260cbaf1c/docs/evidence/nl1-windows/rune-focus-budget-analysis.md"
         }
       ]
     },
@@ -259,7 +274,7 @@
       "title": "Independent Forge VST3 adapter",
       "status": "in_progress",
       "owner": "Forge Plugin Agent",
-      "branch_revision": "task/forge-plugin \u00b7 993188038bd6e1fd5c6608897a7f63f7b0e0e713",
+      "branch_revision": "task/forge-plugin \u00b7 fb6638705d4abb16f6aa50668c73f6fef87a1f18",
       "include_decision": "Not a RizzDAW 0.9.1 dependency; independent future distribution track",
       "evidence": [
         {
@@ -271,6 +286,11 @@
           "label": "Forge plugin integration contract",
           "type": "repository",
           "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
+        },
+        {
+          "label": "current Forge integration contract",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/blob/fb6638705d4abb16f6aa50668c73f6fef87a1f18/docs/forge-plugin-integration.md"
         }
       ]
     }
@@ -781,11 +801,11 @@
     },
     {
       "id": "defect-rune-focus-budget",
-      "title": "Rune Arrange focus budget exceeds 24 stops in some sessions and Notes traversal needs verification",
+      "title": "Rune focus/composite keyboard remediation is underway; final native acceptance is pending",
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "Conditional release defect if Rune is selected as the 0.9.1 frontend",
+      "impact": "Conditional release defect if Rune is selected as the 0.9.1 frontend; remediation commits exist but do not replace pinned native verification",
       "evidence": [
         {
           "label": "Windows tree_check remediation and remaining structural failure",
@@ -796,21 +816,36 @@
           "label": "Linux independent Notes/Arrange probe",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816464593"
+        },
+        {
+          "label": "arrange focus-budget remediation commit",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/commit/70929f6aad7bcaad0995f3bd1302e1b260cbaf1c"
+        },
+        {
+          "label": "Rune focus-budget static analysis",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/blob/70929f6aad7bcaad0995f3bd1302e1b260cbaf1c/docs/evidence/nl1-windows/rune-focus-budget-analysis.md"
         }
       ]
     },
     {
       "id": "defect-windows-gpu-diffs",
-      "title": "Seven Windows GPU snapshot differences remain open",
+      "title": "Seven Windows GPU snapshot differences confined to the mixer toolbar strip need a fix or re-baseline decision",
       "gate_type": "existing_gate",
       "status": "blocked",
       "owner": "Windows integrator",
-      "impact": "Blocks visual acceptance of the NL1 candidate unless fixed or explicitly accepted",
+      "impact": "Blocks visual acceptance of the NL1 candidate unless fixed or explicitly accepted/re-baselined as intentional",
       "evidence": [
         {
           "label": "ownership map open GPU differences",
           "type": "repository",
           "url": "https://github.com/mojomast/rizzdaw/blob/task/091-team-handoff/docs/handoff/091-ownership.md"
+        },
+        {
+          "label": "native Windows verification results",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/blob/70929f6aad7bcaad0995f3bd1302e1b260cbaf1c/docs/handoff/nl1-windows-verification-results.md"
         }
       ]
     },
@@ -978,6 +1013,11 @@
           "label": "Windows verification first assignments",
           "type": "repository",
           "url": "https://github.com/mojomast/rizzdaw/blob/23ace27e9bb7c2f52fcb9fc8d65970cfefa3d063/docs/handoff/windows-verification.md"
+        },
+        {
+          "label": "native Windows verification results",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/blob/70929f6aad7bcaad0995f3bd1302e1b260cbaf1c/docs/handoff/nl1-windows-verification-results.md"
         }
       ]
     },
@@ -1000,18 +1040,23 @@
     },
     {
       "id": "manual-desktop-hardware-open",
-      "title": "Interactive Save As/Collect, physical audio switching, display scaling and real-speaker listening remain unverified",
+      "title": "Interactive Save As/Collect, physical audio switching, mixed-DPI scaling and real-speaker listening remain unverified",
       "gate_type": "existing_gate",
       "status": "blocked",
       "owner": "Windows integrator",
       "impact": "Headless and scripted evidence cannot establish these desktop/hardware behaviors",
-      "recommended_resolution": "Windows integrator performs the named manual checklist on the selected candidate",
+      "recommended_resolution": "Windows integrator performs the remaining manual checklist on the selected candidate, including mixed-DPI displays; preserve the partial multi-monitor evidence separately",
       "required_verification": "Dated interactive evidence with project copies, device rates, display scale and artifacts preserved",
       "evidence": [
         {
           "label": "manual checks retained by Windows integrator",
           "type": "repository",
           "url": "https://github.com/mojomast/rizzdaw/blob/task/091-team-handoff/docs/handoff/091-ownership.md"
+        },
+        {
+          "label": "J8 multi-monitor evidence",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/blob/70929f6aad7bcaad0995f3bd1302e1b260cbaf1c/docs/evidence/nl1-windows/j8-multimonitor.md"
         }
       ]
     },
@@ -1028,12 +1073,12 @@
     },
     {
       "id": "rune-visual-keyboard-open",
-      "title": "Conditional Rune visual/keyboard acceptance is unresolved",
+      "title": "Conditional Rune visual/keyboard acceptance awaits native verification of focus remediation",
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows integrator",
       "impact": "Blocks Rune as release frontend unless fixed or another frontend is selected",
-      "recommended_resolution": "Resolve 25>24 focus-budget cases and verify forward/reverse Notes traversal plus seven GPU differences, or explicitly choose another frontend/owner acceptance",
+      "recommended_resolution": "Verify forward/reverse Notes traversal, composite focus behavior and the seven GPU differences at the current Rune pin, or explicitly choose another frontend/owner acceptance",
       "required_verification": "Native Windows capture/tree_check, snapshot and keyboard evidence on the selected candidate",
       "evidence": [
         {
@@ -1045,6 +1090,21 @@
           "label": "Linux Notes/Arrange probe",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816464593"
+        },
+        {
+          "label": "arrange focus-budget remediation commit",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/commit/70929f6aad7bcaad0995f3bd1302e1b260cbaf1c"
+        },
+        {
+          "label": "Rune focus-budget static analysis",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/blob/70929f6aad7bcaad0995f3bd1302e1b260cbaf1c/docs/evidence/nl1-windows/rune-focus-budget-analysis.md"
+        },
+        {
+          "label": "native Windows verification results",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/blob/70929f6aad7bcaad0995f3bd1302e1b260cbaf1c/docs/handoff/nl1-windows-verification-results.md"
         }
       ]
     }
@@ -1086,6 +1146,11 @@
             "label": "stable host parameter contract",
             "type": "repository",
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
+          },
+          {
+            "label": "current stable ID and automation contract",
+            "type": "repository",
+            "url": "https://github.com/mojomast/rizzdaw/blob/fb6638705d4abb16f6aa50668c73f6fef87a1f18/docs/forge-plugin-integration.md"
           }
         ]
       },
@@ -1121,13 +1186,18 @@
         "id": "forge-presets-resources",
         "title": "Factory presets, wavetable recipe versioning and resource distribution restore sessions exactly",
         "gate_type": "recommendation",
-        "status": "pending",
+        "status": "in_progress",
         "owner": "Forge Plugin Agent",
         "evidence": [
           {
             "label": "integration contract notes recipe fingerprinting gap",
             "type": "repository",
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
+          },
+          {
+            "label": "immutable factory program-list implementation",
+            "type": "repository",
+            "url": "https://github.com/mojomast/rizzdaw/blob/fb6638705d4abb16f6aa50668c73f6fef87a1f18/docs/forge-plugin-integration.md"
           }
         ]
       },
@@ -1149,13 +1219,18 @@
         "id": "forge-plugin-validation",
         "title": "pluginval plus at least one full external DAW workflow validate the distributed artifact",
         "gate_type": "recommendation",
-        "status": "pending",
+        "status": "in_progress",
         "owner": "Forge Plugin Agent",
         "evidence": [
           {
             "label": "integration contract says external DAW validation has not run",
             "type": "repository",
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
+          },
+          {
+            "label": "pluginval strictness-5 evidence",
+            "type": "repository",
+            "url": "https://github.com/mojomast/rizzdaw/blob/fb6638705d4abb16f6aa50668c73f6fef87a1f18/docs/forge-plugin-integration.md"
           }
         ]
       },
