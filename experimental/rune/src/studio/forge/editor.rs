@@ -698,6 +698,15 @@ mod tests {
     #[derive(Default)]
     struct FocusBudget(Vec<(&'static str, Vec<String>)>);
 
+    fn enable_both_history_actions(s: &mut Studio, track: TrackId) -> anyhow::Result<()> {
+        s.song.ctl.set_volume(track, -7.)?;
+        assert!(s.song.ctl.undo()?);
+        s.song.reindex();
+        let history = s.song.ctl.undo_stack();
+        assert!(history.can_undo() && history.can_redo());
+        Ok(())
+    }
+
     impl FocusBudget {
         fn record(&mut self, page: &'static str, rt: &Runtime<Studio>) {
             let stops: Vec<_> = rt
@@ -707,6 +716,10 @@ mod tests {
                 .map(|e| e.key.unwrap_or_default())
                 .collect();
             assert!(stops.iter().any(|k| k == "arrangement"));
+            eprintln!("Forge dock {page}: {} stops {stops:?}", stops.len());
+            for name in ["Undo", "Redo"] {
+                assert!(stops.iter().any(|k| k == name), "{page}: missing {name}");
+            }
             assert_eq!(
                 stops
                     .iter()
@@ -738,6 +751,7 @@ mod tests {
     {
         use rune::Key;
         let (_folder, mut s, track) = instrument()?;
+        enable_both_history_actions(&mut s, track)?;
         let slot = s
             .song
             .doc()
@@ -840,7 +854,8 @@ mod tests {
     #[test]
     fn short_dock_exposes_zoom_and_keyboard_cancel_without_a_print() -> anyhow::Result<()> {
         use rune::Key;
-        let (_folder, mut s, _) = instrument()?;
+        let (_folder, mut s, track) = instrument()?;
+        enable_both_history_actions(&mut s, track)?;
         s.switch(crate::Page::Arrange);
         s.layout = Default::default();
         s.layout.bottom_tab = crate::layout::BottomTab::Devices;
