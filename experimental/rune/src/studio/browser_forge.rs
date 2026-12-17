@@ -210,6 +210,9 @@ pub fn apply(s: &mut Studio, preset: &'static str, lane: usize) {
         return;
     };
     let track = track.id();
+    if super::forge::select_for_editor(s, track, preset) {
+        return;
+    }
     s.run(|ctl| {
         ctl.start_forge_edit(
             track,

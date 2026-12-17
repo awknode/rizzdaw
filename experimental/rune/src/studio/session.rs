@@ -156,6 +156,20 @@ impl Studio {
         }
     }
     fn take_pending(&mut self) -> bool {
+        // Both request and proceed (including confirmed Discard) check here,
+        // as do native close/quit callbacks before honoring allow_close.
+        if crate::forge::pending(self) {
+            self.allow_close = false;
+            self.prompt = None;
+            crate::forge::reveal(self);
+            self.notice = if self.song.ctl.forge_edit_active() {
+                "Wait for the Forge print to finish"
+            } else {
+                "Apply or cancel the Forge draft first"
+            }
+            .into();
+            return true;
+        }
         if self.song.ctl.plugin_editor_open() {
             self.notice = "Close native plugin editors first".into();
             return true;

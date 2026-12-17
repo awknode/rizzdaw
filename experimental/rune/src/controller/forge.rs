@@ -12,16 +12,18 @@ use rizz_engine::mix::{MusicRack, RackChain};
 use rizz_media::{ImportOptions, import::VerifiedSnapshot};
 use rizz_persist::ParamCodec;
 use rizz_persist::paths::{MediaLocation, resolve_verified_media};
+use rizzdaw_cli::forge::PendingPrint;
 use serde_json::{Map, Value, json};
 use std::sync::mpsc;
 
 pub const FORGE_KEY: &str = "org.rizzdaw.forge";
 const PRINT_LIMIT: u64 = 64 << 20;
 
-/// One UI-requested Forge mutation. Values are wire values: patch scalars are
-/// normalized, rack macros are already 0..1.
+/// One UI-requested Forge mutation. Drafts carry the shared v1 wire values;
+/// the single-control shortcut and rack macros use normalized values.
 #[derive(Clone, Debug)]
 pub enum ForgeEdit {
+    ApplyDraft(rizz_vm::forge::Request),
     ApplyPreset { preset: String },
     SetPatchValue { key: String, value: f64 },
     SetMacro { index: usize, value: f32 },
@@ -46,12 +48,14 @@ pub enum ForgeEditPoll {
 pub(super) struct ForgeJob {
     rx: mpsc::Receiver<Result<PreparedForge, String>>,
     original: Arc<Document>,
+    source: PathBuf,
     revision: u64,
     track: TrackId,
     label: String,
 }
 
 struct PreparedForge {
+    receipt: PendingPrint,
     doc: Document,
     media: rizz_core::MediaRef,
     clip: ClipId,
@@ -376,6 +380,7 @@ struct Work {
     old_slot: Option<NativeInstrumentSlot>,
     new_slot: NativeInstrumentSlot,
     conversion: bool,
+    patch: Option<(Value, bool)>,
     rate: u32,
 }
 
@@ -397,12 +402,12 @@ fn render_forge(work: Work) -> Result<PreparedForge, String> {
     let dsp = DspProcessorFactory::new();
     let codec = Codec;
     let host = rizzdaw_cli::forge::ProjectForge::new(&work.source, &codec, &dsp);
-    let next = if work.conversion {
+    let (next, receipt) = if work.conversion {
         let plan = host
             .plan_conversion(&work.edited, work.owner, &work.new_slot, work.rate)
             .map_err(|e| e.to_string())?;
         check_budget(plan.span().frames)?;
-        host.convert(&work.edited, work.owner, work.new_slot.clone(), work.rate)
+        host.stage_conversion(&work.edited, work.owner, work.new_slot, work.rate)
             .map_err(|e| e.to_string())?
     } else {
         let old = work.old_slot.ok_or("Missing Forge instrument")?;
@@ -417,9 +422,18 @@ fn render_forge(work: Work) -> Result<PreparedForge, String> {
             .plan(&host, &edited, &work.new_slot)
             .map_err(|e| e.to_string())?;
         check_budget(plan.span().frames)?;
-        score
-            .publish(&host, &edited, &work.new_slot)
-            .map_err(|e| e.to_string())?
+        if let Some((body, replace)) = work.patch {
+            // Use the typed track, including any staged post-instrument Grit
+            // change. stage_patch verifies the old backing and pins both WAVs.
+            host.stage_patch(&work.edited, work.owner, old.id, &body, replace)
+                .map_err(|e| format!("Verify Forge source and stage patch: {e}"))?
+        } else {
+            // The edited rack changes the render key. Only RecipeScore can
+            // validate the old rack while rendering the new one.
+            score
+                .stage(&host, &edited, &work.new_slot)
+                .map_err(|e| e.to_string())?
+        }
     };
     let (media_id, clip) = {
         let track = next
@@ -451,6 +465,7 @@ fn render_forge(work: Work) -> Result<PreparedForge, String> {
         })
         .map_err(|e| format!("Decode Forge print: {e}"))?;
     Ok(PreparedForge {
+        receipt,
         doc: next,
         media,
         clip,
@@ -462,6 +477,7 @@ impl DocumentController {
     /// Start a conversion or verified reprint. The document is intentionally
     /// left untouched until completion; concurrent edits make the result stale
     /// and cause the generated print to be discarded instead.
+    /// An unchanged draft returns Ok with `forge_edit_active()` false.
     pub fn start_forge_edit(&mut self, track: TrackId, edit: ForgeEdit) -> Result<()> {
         ensure!(
             self.forge_job.is_none(),
@@ -477,7 +493,37 @@ impl DocumentController {
         let current = read_forge_slot(source_track).map_err(anyhow::Error::msg)?;
         let mut edited = (**self.project()).clone();
         let mut conversion = false;
+        let mut patch = None;
         let (old_slot, new_slot, label) = match edit {
+            ForgeEdit::ApplyDraft(request) => {
+                let slot = current.context("Track has no Forge instrument")?;
+                ensure!(
+                    request.target.track == track
+                        && request.target.slot == slot.id
+                        && request.target.revision == self.document_revision(),
+                    "The project changed. Reopen Forge to edit this track."
+                );
+                ensure!(slot.enabled, "Enable Forge before editing its patch");
+                ensure!(!slot.opaque, "Unverified Forge sources cannot be reprinted");
+                let previous = (!request.replace).then_some(slot.patch_json.as_str());
+                let patch_json = rizzdaw_cli::forge_edit::patch(previous, &request.body)
+                    .map_err(anyhow::Error::msg)?;
+                // Stage only the local insert change. Even a factory selection
+                // in the deep editor preserves the current rack and mappings.
+                if let Some(grit) = request.grit
+                    && let Some(updated) = rizzdaw_cli::forge_edit::shaper_grit(source_track, grit)
+                        .map_err(anyhow::Error::msg)?
+                    && updated.devices() != source_track.devices()
+                {
+                    edited = replace_track(&edited, track, updated)?;
+                } else if patch_json == slot.patch_json {
+                    return Ok(());
+                }
+                let mut new_slot = slot.slot();
+                new_slot.patch_json = patch_json;
+                patch = Some((request.body, request.replace));
+                (Some(slot.slot()), new_slot, "Apply Forge draft".to_owned())
+            }
             ForgeEdit::ApplyPreset { preset } => {
                 ensure!(
                     rizz_dsp::forge::presets::find(&preset).is_some(),
@@ -525,11 +571,10 @@ impl DocumentController {
                 ensure!(slot.enabled, "Enable Forge before editing its patch");
                 ensure!(!slot.opaque, "Unverified Forge sources cannot be reprinted");
                 ensure!((0.0..=1.0).contains(&value), "Forge control must be 0–1");
-                let patch_json = rizzdaw_cli::forge_edit::patch(
-                    Some(&slot.patch_json),
-                    &json!({"set":{key.clone():value}}),
-                )
-                .map_err(anyhow::Error::msg)?;
+                let body = json!({"set":{key.clone():value}});
+                let patch_json = rizzdaw_cli::forge_edit::patch(Some(&slot.patch_json), &body)
+                    .map_err(anyhow::Error::msg)?;
+                patch = Some((body, false));
                 if patch_json == slot.patch_json {
                     return self.audio.ensure_ready();
                 }
@@ -561,6 +606,7 @@ impl DocumentController {
             old_slot,
             new_slot,
             conversion,
+            patch,
             rate: self.audio.map.sample_rate(),
         };
         let (tx, rx) = mpsc::channel();
@@ -574,6 +620,7 @@ impl DocumentController {
         self.forge_job = Some(ForgeJob {
             rx,
             original: self.project().clone(),
+            source: self.source.clone(),
             revision: self.document_revision(),
             track,
             label,
@@ -598,6 +645,11 @@ impl DocumentController {
         let Some(pending) = &self.forge_job else {
             return ForgeEditPoll::None;
         };
+        // A gesture can begin without advancing the revision. Leave the
+        // result (including its receipt) queued until it has its own undo.
+        if self.history.in_gesture() {
+            return ForgeEditPoll::Running;
+        }
         let outcome = match pending.rx.try_recv() {
             Ok(Ok(prepared)) => Outcome::Ready(Box::new(prepared)),
             Ok(Err(error)) => Outcome::Failed(error),
@@ -625,19 +677,13 @@ impl DocumentController {
         pending: ForgeJob,
         prepared: PreparedForge,
     ) -> Result<ForgeEditDone, String> {
-        let path = prepared.output.path.clone();
-        let media_id = prepared.media.id();
-        let cleanup = |controller: &mut Self| {
-            controller.audio.cache.evict(media_id);
-            let _ = std::fs::remove_file(&path);
-        };
-        if self.document_revision() != pending.revision
-            || !Arc::ptr_eq(self.project(), &pending.original)
-        {
-            cleanup(self);
-            return Err("Project changed while Forge rendered · print discarded".into());
-        }
         let result = (|| -> Result<ForgeEditDone> {
+            ensure!(
+                self.document_revision() == pending.revision
+                    && Arc::ptr_eq(self.project(), &pending.original)
+                    && self.source == pending.source,
+                "Project changed while Forge rendered · print discarded"
+            );
             let next = Arc::new(prepared.doc);
             let rate = self.audio.map.sample_rate();
             let media = prepared.media;
@@ -659,6 +705,10 @@ impl DocumentController {
                 .import_remaining
                 .checked_sub(cost)
                 .context("Resident audio budget exhausted")?;
+            ensure!(
+                prepared.receipt.current(),
+                "Forge media changed during render · print discarded"
+            );
             self.audio
                 .cache
                 .insert_native(media.id(), prepared.output.native.clone());
@@ -673,6 +723,7 @@ impl DocumentController {
                 .extend(prepared.output.warnings.iter().map(ToString::to_string));
             self.import_remaining = remaining;
             self.history.push(pending.label.clone(), next);
+            prepared.receipt.keep();
             Ok(ForgeEditDone {
                 track: pending.track,
                 clip: prepared.clip,
@@ -682,9 +733,6 @@ impl DocumentController {
                 peaks: prepared.output.peaks.clone(),
             })
         })();
-        if result.is_err() {
-            cleanup(self);
-        }
         result.map_err(|e| format!("{e:#}"))
     }
 
@@ -770,6 +818,254 @@ mod tests {
             }
         }
         anyhow::bail!("Forge job did not finish")
+    }
+
+    // Requeue the actual completed worker result so polling, cancellation and
+    // file replacement below never depend on racing the render thread.
+    fn ready(ctl: &mut DocumentController) -> Result<(PathBuf, MediaId)> {
+        let job = ctl.forge_job.as_mut().context("Missing Forge job")?;
+        let prepared = job
+            .rx
+            .recv_timeout(Duration::from_secs(30))?
+            .map_err(anyhow::Error::msg)?;
+        let result = (prepared.output.path.clone(), prepared.media.id());
+        let (tx, rx) = mpsc::channel();
+        job.rx = rx;
+        tx.send(Ok(prepared))
+            .map_err(|_| anyhow::anyhow!("Cannot queue Forge result"))?;
+        Ok(result)
+    }
+
+    fn draft_fixture(
+        dir: &Path,
+    ) -> Result<(DocumentController, ForgeEditDone, rizz_vm::forge::Request)> {
+        use rizz_vm::forge::{Draft, Mapping, Target};
+
+        let source = DocumentController::create(&dir.join("Song.rizz"))?;
+        let mut ctl = DocumentController::open(source, true)?;
+        let track = ctl.project().tracks()[0].id();
+        ctl.import_midi(track, &midi_file(dir)?)?;
+        ctl.start_forge_edit(
+            track,
+            ForgeEdit::ApplyPreset {
+                preset: rizz_dsp::forge::presets::ALL[0].name.into(),
+            },
+        )?;
+        let print = finish(&mut ctl)?;
+        ctl.insert_builtin(
+            rizz_core::edit::DeviceTarget::Track(track),
+            0,
+            rizz_core::BuiltinKind::Shaper,
+        )?;
+        let slot = ctl
+            .project()
+            .track(track)
+            .unwrap()
+            .native_instrument()
+            .unwrap();
+        let target = Target {
+            track,
+            slot: slot.id,
+            revision: ctl.document_revision(),
+        };
+        let mut draft = Draft::new(target, serde_json::from_str(&slot.patch_json)?)
+            .map_err(anyhow::Error::msg)?;
+        draft
+            .set("filter1.resonance", json!(0.375))
+            .map_err(anyhow::Error::msg)?;
+        draft
+            .performance(
+                &Mapping {
+                    label: "Grit".into(),
+                    key: "filter1.drive".into(),
+                },
+                9.,
+            )
+            .map_err(anyhow::Error::msg)?;
+        Ok((ctl, print, draft.request().unwrap()))
+    }
+
+    #[test]
+    fn completed_draft_waits_for_an_independent_undo_entry() -> Result<()> {
+        let dir = folder("draft-gesture")?;
+        let (mut ctl, original, request) = draft_fixture(&dir.0)?;
+        let before = ctl.project().clone();
+        let depth = ctl.history.undo_len();
+        ctl.start_forge_edit(original.track, ForgeEdit::ApplyDraft(request))?;
+        let (path, media) = ready(&mut ctl)?;
+        ctl.begin_gesture("Unrelated control");
+        assert!(matches!(ctl.poll_forge_edit(), ForgeEditPoll::Running));
+        assert!(path.is_file() && ctl.native_audio(media).is_none());
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        ctl.end_gesture();
+        assert_eq!(finish(&mut ctl)?.media, media);
+        assert_eq!(ctl.history.undo_len(), depth + 1);
+        assert_eq!(ctl.history.undo_label(), Some("Apply Forge draft"));
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        assert!(path.is_file(), "redo still owns the accepted print");
+        Ok(())
+    }
+
+    #[test]
+    fn cancelling_completed_draft_reclaims_only_the_new_print() -> Result<()> {
+        let dir = folder("draft-cancel")?;
+        let (mut ctl, original, request) = draft_fixture(&dir.0)?;
+        let before = ctl.project().clone();
+        let revision = ctl.document_revision();
+        ctl.start_forge_edit(original.track, ForgeEdit::ApplyDraft(request))?;
+        let (path, media) = ready(&mut ctl)?;
+        assert!(path.is_file());
+        ctl.cancel_forge_edit();
+        assert!(!path.exists());
+        assert!(original.path.is_file());
+        assert!(ctl.native_audio(media).is_none());
+        assert_eq!(ctl.document_revision(), revision);
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rack_reprint_never_deletes_a_substituted_file_on_cancellation() -> Result<()> {
+        let dir = folder("rack-cancel")?;
+        let (mut ctl, original, _) = draft_fixture(&dir.0)?;
+        let before = ctl.project().clone();
+        let track = original.track;
+        let rack = forge_rack(before.track(track).unwrap())
+            .map_err(anyhow::Error::msg)?
+            .context("missing rack")?;
+        let value = if rack.macros[0] < 0.5 { 0.75 } else { 0.25 };
+        ctl.start_forge_edit(track, ForgeEdit::SetMacro { index: 0, value })?;
+        let (path, media) = ready(&mut ctl)?;
+        let displaced = dir.0.join("displaced.wav");
+        fs::rename(&path, &displaced)?;
+        fs::write(&path, b"replacement owned by someone else")?;
+        ctl.cancel_forge_edit();
+        assert_eq!(fs::read(&path)?, b"replacement owned by someone else");
+        assert!(original.path.is_file() && displaced.is_file());
+        assert!(ctl.native_audio(media).is_none());
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn completed_draft_rejects_same_bytes_on_a_replaced_inode() -> Result<()> {
+        for replace_input in [false, true] {
+            let dir = folder("draft-substitution")?;
+            let (mut ctl, original, request) = draft_fixture(&dir.0)?;
+            let before = ctl.project().clone();
+            let revision = ctl.document_revision();
+            let remaining = ctl.import_remaining;
+            ctl.start_forge_edit(original.track, ForgeEdit::ApplyDraft(request))?;
+            let (path, media) = ready(&mut ctl)?;
+            let target = if replace_input { &original.path } else { &path };
+            // Admission checks content, so only the pending receipt can catch
+            // this identical copy replacing the verified input or output.
+            let copy = dir.0.join("replacement.wav");
+            fs::copy(target, &copy)?;
+            fs::rename(&copy, target)?;
+            let error = finish(&mut ctl).unwrap_err();
+            assert!(error.to_string().contains("Forge media changed"), "{error}");
+            assert!(target.is_file(), "never remove the replacement");
+            assert_eq!(path.exists(), !replace_input);
+            assert!(ctl.native_audio(media).is_none());
+            assert_eq!(ctl.import_remaining, remaining);
+            assert_eq!(ctl.document_revision(), revision);
+            assert!(Arc::ptr_eq(&before, ctl.project()));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn draft_applies_patch_and_grit_in_one_verified_undo_step() -> Result<()> {
+        let dir = folder("draft")?;
+        let (mut ctl, original, mut request) = draft_fixture(&dir.0)?;
+        let owner = original.track;
+        let before = ctl.project().clone();
+        let old = before.track(owner).unwrap();
+        let rack = forge_rack(old).map_err(anyhow::Error::msg)?.unwrap();
+        let insert = old.devices()[0].id();
+        assert_ne!(old.devices()[0].params().get("drive_db"), Some(18.));
+        ctl.start_forge_edit(owner, ForgeEdit::ApplyDraft(request.clone()))?;
+        assert!(ctl.forge_edit_active());
+        assert!(Arc::ptr_eq(ctl.project(), &before));
+        let result = finish(&mut ctl)?;
+        assert_eq!(result.clip, original.clip);
+        assert_ne!(result.media, original.media);
+        assert!(result.path.is_file() && original.path.is_file());
+        assert!(ctl.native_audio(result.media).is_some());
+        let after = ctl.project().clone();
+        let track = after.track(owner).unwrap();
+        let slot = track.native_instrument().unwrap();
+        assert_eq!(slot.id, request.target.slot);
+        assert!(slot.enabled);
+        assert_eq!(track.clips()[0].media(), result.media);
+        assert_eq!(
+            patch_control(&slot.patch_json, "filter1.resonance"),
+            Some(0.375)
+        );
+        assert_eq!(patch_control(&slot.patch_json, "filter1.drive"), Some(0.25));
+        assert_eq!(track.devices()[0].id(), insert);
+        assert_eq!(track.devices()[0].params().get("drive_db"), Some(18.));
+        assert_eq!(forge_rack(track).map_err(anyhow::Error::msg)?, Some(rack));
+
+        // An exact replay with a fresh binding is an explicit no-op.
+        request.target.revision = ctl.document_revision();
+        ctl.start_forge_edit(owner, ForgeEdit::ApplyDraft(request.clone()))?;
+        assert!(!ctl.forge_edit_active());
+        assert_eq!(ctl.document_revision(), request.target.revision);
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(ctl.project(), &before));
+        assert!(ctl.redo()?);
+        assert!(Arc::ptr_eq(ctl.project(), &after));
+        // Same document pointer after redo, but the editor lease is stale.
+        assert!(
+            ctl.start_forge_edit(owner, ForgeEdit::ApplyDraft(request))
+                .is_err()
+        );
+        assert!(!ctl.forge_edit_active());
+        Ok(())
+    }
+
+    #[test]
+    fn draft_rejects_wrong_binding_invalid_edits_and_missing_backing() -> Result<()> {
+        let dir = folder("draft-refusal")?;
+        let (mut ctl, print, mut request) = draft_fixture(&dir.0)?;
+        let owner = print.track;
+        let before = ctl.project().clone();
+        let mut wrong_owner = request.clone();
+        wrong_owner.target.track = TrackId::new();
+        let mut wrong_slot = request.clone();
+        wrong_slot.target.slot = DeviceId::new();
+        let mut bad_patch = request.clone();
+        bad_patch.body["set"]["filter1.drive"] = json!(1.5);
+        let mut bad_grit = request.clone();
+        bad_grit.grit = Some(f64::NAN);
+        for bad in [wrong_owner, wrong_slot, bad_patch, bad_grit] {
+            assert!(
+                ctl.start_forge_edit(owner, ForgeEdit::ApplyDraft(bad))
+                    .is_err()
+            );
+            assert!(!ctl.forge_edit_active());
+            assert!(Arc::ptr_eq(&before, ctl.project()));
+        }
+        ctl.set_forge_enabled(owner, false)?;
+        request.target.revision = ctl.document_revision();
+        assert!(
+            ctl.start_forge_edit(owner, ForgeEdit::ApplyDraft(request.clone()))
+                .is_err()
+        );
+        assert!(!ctl.forge_edit_active());
+        assert!(ctl.undo()?);
+        request.target.revision = ctl.document_revision();
+        fs::remove_file(print.path)?;
+        ctl.start_forge_edit(owner, ForgeEdit::ApplyDraft(request))?;
+        let error = finish(&mut ctl).unwrap_err();
+        assert!(error.to_string().contains("Verify Forge source"), "{error}");
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        Ok(())
     }
 
     #[test]

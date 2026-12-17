@@ -354,19 +354,29 @@ mod tests {
         let path = Controller::create(&folder.0.join("new.rizz"))?;
         let mut ctl = Controller::open(&path, true)?;
         let mut target = SaveTarget::adopt(&ctl)?;
+        // A refused save must preserve a real pending change. Adopting a new
+        // document starts clean and the filesystem operations below aren't edits.
+        assert!(!ctl.undo_stack().is_dirty());
+        ctl.set_pan(ctl.project().tracks()[0].id(), 0.25)?;
+        assert!(ctl.undo_stack().is_dirty());
+        let edited = ctl.project().clone();
         let moved = path.with_file_name("moved.rizz");
         fs::rename(&path, &moved)?;
         assert!(target.save(&mut ctl).is_err());
+        assert!(ctl.undo_stack().is_dirty());
         assert!(!path.exists());
         std::os::unix::fs::symlink(&moved, &path)?;
         assert!(target.save(&mut ctl).is_err());
+        assert!(ctl.undo_stack().is_dirty());
         fs::remove_file(&path)?;
         fs::hard_link(&moved, &path)?;
         assert!(target.save(&mut ctl).is_err());
+        assert!(ctl.undo_stack().is_dirty());
         fs::remove_file(&path)?;
         fs::copy(&moved, &path)?;
         assert!(target.save(&mut ctl).is_err());
         assert_eq!(fs::read(&path)?, fs::read(moved)?);
+        assert!(std::sync::Arc::ptr_eq(ctl.project(), &edited));
         assert!(ctl.undo_stack().is_dirty());
         Ok(())
     }

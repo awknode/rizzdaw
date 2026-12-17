@@ -458,6 +458,11 @@ struct Rack<'a> {
 }
 
 pub fn view(s: &Studio, w: f32, h: f32) -> El {
+    // A bound editor uses the whole Devices surface, even if its track was
+    // removed, so the draft can always be inspected and cancelled.
+    if super::forge::editing(s) {
+        return super::forge::view(s, w, h);
+    }
     let t = match s.style {
         Style::Precision => Direction::Precision,
         Style::Instrument => Direction::Instrument,
