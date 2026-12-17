@@ -288,3 +288,124 @@ fn expressive_release_ends_and_reused_slot_matches_fresh_a4() {
         }
     }
 }
+
+#[test]
+fn expressive_backward_seek_rebinds_same_voice_and_matches_fresh_chase() {
+    // Observe the existing hook without clearing it. Check the Start itself:
+    // controls would otherwise overwrite stale expression on the same sample.
+    struct Watch {
+        inner: Probe,
+        sought: bool,
+    }
+    impl Hooks for Watch {
+        fn seek(&mut self, at: i64) {
+            assert!(!self.sought);
+            assert_eq!((self.inner.sample, at), (54000, 24000));
+            assert_eq!(self.inner.pitch, Some(30.75));
+            assert_eq!(self.inner.sources.bend, -25. / 2400.);
+            assert_eq!(self.inner.sources.pressure, 56. / 127.);
+            self.sought = true;
+            self.inner.seek(at);
+        }
+
+        fn gate(&mut self, event: Gate) {
+            self.inner.gate(event);
+            if self.sought
+                && let Gate::Start { id, .. } = event
+            {
+                assert_eq!(self.inner.owner, Some(id));
+                assert_eq!(self.inner.pitch, None);
+                assert_eq!(self.inner.sources.bend, 0.);
+                assert_eq!(self.inner.sources.pressure, 0.);
+            }
+        }
+
+        fn controls(&mut self, inputs: &mut [TrackInput; CONTROLS]) {
+            self.inner.controls(inputs);
+        }
+
+        fn oscillators(&mut self, frame: VoiceFrame<'_>) -> Stereo {
+            if self.sought && self.inner.sample == 24000 {
+                assert_eq!(self.inner.pitch, Some(24.));
+                assert_eq!(self.inner.sources.bend, 0.);
+                assert_eq!(self.inner.sources.pressure, 0.);
+                assert_eq!(frame.values[4], 0.25);
+            }
+            self.inner.oscillators(frame)
+        }
+    }
+
+    let make = || {
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        ForgeNode::prepare(map, legato_patch(), &slide_notes()).unwrap()
+    };
+    let mut reused = make();
+    let mut fresh = make();
+    let mut watch = Watch {
+        inner: probe(FIXTURE, Take::Both),
+        sought: false,
+    };
+    let mut clean = probe(FIXTURE, Take::Both);
+    let prefix: Vec<i64> = (0..=54000).collect();
+    // A rolling jump fades from the previous output. Stop both transports
+    // first so both chases fade from silence, without replacing either hook.
+    let replay: Vec<i64> = std::iter::once(-1).chain(24000..=54000).collect();
+    let mut l = vec![0.; prefix.len()];
+    let mut r = vec![0.; prefix.len()];
+    let mut clean_l = vec![0.; replay.len()];
+    let mut clean_r = vec![0.; replay.len()];
+    assert_no_alloc(|| {
+        reused.render_with(&prefix, &mut l, &mut r, &mut watch);
+        reused.render_with(
+            &replay,
+            &mut l[..replay.len()],
+            &mut r[..replay.len()],
+            &mut watch,
+        );
+        fresh.render_with(&replay, &mut clean_l, &mut clean_r, &mut clean);
+    });
+    assert!(watch.sought);
+    let [
+        Gate::Start {
+            id,
+            note: a,
+            stolen: None,
+        },
+        Gate::Retarget {
+            id: next,
+            note: b,
+            retrigger: false,
+        },
+        Gate::None,
+        Gate::None,
+        Gate::None,
+    ] = clean.gates
+    else {
+        panic!("unexpected chase: {:?}", clean.gates);
+    };
+    assert_eq!((a.lane, a.seed.key, b.lane, b.seed.key), (0, 24, 1, 31));
+    assert_eq!(id, next);
+    // Chase rebuilds Voices, so even the generation can repeat. The held A
+    // and the real B edge must each be delivered exactly once on replay.
+    assert_eq!(watch.inner.count, 4);
+    assert_eq!(&watch.inner.gates[..2], &clean.gates[..2]);
+    assert_eq!(&watch.inner.gates[2..4], &clean.gates[..2]);
+    for hook in [&watch.inner, &clean] {
+        assert_eq!(hook.owner, Some(id));
+        assert_eq!(hook.pitch, Some(30.75));
+        assert_eq!(hook.sources.pressure, 56. / 127.);
+    }
+    assert_eq!((reused.invalid_samples(), fresh.invalid_samples()), (0, 0));
+    for (audio, reference) in [(&l, &clean_l), (&r, &clean_r)] {
+        assert_eq!(reference[0], 0.);
+        assert!(reference[1..].iter().any(|x| x.abs() > 0.001));
+        for (i, expected) in reference.iter().enumerate() {
+            assert_eq!(
+                audio[i].to_bits(),
+                expected.to_bits(),
+                "position {}",
+                replay[i]
+            );
+        }
+    }
+}
