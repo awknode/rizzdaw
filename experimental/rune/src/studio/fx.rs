@@ -5012,4 +5012,88 @@ mod tests {
         }
         Ok(())
     }
+    /// MEASUREMENT-ONLY baseline: focus-stop counts per Forge editor page
+    /// (Sound/Matrix/Perform) in the docked editor, recorded before the Linux
+    /// docked-composite rework lands. Run with
+    /// `cargo test --bin studio measure_forge -- --ignored --nocapture`.
+    /// Note: `forge-apply` is absent while the draft is clean — a dirty draft
+    /// adds exactly one stop on every page.
+    #[test]
+    #[ignore = "baseline measurement utility"]
+    fn measure_forge_editor_page_focus_baselines() -> anyhow::Result<()> {
+        let folder = std::env::temp_dir().join(format!(
+            "rune-forge-baseline-{}",
+            rizz_core::ProjectId::new()
+        ));
+        fs::create_dir(&folder)?;
+        let path = folder.join("Song.rizz");
+        crate::Controller::create(&path)?;
+        let mut s = Studio::new(crate::score::Score::load(&path, true)?);
+        let track = s.song.doc().tracks()[0].id();
+        let midi = folder.join("note.mid");
+        fs::write(&midi, b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
+        s.song.ctl.import_midi(track, &midi)?;
+        crate::browser_forge::apply(&mut s, rizz_dsp::forge::presets::ALL[0].name, 0);
+        let mut installed = false;
+        for _ in 0..5_000 {
+            match s.song.ctl.poll_forge_edit() {
+                rizzdaw_rune::controller::forge::ForgeEditPoll::Running => {
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+                rizzdaw_rune::controller::forge::ForgeEditPoll::Finished(result) => {
+                    result.map_err(anyhow::Error::msg)?;
+                    installed = true;
+                    break;
+                }
+                rizzdaw_rune::controller::forge::ForgeEditPoll::None => break,
+            }
+        }
+        assert!(installed, "forge print never finished");
+        assert!(
+            s.song
+                .doc()
+                .track(track)
+                .unwrap()
+                .native_instrument()
+                .is_some(),
+            "forge instrument never installed"
+        );
+        s.song.reindex();
+        let mut rt = Runtime::new(
+            s,
+            |s, _: &mut Cx<Studio>| view(s, 900., 360.),
+            (900., 360.),
+            Env::new(true, 1.),
+        );
+        rt.click("forge-edit");
+        rt.frame(0.016);
+
+        for (tab, label) in [
+            (None, "Sound"),
+            (Some("forge-tab-Matrix"), "Matrix"),
+            (Some("forge-tab-Perform"), "Perform"),
+        ] {
+            if let Some(key) = tab {
+                rt.click(key);
+                rt.frame(0.016);
+            }
+            let focusable: Vec<String> = rt
+                .elements()
+                .into_iter()
+                .filter(|e| e.focusable)
+                .filter_map(|e| e.key)
+                .collect();
+            let forge: Vec<&String> = focusable
+                .iter()
+                .filter(|k| k.starts_with("forge-"))
+                .collect();
+            println!(
+                "BASELINE page={label} forge-focusable={} total-focusable={} keys={forge:?}",
+                forge.len(),
+                focusable.len()
+            );
+        }
+        let _ = fs::remove_dir_all(&folder);
+        Ok(())
+    }
 }
