@@ -3,12 +3,12 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-17T21:04:27Z",
+    "generated_utc": "2026-12-17T21:15:35Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
-    "candidate_source_revision": "15b7afc7dc0c7f97c670d5fbab9f21f6b18701fc",
-    "candidate_tree": "bb8aca2b5191cd1438f55af050ba2ca26f188191",
-    "intended_frontend": "Rune \u2014 declared for the task/091-integration candidate; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
+    "candidate_source_revision": null,
+    "candidate_tree": null,
+    "intended_frontend": "Rune \u2014 intended for the corrected joint assembly; bare 15b7afc7 is a transient integration input, not release-candidate evidence",
     "supported_operating_systems": [
       "Windows 10/11 x64 \u2014 intended packaged target, verification pending",
       "Linux x86-64 \u2014 tested from source, not a packaged verified 0.9.1 target",
@@ -19,7 +19,9 @@
       "Windows x64 MSVC for native release verification",
       "Linux x86-64 GNU for platform-independent release-engineering checks",
       "Python 3.12+ for smoke/compatibility checks"
-    ]
+    ],
+    "integration_input_revision": "15b7afc7dc0c7f97c670d5fbab9f21f6b18701fc",
+    "integration_input_tree": "bb8aca2b5191cd1438f55af050ba2ca26f188191"
   },
   "ownership": [
     {
@@ -311,11 +313,11 @@
     },
     {
       "id": "integration-candidate-091",
-      "title": "Declared 0.9.1 Rune integration candidate",
+      "title": "Transient 0.9.1 Rune integration input",
       "status": "in_progress",
       "owner": "Windows integrator",
       "branch_revision": "task/091-integration \u00b7 15b7afc7dc0c7f97c670d5fbab9f21f6b18701fc",
-      "include_decision": "Active candidate; supersedes 3bfdf0a5 and c02b61eb; full verification and packaging evidence pending",
+      "include_decision": "Dependency/version accounting input only; known defective/transient and not a release candidate or full-gate target",
       "evidence": [
         {
           "label": "candidate respin declaration",
@@ -331,6 +333,56 @@
           "label": "active candidate coordination",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091"
+        },
+        {
+          "label": "corrected assembly agreement",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7820641904"
+        }
+      ]
+    },
+    {
+      "id": "rune-entrypoints-091",
+      "title": "Rune entrypoint canonicalization and packaging hardening",
+      "status": "in_progress",
+      "owner": "Windows integrator",
+      "branch_revision": "task/091-rune-entrypoints \u00b7 d1cd338121ffbe88c68d7d7c1eaea4943e319cb7",
+      "include_decision": "Required Windows entrypoint/packaging input still needing joint assembly and review",
+      "evidence": [
+        {
+          "label": "entrypoint hardening commit",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/commit/d1cd338121ffbe88c68d7d7c1eaea4943e319cb7"
+        }
+      ]
+    },
+    {
+      "id": "stream-identity-091",
+      "title": "Media stream identity gate stability",
+      "status": "in_progress",
+      "owner": "Linux coordinator / Windows integrator",
+      "branch_revision": "task/091-stream-identity \u00b7 deac64e3a95f62839975484fa47ef36461a31001",
+      "include_decision": "Required input to the corrected joint assembly; Windows Verification must run the focused MSVC media test on the assembled pin",
+      "evidence": [
+        {
+          "label": "Linux stream handback",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821064854"
+        }
+      ]
+    },
+    {
+      "id": "rune-guard-091",
+      "title": "Rune save guard correction",
+      "status": "in_progress",
+      "owner": "Linux coordinator / Windows integrator",
+      "branch_revision": "task/091-rune-guard \u00b7 5a2703862722b6c16d24f8de51a92a6202cf2cc6",
+      "include_decision": "Required input to the corrected joint assembly; not yet assembled or accepted as release evidence",
+      "evidence": [
+        {
+          "label": "Linux save handback",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7820976090"
         }
       ]
     }
@@ -762,9 +814,9 @@
     },
     {
       "id": "verify-rune-save-transport",
-      "title": "Rune Studio/controller verified-open Ctrl+S in-place save, Save As and Collect during playback with pending Seek plus Stop and reopen pass on Windows",
+      "title": "Corrected-joint-assembly Rune Studio/controller verified-open Ctrl+S in-place save, Save As and Collect during playback with pending Seek plus Stop and reopen pass on Windows",
       "gate_type": "existing_gate",
-      "status": "pending",
+      "status": "blocked",
       "owner": "Windows Verification Agent",
       "evidence": [
         {
@@ -781,6 +833,16 @@
           "label": "candidate save-target adoption commit",
           "type": "repository",
           "url": "https://github.com/mojomast/rizzdaw/commit/15b7afc7dc0c7f97c670d5fbab9f21f6b18701fc"
+        },
+        {
+          "label": "corrected assembly agreement",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7820641904"
+        },
+        {
+          "label": "Linux save handback",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7820976090"
         }
       ]
     }
@@ -1145,13 +1207,13 @@
   "release_blockers": [
     {
       "id": "candidate-not-selected",
-      "title": "Windows integrator declared the active candidate revision and tree",
+      "title": "Corrected joint assembly pin/tree is not yet selected",
       "gate_type": "existing_gate",
-      "status": "passed",
+      "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "Candidate selection exists; correctness and verification are tracked separately",
-      "recommended_resolution": "None for selection; keep 15b7afc7/tree pinned until a verified superseding candidate is explicitly declared",
-      "required_verification": "Candidate declaration evidence retained",
+      "impact": "Bare 15b7afc7 is known defective/transient; it can inform dependency/version accounting but cannot be release-candidate or full-gate evidence",
+      "recommended_resolution": "Assemble and jointly review task/091-rune-guard 5a270386, task/091-stream-identity deac64e3 and task/091-rune-entrypoints d1cd3381, then declare the corrected exact pin/tree",
+      "required_verification": "Linux/Windows composition review confirms the corrected assembly contains all required inputs before any candidate gate, executable, package or ZIP evidence is accepted",
       "evidence": [
         {
           "label": "candidate respin declaration",
@@ -1167,6 +1229,21 @@
           "label": "current candidate carry-forward cross-check",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7820465034"
+        },
+        {
+          "label": "corrected assembly agreement",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7820641904"
+        },
+        {
+          "label": "Linux save handback",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7820976090"
+        },
+        {
+          "label": "Linux stream handback",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821064854"
         }
       ]
     },
@@ -1175,9 +1252,9 @@
       "title": "Workspace, application, Rune Studio package and independent internal lock versions are bumped to 0.9.1 in the candidate",
       "gate_type": "existing_gate",
       "status": "in_progress",
-      "owner": "Windows integrator / Rune frontend implementer",
-      "impact": "Root workspace/application/internal lock versions are 0.9.1, but the packaged Rune Studio package still declares 0.0.1 while using CARGO_PKG_VERSION",
-      "recommended_resolution": "Bump the independent experimental/rune package version to 0.9.1 or explicitly approve a different public Studio artifact-version contract before packaging",
+      "owner": "Windows integrator / source assembly",
+      "impact": "Root workspace/application/internal lock versions are 0.9.1, but every current Rune assembly input still declares rizzdaw-rune 0.0.1 while Studio exposes CARGO_PKG_VERSION",
+      "recommended_resolution": "During source assembly, bump the independent experimental/rune package version to 0.9.1 or explicitly approve a different public Studio artifact-version contract before packaging",
       "required_verification": "Exact candidate check_release_version.py run passes with --package-manifest experimental/rune/Cargo.toml and packaged executable/version evidence is exact-pin",
       "evidence": [
         {
@@ -1198,7 +1275,7 @@
         {
           "label": "candidate 15b7 version consistency check",
           "type": "repository",
-          "path": "docs/evidence/091-candidate-15b7-version-consistency.json"
+          "path": "docs/evidence/091-integration-15b7-version-consistency.json"
         }
       ]
     },
@@ -1208,8 +1285,8 @@
       "gate_type": "recommendation",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "The package can include the wrong Studio bytes under target overrides and still carries factory source generators; independent Rune notices are incomplete",
-      "recommended_resolution": "Set or reject Studio target overrides explicitly, exclude development generators, and resolve the independent Rune notice policy before packaging",
+      "impact": "The entrypoint branch contains static Studio target and factory-generator corrections, but it is not yet assembled/reviewed and independent Rune notices remain incomplete",
+      "recommended_resolution": "Include task/091-rune-entrypoints d1cd3381 in the corrected joint assembly, review its packaging diff, and resolve the independent Rune notice policy before packaging",
       "required_verification": "Static script review plus extracted-package audit, smoke test and content-addressed manifest on the exact candidate",
       "evidence": [
         {
@@ -1231,18 +1308,23 @@
           "label": "active candidate coordination",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091"
+        },
+        {
+          "label": "entrypoint packaging hardening commit",
+          "type": "repository",
+          "url": "https://github.com/mojomast/rizzdaw/commit/d1cd338121ffbe88c68d7d7c1eaea4943e319cb7"
         }
       ]
     },
     {
       "id": "windows-candidate-gate-missing",
-      "title": "Active candidate 15b7afc7 has not passed the full native Windows gate and fault-injection suite",
+      "title": "Corrected joint assembly pin has not passed the full native Windows gate and fault-injection suite",
       "gate_type": "existing_gate",
-      "status": "in_progress",
-      "owner": "Windows Verification Agent",
+      "status": "blocked",
+      "owner": "Windows Verification Agent / Windows integrator",
       "impact": "Release cannot be considered publication-ready",
-      "recommended_resolution": "Windows Verification completes scripts/check.ps1, fault-injection, workspace tests, Studio bin tests and transport/save workflows on exact commit 15b7afc7/tree bb8aca2b",
-      "required_verification": "Pinned Windows report with commit/tree, toolchain, commands, exits and pass/fail/ignored counts; do not carry forward 3bfdf0a5 results or treat f539 graph-input equivalence as executable evidence",
+      "recommended_resolution": "After the Windows integrator declares the corrected joint assembly pin, Windows Verification completes scripts/check.ps1, fault-injection, workspace tests, Studio bin tests and transport/save workflows on that exact commit/tree; do not gate bare 15b7afc7",
+      "required_verification": "Pinned Windows report with the corrected assembly commit/tree, toolchain, commands, exits and pass/fail/ignored counts; f539/15b7 results may be diagnostic only, never release evidence",
       "evidence": [
         {
           "label": "Windows verification first assignments",
@@ -1263,6 +1345,11 @@
           "label": "active candidate coordination",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091"
+        },
+        {
+          "label": "corrected assembly agreement",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7820641904"
         }
       ]
     },

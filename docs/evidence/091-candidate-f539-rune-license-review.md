@@ -35,8 +35,10 @@ python3 -B docs/handoff/inventory_dependencies.py \
 `experimental/rune/src/controller/save.rs` and
 `experimental/rune/src/studio/session.rs`; manifests, locks, policy and the
 package script are unchanged. These f539 inventories therefore carry forward
-as graph-input evidence for 15b7afc7, but they are not final Windows executable
-or ZIP evidence and do not replace exact-pin packaged notice generation.
+as graph-input evidence for 15b7afc7, but 15b7afc7 is itself only a transient
+integration input. These inventories are not release-candidate, final Windows
+executable or ZIP evidence and do not replace exact-pin packaged notice
+generation on the corrected joint assembly.
 
 ## Results
 

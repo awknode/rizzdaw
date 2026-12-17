@@ -268,6 +268,8 @@ def render_markdown(manifest):
             ("Baseline", f"{release.get('baseline_version')} · `{release.get('baseline_revision')}`"),
             ("Candidate source revision", release.get("candidate_source_revision")),
             ("Candidate tree", release.get("candidate_tree")),
+            ("Current integration input", release.get("integration_input_revision")),
+            ("Current integration input tree", release.get("integration_input_tree")),
             ("Intended frontend", release.get("intended_frontend")),
             ("Supported operating systems", release.get("supported_operating_systems")),
             ("Build toolchain", release.get("build_toolchain")),
