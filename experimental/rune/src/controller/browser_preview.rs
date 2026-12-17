@@ -14,10 +14,7 @@ use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample, SupportedStreamConfig};
-use rizz_media::{
-    DecodeLimit, DecodedBuffer, PeakCache, PeakPyramid, decode_file_bounded, hash_file,
-    resample_buffer,
-};
+use rizz_media::{DecodeLimit, DecodedBuffer, PeakCache, PeakPyramid, resample_buffer};
 
 /// About 32 seconds at 44.1 kHz, and less at higher source rates.
 pub const PREVIEW_MAX_FRAMES: u64 = 1_411_200;
@@ -484,27 +481,17 @@ impl BrowserPreview {
     }
 }
 
-/// Peaks for a decoded preview: persistent only when the audio is complete
-/// and the source file was byte-stable across the decode window. A truncated
-/// prefix is never cached as complete, and a file replaced between the
-/// pre-decode hash and this post-decode rehash falls back to transient
-/// in-memory peaks rather than publishing one file's peaks under another's
-/// content hash.
+/// Peaks for a decoded preview: persistent only under the content identity
+/// the verified decode proved for the exact bytes it decoded. An exact-limit
+/// prefix, a truncated decode, an unknown source length or a file replaced
+/// across the window all arrive as `None` and stay transient in memory -
+/// never one file's peaks published under another's content hash.
 fn preview_peaks(
-    path: &Path,
-    pre_hash: Option<blake3::Hash>,
-    truncated: bool,
+    identity: Option<blake3::Hash>,
     audio: &Arc<DecodedBuffer>,
     peak_cache: &PeakCache,
 ) -> Arc<PeakPyramid> {
-    if truncated {
-        return Arc::new(PeakPyramid::from_buffer(audio));
-    }
-    let stable_hash = match (pre_hash, hash_file(path).ok()) {
-        (Some(before), Some(after)) if before == after => Some(before),
-        _ => None,
-    };
-    match stable_hash {
+    match identity {
         Some(hash) => peak_cache.get_or_build(&hash, audio).0,
         None => Arc::new(PeakPyramid::from_buffer(audio)),
     }
@@ -524,21 +511,20 @@ fn decode_preview(
             max_frames: PREVIEW_MAX_FRAMES,
             max_packets: PREVIEW_MAX_PACKETS,
         };
-        // Hash before decoding so a post-decode rehash can prove the file was
-        // byte-stable across the window: decoding and hashing are separate
-        // reads of a replaceable path, and caching without the comparison could
-        // publish the decoded file's peaks under a replacement's content hash.
-        let pre_hash = hash_file(&path).ok();
-        let decoded = decode_file_bounded(&path, limit, &mut |fraction| {
-            progress.store(fraction.to_bits(), Ordering::Relaxed);
-            !cancel.load(Ordering::Relaxed)
-        })
-        .map_err(|e| e.to_string())?;
+        // One verified decode: the media layer snapshots the source bytes once
+        // and hashes exactly what it decodes, so a replacement anywhere in the
+        // window yields no persistent identity instead of a mismatched one.
+        let (decoded, identity) =
+            rizz_media::decode_file_bounded_verified(&path, limit, 16_u64 << 20, &mut |fraction| {
+                progress.store(fraction.to_bits(), Ordering::Relaxed);
+                !cancel.load(Ordering::Relaxed)
+            })
+            .map_err(|e| e.to_string())?;
         if cancel.load(Ordering::Relaxed) {
             return Err("preview cancelled".into());
         }
         let audio = Arc::new(decoded.audio.buffer);
-        let peaks = preview_peaks(&path, pre_hash, decoded.truncated, &audio, &peak_cache);
+        let peaks = preview_peaks(identity, &audio, &peak_cache);
         let playback = if output_enabled {
             default_output_rate()
                 .filter(|rate| *rate != audio.sample_rate())
@@ -1042,57 +1028,68 @@ mod tests {
     }
 
     #[test]
-    fn replacement_between_decode_and_hash_publishes_no_peaks() {
-        // Regression for the decode-then-hash race: the worker hashes the path,
-        // decodes it, then rehashes before caching. A replacement in between
-        // must fall back to transient peaks and never publish the decoded
-        // file's peaks under the replacement's content hash.
+    fn replacement_and_missing_identity_publish_no_persistent_peaks() {
+        // The adapter exercises the verified decode exactly as the worker does:
+        // one call returns the decoded audio plus the identity of the precise
+        // bytes decoded. Whatever the filesystem does around the call, only a
+        // `Some` identity may reach the persistent cache.
         let base = std::env::temp_dir().join(format!("rune-preview-race-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let source = base.join("source.wav");
         write_preview_wav(&source, 4800);
-        let pre_hash = hash_file(&source).ok();
-        let audio = Arc::new(
-            decode_file_bounded(
-                &source,
-                DecodeLimit {
-                    max_frames: PREVIEW_MAX_FRAMES,
-                    max_packets: PREVIEW_MAX_PACKETS,
-                },
-                &mut |_| true,
-            )
-            .unwrap()
-            .audio
-            .buffer,
-        );
-        // The replacement lands after decoding but before the post-decode hash.
-        write_preview_wav(&source, 2400);
+        let limit = DecodeLimit {
+            max_frames: PREVIEW_MAX_FRAMES,
+            max_packets: PREVIEW_MAX_PACKETS,
+        };
+        let (decoded, identity) =
+            rizz_media::decode_file_bounded_verified(&source, limit, 16_u64 << 20, &mut |_| true)
+                .unwrap();
+        assert!(identity.is_some(), "a stable small file earns an identity");
+        let audio = Arc::new(decoded.audio.buffer);
         let cache_dir = base.join("peaks");
         let cache = PeakCache::new(&cache_dir);
-        let peaks = preview_peaks(&source, pre_hash, false, &audio, &cache);
-        assert!(peaks.frames() > 0);
-        assert!(
-            !cache_dir.exists() || fs::read_dir(&cache_dir).unwrap().next().is_none(),
-            "no peaks may be persisted when the file changed across the decode"
-        );
-        // Control: a stable file publishes and then hits the disk cache.
-        write_preview_wav(&source, 4800);
-        let stable_pre = hash_file(&source).ok();
-        let stable = preview_peaks(&source, stable_pre, false, &audio, &cache);
+
+        // Control: the verified stable file publishes and hits the disk cache.
+        let stable = preview_peaks(identity, &audio, &cache);
         assert!(stable.frames() > 0);
         assert!(
             cache_dir.exists() && fs::read_dir(&cache_dir).unwrap().next().is_some(),
-            "a byte-stable complete file publishes persistent peaks"
+            "a verified complete file publishes persistent peaks"
         );
-        // A truncated prefix is never cached even when the file is stable.
+
+        // No identity - the replacement/truncation/oversize outcome - never
+        // publishes, even though the audio itself decoded fine.
         let _ = fs::remove_dir_all(&cache_dir);
-        let truncated_pre = hash_file(&source).ok();
-        let _ = preview_peaks(&source, truncated_pre, true, &audio, &cache);
+        let transient = preview_peaks(None, &audio, &cache);
+        assert!(transient.frames() > 0);
         assert!(
             !cache_dir.exists() || fs::read_dir(&cache_dir).unwrap().next().is_none(),
-            "truncated prefixes stay in memory"
+            "missing identity keeps peaks transient in memory"
         );
+
+        // The replacement exercise end-to-end through the real adapter: swap
+        // the wav for shorter content and preview it through the worker. The
+        // published peaks must describe the replacement, never the original.
+        write_preview_wav(&source, 2400);
+        let metadata = std::fs::metadata(&source).unwrap();
+        let modified = metadata
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let mut preview = BrowserPreview::new(base.join("cache"));
+        preview.select_with_output(&source, metadata.len(), modified, false);
+        wait_for_preview(&mut preview);
+        assert_eq!(preview.status(), &PreviewStatus::Ready);
+        let data = preview.current().unwrap();
+        assert!(
+            (data.duration_seconds() - 0.05).abs() < 0.02,
+            "the replacement decodes as itself: {:.3}s",
+            data.duration_seconds()
+        );
+        drop(preview);
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -1166,24 +1163,30 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
         let wav = base.join("bounded.wav");
         write_preview_wav(&wav, 4_800);
-        let decoded = decode_file_bounded(
+        let (decoded, identity) = rizz_media::decode_file_bounded_verified(
             &wav,
             DecodeLimit {
                 max_frames: 1_000,
                 max_packets: 64,
             },
+            16_u64 << 20,
             &mut |_| true,
         )
         .unwrap();
         assert!(decoded.truncated);
         assert_eq!(decoded.expected_frames, Some(4_800));
         assert!(decoded.audio.buffer.frames() <= 1_000);
-        let cancelled = decode_file_bounded(
+        assert!(
+            identity.is_none(),
+            "a truncated prefix can never earn a persistent identity"
+        );
+        let cancelled = rizz_media::decode_file_bounded_verified(
             &wav,
             DecodeLimit {
                 max_frames: 4_800,
                 max_packets: 64,
             },
+            16_u64 << 20,
             &mut |_| false,
         );
         assert!(cancelled.is_err());
