@@ -82,10 +82,13 @@ momentary or structural.
 1. **M6.0 — contract freeze.** Record final plugin ID, feature flags, canonical
    key/VST3/CLAP parameter ID table, note-expression mapping, transport
    interpretation and state magic. Include the shared-runtime extraction CR.
-   First produce Plugin-owned golden VST3 adapter traces and retirement counters
-   for lane/generation behavior, same-offset ordering, choke, sustain-release,
-   wildcard note IDs, in-block transport flags and seeks. This characterization
-   creates no new crate, no parallel DSP implementation and no RC3 dependency.
+   Plugin-owned golden VST3 adapter traces and retirement counters now exist in
+   the harness for lane allocation/reuse/choke, generation publication/
+   retirement, same-offset ordering, parameter queue interpolation,
+   sustain-release, wildcard/unknown note IDs, block-scoped transport flags and
+   seek/loopback positions. Before extraction, rerun them unchanged on the
+   exact pre/post-refactor baselines. This characterization creates no new
+   crate, no parallel DSP implementation and no RC3 dependency.
 2. **M6.1 — extraction.** Move host-neutral prepared-generation/state/parameter
    machinery out of the VST3 crate without behavior changes, reusing
    `ForgeNode` and the original 960 PPQ musical tick contract. Gate: existing
