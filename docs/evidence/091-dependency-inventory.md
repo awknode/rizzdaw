@@ -1,6 +1,6 @@
 # RizzDAW dependency and license inventory
 
-**INVENTORY COMPLETE** — metadata/checksum completeness as of 2026-12-17T20:44:53Z. This is not a license-compliance approval; cargo-deny remains the authoritative policy gate.
+**INVENTORY COMPLETE** — metadata/checksum completeness as of 2026-12-17T21:01:42Z. This is not a license-compliance approval; cargo-deny remains the authoritative policy gate.
 
 | Field | Value |
 | --- | --- |
@@ -9,8 +9,8 @@
 | Host triple | x86_64-unknown-linux-gnu |
 | Cargo | cargo 1.100.1 (3acc79c0c 2026-11-05) |
 | Cargo.lock SHA-256 | `1f93f80bedab2d268b5f7ffe9d7029243e7702018e0e824c7219bd1fca87ff95` |
-| Packages | 387 |
-| Dependency scopes | build: 19<br>compile: 57<br>root: 2<br>runtime: 338 |
+| Packages | 392 |
+| Dependency scopes | build: 19<br>compile: 58<br>root: 2<br>runtime: 343 |
 | Policy gate | cargo deny check licenses bans advisories |
 
 ## License expression counts
@@ -28,15 +28,15 @@
 | Apache-2.0/MIT | 2 |
 | BSD-2-Clause | 1 |
 | BSD-2-Clause OR Apache-2.0 OR MIT | 2 |
-| BSD-2-Clause OR MIT OR Apache-2.0 | 1 |
+| BSD-2-Clause OR MIT OR Apache-2.0 | 2 |
 | BSD-3-Clause | 4 |
 | BSD-3-Clause AND BSD-2-Clause | 1 |
 | BSD-3-Clause OR Apache-2.0 | 2 |
 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | 1 |
 | CC0-1.0 OR MIT-0 OR Apache-2.0 | 1 |
 | ISC | 1 |
-| MIT | 75 |
-| MIT OR Apache-2.0 | 182 |
+| MIT | 77 |
+| MIT OR Apache-2.0 | 184 |
 | MIT OR Apache-2.0 OR Zlib | 4 |
 | MIT OR Zlib OR Apache-2.0 | 2 |
 | MIT/Apache-2.0 | 12 |
@@ -61,6 +61,7 @@ No missing license metadata, missing checksums, duplicate lock entries, or unexp
 | core-foundation | 0.10.1<br>0.9.4 |
 | hashbrown | 0.16.1<br>0.17.2 |
 | linux-raw-sys | 0.12.1<br>0.4.15 |
+| mach2 | 0.4.3<br>0.6.0 |
 | miniz_oxide | 0.8.9<br>0.9.1 |
 | objc2 | 0.5.3<br>0.6.5 |
 | objc2-app-kit | 0.2.2<br>0.3.2 |
