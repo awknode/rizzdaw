@@ -43,12 +43,12 @@ enum Checkout {
     #[default]
     Ready,
     Waiting(PluginInstanceId, Instant),
-    TimedOut,
+    RetryRequired,
 }
 
 struct KeyRestart {
     started: Instant,
-    stopping: bool,
+    restoring: bool,
 }
 
 struct Replacement {
@@ -280,11 +280,10 @@ impl Audio {
         if matches!(cmd, TransportCmd::Play) {
             self.rebuild |= self.pages.retry;
             self.awaiting_play = false;
-            if matches!(self.checkout, Checkout::TimedOut) {
+            if matches!(self.checkout, Checkout::RetryRequired) {
                 self.checkout = Checkout::Ready;
                 if let Some(restart) = &mut self.key_restart {
                     restart.started = Instant::now();
-                    restart.stopping = false;
                 }
                 self.rebuild = true;
             }
@@ -502,17 +501,15 @@ impl Audio {
                 self.rebuild |= plugins.take_rebuild();
             }
         }
-        let transition = plugins.transition(doc);
-        if matches!(self.recovery, Recovery::Ready) && plugins.omits_requested_device(doc) {
-            self.key_restart.get_or_insert_with(|| KeyRestart {
-                started: Instant::now(),
-                stopping: false,
-            });
-        } else {
+        if !matches!(self.recovery, Recovery::Ready) {
             self.key_restart = None;
-        }
-        if let Some(restart) = &self.key_restart {
-            if matches!(self.checkout, Checkout::TimedOut) {
+        } else if plugins.omits_requested_device(doc) {
+            let restart = self.key_restart.get_or_insert_with(|| KeyRestart {
+                started: Instant::now(),
+                restoring: false,
+            });
+            restart.restoring = false;
+            if matches!(self.checkout, Checkout::RetryRequired) {
                 self.forward_stop()?;
                 return Ok(());
             }
@@ -520,7 +517,7 @@ impl Audio {
                 self.pages.cancel();
                 self.pending_transport
                     .retain(|cmd| *cmd == TransportCmd::Stop);
-                self.checkout = Checkout::TimedOut;
+                self.checkout = Checkout::RetryRequired;
                 self.rebuild = false;
                 self.forward_stop()?;
                 return Err(
@@ -528,53 +525,61 @@ impl Audio {
                         .into(),
                 );
             }
-            if !self.forward_stop()?
-                || self.plan.as_ref().is_some_and(|plan| {
-                    self.handle.installed_generation() != Some(plan.generation())
-                        || !self.handle.transport_settled()
-                })
-            {
+            if !self.stopped_for_retirement()? {
                 return Ok(());
             }
-            // Do not play through the temporary graph with a missing effect.
-            // Pause the current graph first. A later user Stop supersedes the
-            // queued resume via forward_stop; an explicit Seek wins too.
-            let status = self.status();
-            if status.playing
-                && let Some(state) = &mut self.key_restart
-            {
-                if !state.stopping {
-                    match self.handle.transport(TransportCmd::Stop) {
-                        Ok(()) => {}
-                        Err(SinkError::QueueFull) => return Ok(()),
-                        Err(e) => return Err(format!("Cannot stop for sidechain change: {e:?}")),
-                    }
-                    if !self
-                        .pending_transport
-                        .iter()
-                        .any(|c| matches!(c, TransportCmd::Seek(_)))
-                    {
-                        let map = self
-                            .plan
-                            .as_ref()
-                            .ok_or("Missing playback plan")?
-                            .time_map();
-                        self.pending_transport.insert(
-                            0,
-                            TransportCmd::Seek(
-                                map.samples_to_ticks(Samples(status.position_samples)),
-                            ),
-                        );
-                    }
-                    if !self.pending_transport.contains(&TransportCmd::Play) {
-                        self.pending_transport.push(TransportCmd::Play);
-                    }
-                }
-                state.stopping = true;
+        } else if let Some(restart) = &mut self.key_restart {
+            // The previous graph can be dry until the *full* replacement is
+            // accepted. This includes paged preparation and checkout retries.
+            self.rebuild |= !restart.restoring;
+            restart.restoring = true;
+            if !self.forward_stop()? {
                 return Ok(());
             }
         }
+        let transition = plugins.transition(doc);
         self.flush_project(transition.as_ref().unwrap_or(doc), &plugins.host, project)
+    }
+
+    /// A queued Play can still be outstanding when the last status said
+    /// stopped. Wait for both queues, then fade the old graph before removal.
+    fn stopped_for_retirement(&mut self) -> Result<bool, String> {
+        if !self.forward_stop()? {
+            return Ok(false);
+        }
+        let Some(plan) = &self.plan else {
+            return Ok(true);
+        };
+        if self.handle.installed_generation() != Some(plan.generation())
+            || !self.handle.transport_settled()
+        {
+            return Ok(false);
+        }
+        let status = self.status();
+        if !status.playing {
+            return Ok(true);
+        }
+        match self.handle.transport(TransportCmd::Stop) {
+            Ok(()) => {}
+            Err(SinkError::QueueFull) => return Ok(false),
+            Err(e) => return Err(format!("Cannot stop for sidechain change: {e:?}")),
+        }
+        // Resume in musical time. Explicit seeks take priority and a later
+        // user Stop cancels the queued Play via forward_stop.
+        if !self
+            .pending_transport
+            .iter()
+            .any(|c| matches!(c, TransportCmd::Seek(_)))
+        {
+            let tick = plan
+                .time_map()
+                .samples_to_ticks(Samples(status.position_samples));
+            self.pending_transport.insert(0, TransportCmd::Seek(tick));
+        }
+        if !self.pending_transport.contains(&TransportCmd::Play) {
+            self.pending_transport.push(TransportCmd::Play);
+        }
+        Ok(false)
     }
 
     /// Keep the last *submitted* plan, never a rejected draft.
@@ -603,6 +608,10 @@ impl Audio {
             }
             Recovery::Reset(_) | Recovery::Drain(_) => return Ok(()),
         };
+        if !self.rebuild && matches!(self.checkout, Checkout::RetryRequired) {
+            self.forward_stop()?;
+            return Ok(());
+        }
         if self.pages.enabled
             && (self.rebuild || self.pages.preparing() || self.pages.rate_pending)
             && !self.forward_stop()?
@@ -630,7 +639,7 @@ impl Audio {
                 }
                 self.rebuild = false;
                 self.pending_transport.clear();
-                self.checkout = Checkout::TimedOut;
+                self.checkout = Checkout::RetryRequired;
                 return Err(format!("Plugin {id} is still busy. The audio graph was not updated. Check the plugin, then press Play to retry."));
             }
             self.checkout = Checkout::Ready;
@@ -665,6 +674,7 @@ impl Audio {
                 // deferred transport to the previous graph next frame.
                 self.pending_transport.clear();
                 self.rebuild = false;
+                self.checkout = Checkout::RetryRequired;
                 format!("Cannot prepare playback: {:?}", report.errors)
             })?;
             for w in &plan.report().warnings {
@@ -675,6 +685,28 @@ impl Audio {
                     && plan.device_available(slot.id()) != Some(true)
             }) {
                 return Err(self.block("a live plugin could not be reactivated"));
+            }
+            // A verified main-only fallback has a real processor. A failed
+            // activation does not: never resume onto that pass-through plan.
+            for slot in crate::plugins::slots(doc) {
+                if let rizz_core::DeviceKind::Clap {
+                    instance,
+                    plugin_name,
+                    ..
+                } = slot.kind()
+                    && (self.key_restart.is_some() || plan.plugin_key_requested(slot.id()))
+                    && let Some(why) = plan.plugin_checkout_error(slot.id())
+                    && !host.is_missing(*instance)
+                {
+                    self.pending_transport.clear();
+                    self.pending_transport.push(TransportCmd::Stop);
+                    self.rebuild = false;
+                    self.checkout = Checkout::RetryRequired;
+                    self.forward_stop()?;
+                    return Err(format!(
+                        "Cannot activate {plugin_name}: {why}. Check the plugin, then press Play to retry."
+                    ));
+                }
             }
             self.draft_bass = dsp.bind(doc, &plan, self.plan.as_deref(), &self.bass);
             if plan.has_paged_media() {
@@ -708,6 +740,9 @@ impl Audio {
                     self.rebuild = false;
                     self.submissions += 1;
                     self.recovery = Recovery::Ready;
+                    if self.key_restart.as_ref().is_some_and(|r| r.restoring) {
+                        self.key_restart = None;
+                    }
                 }
                 Err(SinkError::QueueFull) => {
                     if plan.has_paged_media() {
