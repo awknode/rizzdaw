@@ -4,7 +4,7 @@ Generated from `docs/handoff/091-readiness.json` by `docs/handoff/check_release_
 
 ## Readiness verdict
 
-**Not ready for publication** as of 2026-12-17T19:15:22Z. 8 of 8 tracked blockers remain open (6 blocked, 2 in progress, 0 failed, 0 pending).
+**Not ready for publication** as of 2026-12-17T19:18:28Z. 8 of 8 tracked blockers remain open (6 blocked, 2 in progress, 0 failed, 0 pending).
 
 Next actions in ownership order:
 
@@ -23,7 +23,7 @@ Next actions in ownership order:
 | --- | --- |
 | Release version | 0.9.1 |
 | Overall state | in_progress |
-| Generated UTC | 2026-12-17T19:15:22Z |
+| Generated UTC | 2026-12-17T19:18:28Z |
 | Baseline | 0.9.0 · `745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8` |
 | Candidate source revision | — |
 | Candidate tree | — |
@@ -74,7 +74,7 @@ Next actions in ownership order:
 | artifact-factory-presets | Factory catalogue, media, presets, templates and example projects are complete | existing_gate | in_progress | Release Engineering Agent | `docs/handoff/check_091_assets.py`<br>[package handoff reports 303 factory paths checked in a Git export](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7812672292) |
 | artifact-forge-styles-schemas | Forge resources, Prism Relay, minimal/dubstep style definitions, six schemas and linked guides are packaged | recommendation | in_progress | Windows integrator | `docs/changes/CR-draft-091-package.md` |
 | artifact-no-dev-content | No source generators, test tools, caches, renders, developer paths, credentials or internal-only evidence are distributed | recommendation | failed | Windows integrator | `docs/evidence/091-release-tree-audit.md` |
-| artifact-version-consistency | Workspace, CLI, desktop, release notes, manifest and archive names all report 0.9.1 | existing_gate | failed | Windows integrator | git grep of Cargo.toml on preview, windows-rune and package branches<br>`docs/handoff/smoke_091_cli.py` |
+| artifact-version-consistency | Workspace, CLI, desktop, release notes, manifest and archive names all report 0.9.1 | existing_gate | failed | Windows integrator | git grep of Cargo.toml on preview, windows-rune and package branches<br>`docs/handoff/smoke_091_cli.py`<br>`docs/handoff/check_release_version.py`<br>python3 -B docs/handoff/check_release_version.py 0.9.1 --root . exited 1 with workspace/desktop/cli source versions at 0.9.0 |
 | artifact-checksums | ZIP, executables and verification manifests have retained SHA-256 checksums | existing_gate | pending | Release Engineering Agent | [0.9.0 SHA256SUMS asset](https://github.com/mojomast/rizzdaw/releases/tag/v0.9.0) |
 | artifact-config-defaults | No developer-specific configuration or user data is included; first-run defaults are created outside the package | recommendation | in_progress | Release Engineering Agent | `docs/handoff/audit_release_tree.py` |
 
@@ -131,7 +131,7 @@ Next actions in ownership order:
 | ID | Blocker | Gate | Status | Owner | Impact | Recommended resolution | Required verification | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | candidate-not-selected | No 0.9.1 frontend, integration commit or candidate tree is selected | existing_gate | blocked | Windows integrator | No authoritative artifact can be built or verified | Windows integrator publishes the intended frontend, source revision, merge parents/tree and included-feature decision | Release Engineering records the exact commit/tree and all verification is tied to it | [ownership map says no RC selected](https://github.com/mojomast/rizzdaw/blob/task/091-team-handoff/docs/handoff/091-ownership.md) |
-| version-not-bumped | Workspace and packaged CLI version are not yet 0.9.1 | existing_gate | blocked | Windows integrator | Candidate fails the release smoke version check before other validation | Integrator applies the release version bump in the selected candidate | rizzdaw-cli --version reports rizzdaw-cli 0.9.1 from the extracted package | [pre-bump staging correctly failed the version check](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7813490841) |
+| version-not-bumped | Workspace and packaged CLI version are not yet 0.9.1 | existing_gate | blocked | Windows integrator | Candidate fails the release smoke version check before other validation | Integrator applies the release version bump in the selected candidate | rizzdaw-cli --version reports rizzdaw-cli 0.9.1 from the extracted package | [pre-bump staging correctly failed the version check](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7813490841)<br>`docs/handoff/check_release_version.py`<br>python3 -B docs/handoff/check_release_version.py 0.9.1 --root . exited 1 with workspace/desktop/cli source versions at 0.9.0 |
 | package-script-not-updated | Integrator-owned package script has not yet applied the 0.9.1 content CR or excluded development generators | recommendation | blocked | Windows integrator | Release ZIP would miss user-facing 0.9.1 assets and repeat the 0.9.0 generator contamination | Apply or consciously reject CR-draft-091-package and add generator exclusions; keep root/scripts ownership with integrator | audit_release_tree.py, check_091_assets.py and smoke_091_cli.py pass on the exact extracted ZIP | `docs/changes/CR-draft-091-package.md`<br>`docs/evidence/091-release-tree-audit.md` |
 | windows-candidate-gate-missing | No selected candidate has passed the full native Windows gate and fault-injection suite | existing_gate | blocked | Windows Verification Agent | Release cannot be considered publication-ready | Run scripts/check.ps1 and cargo test --locked -p rizz-persist --features fault-injection on the exact integrated candidate | Pinned Windows report with commit/tree, toolchain, commands, exits and pass/fail/ignored counts | [Windows verification first assignments](https://github.com/mojomast/rizzdaw/blob/23ace27e9bb7c2f52fcb9fc8d65970cfefa3d063/docs/handoff/windows-verification.md) |
 | expanded-transport-windows-pending | Expanded transport recovery pin 3c401475 still needs native MSVC execution | existing_gate | in_progress | Windows Verification Agent | Audio reliability fixes are not release-verified on Windows | Complete the already claimed isolated 17-case MSVC run | 17/17 replacement tests including delayed paged case, plus physical-device follow-up by integrator | [Windows Verification claim](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816605072) |

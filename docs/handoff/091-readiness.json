@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-17T19:15:22Z",
+    "generated_utc": "2026-12-17T19:18:28Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": null,
@@ -426,6 +426,16 @@
           "label": "smoke checker expects 0.9.1",
           "type": "repository",
           "path": "docs/handoff/smoke_091_cli.py"
+        },
+        {
+          "label": "version consistency checker",
+          "type": "repository",
+          "path": "docs/handoff/check_release_version.py"
+        },
+        {
+          "label": "pre-bump local check fails as expected",
+          "type": "local",
+          "reference": "python3 -B docs/handoff/check_release_version.py 0.9.1 --root . exited 1 with workspace/desktop/cli source versions at 0.9.0"
         }
       ]
     },
@@ -919,6 +929,16 @@
           "label": "pre-bump staging correctly failed the version check",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7813490841"
+        },
+        {
+          "label": "version consistency checker",
+          "type": "repository",
+          "path": "docs/handoff/check_release_version.py"
+        },
+        {
+          "label": "pre-bump local check fails as expected",
+          "type": "local",
+          "reference": "python3 -B docs/handoff/check_release_version.py 0.9.1 --root . exited 1 with workspace/desktop/cli source versions at 0.9.0"
         }
       ]
     },
