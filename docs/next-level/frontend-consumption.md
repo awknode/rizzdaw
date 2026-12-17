@@ -6,7 +6,7 @@ feature adds routing and telemetry. Both configurations are headless. The
 [desktop facade](../../crates/rizz-ui/src/vm/mod.rs) re-exports the same
 types. Private application methods below identify host integration points.
 
-### Live insert markers · T-300 `b1e842e8`
+### Live insert markers · T-300 `a7a4c77a`
 
 With `task/T-300-plan-receipt` merged, request the rolling marker from the
 same audio handle that submitted the current plan:
@@ -25,6 +25,12 @@ works across backward seeks and loop wraps without retaining an absolute
 seek threshold. The ordinary `modulation_reading` API keeps its previous
 last-observed semantics. The live API reports processor targets, not audible
 samples, and the manual base A→B→A limitation below still applies.
+
+Use this single call instead of checking `installed_generation()` before
+reading a historical value. A prepared plan can contain observations from
+worker replay even if the callback installing it had zero output frames.
+The handle checks the generation and rolling ticket together, returning
+`None` if publication interrupts the read. Try again on the next UI frame.
 
 ### Rune integration · `07a0be44`
 

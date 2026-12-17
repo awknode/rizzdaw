@@ -88,7 +88,7 @@ scheduled separately, at most four jobs across the host.
 | Q1 | T-210 | I | A | accepted | [Independent review](../evidence/T-210-review-linux.md) `a94ba05` → `b4f9aca` + locks `f7741f7`; both locked gates check the separate manifests; 6 perf tests and 16 standalone journeys passed |
 | Q2 | T-211 | F → A | A | review | [Windows `a2d29feb`](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7755802716): controller and recorder passed. Sequenced raw immediate-stop −3, isolated 0. Worker Initialize rejection still required. |
 | Q3 | T-212 | F | A | accepted | Linux: `28743e5`, pins `bf13256`, [approval](../evidence/T-212-review-linux.md) `215cd3a`; 74 pristine, 9 pinned at `fa8e817`. Native WASAPI priority checks remain open |
-| Q4 | T-213 | A | A | active | [Isolated capture](../evidence/T-213-linux.md) `bb4a8f88`: both modes exceed the cost target on both hosts. Paper Lanterns hashes differ in the Windows report. Raw comparison pending. |
+| Q4 | T-213 | A | A | active | [Isolated capture](../evidence/T-213-linux.md) `bb4a8f88`: both modes exceed the cost target on both hosts. Raw comparison confirmed 6,323,942 differing Paper Lanterns channel samples per portable mode. |
 | Q5 | T-214 | F | F | accepted | Instrumentation: `41eb63e`, help `20c6107`, [real report](../evidence/T-214-linux.md) `a507d16`, [re-review](../evidence/T-214-review-linux.md) `88bf824` → `f0fe11f`. Null run correctly rejected. Physical WASAPI gate open |
 | Q7 | T-215 | F → A | F + A | accepted | Recorder and saved-take journey `28f3cfb`; [approval](../evidence/T-215-review-linux.md) `1f55cfb`, merged `fad2df8`. Merged GUI journeys passed 18/18 at `fa8e817`, including both Q7 cases |
 | V0 | T-216 | A | A | accepted | [Sign-off](../evidence/T-216-review-linux.md) `9092e50`, `4d8ebd5` + `9425809`; [CR-014](../changes/CR-014.md) |
@@ -2172,3 +2172,21 @@ standalone branch predates the script. `bash scripts/check-windows-targets.sh al
 passed all four checks on private preview + tip merge `c7a24b7a`, tree
 `aaac164f82b01646eafc231fd3405a7c1fdea7c1`. [Windows adoption requested](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7789868078).
 Audit SHA-256 `48b6c52417c10c22419553165aeb621b4fda759e4a26c0ac98f4d15cc6b3e20a`.
+
+### T-300 · coherent installation and rolling ticket · 2026-12-17
+
+Independent review found that a reader could combine a prepared generation
+with the previous block's rolling ticket. Worker replay can fill observation
+mailboxes before installation, even if the installation block has no output.
+`92592f3a` covers both fields with one single-writer sequence. Overlapping
+reads fail closed in one attempt. `a7a4c77a5c906693c34f220c101fcb2bd2db242d`
+adds zero-frame replay, deferred seek and retained-fault/recovery regressions.
+Reviewed again, pushed and verified on `task/T-300-plan-receipt`.
+
+`cargo fmt --check -p rizz-engine` passed. The five integration suites above
+plus `--lib` passed 191 tests; three profiling tests ignored. The same strict
+Clippy and GNU engine checks passed. `bash scripts/check-windows-targets.sh all`
+passed all four stages on private merge `7904558047d8f87f36f0765d935bbb72f535f594`
+with preview `5cb2f0dc`. Audit SHA-256
+`57013105fbc754ccd582a582ab462500e158367046be939cb53a84e5d55d154c`.
+[Native adoption requested](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7790266635).
