@@ -103,8 +103,10 @@ change; no persistence migration (R-FILE-04). Preserve `-NoticesOnly`.
    (Windows: use `py -3 -B`).
    Exit 0 means the inventory/contamination audit passed. It must not report
    source generators, test tools, caches, credentials, developer paths,
-   internal evidence trees or build artifacts. Retain the machine-readable
-   inventory and executable hashes with the release evidence.
+   internal evidence trees or build artifacts. For 0.9.1 it also requires
+   `SHA256SUMS.txt` and verifies row paths, completeness and every listed
+   payload hash. Retain the machine-readable inventory, checksum findings and
+   executable hashes with the release evidence.
 4. Run `python3 -B docs/handoff/build_release_manifest.py <extracted-root-or-zip> --profile rizzdaw-0.9.1 --release-version 0.9.1 --source-revision <candidate-sha> --json <manifest-json>`
    (Windows: use `py -3 -B`). Retain the content-addressed manifest and its
    `payload_sha256` with the release evidence. The digest excludes archive

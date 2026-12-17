@@ -680,6 +680,11 @@
           "label": "rc3 corrective package report",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821837062"
+        },
+        {
+          "label": "release tree checksum auditor",
+          "type": "repository",
+          "path": "docs/handoff/audit_release_tree.py"
         }
       ]
     },

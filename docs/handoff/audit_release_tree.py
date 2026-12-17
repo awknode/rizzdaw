@@ -56,6 +56,7 @@ PROFILES = {
             "dubstep style pack": ("examples/styles/dubstep/style.json",),
             "dubstep style guide": ("examples/styles/dubstep/README.md",),
             "Rune Studio executable": ("studio.exe", "studio"),
+            "SHA-256 checksums": ("SHA256SUMS.txt",),
         },
     },
 }
@@ -315,6 +316,67 @@ def audit(path, profile):
                     "sha256": executable_hash,
                 }
                 break
+    checksum_entry = paths.get("SHA256SUMS.txt")
+    if checksum_entry and not checksum_entry.link and checksum_entry.size:
+        try:
+            checksum_data = text_bytes(checksum_entry)
+            checksum_text = checksum_data.decode("utf-8-sig") if checksum_data is not None else None
+        except (OSError, RuntimeError, zipfile.BadZipFile, UnicodeError) as exc:
+            checksum_text = None
+            add_finding(findings, "error", "unreadable-checksums", checksum_entry.path,
+                        f"SHA256SUMS.txt could not be read: {exc}")
+        if checksum_text is None:
+            add_finding(findings, "error", "unreadable-checksums", checksum_entry.path,
+                        "SHA256SUMS.txt exceeds the audit scan limit")
+        else:
+            rows = {}
+            malformed = 0
+            for number, raw in enumerate(checksum_text.splitlines(), 1):
+                line = raw.rstrip("\r")
+                if not line:
+                    continue
+                match = re.match(r"^([0-9a-fA-F]{64}) [ *](.+)$", line)
+                if not match:
+                    malformed += 1
+                    add_finding(findings, "error", "malformed-checksum-line",
+                                f"SHA256SUMS.txt:{number}", "expected '<sha256>  <path>'")
+                    continue
+                expected_hash, rel = match.group(1).lower(), match.group(2)
+                pure = PurePosixPath(rel)
+                if pure.is_absolute() or ".." in pure.parts or not rel or rel.endswith("/"):
+                    add_finding(findings, "error", "unsafe-checksum-path",
+                                f"SHA256SUMS.txt:{number}", f"unsafe checksum path: {rel}")
+                    continue
+                if rel in rows:
+                    add_finding(findings, "error", "duplicate-checksum-path", rel,
+                                "checksum manifest contains duplicate rows for this path")
+                rows[rel] = expected_hash
+            if not rows and not malformed:
+                add_finding(findings, "error", "empty-checksums", checksum_entry.path,
+                            "checksum manifest has no rows")
+
+            payload_paths = {entry.path for entry in entries
+                             if entry.path != "SHA256SUMS.txt" and entry.source[0] != "invalid"}
+            for rel in sorted(set(rows) - payload_paths):
+                add_finding(findings, "error", "checksum-unlisted-file", rel,
+                            "checksum row has no payload file")
+            for rel in sorted(payload_paths - set(rows)):
+                add_finding(findings, "error", "checksum-missing-entry", rel,
+                            "payload file is missing from SHA256SUMS.txt")
+            for rel in sorted(set(rows) & payload_paths):
+                entry = paths[rel]
+                if entry.link:
+                    continue
+                try:
+                    actual_hash = sha256_entry(entry)
+                except (OSError, RuntimeError, zipfile.BadZipFile) as exc:
+                    add_finding(findings, "error", "unreadable-checksum-target", rel,
+                                f"checksum target could not be hashed: {exc}")
+                    continue
+                if actual_hash != rows[rel]:
+                    add_finding(findings, "error", "checksum-mismatch", rel,
+                                f"SHA256SUMS.txt expected {rows[rel]}, actual {actual_hash}")
+
     executable_items = sorted(executables.items())
     for index, (left_name, left) in enumerate(executable_items):
         for right_name, right in executable_items[index + 1:]:
@@ -326,7 +388,7 @@ def audit(path, profile):
 
     top_level = Counter(path.split("/", 1)[0] for path in paths)
     expected_top = {"rizzdaw", "rizzdaw.exe", "rizzdaw-cli", "rizzdaw-cli.exe", "studio", "studio.exe",
-                    "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_LICENSES.md",
+                    "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_LICENSES.md", "SHA256SUMS.txt",
                     "docs", "examples", "scripts"}
     for name in sorted(top_level):
         if name not in expected_top:
