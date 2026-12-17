@@ -110,3 +110,47 @@ the inner binary:
 
 Rescan plugins in the host after replacement. Keep the prior generated package
 until the host validates the replacement.
+
+## Upgrade and rollback procedure
+
+Upgrades are not approved while Forge remains pre-release. Once a candidate is
+approved, use this order:
+
+1. Record the current installed `Forge.vst3` directory hash/manifest and copy it
+   to a versioned backup location outside the scanned plug-in directory.
+2. Close or stop the host audio engine before replacing the bundle. Do not
+   overwrite a bundle while a host has it loaded.
+3. Install the complete replacement `Forge.vst3` directory, then rescan or
+   restart the host.
+4. Validate the exact replacement in the host before opening important sessions:
+   scan identity/class ID, instantiate, render live MIDI, restore a saved
+   session, verify factory preset selection and compare the packaged manifest
+   hash with the release record.
+5. If validation fails, remove the replacement, restore the backed-up bundle
+   exactly as a directory, rescan/restart and record the failing host, module
+   hash, report hash and session-state symptoms. Do not edit files inside an
+   installed bundle as a repair mechanism.
+
+A rollback is valid only when the restored directory is the complete prior
+bundle. Mixed old/new architecture modules are not a supported rollback state.
+
+## Known pre-release limitations
+
+These limitations must appear in release notes until the corresponding gate is
+closed:
+
+- Windows MSVC execution, signing, target-machine performance and installer
+  packaging are independent owner gates; GNU cross-compilation is compile-only
+  plumbing evidence.
+- macOS is not built, signed, notarized or validated.
+- Full DAW validation beyond pluginval, the embedded harness and RizzDAW's
+  native host path is incomplete.
+- The professional shared Forge editor/preset browser is not embedded yet.
+- The complete multidimensional parity matrix is still expanding; note
+  expression, MPE/per-note controllers, structural continuous patch automation
+  and broader modulation/transport combinations are not release-complete.
+- Session state is self-contained for the current patch format, but exact
+  restoration across future wavetable recipe revisions awaits the portable
+  recipe-identity contract in `docs/changes/CR-draft-forge-recipe-identity.md`.
+- CLAP is planned but not implemented; VST3 evidence must not be presented as
+  CLAP evidence.
