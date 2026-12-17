@@ -6,8 +6,8 @@ BSL-1.0 policy decision.
 
 ## Scope
 
-- Active candidate: `8e4e63ce42433211046d4a585ce3e4c88786308d`
-- Active candidate tree: `5375c314b18f02d536ad0030a14d94ba27fc9d41`
+- Active candidate: `ade891149c697030cdfde09803f814e01df3aea9`
+- Active candidate tree: `0791f229611c7080d7b42bb38e301d26bf5cb711`
 - Target evaluated: `x86_64-pc-windows-msvc`
 - Host used to generate inventories: `x86_64-unknown-linux-gnu`, Cargo 1.100.1
 
@@ -15,17 +15,17 @@ Exact-pin commands:
 
 ```sh
 python3 -B docs/handoff/inventory_dependencies.py \
-  --root <candidate-worktree> \
+  --root <input-worktree> \
   --target x86_64-pc-windows-msvc \
-  --json docs/evidence/091-candidate-8e4e-dependency-inventory.json \
-  --markdown docs/evidence/091-candidate-8e4e-dependency-inventory.md
+  --json docs/evidence/091-candidate-ade891-dependency-inventory.json \
+  --markdown docs/evidence/091-candidate-ade891-dependency-inventory.md
 
 python3 -B docs/handoff/inventory_dependencies.py \
-  --root <candidate-worktree>/experimental/rune \
+  --root <input-worktree>/experimental/rune \
   --root-package rizzdaw-rune \
   --target x86_64-pc-windows-msvc \
-  --json docs/evidence/091-candidate-8e4e-rune-dependency-inventory.json \
-  --markdown docs/evidence/091-candidate-8e4e-rune-dependency-inventory.md
+  --json docs/evidence/091-candidate-ade891-rune-dependency-inventory.json \
+  --markdown docs/evidence/091-candidate-ade891-rune-dependency-inventory.md
 ```
 
 ## Results
@@ -37,19 +37,20 @@ python3 -B docs/handoff/inventory_dependencies.py \
   22 explicit-release-review findings for pinned git packages; 252 packages,
   no missing license metadata or missing registry checksum findings. Rune
   Cargo.lock SHA-256
-  `dc7b42daa8bc79dde355c3636772efe1e65f4502ad817bcd4bbae30c339d4b23`.
-- The exact 8e4e63ce package rows match the earlier f539 diagnostic package
-  rows as multisets for both graphs. The retained f539 files are diagnostic
-  history; the 8e4e JSON/Markdown inventories are the active graph-input
-  evidence for the candidate.
+  `784d539d1bdc7fd99cf59d4c2d9807e87c65c88c281b389436d9577451ecb838`.
+- The exact ade89114 root package rows match the earlier f539 diagnostic rows
+  as a multiset. The Rune rows are identical except for the intentional
+  `rizzdaw-rune` root-package version change from 0.0.1 to 0.9.1. The retained
+  f539/8e4e files are diagnostic history; the ade89114 JSON/Markdown
+  inventories are the active graph-input evidence for the candidate.
 - All 22 git-source packages resolve to
   `https://github.com/anomalyco/rune.git` pinned at
   `be411453add75cc6c9fae62d627a54d7a4e9a8a3`.
   License metadata counts across those 22 packages: 17 MIT, 2 MIT OR Apache-2.0,
   1 Apache-2.0, 1 Apache-2.0 OR MIT, 1 BSD-3-Clause.
-- These are dependency/license graph-input inventories only. They are not
-  executable, package, ZIP or native Windows-gate evidence and do not replace
-  generated packaged notices.
+- These are dependency/license graph-input inventories only. They are exact for
+  candidate ade89114. They are not executable, package, ZIP or native
+  Windows-gate evidence and do not replace generated packaged notices.
 
 ## BSL-1.0 packages
 

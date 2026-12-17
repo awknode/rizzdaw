@@ -1,10 +1,10 @@
-# 0.9.1 candidate 8e4e63ce — Linux static composition review
+# 0.9.1 integration input 8e4e63ce — Linux static composition review
 
 Generated as release-engineering evidence on Linux. This verifies source
 composition and unchanged dependency graph inputs only; it is not a build,
 test, Windows-gate, executable, package or ZIP result.
 
-## Exact pin
+## Exact input pin
 
 - Branch: `task/091-integration`
 - Commit: `8e4e63ce42433211046d4a585ce3e4c88786308d`
@@ -37,7 +37,7 @@ from the diagnostic f539/15b7 graph inputs:
 | `experimental/rune/Cargo.lock` | `dc7b42daa8bc79dde355c3636772efe1e65f4502ad817bcd4bbae30c339d4b23` |
 
 The f539 root/Rune inventories therefore remain valid graph-input evidence for
-this candidate, subject to final exact-pin Windows target graph and generated
+this input, subject to final respin exact-pin Windows target graph and generated
 packaged notices. They are not executable or package evidence.
 
 ## Static packaging/source observations
@@ -49,12 +49,23 @@ packaged notices. They are not executable or package evidence.
   and smoke evidence on the exact artifact.
 - `experimental/rune/Cargo.toml` still declares `rizzdaw-rune` version `0.0.1`.
   The exact-pin checker output is retained in
-  `docs/evidence/091-candidate-8e4e-version-consistency.json` and exits 1 as
+  `docs/evidence/091-integration-8e4e-version-consistency.json` and exits 1 as
   expected until the source-assembly version blocker is resolved or explicitly
   accepted.
 
+## Respin reconciliation
+
+After this static composition review, Windows Verification reported focused
+exact-pin evidence in PR #2 comment `7821615136`: the reusable core/save checks
+passed, but `studio.exe --snap ...` incorrectly treats `--snap` as a positional
+project path and exits 1. Linux composition guidance in PR #2 comment
+`7821497644` says to fold Studio/clippy corrections into the next planned
+correction with no duplicate candidate gate. Therefore 8e4e63ce is a corrected
+joint-assembly input and diagnostic evidence base, not a release-candidate pin
+expected to receive the full independent gate.
+
 ## Not verified here
 
-No native Windows gate, Studio executable, package build, extracted artifact,
+No full native Windows gate, Studio executable, package build, extracted artifact,
 compatibility matrix, visual acceptance, or owner BSL-1.0 policy decision is
 claimed by this document.

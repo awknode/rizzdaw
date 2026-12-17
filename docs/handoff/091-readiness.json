@@ -3,12 +3,12 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-17T21:28:07Z",
+    "generated_utc": "2026-12-17T21:41:47Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
-    "candidate_source_revision": "8e4e63ce42433211046d4a585ce3e4c88786308d",
-    "candidate_tree": "5375c314b18f02d536ad0030a14d94ba27fc9d41",
-    "intended_frontend": "Rune \u2014 selected for corrected joint assembly candidate 8e4e63ce; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
+    "candidate_source_revision": "ade891149c697030cdfde09803f814e01df3aea9",
+    "candidate_tree": "0791f229611c7080d7b42bb38e301d26bf5cb711",
+    "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
     "supported_operating_systems": [
       "Windows 10/11 x64 \u2014 intended packaged target, verification pending",
       "Linux x86-64 \u2014 tested from source, not a packaged verified 0.9.1 target",
@@ -165,7 +165,7 @@
       "status": "in_progress",
       "owner": "Windows integrator",
       "branch_revision": "task/windows-rune-nl1 \u00b7 70929f6aad7bcaad0995f3bd1302e1b260cbaf1c",
-      "include_decision": "Integrated through the 15b7 base in candidate 8e4e63ce; visual/license/package acceptance remains open",
+      "include_decision": "Integrated through the 15b7 base in candidate ade89114; visual/license/package acceptance remains open",
       "evidence": [
         {
           "label": "tree_check remediation at a34b1316",
@@ -240,7 +240,7 @@
       "status": "in_progress",
       "owner": "Linux coordinator",
       "branch_revision": "task/091-forge-save-as \u00b7 bcaeda37fe6094c17160997471f6858061c53f94",
-      "include_decision": "Included through the 15b7 base in candidate 8e4e63ce; focused native save/playback evidence passed, interactive Collect verification remains separate",
+      "include_decision": "Included through the 15b7 base in candidate ade89114; focused native save/playback evidence passed, interactive Collect verification remains separate",
       "evidence": [
         {
           "label": "Windows cloud scripted 3/3 result",
@@ -265,7 +265,7 @@
       "status": "passed",
       "owner": "Linux coordinator",
       "branch_revision": "task/091-transport-recovery \u00b7 3c40147587ab542ff9183dd1e73e3717b0cb7f62",
-      "include_decision": "Included through the 15b7 base in candidate 8e4e63ce; isolated native MSVC verification passed",
+      "include_decision": "Included through the 15b7 base in candidate ade89114; isolated native MSVC verification passed",
       "evidence": [
         {
           "label": "expanded transport verification request",
@@ -311,11 +311,11 @@
     },
     {
       "id": "integration-candidate-091",
-      "title": "Corrected 0.9.1 Rune joint assembly candidate",
+      "title": "Corrected 0.9.1 Rune joint assembly respin candidate",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "branch_revision": "task/091-integration \u00b7 8e4e63ce42433211046d4a585ce3e4c88786308d",
-      "include_decision": "Active candidate pin; full Windows gate, packaging evidence and acceptance remain open",
+      "branch_revision": "task/091-integration \u00b7 ade891149c697030cdfde09803f814e01df3aea9",
+      "include_decision": "Active candidate pin; full Windows gate, capture, packaging evidence and acceptance remain open",
       "evidence": [
         {
           "label": "candidate respin declaration",
@@ -348,9 +348,14 @@
           "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7821332280"
         },
         {
-          "label": "Linux static composition review",
+          "label": "candidate respin coordination",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7821763081"
+        },
+        {
+          "label": "Linux static respin composition review",
           "type": "repository",
-          "path": "docs/evidence/091-candidate-8e4e-composition-review.md"
+          "path": "docs/evidence/091-candidate-ade891-composition-review.md"
         }
       ]
     },
@@ -359,8 +364,8 @@
       "title": "Rune entrypoint canonicalization and packaging hardening",
       "status": "passed",
       "owner": "Windows integrator",
-      "branch_revision": "task/091-rune-entrypoints \u00b7 a79b02450aca8f79e2fcbf50d5d871071d74d7d0",
-      "include_decision": "Integrated in candidate 8e4e63ce; release evidence still requires exact-pin verification",
+      "branch_revision": "task/091-rune-entrypoints \u00b7 be524b9dfe0ead0d3d7bb80b32192eb278aaf077",
+      "include_decision": "Corrected respin input integrated in candidate ade89114; release evidence still requires exact-pin verification",
       "evidence": [
         {
           "label": "entrypoint hardening commit",
@@ -370,7 +375,12 @@
         {
           "label": "Linux static composition review",
           "type": "repository",
-          "path": "docs/evidence/091-candidate-8e4e-composition-review.md"
+          "path": "docs/evidence/091-integration-8e4e-composition-review.md"
+        },
+        {
+          "label": "Linux static respin composition review",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-ade891-composition-review.md"
         }
       ]
     },
@@ -380,12 +390,17 @@
       "status": "passed",
       "owner": "Linux coordinator / Windows integrator",
       "branch_revision": "task/091-open-origin \u00b7 4a528778e865d418f4e693bc1a4eebf9eafbc04b",
-      "include_decision": "Integrated in candidate 8e4e63ce; release evidence still requires exact-pin verification",
+      "include_decision": "Integrated in candidate ade89114; release evidence still requires exact-pin verification",
       "evidence": [
         {
           "label": "Linux static composition review",
           "type": "repository",
-          "path": "docs/evidence/091-candidate-8e4e-composition-review.md"
+          "path": "docs/evidence/091-integration-8e4e-composition-review.md"
+        },
+        {
+          "label": "Linux static respin composition review",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-ade891-composition-review.md"
         }
       ]
     },
@@ -405,7 +420,12 @@
         {
           "label": "Linux static composition review",
           "type": "repository",
-          "path": "docs/evidence/091-candidate-8e4e-composition-review.md"
+          "path": "docs/evidence/091-integration-8e4e-composition-review.md"
+        },
+        {
+          "label": "Linux static respin composition review",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-ade891-composition-review.md"
         }
       ]
     },
@@ -415,7 +435,7 @@
       "status": "passed",
       "owner": "Linux coordinator / Windows integrator",
       "branch_revision": "task/091-rune-guard \u00b7 5a2703862722b6c16d24f8de51a92a6202cf2cc6",
-      "include_decision": "Required input to the corrected joint assembly; integrated in candidate 8e4e63ce; release evidence still requires exact-pin verification",
+      "include_decision": "Required input to the corrected joint assembly; integrated in candidate ade89114; release evidence still requires exact-pin verification",
       "evidence": [
         {
           "label": "Linux save handback",
@@ -425,7 +445,12 @@
         {
           "label": "Linux static composition review",
           "type": "repository",
-          "path": "docs/evidence/091-candidate-8e4e-composition-review.md"
+          "path": "docs/evidence/091-integration-8e4e-composition-review.md"
+        },
+        {
+          "label": "Linux static respin composition review",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-ade891-composition-review.md"
         }
       ]
     }
@@ -480,7 +505,7 @@
       "id": "artifact-desktop-cli",
       "title": "Rune Studio, legacy desktop and CLI executables are present, distinct and executable from the same directory",
       "gate_type": "existing_gate",
-      "status": "pending",
+      "status": "in_progress",
       "owner": "Windows integrator",
       "evidence": [
         {
@@ -492,6 +517,11 @@
           "label": "Rune packaging inclusion",
           "type": "repository",
           "url": "https://github.com/mojomast/rizzdaw/commit/c02b61ebfb429f2e4edcc5fa3dfc77a17da83b99"
+        },
+        {
+          "label": "rc3 corrective package report",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821837062"
         }
       ]
     },
@@ -513,13 +543,18 @@
       "id": "artifact-runtime-independence",
       "title": "Packaged applications operate independently of the development checkout",
       "gate_type": "existing_gate",
-      "status": "pending",
+      "status": "in_progress",
       "owner": "Windows Verification Agent",
       "evidence": [
         {
           "label": "0.9.1 ownership map package extraction requirement",
           "type": "repository",
           "url": "https://github.com/mojomast/rizzdaw/blob/task/091-team-handoff/docs/handoff/091-ownership.md"
+        },
+        {
+          "label": "rc3 corrective package report",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821837062"
         }
       ]
     },
@@ -560,13 +595,18 @@
       "id": "artifact-no-dev-content",
       "title": "No source generators, test tools, caches, renders, developer paths, credentials or internal-only evidence are distributed",
       "gate_type": "recommendation",
-      "status": "failed",
+      "status": "in_progress",
       "owner": "Windows integrator",
       "evidence": [
         {
           "label": "local audit of released 0.9.0 ZIP",
           "type": "local",
           "path": "docs/evidence/091-release-tree-audit.md"
+        },
+        {
+          "label": "rc3 corrective package report",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821837062"
         }
       ]
     },
@@ -606,14 +646,19 @@
           "label": "candidate respin declaration",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819802003"
+        },
+        {
+          "label": "rc3 corrective package report",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821837062"
         }
       ]
     },
     {
       "id": "artifact-checksums",
-      "title": "ZIP, executables and verification manifests have retained SHA-256 checksums",
+      "title": "Exact rc3 ZIP SHA-256, packaged SHA256SUMS, executable hashes and verification manifests are independently retained",
       "gate_type": "existing_gate",
-      "status": "pending",
+      "status": "in_progress",
       "owner": "Release Engineering Agent",
       "evidence": [
         {
@@ -630,6 +675,11 @@
           "label": "0.9.0 control payload manifest",
           "type": "repository",
           "path": "docs/evidence/091-release-manifest-0.9.0.json"
+        },
+        {
+          "label": "rc3 corrective package report",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821837062"
         }
       ]
     },
@@ -828,13 +878,18 @@
       "id": "verify-desktop-launch",
       "title": "Desktop launches from the extracted package without the source checkout, including factory samples, Forge audition and first-run creation",
       "gate_type": "existing_gate",
-      "status": "pending",
+      "status": "in_progress",
       "owner": "Windows integrator",
       "evidence": [
         {
           "label": "desktop smoke requirement in packaging CR",
           "type": "repository",
           "path": "docs/changes/CR-draft-091-package.md"
+        },
+        {
+          "label": "rc3 corrective package report",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821837062"
         }
       ]
     },
@@ -862,7 +917,7 @@
     },
     {
       "id": "verify-rune-save-transport",
-      "title": "Candidate 8e4e63ce Rune Studio/controller verified-open Ctrl+S in-place save, Save As and Collect during playback with pending Seek plus Stop and reopen pass on Windows",
+      "title": "Candidate ade89114 Rune Studio/controller verified-open Ctrl+S in-place save, Save As and Collect during playback with pending Seek plus Stop and reopen pass on Windows",
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows Verification Agent",
@@ -900,7 +955,22 @@
         {
           "label": "Linux static composition review",
           "type": "repository",
-          "path": "docs/evidence/091-candidate-8e4e-composition-review.md"
+          "path": "docs/evidence/091-integration-8e4e-composition-review.md"
+        },
+        {
+          "label": "candidate respin declaration",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821762553"
+        },
+        {
+          "label": "Linux static respin composition review",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-ade891-composition-review.md"
+        },
+        {
+          "label": "focused 8e4e Windows verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821615136"
         }
       ]
     }
@@ -948,14 +1018,24 @@
           "path": "docs/evidence/091-rune-license-review.md"
         },
         {
+          "label": "exact integration input root dependency inventory",
+          "type": "repository",
+          "path": "docs/evidence/091-integration-8e4e-dependency-inventory.md"
+        },
+        {
+          "label": "exact integration input Rune dependency inventory",
+          "type": "repository",
+          "path": "docs/evidence/091-integration-8e4e-rune-dependency-inventory.md"
+        },
+        {
           "label": "exact candidate root dependency inventory",
           "type": "repository",
-          "path": "docs/evidence/091-candidate-8e4e-dependency-inventory.md"
+          "path": "docs/evidence/091-candidate-ade891-dependency-inventory.md"
         },
         {
           "label": "exact candidate Rune dependency inventory",
           "type": "repository",
-          "path": "docs/evidence/091-candidate-8e4e-rune-dependency-inventory.md"
+          "path": "docs/evidence/091-candidate-ade891-rune-dependency-inventory.md"
         }
       ]
     },
@@ -972,20 +1052,30 @@
           "path": "docs/evidence/091-candidate-f539-rune-dependency-inventory.md"
         },
         {
+          "label": "exact integration input root dependency inventory",
+          "type": "repository",
+          "path": "docs/evidence/091-integration-8e4e-dependency-inventory.md"
+        },
+        {
+          "label": "exact integration input Rune dependency inventory",
+          "type": "repository",
+          "path": "docs/evidence/091-integration-8e4e-rune-dependency-inventory.md"
+        },
+        {
           "label": "exact candidate root dependency inventory",
           "type": "repository",
-          "path": "docs/evidence/091-candidate-8e4e-dependency-inventory.md"
+          "path": "docs/evidence/091-candidate-ade891-dependency-inventory.md"
         },
         {
           "label": "exact candidate Rune dependency inventory",
           "type": "repository",
-          "path": "docs/evidence/091-candidate-8e4e-rune-dependency-inventory.md"
+          "path": "docs/evidence/091-candidate-ade891-rune-dependency-inventory.md"
         }
       ]
     },
     {
       "id": "dep-rune-final-windows-notices",
-      "title": "Final exact-pin Windows target graph and generated packaged Studio/Rune notices are retained as release evidence for candidate 8e4e63ce",
+      "title": "Final exact-pin Windows target graph and generated packaged Studio/Rune notices are retained as release evidence for candidate ade89114",
       "gate_type": "recommendation",
       "status": "pending",
       "owner": "Windows Verification Agent / Windows integrator",
@@ -1003,17 +1093,27 @@
         {
           "label": "Linux static composition review",
           "type": "repository",
-          "path": "docs/evidence/091-candidate-8e4e-composition-review.md"
+          "path": "docs/evidence/091-integration-8e4e-composition-review.md"
+        },
+        {
+          "label": "exact integration input root dependency inventory",
+          "type": "repository",
+          "path": "docs/evidence/091-integration-8e4e-dependency-inventory.md"
+        },
+        {
+          "label": "exact integration input Rune dependency inventory",
+          "type": "repository",
+          "path": "docs/evidence/091-integration-8e4e-rune-dependency-inventory.md"
         },
         {
           "label": "exact candidate root dependency inventory",
           "type": "repository",
-          "path": "docs/evidence/091-candidate-8e4e-dependency-inventory.md"
+          "path": "docs/evidence/091-candidate-ade891-dependency-inventory.md"
         },
         {
           "label": "exact candidate Rune dependency inventory",
           "type": "repository",
-          "path": "docs/evidence/091-candidate-8e4e-rune-dependency-inventory.md"
+          "path": "docs/evidence/091-candidate-ade891-rune-dependency-inventory.md"
         }
       ]
     },
@@ -1069,9 +1169,14 @@
           "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7820465034"
         },
         {
+          "label": "exact integration input Rune dependency inventory",
+          "type": "repository",
+          "path": "docs/evidence/091-integration-8e4e-rune-dependency-inventory.md"
+        },
+        {
           "label": "exact candidate Rune dependency inventory",
           "type": "repository",
-          "path": "docs/evidence/091-candidate-8e4e-rune-dependency-inventory.md"
+          "path": "docs/evidence/091-candidate-ade891-rune-dependency-inventory.md"
         }
       ]
     },
@@ -1125,7 +1230,7 @@
       "gate_type": "recommendation",
       "status": "failed",
       "owner": "Windows integrator",
-      "impact": "Released 0.9.0 remains contaminated; candidate 8e4e63ce statically excludes Python factory generators, but extracted-package closure remains pending",
+      "impact": "Released 0.9.0 remains contaminated; candidate ade89114 statically excludes Python factory generators, but extracted-package closure remains pending",
       "evidence": [
         {
           "label": "local audit of released 0.9.0 ZIP",
@@ -1305,13 +1410,13 @@
   "release_blockers": [
     {
       "id": "candidate-not-selected",
-      "title": "Windows integrator declared the corrected joint assembly candidate revision and tree",
+      "title": "Windows integrator declared the corrected respin candidate revision and tree",
       "gate_type": "existing_gate",
       "status": "passed",
       "owner": "Windows integrator",
       "impact": "Candidate selection exists; correctness and verification are tracked separately",
-      "recommended_resolution": "None for selection; keep 8e4e63ce/tree pinned unless a verified superseding candidate is explicitly declared",
-      "required_verification": "Composition evidence confirms the pin/tree and all required assembly inputs; exact-pin verification remains under the other blockers",
+      "recommended_resolution": "None for selection; keep ade89114/tree pinned unless a verified superseding candidate is explicitly declared",
+      "required_verification": "Composition evidence confirms the pin/tree, required inputs, correction scope and exact source-version alignment; exact-pin verification remains under the other blockers",
       "evidence": [
         {
           "label": "candidate respin declaration",
@@ -1356,7 +1461,64 @@
         {
           "label": "Linux static composition review",
           "type": "repository",
-          "path": "docs/evidence/091-candidate-8e4e-composition-review.md"
+          "path": "docs/evidence/091-integration-8e4e-composition-review.md"
+        },
+        {
+          "label": "candidate respin coordination",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7821763081"
+        },
+        {
+          "label": "Linux static respin composition review",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-ade891-composition-review.md"
+        },
+        {
+          "label": "focused 8e4e Windows verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821615136"
+        },
+        {
+          "label": "Linux no-duplicate-gate guidance",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821497644"
+        }
+      ]
+    },
+    {
+      "id": "studio-snap-cli-defect",
+      "title": "8e4e63ce Studio positional CLI parsing treated flag-first --snap as a project path; respin correction is included in ade89114",
+      "gate_type": "existing_gate",
+      "status": "in_progress",
+      "owner": "Windows Verification Agent / Windows integrator",
+      "impact": "The defect blocked exact-candidate capture.py on 8e4e63ce; ade89114 statically corrects parsing and rc3 reports a positional-parse smoke with the correct path shape, but Windows Verification fixed confirmation and capture remain required",
+      "recommended_resolution": "Run the exact QA reproduction and capture.py on ade89114; change source again only if exact-pin verification disproves the correction",
+      "required_verification": "studio.exe --snap repro-snap.png --settle --scale 1 --size 1280x720 --scene precision exits 0 and exact-candidate capture.py passes on Windows",
+      "evidence": [
+        {
+          "label": "focused 8e4e Windows verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821615136"
+        },
+        {
+          "label": "Linux no-duplicate-gate guidance",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821497644"
+        },
+        {
+          "label": "candidate respin declaration",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821762553"
+        },
+        {
+          "label": "Linux static respin composition review",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-ade891-composition-review.md"
+        },
+        {
+          "label": "rc3 corrective package report",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821837062"
         }
       ]
     },
@@ -1364,11 +1526,11 @@
       "id": "version-not-bumped",
       "title": "Workspace, application, Rune Studio package and independent internal lock versions are bumped to 0.9.1 in the candidate",
       "gate_type": "existing_gate",
-      "status": "in_progress",
+      "status": "passed",
       "owner": "Windows integrator / source assembly",
-      "impact": "Root workspace/application/internal lock versions are 0.9.1 at candidate 8e4e63ce, but the packaged Rune Studio package still declares 0.0.1 while using CARGO_PKG_VERSION",
-      "recommended_resolution": "During source assembly, bump the independent experimental/rune package version to 0.9.1 or explicitly approve a different public Studio artifact-version contract before packaging",
-      "required_verification": "Exact candidate check_release_version.py run passes with --package-manifest experimental/rune/Cargo.toml and packaged executable/version evidence is exact-pin",
+      "impact": "Source manifests and independent Rune lock metadata are aligned at candidate ade89114; packaged executable version evidence remains under package verification",
+      "recommended_resolution": "None for source manifests; keep exact-pin packaged CLI/Studio executable version evidence with artifact verification",
+      "required_verification": "Exact candidate check_release_version.py source run passes with --package-manifest experimental/rune/Cargo.toml; packaged executable evidence is tracked under the package artifact blockers",
       "evidence": [
         {
           "label": "workspace version bump",
@@ -1386,9 +1548,14 @@
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091"
         },
         {
-          "label": "candidate 8e4e version consistency check",
+          "label": "candidate ade891 source version consistency check",
           "type": "repository",
-          "path": "docs/evidence/091-candidate-8e4e-version-consistency.json"
+          "path": "docs/evidence/091-candidate-ade891-version-consistency.json"
+        },
+        {
+          "label": "Linux static respin composition review",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-ade891-composition-review.md"
         }
       ]
     },
@@ -1398,9 +1565,9 @@
       "gate_type": "recommendation",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "Candidate 8e4e63ce statically includes explicit Studio target output, factory-generator exclusion and SHA256SUMS generation; extracted-package behavior and independent Rune notices remain unverified/incomplete",
+      "impact": "rc3 is reported from ade89114 with packaged SHA256SUMS, CLI smoke, exe-relative demo path and generator exclusion internally consistent, but independent extracted-package audit/smoke and independent Rune notices remain incomplete",
       "recommended_resolution": "Run the exact-pin package workflow, audit and smoke the extracted artifact, and resolve the independent Rune notice policy before publication",
-      "required_verification": "Static script review plus extracted-package audit, smoke test, content-addressed manifest and notice inventory on exact candidate 8e4e63ce",
+      "required_verification": "Static script review plus extracted-package audit, smoke test, content-addressed manifest and notice inventory on exact candidate ade89114",
       "evidence": [
         {
           "label": "initial Rune asset packaging",
@@ -1435,19 +1602,39 @@
         {
           "label": "Linux static composition review",
           "type": "repository",
-          "path": "docs/evidence/091-candidate-8e4e-composition-review.md"
+          "path": "docs/evidence/091-integration-8e4e-composition-review.md"
+        },
+        {
+          "label": "candidate respin declaration",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821762553"
+        },
+        {
+          "label": "Linux static respin composition review",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-ade891-composition-review.md"
+        },
+        {
+          "label": "superseded rc2 package verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821411810"
+        },
+        {
+          "label": "rc3 corrective package report",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821837062"
         }
       ]
     },
     {
       "id": "windows-candidate-gate-missing",
-      "title": "Active candidate 8e4e63ce has not passed the independent full native Windows gate and fault-injection suite",
+      "title": "Respin candidate ade89114 has not passed the independent full native Windows gate and fault-injection suite",
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows Verification Agent",
-      "impact": "Release cannot be considered publication-ready",
-      "recommended_resolution": "Windows Verification completes scripts/check.ps1, fault-injection, workspace tests, Studio bin tests and transport/save workflows on exact commit 8e4e63ce/tree 5375c314; assembly-local MSVC results are useful input but not independent release evidence",
-      "required_verification": "Pinned Windows report with commit/tree, toolchain, commands, exits and pass/fail/ignored counts; do not carry forward diagnostic f539/15b7 results",
+      "impact": "Release cannot be considered publication-ready; 8e4e focused evidence is reusable input but the full gate was correctly held for this respin",
+      "recommended_resolution": "Windows Verification completes scripts/check.ps1, fault-injection, workspace tests, Studio bin tests, exact-candidate capture.py, the fixed --snap confirmation and transport/save workflows on exact commit ade89114/tree 0791f229",
+      "required_verification": "Pinned Windows report with commit/tree, toolchain, commands, exits and pass/fail/ignored counts; do not treat 8e4e focused evidence or assembly-local results as the full independent gate",
       "evidence": [
         {
           "label": "Windows verification first assignments",
@@ -1482,7 +1669,32 @@
         {
           "label": "Linux static composition review",
           "type": "repository",
-          "path": "docs/evidence/091-candidate-8e4e-composition-review.md"
+          "path": "docs/evidence/091-integration-8e4e-composition-review.md"
+        },
+        {
+          "label": "candidate respin declaration",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821762553"
+        },
+        {
+          "label": "Linux static respin composition review",
+          "type": "repository",
+          "path": "docs/evidence/091-candidate-ade891-composition-review.md"
+        },
+        {
+          "label": "focused 8e4e Windows verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821615136"
+        },
+        {
+          "label": "Linux no-duplicate-gate guidance",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821497644"
+        },
+        {
+          "label": "rc3 corrective package report",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821837062"
         }
       ]
     },
@@ -1537,18 +1749,33 @@
     },
     {
       "id": "release-zip-missing",
-      "title": "No candidate ZIP, SHA256SUMS or exact artifact checksums exist",
+      "title": "rc3 candidate ZIP is reported but independent artifact verification and retained checksums are incomplete",
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "rc2 packaging has started from the candidate pin, but no verified ZIP/SHA256SUMS or exact artifact checksums are available to Release Engineering",
-      "recommended_resolution": "Build the package only after candidate and packaging content are selected; publish hashes to Release Engineering before any release",
-      "required_verification": "Fresh extraction outside checkout passes audit, asset, smoke and compatibility checks tied to the exact ZIP SHA-256",
+      "impact": "rc3 is reported at ZIP SHA-256 A26624F1B8CCE82BCA3B6CC6E2D31ABD1AACA3DCF042D1EA70DD942A6AC20EF3 from ade89114 with internal manifest/CLI checks, but Release Engineering has no independent extracted-artifact audit, smoke, manifest comparison or executable checksum set",
+      "recommended_resolution": "Obtain the exact rc3 artifact or explicitly rebuild it from ade89114; independently audit, smoke and hash the fresh extraction, then publish retained artifact hashes to Release Engineering before any release",
+      "required_verification": "Fresh extraction of the exact rc3 ZIP outside checkout passes audit, asset, smoke and compatibility checks; retained evidence names the exact ZIP SHA-256 and executable/content-manifest hashes",
       "evidence": [
         {
           "label": "candidate assembly handoff",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821235106"
+        },
+        {
+          "label": "candidate respin declaration",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821762553"
+        },
+        {
+          "label": "superseded rc2 package verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821411810"
+        },
+        {
+          "label": "rc3 corrective package report",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821837062"
         }
       ]
     },
@@ -1558,7 +1785,7 @@
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "Blocks Rune as release frontend unless fixed or another frontend is selected",
+      "impact": "Blocks Rune as release frontend unless fixed or another frontend is selected; exact-candidate capture was blocked on 8e4e63ce by the positional CLI defect and must now run on ade89114",
       "recommended_resolution": "Resolve or explicitly accept/re-baseline the seven GPU differences on the selected candidate; retain existing forward/reverse traversal evidence",
       "required_verification": "Native Windows capture/tree_check, snapshot and keyboard evidence on the selected candidate",
       "evidence": [
@@ -1596,6 +1823,16 @@
           "label": "15b7 coordination",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091"
+        },
+        {
+          "label": "candidate respin declaration",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821762553"
+        },
+        {
+          "label": "focused 8e4e Windows verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821615136"
         }
       ]
     },
