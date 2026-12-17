@@ -260,6 +260,7 @@ fn paged_retry_stop_during_reprime_cancels_the_replayed_seek() {
     rig.audio.transport(TransportCmd::Seek(Ticks(960)));
     rig.audio.transport(TransportCmd::Play);
     rig.fail_paged_prime(root.path(), 48_000);
+    let submitted = rig.audio.submissions;
     rig.submit(TransportCmd::Play);
     assert!(rig.audio.pages.preparing());
     rig.submit(TransportCmd::Stop);
@@ -267,7 +268,29 @@ fn paged_retry_stop_during_reprime_cancels_the_replayed_seek() {
     rig.backend.render(256).unwrap();
     assert_eq!(rig.audio.status().position_samples, 0);
     rig.stays_stopped();
+    assert_eq!(
+        rig.audio.submissions, submitted,
+        "submitted a stale WAV page"
+    );
     rig.retry_from(0);
+}
+
+#[test]
+fn paged_retry_scrub_during_reprime_starts_with_the_new_page() {
+    let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut rig = Rig::new();
+    rig.audio.pages.enabled = true;
+    rig.audio.transport(TransportCmd::Seek(Ticks(960)));
+    rig.audio.transport(TransportCmd::Play);
+    rig.fail_paged_prime(root.path(), 48_000);
+    rig.submit(TransportCmd::Play);
+    assert!(rig.audio.pages.preparing());
+    rig.submit(TransportCmd::Seek(Ticks(0)));
+    rig.wait_for_preparation();
+    let output = rig.backend.render(256).unwrap();
+    assert!(rig.audio.status().playing);
+    assert_eq!(rig.audio.status().position_samples, 256);
+    assert!(output.iter().any(|&v| v < -0.1), "missing first WAV page");
 }
 
 #[test]
