@@ -6,7 +6,52 @@ feature adds routing and telemetry. Both configurations are headless. The
 [desktop facade](../../crates/rizz-ui/src/vm/mod.rs) re-exports the same
 types. Private application methods below identify host integration points.
 
-### Rune wave 3 · `e6e51f4a`
+### Live insert markers · T-300 `a7a4c77a`
+
+With `task/T-300-plan-receipt` merged, request the rolling marker from the
+same audio handle that submitted the current plan:
+
+```rust
+let reading = self.audio.handle.live_modulation(&self.audio.plan, device, key)?;
+let plain = reading.target_plain?;
+plain.is_finite().then(|| reading.desc.normalize(plain))
+```
+
+Keep the editable value and travel arc separate. Re-read each frame; hide
+the marker on `None`. The handle counts successfully enqueued transport
+commands and compares them to the last rolling block's consumed count.
+After a seek, each destination must also publish a new aligned span. This
+works across backward seeks and loop wraps without retaining an absolute
+seek threshold. The ordinary `modulation_reading` API keeps its previous
+last-observed semantics. The live API reports processor targets, not audible
+samples, and the manual base A→B→A limitation below still applies.
+
+Use this single call instead of checking `installed_generation()` before
+reading a historical value. A prepared plan can contain observations from
+worker replay even if the callback installing it had zero output frames.
+The handle checks the generation and rolling ticket together, returning
+`None` if publication interrupts the read. Try again on the next UI frame.
+
+### Rune integration · `07a0be44`
+
+Rune now uses the shared mixer and routing planner (`bc4b14cd`), macro
+capture (`e2e86938`) and generation checks for observed modulation
+(`07a0be44`). Keep the following checks in the host:
+
+- A failed capture can be retried only when the merge succeeded and the
+  controller refused publication. On a Curved split refusal there is no
+  merged lane. Keep the draft for explicit Discard; taking the pass in
+  `finish` before checking for a merge loses it.
+- A rolling seek can keep both `playing` and the installed generation.
+  Re-reading the plan every frame can still return the pre-seek target.
+  In [the padding regression](../../crates/rizz-engine/tests/modulation_inserts.rs#L729),
+  seek to tick 4 after observing pan +0.75. The next 64 frames are silent
+  while the stored target stays +0.75. Show no observed marker during that
+  gap. The next aligned span reports +0.25. Test this separately from the
+  [two pending edits](../../crates/rizz-engine/tests/plan_receipt.rs#L23).
+  The 64-frame gap belongs to this fixture; a fixed UI delay is unreliable.
+
+### Earlier Rune wave 3 · `e6e51f4a`
 
 The Windows [wave 3 report](https://github.com/mojomast/rizzdaw/blob/e6e51f4af7eaf31c0ea4d3143bda26d58e1cbae6/docs/rune/windows-campaign.md)
 supersedes the earlier surface inventory. Keep the existing pedal, macro
@@ -83,6 +128,43 @@ failed apply. Recheck the target at `request()` and at completion, verify
 the shadow print and publish the audio and patch together. Ordinary Open
 still plays the compatibility backing; native playback requires trust.
 
+**Rune interaction contract.** A patch gesture changes the draft. Apply sends
+one `Request` to the print worker, even when the edit spans oscillator,
+table, filter, matrix and performance controls. Direct rack macros are a
+separate performance surface. While editing, route a same-track browser
+selection through `Draft::select` only on a clean draft; require Apply or
+Cancel before replacing a dirty draft. Never infer a new owner from the
+current track selection. If undo removes the owner, keep Cancel reachable.
+An active print or dirty draft must also survive a project-switch request.
+
+**Applying a prepared Forge edit.** Follow the [worker](../../apps/rizzdaw-cli/src/forge.rs)
+and [completion handler](../../apps/rizzdaw/src/media/forge.rs) when adapting
+`controller/forge.rs`:
+
+1. Capture the project path, document snapshot, edit generation, view ticket
+   and media cache identity. Resolve the verified original, then render to
+   a fresh path on a worker. Keep the score, render key, new media ID, WAV
+   hash and decoded audio from **one** publication. Use
+   `VerifiedSnapshot::capture(...).import(...)` to hash and decode one set
+   of immutable bytes on that worker. A matching filename,
+   duration or hash alone cannot bind audio to an edited score.
+2. Keep the wrapper clip ID, name, color and unrelated extensions. When
+   the worker finishes, wait for the active undo gesture to end. Reject
+   a closed ticket, a changed binding or cache, or a stale input/output
+   [receipt](../../apps/rizzdaw-cli/src/forge/receipt.rs). Cancellation can
+   invalidate a result immediately even while a file read is in progress.
+3. Commit the track and media together as one history entry. Only a successful
+   commit takes ownership of the WAV and its cache entry. Keep the old media
+   available for undo. On failure keep the user's draft and prior playback.
+
+Test a missing new WAV between worker completion and save, an edit during
+render, a cancelled ticket and an existing destination. Check the previous
+project bytes and backing, then retry and reopen through both trust modes.
+The [current receipt limitations](../evidence/T-284-review-linux.md#scope)
+matter for cleanup: an error acquiring a receipt can leave an orphan, and
+the identity check and unlink are separate. Use a trusted project folder
+and never delete a path solely because its name resembles a generated print.
+
 | Feature | Existing projection | Semantic actions and identity | Desktop controller path | Status, coupling and integration dependencies |
 |---|---|---|---|---|
 | Forge editor and presets | [forge](../../crates/rizz-vm/src/forge.rs): `Draft`, `Inputs`, `Preset`, `Mapping`; [analysis](../../crates/rizz-vm/src/forge/analysis.rs) `Frames`, `Response` | `Draft::select`, `set_plain`, `performance`, `wobble_rate` edit a draft. `Action::Apply(Request)` carries `Target { track: TrackId, slot: DeviceId, revision }`, body, replace flag, last touch and optional grit; `Cancel` discards work before publication. | [Panel](../../apps/rizzdaw/src/windows/forge.rs) `choose_preset` / `resolve_apply` → [Session::commit_forge_patch](../../apps/rizzdaw/src/session.rs) → [print_forge_patch / poll_forge](../../apps/rizzdaw/src/media/forge.rs) | **Draft reusable.** Window binding, preview cache and replacement guards are app-owned. Requires registry/patch validation, saved editable project, verified media and `PatchTicket`; retain draft on failure, Undo after publication. |
@@ -123,17 +205,41 @@ host-verified kit flag, or `Sample::forge` with a factory preset. `Filter::searc
 combines category, tags, tonic, shelf and sort. Row indices expire with that
 catalogue. Keep exact paths or full preset identities, including slashes.
 
+Pass the scan-relative name to `file` and reuse that item for audition.
+An absolute parent named `Loops` outside the scan root must not turn an
+indexed one-shot into a loop. Refresh derived rows after metadata or root
+changes even if the file size and mtime match. Preserve user preferences.
+
+Pass scoped search text directly to `Filter::search`: `genre:hip-hop` and
+`character:half-time` each denote one term. Use `type:audio` for samples
+and loops together, `type:project` for both songs and templates. For Forge,
+`key:F#m` asks whether the playable range includes an F♯, while `key:F♯3`
+requires MIDI note 54. A file tagged `F#m` still differs from one tagged `F#`.
+
 Build [audition::Plan](../../crates/rizz-vm/src/browser/audition.rs) from
 the selected item, tonic, tempo and sync flag. Cancel keyed requests on tonic
 changes. Only collect the latest request, validate PCM and call `remember`
 after successful delivery. Preserve one 64-item Recent list across surfaces.
-Use [decode_file_bounded](../../crates/rizz-media/src/decode.rs) for Rune's
-1,411,200-frame / 2,048-packet preview. `truncated` includes exact-limit
-prefixes; `false` alone cannot prove completeness or source identity. Avoid
-publishing persistent peaks under a hash read later from a replaceable path.
-Hash and decode one immutable snapshot or use transient peaks. Never import
-from preview PCM. Desktop `decode_preview` keeps its separate one-shot and
-whole-loop policy.
+
+For [Rune waveform previews](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7792189107),
+use `rizz_media::decode_file_bounded_verified(path, limit, snapshot_bytes, progress)`
+on the worker. Keep the 1,411,200-frame / 2,048-packet limit and choose a
+separate encoded-byte budget. The returned `(prefix, identity)` binds the
+audio to a content hash only when the same immutable bytes supplied both
+the decoder and the hasher, with an exact complete source declaration.
+
+- `Some(hash)`: `peak_cache.get_or_build(&hash, &audio).0` for that buffer only.
+- `None`: `Arc::new(PeakPyramid::from_buffer(&audio))` without persistence.
+  This includes streams above the snapshot budget, unknown lengths and
+  exact-limit prefixes. A zero budget always streams. `truncated == false`
+  alone does not establish identity.
+
+Remove both pathname hashes used at Rune `6652a42a`: A → B → A can satisfy
+both comparisons while B supplies the samples. Keep cancellation during
+capture and decode and check the generation before delivering the result.
+The encoded-byte budget does not bound all codec allocations or interrupt
+a blocked OS read. Never import preview PCM. Desktop `decode_preview` keeps
+its separate one-shot and whole-loop policy.
 
 Bind `QueuedActivation::new` to the
 epoch and stable generation of the **displayed** target. Pass the current

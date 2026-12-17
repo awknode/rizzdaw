@@ -92,6 +92,10 @@ fn exercise(floating: bool) {
     for _ in 0..100 {
         frame(&ctx, &mut app, RawInput::default());
         if app.session.studio_data().is_some() && !app.session.busy() {
+            // Sampler::ui can install the WAV after RizzApp has drained the
+            // browser receipts for this frame. Exercise the next drain for
+            // both origins before checking that only Files updated Recent.
+            frame(&ctx, &mut app, RawInput::default());
             break;
         }
         std::thread::sleep(Duration::from_millis(2));

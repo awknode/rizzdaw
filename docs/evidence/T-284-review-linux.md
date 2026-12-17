@@ -119,6 +119,81 @@ All eight passed the original limit. The medians differ by 0.285 ms;
 the four pairs do not show a consistent slowdown. The prior two failures
 remain recorded. Keep checking the integrated tree at the same threshold.
 
+## Verified print decoding · `ff55f8f0` · 2026-12-17
+
+The desktop worker now uses `VerifiedSnapshot::capture` and imports exactly
+the captured bytes, retaining the existing receipt freshness and cache guards.
+The new regression replaces a WAV with same-format audio after capture. Both
+native and engine-rate cache entries must contain the original PCM, and
+recapturing the substitute with the original identity must fail. The encoded
+snapshot adds temporary worker memory capped at the smaller of eight bytes
+per expected frame and 2 GiB, plus 16 KiB for the header.
+
+`ff55f8f08b227ad59d5d8eb3c3bfb133dde88263` integrated with `8ae5e2d9`
+as tree `75ae76286dcb4395b90e3d75718e1d59b8cd0812`. Linux passed:
+
+- `cargo fmt --check -p rizzdaw`
+- `cargo test --locked -p rizzdaw --lib -- forge --test-threads=1` (32/32 under Xvfb)
+- `cargo clippy --locked -p rizzdaw --lib --tests -- -D warnings`
+- `cargo check --locked --target x86_64-pc-windows-gnu --all-targets -p rizzdaw` (compilation only)
+
+Results SHA-256 `dca3222dbb87d7bfa331d1e20254d7326b4941b62a6eec452b7c8d7c7d389d2e`.
+
+## Asynchronous recipe host · `d52aee79`
+
+`RecipeScore::stage` returns the verified document and its `PendingPrint`.
+It is for saved-score edits such as rack changes that modify the render key.
+The existing synchronous `publish` keeps the receipt immediately, as before.
+An asynchronous host must retain it in the queued result, check `current()`
+before installation and call `keep()` only after successful publication.
+Dropping a rejected result rolls back its owned output. Recipe staging does
+not authenticate the previous WAV: use `ProjectForge::stage_patch` for a
+typed instrument patch that must bind the original backing too.
+
+`d52aee79512b5a008782310c507541dd3cd43474` integrated with `a0df6d78` as
+tree `d89f96f0d001ab69f63863277edd49eaebcbe8f8`. Linux passed:
+
+- `cargo fmt --check -p rizzdaw-cli`
+- `cargo test --locked -p rizzdaw-cli -- --test-threads=2` (206 passed, five ignored)
+- `cargo clippy --locked -p rizzdaw-cli --all-targets -- -D warnings`
+- `cargo check --locked --target x86_64-pc-windows-gnu --all-targets -p rizzdaw-cli` (compilation only)
+
+Verified the saved-lane reprint, rack macro, stale-wrapper rejection and
+failed-batch cleanup cases. Audit SHA-256
+`9d1adad93c85893670628edf7a1a5258058e8f3fe74fc0ee5897bd785a56e33f`.
+
+## Rune consumer · Linux host checks
+
+Windows [delegated the deep editor](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7790995495)
+on top of `6652a42a`. The separate `task/rune-forge-draft` worktree hosts
+the Rune code. `29049f2ae39333409965f3530a6e53b2c3ba289a` includes the
+shared staging API, draft binding, guarded project transitions and receipt
+retention through installation. Use the `experimental/rune` workspace with
+the locked dependencies and a headless X display on Linux.
+
+| Command | Result at `29049f2a` |
+|---|---|
+| `cargo test --locked --lib --bin studio --no-run` | Built both test executables |
+| `cargo test --locked --bin studio -- --test-threads=1` | 130 passed, zero ignored |
+| `cargo test --locked --lib -- --test-threads=1` | 168 passed, one failed, four ignored |
+| `cargo clippy --locked --lib --bin studio --tests -- -D warnings` | Passed |
+
+The Studio test drives the 900×360 Devices surface, including matrix changes,
+browser replacement refusal, performance mapping, Grit unlink, missing backing,
+retry and cancellation after undo removes the instrument. Eight controller
+Forge tests passed, including separate undo ownership, cancellation, replaced
+input or output inodes and rack reprint cleanup. Studio log SHA-256
+`4a9219bf669e11fd2ac3a9a81ff6d9b7e10ec5dc66b2fbddef432f5c414890b2`.
+
+The lone library failure was the Unix save fixture
+`controller::save::tests::reject_missing_alias_and_replacement`, also seen
+at `0d88c7bd`. At `save.rs:370` it expected dirty history after opening a
+clean project and changing only the filesystem. Library log SHA-256
+`7944dfc08abdff83abe562b859934b3f454ebcb7e4364837ec6de38909bea66e`.
+`3a1a9560` adds a real pan edit and checks its preservation after every
+refused save. Native device playback, scaling and accessibility need Windows
+verification on the combined branch.
+
 ## Scope
 
 This covers the four editor pages and their Linux host. U2's sample and

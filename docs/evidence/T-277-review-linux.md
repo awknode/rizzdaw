@@ -761,3 +761,545 @@ better isolates the Shaper change. Heavy still missed in every ordinary pass.
 J1 runs without inserts and needs a separate throughput improvement. All
 three passes met the ≤5% mean budget; none reached 40× offline. V13 stays
 open. Measurements SHA-256 `7271835e63caa75b579b7e6e7574301eefdf9cbc0190e5ddb0ab011ea49be108`.
+
+## J1 sample checks · isolated `7607e14c` · 2026-12-16
+
+**Reject both changes.** `nl1-j1-limits-7607e14c52` tried a fast in-range
+branch before the prepared low-pass limiter (`low`) and bit-based classification
+of stereo samples in Forge (`clean`). The standalone release comparison
+visited all 4,294,967,296 binary32 encodings, pairing each with its bitwise
+complement. Output bits and invalid-sample counters matched the original
+functions. The counter started at 10 or `u64::MAX - 1` depending on input.
+
+Four isolated release builds ran the ignored `j1_focus` test on CPU 3. Each
+build occupied each position once and each ordered pair of distinct builds
+occurred once as neighbors within a pass. Rechecked 23 log hashes, all 1,296
+stereo fingerprints and cutoff readings against `7dd1a3c7`, 144 case medians
+and five paired timing contrasts. J1 values below are medians of nine direct
+measurements per pass in µs per 480 frames. The paired column is the median
+of the four differences from the baseline in the same pass.
+
+| Build | Pass 1 | Pass 2 | Pass 3 | Pass 4 | Paired Δ µs | Faster |
+|---|---:|---:|---:|---:|---:|---:|
+| Base | 242.9561 | 236.8096 | 240.2794 | 233.9087 | — | — |
+| Low | 232.5140 | 237.1385 | 275.7090 | 232.3744 | −0.60270 | 2/4 |
+| Clean | 241.1808 | 240.7762 | 241.0178 | 236.2991 | +1.56440 | 1/4 |
+| Both | 254.1365 | 253.7712 | 253.1791 | 254.0726 | +14.93065 | 0/4 |
+
+The combined path exceeded the entire 250 µs budget for 40× in every pass
+before host overhead. Neither individual change gave consistent savings.
+Summary SHA-256 `f68b98ef8a857de7430788c32df14fe51289a7b282b7f4f64ee0295a5dafd747`.
+
+## Pressure Lock preview · `5cb2f0dc`
+
+All three J1 windows met both targets. Heavy exceeded the 10 ms deadline
+in each ordinary window and in 1,259/12,000 pooled callbacks. This pin
+uses the same production engine as `7607e14c`; the timing change is run
+variation. [All 18 measurements](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7773042100)
+include the worst pass, block and frame. Commands at 48 kHz / 480 frames:
+
+```sh
+cargo run --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf -- forge
+cargo test --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf forge_callback_tail -- --ignored --nocapture --test-threads=1
+```
+
+| Window | Offline × | Mean ms | Core % | p95 ms | p99 ms | p99.9 ms | Max ms | ≥10 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| J1 1 | 41.190 | 0.238478 | 2.385 | 0.272799 | 0.300040 | 0.433779 | 0.433779 | 0/600 |
+| J1 2 | 40.953 | 0.240517 | 2.405 | 0.274561 | 0.302593 | 0.317192 | 0.317192 | 0/600 |
+| J1 3 | 41.594 | 0.245603 | 2.456 | 0.290792 | 0.316901 | 0.463483 | 0.463483 | 0/600 |
+| Heavy 1 | 0.993 | 10.609358 | 106.094 | 13.269002 | 17.679715 | 27.732011 | 27.732011 | 325/600 |
+| Heavy 2 | 0.934 | 10.423802 | 104.238 | 14.181233 | 21.930688 | 63.139057 | 63.139057 | 163/600 |
+| Heavy 3 | 1.049 | 9.403332 | 94.033 | 11.502368 | 16.690879 | 22.966417 | 22.966417 | 52/600 |
+| J1 pooled | — | — | — | 0.300349 | 0.354560 | 0.812534 | 5.701507 | 0/12000 |
+| Heavy pooled | — | — | — | 11.005252 | 13.809418 | 20.550081 | 38.575267 | 1259/12000 |
+| Dry pooled | — | — | — | 6.257673 | 8.654439 | 14.556840 | 31.712866 | 61/12000 |
+
+## Forge offline CPU sampling · `7607e14c` · 2026-12-16
+
+The disposable Linux x86-64 release probe `nl1-forge-pc-7607e14c52`
+sampled the rendering thread on CPU 3. `crates/` and `benches/perf/`
+match `5cb2f0dc`. Only the benchmark export included the timer and signal
+handler. Each fresh plan rendered 32 warm-up blocks, then 600 measured
+blocks of 480 frames. Setup, warm-up, symbolization and hashing were
+outside the sampled interval. The first admission stopped before compiling
+at 10.8 GiB free. The admitted job used 11.33 GiB free at submission.
+
+```sh
+python3 -B /tmp/opencode/nl1-8894eaf/two-astra/pc_admit.py --admit
+python3 -B /tmp/opencode/nl1-8894eaf/two-astra/audit_forge_pc.py --save
+```
+
+All **100 stereo BLAKE3 fingerprints** (96 J1, four dry) matched the
+prior thread trace. The audit reconciled 645 distinct executable addresses,
+six logs and all 6,652 sampled instruction pointers. For inlined code it
+charged the first RizzDAW crate frame if present. The percentages include
+unresolved observations in the denominator.
+
+| Location | J1, 3,505 samples | Dry, 3,147 samples |
+|---|---:|---:|
+| `forge/tables.rs` | 14.35% | 34.95% |
+| `forge/osc.rs` | 3.54% | 21.10% |
+| `forge_node.rs` | 23.08% | 11.57% |
+| `zdf/low_pair.rs` | 17.18% | 11.57% |
+| System math library | 24.28% | 10.33% |
+
+The thread CPU timer requested 1,009 / 1,237 / 1,483 / 1,103 µs. Signals
+arrived about every 4 ms in each group. The timer reported 8,215 coalesced
+expirations for J1 and 7,459 for dry. These are sampler overruns. Do not
+interpret them as audio misses or count them as additional observations.
+The dry table share was 33.67–36.52% across groups. This supports testing
+shared wavetable reads for unison. J1 uses a single carrier and needs
+separate attention. Of 851 J1 math samples only 352 resolved to `tanhf`;
+352 had no exported name. Do not charge all library time to saturation.
+
+Profile SHA-256 `eb7f4d8dd44ce1868d8afc52517871b8c07e63d7c33d96d15a02947dcc8dcd15`;
+file audit `bb0093b59235fa44d71ca08252f0079f49c18837f165282e8aa2ba0737ab9550`.
+
+## Held wavetable reads · paired offline windows · 2026-12-16
+
+`630bf63f` reborrows two adjacent rows from the current polynomial table
+when every unwarped lane has the same mip pair and the carrier step and
+stack controls match. The phases, fractions, order of stereo accumulation,
+power sums and coherence history stay per lane or oscillator. The first
+trial made a single-carrier read invalidate the stack key. This regression
+ruled out that revision. `f171201c` isolates the solo mip and uses the
+two-row path for a held solo rate as well. Fractional morphs, large banks,
+exact mips and warped reads use the original interpolation path.
+
+Each trial compared with a fresh `7607e14c` build on one Linux core. For
+each fixture: three AB and three BA pairs in rotating fixture order. Every
+process rendered nine J1 windows or one Dry or Heavy window, with fresh
+plans, 32 warm-up blocks and 600 measured blocks of 480 frames per window.
+Wall and thread CPU clocks surrounded only `render_into`. Values below
+are medians of the six process medians, in µs per block. The paired column
+is the median of the six within-pair trial minus base differences.
+
+| Trial / fixture | Wall base → trial | Paired wall | CPU base → trial | Paired CPU | Faster on both |
+|---|---:|---:|---:|---:|---:|
+| `630bf63f` J1 | 242.632 → 257.949 | +15.023 | 241.345 → 257.015 | +17.241 | 0/6 |
+| `630bf63f` Dry | 5230.093 → 4401.363 | −882.517 | 5103.588 → 4288.437 | −872.750 | 6/6 |
+| `630bf63f` Heavy | 9315.951 → 8522.278 | −774.468 | 9242.372 → 8482.927 | −741.720 | 6/6 |
+| `f171201c` J1 | 241.881 → 231.929 | −9.183 | 240.174 → 231.670 | −9.871 | 6/6 |
+| `f171201c` Dry | 5035.618 → 4139.326 | −881.909 | 4972.346 → 4061.515 | −896.260 | 6/6 |
+| `f171201c` Heavy | 9385.044 → 8328.175 | −1047.681 | 9246.963 → 8252.389 | −1011.004 | 6/6 |
+
+In both jobs, 15 release DSP tests passed, none ignored. Release Clippy
+passed for DSP library and tests. All 24 printed Sync/Mirror spectral pairs
+showed 16.82–55.67 dB alias reduction with ≤0.20 dB harmonic change. Both
+audits checked 41 log digests and all 132 stereo windows against the frozen
+J1, Dry and Heavy fingerprints. The revised J1 process medians ranged from
+229.50 to 235.28 µs wall. These offline windows cannot establish callback
+deadlines; both trials are private.
+
+Local reproduction: `python3 -B /tmp/opencode/nl1-8894eaf/two-astra/forge_probe.py
+--submit <revision>` in a fresh evidence directory, then `python3 -B
+/tmp/opencode/nl1-8894eaf/two-astra/audit_forge_pairs.py <revision>`.
+Each archived job contains the exact Rust probe and Python runner.
+
+- `630bf63f19478a596093e959edb0f1d16062dd2c`: summary SHA-256
+  `2f45fc9c8d8d737a08eae868e64bb3d5a92bc30d52a32b7b62e6f4b8c3e9a522`,
+  audit `f37602e79708efb26fcd6551705837fbef1ead2d931380c6851e4cbdbd714be3`.
+- `f171201cdbc49254a13831fea44eace2d37b8209`: summary SHA-256
+  `cb7102a110bd8c06939d392d751fca93196d2a06e2e71ba09238a461216d047a`,
+  audit `003d4647a0639c0323ed6cf27e92fb9b38283a8b1f016284f0ff687561048268`.
+
+## Held carriers · uninstrumented release · `f171201c` · 2026-12-16
+
+`nl1-mip-release-f171201cdb` used an isolated Linux archive of
+`f171201cdbc49254a13831fea44eace2d37b8209`, tree
+`a9cd246c5c1e5c71f4722b55036522bc8ef79b2b`, `CARGO_PROFILE_RELEASE_DEBUG=0`.
+All nine stages completed: **124 tests passed, one ignored** (the separate
+live modulation cost profile). The external test harnesses were added only
+to the archived integration tests. The benchmark ran without either probe.
+The 20 frozen files matched across all 432,416 channel samples. Under the
+allocation guard the 64-frame reference also matched 256/480/512/4096 with
+a mid-ramp handover and two jumps at unison 1, 2, 7 and 16. Reference BLAKE3
+`2bf966553d6f91e4580415afbe5b4ab0961ce1873155e9d2152e2f819e52fb22`.
+
+```sh
+rustc -vV
+cargo fmt --all -- --check
+cargo clippy --locked --release -p rizz-dsp -p rizz-engine --all-targets -- -D warnings
+cargo test --release --locked -p rizz-dsp --lib -- forge::osc:: forge::tables:: zdf:: --nocapture --test-threads=1
+cargo test --release --locked -p rizz-engine --lib -- forge_node:: --test-threads=1
+cargo test --release --locked -p rizz-engine --test bass_effects --test modulation_inserts --test wobble_inserts --test forge_wobble --test rt_safety --test routing_time --test transport --no-fail-fast -- --test-threads=1
+cargo test --release --locked -p rizz-engine --test forge_ab --test forge_partitions --no-fail-fast -- --nocapture --test-threads=1
+cargo run --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf -- forge
+cargo test --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf forge_callback_tail -- --ignored --nocapture --test-threads=1
+```
+
+At 48 kHz, 480 frames, 32 warmups, 600 callbacks per ordinary row and
+12,000 per pooled row. Times are wall milliseconds; percentiles use nearest
+rank. J1 passed both targets 3/3. Heavy missed on 62/1,800 ordinary and
+612/12,000 pooled callbacks. V13 remains open.
+
+| Fixture / pass | Offline × | Core % | Mean ms | p95 ms | p99 ms | p99.9 ms | Max ms | ≥10 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| J1 / 1 | 42.816 | 2.310 | 0.231007 | 0.266477 | 0.295872 | 0.358539 | 0.358539 | 0 |
+| J1 / 2 | 43.422 | 2.321 | 0.232147 | 0.274382 | 0.301521 | 0.396340 | 0.396340 | 0 |
+| J1 / 3 | 42.452 | 2.285 | 0.228524 | 0.271897 | 0.308987 | 0.396670 | 0.396670 | 0 |
+| Heavy / 1 | 1.193 | 82.978 | 8.297823 | 9.038326 | 11.027816 | 17.667979 | 17.667979 | 10 |
+| Heavy / 2 | 1.171 | 84.428 | 8.442814 | 9.790368 | 11.334920 | 12.577377 | 12.577377 | 28 |
+| Heavy / 3 | 1.197 | 85.288 | 8.528793 | 9.654745 | 12.219698 | 16.336976 | 16.336976 | 24 |
+| J1 / pooled | — | — | — | 0.281502 | 0.352167 | 2.863851 | 7.425678 | 0 |
+| Heavy / pooled | — | — | — | 10.024062 | 12.203288 | 19.060875 | 28.905976 | 612 |
+| Dry / pooled | — | — | — | 4.783380 | 6.046467 | 9.253717 | 16.250344 | 9 |
+
+Measurements SHA-256 `b67f0bb3b7fa0991db810289c703d43b8e15321d5b125ab79390777df46a9088`;
+audit `90deac69ccf67c1f9250c73b50e31d5dbc398af2826c53f353e3ee0c6f8af832`.
+`bash scripts/check-windows-targets.sh msvc` passed on Linux at the trial
+pin, including DSP production and test targets. Log SHA-256
+`8cc12f4cdbdaf64b74088717742276c719b887f1fdff7e2e9ac47c88b8b9c4e8`.
+
+## Held carriers plus packet Shaper · diagnostic `386acf27` · 2026-12-16
+
+Private merge `386acf273c2eb28c8fc1db185ca539d1a3fe7f4d` adds exactly
+the two Shaper files from `143d989b` to `f171201c`. `nl1-mip-packet-386acf273c`
+used the prior `thread_probe.rs` and `thread_trace.py` in a disposable
+`forge-profile` build. `cargo test --manifest-path ../../Cargo.toml --release
+--locked -p rizz-dsp --lib -- shaper:: forge::osc:: forge::tables::
+--test-threads=1` from `benches/perf` passed 31 tests. Order: held carriers,
+combined, combined, held carriers. Each pass measured five fixtures, five
+windows per fixture. The independent audit recalculated all 60,000 callback
+observations and matched 100 stereo fingerprints to the prior five fixtures.
+
+| Heavy, 6,000 callbacks per build | Mean ms | p95 ms | p99 ms | p99.9 ms | Max ms | ≥10 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| Held / wall | 8.599395 | 10.001759 | 11.772804 | 14.859243 | 40.120625 | 303 |
+| Combined / wall | 6.789385 | 7.544898 | 9.383268 | 13.063392 | 16.106587 | 33 |
+| Held / thread CPU | 8.507199 | 9.838463 | 10.704177 | 11.745169 | 12.801570 | 186 |
+| Combined / thread CPU | 6.731868 | 7.287276 | 8.734012 | 9.626154 | 13.416783 | 4 |
+
+29 of 33 combined wall misses had less than 10 ms of thread CPU. Keep all
+33 in the count. The combined J1 median was 43.478× offline, no misses in
+6,000 callbacks. The uninstrumented run below used a fresh archive.
+Measurements SHA-256 `26ff0cb25f59819d85e47eb9788ee09b90b1f781c7a5860013e7e3a6f08d6290`;
+audit `2f99bbde3549121153cea1f997e184a365f7afc7a36271b1572135cd45544aa5`.
+
+### Heavy deadline attribution
+
+Replayed the four raw traces using `late_combined.py`. Count each callback
+once per column if its per-thread counter increased. A change in CPU between
+endpoints establishes a migration; equal endpoints can conceal a round trip.
+Events overlap. The CPU clock surrounds the wall timer, so differences near
+zero can be slightly negative.
+
+| Combined Heavy | Callbacks | Involuntary switch | CPU changed | Minor fault | Median wall − CPU ms |
+|---|---:|---:|---:|---:|---:|
+| All | 6,000 | 1,467 | 11 | 3,037 | −0.000916 |
+| Wall ≥10 ms | 33 | 32 | 3 | 20 | 4.001262 |
+| Wall ≥10 ms, CPU <10 ms | 29 | 29 | 3 | 19 | 4.063690 |
+| Both ≥10 ms | 4 | 3 | 0 | 1 | 0.117924 |
+
+No late callback recorded a voluntary switch or a major fault. One exceeded
+10 ms of CPU without any recorded event. Minor faults occurred in 3,037
+combined callbacks versus five with held carriers alone. The counters
+cannot locate the faulting instruction or prove the cause of a miss.
+All misses remain in the deadline result. Per-callback receipt SHA-256
+`a83572f0c79197382ae454abc426182cdb00eb187d486d9bf9fad036dc5cccce`.
+
+The benchmark writes each callback to a new stereo slice, while warmup
+only touches the first 480 frames. A 32-callback span writes exactly 30
+4 KiB pages of output (`32 × 480 × 2 × 4` bytes). In passes 2–5 of each
+combined trace, 119/120 nonoverlapping 32-callback spans within blocks
+`[96,576)` recorded exactly 30 minor faults. The other span recorded 33.
+This pattern warrants a first-touch control outside the acceptance run.
+
+## Combined private release · `386acf27` · 2026-12-16
+
+`nl1-combined-release-386acf273c`, tree `7bf56f2ec8a0c52ce2793518fdc0770add07853c`,
+used the nine `f171201c` commands above, adding `shaper::` after `zdf::`
+in the DSP test filter. Verified both parents and exact four blobs, with
+unchanged benchmark entry points. Results: 43 DSP, 17 hosted, 77 integration,
+two oracle and one pooled test passed; one cost profile ignored. Strict
+Clippy and formatting passed. The 24 alias results, 20 frozen stereo files
+and all allocation-guarded partitions matched the held-carrier run.
+
+| Fixture / pass | Offline × | Core % | Mean ms | p95 ms | p99 ms | p99.9 ms | Max ms | ≥10 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| J1 / 1 | 20.601 | 2.639 | 0.263864 | 0.334815 | 0.586383 | 0.996991 | 0.996991 | 0 |
+| J1 / 2 | 37.647 | 2.424 | 0.242432 | 0.275062 | 0.302774 | 0.508159 | 0.508159 | 0 |
+| J1 / 3 | 44.030 | 2.312 | 0.231194 | 0.309879 | 0.344642 | 0.427426 | 0.427426 | 0 |
+| Heavy / 1 | 1.298 | 80.201 | 8.020093 | 12.481867 | 24.395806 | 35.092521 | 35.092521 | 56 |
+| Heavy / 2 | 1.287 | 68.054 | 6.805445 | 7.438577 | 9.266087 | 19.447102 | 19.447102 | 5 |
+| Heavy / 3 | 1.489 | 70.305 | 7.030546 | 8.791270 | 12.666310 | 20.454381 | 20.454381 | 16 |
+| J1 / pooled | — | — | — | 0.292495 | 0.384797 | 2.224890 | 15.526883 | 2 |
+| Heavy / pooled | — | — | — | 7.957455 | 10.809686 | 18.001392 | 21.555148 | 179 |
+| Dry / pooled | — | — | — | 5.064828 | 6.731135 | 10.404469 | 14.164966 | 17 |
+
+J1 met ≤5% core 3/3 but ≥40× offline only 1/3. Heavy missed 77/1,800
+ordinary and 179/12,000 pooled deadlines. Dry missed 11/1,800 ordinary;
+single unison missed eight and four notes per track missed 20. The held-only
+run had fewer ordinary Heavy misses but more pooled misses. Keep the first
+pass and all tail samples. The combined trial remains private.
+Measurements SHA-256 `4062811ce0b515246d067625453cbfcafe5510f13993072cb94ec6572b5d2b44`;
+audit `f1f994e8afb3cdda57c3b7a8cbc4574710ec7c045018c46896f02bd583e0fee6`.
+
+Linux `bash scripts/check-windows-targets.sh all` passed on this same pin.
+Four `cargo check --locked --all-targets` batches covered the MSVC subset,
+GNU workspace, performance harness and GUI journeys with clashing externs
+denied. No compiler ICE. `nl1-win-all-386acf273c/run.log` SHA-256
+`cccab2e3399c441489de1673a5cdafe4db82a7a5f3c47bcda0ebfbf78d1b00ee`.
+
+## Output first-write control · `386acf27` · 2026-12-16
+
+`nl1-output-pages-386acf273c` ran one instrumented `forge-profile` binary
+in normal / first-write / first-write / normal order. The experimental
+condition wrote zero to every 1,024th f32 and the final element of each
+benchmark output channel before callback warmup. The four traces passed
+the 60,000-callback and 100 stereo fingerprint checks.
+
+| Heavy, 6,000 per condition | Mean ms | p95 ms | p99 ms | p99.9 ms | Max ms | ≥10 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| Normal / wall | 6.874937 | 7.861063 | 10.379743 | 19.615143 | 37.181065 | 77 |
+| First-write / wall | 6.827261 | 7.665235 | 10.133246 | 22.178673 | 43.011834 | 63 |
+| Normal / thread CPU | 6.752727 | 7.303919 | 9.210725 | 10.360381 | 14.265778 | 15 |
+| First-write / thread CPU | 6.691061 | 7.158985 | 8.186766 | 10.121012 | 14.262781 | 7 |
+
+Neither condition recorded a minor fault in any Heavy callback. The
+earlier Heavy fault pattern did not recur, so this comparison cannot
+attribute the difference in misses to the output writes. Dry minor faults
+fell from 1,281 to 154, and Shaper-only from 1,180 to three. For Heavy,
+73/77 normal and 61/63 first-write misses recorded involuntary switches;
+four normal and two first-write callbacks exceeded 10 ms thread CPU
+without any recorded event. Both conditions still miss the deadline.
+J1 recorded zero wall misses in both conditions. Use the original release
+run for acceptance.
+
+Binary SHA-256 `b911e922c8416577300bcc9f0db03351ec5d06a33d5aedc1f62034ed68acea4b`;
+measurements `1a154d7e66fd0defe8538e51d6d29d5b73f90d1641ce62ac125bc09ac238641b`;
+audit `dc005177ddbf5058d3b04e3b1cd0713bdacc432d0c8a6a8f394f17abfcbd301d`.
+
+## Native Windows · `7607e14c` · 2026-12-16
+
+The [native report](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7779542130)
+uses the public `7607e14c` benchmark. The Linux audit validated the 15
+ordinary measurement rows, including count, rank, load and worst-frame
+checks. J1 passed both targets on all three runs. Heavy saw 0/1,800
+ordinary misses and 3/12,000 pooled (previously 35/12,000 at `a505d58a`).
+The [retained log](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7780072007)
+supplied the full pooled rows. Worst pass / zero-based block / start frame:
+J1 18/36/32640, Heavy 15/546/277440, Dry 4/177/100320. All three reconcile
+with the original summary and the 32-block warmup.
+
+| Fixture / pass | Offline × | Core % | Mean ms | p95 ms | p99 ms | p99.9 ms | Max ms | ≥10 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| J1 / 1 | 87.020 | 1.152 | 0.115204 | 0.136600 | 0.171300 | 0.243100 | 0.243100 | 0 |
+| J1 / 2 | 85.138 | 1.166 | 0.116648 | 0.139100 | 0.211800 | 0.350200 | 0.350200 | 0 |
+| J1 / 3 | 87.376 | 1.135 | 0.113468 | 0.140900 | 0.183200 | 0.295400 | 0.295400 | 0 |
+| Heavy / 1 | 2.287 | 45.591 | 4.559093 | 5.118900 | 6.614900 | 8.385800 | 8.385800 | 0 |
+| Heavy / 2 | 2.282 | 43.817 | 4.381739 | 4.645000 | 4.887900 | 5.922700 | 5.922700 | 0 |
+| Heavy / 3 | 2.280 | 44.152 | 4.415175 | 4.785800 | 5.076100 | 6.747400 | 6.747400 | 0 |
+| J1 / pooled | — | — | — | 0.140800 | 0.208800 | 0.390100 | 1.277300 | 0 |
+| Heavy / pooled | — | — | — | 4.844200 | 5.541200 | 7.493700 | 13.698400 | 3 |
+| Dry / pooled | — | — | — | 2.774700 | 3.130400 | 3.918300 | 4.345100 | 0 |
+
+PR body SHA-256 `b5c4ccf38d144ee593972cb0291c936b08c6fbefc84f31d24edc2f6adf37c119`;
+parsed receipt `f8d5c494a6c2c80b1cacdebc8b1e248dc485943b63c2c617607e820d1bb91e7d`.
+Full pooled and snapshot audit `38b2e8970e74c9a378d7c6c0d836970c1294ff79b46767387647ff1734c8ce32`.
+
+## AVX packet trial · `72fd2c21` · 2026-12-16
+
+Private diagnostic only. `nl1-wide-probe-72fd2c217c` compared `386acf27`
+with constructor-selected AVX packets in baseline/trial/trial/baseline order.
+`wide_probe.py` and `audit_wide.py` verified 60,000 callback records, all
+100 stereo fingerprints and both executable hashes. Release DSP tests
+passed 32/32, including the forced fallback transition oracle. Release
+Clippy and `bash scripts/check-windows-targets.sh msvc` passed. Disassembly
+showed 16 YMM `vmulpd` and 22 YMM `vaddpd` sites, no fused multiply-add.
+This shows the kernel exists; there was no dynamic branch counter.
+
+| Case | Mean wall ms | Mean CPU ms | Wall p95 ms | p99 | p99.9 | Max | Wall ≥10 ms / 6,000 | CPU ≥10 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Heavy baseline | 11.417005 | 7.180400 | 28.091282 | 49.289410 | 95.558533 | 123.613871 | 1893 | 240 |
+| Heavy trial | 9.832348 | 6.915118 | 21.216597 | 35.389925 | 49.253605 | 52.915824 | 1673 | 240 |
+| J1 baseline | 0.319621 | 0.244401 | 0.422264 | 2.579884 | 10.617556 | 16.702754 | 7 | 2 |
+| J1 trial | 0.306281 | 0.245285 | 0.390857 | 2.251456 | 8.153044 | 25.365785 | 4 | 1 |
+
+CPU cost of Shaper minus Dry fell in 10/10 paired windows (median change
+−0.229666 ms). Heavy minus Squash fell in 8/10 CPU windows (−0.127372 ms)
+but only 5/10 wall windows. Heavy wall misses rose through the four runs:
+105, 365, 1,308, 1,788 per 3,000. The same baseline varied too much to
+credit a reliable deadline improvement. J1 has no Shaper. No promotion.
+
+Measurements SHA-256 `a1024035fb4c8dfc0673feabc5c9c9f70748eb89ac79cd19d77278717b4c6b51`;
+audit `e489120b3d9de3d03e7ce419d44d7dc32ba9ebb7bfdf5a925a7a9e1ee2f5d02a`;
+MSVC log `16d5ddbe8c43229d8c3a0c8f9b2c4443447f2cc79a8829c6932b4e06480c446c`.
+
+## Sustained voices · `dcba9176` · 2026-12-16
+
+`nl1-held-pairs-dcba917644` used `386acf27` as its baseline. The trial
+combines the voice passes after the first frame of eligible direct blocks.
+Glide and level must be settled. Every oscillator, cutoff ramp, filter
+and fade still advances per sample. Both builds used the same packet Shaper.
+
+`held_probe.py` ran release `rizz-engine --lib -- forge_node::` tests
+(18 passed), release DSP oscillator and table tests (15 passed), strict
+Clippy on both crates and six paired offline windows per fixture. The
+independent `audit_held.py` check matched 43 log hashes, all 24 spectral
+pairs and all 132 stereo fingerprints. Median µs per 480 frames below;
+paired differences are medians of the six within-pair differences.
+
+| Fixture | Wall base → trial | Paired wall | Faster | Thread CPU base → trial | Paired CPU | Faster |
+|---|---:|---:|---:|---:|---:|---:|
+| J1 | 659.276 → 606.979 | −35.274 | 4/6 | 255.680 → 227.798 | −28.410 | 6/6 |
+| Dry | 12595.818 → 11312.234 | −173.952 | 3/6 | 4592.198 → 4282.851 | −327.227 | 5/6 |
+| Heavy | 22139.742 → 19256.934 | −2882.808 | 5/6 | 7765.474 → 7272.645 | −420.072 | 6/6 |
+
+J1's elapsed median exceeded the 250 µs budget despite a CPU median below
+it. These windows time whole renders. The gap between clocks does not
+identify a cause, and this probe cannot establish callback percentiles.
+Keep private pending the uninstrumented release suite and native checks.
+
+Summary SHA-256 `699fe11afdff7a3011cfe03343c9d1bca27d10e9e1462470ca6b58f609f475f8`;
+audit `77e6c25d469089d21faa851ed01370fab7e33a085e32c67f89d0b8cc348bea62`.
+
+Test-only follow-up `c6595415` measures actual entry into the sustained
+loop. It exercises same-ID legato velocity changes, a 256-frame glide that
+finishes on the first or second sample of a block, a 328-frame unmute after
+a compatible swap and note-offs at either block edge. `cargo test --locked
+-p rizz-engine --lib -- forge_node:: --test-threads=1` passed 19/19 and
+`cargo clippy --locked -p rizz-engine --lib --tests -- -D warnings` passed.
+`bash scripts/check-windows-targets.sh msvc` also passed on Linux. Log
+SHA-256 values: `62d9730a6612190afe5ae4bedf01c172340f8f3d2001fc4a16ad2f0d7a54a471`
+and `49760b8bc1d63c91db8a2aa4d952b0fd58f02c563e92dfba1f1250eae085bc29`.
+
+## Sustained voices · release `c6595415` · 2026-12-16
+
+`nl1-held-release-c65954157e` ran all nine commands from `386acf27` on
+`c65954157eaba64563c5e9c65a127c99681bad56`, tree
+`749b1e89d64490cceeb832ccf68f2e80d152c038`. The frame counter compiles
+only into unit tests. The unchanged release benchmark ran with 48 kHz,
+480-frame blocks and 32 warmups. `cargo fmt --all -- --check` and
+`cargo clippy --locked --release -p rizz-dsp -p rizz-engine --all-targets -- -D warnings`
+passed. DSP 43, Forge node 19, engine integration 77, stereo and partition
+checks 2, pooled tail 1: 142 passed, one unrelated profiling test ignored.
+All 24 alias results matched `386acf27`. All 432,416 frozen channel samples
+and 20 allocation-guarded partitions matched their reference bytes.
+
+`cargo run --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf -- forge`
+produced 600 callbacks per row. Durations below are wall milliseconds.
+
+| Fixture / pass | Offline × | Core % | Mean | p95 | p99 | p99.9 | Max | ≥10 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| J1 1 | 45.402 | 2.118 | 0.211788 | 0.258081 | 0.321650 | 0.774165 | 0.774165 | 0 |
+| J1 2 | 27.521 | 2.993 | 0.299348 | 0.287266 | 4.256510 | 12.233973 | 12.233973 | 1 |
+| J1 3 | 41.928 | 2.384 | 0.238430 | 0.282798 | 0.562729 | 4.764658 | 4.764658 | 0 |
+| Heavy 1 | 1.425 | 76.469 | 7.646933 | 14.320825 | 21.223172 | 31.927623 | 31.927623 | 69 |
+| Heavy 2 | 1.454 | 73.350 | 7.335021 | 10.543840 | 16.369938 | 27.178794 | 27.178794 | 38 |
+| Heavy 3 | 1.446 | 74.701 | 7.470087 | 11.695608 | 17.723654 | 32.042536 | 32.042536 | 56 |
+
+`cargo test --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf forge_callback_tail -- --ignored --nocapture --test-threads=1`
+pooled 20 windows separately for each fixture. Nearest-rank percentiles:
+
+| Fixture | p95 ms | p99 ms | p99.9 ms | Max ms | ≥10 ms / 12,000 |
+|---|---:|---:|---:|---:|---:|
+| J1 | 0.273499 | 1.186653 | 5.894496 | 15.875975 | 3 |
+| Heavy | 10.447138 | 16.559219 | 28.891062 | 43.871705 | 709 |
+| Dry | 6.240831 | 10.192634 | 21.401162 | 37.799333 | 126 |
+
+J1 met the 5% mean core budget 3/3 and the 40× throughput target 2/3.
+Heavy missed 163/1,800 ordinary and 709/12,000 pooled callbacks. The prior
+`386acf27` measurements were 77 and 179. The runs were not interleaved, so
+those differences cannot isolate a cause. All three ordinary Heavy windows
+exceeded the deadline at p95. Keep this trial private; V13 remains open.
+
+Measurements SHA-256 `6c3c69f6254d6cc66bde63a911d60774492f82d0f29124d4c98e8cfd944e4ba6`;
+audit `ce53a97c3d5a34b4b0e161c74b07163a724a2ca8f672e775c663277c4c7f8c88`.
+
+`bash scripts/check-windows-targets.sh gnu` passed all three Linux-hosted
+Windows GNU checks: workspace, performance harness and GUI journeys, each
+with `--all-targets`. Together with the MSVC subset above, all four metadata
+checks passed at `c6595415`. Native execution of this private trial is unverified.
+GNU log SHA-256 `e2ead93e6f9ad60b955cae090f9e9c88f8bfa19f79ae96539043fc381ee8ca82`;
+joint audit `edd83fa4d779049542d334277b9e142cf58b3c550e2aa54fe87fe0a95e204bd1`.
+
+### Seven-carrier read grouping · 2026-12-17 · rejected
+
+Private `85feef2bb340183a84a7c7c37931c4235403d37d` changed only `forge/osc.rs`
+from `c6595415`. It grouped same-mip unwarped reads four then three before
+scalar accumulation in lane order. The independent unison test checked
+1,024 frames of stereo, phases and coherence energy against uncached table
+reads with the allocation guard, including bank, detune and direction changes.
+
+`nl1-unison-pairs-85feef2bb3` used the same pinned single-core offline probe
+as the sustained-voice trial. Release DSP tests (`forge::osc::`,
+`forge::tables::`, `published::`) passed 16/16, strict release DSP Clippy
+passed, and all 24 spectral checks and 132 stereo window hashes matched
+their requirements. Six interleaved pairs per fixture, µs per 480 frames:
+
+| Fixture | Wall medians | Paired Δ | Faster | CPU medians | Paired Δ | Faster |
+|---|---:|---:|---:|---:|---:|---:|
+| J1 | 206.526 → 216.711 | +9.258 | 0/6 | 205.856 → 216.664 | +9.923 | 0/6 |
+| Dry | 3840.173 → 3983.656 | +124.258 | 0/6 | 3814.883 → 3916.543 | +97.065 | 0/6 |
+| Heavy | 6530.399 → 6521.248 | +28.326 | 2/6 | 6413.414 → 6499.615 | +106.243 | 1/6 |
+
+The small difference between the two Heavy wall medians did not hold in
+the paired comparisons. Even the single-lane J1 control regressed, so
+these data cannot assign the slowdown solely to the seven-lane path.
+No promotion. These instrumented windows do not measure callback tails.
+Summary SHA-256 `8818988c2ab9e7215fee40c5eb5da346d078b41a7e415252df174148901c8a5a`;
+audit `e01fd9f3eef8c444da7f853c9dc6217ff5c32128040bd42049cf9e4893e88b7a`.
+
+### Independent Linux VM · published preview `5cb2f0dc` · 2026-12-17
+
+Windows coordinated [one baseline batch](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7790858835)
+on an existing 8-vCPU Intel Xeon Linux VM with 31 GiB RAM. The initial
+checkout failed before any measurements. A local clone supplied the exact
+`5cb2f0dc7fa280cbd8cff3dc77cfc32a75288f28` commit and tree
+`1ddf30433dd01c1d170b399f8b4a2892708a21f7`, rustc 1.100.1 `20ddd0171`.
+Linux independently checked the 7,019-byte bundle, seven manifest hashes,
+statuses, fixture identifiers, sample counts, frame offsets, nearest ranks,
+deadlines and mean/core consistency. All four commands exited zero:
+
+- Three invocations of `cargo run --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf -- forge`, three passes each.
+- One `cargo test --release --locked --manifest-path benches/perf/Cargo.toml --bin rizz-perf forge_callback_tail -- --ignored --nocapture --test-threads=1`.
+
+Each ordinary cell below covers three 600-callback passes. Report all nine
+passes, including run 1 pass 2. CPU PSI `some avg300` was 0.00 before and
+0.05 afterwards; the aggregate counters cannot rule out short stalls.
+
+| Run | J1 offline × | J1 mean core % | J1 ≥10 ms | Heavy ≥10 ms |
+|---|---|---|---|---|
+| 1 | 61.251 / 31.376 / 63.502 | 1.628 / 3.414 / 1.576 | 0 / 7 / 0 | 29 / 229 / 2 |
+| 2 | 62.773 / 59.877 / 64.014 | 1.595 / 1.631 / 1.558 | 0 / 0 / 0 | 1 / 0 / 0 |
+| 3 | 60.972 / 64.340 / 64.157 | 1.594 / 1.555 / 1.567 | 0 / 0 / 0 | 2 / 0 / 5 |
+
+| Fixture | Mean ms | p95 ms | p99 ms | p99.9 ms | Max ms | ≥10 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| J1 run 1 pass 2 | 0.341449 | 0.187042 | 10.229461 | 20.200220 | 20.200220 | 7/600 |
+| Heavy run 1 pass 2 | 9.896579 | 16.442548 | 23.939250 | 29.519655 | 29.519655 | 229/600 |
+| J1 pooled | — | 0.181923 | 0.198434 | 0.276055 | 0.881277 | 0/12,000 |
+| Heavy pooled | — | 6.683956 | 8.499242 | 15.945789 | 36.178829 | 76/12,000 |
+| Dry pooled | — | 3.516598 | 3.745912 | 8.514830 | 13.529274 | 9/12,000 |
+
+J1 cleared throughput 8/9 and mean core 9/9. Ordinary misses per 5,400:
+J1 7, Heavy 268, Dry 22, single-unison 5, four-per-track 96. V13 remains open.
+Bundle SHA-256 `c561457d5bfffa88e23c13d9147e37c95ce7bd041711e3bc9b666fe6e97e8b03`;
+audit `44b145046431e5fd47fd910afac5b7c1dbee7af2950d6da8277d4150f5486c77`.
+
+### Fixed-cutoff sustained filter · private `7e5d46aa` · rejected
+
+Compared `7e5d46aa98d26392513678d50c331effe4d4d9bc` against its parent
+`c65954157eaba64563c5e9c65a127c99681bad56`. The trial reuses already-warm
+low-pass coefficients for an entire settled, unrouted span. It targets 32
+supersaw voices per Heavy/Dry block. The four J1 voices are modulated.
+
+`cargo test --locked --release -p rizz-dsp -p rizz-engine --lib -- fixed_low forge_node::held:: --test-threads=1`
+passed 4/4, including cache/history equality, interrupted ramps, release and
+re-entry. Formatting and strict release Clippy passed for both crates.
+The same paired harness as the previous trial checked 15 DSP tests, 24
+spectral comparisons and 132 exact stereo windows. Six adjacent pairs per
+fixture, three orders each way; median paired changes in µs per 480 frames:
+
+| Case | CPU change | CPU faster | Wall change | Wall faster |
+|---|---:|---:|---:|---:|
+| J1 | +16.0205 | 0/6 | +15.5360 | 0/6 |
+| Dry | +14.5570 | 1/6 | −22.3089 | 4/6 |
+| Heavy | −3.1753 | 3/6 | −49.2633 | 3/6 |
+
+Heavy did not improve consistently. The J1 control regressed in every pair.
+Reject without a promotion benchmark. Summary SHA-256
+`689256cef8faef7e51803ba18631cbd37234602cace80e6a6a751adfb01ee9f0`;
+audit `9c47654bb40aedc3887f2f51638772fa50eef5e09a2f623889d627632f002f9d`.

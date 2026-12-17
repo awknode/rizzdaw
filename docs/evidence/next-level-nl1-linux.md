@@ -1328,3 +1328,64 @@ bash scripts/check-windows-targets.sh
 - [V13](T-277-review-linux.md#shared-frontend-checkpoint--7607e14c) remains
   open. The one-hour null run, hardware measurements and live evaluations
   have separate receipts and are outside the 42 stages.
+
+### Audio comparison · `7607e14c` → `5cb2f0dc` · 2026-12-16
+
+Both jobs used the same release CLI binary (SHA-256
+`61b93f667c55f30c15da265c128e9374f7c9a2c1f89674d5efebc6ef40166af7`).
+Compared all WAVs within each journey by SHA-256, retaining duplicate
+counts. Compared the 82 stable names by relative path as well. Generated
+project and track IDs vary. The two sets of **97 WAVs matched**:
+
+| Journey | WAVs per build | Unique hashes | Stable names |
+|---|---:|---:|---:|
+| J2 Pressure Lock | 38 | 19 | 32 |
+| J3 offline operator | 11 | 8 | 2 |
+| J7 offline operator | 48 | 37 | 48 |
+
+- Compared both 48 kHz stereo PCM24 masters with `2912c767…` and the
+  excerpts with their exact slices of the 5,266,286-frame master. At
+  140 BPM the rounded half-open frame ranges were `[1974857,3291429)`
+  and `[4608000,5266286)`. Both drop reports matched in full. Each
+  measured 139.54 BPM. Snare bars were 16/16 and 8/8, rate bars 14/16
+  and 7/8. Matched 36/36 and 18/18 distinct kicks with ≥3 dB dips;
+  neither drop clipped.
+- J3 (7/40 calls) and J7 (4/15 calls) matched the previous scripted
+  grades apart from `wall_seconds`. Checked the recorded project hashes
+  for all 31 J7 variants and the five steady-key calibration controls
+  in each build. Both model gates are null.
+
+Local check: `python3 -B /tmp/opencode/nl1-8894eaf/audit_edits_audio.py --record`.
+The first two attempts stopped at an incorrect assumption about the five
+calibration controls. They are in `j7/steady/receipts.json`; the top-level
+`j7/bootstrap.json` contains the 31 variants and a calibration summary.
+The corrected read-only comparison passed on the original captures.
+Inventory `audio-7607e14c-5cb2f0dc.json` SHA-256
+`c495cd507a2f322b9adbe22ffaf0fc374d46f12ca977e8066ba2d56a20f11eb7`.
+
+### Published preview · `5cb2f0dc` · 2026-12-16
+
+The [handoff and full table](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7773042100)
+cover `5cb2f0dc7fa280cbd8cff3dc77cfc32a75288f28`. All 43 stages passed.
+The same workspace, fault, perf, journey, lint, content and target checks
+as `7607e14c` ran with an additional release desktop test. Workspace
+2,118 passed / 37 ignored, fault injection 86 passed, perf 14 passed /
+two ignored, GUI journeys 18 passed. The 4 GiB storage reserve stopped
+the first job at `site`. Verified and retained all 25 completed logs and
+the parity report, rebuilt the release companion from the exact pin in
+a fresh target, then ran the remaining 18 stages. All 54 files in the
+final audit manifest matched.
+
+```sh
+export RIZZ_TEST_CLI="$CARGO_TARGET_DIR/release/rizzdaw-cli"
+cargo test --release --locked -p rizzdaw --lib -- studio::tests::pressure_lock::pressure_lock_native_edits_survive_save_as --exact --ignored --test-threads=1
+python3 -B -m unittest discover -s tools/agent-eval -v
+```
+
+The named release regression passed, 1/1 in 16.59 s. Offline evaluator
+38/38. J1 measured 7.00/7.50 Hz at 140/150 BPM with ≥23.58 dB swing.
+The 24 spectral comparisons measured 16.82–55.67 dB alias reduction
+with ≤0.20 dB harmonic change. All four Windows metadata checks passed
+on Linux. Native execution, the hour soak and live evaluation have
+separate requirements. [V13](T-277-review-linux.md#pressure-lock-preview--5cb2f0dc)
+remains open.

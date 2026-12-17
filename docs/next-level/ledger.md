@@ -88,7 +88,7 @@ scheduled separately, at most four jobs across the host.
 | Q1 | T-210 | I | A | accepted | [Independent review](../evidence/T-210-review-linux.md) `a94ba05` → `b4f9aca` + locks `f7741f7`; both locked gates check the separate manifests; 6 perf tests and 16 standalone journeys passed |
 | Q2 | T-211 | F → A | A | review | [Windows `a2d29feb`](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7755802716): controller and recorder passed. Sequenced raw immediate-stop −3, isolated 0. Worker Initialize rejection still required. |
 | Q3 | T-212 | F | A | accepted | Linux: `28743e5`, pins `bf13256`, [approval](../evidence/T-212-review-linux.md) `215cd3a`; 74 pristine, 9 pinned at `fa8e817`. Native WASAPI priority checks remain open |
-| Q4 | T-213 | A | A | active | [Isolated Linux capture](../evidence/T-213-linux.md) `bb4a8f88`: both portable modes agree but miss cost targets. Windows comparison pending. Q8 and hash changes remain gated. |
+| Q4 | T-213 | A | A | active | [Isolated capture](../evidence/T-213-linux.md) `bb4a8f88`: both modes exceed the cost target on both hosts. Raw comparison confirmed 6,323,942 differing Paper Lanterns channel samples per portable mode. |
 | Q5 | T-214 | F | F | accepted | Instrumentation: `41eb63e`, help `20c6107`, [real report](../evidence/T-214-linux.md) `a507d16`, [re-review](../evidence/T-214-review-linux.md) `88bf824` → `f0fe11f`. Null run correctly rejected. Physical WASAPI gate open |
 | Q7 | T-215 | F → A | F + A | accepted | Recorder and saved-take journey `28f3cfb`; [approval](../evidence/T-215-review-linux.md) `1f55cfb`, merged `fad2df8`. Merged GUI journeys passed 18/18 at `fa8e817`, including both Q7 cases |
 | V0 | T-216 | A | A | accepted | [Sign-off](../evidence/T-216-review-linux.md) `9092e50`, `4d8ebd5` + `9425809`; [CR-014](../changes/CR-014.md) |
@@ -346,7 +346,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
 | X10 | T-275 | F → A | lead | review | NL2 `5021ff4` verified [live mixer readings](../evidence/nl2-effects-review-linux.md) for six dynamics types, including keyed and prepared playback. 336 passed, one ignored |
 | V9 | T-276 | F → A | Effects + Audio | accepted | [Review](../evidence/T-276-review-linux.md): 66 registry tests, 209 combined passes at `2d5d355`, 170 CLI passes and both MCP probes at `6bfc35a`. Saved edits and reprints, all controls, rack mappings and graph guards |
-| V13 | T-277 | A | Audio + Studio | active | [Integrated timing](../evidence/T-277-review-linux.md#combined-aa-checkpoint--a505d58a) `a505d58a`: J1 median 37.434×, Heavy ≥10 ms on 2,384/12,000 pooled callbacks. Automation, scalar and stereo regression checks passed. |
+| V13 | T-277 | A | Audio + Studio | active | [Native `7607e14c`](../evidence/T-277-review-linux.md#native-windows--7607e14c--2026-12-16): J1 median 87.020×; Heavy 3/12,000 pooled misses. [Linux `5cb2f0dc`](../evidence/T-277-review-linux.md#pressure-lock-preview--5cb2f0dc): 41.190×; 1,259/12,000. Private Linux trials pending review. |
 | K2 | T-278 | F → A | Studio | review | NL2 `8021bdc` scale lock, raw releases, fold, degree transpose and medium-width Generate access |
 | K3 | T-279 | F → A | Studio | review | NL2 `90bfdf7` chord stamps, pentatonic triads, progressions and strum |
 | K6 | T-280 | F → A | Studio | review | NL2 `167700d` step editing, project-scoped drafts and round trip. Slide waits on K4 |
@@ -364,7 +364,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | G3 | T-292 | Studio + lead | Audio | review | NL2 `3cfc64a9` from `800e9fbf`. House, techno and UK garage. K7 schedules, generation, blank inserts and repeated renders passed at `ac5f9ca7` |
 | G4 | T-293 | Effects + lead | Audio | review | NL2 `a65a2d7c` from `800e9fbf`. Trap and future bass, pitch steps before K4. Generation, blank inserts and repeated renders passed at `ac5f9ca7` |
 | K5 | T-294 | Audio + lead | Studio + Effects | review | NL2 `e41d94d6` passed the [targeted rerun and linked worker checks](#k5--private-nl2-verification), including stereo replay, incompatible edges and substituted WAV rejection |
-| K4 | T-295 | Studio + lead | Audio | review | NL2 `4dbb8d4d` → `7075de11`. Independently reviewed draft and test-only pattern v2 wire validator. 16 offline, 12 prototype, three catalog and 14 synth cases. Production admission, ownership, playback and editing pending |
+| K4 | T-295 | Studio + lead | Audio | review | NL2 `56b5a2d7`. [Historical v1 writers](#k4--historical-v1-writers--2026-12-16), [verified reprints](#k4--verified-reprints--2026-12-16), test-only legato clocks and slide projection. Production admission, ownership, playback and editing pending |
 | G5 | T-296 | Effects | Audio | active | NL2 `8c09c4cf`: [six masters and 48 backing files](#g5--master-and-backing-comparison) matched. Shared Keys processing, stochastic noise, K5 Arp and listening pending |
 
 ### Effects and styles design, routing graph · local acceptance
@@ -1827,3 +1827,455 @@ of two retained runs. Eight older folders also hold a later `Edited.rizz`.
 Each extra WAV matched that edit's published media ID and reopened project.
 Audit SHA-256 `e17bf852fa5620a8ce453bbc4851755db3c589a463f59958ba31433ccad65494`.
 Listening and the remaining G5 arrangement requirements are open.
+
+### K4 · persistence experiment · 2026-12-16
+
+Published `task/T-295-nl-k4` at `2fa5666d31c17a89f2b5527a82ae0f25237a682c`.
+The [test-only guard](https://github.com/mojomast/rizzdaw/blob/2fa5666d/crates/rizz-persist/tests/k4/owners.rs)
+binds pattern tokens to project, track, clip and live/frozen status. For an
+opaque nested source it retains the entire keyed Forge score. Tests cover
+`.rizz` and `.rizz.json` title edits, equal values with distinct wire spelling
+across a track reorder, refused owner/key changes and escaped duplicates,
+131,072-byte entries, 1,048,576-byte scores, 256 sources and a current v1
+writer byte comparison. No catalog lookup occurs in persistence.
+
+`nl2-k4owners-cb1dd59123`: `cargo test --locked -p rizz-persist --test
+k4_owners --test native_slot --test passthrough --no-fail-fast --
+--test-threads=1` passed 5/6, 9/9 and 5/5. The first expectation counted the
+fixture's final LF after the token. `2fa5666d` explicitly supplies that
+separator outside the expected bytes. `cargo test --locked -p rizz-persist
+--test k4_owners -- --test-threads=1` passed 6/6. `cargo fmt --all -- --check`
+and `cargo clippy --locked -p rizz-persist --test k4_owners -- -D warnings`
+passed (four existing unused dependency warnings in the workspace manifest).
+Final log SHA-256 `66ed1b7d14d350bae1934eff7e6208e2851b986769bbeb8032c8661d889bf750`.
+Production needs bounded project and extra-field scanning, exact preservation
+or pre-replacement refusal, historical writer goldens and verified reprints.
+
+### Native checkpoint and Linux gate interruption · 2026-12-16
+
+- [Windows interim report at `7607e14c`](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7770977599):
+  perf, journeys, Clippy, fault injection, deny and cleanroom passed on
+  serialized reruns. The six W2 tests updated seven authorized references.
+  Ordinary shell comparison passed 18/19; the remaining Devices mismatch
+  was 5,877 pixels. [Confirmed the separate owner approval](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7771717037)
+  and sent the exact RGBA8 digest. Await a matching capture, Windows commit,
+  full gate and exact J3/J5 results. Windows reports Rune `9c193f13` locally;
+  the remote was still `a7eb0e01` at review time.
+- Linux `5cb2f0dc` passed the first 25 stages through `saved-copy`. Workspace
+  2,118 passed / 37 ignored, fault injection 86 passed, perf 14 passed /
+  2 ignored, GUI journeys 18 passed including exact J3 and J5, Workshop
+  24 passed, 384 preset bars, 80 parity renders and 120 comparisons.
+  The disk guard stopped `site` at the 4 GiB reserve. Retained the original
+  command header, logs, parity JSON and prefix receipt SHA-256
+  `291424068c436fcc8f8184abab5b269373201d2049c9c2c52de2c88ab90a58df`.
+  The 18-stage continuation starts with a fresh release companion at the
+  same source tree, including the separately invoked Pressure Lock edit test.
+
+### Published NL1 · `5cb2f0dc` · 2026-12-16
+
+Fast-forwarded `preview/next-level-nl1` from `7607e14c` to
+`5cb2f0dc7fa280cbd8cff3dc77cfc32a75288f28`, tree
+`1ddf30433dd01c1d170b399f8b4a2892708a21f7`. Verified the preview, main
+`745e4ab7` and the three live task heads before and after publication.
+The [Windows handoff](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7773042100)
+matches the audited body, SHA-256
+`1559c477156297e014a3421efcaabf75d4be1777a1b574b4517d46ea82ad17b1`.
+
+- All 43 stages passed, keeping the original 25 receipts. The 18 remaining
+  stages ran in a fresh target after rebuilding the companion. Results:
+  `749d741cfaf830f293f0d114806d8da94fdef2b03bcc55b652497be18e9563bc`;
+  54-file audit manifest including interruption records:
+  `cfc33a2a03090e2ad831e38a2213d04822a83b5876f6a6e38b0984cb9208126f`.
+- T-286 `adcffbc0` adds the desktop Pressure Lock regression. T-287
+  `1970180e` and T-288 `5a8b9e14` improve evaluation feedback and the
+  guide. No production DSP, file-format or frontend API change. Verified
+  [97 WAVs](../evidence/next-level-nl1-linux.md#audio-comparison--7607e14c--5cb2f0dc--2026-12-16)
+  and both scripted grades against the preceding preview.
+- V13: J1 met both budgets 3/3 this time. Heavy missed 540/1,800 ordinary
+  and 1,259/12,000 pooled callbacks. Keep the original thresholds.
+- 58/64 NL1 and 58/98 overall. Q2, Q4, V13, G1, A6 and D1 remain open.
+  Await native logs, cross-host math comparison, Pressure Lock edit and
+  playback results, approved model access, G7 and Windows captures.
+- The released T-286 and T-287 checkouts retain their branches. Reversible
+  tracked asset exclusions recorded under `sparse-5cb2f0dc-published/`
+  freed 319,975,472 bytes. Zero-only block reclamation on completed WAVs
+  freed 252,932,096 bytes, skipping both masters. Verified all 97 files
+  against the pre-existing audio inventory after reclamation.
+
+### K4 · historical v1 writers · 2026-12-16
+
+Published `task/T-295-nl-k4` at `7d51f5cba80abe946eefc99024f92588b169327d`
+(tree `c7d4f0ae50215597c2112ee385ddd89443fb2e29`). The five commits since
+`2fa5666d` change nine test files. The [fixture](https://github.com/mojomast/rizzdaw/blob/7d51f5cb/crates/rizz-persist/tests/k4/legacy.rs)
+uses both live and frozen recipes, a partial patch, an empty patch and
+vendor metadata. Clearing the last pressure point projects an unkeyed
+recipe to v1 by changing only the two validated version tokens. An explicit
+zero-valued point still counts as expression. Opaque and keyed records
+are ineligible for this projection.
+
+Two disposable exports of `800e9fbf20a73d8aadee2c6e47810e0ecf88c982`
+captured the original outputs. `encode` writes DTO order; `save_atomic`
+serializes a JSON value. Both paths reopened and wrote identical bytes
+on their own second pass. Parsing the two compact documents yields the
+same values but the bytes differ. The [six BLAKE3 assertions](https://github.com/mojomast/rizzdaw/blob/7d51f5cb/crates/rizz-persist/tests/k4/writers.rs)
+use each historical path's own output. Packed lengths: 1,131 and 1,139
+bytes; each compact payload 2,812 bytes and each pretty export 5,315 bytes.
+An injected failure after verification preserved both original files and
+left no temporary entries. Capture receipt SHA-256s:
+
+- `nl2-k4-before-800e9fbf20`: `5c45d02327e215e476864fa01f5c9fe003338ae4d3f1e0e78b6b319031d7b757`.
+- `nl2-k4-atomic-800e9fbf20`: `5d5e69b6131898f62d342a506f718d88ad8427542434aff3cd935d32198196e7`.
+
+At `a905ffe9`, 112 passed, none ignored. This includes flattened metadata
+accounting, the 32/64 container depths, mixed-source note budgets and a
+second size check after restoring original spelling. Log SHA-256
+`cbd06f982a1e5b05784c3281a27fc7912740811ae3ad25e755b9ee7b48aa3688`:
+
+```sh
+cargo test --locked -p rizz-score-wire -p rizz-persist --features rizz-persist/fault-injection --no-fail-fast -- --test-threads=1
+cargo test --locked -p rizz-engine --test k4_catalog -- --test-threads=1
+cargo clippy --locked -p rizz-engine --test k4_catalog -p rizz-persist --test k4_owners -p rizz-score-wire --test k4_prototype -- -D warnings
+```
+
+At `7d51f5cb`, 28 focused tests passed, none ignored. Both batches passed
+strict Clippy; Cargo emitted four existing unused workspace dependency
+warnings. Log SHA-256 `aa5e264a5ee6ee8971567ca167c332ac6b95fffe9417521ce9cdb940cbf9f349`:
+
+```sh
+cargo fmt --all -- --check
+cargo test --locked -p rizz-persist -p rizz-score-wire -p rizz-engine --features rizz-persist/fault-injection --test k4_owners --test k4_catalog --test k4_prototype --no-fail-fast -- --test-threads=1
+cargo clippy --locked -p rizz-engine -p rizz-persist -p rizz-score-wire --features rizz-persist/fault-injection --test k4_catalog --test k4_owners --test k4_prototype -- -D warnings
+```
+
+The first local receipt checker excluded digits from filenames and stopped
+at `project_v1.rs`. Replacing that pattern with the exact nine paths let
+the audit check the original receipts. Production ownership, reprinting
+and expression scheduling still need integration and review.
+
+### K4 · verified reprints · 2026-12-16
+
+Fast-forwarded `task/T-295-nl-k4` through `3160216a` to
+`23c9ba26cdf3c03f5c4ca89a782614b7f1b55f55` (tree
+`47323ee27a71fff8661ed7a2b28a17a0ff885419`). Two engine test files changed.
+The [test](https://github.com/mojomast/rizzdaw/blob/23c9ba26/crates/rizz-engine/tests/k4/print.rs)
+projects an unkeyed, unexpressed recipe before binding. It matches a
+separately written v1 score, key and note span `[0,24000)`. A keyed wrapper
+with a substituted future recipe, unexpressed v2 or changed v1 note was
+refused before serialization completed. Both saved files retained their
+original bytes. The test also rejected a collision at the old WAV path.
+
+For the edit from MIDI 60 to 67 the worker produced a distinct key and WAV.
+Removing the new WAV before project save left the prior slot and backing
+usable in both containers. Restoring it allowed replacement; ordinary open
+found the edited backing, and verified open recovered the native slot,
+wrapper ID, source and vendor fields. This exercises worker and persistence
+boundaries in a test fixture. It does not enable production v2 or implement
+an editor transaction. Key and media verification are separate checks;
+the publisher must keep the pair returned by the same `BoundSource` job.
+
+```sh
+# 3160216a: 1 passed, 3 filtered
+cargo test --locked -p rizz-engine --test k4_catalog -- --exact print::project_before_binding_and_refuse_an_in_place_score_rewrite --test-threads=1
+# 23c9ba26: 4 catalog and 8 Forge print tests passed, none ignored
+cargo test --locked -p rizz-engine --test k4_catalog --test forge_print --no-fail-fast -- --test-threads=1
+# Passed at both pins
+cargo fmt --all -- --check
+cargo clippy --locked -p rizz-engine --test k4_catalog -- -D warnings
+```
+
+Run logs SHA-256 `d853be71ce4f2c485b353648017c0546375f31308089b2044bf7ed307864a56e`
+and `e4a8663bda6cd8aecdce76b5035cab7f3ef8af327c5e83f2c3d78f8d6121f842`.
+Live branch verification receipt `90376f150917552845af68a19dd71efb0fc270f3feacbf54e0507805053c892e`.
+
+### K4 · isolated legato clock · 2026-12-16
+
+`task/T-295-nl-k4` fast-forwarded to `0ef99903af767492888e589eb13f69e18ceb5dcc`.
+The [test-only schedule](https://github.com/mojomast/rizzdaw/blob/0ef99903/crates/rizz-engine/tests/k4/legato.rs)
+uses the validated wire fixture and real V5 gate identity. An isolated
+24→31 glide starts at frame 24000, reaches 27.5 at 28800, 29.25 at 31200
+and 31 at 33600. The left trim retained B's clock after A ended. Tests also
+check fractional knots, interruption without bend carryover and refusal of
+held-note returns. No live voice override or expressive playback is enabled.
+
+`cargo fmt --all -- --check`, `cargo test --locked -p rizz-engine --test
+k4_catalog -- legato:: --test-threads=1` (3 passed, 4 filtered) and `cargo
+clippy --locked -p rizz-engine --test k4_catalog -- -D warnings` passed.
+Log SHA-256 `77d8c23b452c3122cd7c21a1872d9f0c25ebac66f94a239eb22cee7ad6c2dd52`.
+
+### K4 · test-only slide projection · 2026-12-16
+
+`56b5a2d757d05b97d5190665638eced2f344759f` binds slide endpoints by
+original wire ordinal before filtering. The [projection tests](https://github.com/mojomast/rizzdaw/blob/56b5a2d7/crates/rizz-engine/tests/k4/projection.rs)
+exercise missing and duplicated destinations, onset ties, reordered and
+shortened gates, cross-track/layer/clip substitutions and fan-out pruned
+to one survivor. Inputs simulate the final emitted rows. The actual K5
+transforms still need to carry tags through each stage.
+
+`cargo fmt --all -- --check`, `cargo test --locked -p rizz-engine --test
+k4_catalog -- --test-threads=1` (10 passed) and `cargo clippy --locked
+-p rizz-engine --test k4_catalog -- -D warnings` passed. Log SHA-256
+`1f0956ce2dcb134742f8e7ea08ed5bcf7c69f99cea43a91f8247902f5777d891`.
+
+### Native verification · `7607e14c` · 2026-12-16
+
+[Windows reported](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7779542130)
+all 19 stages following `check.ps1` passed. GUI journeys 19/19, plus exact
+`j3_save_guard_and_reopen` and `j5_clap_controls_and_state` passes, confirm
+the mixed-path fixes on Windows. The report includes fault injection,
+release build, three `rizz-vm` configurations and both Forge measurements.
+The Linux audit reconciled all 15 ordinary and three complete pooled
+Forge rows. [Results and trial measurements](../evidence/T-277-review-linux.md#native-windows--7607e14c--2026-12-16).
+
+The [one-image approval was reconfirmed](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7779606267).
+Verified [Windows' two commits](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7780072007)
+on `task/windows-nl1-verification`: `fd411a330c98979194ca2f343ac8690b23d78086`
+changed exactly the seven W2 PNGs, `0e26e5e33114a150c0e9836e7fb3bc28c307a238`
+only Devices. The new PNG matches the reviewed bytes and decoded RGBA.
+Windows [reported](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7780181452)
+the exact Devices and compressor layout tests plus 19/19 shell tests passed
+with updates disabled. The [standalone `check.ps1` gate](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7780333917)
+then passed at `0e26e5e3`, including `test-fault`, deny and cleanroom.
+
+Windows reported a successful workspace check and 121/121 studio tests
+after merging `9c193f13` with `0e26e5e3` at `843f89ec` and updating the
+Squash key test at `4e333237`. The subsequent published Rune merge
+`4e60cbc0e9ec2e6de900942140181670e55d05ab` has parents `4e333237` and
+`5cb2f0dc`. Its tree `b5820e0104168331da501b3f47fe623cd9ab5534` matches
+`git merge-tree --write-tree 4e333237 5cb2f0dc`. Compared with `5cb2f0dc`,
+only the eight verified PNGs differ under `crates`, `apps`, `scripts`,
+`tests`, `benches` and the root Cargo files. The shared decoder is intact.
+Receipt `281298f5367fddcce93d443cd99fd40a2f63db147121bd46a9000ed378b5af8a`.
+This tree still uses Rune's local macro capture and the preview decode and
+hash are separate reads. Windows is investigating a main-thread stack
+overflow when floating the mixer or browser before the first view render.
+
+The `5cb2f0dc` Pressure Lock regression postdates this gate. Remain at 58/64
+NL1, 58/98 overall: the two journey fixes confirm existing work. Heavy
+still has deadline misses. Q2, Q4, G1, A6 and D1 need separate evidence.
+
+### Combined Rune `bc4b14cd` · 2026-12-16
+
+Fetched `bc4b14cd70a56758aef27222533d6aebd0ea37e4`, two commits after
+`4e60cbc0`. All seven changed paths are in `experimental/rune`. The local
+mixer copy is gone. Rune imports the shared VM, calls `routing::strips` and
+`routing::plan`, retains host commit guards, enables the three optional
+effects and guards insertion. Exercise non-default edits in the recall test:
+the initial test sets parameter zero to its existing default. The browser
+[single-replacement fix](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7784601217)
+still permits a second replacement before the final hash (see frontend
+consumption). Static review only. Windows [reported](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7784409449)
+the native Pressure Lock regression passed. Its later report describes storage
+exhaustion in the full gate and a serialized retry. Interactive playback
+evidence and the retry result remain outstanding.
+
+[Serialized retry](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7785369952):
+Windows reports the workspace still compares red on the old shell references
+at the exact Linux pin. Fresh captures match the approved Windows images.
+The library passed 435 tests together, with one failure in isolation for
+`docked_files_drag_and_replace_guard`. Rune reports 155 library passes and
+strict lint at `bc4b14cd`. The latest update describes the Pressure Lock CLI
+build as in flight. [Requested the exact pin and shared two Rune follow-ups](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7785458596).
+
+### Rune macro capture and standalone edit evidence · 2026-12-16
+
+[Windows confirmed](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7785933472)
+the matching `5cb2f0dc` release CLI and two passing Pressure Lock regressions.
+Report SHA-256 `dc8ffbc14de447c84a6dc34ed5a91adddb3ec7d1193f55a03e2f54003eb37819`.
+`e2e869382a37f866cf225667c768d9186c199d82` adds one commit to `bc4b14cd`.
+Reviewed three changed Rune files: the host drives shared `capture::Pass`,
+clears monitoring on finish, validates the snapshot and rebuilds before
+history publication. Windows reported 156 library and 121 Studio passes.
+One UI edge remains: Retry calls `finish` even on an unmergeable pass.
+If `merged` is absent, this takes the pass and drops it. Offer only Discard
+in that case and retain Retry when a merged lane failed to publish.
+
+### K4 and K5 · joint stage probe · 2026-12-16
+
+`git merge-tree --write-tree 56b5a2d7 e41d94d6` produced the private
+`97db7a219b2670187db8ecf4fb0eb7cecff688c0` export. Added a test-only
+instantiation of the actual K5 stage with a tagged note and one pre-sort
+emission stamp at fill time. The ordinary chain in the same executable
+served as the independent output and error reference. The decoder, transform
+implementation, saved note type and project files in the export are original.
+
+`nl2-k4-stages-b9f1154466` passed `cargo test --locked -p rizz-engine --test
+k4_catalog -- --test-threads=1` (14/14) and `cargo clippy --locked -p
+rizz-engine --test k4_catalog -- -D warnings`. The four joint tests cover
+all six Arp modes with indistinguishable parents, octave copies, Chord,
+Scale, Velocity, Humanize, Ratchet, a second-stage restamp, empty chains,
+the 128/129 held-note limit and the 4,096-note limit. The audit stripped
+the probe stamp and import adjustment and recovered the K5 source exactly.
+The first harness `968eaa918e` failed at compile time because a local
+`division` parameter shadowed the function; `self::division` fixed that.
+The experiment exercises worker-side lineage. Live expression, playback and
+the production contract remain open.
+
+Results SHA-256 `459e384ec4612130ad3516a525d9efda1f47b50b22f45b6a3faa54d4d59189e3`;
+audit `6ab16472be8335d91fa093b64c79d28a0ebfc4f2f70f4e739bf6fcd95f6b52e4`.
+
+### Rune modulation observations · 2026-12-16
+
+[Windows reports](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7786152881)
+157 library and 121 Studio passes, strict Clippy and fmt at
+`07a0be446b5f4240e8ad0fd995da6af6c7ce83db`. Static review of the three
+changed Rune files confirms the installed-generation comparison. The new
+test exercises eventual observation. It does not sample the interval before
+acknowledgment or a rolling seek. Studio still checks just `enabled` and
+`playing` around the observation. See the [padding case](frontend-consumption.md#rune-integration--07a0be44).
+Both engine regression names were verified in the hash-checked `5cb2f0dc`
+workspace log; the relevant engine files are identical at both pins.
+Report SHA-256 `acfac078f424ebea108a3d650940e46d5956a26faf1974dcf7264397e27919c7`.
+
+### U2 · isolated drag regression · 2026-12-16
+
+Fast-forwarded `task/T-269-nl-u2` from `159aa785` to
+`fd3ec98671853052a67cbdab0faa995ec72e9e00` and verified the live ref.
+The [test-only follow-up](../evidence/T-269-review-linux.md) passed five
+isolated runs and both grouped cases on the Linux preview plus the test.
+[Requested Windows confirmation and a rolling seek check](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7786851271).
+The published `5cb2f0dc` predates this follow-up. U2 remains one accepted card.
+
+[Windows confirmed](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7787118635)
+the same `8c8452d5` tree, five isolated passes and two grouped passes. This
+closes the Sampler test follow-up. The same-generation seek issue is separate:
+Windows confirmed that transport position advances during compensation padding.
+
+### V13 · sustained voices release · 2026-12-16
+
+The [private release trial](../evidence/T-277-review-linux.md) at `c6595415`
+passed 142 tests with one ignored, all stereo and alias comparisons, and the
+four Windows-target compilation checks on Linux. J1 reached 40× offline in
+two of three runs. Heavy exceeded the 10 ms budget in 163/1,800 ordinary and
+709/12,000 pooled callbacks. V13 stays open. The verified preview remains
+`5cb2f0dc` at 58/64 NL1 cards.
+
+### T-300 · live insert observations · 2026-12-17
+
+Published and verified `task/T-300-plan-receipt` through `53078985` and
+`b1e842e8d0fbd04b7f24640f1fdb2cfc13132a77`. On a disposable Rune `97603270`
+export, the three controller tests plus a fake-backend witness reproduced
+the backward seek and loop issues. At position 16,896, seeking to zero
+left the old 0.46038818 visible before the callback. Seeking to tick 959 in
+loop 0..960 left zero markers visible across 160 callbacks and three wraps.
+With the [shared adapter](frontend-consumption.md) at `53078985`, no old
+reading escaped and all 160 callbacks displayed the updated target. Both
+variants ran `cargo test --locked --manifest-path experimental/rune/Cargo.toml
+--lib -- controller::fx::tests::modulation_observed_ controller::fx::tests::two_edits_before_one_callback_hide_observed_until_acknowledged --nocapture --test-threads=1`.
+
+At `b1e842e8`, `cargo test --locked -p rizz-engine --test modulation_inserts
+--test plan_receipt --test plan_queue --test transport --test rt_safety
+--no-fail-fast -- --test-threads=1` passed 61, one profiling test ignored.
+`cargo clippy --locked -p rizz-engine --all-targets -- -D warnings` and
+`cargo check --locked --target x86_64-pc-windows-gnu --all-targets -p rizz-engine`
+passed. Initial `53078985` Windows batch exited 127 before checks: the
+standalone branch predates the script. `bash scripts/check-windows-targets.sh all`
+passed all four checks on private preview + tip merge `c7a24b7a`, tree
+`aaac164f82b01646eafc231fd3405a7c1fdea7c1`. [Windows adoption requested](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7789868078).
+Audit SHA-256 `48b6c52417c10c22419553165aeb621b4fda759e4a26c0ac98f4d15cc6b3e20a`.
+
+### T-300 · coherent installation and rolling ticket · 2026-12-17
+
+Independent review found that a reader could combine a prepared generation
+with the previous block's rolling ticket. Worker replay can fill observation
+mailboxes before installation, even if the installation block has no output.
+`92592f3a` covers both fields with one single-writer sequence. Overlapping
+reads fail closed in one attempt. `a7a4c77a5c906693c34f220c101fcb2bd2db242d`
+adds zero-frame replay, deferred seek and retained-fault/recovery regressions.
+Reviewed again, pushed and verified on `task/T-300-plan-receipt`.
+
+`cargo fmt --check -p rizz-engine` passed. The five integration suites above
+plus `--lib` passed 191 tests; three profiling tests ignored. The same strict
+Clippy and GNU engine checks passed. `bash scripts/check-windows-targets.sh all`
+passed all four stages on private merge `7904558047d8f87f36f0765d935bbb72f535f594`
+with preview `5cb2f0dc`. Audit SHA-256
+`57013105fbc754ccd582a582ab462500e158367046be939cb53a84e5d55d154c`.
+[Native adoption requested](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7790266635).
+
+### T-298 · Forge minor keys · 2026-12-17
+
+Published `task/T-298-rizz-vm` at `b461ef6804037c1ee82acb4eb7213fa32b203b55`.
+Forge `key:` now uses the shared audition tonic for musical keys; explicit
+octaves and exact sample keys retain their own semantics. Independent review
+and `nl1-tonic-b461ef6804` passed. Commands at the task pin:
+
+- `cargo fmt --check -p rizz-vm`
+- `cargo test --locked -p rizz-vm -- --test-threads=1` (25 passed)
+- `cargo test --locked -p rizz-vm --features engine -- --test-threads=1` (26 passed)
+- `cargo clippy --locked -p rizz-vm --all-targets --all-features -- -D warnings`
+- `cargo check --locked --target x86_64-pc-windows-gnu -p rizz-vm --all-targets --all-features`
+
+On a disposable export, `cargo test --locked -p rizz-vm --test rune_keys
+-- --nocapture --test-threads=1` compared the actual `cycle_key_filter`
+and `filtered` functions from Rune `be10ba77` with its original `key_accepts`
+oracle. With other filters empty, all 128 presets span every pitch class.
+The parent `2f9285eb` matched 13/25 menu states; each minor key lost all
+128 presets. The new matcher passed all 25 in original order. This isolated
+adapter test does not exercise native UI events. [Windows handoff](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7790409472).
+Audit SHA-256 `912daaebef9bfc72d81b1d02bbb9e39208858f199a3eb35fd26185df12158e94`.
+
+### Private integration check · 2026-12-17
+
+Merged T-269 `fd3ec986`, T-300 `a7a4c77a` and T-298 `b461ef68` in order,
+at `bc8dfd5a`, `5469d711` and `f7ec835c0056a3b2ed370dd21ae98cd1e04e2de9`.
+`bash scripts/check-windows-targets.sh all` passed three GNU all-targets
+checks and the MSVC subset on Linux, tree `7c2c7706a2dc1366fbd6ea212647bc95b424049c`.
+Reproduced each merge tree, verified five live refs, all three protected
+test blobs, six changed code/test paths, and exclusion of the private Forge
+trials. Log SHA-256 `c3e51b042b8ed2a11a411516230e27e2b9305a0226d3dd098f3cebb183803d7d`;
+audit `5adaeaebd06133e89e1a5c65a10c5c966ef44ac9fc0d172fc4376270bbe68eae`.
+The published preview is `5cb2f0dc` (58/64 NL1).
+
+### K4 · isolated stereo expression exercise · 2026-12-17
+
+Published test-only [playback regression](https://github.com/mojomast/rizzdaw/blob/23f31895/crates/rizz-engine/tests/k4/legato/playback.rs)
+at `23f3189529398a49598de4d5b7f91ec70496c25f` on `task/T-295-nl-k4`.
+With one 48 kHz legato voice, the test checks retarget without retrigger,
+slide and bend timing, and pressure against a neutral control. Both channels
+place ten periods within two frames of 9,796 for MIDI 31 and 10,083 for
+MIDI 30.5. Pressure more than quadruples energy over frames 34,000–37,999.
+All 73,000 stereo frames match bitwise at partitions 1, 64, 480 and 4,096
+under the allocation guard. The release check establishes continued sound,
+not the time of eventual silence.
+
+`Hooks` substitutes the oscillator increment after the native glide and
+applies a track-wide pressure offset through the matrix smoother. Production
+v2 admission, per-voice expression and the native glide override remain open.
+`cargo test --locked -p rizz-engine --test k4_catalog -- --test-threads=1`
+passed 11/11. `cargo fmt --check -p rizz-engine`, `cargo clippy --locked
+-p rizz-engine --test k4_catalog -- -D warnings` and `cargo check --locked
+--target x86_64-pc-windows-gnu -p rizz-engine --test k4_catalog` passed.
+Log SHA-256 `7e866570ba3b1e1c79ab8f08e5cb9460a15eb3e7f94379a2be582aec26768582`;
+audit `f8ebdb957a27ce67bf2d623bd5b7817d82391d7bd5e9a765a50fd1dd4e082e0e`.
+
+### Windows raw receipts · 2026-12-17
+
+Verified the [Windows transfer](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7790641968),
+22,690 bytes, SHA-256 `3aa08d5896d01ded5efb705ef16be3adb5dafbda1be5efa3a838d6ad936616c1`.
+The initial archive allowlist rejected the included `build.stdout` files and
+manifest. Admitted those three exact names and checked all 25 manifest digests
+and the staged files before auditing the logs.
+
+Both Q3 captures pin `9e5556386e9b0abaf60b6777b48d7a298217d2f1`. Counts
+are process handles at cycles 50 and 150. The first input/normal run failed
+with `unexpected stream fault` before the first count. Its log SHA-256 is
+`498d6ca68d24fccd358339548476235b2ac2010e7ad22c1e8ed5ca73c1486343`.
+
+| Direction / mode | First | Isolated repeat | Repeat priority |
+|---|---:|---:|---:|
+| Input / normal | failed | 221→221 | 13 |
+| Input / fallback | 222→223 | 219→219 | 15 |
+| Input / denied | 219→220 | 219→219 | 0 |
+| Output / normal | 224→224 | 224→224 | 13 |
+| Output / fallback | 221→221 | 219→219 | 15 |
+| Output / denied | 221→222 | 219→219 | 0 |
+
+All 11 successful logs report 1,200 callbacks and 155 MMCSS attempts per
+case, with zero fallback calls in normal mode and 155 otherwise. The retry
+did not reproduce the first fault. Audit SHA-256s: first
+`a4d3243cf660d808830ed23980ccd6eaf5e434524167486d120dbc412139d954`, repeat
+`92fc0f4a4fdb605464b668ccd17b7a7b3dfe644a5437ab4dcdf92aca6445129c`.
+
+Q2 includes the earlier 249→246 immediate-stop failure and two flat reruns
+(248→248 and 252→252). The old rejected-format case failed in all three.
+None have the four isolated child markers or the revised worker rejection.
+[Requested the original revised log](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7790745349).
