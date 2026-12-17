@@ -405,12 +405,25 @@ impl Control {
 macro_rules! bind_rune_control {
     ($el:expr, $control:expr, $key:expr, $label:expr, $state:ty, $dispatch:expr) => {{ $crate::bind_rune_control!($el, $control, $key, $label, $state, $dispatch, "") }};
     ($el:expr, $control:expr, $key:expr, $label:expr, $state:ty, $dispatch:expr, $composite_focus:expr) => {{
+        $crate::bind_rune_control!(
+            $el,
+            $control,
+            $key,
+            $label,
+            $state,
+            $dispatch,
+            $composite_focus,
+            false
+        )
+    }};
+    ($el:expr, $control:expr, $key:expr, $label:expr, $state:ty, $dispatch:expr, $composite_focus:expr, $composite_item:expr) => {{
         use ::rune::{GesturePhase, Key, Mods, Phase, Tx};
         use $crate::controls::{Input, WHEEL_IDLE};
         let control = $control;
         let (value, min, max) = control.accessible_range();
         let control_active = control.active();
         let key = $key.to_string();
+        let composite_item = $composite_item;
         let step = |k: &Key| match k {
             Key::Up | Key::Right => Some(1),
             Key::Down | Key::Left => Some(-1),
@@ -418,7 +431,8 @@ macro_rules! bind_rune_control {
             Key::PageDown => Some(-10),
             _ => None,
         };
-        $el.key(key.clone())
+        let bound = $el
+            .key(key.clone())
             .role("slider")
             .label($label)
             .focusable(true)
@@ -483,39 +497,71 @@ macro_rules! bind_rune_control {
                     ($dispatch)(s, Input::WheelEnd, tx);
                 }
                 ticks != 0.0 || w.phase == GesturePhase::Ended
-            })
-            .on_key_preview(move |s: &mut $state, e, tx| {
-                if e.mods.cmd || e.mods.alt || e.mods.ctrl || e.mods.logo {
-                    return false;
-                }
-                let action = match e.key {
-                    Key::Enter => Input::Enter,
-                    Key::Escape if control_active => Input::Cancel,
-                    Key::Home => Input::Reset,
-                    Key::End => Input::Limit(true),
-                    _ => match step(&e.key) {
-                        Some(steps) => Input::Key {
-                            steps,
-                            fine: e.mods.shift,
+            });
+        if composite_item {
+            // The composite ancestor owns arrow-key navigation. Roving items keep
+            // pointer, wheel and assistive-technology actions, but are not Tab
+            // stops and do not install item-level keyboard stepping handlers.
+            bound.focusable(false)
+        } else {
+            bound
+                .on_key_preview(move |s: &mut $state, e, tx| {
+                    if e.mods.cmd || e.mods.alt || e.mods.ctrl || e.mods.logo {
+                        return false;
+                    }
+                    let action = match e.key {
+                        Key::Enter => Input::Enter,
+                        Key::Escape if control_active => Input::Cancel,
+                        Key::Home => Input::Reset,
+                        Key::End => Input::Limit(true),
+                        _ => match step(&e.key) {
+                            Some(steps) => Input::Key {
+                                steps,
+                                fine: e.mods.shift,
+                            },
+                            None => return false,
                         },
-                        None => return false,
-                    },
-                };
-                ($dispatch)(s, action, tx);
-                true
-            })
-            .on_key_up(move |s: &mut $state, e, tx| {
-                if step(&e.key).is_none() {
-                    return false;
-                }
-                ($dispatch)(s, Input::KeyUp, tx);
-                true
-            })
-            .on_focus_change(move |s: &mut $state, focused, tx| {
-                if !focused {
-                    ($dispatch)(s, Input::Cancel, tx);
-                }
-            })
+                    };
+                    ($dispatch)(s, action, tx);
+                    true
+                })
+                .on_key_up(move |s: &mut $state, e, tx| {
+                    if step(&e.key).is_none() {
+                        return false;
+                    }
+                    ($dispatch)(s, Input::KeyUp, tx);
+                    true
+                })
+                .on_focus_change(move |s: &mut $state, focused, tx| {
+                    if !focused {
+                        ($dispatch)(s, Input::Cancel, tx);
+                    }
+                })
+        }
+    }};
+}
+
+/// Attach a control as a roving item of a composite widget. This is the same
+/// input/state-machine binding as [`bind_rune_control!`], except the item is
+/// never an independent keyboard focus stop and item-level arrow/Page/Home/End
+/// handlers are not installed: the composite container owns those keys. Wheel
+/// input still reaches the control when the named composite is focused, and
+/// pointer dragging plus assistive increment/decrement/set-value actions are
+/// unchanged.
+#[macro_export]
+macro_rules! bind_rune_composite_control {
+    ($el:expr, $control:expr, $key:expr, $label:expr, $state:ty, $dispatch:expr) => {{ $crate::bind_rune_composite_control!($el, $control, $key, $label, $state, $dispatch, "") }};
+    ($el:expr, $control:expr, $key:expr, $label:expr, $state:ty, $dispatch:expr, $composite_focus:expr) => {{
+        $crate::bind_rune_control!(
+            $el,
+            $control,
+            $key,
+            $label,
+            $state,
+            $dispatch,
+            $composite_focus,
+            true
+        )
     }};
 }
 
