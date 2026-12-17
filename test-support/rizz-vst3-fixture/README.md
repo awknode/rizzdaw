@@ -43,6 +43,19 @@ Copy-Item "$env:CARGO_TARGET_DIR\debug\rizz_vst3_fixture.dll" "$bin\RizzFixture.
 
 Windows exports `InitDll()` and `ExitDll()` around the same `GetPluginFactory`.
 
+## Sidechain test input
+
+The released `SIDECHAIN` effect has two stereo input buses and one stereo
+output. The host must explicitly configure input 1 on the creator thread
+before activating the component. While inactive, the auxiliary input's
+table entry has zero channels and a null channel table. The output then
+uses the original `main * gain` arithmetic, including signed zero.
+
+When input 1 is activated, each channel instead produces
+`main[i] * gain[i] + key[i] * 0.25`. Use different signed impulses on
+the two channels to check routing and timing. This fixture has no extra
+delay; the optional one-sample `Key` layout probe is a separate case.
+
 ## Stable host contract
 
 Vendor `RizzDAW`, version `0.1.0`. Query `IPluginFactory2` for subcategories.

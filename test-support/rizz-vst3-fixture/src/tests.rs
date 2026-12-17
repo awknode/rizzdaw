@@ -136,7 +136,9 @@ fn released_inventory_and_negotiation() {
                             SpeakerArr::kStereo
                         }
                     );
-                    if i > 0 {
+                    if index == 2 && dir == INPUT && i == 1 {
+                        assert_eq!(c.activateBus(AUDIO, dir, i, 1), kResultOk);
+                    } else if i > 0 {
                         assert_eq!(c.activateBus(AUDIO, dir, i, 1), kResultFalse);
                     }
                 }
@@ -151,6 +153,101 @@ fn released_inventory_and_negotiation() {
             }
             assert_eq!(c.terminate(), kResultOk);
         }
+    }
+}
+
+#[test]
+fn released_sidechain_rejects_foreign_activation_before_mutation() {
+    // Substitute only the identity; never send a COM object across threads.
+    let mut plugin = Plugin::new(&CLASSES[2]);
+    plugin.creator = std::thread::spawn(|| std::thread::current().id())
+        .join()
+        .unwrap();
+    unsafe {
+        assert_eq!(plugin.activateBus(AUDIO, INPUT, 1, 1), kInvalidArgument);
+        assert!(!plugin.key_requested.load(Relaxed));
+        assert_eq!(plugin.setActive(1), kInvalidArgument);
+        assert!(!plugin.layout.active.load(Relaxed));
+    }
+}
+
+#[test]
+fn released_sidechain_stereo_tables_and_unkeyed_restoration() {
+    if option_env!("RIZZ_VST3_LAYOUTS") == Some("1") {
+        return;
+    }
+    // Each non-null channel has four samples; malformed cases only remove
+    // entries or pointers. Keep native tables alive through both activations.
+    unsafe {
+        let c = instance(2);
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        let mut setup = ProcessSetup {
+            sampleRate: 48000.,
+            maxSamplesPerBlock: 4,
+            ..zeroed()
+        };
+        assert_eq!(p.setupProcessing(&mut setup), kResultOk);
+        assert_eq!(c.setActive(1), kResultFalse);
+        assert_eq!(c.activateBus(AUDIO, INPUT, 1, 1), kResultOk);
+        assert_eq!(c.setActive(1), kResultOk);
+        assert_eq!(c.activateBus(AUDIO, INPUT, 1, 0), kInvalidArgument);
+        assert_eq!(p.setProcessing(1), kResultOk);
+        let mut main_l = [1., -0., -0.5, 0.25];
+        let mut main_r = [-1., 0.5, 0., -0.25];
+        let mut key_l = [-1., 0.5, 0., 1.];
+        let mut key_r = [0., -1., 0.25, 0.5];
+        let mut left = [0.; 4];
+        let mut right = [0.; 4];
+        let mut main = [main_l.as_mut_ptr(), main_r.as_mut_ptr()];
+        let mut key = [key_l.as_mut_ptr(), key_r.as_mut_ptr()];
+        let mut bad = [key[0], null_mut()];
+        let mut out = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut inputs = [bus(&mut main), zeroed()];
+        let mut output = bus(&mut out);
+        let mut data = ProcessData {
+            numSamples: 4,
+            numInputs: 1,
+            numOutputs: 1,
+            inputs: inputs.as_mut_ptr(),
+            outputs: &mut output,
+            ..zeroed()
+        };
+        assert_eq!(p.process(&mut data), kInvalidArgument);
+        data.numInputs = 2;
+        for invalid in [
+            zeroed(),
+            AudioBusBuffers {
+                numChannels: 2,
+                ..zeroed()
+            },
+            bus(&mut bad),
+        ] {
+            inputs[1] = invalid;
+            data.inputs = inputs.as_mut_ptr();
+            assert_eq!(p.process(&mut data), kInvalidArgument);
+        }
+        inputs[1] = bus(&mut key);
+        data.inputs = inputs.as_mut_ptr();
+        assert_eq!(p.process(&mut data), kResultOk);
+        assert_eq!(left, [0.25, 0.125, -0.25, 0.375]);
+        assert_eq!(right, [-0.5, 0., 0.0625, 0.]);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.activateBus(AUDIO, INPUT, 1, 0), kResultOk);
+        assert_eq!(c.setActive(1), kResultOk);
+        assert_eq!(p.setProcessing(1), kResultOk);
+        assert_eq!(p.process(&mut data), kInvalidArgument);
+        inputs[1] = zeroed();
+        data.inputs = inputs.as_mut_ptr();
+        assert_eq!(p.process(&mut data), kResultOk);
+        assert_eq!(
+            left.map(f32::to_bits),
+            [0.5, -0., -0.25, 0.125].map(f32::to_bits)
+        );
+        assert_eq!(right, [-0.5, 0.25, 0., -0.125]);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
     }
 }
 

@@ -135,7 +135,7 @@ impl Plugin {
     // for active channels. Never read sample data from an inactive bus.
     pub(super) unsafe fn check_tables(&self, data: &ProcessData) -> bool {
         let released = self.class.case.released();
-        if !released && !self.layout.active.load(Relaxed) {
+        if (!released || self.sidechain()) && !self.layout.active.load(Relaxed) {
             return false;
         }
         for (dir, count, table) in [
@@ -153,11 +153,15 @@ impl Plugin {
                 let bus = unsafe { &mut *table.add(i as usize) };
                 let channels = unsafe { bus.__field0.channelBuffers32 };
                 if released {
-                    // The release host must deactivate all auxiliaries and
-                    // send an empty entry at each inactive bus index.
+                    // Only the explicitly requested stereo key may be active.
+                    // Every inactive bus still needs an empty table entry.
                     if active {
                         let width = if self.class.case == Case::Mono { 1 } else { 2 };
-                        if i != 0 || bus.numChannels != width {
+                        let key = self.sidechain()
+                            && dir == INPUT
+                            && i == 1
+                            && self.key_requested.load(Relaxed);
+                        if (i != 0 && !key) || bus.numChannels != width {
                             return false;
                         }
                     } else if bus.numChannels != 0 || !channels.is_null() {

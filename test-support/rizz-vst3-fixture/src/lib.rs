@@ -246,16 +246,7 @@ impl IPluginFactoryTrait for Factory {
         let Some(class) = classes().iter().find(|c| c.cid == cid) else {
             return kNoInterface;
         };
-        let active = class.case.released();
-        let plugin = ComWrapper::new(Plugin {
-            class,
-            param: AtomicU64::new(DEFAULT.to_bits()),
-            voice: AtomicU64::new(0),
-            audio_in: std::array::from_fn(|_| AtomicBool::new(active)),
-            audio_out: std::array::from_fn(|_| AtomicBool::new(active)),
-            events_in: AtomicBool::new(active),
-            layout: layout::State::default(),
-        });
+        let plugin = ComWrapper::new(Plugin::new(class));
         let Some(base) = plugin.as_com_ref::<FUnknown>() else {
             return kNoInterface;
         };
@@ -290,6 +281,8 @@ impl IPluginFactory2Trait for Factory {
 }
 
 struct Plugin {
+    creator: std::thread::ThreadId,
+    key_requested: AtomicBool,
     layout: layout::State,
     class: &'static Descriptor,
     param: AtomicU64,
@@ -314,6 +307,29 @@ impl IPluginBaseTrait for Plugin {
 }
 
 impl Plugin {
+    fn new(class: &'static Descriptor) -> Self {
+        let active = class.case.released();
+        Self {
+            class,
+            creator: std::thread::current().id(),
+            key_requested: AtomicBool::new(false),
+            param: AtomicU64::new(DEFAULT.to_bits()),
+            voice: AtomicU64::new(0),
+            audio_in: std::array::from_fn(|_| AtomicBool::new(active)),
+            audio_out: std::array::from_fn(|_| AtomicBool::new(active)),
+            events_in: AtomicBool::new(active),
+            layout: layout::State::default(),
+        }
+    }
+
+    fn sidechain(&self) -> bool {
+        self.class.case == Case::Stereo(2, 1)
+    }
+
+    fn wrong_activation_thread(&self) -> bool {
+        self.sidechain() && self.creator != std::thread::current().id()
+    }
+
     fn input_enabled(&self) -> bool {
         if self.class.synth {
             self.events_in.load(Relaxed)
@@ -404,6 +420,9 @@ impl IComponentTrait for Plugin {
         index: i32,
         state: TBool,
     ) -> tresult {
+        if self.wrong_activation_thread() {
+            return kInvalidArgument;
+        }
         let Some(bus) = self.bus(media, dir, index) else {
             return kInvalidArgument;
         };
@@ -428,7 +447,9 @@ impl IComponentTrait for Plugin {
             return kResultFalse;
         }
         if self.aux(media, dir, index) {
-            if self.class.case.released() && state != 0 {
+            if self.sidechain() && media == AUDIO && dir == INPUT && index == 1 {
+                self.key_requested.store(state != 0, Relaxed);
+            } else if self.class.case.released() && state != 0 {
                 return kResultFalse;
             }
             if state == 0 {
@@ -443,7 +464,16 @@ impl IComponentTrait for Plugin {
     }
 
     unsafe fn setActive(&self, state: TBool) -> tresult {
-        if !self.class.case.released() {
+        if self.sidechain() {
+            if self.wrong_activation_thread() {
+                return kInvalidArgument;
+            }
+            // DEFAULT_ACTIVE is not an explicit host decision.
+            if state != 0 && self.audio_in[1].load(Relaxed) != self.key_requested.load(Relaxed) {
+                return kResultFalse;
+            }
+            self.layout.active.store(state != 0, Relaxed);
+        } else if !self.class.case.released() {
             if state != 0 && !self.ready() {
                 return kResultFalse;
             }

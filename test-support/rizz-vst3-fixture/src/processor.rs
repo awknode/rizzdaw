@@ -224,6 +224,15 @@ impl IAudioProcessorTrait for Plugin {
         } else {
             None
         };
+        let key = if self.sidechain() && self.key_requested.load(Relaxed) {
+            // check_tables established the full two-entry physical table.
+            let Some(pair) = (unsafe { stereo(data.inputs.add(1)) }) else {
+                return kInvalidArgument;
+            };
+            Some(pair)
+        } else {
+            None
+        };
         let list = if self.class.synth && enabled {
             unsafe { ComRef::from_raw(data.inputEvents) }
         } else {
@@ -262,6 +271,13 @@ impl IAudioProcessorTrait for Plugin {
                 let sample = f32::from_bits(voice as u32) * gain;
                 (sample, sample)
             };
+            if let Some([a, b]) = key {
+                // Read both channels before either potentially in-place write.
+                unsafe {
+                    l += *a.add(j) * 0.25;
+                    r += *b.add(j) * 0.25;
+                }
+            }
             if self.class.case == Case::Key {
                 let packed = u64::from(l.to_bits()) | (u64::from(r.to_bits()) << 32);
                 let old = self.layout.pending.swap(packed, Relaxed);
