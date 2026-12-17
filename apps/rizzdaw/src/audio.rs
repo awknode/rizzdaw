@@ -654,6 +654,8 @@ impl Audio {
 
 #[cfg(test)]
 mod tests {
+    mod replacement;
+
     use super::*;
     use rizz_audio_io::fake::FakeDevice;
     use rizz_core::params::ParamDesc;
