@@ -487,6 +487,18 @@ pub(crate) struct Binding {
     display: Option<DisplayRange>,
 }
 impl Binding {
+    pub(crate) fn reset_observation(&self) {
+        if let Some(range) = &self.display {
+            // This plan has a single RT writer. Preserve the historical read
+            // through repeated seeks while the new span is still padding.
+            let last = range.observed.load(Ordering::Relaxed);
+            if last != u64::MAX {
+                range.previous.store(last, Ordering::Relaxed);
+                range.observed.store(u64::MAX, Ordering::Release);
+            }
+        }
+    }
+
     pub(crate) fn has_macro_lane(&self) -> bool {
         self.playback.is_some()
     }
@@ -497,6 +509,7 @@ struct DisplayRange {
     offsets: [f64; 2],
     routes: Box<[InsertRoute]>,
     observed: AtomicU64,
+    previous: AtomicU64,
 }
 
 impl DisplayRange {
@@ -527,6 +540,7 @@ impl DisplayRange {
             offsets,
             routes: routes.into_boxed_slice(),
             observed: AtomicU64::new(u64::MAX), // two NaNs until the first span
+            previous: AtomicU64::new(u64::MAX),
         })
     }
 
@@ -538,8 +552,11 @@ impl DisplayRange {
         self.observed.store(pair, Ordering::Relaxed);
     }
 
-    fn last(&self) -> (f32, f32) {
-        let pair = self.observed.load(Ordering::Relaxed);
+    fn last(&self, live: bool) -> (f32, f32) {
+        let mut pair = self.observed.load(Ordering::Acquire);
+        if !live && pair == u64::MAX {
+            pair = self.previous.load(Ordering::Relaxed);
+        }
         (
             f32::from_bits((pair >> 32) as u32),
             f32::from_bits(pair as u32),
@@ -608,6 +625,15 @@ impl crate::RenderPlan {
     /// base needs one rendered span. A manual knob is readable immediately,
     /// but its previous target is hidden when the live control has moved.
     pub fn modulation_reading(&self, device: DeviceId, key: &str) -> Option<InsertReading<'_>> {
+        self.read_insert(device, key, false)
+    }
+
+    pub(crate) fn read_insert(
+        &self,
+        device: DeviceId,
+        key: &str,
+        live: bool,
+    ) -> Option<InsertReading<'_>> {
         let info = self.device_info(self.find_device(device)?);
         if !info.enabled || !info.has_instance {
             return None;
@@ -619,7 +645,7 @@ impl crate::RenderPlan {
         })?;
         let range = binding.display.as_ref()?;
         let desc = info.descs.get(binding.param)?;
-        let (observed_base, target) = range.last();
+        let (observed_base, target) = range.last(live);
         let plain = if binding.automated {
             observed_base
         } else {

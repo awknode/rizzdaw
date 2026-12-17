@@ -13,6 +13,49 @@ use rtrb::{Consumer, Producer, PushError};
 
 use crate::plan::RenderPlan;
 
+/// One writer (the audio thread). Zero means no usable receipt. Both ends
+/// count the same FIFO entries; a rejected command advances neither end.
+#[derive(Default)]
+pub(crate) struct BlockReceipt {
+    sequence: AtomicU64,
+    generation: AtomicU64,
+    rolling: AtomicU64,
+}
+
+impl BlockReceipt {
+    pub(crate) fn publish(&self, generation: u64, rolling: u64) {
+        // Sole writer. An acquire of either new field also observes the odd
+        // sequence, even if the reader started on the previous receipt.
+        let seq = self.sequence.load(Ordering::Relaxed);
+        self.sequence.store(seq.wrapping_add(1), Ordering::Relaxed);
+        self.generation.store(generation, Ordering::Release);
+        self.rolling.store(rolling, Ordering::Release);
+        self.sequence.store(seq.wrapping_add(2), Ordering::Release);
+    }
+
+    pub(crate) fn invalidate_rolling(&self) {
+        self.publish(self.generation.load(Ordering::Relaxed), 0);
+    }
+
+    fn live<T>(&self, generation: u64, ticket: u64, read: impl FnOnce() -> Option<T>) -> Option<T> {
+        // One bounded attempt. Never combine a new prepared generation
+        // (which can already have replay observations) with the old ticket.
+        let seq = self.sequence.load(Ordering::Acquire);
+        if seq & 1 != 0
+            || self.generation.load(Ordering::Acquire) != generation
+            || self.rolling.load(Ordering::Acquire) != ticket
+        {
+            return None;
+        }
+        let value = read()?;
+        (self.sequence.load(Ordering::Acquire) == seq).then_some(value)
+    }
+}
+
+pub(crate) fn next_ticket(ticket: u64) -> u64 {
+    ticket.wrapping_add(1).max(1)
+}
+
 /// UI-side handle: implements [`EngineCommandSink`] with
 /// `type Plan = RenderPlan`, and exposes the status block, `MeterQueue` and
 /// `ScopeQueue` consumers. Use from one non-real-time thread.
@@ -21,7 +64,8 @@ pub struct EngineHandle {
     plans: Producer<Arc<RenderPlan>>,
     cmds: Producer<(u64, TransportCmd)>,
     submitted: u64,
-    receipt: Arc<AtomicU64>,
+    receipt: Arc<BlockReceipt>,
+    command_ticket: u64,
     status: Arc<EngineStatus>,
     meters: Consumer<MeterFrame>,
     scope: Consumer<ScopeSample>,
@@ -43,7 +87,7 @@ impl EngineHandle {
         status: Arc<EngineStatus>,
         meters: Consumer<MeterFrame>,
         scope: Consumer<ScopeSample>,
-        receipt: Arc<AtomicU64>,
+        receipt: Arc<BlockReceipt>,
     ) -> Self {
         Self {
             prepared,
@@ -51,6 +95,7 @@ impl EngineHandle {
             cmds,
             submitted: 0,
             receipt,
+            command_ticket: 1,
             status,
             meters,
             scope,
@@ -72,9 +117,31 @@ impl EngineHandle {
     /// even a stopped block can acknowledge a plan.
     #[must_use]
     pub fn installed_generation(&self) -> Option<u64> {
-        let generation = self.receipt.load(Ordering::Acquire);
+        let generation = self.receipt.generation.load(Ordering::Acquire);
         // Plan generations start at one. Fail closed on the zero sentinel.
         (generation != 0 && !self.plans.is_abandoned()).then_some(generation)
+    }
+
+    /// Last pre-smoothing observation for a rolling, installed direct insert.
+    /// Hide it immediately on accepted transport commands. A seek also requires
+    /// an aligned span from this destination after its compensation reset.
+    /// Pass the host's current plan, including while its installation is pending.
+    #[must_use]
+    pub fn live_modulation<'a>(
+        &self,
+        plan: &'a RenderPlan,
+        device: rizz_core::DeviceId,
+        key: &str,
+    ) -> Option<crate::modulators::InsertReading<'a>> {
+        if self.plans.is_abandoned() {
+            return None;
+        }
+        self.receipt
+            .live(plan.generation(), self.command_ticket, || {
+                let reading = plan.read_insert(device, key, true)?;
+                reading.target_plain?;
+                Some(reading)
+            })
     }
 
     /// Pops one meter frame (`MeterQueue`, R-DSP-06).
@@ -128,7 +195,9 @@ impl EngineCommandSink for EngineHandle {
         self.cancel_prepared();
         self.cmds
             .push((self.submitted, cmd))
-            .map_err(|_| SinkError::QueueFull)
+            .map_err(|_| SinkError::QueueFull)?;
+        self.command_ticket = next_ticket(self.command_ticket);
+        Ok(())
     }
 }
 
@@ -249,5 +318,37 @@ impl Collector {
 impl Drop for Collector {
     fn drop(&mut self) {
         let _ = self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_receipt_rejects_interrupted_publications_and_reads() {
+        let receipt = BlockReceipt::default();
+        receipt.publish(10, 7);
+        assert_eq!(receipt.live(10, 7, || Some(1)), Some(1));
+
+        // Suspend the writer between installing a prepared graph and
+        // clearing the old ticket at the end of a zero-frame callback.
+        receipt.sequence.store(3, Ordering::Relaxed);
+        receipt.generation.store(11, Ordering::Release);
+        assert_eq!(receipt.live(11, 7, || Some(2)), None);
+        receipt.rolling.store(0, Ordering::Release);
+        receipt.sequence.store(4, Ordering::Release);
+        assert_eq!(receipt.live(11, 7, || Some(2)), None);
+
+        // A driver seek can invalidate and resume even the same pair
+        // while the control thread has paused inside a destination read.
+        receipt.publish(11, 7);
+        let interrupted = receipt.live(11, 7, || {
+            receipt.invalidate_rolling();
+            receipt.publish(11, 7);
+            Some(3)
+        });
+        assert_eq!(interrupted, None);
+        assert_eq!(receipt.live(11, 7, || Some(4)), Some(4));
     }
 }
