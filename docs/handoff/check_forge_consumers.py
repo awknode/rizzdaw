@@ -15,7 +15,18 @@ LIVE = ('filter1.cutoff', 'filter2.cutoff', 'osc1.pos', 'osc2.pos',
         'osc1.level', 'osc2.level', 'glide.time')
 PERFORMANCE = ('performance.wheel', 'performance.pressure', 'performance.bend',
                'performance.sustain', 'performance.all_notes_off', 'performance.all_sound_off')
+MATRIX = (
+    ('Wobble 1/8T', 60, 1.0, 48000),
+    ('Floor Pillow', 36, 0.75, 44100),
+    ('Copper Kite', 72, 0.5, 96000),
+    ('Cloud Map', 60, 0.25, 88200),
+    ('Rain Chain', 64, 0.9, 192000),
+)
 REQUIRED = {
+    'preset_key_velocity_and_sample_rate_parity_matrix_is_bit_exact',
+    'host_musical_position_anchors_tempo_synced_modulation',
+    'prepared_handoff_is_applied_on_callback_and_retired_off_callback',
+    'zero_frame_bufferless_process_flushes_parameter_queues',
     'stable_parameter_ids_are_append_only_and_unique',
     'factory_bus_mapping_and_parameter_contracts',
     'all_notes_off_releases_but_all_sound_off_panics',
@@ -61,6 +72,12 @@ def validate_report(report, revision):
     audio = report['audio_comparisons']
     require(any(row['name'] == 'factory_wobble_live_note_48k' and row['frames'] == 512
                 and row['sample_rate'] == 48000 for row in audio), 'Missing factory comparison')
+    require(len({row['name'] for row in audio}) == len(audio), 'Duplicate comparison name')
+    for preset, key, velocity, rate in MATRIX:
+        # JSON represents the f32 velocity as a decimal. The audio check remains exact.
+        require(any((row['preset'], row['key'], row['sample_rate'], row['frames']) ==
+                    (preset, key, rate, 256) and abs(row['velocity'] - velocity) < 1e-7
+                    for row in audio), f'Missing preset comparison: {preset} at {rate}')
     require(all(row['passed'] is True and row['comparison'] == 'bitwise stereo f32'
                 and row['max_abs_difference'] == 0 for row in audio), 'Audio mismatch')
     supported = report['supported_parameters']
@@ -81,7 +98,7 @@ def validate_report(report, revision):
 
 def verify_suite(text):
     passed = re.findall(r'^test tests::(\w+) \.\.\. ok$', text, re.M)
-    require(len(set(passed)) == len(passed) >= 24 and REQUIRED <= set(passed),
+    require(len(set(passed)) == len(passed) >= 28 and REQUIRED <= set(passed),
             f'Incomplete plugin suite: {len(passed)} tests, missing {sorted(REQUIRED-set(passed))}')
     require(f'test result: ok. {len(passed)} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' in text,
             'Skipped or filtered plugin tests')

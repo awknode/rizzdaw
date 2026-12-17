@@ -78,8 +78,11 @@ Run the same plugin command on Windows MSVC. The two Linux-only dynamic
 module tests require separate native Windows scan, playback, automation and
 reload evidence. [Windows coordination](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7815135453).
 
-The first report covers an initial factory comparison. Its debug timing is
-informational. Even passing this check does not close the full M3 matrix,
+The initial report covered one factory comparison. The `9a6a5032` suite
+adds five preset/key/velocity comparisons over 44.1–192 kHz. Require all
+six rows, the distinct release and panic IDs, the prepared-state handoff,
+musical transport and bufferless parameter tests. Debug timing remains
+informational. Passing these checks does not close the full M3 matrix,
 external-host validation, shared editor coverage or callback safety review.
 Track [RT concerns](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7815125140)
 and [runtime and mapping findings](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7815160812)
