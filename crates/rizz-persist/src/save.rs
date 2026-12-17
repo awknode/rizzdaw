@@ -213,6 +213,28 @@ fn marker_path(target: &Path, token: &str) -> PathBuf {
 mod tests {
     use super::*;
 
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn staged_replacement_obeys_the_production_lock_and_original_digest() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("song.rizz");
+        fs::write(&path, b"first").unwrap();
+        let original = crate::paths::hash_file(&path).unwrap();
+        let writer = commit_lock(&path).unwrap();
+        assert!(try_guard_replacement(&path, &original).is_err());
+        fs::write(&path, b"other").unwrap();
+        drop(writer);
+        assert!(try_guard_replacement(&path, &original).is_err());
+        let latest = crate::paths::hash_file(&path).unwrap();
+        let guard = try_guard_replacement(&path, &latest).unwrap();
+        assert!(try_guard_replacement(&path, &latest).is_err());
+        drop(guard);
+        assert_eq!(fs::read(&path).unwrap(), b"other");
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
     #[test]
     fn forced_name_collision_does_not_arm_temp_cleanup() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
@@ -310,6 +332,41 @@ fn commit_lock(target: &Path) -> std::io::Result<fs::File> {
 #[cfg(not(any(unix, windows)))]
 fn commit_lock(_: &Path) -> std::io::Result<fs::File> {
     Err(std::io::ErrorKind::Unsupported.into())
+}
+
+/// Cooperating-writer lease for an editor with its own verified staging file.
+#[must_use = "keep the guard alive through the atomic replacement"]
+pub struct ReplacementGuard {
+    _lock: fs::File,
+}
+
+/// Acquire the same lock as [`save_atomic_guarded`] without waiting for a busy
+/// writer and compare the original with the digest of the bytes opened.
+/// The editor must still check file identity, permissions and staging integrity
+/// and keep the returned guard until after rename. Non-audio threads only.
+///
+/// # Errors
+/// If another writer holds the lock, the original changed or I/O fails.
+pub fn try_guard_replacement(
+    target: &Path,
+    original_digest: &str,
+) -> std::io::Result<ReplacementGuard> {
+    #[cfg(unix)]
+    let lock = {
+        let dir = fs::File::open(crate::paths::project_dir(target))?;
+        dir.try_lock()?;
+        dir
+    };
+    #[cfg(not(unix))]
+    let lock = commit_lock(target)?;
+    if !fs::symlink_metadata(target)?.is_file()
+        || crate::paths::hash_file(target)? != original_digest
+    {
+        return Err(std::io::Error::other(
+            "Original project changed; use Save As",
+        ));
+    }
+    Ok(ReplacementGuard { _lock: lock })
 }
 
 /// Final check for cooperating project writers. The callback receives the
