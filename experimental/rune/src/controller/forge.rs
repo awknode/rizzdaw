@@ -55,8 +55,7 @@ pub(super) struct ForgeJob {
 }
 
 struct PreparedForge {
-    // Rack-changing recipes are the only legacy producer without a receipt.
-    receipt: Option<PendingPrint>,
+    receipt: PendingPrint,
     doc: Document,
     media: rizz_core::MediaRef,
     clip: ClipId,
@@ -408,10 +407,8 @@ fn render_forge(work: Work) -> Result<PreparedForge, String> {
             .plan_conversion(&work.edited, work.owner, &work.new_slot, work.rate)
             .map_err(|e| e.to_string())?;
         check_budget(plan.span().frames)?;
-        let (next, receipt) = host
-            .stage_conversion(&work.edited, work.owner, work.new_slot, work.rate)
-            .map_err(|e| e.to_string())?;
-        (next, Some(receipt))
+        host.stage_conversion(&work.edited, work.owner, work.new_slot, work.rate)
+            .map_err(|e| e.to_string())?
     } else {
         let old = work.old_slot.ok_or("Missing Forge instrument")?;
         if !old.enabled {
@@ -428,17 +425,14 @@ fn render_forge(work: Work) -> Result<PreparedForge, String> {
         if let Some((body, replace)) = work.patch {
             // Use the typed track, including any staged post-instrument Grit
             // change. stage_patch verifies the old backing and pins both WAVs.
-            let (next, receipt) = host
-                .stage_patch(&work.edited, work.owner, old.id, &body, replace)
-                .map_err(|e| format!("Verify Forge source and stage patch: {e}"))?;
-            (next, Some(receipt))
+            host.stage_patch(&work.edited, work.owner, old.id, &body, replace)
+                .map_err(|e| format!("Verify Forge source and stage patch: {e}"))?
         } else {
             // The edited rack changes the render key. Only RecipeScore can
-            // validate the old rack and render the new one; it keeps its WAV.
-            let next = score
-                .publish(&host, &edited, &work.new_slot)
-                .map_err(|e| e.to_string())?;
-            (next, None)
+            // validate the old rack while rendering the new one.
+            score
+                .stage(&host, &edited, &work.new_slot)
+                .map_err(|e| e.to_string())?
         }
     };
     let (media_id, clip) = {
@@ -683,10 +677,6 @@ impl DocumentController {
         pending: ForgeJob,
         prepared: PreparedForge,
     ) -> Result<ForgeEditDone, String> {
-        let legacy_path = prepared
-            .receipt
-            .is_none()
-            .then(|| prepared.output.path.clone());
         let result = (|| -> Result<ForgeEditDone> {
             ensure!(
                 self.document_revision() == pending.revision
@@ -715,12 +705,10 @@ impl DocumentController {
                 .import_remaining
                 .checked_sub(cost)
                 .context("Resident audio budget exhausted")?;
-            if let Some(receipt) = &prepared.receipt {
-                ensure!(
-                    receipt.current(),
-                    "Forge media changed during render · print discarded"
-                );
-            }
+            ensure!(
+                prepared.receipt.current(),
+                "Forge media changed during render · print discarded"
+            );
             self.audio
                 .cache
                 .insert_native(media.id(), prepared.output.native.clone());
@@ -735,9 +723,7 @@ impl DocumentController {
                 .extend(prepared.output.warnings.iter().map(ToString::to_string));
             self.import_remaining = remaining;
             self.history.push(pending.label.clone(), next);
-            if let Some(receipt) = prepared.receipt {
-                receipt.keep();
-            }
+            prepared.receipt.keep();
             Ok(ForgeEditDone {
                 track: pending.track,
                 clip: prepared.clip,
@@ -747,12 +733,6 @@ impl DocumentController {
                 peaks: prepared.output.peaks.clone(),
             })
         })();
-        if result.is_err()
-            && let Some(path) = legacy_path
-        {
-            // Receipt-backed edits roll back on drop, never by pathname here.
-            let _ = std::fs::remove_file(path);
-        }
         result.map_err(|e| format!("{e:#}"))
     }
 
