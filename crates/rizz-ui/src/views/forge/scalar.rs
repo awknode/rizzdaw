@@ -46,9 +46,7 @@ pub fn scalar_slider(
     let editing_text = ui.ctx().text_edit_focused();
     let (key_delta, reset_key) = ui.input(|i| {
         let presses = |key| i.num_presses(key) as f64;
-        let arrows = presses(Key::ArrowUp) + presses(Key::ArrowRight)
-            - presses(Key::ArrowDown)
-            - presses(Key::ArrowLeft);
+        let arrows = presses(Key::ArrowRight) - presses(Key::ArrowLeft);
         let fine = if i.modifiers.shift { 0.1 } else { 1. };
         (
             arrows * fine,
