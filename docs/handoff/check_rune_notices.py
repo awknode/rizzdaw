@@ -76,10 +76,17 @@ def notice_files(root, explicit):
 
 
 def sections(text):
-    parts = re.split(r"(?m)^###\s+", text)
-    for part in parts[1:]:
-        heading, _, body = part.partition("\n")
-        yield heading.strip(), body
+    headings = list(re.finditer(r"(?m)^(#{1,4})\s+(.+?)\s*$", text))
+    for index, match in enumerate(headings):
+        level = len(match.group(1))
+        if level < 2:
+            continue
+        end = len(text)
+        for following in headings[index + 1:]:
+            if len(following.group(1)) <= level:
+                end = following.start()
+                break
+        yield match.group(2).strip(), text[match.end():end]
 
 
 def check_notices(root, explicit=()):
