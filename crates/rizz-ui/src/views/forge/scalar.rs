@@ -60,6 +60,16 @@ fn key_input(ui: &Ui) -> KeyInput {
     })
 }
 
+fn text_input(ui: &Ui) -> bool {
+    ui.input(|input| {
+        input
+            .raw
+            .events
+            .iter()
+            .any(|event| matches!(event, Event::Text(_)))
+    })
+}
+
 fn rail_double_clicked(ui: &Ui, response: &Response, rail_width: f32) -> bool {
     ui.input(|i| i.pointer.button_double_clicked(PointerButton::Primary))
         && ui.input(|i| i.pointer.latest_pos()).is_some_and(|pos| {
@@ -101,6 +111,7 @@ pub fn scalar_slider(
     };
     ui.spacing_mut().slider_width = rail_width;
     let keys = key_input(ui);
+    let text_edited = text_input(ui);
     let inner = ui.horizontal(|ui| {
         let rail = ui.add(
             Slider::new(&mut x, 0.0..=1.0)
@@ -175,7 +186,7 @@ pub fn scalar_slider(
         Some(Gesture::Reset)
     } else if step_delta != 0. {
         Some(Gesture::Step(step_delta))
-    } else if response.changed() {
+    } else if response.changed() || (editing_value && text_edited) {
         Some(Gesture::SetPosition(x))
     } else {
         None

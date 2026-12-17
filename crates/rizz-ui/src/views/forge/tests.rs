@@ -675,6 +675,11 @@ fn shared_scalar_slider_typed_noop_reports_no_canonical_change() {
     h.run_steps(3);
     assert_eq!(h.state().0.patch()["set"]["osc1.pos"], json!(0.5));
     assert!(
+        h.state().1.contains(&ScalarChange::Unchanged),
+        "{:?}",
+        h.state().1
+    );
+    assert!(
         !h.state().1.contains(&ScalarChange::Changed),
         "{:?}",
         h.state().1
