@@ -40,6 +40,7 @@ REQUIRED = {
     'factory_program_parameter_and_unit_info_expose_canonical_presets',
     'program_change_parameter_selects_factory_preset_off_audio',
     'automation_flush_preserves_mid_block_control_write_without_queued_point',
+    'replacement_generation_never_receives_outgoing_automation_writeback',
     'editor_gesture_drives_rendered_osc1_pos_bit_exactly',
     'editor_host_queue_overrides_gesture_from_queued_point',
     'editor_binding_forwards_osc1_pos_gestures_to_host_handler',
