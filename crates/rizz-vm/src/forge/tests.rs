@@ -802,22 +802,24 @@ fn playable_direct_vectors_replay_visual_patch_and_modulation_witnesses() {
 
     let filter_stale = by_id("direct-filter1-response-stale-owner-refusal");
     assert_eq!(filter_stale.end, None);
+    assert_eq!(filter_stale.errors.len(), 2);
     assert!(
         filter_stale
             .errors
             .iter()
-            .any(|error| error.contains("Stale Forge"))
+            .all(|error| error.contains("Stale Forge"))
     );
     assert_eq!(filter_stale.normalized["filter1.cutoff"], 0.8);
     assert_eq!(filter_stale.normalized["filter1.resonance"], 0.1);
 
     let env_stale = by_id("direct-env1-decay-sustain-stale-owner-refusal");
     assert_eq!(env_stale.end, None);
+    assert_eq!(env_stale.errors.len(), 2);
     assert!(
         env_stale
             .errors
             .iter()
-            .any(|error| error.contains("Stale Forge"))
+            .all(|error| error.contains("Stale Forge"))
     );
     assert_eq!(env_stale.normalized["env1.decay"], 0.7);
     assert_eq!(env_stale.normalized["env1.sustain"], 0.3);
