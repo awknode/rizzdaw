@@ -36,7 +36,7 @@ adapter's format-specific flags and event semantics are separately approved.
 | `performance.sustain` | sustain pedal level | `0x46470104` | `0x46470104` | thresholded sustain; nonautomatable in VST3 |
 | `performance.all_notes_off` | momentary normal release action | `0x46470105` | `0x46470105` | every explicit point is a trigger; nonautomatable in VST3 |
 | `performance.all_sound_off` | momentary panic/hard-retirement action | `0x46470106` | `0x46470106` | every explicit point is a trigger; nonautomatable in VST3 |
-| `programs.factory` | immutable factory preset selector | `0x46470107` | `0x46470107` | automatable stepped list/program selector; structural prepared replacement, not continuous or sample-accurate automation |
+| `programs.factory` | immutable factory preset selector | `0x46470107` | `0x46470107` | stepped list/program selector; VST3 `kCanAutomate` is withdrawn under Option A, with structural prepared replacement neither continuous nor sample-accurate automation |
 
 ## VST3 queue interpolation to preserve
 
@@ -50,9 +50,12 @@ bank value. Queued final values are written back only to the render generation
 that captured them; unqueued parameters have no writeback store.
 
 Program changes are explicitly outside this interpolation contract: the VST3
-program selector is automatable as a stepped list, and every queued value is a
-structural replacement prepared off the audio callback. Replacement is eventual
-and block-boundary ordered rather than continuous or sample accurate.
+program selector remains a stepped list but is not exposed as host-automatable
+under Option A. If a host nevertheless emits the stable ID in processor input,
+every queued value is compatibility-tolerant structural replacement prepared
+off the audio callback. Replacement is eventual and block-boundary ordered
+rather than continuous or sample accurate, and no deterministic offline-render
+program-automation timing is promised.
 
 ## CLAP discrete-event boundary
 
