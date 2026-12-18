@@ -126,6 +126,7 @@ pub struct Studio {
     forge: forge::State,
     page: Page,
     prompt: Option<Transition>,
+    ui_zoom: f32,
     allow_close: bool,
     frame: Option<rizzdaw_rune::controller::Telemetry>,
     song: Score,
@@ -288,6 +289,14 @@ impl Studio {
             .first()
             .and_then(|t| t.clips().get(clip))
             .map_or(0, |c| c.start().get());
+        // Interface density (UI zoom): a launch-time RIZZ_UI_ZOOM override when
+        // present, else the persisted preference, else the standard density.
+        let ui_zoom = std::env::var("RIZZ_UI_ZOOM")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|k| k.is_finite() && *k > 0.0)
+            .or(layout.ui_zoom)
+            .map_or(1.0, |k| k.clamp(0.5, 2.5));
         let mut s = Self {
             dock: Default::default(),
             paths,
@@ -319,6 +328,7 @@ impl Studio {
             forge: Default::default(),
             page: Page::Arrange,
             prompt: None,
+            ui_zoom,
             allow_close: false,
             frame: None,
             song,
@@ -722,6 +732,7 @@ fn zone_spring() -> rune::Spring {
 }
 
 fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
+    cx.zoom(s.ui_zoom);
     if s.settings.reduced {
         cx.reduced_motion(true);
     }

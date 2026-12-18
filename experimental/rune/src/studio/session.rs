@@ -225,7 +225,10 @@ impl Studio {
                 );
                 let pending_template = self.pending_template.take();
                 let relocating = self.relocating.take();
+                let ui_zoom = self.ui_zoom;
                 *self = Studio::new(song);
+                self.ui_zoom = ui_zoom;
+                self.layout.ui_zoom = Some(ui_zoom);
                 self.layout.recents = recents;
                 self.layout.tour_done = tour_done;
                 self.layout.startup = startup;
