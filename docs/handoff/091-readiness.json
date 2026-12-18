@@ -1861,7 +1861,7 @@
     "candidate_source_revision": null,
     "candidate_stage": "publication-hold-final-combined-rc4-pending",
     "candidate_tree": null,
-    "generated_utc": "2026-12-18T11:38:51Z",
+    "generated_utc": "2026-12-18T17:17:45Z",
     "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
     "publication_hold": "active \u2014 no publication, tag or release until final combined RC4 source/tree/ZIP, exact artifact verification, exact R4/successor native runtime acceptance, composition manifest, visual/hardware gates and owner authorization are complete",
     "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
@@ -2649,11 +2649,16 @@
           "label": "Replacement verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+        },
+        {
+          "label": "Release Engineering independent a7659e78 rejection",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7847877778"
         }
       ],
       "gate_type": "existing_gate",
       "id": "release-zip-missing",
-      "impact": "The invalid backslash ZIP is rejected; the POSIX replacement B958C2C7 passes 14/14 for the 5d9d135c notices-only payload and is byte-reproducible, but it excludes usability composition. Exact R4 f92979da exists but is not yet runtime-accepted or integrated, so no acceptable final combined source or ZIP exists.",
+      "impact": "No acceptable final combined source or ZIP exists. Exact R4 f92979da is independently accepted only in isolated usability scope; formal packaging remains source-gated because the fresh-profile project-home successor is not yet accepted. Initial successor a7659e78 is rejected for portable compile failure, so assembly must wait for a compile-clean successor plus independent Windows QA physical verification.",
       "owner": "Windows integrator",
       "recommended_resolution": "Produce a new final combined ZIP only after exact R4 f92979da or successor is independently accepted and integrated; do not rerun D3CBAE9A, treat B958C2C7 as final evidence, or promote bd868997.",
       "required_verification": "Fresh exact final ZIP transfer/hash, raw archive integrity, strict archive/tree audit, manifest comparison, assets, notices, README, inventories, version, smoke, compatibility, upgrade/rollback, deterministic repack and archiver provenance",
@@ -3416,10 +3421,20 @@
           "label": "Combined probe reconciliation",
           "path": "docs/evidence/091-combined-probe-37a0-reconciliation.json",
           "type": "local"
+        },
+        {
+          "label": "Windows QA a7659e78 portable compile finding",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7847801616"
+        },
+        {
+          "label": "Release Engineering independent a7659e78 rejection",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7847877778"
         }
       ],
       "id": "post-r2-template-location-input",
-      "include_decision": "Retained corrected input dbef78e2 for now, but physical evaluation shows the exact fresh-machine scenario is incomplete when Documents\\RizzDAW Projects is absent: the chooser can fall back to Windows MRU/install. Owner instruction 7840168859 requires a narrow Windows-owned successor over dbef78e2 before formal packaging. Do not silently substitute the pin; final scope requires exact successor commit/tree plus the requested physical matrix.",
+      "include_decision": "Retained corrected input dbef78e2 pending explicit disposition, but no successor is accepted yet. Initial tightened successor a7659e78 / tree a36af9da has the reviewed New-only delegated preparation shape, yet is independently rejected as a portable source input because cfg!(windows) calls a #[cfg(windows)]-only documents_dir(), producing Linux E0425. Windows integrator must publish a compile-clean successor over dbef78e2 preserving exact visible-refusal behavior, then Windows QA must complete the physical matrix.",
       "owner": "Windows integrator / owner",
       "status": "in_progress",
       "title": "Post-R2 template-location correction \u2014 dbef78e2 retained pending exact successor disposition"
