@@ -844,7 +844,7 @@
     },
     {
       "id": "artifact-final-rc4-combined-zip",
-      "title": "Final combined RC4 ZIP including verified packaging, accepted usability R3 and owner-directed post-R2 inputs",
+      "title": "Final combined RC4 ZIP including verified packaging, independently accepted usability r4/successor and owner-directed post-R2 inputs",
       "status": "pending",
       "owner": "Windows integrator",
       "sha256": null,
@@ -2816,13 +2816,13 @@
     },
     {
       "id": "usability-sprint-rc4-pending",
-      "title": "Usability R2 is rejected; current R3 correction input requires exact interactive acceptance before folding",
+      "title": "Usability R2/R3 are rejected; exact r4/successor correction input requires independent acceptance before folding",
       "gate_type": "existing_gate",
       "status": "failed",
       "owner": "Windows Verification Agent / Windows integrator",
-      "impact": "R2 fixed the six original defects but failed Journey E6 recovery-card restoration and Save-As recents acceptance; R3 branch advanced to 344b566b with recovery content-restore tests, but runtime acceptance and artifact evidence are not yet present",
-      "recommended_resolution": "Windows integrator supplies exact R3 commit/tree/diff/variant and artifact; Windows QA verifies bare-relaunch recovery selection/restoration with competing checkpoints, ordinary and dirty-close Save-As recents persisted on disk after immediate close/quit/relaunch, cancellation/failure negative controls, affected Journey C/E regression cluster, and remaining partial interactive scopes",
-      "required_verification": "Exact R3 artifact/pin interactive pass plus regression evidence; only then can the integrator fold R3 into the combined RC4 composition",
+      "impact": "R2 fixed the six original defects but failed recovery-card restoration and Save-As recents acceptance; R3 344b566b passed most regression scopes but is rejected because competing checkpoints can select stale work and the recovery card overlaps recents, so no acceptable usability input currently exists",
+      "recommended_resolution": "Windows integrator supplies exact r4/successor commit/tree/diff/variant and artifact integrating the controller selected-path flow; Windows QA verifies two-pass competing-checkpoint selection/restoration of the newer intended project, real autosave edited-content restore, nonoverlap at standard/scaled captures, ordinary and dirty-close Save-As recents persisted on disk after immediate close/quit/relaunch, cancellation/failure negative controls and focused regression reuse or exact delta justification",
+      "required_verification": "Exact independently accepted r4/successor pin plus runtime evidence; only then can the integrator fold it into the combined RC4 composition. The final verifier must bind that pin through --expected-usability-input",
       "evidence": [
         {
           "label": "direct owner release decisions",
@@ -2873,6 +2873,21 @@
           "label": "R3 replacement reconciliation",
           "type": "local",
           "path": "docs/evidence/091-rc4-replacement-r3-reconciliation.json"
+        },
+        {
+          "label": "R3 final verification ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-usability-r3-final-verification.json"
+        },
+        {
+          "label": "Windows QA R3 rejection detail",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7830078724"
+        },
+        {
+          "label": "Windows QA minimum r4 scope",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7830107910"
         }
       ]
     },
