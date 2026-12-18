@@ -471,17 +471,21 @@ portable-session fixture. A separate project attempts to create a
 factory-program FX automation envelope; under the Option A contract REAPER does
 not expose one for the nonautomatable parameter, and the harness requires the
 resulting project to render PCM-identically to the unautomated default rather
-than to `Rain Chain`. A compatibility fixture preserves the old saved lane in
-the project file; this REAPER harness observes it as inert in offline render
-(PCM-identical to the unautomated project), while the adapter nevertheless
-keeps stable-ID queue input as tolerant eventual fallback for hosts that emit
-it. No deterministic sample-accurate or offline-render program-automation
-timing is promised. A separate project pair drives `filter1.cutoff` directly
-and through an actual REAPER FX automation envelope at normalized 0.9,
-requiring the automation render to be PCM-identical to direct host control,
-repeatable across offline bounces, and materially different from the default
-render. It additionally writes projects whose VST3 state chunks contain the
-shared exact and legacy `Flood Lock`
+than to `Rain Chain`. An archived real pre-upgrade REAPER project preserving
+the old saved lane is kept read-only as a compatibility fixture. Under the
+withdrawn flag this REAPER harness observes the lane as unavailable when the
+project is reopened, dropped by a save-copy, and inert in offline render
+(PCM-identical to the unautomated project). The same reopened project remains
+audible in its stored default state, and direct manual selection of `Rain
+Chain` recovers the exact `Rain Chain` render without resurrecting the lane.
+The adapter nevertheless keeps stable-ID queue input as tolerant eventual
+fallback for hosts that emit it. No deterministic sample-accurate or
+offline-render program-automation timing is promised. A separate project pair
+drives `filter1.cutoff` directly and through an actual REAPER FX automation
+envelope at normalized 0.9, requiring the automation render to be
+PCM-identical to direct host control, repeatable across offline bounces, and
+materially different from the default render. It additionally writes projects
+whose VST3 state chunks contain the shared exact and legacy `Flood Lock`
 portable-session fixtures, reopens those projects in fresh render processes,
 and renders them.
 It then verifies that all renders are non-silent, that repeated
@@ -489,8 +493,10 @@ altered-project and scalar-automation renders are PCM-identical, that the
 default and altered renders materially differ, that direct host-driven
 `Rain Chain` recall is PCM-identical to the canonical exact fixture render and
 materially differs from default, that no new factory-program automation lane is
-exposed, that the preserved legacy lane is inert and PCM-identical to the
-unautomated offline render, that exact and legacy fixture restoration are
+exposed, that the archived pre-upgrade legacy lane is unavailable on reopen,
+dropped by save-copy, inert and PCM-identical to the unautomated offline
+render, that direct manual recovery selects `Rain Chain` exactly without
+resurrecting the lane, that exact and legacy fixture restoration are
 PCM-identical to each other while materially differing from the default render,
 and that the serialized project state recalls all seven scalar positions plus
 the selected program within host float precision and portable

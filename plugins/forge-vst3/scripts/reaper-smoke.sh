@@ -29,6 +29,9 @@ command -v python3 >/dev/null || { echo "python3 is required" >&2; exit 2; }
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 LUA_SCRIPT=$SCRIPT_DIR/reaper-build-project.lua
+OPEN_SAVE_SCRIPT=$SCRIPT_DIR/reaper-open-save.lua
+LEGACY_PROGRAM_AUTOMATION_FIXTURE=$SCRIPT_DIR/../fixtures/reaper/legacy-program-automation.RPP
+[ -f "$LEGACY_PROGRAM_AUTOMATION_FIXTURE" ] || { echo "legacy automation fixture not found: $LEGACY_PROGRAM_AUTOMATION_FIXTURE" >&2; exit 2; }
 OUTDIR=$(mkdir -p "$OUT_INPUT" && cd "$OUT_INPUT" && pwd)
 RUNDIR=$OUTDIR/.forge-reaper-smoke
 if [ -e "$RUNDIR" ] && [ ! -f "$RUNDIR/.forge-reaper-smoke-owned" ]; then
@@ -105,6 +108,25 @@ build_project() {
   fi
 }
 
+open_save_project() {
+  local name=$1
+  local input_project=$2
+  local recover_program=$3
+  local output_project=$PROJECT_DIR/$name.RPP
+  local log=$LOG_DIR/$name-open-save.lua.log
+  rm -f "$output_project" "$log"
+  timeout 60 xvfb-run -a env \
+    HOME="$HOME_DIR" \
+    XDG_CONFIG_HOME="$HOME_DIR/.config" \
+    FORGE_OPEN_SAVE_LOG="$log" \
+    FORGE_OPEN_SAVE_PROJECT="$output_project" \
+    FORGE_RECOVER_PROGRAM="$recover_program" \
+    "$REAPER_BIN" -nosplash -ignoreerrors "$input_project" "$OPEN_SAVE_SCRIPT" \
+    >"$LOG_DIR/$name-open-save.stdout.log" 2>&1
+  grep -q '^saved$' "$log"
+  [ -f "$output_project" ]
+}
+
 build_project default '' '' '' '' ''
 build_project altered '0.9' '' '' '' ''
 build_project host-program '' '0.6299212598425197' '' '' ''
@@ -116,7 +138,7 @@ python3 - "$PROJECT_DIR/default.RPP" \
   "$SCRIPT_DIR/../fixtures/portable-state/states/presets/exact/001-flood-lock.json" \
   "$SCRIPT_DIR/../fixtures/portable-state/states/presets/legacy/001-flood-lock.json" \
   "$SCRIPT_DIR/../fixtures/portable-state/states/presets/exact/080-rain-chain.json" \
-  "$PROJECT_DIR" "$RENDER_DIR" <<'PY'
+  "$PROJECT_DIR" "$RENDER_DIR" "$LEGACY_PROGRAM_AUTOMATION_FIXTURE" <<'PY'
 import base64
 import re
 import struct
@@ -129,6 +151,7 @@ legacy_fixture = Path(sys.argv[3])
 rain_exact_fixture = Path(sys.argv[4])
 project_dir = Path(sys.argv[5])
 render_dir = Path(sys.argv[6])
+legacy_program_automation_fixture = Path(sys.argv[7])
 source_lines = source_project.read_text().splitlines()
 
 
@@ -251,30 +274,9 @@ write_state_project(rain_exact_fixture, "exact-rain-state")
 
 
 def write_legacy_program_automation_project():
-    source = project_dir / "host-program-automation.RPP"
-    lines = source.read_text().splitlines()
-    block = [
-        '      <PARMENV 13:1179058439 0 1 0.5 "Factory Program / Forge"',
-        "        EGUID {11111111-2222-3333-4444-555555555555}",
-        "        ACT 1 -1",
-        "        VIS 1 1 1",
-        "        LANEHEIGHT 0 0",
-        "        ARM 1",
-        "        DEFSHAPE 0 -1 -1",
-        "        PT -1 0.62992126 1",
-        "        PT 0 0.62992126 1",
-        "      >",
-    ]
-    output = []
-    inserted = False
-    for line in lines:
-        output.append(line)
-        if not inserted and line.strip().startswith("FXID "):
-            output.extend(block)
-            inserted = True
-    if not inserted:
-        raise SystemExit("Forge FXID insertion point not found")
-    text = "\n".join(output) + "\n"
+    text = legacy_program_automation_fixture.read_text()
+    if '<PARMENV 13:1179058439' not in text:
+        raise SystemExit("archived pre-upgrade factory-program lane missing from fixture")
     render_file = (render_dir / "legacy-program-automation.wav").as_posix()
     text = re.sub(r'RENDER_FILE "[^"]*"', f'RENDER_FILE "{render_file}"', text, count=1)
     (project_dir / "legacy-program-automation.RPP").write_text(text)
@@ -283,10 +285,25 @@ def write_legacy_program_automation_project():
 write_legacy_program_automation_project()
 PY
 
+open_save_project legacy-program-savecopy "$PROJECT_DIR/legacy-program-automation.RPP" ''
+open_save_project legacy-program-manual-recovery "$PROJECT_DIR/legacy-program-automation.RPP" '0.6299212598425197'
+python3 - "$PROJECT_DIR/legacy-program-manual-recovery.RPP" "$RENDER_DIR" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+project = Path(sys.argv[1])
+render_file = (Path(sys.argv[2]) / "legacy-program-manual-recovery.wav").as_posix()
+text = project.read_text()
+text = re.sub(r'RENDER_FILE "[^"]*"', f'RENDER_FILE "{render_file}"', text, count=1)
+project.write_text(text)
+PY
+
 rm -f "$RENDER_DIR/default.wav" "$RENDER_DIR/altered.wav" "$RENDER_DIR/altered-first.wav" \
   "$RENDER_DIR/exact-state.wav" "$RENDER_DIR/legacy-state.wav" \
   "$RENDER_DIR/host-program.wav" "$RENDER_DIR/host-program-automation.wav" \
   "$RENDER_DIR/legacy-program-automation.wav" \
+  "$RENDER_DIR/legacy-program-manual-recovery.wav" \
   "$RENDER_DIR/cutoff-direct.wav" "$RENDER_DIR/cutoff-automation.wav" \
   "$RENDER_DIR/cutoff-automation-first.wav" "$RENDER_DIR/exact-rain-state.wav"
 run_reaper default-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/default.RPP"
@@ -296,6 +313,7 @@ run_reaper altered-render-2.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -re
 run_reaper host-program-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/host-program.RPP"
 run_reaper host-program-automation-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/host-program-automation.RPP"
 run_reaper legacy-program-automation-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/legacy-program-automation.RPP"
+run_reaper legacy-program-manual-recovery-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/legacy-program-manual-recovery.RPP"
 run_reaper cutoff-direct-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/cutoff-direct.RPP"
 run_reaper cutoff-automation-render-1.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/cutoff-automation.RPP"
 cp "$RENDER_DIR/cutoff-automation.wav" "$RENDER_DIR/cutoff-automation-first.wav"
@@ -304,7 +322,7 @@ run_reaper exact-rain-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerr
 run_reaper exact-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/exact-state.RPP"
 run_reaper legacy-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/legacy-state.RPP"
 
-python3 - "$RUNDIR" <<'PY'
+python3 - "$RUNDIR" "$LEGACY_PROGRAM_AUTOMATION_FIXTURE" <<'PY'
 import base64
 import hashlib
 import json
@@ -315,8 +333,10 @@ import wave
 from pathlib import Path
 
 outdir = Path(sys.argv[1])
+legacy_fixture_path = Path(sys.argv[2])
 render = outdir / 'render'
 projects = outdir / 'projects'
+logs = outdir / 'logs'
 
 
 def pcm(path):
@@ -420,6 +440,7 @@ try:
     host_program_params, host_program_pcm = pcm(render / 'host-program.wav')
     automation_params, automation_pcm = pcm(render / 'host-program-automation.wav')
     legacy_automation_params, legacy_automation_pcm = pcm(render / 'legacy-program-automation.wav')
+    manual_recovery_params, manual_recovery_pcm = pcm(render / 'legacy-program-manual-recovery.wav')
     cutoff_direct_params, cutoff_direct_pcm = pcm(render / 'cutoff-direct.wav')
     cutoff_automation_params, cutoff_automation_pcm = pcm(render / 'cutoff-automation.wav')
     cutoff_repeat_params, cutoff_repeat_pcm = pcm(render / 'cutoff-automation-first.wav')
@@ -439,6 +460,7 @@ if (
     or tuple(host_program_params[:4]) != expected
     or tuple(automation_params[:4]) != expected
     or tuple(legacy_automation_params[:4]) != expected
+    or tuple(manual_recovery_params[:4]) != expected
     or tuple(cutoff_direct_params[:4]) != expected
     or tuple(cutoff_automation_params[:4]) != expected
     or tuple(cutoff_repeat_params[:4]) != expected
@@ -456,6 +478,14 @@ automation_state = state_summary(projects / 'host-program-automation.RPP')
 automation_envelope = program_envelope_summary(projects / 'host-program-automation.RPP')
 legacy_automation_state = state_summary(projects / 'legacy-program-automation.RPP')
 legacy_automation_envelope = program_envelope_summary(projects / 'legacy-program-automation.RPP')
+manual_recovery_state = state_summary(projects / 'legacy-program-manual-recovery.RPP')
+manual_recovery_envelope = program_envelope_summary(projects / 'legacy-program-manual-recovery.RPP')
+savecopy_envelope = program_envelope_summary(projects / 'legacy-program-savecopy.RPP')
+fixture_envelope = program_envelope_summary(legacy_fixture_path)
+fixture_bytes = legacy_fixture_path.read_bytes()
+fixture_sha256 = hashlib.sha256(fixture_bytes).hexdigest()
+savecopy_log = (logs / 'legacy-program-savecopy-open-save.lua.log').read_text()
+manual_recovery_log = (logs / 'legacy-program-manual-recovery-open-save.lua.log').read_text()
 cutoff_direct_state = state_summary(projects / 'cutoff-direct.RPP')
 cutoff_automation_envelope = parameter_envelope_summary(projects / 'cutoff-automation.RPP', 0, 0.9)
 exact_rain_state = state_summary(projects / 'exact-rain-state.RPP')
@@ -472,6 +502,8 @@ automation_default_diff_count = sum(a != b for a, b in zip(automation_pcm, defau
 legacy_automation_default_diff_count = sum(a != b for a, b in zip(legacy_automation_pcm, default_pcm))
 legacy_automation_unautomated_diff_count = sum(a != b for a, b in zip(legacy_automation_pcm, automation_pcm))
 legacy_automation_exact_rain_diff_count = sum(a != b for a, b in zip(legacy_automation_pcm, exact_rain_pcm))
+manual_recovery_exact_rain_diff_count = sum(a != b for a, b in zip(manual_recovery_pcm, exact_rain_pcm))
+manual_recovery_default_diff_count = sum(a != b for a, b in zip(manual_recovery_pcm, default_pcm))
 cutoff_automation_direct_diff_count = sum(
     a != b for a, b in zip(cutoff_automation_pcm, cutoff_direct_pcm)
 )
@@ -518,6 +550,7 @@ checks = {
     'exact_rain_state_nonzero': pcm24_stats(exact_rain_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(exact_rain_pcm)['peak_fs'] > 0.001,
     'program_automation_nonzero': pcm24_stats(automation_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(automation_pcm)['peak_fs'] > 0.001,
     'legacy_program_automation_nonzero': pcm24_stats(legacy_automation_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(legacy_automation_pcm)['peak_fs'] > 0.001,
+    'legacy_program_manual_recovery_nonzero': pcm24_stats(manual_recovery_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(manual_recovery_pcm)['peak_fs'] > 0.001,
     'cutoff_direct_nonzero': pcm24_stats(cutoff_direct_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(cutoff_direct_pcm)['peak_fs'] > 0.001,
     'cutoff_automation_nonzero': pcm24_stats(cutoff_automation_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(cutoff_automation_pcm)['peak_fs'] > 0.001,
     'repeat_pcm_identical': altered_pcm == repeat_pcm and diff_count == 0,
@@ -529,9 +562,17 @@ checks = {
     'program_automation_not_exposed': not automation_envelope['present'],
     'program_automation_render_matches_unautomated_default': automation_pcm == default_pcm and automation_default_diff_count == 0,
     'program_automation_not_applied_as_exact_rain': automation_pcm != exact_rain_pcm and automation_exact_rain_diff_count > 1000,
+    'legacy_program_automation_fixture_preserved': fixture_sha256 == '11cfa2c59c4f66b7d71adc97f399e9d9b801e485488bc4473dda492a829c5da6' and fixture_envelope['present'] and fixture_envelope['initial_selects_rain_chain'],
     'legacy_program_automation_project_fixture_present': legacy_automation_envelope['present'] and legacy_automation_envelope['initial_selects_rain_chain'],
+    'legacy_program_automation_reopen_lane_unavailable': 'programenvelope=false' in savecopy_log,
+    'legacy_program_automation_savecopy_lane_lost': not savecopy_envelope['present'],
     'legacy_program_automation_ignored_in_offline_render': legacy_automation_pcm == automation_pcm and legacy_automation_unautomated_diff_count == 0,
     'legacy_program_automation_not_applied_as_exact_rain': legacy_automation_pcm != exact_rain_pcm and legacy_automation_exact_rain_diff_count > 1000,
+    'legacy_program_manual_recovery_direct_selection': 'setparam13=true' in manual_recovery_log and 'recoveredparam13 value=0.629921' in manual_recovery_log,
+    'legacy_program_manual_recovery_state': rain_program_match(manual_recovery_state) and rain_scalars_match(manual_recovery_state),
+    'legacy_program_manual_recovery_lane_not_resurrected': not manual_recovery_envelope['present'],
+    'legacy_program_manual_recovery_matches_exact_rain_render': manual_recovery_pcm == exact_rain_pcm and manual_recovery_exact_rain_diff_count == 0,
+    'legacy_program_manual_recovery_differs_from_default': manual_recovery_pcm != default_pcm and manual_recovery_default_diff_count > 1000,
     'scalar_automation_matches_direct_render': cutoff_automation_pcm == cutoff_direct_pcm and cutoff_automation_direct_diff_count == 0,
     'scalar_automation_differs_from_default': cutoff_automation_pcm != default_pcm and cutoff_automation_default_diff_count > 1000,
     'scalar_automation_envelope_persisted': cutoff_automation_envelope['present'] and cutoff_automation_envelope['initial_matches_expected'],
@@ -560,11 +601,11 @@ legacy_expectation_observations = {
 result = {
     'status': 'passed' if all(checks.values()) else 'failed',
     'host': 'REAPER Linux evaluation/installation, external unmodified executable',
-    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct host program selection, verify withdrawn factory-program automation exposure and legacy-lane offline-render behavior, exercise scalar cutoff automation, restore exact and legacy serialized state, repeat offline bounces, offline-render MIDI note',
+    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct host program selection, verify withdrawn factory-program automation exposure, archived legacy-lane reopen/save-copy/inert-render behavior and manual recovery, exercise scalar cutoff automation, restore exact and legacy serialized state, repeat offline bounces, offline-render MIDI note',
     'factory_program_automation_contract': {
         'exposure': 'factory program kCanAutomate withdrawn; stable parameter ID, manual selection, program list, preset exchange and state recall retained',
         'reaper_new_lane_observation': 'REAPER did not create a new factory-program automation envelope for the nonautomatable parameter',
-        'reaper_legacy_lane_observation': 'a project fixture retaining the old factory-program lane offline-rendered PCM-identically to the same project without an applied lane in this REAPER Linux harness',
+        'reaper_legacy_lane_observation': 'an archived real pre-upgrade project lane offline-rendered PCM-identically to the unautomated project; reopening did not expose the lane to ReaScript and save-copy dropped it; direct manual program selection recovered Rain Chain exactly',
         'fallback_input_semantics': 'if a host nevertheless emits the stable program ID in processor input, the adapter treats it as a queue-only eventual structural request; this is compatibility tolerance, not a deterministic sample-accurate or offline-render timing promise',
     },
     'checks': checks,
@@ -590,11 +631,24 @@ result = {
         'project_state': automation_state,
         'program_envelope': automation_envelope,
     },
+    'legacy_program_automation_fixture': {
+        'path': str(legacy_fixture_path),
+        'byte_len': len(fixture_bytes),
+        'sha256': fixture_sha256,
+        'program_envelope': fixture_envelope,
+    },
     'legacy_program_automation': {
         'pcm_sha256': hashlib.sha256(legacy_automation_pcm).hexdigest(),
         **pcm24_stats(legacy_automation_pcm),
         'project_state': legacy_automation_state,
         'program_envelope': legacy_automation_envelope,
+        'savecopy_program_envelope': savecopy_envelope,
+    },
+    'legacy_program_manual_recovery': {
+        'pcm_sha256': hashlib.sha256(manual_recovery_pcm).hexdigest(),
+        **pcm24_stats(manual_recovery_pcm),
+        'project_state': manual_recovery_state,
+        'program_envelope': manual_recovery_envelope,
     },
     'cutoff_direct': {
         'pcm_sha256': hashlib.sha256(cutoff_direct_pcm).hexdigest(),
@@ -635,6 +689,8 @@ result = {
     'legacy_program_automation_vs_exact_rain_pcm_byte_differences': legacy_automation_exact_rain_diff_count,
     'legacy_program_automation_vs_default_pcm_byte_differences': legacy_automation_default_diff_count,
     'legacy_program_automation_vs_unautomated_pcm_byte_differences': legacy_automation_unautomated_diff_count,
+    'legacy_program_manual_recovery_vs_exact_rain_pcm_byte_differences': manual_recovery_exact_rain_diff_count,
+    'legacy_program_manual_recovery_vs_default_pcm_byte_differences': manual_recovery_default_diff_count,
     'cutoff_automation_vs_direct_pcm_byte_differences': cutoff_automation_direct_diff_count,
     'cutoff_automation_vs_default_pcm_byte_differences': cutoff_automation_default_diff_count,
     'cutoff_automation_repeat_pcm_byte_differences': cutoff_automation_repeat_diff_count,
@@ -647,6 +703,8 @@ result = {
         'host_program_project': str(projects / 'host-program.RPP'),
         'host_program_automation_project': str(projects / 'host-program-automation.RPP'),
         'legacy_program_automation_project': str(projects / 'legacy-program-automation.RPP'),
+        'legacy_program_savecopy_project': str(projects / 'legacy-program-savecopy.RPP'),
+        'legacy_program_manual_recovery_project': str(projects / 'legacy-program-manual-recovery.RPP'),
         'cutoff_direct_project': str(projects / 'cutoff-direct.RPP'),
         'cutoff_automation_project': str(projects / 'cutoff-automation.RPP'),
         'exact_rain_state_project': str(projects / 'exact-rain-state.RPP'),
@@ -657,6 +715,7 @@ result = {
         'host_program_render': str(render / 'host-program.wav'),
         'host_program_automation_render': str(render / 'host-program-automation.wav'),
         'legacy_program_automation_render': str(render / 'legacy-program-automation.wav'),
+        'legacy_program_manual_recovery_render': str(render / 'legacy-program-manual-recovery.wav'),
         'cutoff_direct_render': str(render / 'cutoff-direct.wav'),
         'cutoff_automation_render': str(render / 'cutoff-automation.wav'),
         'cutoff_automation_repeat_render': str(render / 'cutoff-automation-first.wav'),

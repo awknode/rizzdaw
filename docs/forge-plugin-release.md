@@ -187,10 +187,12 @@ closed:
 - Factory-program automation exposure is withdrawn: direct/manual program
   selection, stable IDs, program-list exchange and state recall remain
   validated, but the factory-program parameter is not host-automatable. Old
-  saved host lanes are compatibility input at best; if a host still emits them,
-  replacement remains queue-only/eventual and no deterministic offline-render
-  timing is promised. REAPER Linux evidence is documented in the integration
-  contract.
+  saved host lanes are compatibility input at best; in the REAPER Linux harness
+  a real pre-upgrade lane is unavailable on reopen, dropped by save-copy and
+  inert in offline render, while direct manual program selection recovers the
+  intended preset exactly. If another host still emits lane values, replacement
+  remains queue-only/eventual and no deterministic offline-render timing is
+  promised. REAPER Linux evidence is documented in the integration contract.
 - The complete multidimensional parity matrix is still expanding; note
   expression, MPE/per-note controllers, structural continuous patch automation
   and broader modulation/transport combinations are not release-complete.

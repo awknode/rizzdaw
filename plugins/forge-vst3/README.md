@@ -110,9 +110,11 @@ VST3i in that unmodified third-party DAW, saves/reopens default and altered-stat
 projects, verifies portable recipe/session state plus recall of all seven first-
 phase stable scalar IDs (including `osc1.pos` at 0.62), selects `Rain Chain`
 directly through the host-visible factory-program parameter, verifies that the
-nonautomatable factory-program parameter exposes no new REAPER automation lane
-and that a preserved legacy lane is inert in offline render, restores injected
-exact and legacy `Flood Lock` session fixtures plus an injected exact
+nonautomatable factory-program parameter exposes no new REAPER automation lane,
+that an archived pre-upgrade legacy lane is unavailable on reopen, dropped by
+save-copy and inert in offline render, and that direct manual selection
+recovers `Rain Chain` exactly without resurrecting the lane. It restores
+injected exact and legacy `Flood Lock` session fixtures plus an injected exact
 `Rain Chain` fixture, and offline-renders non-silent 48 kHz stereo audio;
 repeat renders must be PCM-identical, direct `Rain Chain` program recall must
 be PCM-identical to the canonical exact fixture render, and scalar cutoff
