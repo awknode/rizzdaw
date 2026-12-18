@@ -33,11 +33,12 @@ def main():
         ("offer-object-open", "if let Some(offer) = offers.first() { s.request(Transition::Open(offer.source.clone()), tx); }", False),
         ("existence-check-open", "let has_recovery = !recent_offers(&paths).is_empty(); s.request(Transition::Open(has_recovery), tx);", False),
         ("unrelated-unwrap-open", "let selected_original = original_project(); if let Some(path) = selected_original { s.request(Transition::Open(path), tx); }", False),
+        ("shadowed-checkpoint-open", "let path = original_project(); if let Some(path) = recent_candidate(&paths) { log(path); } s.request(Transition::Open(path), tx);", False),
         ("transformed-checkpoint-open", "let selected = recent_candidate(&paths); let path = selected.with_file_name(\"other.rizz\"); s.request(Transition::Open(path), tx);", False),
     ]
     for name, source, expected in cases:
         expect(name, module.opens_selected_checkpoint(source) is expected)
-    print("composition-source helper fixtures: 16 passed")
+    print("composition-source helper fixtures: 17 passed")
     return 0
 
 

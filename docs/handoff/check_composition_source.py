@@ -95,9 +95,15 @@ def opens_selected_checkpoint(content):
             ):
                 checkpoint_path_vars.add(name)
                 changed = True
+    binding_counts = {}
+    for name, _ in bindings:
+        binding_counts[name] = binding_counts.get(name, 0) + 1
+    unshadowed_checkpoint_vars = {
+        name for name in checkpoint_path_vars if binding_counts.get(name, 0) == 1
+    }
     return any(
         re.search(r"Transition::Open\s*\([^)]*\b" + re.escape(name) + r"\b", content, re.DOTALL)
-        for name in checkpoint_path_vars
+        for name in unshadowed_checkpoint_vars
     )
 
 
