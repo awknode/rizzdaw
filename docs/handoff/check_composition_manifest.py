@@ -37,8 +37,8 @@ EXPECTED_INPUTS = {
 STALE_OVERLAY_REVISIONS = {
     "23ca8cd44ab9edddb1097e459dcffd70b8cd0532",
     "c7baa239fa360b807dc373ed06c2337f4d397d56",
-    "459c0d22",
-    "6e0dcf74",
+    "459c0d22cc60a8197f99c2b5efbe66991731b4a8",
+    "6e0dcf74962b4d1f542158fbfc4ac8b874fa767e",
 }
 REQUIRED_REUSE_IDS = {
     "rc4-notices-payload",
