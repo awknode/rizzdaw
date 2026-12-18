@@ -32,6 +32,9 @@ R4_INPUTS = {
     'template-location': 'dbef78e2648715077db70e86d5e25525b2e9f67b',
     'ui-zoom': FEATURES['ui-zoom'],
 }
+REJECTED_LOCATION = 'a7659e787cf706374eff9dcd39f0be0d6216de79'
+DEVICE_MEMORY = '8c81d2f61dd578a7e347b38b52664d3bb24aef40'
+DEVICE_TREE = '41f681394f801e9611ebe3bd5e0b8f47f876b5d1'
 
 
 def git(*args, data=None):
@@ -114,13 +117,29 @@ def location_inputs(commit, tree):
         raise ValueError('location successor tree mismatch')
     if git('merge-base', original, commit).decode().strip() != original:
         raise ValueError('location successor must include dbef78e2')
-    paths = differences(entries(original), entries(commit))
-    prefix = 'experimental/rune/src/'
-    if prefix + 'studio/session.rs' not in paths or not set(paths) <= {
-        prefix + p for p in ('studio/session.rs', 'studio/journey.rs', 'bin/studio.rs')
-    }:
-        raise ValueError('unexpected location successor footprint; review before comparison')
+    if git('merge-base', REJECTED_LOCATION, commit).decode().strip() != REJECTED_LOCATION:
+        raise ValueError('afternoon successor must descend from the Windows location implementation')
+    # Retain the reviewed direct directories dependency, lock entry and
+    # delegated session behavior byte-for-byte. Verify both failed surfaces
+    # changed; actual Linux compilation and native layout proof remain external.
+    prefix = 'experimental/rune/'
+    required = {prefix + p for p in ('src/bin/studio.rs', 'src/studio/welcome.rs')}
+    prior, tip = entries(REJECTED_LOCATION), entries(commit)
+    if set(differences(prior, tip)) != required:
+        raise ValueError('expected only the portable entrypoint and Welcome notice fixes')
+    for path in required:
+        if not tip.get(path, b'').startswith(b'100644 blob ') or tip[path] == entries(original).get(path):
+            raise ValueError(f'missing or reverted location effect: {path}')
     return {**R4_INPUTS, 'template-location': commit}
+
+
+def with_device_memory(features, commit, tree):
+    if (commit, tree) != (DEVICE_MEMORY, DEVICE_TREE) or git('rev-parse', commit + '^{tree}').decode().strip() != tree:
+        raise ValueError('unreviewed audio memory identity')
+    base = R4_INPUTS['audio-default']
+    if git('merge-base', base, commit).decode().strip() != base:
+        raise ValueError('device memory must retain audio default')
+    return {**features, 'audio-default': commit}
 
 
 def main():
@@ -131,6 +150,8 @@ def main():
                         help='compare against corrected R4 input set (source witness only)')
     parser.add_argument('--location-successor', nargs=2, metavar=('PIN', 'TREE'),
                         help='compare a separately reviewed New-dialog successor over dbef78e2')
+    parser.add_argument('--device-memory', nargs=2, metavar=('PIN', 'TREE'),
+                        help='explicit source comparison only; requires location successor')
     args = parser.parse_args()
     if not all(re.fullmatch('[0-9a-f]{40}', x) for x in (args.commit, args.tree)):
         parser.error('full lowercase object IDs required')
@@ -138,11 +159,15 @@ def main():
             git('rev-parse', args.commit + '^{tree}').decode().strip() != args.tree):
         parser.error('commit/tree mismatch')
     features = R4_INPUTS if args.r4_inputs else FEATURES
+    if args.device_memory and not args.location_successor:
+        parser.error('--device-memory requires --location-successor')
     if args.location_successor:
         if not args.r4_inputs:
             parser.error('--location-successor requires --r4-inputs')
         try:
             features = location_inputs(*args.location_successor)
+            if args.device_memory:
+                features = with_device_memory(features, *args.device_memory)
         except ValueError as error:
             parser.error(str(error))
     inputs = {'rc3': RC3, 'notices': NOTICES, **features}
@@ -155,6 +180,7 @@ def main():
     print(json.dumps(dict(commit=args.commit, tree=args.tree, ancestors=ancestry, inputs=inputs,
                           scope='source-only', reference_entries=len(reference),
                           location_successor=args.location_successor,
+                          device_memory=args.device_memory,
                           overlap_blobs={k: reference[k].decode() for k, v in contributors.items() if len(v) > 1},
                           contributors=contributors, mismatches=delta, passed=ok), indent=2))
     return 0 if ok else 1
