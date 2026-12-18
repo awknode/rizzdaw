@@ -134,6 +134,29 @@ fn render(
     Ok(Arc::new(buffer))
 }
 
+/// Test-only matching-audio oracle: render one patch against the session's
+/// extracted score through the exact audition path. Comparing its output for
+/// the auditioned preview serialization against the post-Apply document patch
+/// proves the musician hears what they get, bit for bit.
+#[cfg(test)]
+pub(super) fn offline_render(
+    doc: &Document,
+    track: TrackId,
+    device: DeviceId,
+    patch_json: &str,
+) -> Result<Arc<DecodedBuffer>, String> {
+    let score = extract_score(doc, track, device)?;
+    let mut banks = RecipeBanks::default();
+    render(
+        &score.notes,
+        &score.automation,
+        score.rack.as_ref(),
+        patch_json,
+        &mut banks,
+        doc.tempo(),
+    )
+}
+
 fn worker(
     rx: mpsc::Receiver<Job>,
     tx: mpsc::Sender<(u64, bool, Result<Arc<DecodedBuffer>, String>)>,

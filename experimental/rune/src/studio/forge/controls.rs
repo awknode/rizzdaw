@@ -2,11 +2,33 @@
 //! the source of both the readouts and the next keyboard/wheel increment.
 use super::super::{Studio, fx};
 use super::dock::{self, Dock, Gesture};
-use rizz_dsp::forge::params::{DESCRIPTORS, Descriptor, Taper};
-use rizz_vm::forge::control::{parse, position, readout, wire};
+use rizz_dsp::forge::params::{DESCRIPTORS, Descriptor};
+use rizz_vm::forge::control::{
+    ControlSection, ScalarControl, ScalarTransaction, control_section, knob_position_delta, parse,
+    position, readout,
+};
 use rizz_vm::forge::{Draft, Target};
 use rizzdaw_rune::design::{CAPTION, LABEL, NUMBER, Tokens};
 use rune::{El, Phase, TextEdit, col, el, row, text, text_input};
+
+/// Canonical scalar input contract shared with every Forge host: keyboard,
+/// wheel and pointer gestures resolve through `ScalarControl` conversions so
+/// stepping feel, reset semantics and wire representation match the vectors.
+type ScalarGesture = rizz_vm::forge::control::Gesture;
+
+fn apply_scalar(draft: &mut Draft, key: &str, gesture: ScalarGesture) -> Result<(), String> {
+    ScalarControl::bind(draft, key)
+        .ok_or("Missing Forge control")?
+        .apply(draft, gesture)?;
+    Ok(())
+}
+
+fn step_scalar(draft: &mut Draft, key: &str, delta: f64, fine: bool) -> Result<(), String> {
+    let control = ScalarControl::bind(draft, key).ok_or("Missing Forge control")?;
+    let gesture = control.step_gesture(delta, fine);
+    control.apply(draft, gesture)?;
+    Ok(())
+}
 
 /// Escape-in-entry for the root key chain: an open exact-entry box is the
 /// innermost transient, so Escape cancels it rather than the page or draft.
@@ -22,6 +44,10 @@ pub(super) struct State {
     /// Exact numeric entry for one descriptor, typed straight at the knob.
     /// The descriptor key is stable across paging, unlike the tile index.
     pub(crate) entry: Option<(&'static str, rune::TextEdit)>,
+    /// Live scalar drag transaction: begun at pointer down, fed cumulative
+    /// logical-point travel as canonical `SetPosition` writes, committed at
+    /// release or cancelled with exact baseline restoration.
+    transaction: Option<ScalarTransaction>,
 }
 
 #[derive(Clone, Copy)]
@@ -50,62 +76,17 @@ impl Cursor {
     }
 }
 
-const GROUPS: &[&str] = &[
-    "Voice", "Osc 1", "Osc 2", "Filter 1", "Filter 2", "Env 1", "Env 2", "Env 3", "LFO 1", "LFO 2",
-    "LFO 3", "LFO 4", "Steps 1", "Steps 2", "Steps 3", "Steps 4", "Macros",
-];
+/// Visual section titles are the canonical concise labels; ordering and
+/// membership can never drift from the shared deep-editor contract.
+fn group_title(section: usize) -> &'static str {
+    ControlSection::ALL[section].title()
+}
+const GROUP_COUNT: usize = ControlSection::ALL.len();
 
+/// Section membership resolves through the canonical table so deep-editor
+/// grouping can never drift from the shared contract; layout stays host-owned.
 fn group(key: &str) -> Option<usize> {
-    let family = key.split('.').next()?;
-    let steps = if key.contains(".step.") { 4 } else { 0 };
-    Some(match family {
-        "matrix" => return None,
-        "osc1" => 1,
-        "osc2" => 2,
-        "filter1" => 3,
-        "filter2" => 4,
-        "env1" => 5,
-        "env2" => 6,
-        "env3" => 7,
-        "lfo1" => 8 + steps,
-        "lfo2" => 9 + steps,
-        "lfo3" => 10 + steps,
-        "lfo4" => 11 + steps,
-        k if k.starts_with("macro") => 16,
-        _ => 0,
-    })
-}
-
-#[derive(Clone, Copy)]
-enum Change {
-    Set(f64),
-    Step(f64),
-    Reset,
-}
-
-fn apply(draft: &mut Draft, d: &Descriptor, change: Change) -> Result<(), String> {
-    let current = draft.value(d.key).ok_or("Missing Forge control")?;
-    let next = match change {
-        Change::Set(x) => wire(d, x),
-        Change::Step(delta) => {
-            let x = position(d, &current).ok_or("Unsupported Forge value")?;
-            let steps = match d.taper {
-                Taper::Linear | Taper::Log => 100.,
-                _ => f64::from(d.max - d.min),
-            };
-            wire(d, x + delta / steps)
-        }
-        Change::Reset => {
-            let x = d
-                .normalize(f64::from(d.default))
-                .unwrap_or_else(|| f64::from(d.default - d.min) / f64::from(d.max - d.min));
-            wire(d, x)
-        }
-    };
-    if next != current {
-        draft.set(d.key, next)?;
-    }
-    Ok(())
+    control_section(key).map(|section| section as usize)
 }
 
 fn knob(
@@ -149,8 +130,13 @@ fn knob(
     let Some(cursor) = cursor else {
         return face.disabled(true);
     };
-    let update = move |s: &mut Studio, change| {
-        super::edit(s, target, move |draft| apply(draft, d, change));
+    let apply_one = move |s: &mut Studio, gesture: ScalarGesture| {
+        super::edit(s, target, move |draft| apply_scalar(draft, d.key, gesture));
+    };
+    let step_one = move |s: &mut Studio, delta: f64, fine: bool| {
+        super::edit(s, target, move |draft| {
+            step_scalar(draft, d.key, delta, fine)
+        });
     };
     let face = face
         .focus_ring(2., 1., t.text)
@@ -161,7 +147,13 @@ fn knob(
             match ev.key {
                 rune::Key::PageUp => cursor.move_by(s, tx, -1),
                 rune::Key::PageDown => cursor.move_by(s, tx, 1),
-                rune::Key::Delete => update(s, Change::Reset),
+                rune::Key::Delete => apply_one(s, ScalarGesture::Reset),
+                // Shift+arrows are the fine-stepping chord: coarse arrows reach
+                // the knob through the focus step handler, so only the fine
+                // variant is intercepted here. Continuous controls scale by
+                // the canonical FINE_STEP_RATIO; discrete still move one item.
+                rune::Key::Up if ev.mods.shift => step_one(s, 1., true),
+                rune::Key::Down if ev.mods.shift => step_one(s, -1., true),
                 rune::Key::Enter => {
                     // Enter opens exact entry empty: the readout above the box
                     // already shows the current value, and an empty field makes
@@ -187,18 +179,18 @@ fn knob(
             }
             true
         })
-        .on_step(move |s: &mut Studio, delta, _| update(s, Change::Step(delta as f64)))
+        .on_step(move |s: &mut Studio, delta, _| step_one(s, delta as f64, false))
         .on_step_limit(move |s: &mut Studio, end, _| {
-            update(s, Change::Set(if end { 1. } else { 0. }))
+            apply_one(s, ScalarGesture::SetPosition(if end { 1. } else { 0. }))
         })
         .on_set_value(move |s: &mut Studio, v, _| {
             if v.is_finite() {
-                update(s, Change::Set(v));
+                apply_one(s, ScalarGesture::SetPosition(v));
             }
         })
         .on_double_press(move |s: &mut Studio, tx: &mut rune::Tx| {
             cursor.move_by(s, tx, 0);
-            update(s, Change::Reset);
+            apply_one(s, ScalarGesture::Reset);
         })
         .on_wheel(move |s: &mut Studio, wheel, tx| {
             if wheel.cancelled || wheel.momentum || wheel.mods.cmd || wheel.mods.alt {
@@ -210,31 +202,70 @@ fn knob(
             if !ticks.is_finite() || ticks == 0. {
                 return false;
             }
-            let step = match d.taper {
-                Taper::Integer | Taper::Choice(_) => ticks.signum(),
-                _ if wheel.mods.shift => ticks / 10.,
-                _ => ticks,
-            };
             // Wheel input need not start with a pointer down. Keep subsequent
             // keyboard edits and the reflow anchor on the knob just edited.
             cursor.move_by(s, tx, 0);
-            update(s, Change::Step(f64::from(step)));
+            step_one(s, f64::from(ticks), wheel.mods.shift);
             true
         })
         .on_drag(move |s: &mut Studio, drag, tx| {
-            if drag.phase == Phase::Down {
-                drag.data = x as f32;
-                cursor.move_by(s, tx, 0);
-            } else if drag.phase == Phase::Up && !drag.cancelled() {
-                let delta = if drag.dx.abs() > drag.dy.abs() {
-                    drag.dx
-                } else {
-                    -drag.dy
-                };
-                let travel = if drag.press_mods().shift { 1800. } else { 180. };
-                if delta.is_finite() && delta != 0. {
-                    update(s, Change::Set(f64::from(drag.data + delta / travel)));
-                    tx.instant();
+            match drag.phase {
+                Phase::Down => {
+                    // A scalar drag is one canonical transaction: the baseline
+                    // captured here stays the stable origin for every
+                    // cumulative travel write until commit or cancellation.
+                    s.forge.controls.transaction = s
+                        .forge
+                        .editor
+                        .as_ref()
+                        .filter(|e| e.writable(s, target))
+                        .and_then(|e| ScalarTransaction::begin(&e.draft, d.key));
+                    cursor.move_by(s, tx, 0);
+                }
+                Phase::Move => {
+                    // Rune delivers travel in logical window points already, so
+                    // no host scale conversion applies here; non-finite travel
+                    // is rejected by the canonical conversion itself.
+                    let Some(delta) =
+                        knob_position_delta(drag.dx, drag.dy, drag.press_mods().shift)
+                    else {
+                        return;
+                    };
+                    if delta == 0. {
+                        return;
+                    }
+                    let Some(mut transaction) = s.forge.controls.transaction.take() else {
+                        return;
+                    };
+                    let position = transaction.baseline_normalized() + delta;
+                    let mut stale = false;
+                    super::edit(s, target, |draft| {
+                        match transaction.change(draft, ScalarGesture::SetPosition(position)) {
+                            Ok(_) => Ok(()),
+                            Err(e) => {
+                                stale = true;
+                                Err(e)
+                            }
+                        }
+                    });
+                    // A stale transaction must not keep overwriting a newer
+                    // draft: drop it and let the validation notice surface.
+                    if !stale {
+                        s.forge.controls.transaction = Some(transaction);
+                    }
+                }
+                Phase::Up => {
+                    if let Some(transaction) = s.forge.controls.transaction.take() {
+                        let cancelled = drag.cancelled();
+                        super::edit(s, target, move |draft| {
+                            if cancelled {
+                                transaction.cancel(draft).map(|_| ())
+                            } else {
+                                transaction.commit(draft).map(|_| ())
+                            }
+                        });
+                        tx.instant();
+                    }
                 }
             }
         })
@@ -247,8 +278,8 @@ fn knob(
     });
     dock.bind(face, key, move |s, gesture, tx| match gesture {
         Gesture::Press => (),
-        Gesture::Step(delta) => update(s, Change::Step(f64::from(delta))),
-        Gesture::Reset => update(s, Change::Reset),
+        Gesture::Step(delta) => step_one(s, f64::from(delta), false),
+        Gesture::Reset => apply_one(s, ScalarGesture::Reset),
         Gesture::Page(delta) => cursor.move_by(s, tx, delta),
     })
 }
@@ -420,8 +451,8 @@ pub(super) fn view(
         }
         dock.button(face, key, move |s, _| {
             let state = &mut s.forge.controls;
-            let delta = if forward { 1 } else { GROUPS.len() - 1 };
-            state.group = (state.group + delta) % GROUPS.len();
+            let delta = if forward { 1 } else { GROUP_COUNT - 1 };
+            state.group = (state.group + delta) % GROUP_COUNT;
             state.anchor = 0;
         })
     };
@@ -452,7 +483,7 @@ pub(super) fn view(
         .child(group_button(true))
         .child(
             el().w(w - 268.).center().child(
-                text(format!("{} · {}/{}", GROUPS[section], page + 1, pages))
+                text(format!("{} · {}/{}", group_title(section), page + 1, pages))
                     .font(LABEL)
                     .color(t.accent),
             ),
@@ -497,12 +528,11 @@ pub(super) fn view(
 mod tests {
     use super::*;
     use rizz_core::{DeviceId, TrackId};
-    use rizz_dsp::forge::params::V1;
     use serde_json::json;
 
     #[test]
     fn deep_groups_cover_every_scalar_except_matrix_depths() {
-        let mut counts = [0; GROUPS.len()];
+        let mut counts = [0; GROUP_COUNT];
         for d in &DESCRIPTORS {
             if let Some(g) = group(d.key) {
                 assert!(!d.key.starts_with("matrix."));
@@ -525,24 +555,36 @@ mod tests {
             revision: 1,
         };
         let mut draft = Draft::new(target, json!({"version":1,"set":{}})).unwrap();
-        for (key, change, expected) in [
-            ("osc1.unison", Change::Step(1.), json!(2)),
-            ("osc2.table", Change::Set(1.), json!("White Rapids")),
-            ("filter1.cascade", Change::Step(1.), json!(true)),
-            ("filter2.cutoff", Change::Set(0.5), json!(0.5)),
-            ("lfo4.step.32.value", Change::Set(0.), json!(0.)),
+        // Coarse integer step, choice/continuous positioning and boolean step
+        // all resolve through the canonical ScalarControl conversion.
+        for (key, gesture, expected) in [
+            ("osc1.unison", ScalarGesture::Step(1.), json!(2)),
+            (
+                "osc2.table",
+                ScalarGesture::SetPosition(1.),
+                json!("White Rapids"),
+            ),
+            ("filter1.cascade", ScalarGesture::Step(1.), json!(true)),
+            (
+                "filter2.cutoff",
+                ScalarGesture::SetPosition(0.5),
+                json!(0.5),
+            ),
+            (
+                "lfo4.step.32.value",
+                ScalarGesture::SetPosition(0.),
+                json!(0.),
+            ),
         ] {
-            apply(&mut draft, V1::get(key).unwrap(), change).unwrap();
+            apply_scalar(&mut draft, key, gesture).unwrap();
             assert_eq!(draft.value(key), Some(expected));
         }
-        let sync = V1::get("lfo1.sync").unwrap();
-        apply(&mut draft, sync, Change::Set(0.)).unwrap();
-        assert_eq!(draft.value(sync.key), Some(json!("free")));
-        apply(&mut draft, sync, Change::Reset).unwrap();
-        assert_eq!(draft.value(sync.key), Some(json!("1/4")));
-        let origin = V1::get("lfo1.origin").unwrap();
-        assert!(apply(&mut draft, origin, Change::Set(1.)).is_err());
-        assert_eq!(draft.value(origin.key), Some(json!("transport")));
+        step_scalar(&mut draft, "lfo1.sync", -100., false).unwrap();
+        assert_eq!(draft.value("lfo1.sync"), Some(json!("free")));
+        apply_scalar(&mut draft, "lfo1.sync", ScalarGesture::Reset).unwrap();
+        assert_eq!(draft.value("lfo1.sync"), Some(json!("1/4")));
+        assert!(apply_scalar(&mut draft, "lfo1.origin", ScalarGesture::SetPosition(1.)).is_err());
+        assert_eq!(draft.value("lfo1.origin"), Some(json!("transport")));
         assert_eq!(draft.target(), target);
     }
 }

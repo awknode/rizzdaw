@@ -86,7 +86,7 @@ impl Editor {
             && bound(s, self.draft.target())
     }
 
-    fn writable(&self, s: &Studio, target: Target) -> bool {
+    pub(super) fn writable(&self, s: &Studio, target: Target) -> bool {
         self.draft.target() == target
             && self.current(s)
             && !self.submitted
@@ -2119,7 +2119,7 @@ mod tests {
         // contract must hold too: the speculative render reaches the speakers
         // through the independent audition stream. Headless machines skip
         // this half; the render pipeline above is environment-independent.
-        use cpal::traits::{DeviceTrait, HostTrait};
+        use cpal::traits::HostTrait;
         if cpal::default_host().default_output_device().is_some() {
             assert_eq!(
                 rt.state
@@ -2133,6 +2133,230 @@ mod tests {
                 "playback through the audition stream must succeed on a real device"
             );
         }
+        Ok(())
+    }
+
+    /// The morning-order proof chain, end to end: a settled draft edit renders
+    /// through the audible audition pipeline, the Apply lands as exactly one
+    /// undoable print whose document patch renders bit-identically to what the
+    /// musician heard, undo/redo move the patch both ways, save/reopen keeps
+    /// it, and a stale scalar transaction cannot overwrite a newer draft.
+    #[test]
+    fn audition_apply_undo_reopen_matching_audio_and_stale_cancel() -> anyhow::Result<()> {
+        use rizz_vm::forge::control::{Gesture as ScalarGesture, ScalarTransaction};
+        use rizzdaw_rune::controller::forge::patch_control;
+
+        let (_folder, mut s, track) = instrument()?;
+        let device = s
+            .song
+            .doc()
+            .track(track)
+            .and_then(|t| t.native_instrument())
+            .map(|slot| slot.id)
+            .expect("forge instrument present");
+        let preset_cutoff = s
+            .song
+            .doc()
+            .track(track)
+            .and_then(|t| t.native_instrument())
+            .and_then(|slot| patch_control(&slot.patch_json, "filter1.cutoff"));
+        s.song.reindex();
+        let mut rt = Runtime::new(
+            s,
+            |s, _: &mut Cx<Studio>| fx::view(s, 1100., 760.),
+            (1100., 760.),
+            Env::new(true, 1.),
+        );
+        rt.poll = Some(crate::poll);
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        let target = rt.state.forge.editor.as_ref().unwrap().draft.target();
+        let rev_before = rt.state.song.ctl.document_revision();
+
+        // A committed draft edit settles and queues a speculative render.
+        edit(&mut rt.state, target, |d| {
+            d.set("filter1.cutoff", serde_json::json!(0.42))
+        });
+        rt.frame(0.016);
+        let deadline = std::time::Instant::now() + Duration::from_secs(6);
+        loop {
+            rt.frame(0.016);
+            let done = rt
+                .state
+                .forge
+                .editor
+                .as_ref()
+                .is_some_and(|e| e.audition.generation >= 1 && e.audition.in_flight == 0);
+            if done || std::time::Instant::now() > deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        assert!(
+            rt.state
+                .forge
+                .editor
+                .as_ref()
+                .is_some_and(|e| e.audition.generation >= 1),
+            "audible audition: the settled edit produced a speculative render"
+        );
+
+        // Matching audio, first half: what the audition pipeline rendered is
+        // the canonical preview serialization of this exact draft.
+        let preview_json = {
+            let e = rt.state.forge.editor.as_ref().unwrap();
+            String::from_utf8(
+                e.draft
+                    .preview()
+                    .to_bounded_json()
+                    .map_err(anyhow::Error::msg)?,
+            )
+            .expect("preview is utf8")
+        };
+        let doc_snapshot = rt.state.song.doc().clone();
+        let heard =
+            super::super::audition::offline_render(&doc_snapshot, track, device, &preview_json)
+                .map_err(anyhow::Error::msg)?;
+        assert!(
+            heard.channel(0).iter().any(|x| x.abs() > 1e-4),
+            "the audition render is audible, not silence"
+        );
+
+        // Apply: exactly one undoable print.
+        rt.click("forge-apply");
+        assert_eq!(wait(&mut rt.state)?, track);
+        assert_eq!(
+            rt.state.song.ctl.document_revision(),
+            rev_before + 1,
+            "Apply lands as exactly one document revision"
+        );
+        let applied_patch = rt
+            .state
+            .song
+            .doc()
+            .track(track)
+            .and_then(|t| t.native_instrument())
+            .map(|slot| slot.patch_json.clone())
+            .expect("instrument survives apply");
+        assert_eq!(
+            patch_control(&applied_patch, "filter1.cutoff"),
+            Some(0.42),
+            "the applied document carries the auditioned value"
+        );
+
+        // Matching audio, second half: the post-Apply document patch renders
+        // bit-identically to what the musician heard in audition.
+        let doc_after = rt.state.song.doc().clone();
+        let printed =
+            super::super::audition::offline_render(&doc_after, track, device, &applied_patch)
+                .map_err(anyhow::Error::msg)?;
+        assert_eq!(
+            heard.channel(0),
+            printed.channel(0),
+            "left channel: applied print must match the audition bit for bit"
+        );
+        assert_eq!(
+            heard.channel(1),
+            printed.channel(1),
+            "right channel: applied print must match the audition bit for bit"
+        );
+
+        // Undo moves the patch back to the preset state, redo forward again.
+        assert!(rt.state.song.ctl.undo()?);
+        let reverted = rt
+            .state
+            .song
+            .doc()
+            .track(track)
+            .and_then(|t| t.native_instrument())
+            .and_then(|slot| patch_control(&slot.patch_json, "filter1.cutoff"));
+        assert_eq!(
+            reverted, preset_cutoff,
+            "undo restores the pre-Apply patch value"
+        );
+        assert!(rt.state.song.ctl.redo()?);
+        let forward = rt
+            .state
+            .song
+            .doc()
+            .track(track)
+            .and_then(|t| t.native_instrument())
+            .and_then(|slot| patch_control(&slot.patch_json, "filter1.cutoff"));
+        assert_eq!(forward, Some(0.42), "redo restores the applied value");
+
+        // Save/reopen: the applied print persists as the document baseline.
+        let saved = _folder.0.join("Reopened.rizz");
+        rt.state.song.ctl.save_as(&saved)?;
+        drop(rt);
+        let s2 = Studio::new(Score::load(&saved, true)?);
+        let reopened = s2
+            .song
+            .doc()
+            .track(track)
+            .and_then(|t| t.native_instrument())
+            .and_then(|slot| patch_control(&slot.patch_json, "filter1.cutoff"));
+        assert_eq!(reopened, Some(0.42), "save/reopen keeps the applied value");
+        drop(s2);
+
+        // Stale cancellation: a transaction captured before an external edit
+        // must refuse to change or cancel into the newer draft, and the newer
+        // draft state survives untouched.
+        let (_folder2, mut s3, _track3) = instrument()?;
+        s3.song.reindex();
+        let mut rt3 = Runtime::new(
+            s3,
+            |s, _: &mut Cx<Studio>| fx::view(s, 1100., 760.),
+            (1100., 760.),
+            Env::new(true, 1.),
+        );
+        rt3.poll = Some(crate::poll);
+        rt3.click("forge-edit");
+        rt3.frame(0.016);
+        let target3 = rt3.state.forge.editor.as_ref().unwrap().draft.target();
+        let mut tx = rt3
+            .state
+            .forge
+            .editor
+            .as_ref()
+            .and_then(|e| ScalarTransaction::begin(&e.draft, "filter1.cutoff"))
+            .expect("transaction begins on a bound scalar");
+        // The gesture writes once, then an external edit lands mid-gesture.
+        edit(&mut rt3.state, target3, |d| {
+            tx.change(d, ScalarGesture::SetPosition(0.3))
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        });
+        edit(&mut rt3.state, target3, |d| {
+            d.set("filter1.cutoff", serde_json::json!(0.9))
+        });
+        let mut stale_change_rejected = false;
+        edit(&mut rt3.state, target3, |d| {
+            if tx.change(d, ScalarGesture::SetPosition(0.5)).is_err() {
+                stale_change_rejected = true;
+            }
+            Ok(())
+        });
+        assert!(stale_change_rejected, "stale change is rejected");
+        let mut cancel_rejected = false;
+        edit(&mut rt3.state, target3, |d| {
+            if tx.cancel(d).is_err() {
+                cancel_rejected = true;
+            }
+            Ok(())
+        });
+        assert!(cancel_rejected, "stale cancellation is rejected");
+        let surviving = rt3
+            .state
+            .forge
+            .editor
+            .as_ref()
+            .and_then(|e| e.draft.value("filter1.cutoff"))
+            .and_then(|v| v.as_f64());
+        assert_eq!(
+            surviving,
+            Some(0.9),
+            "the newer draft state survives the rejected cancellation"
+        );
         Ok(())
     }
 }
