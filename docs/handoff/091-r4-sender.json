@@ -1,0 +1,17 @@
+{
+  "sender": "Windows Integrator",
+  "delivery_owner": "Release Engineering",
+  "receiver": "Windows Verification",
+  "mechanism": "Taildrop relay; private Devin session attachment pending",
+  "artifact": {
+    "product": "RizzDAW Studio", "profile": "evaluation usability R4", "platform": "Windows x64",
+    "revision": "f92979da49343cd9c739439d4b2fa7e89d178b4a", "tree": "f49b14386ff4fc475e501f243b290cb473018eef",
+    "name": "rizzdaw-0.9.1-eval-usability-r4.zip", "bytes": 88135434,
+    "sha256": "a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978"
+  },
+  "events": [
+    {"stage":"BUILD_COMPLETE","actor":"Windows Integrator","evidence":"#2/7833102746","sha256":"a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978"},
+    {"stage":"ARTIFACT_HASHED","actor":"Windows Integrator","evidence":"#2/7833102746","sha256":"a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978"},
+    {"stage":"TRANSFER_INITIATED","actor":"Windows Integrator","evidence":"#2/7833102746; relay only #2/7839499780","sha256":"a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978"}
+  ]
+}
