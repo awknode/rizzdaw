@@ -680,6 +680,10 @@ ight-market",
         assert_eq!(save_as, demo_dir);
     }
 
+    /// A musician opening a native project expects Ctrl+S to save in place.
+    /// Opening must adopt the verified save target, and the in-place save
+    /// must succeed through the pinned backup-and-replace machinery.
+    #[test]
     fn open_adopts_save_target_and_saves_in_place() -> anyhow::Result<()> {
         let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let source = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
