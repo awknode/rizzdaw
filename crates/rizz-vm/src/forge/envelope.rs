@@ -6,9 +6,11 @@
 //! no-op commit and cancellation.
 
 use super::analysis::EnvelopeShape;
-use super::control::{Gesture, ScalarControl, ScalarGestureEnd};
+use super::control::ScalarGestureEnd;
+use super::direct::{
+    DirectScalar as DragParam, restore_representation as restore_scalar_representation, write_wires,
+};
 use super::{Draft, Target};
-use serde_json::Value;
 
 /// One draggable junction in the canonical envelope preview.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,64 +110,6 @@ pub fn handle_layout(shape: &EnvelopeShape) -> [EnvelopeHandleLayout; 3] {
     ]
 }
 
-fn explicit_entry(draft: &Draft, key: &str) -> Option<Value> {
-    draft.patch()["set"].as_object()?.get(key).cloned()
-}
-
-#[derive(Clone, Debug)]
-struct DragParam {
-    control: ScalarControl,
-    baseline: Value,
-    baseline_plain: f64,
-    baseline_entry: Option<Value>,
-    current_entry: Option<Value>,
-}
-
-impl DragParam {
-    fn bind(draft: &Draft, key: &str) -> Option<Self> {
-        let control = ScalarControl::bind(draft, key)?;
-        let entry = explicit_entry(draft, key);
-        Some(Self {
-            baseline: control.value().clone(),
-            baseline_plain: control.plain()?,
-            control,
-            baseline_entry: entry.clone(),
-            current_entry: entry,
-        })
-    }
-
-    fn validate(&self, draft: &Draft) -> Result<(), String> {
-        let key = self.control.key();
-        let current = ScalarControl::bind(draft, key).ok_or("Missing Forge envelope control")?;
-        if current.value() != self.control.value()
-            || explicit_entry(draft, key) != self.current_entry
-        {
-            return Err("Stale Forge envelope drag control".into());
-        }
-        Ok(())
-    }
-
-    fn next_wire(&self, delta: f64) -> Result<Value, String> {
-        if delta == 0. {
-            return Ok(self.baseline.clone());
-        }
-        if !delta.is_finite() {
-            return Err("Unsupported Forge envelope drag delta".into());
-        }
-        let descriptor = self.control.descriptor();
-        let plain = (self.baseline_plain + delta)
-            .clamp(f64::from(descriptor.min), f64::from(descriptor.max));
-        self.control.change(Gesture::SetPlain(plain))
-    }
-
-    fn refresh(&mut self, draft: &Draft) -> Result<(), String> {
-        let key = self.control.key();
-        self.control = ScalarControl::bind(draft, key).ok_or("Missing Forge envelope control")?;
-        self.current_entry = explicit_entry(draft, key);
-        Ok(())
-    }
-}
-
 /// One direct-manipulation gesture for an envelope handle.
 ///
 /// `change` receives cumulative deltas measured from pointer-down: seconds
@@ -201,44 +145,20 @@ impl EnvelopeDrag {
         if draft.target() != self.target {
             return Err("Stale Forge envelope drag target".into());
         }
-        self.time.validate(draft)?;
+        self.time
+            .validate(draft, "Stale Forge envelope drag control")?;
         if let Some(level) = &self.level {
-            level.validate(draft)?;
+            level.validate(draft, "Stale Forge envelope drag control")?;
         }
         Ok(())
     }
 
     fn restore_representation(&self, draft: &mut Draft) -> Result<bool, String> {
-        let mut entries = vec![(
-            self.time.control.key(),
-            &self.time.baseline_entry,
-            &self.time.current_entry,
-        )];
+        let mut params = vec![&self.time];
         if let Some(level) = &self.level {
-            entries.push((
-                level.control.key(),
-                &level.baseline_entry,
-                &level.current_entry,
-            ));
+            params.push(level);
         }
-        if !entries
-            .iter()
-            .any(|(_, baseline, current)| baseline != current)
-        {
-            return Ok(false);
-        }
-        let mut next = draft.patch().clone();
-        for (key, baseline, _) in entries {
-            if let Some(value) = baseline {
-                next["set"][key] = value.clone();
-            } else if let Some(set) = next["set"].as_object_mut() {
-                set.remove(key);
-            }
-        }
-        super::modulation::check(&next)?;
-        draft.current = next;
-        draft.bumped();
-        Ok(true)
+        restore_scalar_representation(draft, &params)
     }
 
     fn finish_noop(&self, draft: &mut Draft) -> Result<(), String> {
@@ -255,11 +175,11 @@ impl EnvelopeDrag {
         level_delta: f64,
     ) -> Result<bool, String> {
         self.validate_draft(draft)?;
-        let time_next = self.time.next_wire(time_delta_s)?;
+        let time_next = self.time.next_physical_wire(time_delta_s)?;
         let level_next = self
             .level
             .as_ref()
-            .map(|level| level.next_wire(level_delta))
+            .map(|level| level.next_physical_wire(level_delta))
             .transpose()?;
 
         let time_changed = time_next != *self.time.control.value();
@@ -272,16 +192,14 @@ impl EnvelopeDrag {
             return Ok(false);
         }
 
-        let mut next = draft.patch().clone();
+        let mut wires = Vec::new();
         if time_changed {
-            next["set"][self.time.control.key()] = time_next;
+            wires.push((&self.time, time_next));
         }
         if level_changed && let (Some(level), Some(value)) = (&self.level, level_next) {
-            next["set"][level.control.key()] = value;
+            wires.push((level, value));
         }
-        super::modulation::check(&next)?;
-        draft.current = next;
-        draft.bumped();
+        write_wires(draft, &wires)?;
 
         self.time.refresh(draft)?;
         if let Some(level) = &mut self.level {

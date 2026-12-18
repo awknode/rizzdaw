@@ -79,6 +79,7 @@ mod audition {
         enum EditKind {
             Scalar,
             EnvelopeDrag,
+            FilterDrag,
             RatePattern,
             Performance,
             MatrixTopology,
@@ -117,6 +118,14 @@ mod audition {
                 input: "1.25 kHz",
                 kind: EditKind::Scalar,
                 expected_keys: &["filter1.cutoff"],
+                route_change: false,
+            },
+            Scenario {
+                name: "filter-drag",
+                key: "filter1.cutoff",
+                input: "drag cutoff +0.22 normalized, resonance +0.55",
+                kind: EditKind::FilterDrag,
+                expected_keys: &["filter1.cutoff", "filter1.resonance"],
                 route_change: false,
             },
             Scenario {
@@ -196,6 +205,7 @@ mod audition {
             match kind {
                 EditKind::Scalar => apply_type(&mut session, key, input)?,
                 EditKind::EnvelopeDrag => apply_envelope_drag(&mut session)?,
+                EditKind::FilterDrag => apply_filter_drag(&mut session)?,
                 EditKind::RatePattern => apply_rate_pattern(&mut session)?,
                 EditKind::Performance => apply_performance_grit(&mut session)?,
                 EditKind::MatrixTopology => apply_matrix_topology(&mut session)?,
@@ -302,6 +312,10 @@ mod audition {
                     rollback_exact_envelope_drag(&track)?;
                     println!("{name}.transaction_rollback=exact");
                 }
+                EditKind::FilterDrag => {
+                    rollback_exact_filter_drag(&track)?;
+                    println!("{name}.transaction_rollback=exact");
+                }
                 EditKind::RatePattern => {
                     rollback_exact_rate_pattern(&track)?;
                     println!("{name}.draft_rollback=exact");
@@ -400,6 +414,46 @@ mod audition {
         }
         if session.apply_request(track, 1)?.is_some() {
             return Err("Cancel left a spurious envelope-drag Apply request".into());
+        }
+        Ok(())
+    }
+
+    fn apply_filter_drag(session: &mut SlotEditor) -> Result<(), String> {
+        use rizz_vm::forge::control::ScalarGestureEnd;
+        use rizz_vm::forge::filter::FilterDrag;
+        let mut drag = FilterDrag::begin(session.draft(), 1).ok_or("Missing filter drag")?;
+        drag.change(session.draft_mut(), 0.22, 0.55)
+            .map_err(|e| format!("Drag filter cutoff/resonance: {e}"))?;
+        let end = drag
+            .commit(session.draft_mut())
+            .map_err(|e| format!("Commit filter drag: {e}"))?;
+        if end != (ScalarGestureEnd::Commit { changed: true }) {
+            return Err("Filter drag did not commit a canonical change".into());
+        }
+        Ok(())
+    }
+
+    fn rollback_exact_filter_drag(track: &Track) -> Result<(), String> {
+        use rizz_vm::forge::filter::FilterDrag;
+        let original = track
+            .native_instrument()
+            .ok_or("Missing native instrument")?
+            .patch_json
+            .clone();
+        let mut session = SlotEditor::open(track, 1)?;
+        let mut drag =
+            FilterDrag::begin(session.draft(), 1).ok_or("Missing filter rollback drag")?;
+        drag.change(session.draft_mut(), 0.22, 0.55)
+            .map_err(|e| format!("Rollback probe filter drag: {e}"))?;
+        drag.cancel(session.draft_mut())
+            .map_err(|e| format!("Cancel filter drag: {e}"))?;
+        let original: Value = serde_json::from_str(&original)
+            .map_err(|e| format!("Decode filter-drag rollback opening patch: {e}"))?;
+        if session.draft().patch() != &original {
+            return Err("Cancel did not restore the opening filter-drag patch".into());
+        }
+        if session.apply_request(track, 1)?.is_some() {
+            return Err("Cancel left a spurious filter-drag Apply request".into());
         }
         Ok(())
     }

@@ -1028,3 +1028,113 @@ fn stale_envelope_drag_fails_before_any_partial_mutation() {
     assert!(error.contains("Stale Forge envelope drag control"));
     assert_eq!(d.patch(), &before);
 }
+
+#[test]
+fn filter_response_axis_uses_canonical_log_frequency_and_keys() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    d.set("filter1.cutoff", json!(0.44)).unwrap();
+
+    let response = analysis::Response::read(&d, 1);
+    assert_eq!(analysis::Response::POINTS, 128);
+    assert_eq!(analysis::Response::MIN_HZ, 20.);
+    assert_eq!(analysis::Response::MAX_HZ, 20_000.);
+    assert_eq!(analysis::Response::RATE, 48_000);
+    assert_eq!(analysis::Response::RANGE_DB, 36.);
+    for key in ["filter1.cutoff", "filter2.cutoff"] {
+        let descriptor = V1::get(key).unwrap();
+        assert_eq!(f64::from(descriptor.min), analysis::Response::MIN_HZ);
+        assert_eq!(f64::from(descriptor.max), analysis::Response::MAX_HZ);
+        assert!(matches!(descriptor.taper, Taper::Log));
+    }
+    assert!((response.cutoff_x() - 0.44).abs() < 1e-5);
+    assert!((analysis::Response::frequency_x(20.) - 0.).abs() < 1e-6);
+    assert!((analysis::Response::frequency_x(20_000.) - 1.).abs() < 1e-6);
+    assert!((analysis::Response::frequency_x(1.) - 0.).abs() < 1e-6);
+
+    let keys = filter::FilterKeys::for_filter(2).unwrap();
+    assert_eq!(keys.cutoff, "filter2.cutoff");
+    assert_eq!(keys.resonance, "filter2.resonance");
+    assert_eq!(
+        keys.accessibility_caption(),
+        "cutoff frequency and resonance"
+    );
+    assert!(filter::FilterKeys::for_filter(0).is_none());
+    assert!(filter::FilterDrag::begin(&d, 1).is_some());
+    assert!(
+        filter::FilterDrag::begin(&d, 2).is_none(),
+        "filter2 defaults off, so its flat response has no direct handle"
+    );
+    d.set("filter1.mode", json!("off")).unwrap();
+    assert!(filter::FilterDrag::begin(&d, 1).is_none());
+}
+
+#[test]
+fn filter_drag_applies_cutoff_and_resonance_in_one_revision_and_clamps() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let cutoff = V1::get("filter1.cutoff").unwrap();
+    let baseline_x = cutoff.normalize(1000.).unwrap();
+    let mut drag = filter::FilterDrag::begin(&d, 1).unwrap();
+    let revision = d.edit_revision();
+
+    assert!(drag.change(&mut d, 0.16, 0.5).unwrap());
+    assert_eq!(d.edit_revision(), revision + 1);
+    assert!(
+        (d.value("filter1.cutoff").unwrap().as_f64().unwrap() - (baseline_x + 0.16)).abs() < 1e-9
+    );
+    assert!((d.plain("filter1.resonance").unwrap() - 0.5).abs() < 1e-6);
+    assert_eq!(d.last_touched(), None);
+
+    assert!(drag.change(&mut d, 10., 10.).unwrap());
+    assert_eq!(d.edit_revision(), revision + 2);
+    assert_eq!(d.value("filter1.cutoff"), Some(json!(1.)));
+    assert_eq!(d.value("filter1.resonance"), Some(json!(1.)));
+}
+
+#[test]
+fn filter_drag_exact_reversal_restores_implicit_representation() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let opening = d.patch().clone();
+    let revision = d.edit_revision();
+    let mut drag = filter::FilterDrag::begin(&d, 1).unwrap();
+
+    assert!(drag.change(&mut d, 0.16, 0.5).unwrap());
+    assert!(drag.change(&mut d, 0., 0.).unwrap());
+    assert_eq!(
+        drag.commit(&mut d).unwrap(),
+        control::ScalarGestureEnd::Commit { changed: false }
+    );
+    assert_ne!(d.edit_revision(), revision);
+    assert_eq!(d.patch(), &opening);
+    assert!(d.patch()["set"].get("filter1.cutoff").is_none());
+    assert!(d.patch()["set"].get("filter1.resonance").is_none());
+}
+
+#[test]
+fn filter_drag_cancel_restores_both_scalars_without_unrelated_edits() {
+    let patch = json!({"version":1,"set":{"filter1.cutoff":0.31,"filter1.resonance":0.63}});
+    let mut d = Draft::new(target(), patch).unwrap();
+    let mut drag = filter::FilterDrag::begin(&d, 1).unwrap();
+    d.set_plain("osc1.pos", 0.4).unwrap();
+
+    assert!(drag.change(&mut d, 0.2, -0.3).unwrap());
+    assert_eq!(
+        drag.cancel(&mut d).unwrap(),
+        control::ScalarGestureEnd::Cancel { restored: true }
+    );
+    assert_eq!(d.patch()["set"]["filter1.cutoff"], json!(0.31));
+    assert_eq!(d.patch()["set"]["filter1.resonance"], json!(0.63));
+    assert_eq!(d.plain("osc1.pos"), Some(0.4));
+    assert_eq!(d.last_touched(), Some("osc1.pos"));
+}
+
+#[test]
+fn stale_filter_drag_fails_before_any_partial_mutation() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let mut drag = filter::FilterDrag::begin(&d, 1).unwrap();
+    d.set_plain("filter1.resonance", 0.4).unwrap();
+    let before = d.patch().clone();
+
+    let error = drag.change(&mut d, 0.2, 0.3).unwrap_err();
+    assert!(error.contains("Stale Forge filter drag control"));
+    assert_eq!(d.patch(), &before);
+}
