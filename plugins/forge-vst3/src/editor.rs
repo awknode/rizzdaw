@@ -196,6 +196,7 @@ impl NativeScalarInput {
     }
 }
 
+#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
 fn native_vst_key(key: NativeKey) -> int16 {
     match key {
         NativeKey::Up => VirtualKeyCodes_::KEY_UP as int16,
@@ -205,6 +206,7 @@ fn native_vst_key(key: NativeKey) -> int16 {
     }
 }
 
+#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
 fn native_vst_modifiers(modifiers: NativeKeyModifiers) -> int16 {
     let mut result = 0;
     if modifiers.shift {

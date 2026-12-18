@@ -3,6 +3,7 @@
 //! native child surface with minimal platform-specific placeholder identification.
 
 /// Platform-neutral arrow key identity delivered by a native child surface.
+#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum NativeKey {
     Up,
@@ -14,6 +15,7 @@ pub(crate) enum NativeKey {
 /// Keyboard modifiers needed by the minimal scalar shell. Platform backends
 /// map native modifier bits into this small contract rather than exposing
 /// host-specific key modifiers through the surface layer.
+#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct NativeKeyModifiers {
     pub(crate) shift: bool,
@@ -23,6 +25,7 @@ pub(crate) struct NativeKeyModifiers {
 
 /// Input delivered directly by a native child surface. Host `IPlugView` input
 /// callbacks and platform-native delivery share this semantic contract.
+#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum NativeInputEvent {
     Wheel(f32),
@@ -37,6 +40,7 @@ pub(crate) enum NativeInputEvent {
     FocusLost,
 }
 
+#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
 pub(crate) trait NativeInputHandler: Send + Sync {
     fn handle_native_input(&self, event: NativeInputEvent);
 }
@@ -484,9 +488,7 @@ mod x11 {
                         revents: 0,
                     };
                     let status = unsafe { poll(&mut descriptor, 1, 20) };
-                    if status > 0
-                        && descriptor.revents & (POLLERR | POLLHUP | POLLNVAL) != 0
-                    {
+                    if status > 0 && descriptor.revents & (POLLERR | POLLHUP | POLLNVAL) != 0 {
                         break;
                     }
                     if status < 0 {
