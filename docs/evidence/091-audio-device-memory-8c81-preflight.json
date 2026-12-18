@@ -37,7 +37,7 @@
     },
     {
       "code": "source-effect-evidence",
-      "detail": "missing source-effect evidence: project_transition_preserves_audio_intent, settings_retry_targets_memory",
+      "detail": "missing source-effect evidence: project_transition_preserves_audio_intent, settings_retry_targets_memory, settings_identity_selection_and_missing_visibility, non_destructive_failures_and_pending_edits, explicit_default_clear_semantics",
       "status": "failed"
     },
     {
@@ -47,12 +47,12 @@
     },
     {
       "code": "physical-matrix-complete",
-      "detail": "missing physical rows: explicit_null_project_transition_preserved, fresh_profile_boot_default, no_output_null_warning_retry, replug_recovery_or_retry, retry_output_targets_remembered_device, settings_reflects_remembered_output, settings_retry_restores_without_restart, unflushed_output_memory_project_transition, unplug_during_playback_visible_loss",
+      "detail": "missing physical rows: explicit_apply_default_may_clear_memory, explicit_null_project_transition_preserved, failed_apply_preserves_memory, fresh_profile_boot_default, no_output_null_warning_retry, pending_edits_non_destructive, replug_recovery_or_retry, retry_output_targets_remembered_device, settings_missing_device_choice_visible, settings_reflects_remembered_output, settings_refresh_matches_stable_id_then_name, settings_retry_restores_without_restart, unflushed_output_memory_project_transition, unplug_during_playback_visible_loss",
       "status": "failed"
     }
   ],
   "failed_count": 2,
-  "generated_utc": "2026-12-18T17:43:32Z",
+  "generated_utc": "2026-12-18T18:26:24Z",
   "ok": false,
   "passed_count": 8,
   "profile": "device-recovery",

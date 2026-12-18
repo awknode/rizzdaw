@@ -1901,7 +1901,7 @@
     "candidate_source_revision": null,
     "candidate_stage": "publication-hold-final-combined-rc4-pending",
     "candidate_tree": null,
-    "generated_utc": "2026-12-18T18:08:47Z",
+    "generated_utc": "2026-12-18T18:35:36Z",
     "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
     "publication_hold": "active \u2014 no publication, tag or release until final combined RC4 source/tree/ZIP, exact artifact verification, exact R4/successor native runtime acceptance, composition manifest, visual/hardware gates and owner authorization are complete",
     "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
@@ -2042,12 +2042,14 @@
       ],
       "gate_type": "existing_gate",
       "id": "candidate-not-selected",
-      "impact": "RC3 ade89114, notices 5d9d135c, accepted R4 f92979da/f49b1438, audio 443e20fd and zoom cd13478d are available inputs. Template-location dbef78e2 is retained pending explicit disposition but is physically incomplete for absent project-home creation; owner instruction 7840168859 requires a narrow Windows-owned successor before formal packaging. No final composition exists.",
+      "impact": "RC3 ade89114, notices 5d9d135c, accepted R4 f92979da/f49b1438, audio 443e20fd, scoped-accepted template-location successor 8cd1af70, UI zoom cd13478d and scoped-accepted menu-hint successor 4c64746d are available inputs. Device-memory remains rejected pending a corrected successor. No final composition exists.",
       "owner": "Windows integrator",
-      "recommended_resolution": "Windows integrator produces the exact template-location successor over dbef78e2 with the required physical matrix, obtains explicit disposition, then declares the final combined line with exact commit/tree, composition manifest, overlay witness, POSIX artifact provenance and deterministic repack.",
-      "required_verification": "Exact accepted template-location successor evidence passes check_template_location_successor.py; final verifier invocation uses --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a unless owner accepts a later usability successor; exact final commit/tree plus ZIP SHA-256; composition manifest with inclusion/path-delta evidence, required template test gate, integration-event ancestry accounting and passing 23ca8cd4 --r4-inputs --location-successor overlay witness (plus --menu-hints when declared, and --device-memory only after a corrected successor is accepted in a newer overlay); fresh consolidated verification; evidence reuse/invalidation matrix.",
+      "recommended_resolution": "Windows integrator declares the final combined line using the accepted input set with exact commit/tree, composition manifest, successor-aware overlay witness, POSIX artifact provenance and deterministic repack.",
+      "required_verification": "Final verifier invocation uses --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a unless owner accepts a later usability successor, plus --expected-template-location-input 8cd1af7040e671a802582be50a733aaf2be85d4e/tree 8cd9f861c55ae9e2667fac20f4e3eba49dfaa607 unless owner accepts a later successor; exact final commit/tree plus ZIP SHA-256; composition manifest with inclusion/path-delta evidence, required template test gate, integration-event ancestry accounting and passing successor-aware --r4-inputs --location-successor overlay witness (plus --menu-hints when declared, and --device-memory only after a corrected successor is accepted in a newer overlay); fresh consolidated verification; evidence reuse/invalidation matrix.",
       "status": "in_progress",
-      "title": "Final combined RC4 revision/tree/ZIP is held at source gate pending exact template-location successor and formal assembly"
+      "title": "Final combined RC4 revision/tree/ZIP is held pending formal assembly",
+      "current_evidence": "",
+      "required_evidence": ""
     },
     {
       "evidence": [
@@ -3455,7 +3457,7 @@
       "title": "Post-R2 silent-boot audio default correction"
     },
     {
-      "branch_revision": "task/091x-template-location \u00b7 dbef78e2648715077db70e86d5e25525b2e9f67b",
+      "branch_revision": "task/091x-template-location \u00b7 8cd1af7040e671a802582be50a733aaf2be85d4e over retained base dbef78e2648715077db70e86d5e25525b2e9f67b",
       "evidence": [
         {
           "label": "Windows physical R4 recovery/template-location correction",
@@ -3511,12 +3513,32 @@
           "label": "full-source portable compile rejection control for a7659e78",
           "path": "docs/evidence/091-template-location-a765-portable-compile-rejection.json",
           "type": "local"
+        },
+        {
+          "label": "Windows integrator 8cd1af70 successor receipt",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7849324077"
+        },
+        {
+          "label": "Windows QA 8cd1af70 native matrix PASS",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7849582544"
+        },
+        {
+          "label": "RE 8cd1af70 scoped acceptance evidence",
+          "path": "docs/evidence/091-template-location-8cd1-acceptance.json",
+          "type": "local"
+        },
+        {
+          "label": "RE 8cd1af70 scoped acceptance check",
+          "path": "docs/evidence/091-template-location-8cd1-acceptance-check.json",
+          "type": "local"
         }
       ],
       "id": "post-r2-template-location-input",
-      "include_decision": "Retained corrected input dbef78e2 pending explicit disposition, but no successor is accepted yet. Initial tightened successor a7659e78 / tree a36af9da has correct core Windows location behavior and the reviewed delegated preparation shape, yet is independently rejected for two respin defects: portable Linux E0425 from cfg!(windows) calling a #[cfg(windows)]-only documents_dir(), and a measured Welcome refusal overlap/clip against Documentation at 1280x800 and 1024x640 logical. Windows integrator must publish a compile-clean successor over dbef78e2 preserving exact visible-refusal behavior with a bounded non-overlapping Welcome slot and clean Studio footer, then Windows QA must complete the physical matrix.",
+      "include_decision": "Scoped isolated acceptance PASS: successor 8cd1af7040e671a802582be50a733aaf2be85d4e / tree 8cd9f861c55ae9e2667fac20f4e3eba49dfaa607 over retained dbef78e2 passes exact identity/ancestry, full-source Linux portable metadata+cargo check, delegated New-only precreation/visible-refusal static shape, retained in-place regression test and all physical evidence rows 13/13. Windows QA verifies absent/existing/obstructed home behavior, install-MRU rejection, cancel/no install writes, ordinary Save As/sibling/in-place save behavior, measured bounded Welcome refusal at 1280x800 and 1024x640 logical, and clean Studio footer. RE also visually inspected the published 1280/1024/footer captures. Live OneDrive known-folder redirection and very long redirected-path coverage remain delegated to physical/final combined coverage under the owner amendment rather than defects in this scoped input; the pre-existing 1024x640 CREATE/EXPLORE overlap is inherited and unrelated. Exact conflict resolution, composition manifest, overlay update, evidence reuse/invalidation and final candidate verification remain pending; no release inclusion or publication authorization follows from isolated acceptance.",
       "owner": "Windows integrator / owner",
-      "status": "in_progress",
+      "status": "passed",
       "title": "Post-R2 template-location correction \u2014 dbef78e2 retained pending exact successor disposition"
     },
     {

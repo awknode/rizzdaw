@@ -29,8 +29,13 @@ PROFILES = {
             "unflushed_output_memory_project_transition": {"witness"},
             "settings_reflects_remembered_output": {"witness"},
             "retry_output_targets_remembered_device": {"observed_output"},
+            "settings_missing_device_choice_visible": {"witness"},
+            "settings_refresh_matches_stable_id_then_name": {"witness"},
+            "failed_apply_preserves_memory": {"witness"},
+            "explicit_apply_default_may_clear_memory": {"witness"},
+            "pending_edits_non_destructive": {"witness"},
         },
-        "effects": ("apply_persists_device_identity", "boot_remembered_default_null_order", "fallback_warning_retry", "no_audio_thread_io", "project_transition_preserves_audio_intent", "settings_retry_targets_memory"),
+        "effects": ("apply_persists_device_identity", "boot_remembered_default_null_order", "fallback_warning_retry", "no_audio_thread_io", "project_transition_preserves_audio_intent", "settings_retry_targets_memory", "settings_identity_selection_and_missing_visibility", "non_destructive_failures_and_pending_edits", "explicit_default_clear_semantics"),
     },
     "help-f12": {
         "rows": {

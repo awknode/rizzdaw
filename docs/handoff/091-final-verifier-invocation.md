@@ -12,7 +12,7 @@ Publication remains on HOLD. This file is the Release Engineering invocation con
 - Windows integrator composition manifest: `<COMPOSITION_MANIFEST>`
 - frozen three-event sender log: `<PRIVATE_SENDER_LOG>`; receiver log: `<PRIVATE_RECEIPT_JSON>`; independently declared verification scope: `<DECLARED_VERIFICATION_SCOPE>`; approved private route: `<APPROVED_PRIVATE_ROUTE>`
 - accepted usability input: `f92979da49343cd9c739439d4b2fa7e89d178b4a` unless owner explicitly accepts a later successor
-- explicitly accepted template-location input/tree: `<TEMPLATE_LOCATION_INPUT>` / `<TEMPLATE_LOCATION_TREE>`; retain `dbef78e2648715077db70e86d5e25525b2e9f67b` until owner disposition
+- currently accepted template-location input/tree: `8cd1af7040e671a802582be50a733aaf2be85d4e` / `8cd9f861c55ae9e2667fac20f4e3eba49dfaa607` unless owner accepts a later successor; retained base `dbef78e2648715077db70e86d5e25525b2e9f67b` remains part of input accounting
 - revision-scoped inventories: `<ROOT_INVENTORY>`, `<RUNE_INVENTORY>`, `<GIT_SOURCE_REVIEW>`
 - released 0.9.0 CLI: `<OLD_CLI>` and upgrade fixture `<UPGRADE_PROJECT>`
 - packaging variant, expected `release` unless integrator/owner declares otherwise
@@ -67,7 +67,7 @@ python3 -B <CHECK_091_OVERLAY_PY> \
   > <OUT>/overlay-witness.json
 ```
 
-`<CHECK_091_OVERLAY_PY>` must be exact `23ca8cd44ab9edddb1097e459dcffd70b8cd0532` / tree `475f8840e48f8d8b784b0d962c97d470b912bee7` `docs/handoff/check_091_overlay.py` content. Historical `c7baa239` does not cover the location-successor effect, `459c0d22` does not bind both afternoon respin surfaces, and `6e0dcf74` does not bind menu-hints. Include `--menu-hints` only when the final composition explicitly declares menu-hint input `4c64746d148d4c53938509aa19226f5394ba756c` / tree `e442fe27362400b12a24d6fe49dea1a48f9453a9` (or an owner-accepted successor reflected in a newer overlay). Do not use rejected device-memory `8c81d2f6` as a final input: in exact `23ca8cd4` it is diagnostic-only and always fails admission; include `--device-memory` only after a separate corrected successor is accepted and reflected in a newer overlay. The witness must report all required input ancestors true and zero mismatches.
+`<CHECK_091_OVERLAY_PY>` currently starts from exact `23ca8cd44ab9edddb1097e459dcffd70b8cd0532` / tree `475f8840e48f8d8b784b0d962c97d470b912bee7`, but that revision predates accepted successor `8cd1af70` and rejects its narrow extra `art.rs`/`session.rs` deltas. Linux must publish a successor-aware overlay revision that explicitly admits the reviewed `a7659e78 -> 8cd1af70` four-file delta while retaining all prior input/ancestor controls; the final invocation must pin that newer exact revision/tree once published. Historical `c7baa239` does not cover the location-successor effect, `459c0d22` does not bind both afternoon respin surfaces, and `6e0dcf74` does not bind menu-hints. Include `--menu-hints` only when the final composition explicitly declares menu-hint input `4c64746d148d4c53938509aa19226f5394ba756c` / tree `e442fe27362400b12a24d6fe49dea1a48f9453a9` (or an owner-accepted successor reflected in a newer overlay). Do not use rejected device-memory `8c81d2f6` as a final input: in exact `23ca8cd4` it is diagnostic-only and always fails admission; include `--device-memory` only after a separate corrected successor is accepted and reflected in a newer overlay. The witness must report all required input ancestors true and zero mismatches.
 
 ## 3. Raw archive and deterministic repack
 
