@@ -32,6 +32,14 @@
     {
       "command": "python3 -B docs/handoff/check_archive_integrity.py /tmp/forge-dist-preflight/Forge-vst3.zip",
       "result": "9 passed, 0 failed"
+    },
+    {
+      "command": "python3 -B docs/handoff/check_forge_package.py --zip /tmp/forge-dist-preflight/Forge-vst3.zip --matrix /home/ubuntu/repos/rizzdawforge-preflight/plugins/forge-vst3/fixtures/portable-state/matrix.json --fixture-root /home/ubuntu/repos/rizzdawforge-preflight/plugins/forge-vst3/fixtures/portable-state --expected-source-revision 92f1b6313ce53daa47f5bf16d91a731f4e9f233e --json docs/evidence/forge-package-check-92f1b631.json",
+      "result": "18 passed, 0 failed"
+    },
+    {
+      "command": "python3 -B docs/handoff/check_forge_package.py --zip /tmp/forge-dist-preflight/Forge-vst3.zip --expected-source-revision 0000000000000000000000000000000000000000",
+      "result": "negative control exit 1; forge-source-commit-binding failed as expected"
     }
   ],
   "gaps": [
@@ -65,6 +73,15 @@
     ],
     "sha256": "7db3032cd60f4a254f3c4f1dbe5f0245f258d3aa57efff7e504bc77ea26b3eb8",
     "source": "cargo_about_generate"
+  },
+  "package_fixture_validation": {
+    "cross_version_pairs": 176,
+    "negative_cases": 15,
+    "positive_cases": 352,
+    "report": "docs/evidence/forge-package-check-92f1b631.json",
+    "report_sha256": "e92b0e4ecf6af516404b074706014306a5aec77c6f9a4079aa2ca45057b68afa",
+    "result": "18 passed, 0 failed",
+    "scope": "standalone package manifest/module/notices/archive plus portable-state matrix counts, fixture file hashes, cross-version pair consistency, recipe identities and preset references"
   },
   "recommendation": "Plugin agent/integrator should decide whether deterministic package output is required; if so normalize or exclude generated timestamps and archive metadata before distribution acceptance.",
   "reproducibility": {

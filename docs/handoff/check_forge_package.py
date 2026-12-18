@@ -1,0 +1,253 @@
+"""Validate standalone Forge VST3 package structure and portable-state fixtures.
+
+Python 3.10+. This is Release Engineering preflight/acceptance automation; it
+does not claim host compatibility, signing, notarization or audio parity.
+"""
+
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+TOOL = "check_forge_package"
+SCRIPT_DIR = Path(__file__).resolve().parent
+HEX40 = re.compile(r"^[0-9a-f]{40}$")
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+EXPECTED_COUNTS = {
+    "cross_version_pairs": 176,
+    "negative_cases": 15,
+    "positive_cases": 352,
+    "presets": 128,
+    "recipe_identities": 48,
+}
+NOTICE_NAMES = ("blake3", "rustfft", "serde_json", "vst3")
+REQUIRED_PACKAGE_FILES = {
+    "manifest.json",
+    "THIRD_PARTY_LICENSES.md",
+    "LICENSE-APACHE",
+    "LICENSE-MIT",
+    "README.txt",
+}
+CLASS_ID = "52495a5a464f52474553594e00000001"
+
+
+def add(checks, code, passed, detail):
+    checks.append({"code": code, "detail": detail, "status": "passed" if passed else "failed"})
+    return passed
+
+
+def sha256_bytes(payload):
+    return hashlib.sha256(payload).hexdigest()
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def read_json_file(path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def archive_integrity(zip_path):
+    with tempfile.TemporaryDirectory() as tmp:
+        report_path = Path(tmp) / "archive.json"
+        result = subprocess.run(
+            [sys.executable, "-B", str(SCRIPT_DIR / "check_archive_integrity.py"), str(zip_path), "--json", str(report_path)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        report = read_json_file(report_path) or {}
+        return result.returncode == 0 and bool(report.get("ok")), result.stdout.strip()
+
+
+def validate_zip(zip_path, expected_revision, checks):
+    ok = True
+    if not zip_path or not zip_path.is_file():
+        return add(checks, "forge-package-zip-readable", False, f"ZIP is not a file: {zip_path}")
+    archive_ok, detail = archive_integrity(zip_path)
+    ok &= add(checks, "forge-archive-integrity", archive_ok,
+              "raw archive member validation passes" if archive_ok else detail)
+    try:
+        archive = zipfile.ZipFile(zip_path)
+    except (OSError, zipfile.BadZipFile) as error:
+        return add(checks, "forge-package-zip-readable", False, f"cannot read ZIP: {error}")
+    with archive:
+        names = set(archive.namelist())
+        ok &= add(checks, "forge-package-zip-readable", True, f"ZIP has {len(names)} entries")
+        missing = REQUIRED_PACKAGE_FILES - names
+        ok &= add(checks, "forge-package-required-files", not missing,
+                  "required package metadata/license files are present" if not missing else "missing: " + ", ".join(sorted(missing)))
+        try:
+            manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+        except (KeyError, UnicodeDecodeError, json.JSONDecodeError):
+            manifest = None
+        ok &= add(checks, "forge-manifest-readable", isinstance(manifest, dict), "manifest.json is valid JSON")
+        if not isinstance(manifest, dict):
+            return False
+        commit = manifest.get("source_commit")
+        ok &= add(checks, "forge-source-commit-binding", commit == expected_revision,
+                  f"manifest source commit is {commit}")
+        ok &= add(checks, "forge-vst3-class-id", manifest.get("vst3_class_id") == CLASS_ID,
+                  "manifest carries the expected VST3 class ID")
+        modules = manifest.get("modules") if isinstance(manifest.get("modules"), dict) else {}
+        ok &= add(checks, "forge-modules-present", bool(modules), f"manifest declares {len(modules)} module(s)")
+        module_rows_ok = True
+        module_payloads_ok = True
+        for platform, row in modules.items():
+            if not isinstance(row, dict):
+                module_rows_ok = False
+                continue
+            bundle_path = row.get("bundle_path")
+            digest = row.get("sha256")
+            size = row.get("bytes")
+            if (platform not in {"linux", "windows"} or not isinstance(bundle_path, str)
+                    or bundle_path.startswith("/") or ".." in Path(bundle_path).parts
+                    or not HEX64.fullmatch(str(digest or "")) or not isinstance(size, int) or size <= 0):
+                module_rows_ok = False
+                continue
+            archive_member = "Forge.vst3/" + bundle_path
+            if archive_member not in names:
+                module_payloads_ok = False
+                continue
+            payload = archive.read(archive_member)
+            if len(payload) != size or sha256_bytes(payload) != digest:
+                module_payloads_ok = False
+        ok &= add(checks, "forge-module-manifest-rows", module_rows_ok,
+                  "module rows declare supported platforms, portable bundle paths, sizes and hashes")
+        ok &= add(checks, "forge-module-payloads-match", module_payloads_ok,
+                  "archived module payload bytes match manifest hashes and sizes")
+        try:
+            notices = archive.read("THIRD_PARTY_LICENSES.md").decode("utf-8")
+        except (KeyError, UnicodeDecodeError):
+            notices = ""
+        missing_notices = [name for name in NOTICE_NAMES if not re.search(rf"`?{re.escape(name)} [0-9]", notices)]
+        ok &= add(checks, "forge-required-notices", not missing_notices,
+                  "required dependency notice rows are present" if not missing_notices else "missing: " + ", ".join(missing_notices))
+        validation = manifest.get("validation") if isinstance(manifest.get("validation"), dict) else {}
+        status = validation.get("status")
+        validation_ok = status in {"not_supplied", "caller_supplied"}
+        if status == "caller_supplied":
+            validation_ok = validation.get("source_commit_matches_package") is True and validation.get("report_source_commit") == expected_revision
+        ok &= add(checks, "forge-validation-evidence-binding", validation_ok,
+                  f"validation status is {status}; caller-supplied reports must bind to the package source commit")
+    return ok
+
+
+def validate_matrix(matrix_path, fixture_root, checks):
+    ok = True
+    matrix = read_json_file(matrix_path) if matrix_path else None
+    ok &= add(checks, "forge-matrix-readable", isinstance(matrix, dict), "portable-state matrix JSON is readable")
+    if not isinstance(matrix, dict):
+        return False
+    counts = matrix.get("counts") if isinstance(matrix.get("counts"), dict) else {}
+    counts_ok = all(counts.get(key) == value for key, value in EXPECTED_COUNTS.items())
+    ok &= add(checks, "forge-matrix-count-contract", counts_ok,
+              "matrix declares 352 positive, 15 negative, 176 cross-version pairs, 128 presets and 48 recipe identities")
+    positive = matrix.get("positive_cases") if isinstance(matrix.get("positive_cases"), list) else []
+    negative = matrix.get("negative_cases") if isinstance(matrix.get("negative_cases"), list) else []
+    pairs = matrix.get("cross_version_pairs") if isinstance(matrix.get("cross_version_pairs"), list) else []
+    recipes = matrix.get("recipe_identities") if isinstance(matrix.get("recipe_identities"), list) else []
+    presets = matrix.get("preset_references") if isinstance(matrix.get("preset_references"), list) else []
+    lengths_ok = (len(positive) == EXPECTED_COUNTS["positive_cases"] and len(negative) == EXPECTED_COUNTS["negative_cases"]
+                  and len(pairs) == EXPECTED_COUNTS["cross_version_pairs"] and len(recipes) == EXPECTED_COUNTS["recipe_identities"]
+                  and len(presets) == EXPECTED_COUNTS["presets"])
+    ok &= add(checks, "forge-matrix-row-counts", lengths_ok, "matrix row counts match the declared fixture contract")
+
+    fixture_rows_ok = True
+    if fixture_root and fixture_root.is_dir():
+        for row in positive + negative:
+            if not isinstance(row, dict):
+                fixture_rows_ok = False
+                continue
+            rel = row.get("file")
+            rel_path = Path(rel) if isinstance(rel, str) else None
+            safe_relative = rel_path is not None and not rel_path.is_absolute() and ".." not in rel_path.parts
+            path = fixture_root / rel_path if safe_relative else None
+            if not path or not path.is_file() or path.stat().st_size != row.get("bytes") or sha256_file(path) != row.get("sha256"):
+                fixture_rows_ok = False
+    else:
+        fixture_rows_ok = False
+    ok &= add(checks, "forge-fixture-file-hashes", fixture_rows_ok,
+              "every positive and negative fixture file exists with matrix-recorded bytes and SHA-256")
+
+    by_id = {row.get("id"): row for row in positive if isinstance(row, dict)}
+    pairs_ok = True
+    for pair in pairs:
+        if not isinstance(pair, dict):
+            pairs_ok = False
+            continue
+        exact = by_id.get(pair.get("exact"))
+        legacy = by_id.get(pair.get("legacy"))
+        if not exact or not legacy or exact.get("params_sha256") != pair.get("shared_params_sha256") or legacy.get("params_sha256") != pair.get("shared_params_sha256") or exact.get("patch_sha256") != pair.get("shared_patch_sha256") or legacy.get("patch_sha256") != pair.get("shared_patch_sha256"):
+            pairs_ok = False
+    ok &= add(checks, "forge-cross-version-pairs", pairs_ok,
+              "every cross-version pair references exact/legacy fixtures with matching parameter and patch hashes")
+    recipes_ok = (len({row.get("index") for row in recipes if isinstance(row, dict)}) == 48
+                  and len({row.get("name") for row in recipes if isinstance(row, dict)}) == 48
+                  and all(isinstance(row, dict) and isinstance(row.get("revision"), int) and row["revision"] > 0
+                          and isinstance(row.get("catalog_version"), int) and row["catalog_version"] > 0 for row in recipes))
+    ok &= add(checks, "forge-recipe-identities", recipes_ok,
+              "48 unique nonzero immutable recipe identities are declared")
+    presets_ok = (len({row.get("index") for row in presets if isinstance(row, dict)}) == 128
+                  and len({row.get("name") for row in presets if isinstance(row, dict)}) == 128
+                  and all(isinstance(row, dict) and HEX64.fullmatch(str(row.get("patch_sha256", ""))) for row in presets))
+    ok &= add(checks, "forge-preset-references", presets_ok,
+              "128 unique factory preset references carry patch hashes")
+    return ok
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--zip", type=Path, help="standalone Forge package ZIP")
+    parser.add_argument("--matrix", type=Path, help="portable-state matrix.json")
+    parser.add_argument("--fixture-root", type=Path, help="portable-state fixture root containing states/")
+    parser.add_argument("--expected-source-revision", required=True)
+    parser.add_argument("--json", type=Path)
+    args = parser.parse_args()
+    if not HEX40.fullmatch(args.expected_source_revision):
+        print("ERROR: --expected-source-revision must be a full lowercase commit", file=sys.stderr)
+        return 2
+    if not args.zip and not args.matrix:
+        print("ERROR: supply --zip and/or --matrix", file=sys.stderr)
+        return 2
+    checks = []
+    ok = True
+    if args.zip:
+        ok &= validate_zip(args.zip, args.expected_source_revision, checks)
+    if args.matrix:
+        ok &= validate_matrix(args.matrix, args.fixture_root, checks)
+    report = {
+        "schema_version": 1,
+        "tool": TOOL,
+        "generated_utc": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "expected_source_revision": args.expected_source_revision,
+        "checks": checks,
+        "passed_count": sum(1 for row in checks if row["status"] == "passed"),
+        "failed_count": sum(1 for row in checks if row["status"] == "failed"),
+        "ok": ok,
+    }
+    if args.json:
+        args.json.parent.mkdir(parents=True, exist_ok=True)
+        args.json.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    for row in checks:
+        print(("PASS" if row["status"] == "passed" else "FAIL") + f" {row['code']}: {row['detail']}")
+    print(f"forge-package: {report['passed_count']} passed, {report['failed_count']} failed")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
