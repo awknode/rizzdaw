@@ -1095,6 +1095,61 @@ fn preset_search_matches_metadata_tokens() {
 }
 
 #[test]
+fn preset_row_metadata_activates_factory_choice() {
+    let draft = fixture();
+    let presets: Vec<_> = rizz_dsp::forge::presets::ALL
+        .iter()
+        .filter(|preset| preset.bank == "Wobble")
+        .take(3)
+        .map(|factory| Preset {
+            name: factory.name.into(),
+            patch: serde_json::from_str(&factory.patch_json()).unwrap(),
+            mappings: vec![],
+        })
+        .collect();
+    let waveform = [0., 1., -1., 0.];
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 720.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        waveform: &waveform,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    h.get_by_label("Choose preset").click();
+    h.run_steps(4);
+    let row = h.get_by_label("Flood Lock").rect();
+    let pos = pos2(row.right() - 8., row.center().y);
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(4);
+    assert_eq!(h.state().1.name(), "Flood Lock");
+}
+
+#[test]
 fn preset_search_and_keyboard_step_work_at_high_dpi() {
     for pixels_per_point in [1., 2.] {
         let draft = fixture();

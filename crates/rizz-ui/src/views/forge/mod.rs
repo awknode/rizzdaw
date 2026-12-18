@@ -398,39 +398,29 @@ impl Editor {
                         .selected_text(title)
                         .show_ui(ui, |ui| {
                             for (row, preset) in matches.iter().enumerate() {
-                                ui.horizontal_wrapped(|ui| {
-                                    let summary = factory_preset_summary(&preset.name);
-                                    let help = match &summary {
-                                        Some(summary) => format!(
-                                            "Replace the local draft with {}. Factory metadata: {summary}.",
-                                            preset.name
-                                        ),
-                                        None => format!(
-                                            "Replace the local draft with {}.",
-                                            preset.name
-                                        ),
-                                    };
-                                    let choice = describe(
-                                        ui.selectable_label(
-                                            preset.name == draft.name(),
-                                            &preset.name,
-                                        ),
-                                        &preset.name,
-                                        &help,
-                                    );
-                                    if choice.clicked() {
-                                        self.error = self
-                                            .browser
-                                            .choose_match(draft, inputs.presets, row)
-                                            .err();
-                                    }
-                                    if let Some(summary) = summary {
-                                        ui.colored_label(
-                                            theme::TEXT_DIM,
-                                            RichText::new(summary).small(),
-                                        );
-                                    }
-                                });
+                                let summary = factory_preset_summary(&preset.name);
+                                let help = match &summary {
+                                    Some(summary) => format!(
+                                        "Replace the local draft with {}. Factory metadata: {summary}.",
+                                        preset.name
+                                    ),
+                                    None => format!(
+                                        "Replace the local draft with {}.",
+                                        preset.name
+                                    ),
+                                };
+                                let row_text = preset_row_text(&preset.name, summary.as_deref());
+                                let choice = describe(
+                                    ui.selectable_label(preset.name == draft.name(), row_text),
+                                    &preset.name,
+                                    &help,
+                                );
+                                if choice.clicked() {
+                                    self.error = self
+                                        .browser
+                                        .choose_match(draft, inputs.presets, row)
+                                        .err();
+                                }
                             }
                         })
                         .response;
@@ -713,6 +703,29 @@ impl Editor {
 
 // Structural editors have no scalar descriptor of their own. Keep the
 // associated registry help and add the local action's consequence.
+
+fn preset_row_text(name: &str, summary: Option<&str>) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let name_format = egui::TextFormat {
+        font_id: theme::body(14.),
+        color: theme::TEXT,
+        ..Default::default()
+    };
+    job.append(name, 0., name_format.clone());
+    if let Some(summary) = summary {
+        job.append("  ", 0., name_format);
+        job.append(
+            summary,
+            0.,
+            egui::TextFormat {
+                font_id: theme::body(11.5),
+                color: theme::TEXT_DIM,
+                ..Default::default()
+            },
+        );
+    }
+    job
+}
 
 fn factory_preset_summary(name: &str) -> Option<String> {
     let preset = rizz_dsp::forge::presets::find(name)?;
