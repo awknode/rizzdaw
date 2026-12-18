@@ -115,11 +115,24 @@ unsafe fn stereo_output(data: &mut ProcessData) -> Option<(*mut f32, *mut f32)> 
     (!pair[0].is_null() && !pair[1].is_null() && pair[0] != pair[1]).then_some((pair[0], pair[1]))
 }
 
+fn process_context_flags_to_ffi(flags: IProcessContextRequirements_::Flags) -> u32 {
+    #[cfg(target_os = "windows")]
+    {
+        flags as u32
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        flags
+    }
+}
+
 impl IProcessContextRequirementsTrait for Plugin {
     unsafe fn getProcessContextRequirements(&self) -> u32 {
-        IProcessContextRequirements_::Flags_::kNeedProjectTimeMusic
-            | IProcessContextRequirements_::Flags_::kNeedTempo
-            | IProcessContextRequirements_::Flags_::kNeedTransportState
+        process_context_flags_to_ffi(
+            IProcessContextRequirements_::Flags_::kNeedProjectTimeMusic
+                | IProcessContextRequirements_::Flags_::kNeedTempo
+                | IProcessContextRequirements_::Flags_::kNeedTransportState,
+        )
     }
 }
 
