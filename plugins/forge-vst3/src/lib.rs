@@ -89,12 +89,20 @@ fn ascii<const N: usize>(s: &str) -> [char8; N] {
     buf
 }
 
-fn wide(s: &str) -> String128 {
-    let mut buf = [0; 128];
-    for (dst, unit) in buf.iter_mut().take(127).zip(s.encode_utf16()) {
+fn wide_array<const N: usize>(s: &str) -> [char16; N] {
+    let mut buf = [0; N];
+    for (dst, unit) in buf
+        .iter_mut()
+        .take(N.saturating_sub(1))
+        .zip(s.encode_utf16())
+    {
         *dst = unit;
     }
     buf
+}
+
+fn wide(s: &str) -> String128 {
+    wide_array(s)
 }
 
 struct Plugin {
@@ -667,7 +675,7 @@ impl IMidiMappingTrait for Plugin {
 struct Factory;
 
 impl Class for Factory {
-    type Interfaces = (IPluginFactory2,);
+    type Interfaces = (IPluginFactory3,);
 }
 
 impl IPluginFactoryTrait for Factory {
@@ -680,7 +688,7 @@ impl IPluginFactoryTrait for Factory {
                 vendor: ascii("RizzDAW"),
                 url: ascii("https://github.com/mojomast/rizzdaw"),
                 email: ascii(""),
-                flags: 0,
+                flags: PFactoryInfo_::FactoryFlags_::kUnicode as i32,
             })
         };
         kResultOk
@@ -749,6 +757,34 @@ impl IPluginFactory2Trait for Factory {
                 sdkVersion: ascii("VST 3.8.0"),
             })
         };
+        kResultOk
+    }
+}
+
+impl IPluginFactory3Trait for Factory {
+    unsafe fn getClassInfoUnicode(&self, index: i32, info: *mut PClassInfoW) -> tresult {
+        if index != 0 || info.is_null() {
+            return kInvalidArgument;
+        }
+        unsafe {
+            info.write(PClassInfoW {
+                cid: CLASS_ID,
+                cardinality: i32::MAX,
+                category: ascii("Audio Module Class"),
+                name: wide_array("Forge"),
+                classFlags: 0,
+                subCategories: ascii("Instrument|Synth"),
+                vendor: wide_array("RizzDAW"),
+                version: wide_array(env!("CARGO_PKG_VERSION")),
+                sdkVersion: wide_array("VST 3.8.0"),
+            })
+        };
+        kResultOk
+    }
+
+    unsafe fn setHostContext(&self, _: *mut FUnknown) -> tresult {
+        // Forge does not need host run-loop or application services at module
+        // scope. Accepting the context is explicit rather than an error.
         kResultOk
     }
 }

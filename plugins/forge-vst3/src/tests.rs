@@ -1233,12 +1233,16 @@ fn stereo_bits(stereo: &(Vec<f32>, Vec<f32>)) -> (Vec<u32>, Vec<u32>) {
     )
 }
 
-fn wide_text(text: &String128) -> String {
+fn utf16_text(text: &[u16]) -> String {
     let len = text
         .iter()
         .position(|&unit| unit == 0)
         .unwrap_or(text.len());
     String::from_utf16_lossy(&text[..len])
+}
+
+fn wide_text(text: &String128) -> String {
+    utf16_text(text)
 }
 
 #[test]
@@ -1276,15 +1280,34 @@ fn factory_patch_expands_and_exposes_live_values() {
 #[test]
 fn factory_bus_mapping_and_parameter_contracts() {
     unsafe {
-        let factory = ComPtr::from_raw(GetPluginFactory())
-            .unwrap()
-            .cast::<IPluginFactory2>()
-            .unwrap();
+        let base_factory = ComPtr::from_raw(GetPluginFactory()).unwrap();
+        let factory = base_factory.cast::<IPluginFactory2>().unwrap();
+        let factory3 = base_factory.cast::<IPluginFactory3>().unwrap();
+        let mut factory_info: PFactoryInfo = zeroed();
+        assert_eq!(factory.getFactoryInfo(&mut factory_info), kResultOk);
+        assert_ne!(
+            factory_info.flags & PFactoryInfo_::FactoryFlags_::kUnicode as i32,
+            0
+        );
         assert_eq!(factory.countClasses(), 1);
         let mut class: PClassInfo2 = zeroed();
         assert_eq!(factory.getClassInfo2(0, &mut class), kResultOk);
         assert_eq!(class.subCategories, ascii("Instrument|Synth"));
         assert_eq!(class.cid, CLASS_ID);
+        let mut unicode: PClassInfoW = zeroed();
+        assert_eq!(factory3.getClassInfoUnicode(0, &mut unicode), kResultOk);
+        assert_eq!(unicode.cid, CLASS_ID);
+        assert_eq!(unicode.category, ascii("Audio Module Class"));
+        assert_eq!(unicode.subCategories, ascii("Instrument|Synth"));
+        assert_eq!(utf16_text(&unicode.name), "Forge");
+        assert_eq!(utf16_text(&unicode.vendor), "RizzDAW");
+        assert_eq!(utf16_text(&unicode.version), env!("CARGO_PKG_VERSION"));
+        assert_eq!(utf16_text(&unicode.sdkVersion), "VST 3.8.0");
+        assert_eq!(factory3.setHostContext(null_mut()), kResultOk);
+        assert_eq!(
+            factory3.getClassInfoUnicode(1, &mut unicode),
+            kInvalidArgument
+        );
         let c = instance();
         assert_eq!(c.getBusCount(AUDIO, INPUT), 0);
         assert_eq!(c.getBusCount(AUDIO, OUTPUT), 1);

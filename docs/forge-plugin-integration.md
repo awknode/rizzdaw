@@ -230,7 +230,7 @@ host-boundary representation difference and the conversion is tested.
 
 Implemented and covered by the embedded host harness:
 
-- loadable factory metadata and stable class ID;
+- loadable Unicode-aware `IPluginFactory3` factory metadata and stable class ID;
 - stereo output, event input and instrument category metadata;
 - actual built `.so` loading through `GetPluginFactory`;
 - crash-isolated native-host scan identifying one stereo instrument class;
