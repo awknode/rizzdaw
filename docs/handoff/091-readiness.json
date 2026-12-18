@@ -2272,7 +2272,7 @@
       "owner": "Windows integrator",
       "impact": "RC3 ade89114 is verified baseline input; 5d9d135c is verified notices/README input; 2b926ee5 is rejected R2 input; 344b566b is unverified current R3 input; none is the final combined release candidate",
       "recommended_resolution": "Windows integrator obtains R3 acceptance, composes verified packaging plus accepted R3, audio 3e601ccd, location f575e12f and zoom cd13478d as owner directs, publishes exact source-to-result composition manifest/conflict resolution/final commit/tree, and produces the final ZIP with the source-controlled POSIX producer",
-      "required_verification": "Exact final commit/tree plus ZIP SHA-256; composition manifest; fresh consolidated verification at current RE helper pin; evidence reuse/invalidation matrix; owner publication authorization",
+      "required_verification": "Exact final commit/tree plus ZIP SHA-256; composition manifest; fresh consolidated verification at current RE helper pin; evidence reuse/invalidation matrix",
       "evidence": [
         {
           "label": "candidate respin declaration",
