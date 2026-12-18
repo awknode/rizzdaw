@@ -39,7 +39,7 @@ def main():
     parser.add_argument("root", type=Path, help="extracted package root")
     parser.add_argument("--source-revision", required=True, help="exact 40-hex packaged source commit")
     parser.add_argument("--source-tree", required=True, help="exact 40-hex packaged source tree")
-    parser.add_argument("--commit-date", required=True, help="exact `git show -s --format=%cI` commit date")
+    parser.add_argument("--commit-date", required=True, help="exact `git show -s --format=%%cI` commit date")
     parser.add_argument("--variant", required=True, help="packaging -Variant value")
     parser.add_argument("--json", type=Path, help="write machine-readable result")
     args = parser.parse_args()
