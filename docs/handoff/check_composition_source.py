@@ -99,6 +99,20 @@ def bounded_welcome_notice_shape(welcome):
     return "fn wrap_notice" in welcome and 'key("welcome-notice")' in welcome
 
 
+def device_memory_semantics_shape(settings):
+    retry = function_region(settings, "fn retry")
+    explicit_default = ("AudioSettings::default" in retry or "Default::default" in retry
+                        or all(token in retry for token in (
+                            "device_id: None", "device_name: None", "sample_rate: None", "buffer_size: None")))
+    default_retry = bool(retry) and "configure_output" in retry and explicit_default
+    plain_default_includes_name = ".device_name.is_none()" in settings or "device_name.is_none()" in settings
+    resolve = function_region(settings, "fn resolve")
+    guard = re.search(r"let\s+Some\(id\)\s*=\s*self\.sel_id\.clone\(\)\s*else", resolve)
+    name_pos = resolve.find("sel_name")
+    name_can_reanchor_before_id_guard = bool(resolve) and name_pos >= 0 and (guard is None or name_pos < guard.start())
+    return default_retry and plain_default_includes_name and name_can_reanchor_before_id_guard
+
+
 def opens_selected_checkpoint(content):
     if content is None:
         return False
@@ -539,8 +553,9 @@ def main():
                         and "audio_sample_rate" in layout and "audio_buffer_size" in layout
                         and "configure_output" in studio and "audio_device_id" in settings
                         and "audio_device_name" in settings)
-        ok &= add(checks, "device-memory-source-effects", memory_shape,
-                  "remembered output identity/rate/buffer fields, boot reconfiguration and Settings persistence hooks are present; corrected intent-preservation behavior still requires runtime evidence")
+        semantic_shape = memory_shape and device_memory_semantics_shape(settings)
+        ok &= add(checks, "device-memory-source-effects", semantic_shape,
+                  "remembered output identity/rate/buffer fields, boot reconfiguration, Settings persistence hooks, no-memory Retry default-output semantics, device-name default classification and name-only re-anchoring are present; runtime evidence remains mandatory")
     if expected_menu_hint:
         hint_shape = (menus is not None and "fn hint_layout" in menus and "item.shortcut" in menus
                       and "every_menu_label_fits_before_its_shortcut_column" in menus)

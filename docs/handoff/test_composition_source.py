@@ -68,7 +68,29 @@ def main():
     expect("successor-missing-retry-guidance-rejected", not module.successor_preparation_shape(preparation.replace(" — free the path or fix its permissions, then try again", "")))
     expect("bounded-welcome-notice-shape", module.bounded_welcome_notice_shape('fn wrap_notice(){} el().key("welcome-notice")'))
     expect("unbounded-welcome-notice-rejected", not module.bounded_welcome_notice_shape('el().key("welcome-notice")'))
-    print("composition-source helper fixtures: 32 passed")
+    corrected_device_memory = """fn resolve(&mut self) {
+        self.absent = None;
+        if self.sel_id.is_none() && let Some(name) = self.sel_name.clone()
+            && let Some(d) = self.devices.iter().find(|d| d.name == name)
+        {
+            self.sel_id = Some(d.id.clone());
+        }
+        let Some(id) = self.sel_id.clone() else { return; };
+    }
+    fn retry(s: &mut Studio) {
+        let request = if remembered { Some(memory) } else { Some(AudioSettings::default()) };
+        s.song.ctl.configure_output(request);
+    }
+    fn apply(s: &mut Studio) {
+        let plain_default = req.device_id.is_none() && req.device_name.is_none() && req.sample_rate.is_none() && req.buffer_size.is_none();
+    }
+    """
+    expect("corrected-device-memory-semantics-accepted", module.device_memory_semantics_shape(corrected_device_memory))
+    expect("no-memory-retry-silent-rejected", not module.device_memory_semantics_shape(corrected_device_memory.replace('Some(AudioSettings::default())', 'None')))
+    expect("nameless-plain-default-rejected", not module.device_memory_semantics_shape(corrected_device_memory.replace('req.device_name.is_none() && ', '')))
+    name_after_guard = corrected_device_memory.replace('        if self.sel_id.is_none() && let Some(name) = self.sel_name.clone()\n            && let Some(d) = self.devices.iter().find(|d| d.name == name)\n        {\n            self.sel_id = Some(d.id.clone());\n        }\n', '')
+    expect("name-only-memory-early-return-rejected", not module.device_memory_semantics_shape(name_after_guard))
+    print("composition-source helper fixtures: 36 passed")
     return 0
 
 
