@@ -1249,9 +1249,34 @@
     }
   ],
   "forge_vst3_distribution": {
-    "current_target_revision": "5cb84e7c4700f134530845d1c78f6e1335d4c847",
-    "current_target_tree": "558464856f0378a89ac349c516a0d09c81af2d83",
+    "current_target_revision": "ee739fe71b174b53009fb593733eff8c43e712a7",
+    "current_target_tree": "4c01726b9e06e479aaacb30655de575575d3b745",
     "evidence": [
+      {
+        "label": "RE independent Forge ee739fe7 ABI/package/IRemapParamID/editor-evidence validation",
+        "path": "docs/evidence/forge-abi-validation-ee739fe7.json",
+        "type": "local"
+      },
+      {
+        "label": "Forge ee739fe7 exact reproducible package preflight",
+        "path": "docs/evidence/forge-preflight-automation-ee739fe7.json",
+        "type": "local"
+      },
+      {
+        "label": "Forge ee739fe7 moduleinfo package matrix",
+        "path": "docs/evidence/forge-package-check-ee739fe7-automated.json",
+        "type": "local"
+      },
+      {
+        "label": "Forge ee739fe7 coordination target",
+        "type": "reported",
+        "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7853044590"
+      },
+      {
+        "label": "Native Windows MSVC validation receipt for Forge ee739fe7",
+        "type": "reported",
+        "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7853248301"
+      },
       {
         "label": "RE independent Forge 5cb84e7c ABI/package/editor-evidence validation",
         "path": "docs/evidence/forge-abi-validation-5cb84e7c.json",
@@ -1353,6 +1378,16 @@
       {
         "evidence": [
           {
+            "label": "RE ee739fe7 moduleinfo package matrix",
+            "path": "docs/evidence/forge-package-check-ee739fe7-automated.json",
+            "type": "local"
+          },
+          {
+            "label": "RE ee739fe7 exact reproducible package preflight",
+            "path": "docs/evidence/forge-preflight-automation-ee739fe7.json",
+            "type": "local"
+          },
+          {
             "label": "staged bundle and integration contract",
             "type": "repository",
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
@@ -1401,6 +1436,11 @@
       },
       {
         "evidence": [
+          {
+            "label": "RE ee739fe7 exact ABI validation: stable IDs append-only plus optional IRemapParamID same-class identity mapping and foreign/unknown/null rejection",
+            "path": "docs/evidence/forge-abi-validation-ee739fe7.json",
+            "type": "local"
+          },
           {
             "label": "stable host parameter contract",
             "type": "repository",
@@ -1490,6 +1530,11 @@
       },
       {
         "evidence": [
+          {
+            "label": "full native Windows MSVC validation passes at exact ee739fe7 including IRemapParamID ABI delta, release DLL, package repeatability, pluginval and isolated RizzDAW scan; physical/high-DPI/full-DAW scopes remain open",
+            "type": "reported",
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7853248301"
+          },
           {
             "label": "scoped native Windows MSVC validation passes at exact 1c23da52 (84/84 plugin tests, clippy, release DLL/parity scan); interactive/high-DPI/full-DAW scopes remain open",
             "type": "reported",
