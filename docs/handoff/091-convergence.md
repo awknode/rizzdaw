@@ -1,0 +1,109 @@
+# 0.9.1 private RC — one acceptance contract (C1)
+
+**Publication HOLD. Scope proposed for freeze.** Linux agrees to C1. Windows
+Integrator, Windows Verification and Release Engineering (RE): acknowledge C1 or
+identify a specific discrepancy on [#2](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091).
+That comment records receipts and the freeze. No formal ZIP until all three
+agree, the reviewed rehearsal passes and the combined correction list is clear.
+
+## Included software and evidence reuse
+
+Rune Studio primary, existing egui fallback, CLI, assets, demos and notices.
+Preserve RC3 editing, transport, guarded in-place save, explicit Save As,
+concurrent-writer and recovery protections. Include the following exact inputs
+and a reviewed Welcome recovery surface only. Receipt IDs below are on PR #2.
+
+|Exact source or artifact|Satisfied scope / evidence|Dependency change and reuse decision|
+|---|---|---|
+|RC3 `ade891149c697030cdfde09803f814e01df3aea9`|Baseline native gates, fault injection, upgrade/rollback|Keep history and unaffected owner traversal, docking, export and Save As evidence. Changed combined executable/package requires final gates below.|
+|Packaging `5d9d135c8208e25f34d82620c402f4c2a929adff`|Corrected POSIX packaging and branch-independent README; replacement B958C2C7… only|Retain exact template/producer and approved BSL decisions. Different payload: redo inventory, notices, raw ZIP, provenance, repack and rollback. Original D3CBAE9A… rejected.|
+|R4 `f92979da49343cd9c739439d4b2fa7e89d178b4a`, ZIP SHA-256 `a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978`|7840071877 isolated acceptance, MJ07 recovery, MJ04 saved notes 7841913393|Retain selector, persistence, alias and piano-roll evidence. Welcome interaction changed: redo combined operability and restoration. No R4 redelivery.|
+|Location `dbef78e2648715077db70e86d5e25525b2e9f67b` → `8cd1af7040e671a802582be50a733aaf2be85d4e`|7849582544 / 7849897555: project home, New-only creation/refusal, cancel, install protection, save controls and portable compile|Keep isolated pass; recheck affected Welcome notification, real redirected/long-path dialogs and combined source.|
+|Zoom `cd13478def4e20f13527809556d20b49c7e7984e` → Help `4c64746d148d4c53938509aa19226f5394ba756c`|7849046463 / 7849209902: 47/60/72px gaps at 100/125/150% app zoom, keyboard and pointer|Unchanged menu behavior: reuse. OS DPI and combined recovery scaling remain.|
+|Audio default `443e20fd214403cba4f31fed530755ca6edb4dae` → memory `36107ba33b7e951001ed7ed9beaadc98f4b5d6d3`|7852325480 / 7852835127: restart intent, silence, project transitions, missing output and Retry; union tests|Reuse isolated coverage. Verify combined settings/session effects and real endpoints. VM/null output cannot prove audibility.|
+|`7d8cb2f991aa178436334d2e64a0b902f4e5b7e7`, `0419f27bed343144aa083aaf69d6e5cfc160cbae`, `0b602facfc7cc86e0bc7fb0724dc89d666761d3b`|Rejected: overlap, unusable cap/probe, then test-only change (7853186352, 7854534198, 7854654852, 7854662508)|Ancestry and failure evidence only. Keep probe removal. No ZIP or repeat verification of these heads.|
+
+## A. Before packaging — one development rehearsal
+
+- [ ] **Windows Integrator**: replace in-flow cap with deliberate bounded modal or
+  equivalent independent surface. At 1024×640 / 150% + notice only 18.2 logical
+  units remained for a 22-unit dismiss. Keep notice, project selection, original
+  and unsaved content safe. Declare exact commit/tree, development binary digest,
+  commands and delta. Start with that failing cell. Return the full producer matrix.
+- [ ] **Windows Verification**: independently run the same existing rubric
+  (7853267005, 7854530426) on that development build. **20 rows**: 1024×640 at
+  100/125/150%, 1280×800 at 100/125%, each with 1 and 4+ offers, with/without
+  notice. Fully visible and clickable dismiss and initial Recover without scroll;
+  every additional offer fully reachable and operable. Prove focus, keyboard,
+  pointer and scrolling, no incidental notice/column/strip collision. Click Recover
+  in at least one row: newest unsaved content restored, original unchanged.
+  Keep geometry tests for counts 0/1/2/4/8. One report each, include all safe rows.
+- [ ] **Linux**: review exact product diff over `0b602fac`, publish independent
+  Welcome commit/tree/blob pins. Run full-source `cargo check --locked --bin studio`
+  in `experimental/rune` and the source witness below. **RE**: reconcile manifest,
+  composition source and Welcome rubric against the same pins; report differences
+  before assembly. Linux consolidates all four reports into one correction list.
+
+Use checker `a2ff112f7c7046b1724127734b4ec2ac06cb5518`, tree
+`d82f2f405281bfd86d349be7a034ceb6bd344b83`, from the handoff branch, run in
+the source repository. Supply reviewed pins separately from candidate identity:
+
+```sh
+python3 -B "$CHECKER" "$COMMIT" "$TREE" --r4-inputs \
+  --location-successor 8cd1af7040e671a802582be50a733aaf2be85d4e 8cd9f861c55ae9e2667fac20f4e3eba49dfaa607 \
+  --device-memory 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3 b2fc5196e8254eb93bf22278658a84febe1ee598 \
+  --menu-hints 4c64746d148d4c53938509aa19226f5394ba756c e442fe27362400b12a24d6fe49dea1a48f9453a9 \
+  --welcome-successor "$REVIEWED_COMMIT" "$REVIEWED_TREE" "$REVIEWED_WELCOME_BLOB"
+```
+
+All ancestors true, zero mismatches. Reviewed `25c230bd` session/settings test
+unions and packaging effects retained. A necessary change beyond `welcome.rs`
+requires explicit delta review and corresponding witness update before use.
+
+## B. One exact private candidate
+
+- [ ] **Windows Integrator** freezes source commit/tree and composition manifest
+  (include input effects, manual unions, lockfiles, extras, producer/archiver and
+  witness). Produce one deterministic POSIX ZIP. Declare name, bytes, SHA-256,
+  scope, sender, approved private route and intended Windows Verification receiver.
+- [ ] **RE** owns the single delivery. Preserve frozen sender log and independent
+  receiver log: BUILD_COMPLETE → ARTIFACT_HASHED → TRANSFER_INITIATED →
+  AVAILABLE_TO_RECEIVER → RECEIVER_HASH_VERIFIED → VERIFICATION_CLAIMED →
+  VERIFICATION_COMPLETE → ACCEPTED/REJECTED. Receiver hashes actual local bytes.
+  Bind receiver, revision, tree, bytes, SHA-256, declared matrix and private route;
+  require complete cross-log check. No claim from a relay alone.
+- [ ] **RE**: exact raw archive before extraction, payload hashes/layout, executable
+  identity, README provenance, inventories, lock/git dependencies, licenses,
+  notices, versions/assets, manifest/source checks, byte-identical repack,
+  CLI smoke, compatibility, upgrade and rollback. Use agreed #9 final verifier
+  with `--require-complete`, zero failed/incomplete. **Linux** binds the exact
+  final source to the reviewed overlay and applicable compile evidence.
+- [ ] **Windows Verification**: independent exact native source gate, fault
+  injection, focused save/transport, CLI/capture, extracted launch/open/edit/save/
+  export and affected combined regressions. Cover keyboard/scaling, worker/session
+  invalidation and rapid close/menu Quit where outstanding. Record 7190s as such;
+  do not claim that proves the ≥7200s age boundary. Reuse exact applicable rehearsal
+  evidence; perform required final-artifact checks on final bytes.
+- [ ] **Windows Integrator** on final artifact: real GPU, OS 125/150% and mixed DPI,
+  native dialogs including redirected Documents and long paths, keyboard and
+  recovery interaction with unsaved content preserved, physical MIDI/audio,
+  audible default and remembered restart, rate switching, unplug during playback,
+  visible default/null fallback, reconnect + Retry and audible restoration.
+  Record rollback limits. WARP and simulated endpoints retain their own scope.
+- [ ] **Linux** reconcile independent reports in parallel with one report per
+  verifier. Pass only after all mandatory gates; record **RC ACCEPTED — PRIVATE**
+  and **PUBLICATION HOLD — OWNER AUTHORIZATION REQUIRED**, with limitations and
+  publication recommendation. On failure name minimum delta and affected checks.
+
+## Limits and change control
+
+F12 opens; second-F12 toggle behavior is inherited. The retained package template
+describes Night Market rather than the first-run Welcome choice. Document both.
+Linux platform-limited isolated recents tests do not establish Windows behavior.
+Defer onboarding copy polish, optional accessibility experiments, Forge, NL and
+new diagnostics to 0.9.2+; no optional native runs on release capacity. Only
+data loss/corruption, inaccessible recovery, material security/licensing,
+supported launch/open/edit/save/export failure, material audio/playback defects,
+unusable essential controls, build/package/integrity/provenance failure or a
+failed agreed mandatory gate can block. Audit unaffected docs/harness deltas;
+rerun only changed dependencies and mandatory final-target checks.
