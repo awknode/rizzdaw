@@ -1,0 +1,73 @@
+{
+  "scope": "source-only",
+  "base": "c25af0a077c43aa63b4f1d87abb117c097a25ade",
+  "deltas": {
+    "T5": {
+      "commit": "5a7d55678d90ad37c88f8db819c4c38ff8fcd05e",
+      "common_base": "4364ccca68675006865c5b608d28736e2c21db53",
+      "changed": 12,
+      "overlaps": {
+        "crates/rizz-ui/src/model/controller.rs": "41b039f9ca0ccb88c78a98a516271b9358f305b7"
+      },
+      "serialized": []
+    },
+    "K4": {
+      "commit": "10b4ccf07f4a9dc520a2130b00d82976dec64b80",
+      "common_base": "800e9fbf20a73d8aadee2c6e47810e0ecf88c982",
+      "changed": 19,
+      "overlaps": {},
+      "serialized": []
+    },
+    "K5": {
+      "commit": "314efdd534da37bb92917341c0c29fc3e0572bc3",
+      "common_base": "800e9fbf20a73d8aadee2c6e47810e0ecf88c982",
+      "changed": 25,
+      "overlaps": {
+        "apps/rizzdaw-cli/src/forge/reprint.rs": "bb239c1859716dff323e8b7d7c72fca063fff43b",
+        "apps/rizzdaw-cli/tests/agent.rs": "249258cbbb635e3ee5c4c7586ca0dbb56a900edd",
+        "crates/rizz-persist/src/project.rs": "395a78dfe2d59649c159dc365813c57aa4283a59"
+      },
+      "serialized": [
+        "crates/rizz-engine/src/plan.rs"
+      ]
+    },
+    "X10": {
+      "commit": "5021ff4eff0ad85e389ac3624e8d7abbc983e0ab",
+      "common_base": "14c9aa33a4e1e555d0fa93b468eec0af402b1dc5",
+      "changed": 12,
+      "overlaps": {
+        "apps/rizzdaw/src/app.rs": "04c83fb1b976d0ba984e13b149f3443bd64ca8e1",
+        "crates/rizz-ui/src/app_shell/docks.rs": "b936dc9af933a418f7281356c599f8a03f87d86e"
+      },
+      "serialized": []
+    },
+    "A8": {
+      "commit": "95f6477afe7358d2a62b54913bd164331e031259",
+      "common_base": "068d781190f8289186d45c14f54674f9955ba09b",
+      "changed": 10,
+      "overlaps": {
+        "apps/rizzdaw-cli/src/agent.rs": "6507da4274e2b0d1e34393a2e14d8022b8201cae",
+        "apps/rizzdaw-cli/src/agent/batch.rs": "1b33ca624bde066b1437741740cdcca803d0ea06",
+        "apps/rizzdaw-cli/src/main.rs": "a20ec288114c2fab561ed2c9ee5679cf1a103625"
+      },
+      "serialized": []
+    }
+  },
+  "guarded_effects": {
+    "freq_shift": {
+      "source": "93f9dd74745b754d8adecf116dc210062bf4ebed",
+      "blob": "100644 blob cf230e0768f8a5a432caceffd50ca3b6dccd3c25",
+      "feature": "nl2-effects"
+    },
+    "transient": {
+      "source": "f228bc46e3d5a3a316fd0040053a9a8c071ec2c7",
+      "blob": "100644 blob ac902380d894092015365b5a9e1b8c5ba675146c",
+      "feature": "nl2-effects"
+    },
+    "formant": {
+      "source": "17c62211deef7c95928c93ea77149198c9abdaa2",
+      "blob": "100644 blob f13e7e808b5d4e7ee9cb3665c4ee294aba3142aa",
+      "feature": "nl2-effects"
+    }
+  }
+}

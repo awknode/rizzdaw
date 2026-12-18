@@ -1,0 +1,71 @@
+{
+  "sender": "Windows Integrator",
+  "delivery_owner": "Release Engineering",
+  "receiver": "Windows Verification",
+  "mechanism": "Private Devin attachment to existing QA slot via Release Engineering",
+  "artifact": {
+    "product": "RizzDAW Studio",
+    "profile": "evaluation usability R4",
+    "platform": "Windows x64",
+    "revision": "f92979da49343cd9c739439d4b2fa7e89d178b4a",
+    "tree": "f49b14386ff4fc475e501f243b290cb473018eef",
+    "name": "rizzdaw-0.9.1-eval-usability-r4.zip",
+    "bytes": 88135434,
+    "sha256": "a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978"
+  },
+  "events": [
+    {
+      "stage": "BUILD_COMPLETE",
+      "actor": "Windows Integrator",
+      "evidence": "#2/7833102746",
+      "sha256": "a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978"
+    },
+    {
+      "stage": "ARTIFACT_HASHED",
+      "actor": "Windows Integrator",
+      "evidence": "#2/7833102746",
+      "sha256": "a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978"
+    },
+    {
+      "stage": "TRANSFER_INITIATED",
+      "actor": "Windows Integrator",
+      "evidence": "#2/7833102746; relay only #2/7839499780",
+      "sha256": "a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978"
+    },
+    {
+      "stage": "AVAILABLE_TO_RECEIVER",
+      "actor": "Windows Verification",
+      "evidence": "#9/7839867249; 17e69fc3 receiver receipt 2026-12-18T11:56:06Z",
+      "sha256": "a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978"
+    },
+    {
+      "stage": "RECEIVER_HASH_VERIFIED",
+      "actor": "Windows Verification",
+      "evidence": "#9/7839867249; 17e69fc3 receiver receipt 2026-12-18T11:56:06Z",
+      "sha256": "a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978",
+      "observed_bytes": 88135434,
+      "observed_sha256": "a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978"
+    },
+    {
+      "stage": "VERIFICATION_CLAIMED",
+      "actor": "Windows Verification",
+      "evidence": "#9/7839867249; 17e69fc3 receiver receipt 2026-12-18T11:56:06Z",
+      "sha256": "a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978",
+      "scope": "R4 Windows evaluation matrix #2/7831122737 on declared ZIP"
+    },
+    {
+      "stage": "VERIFICATION_COMPLETE",
+      "actor": "Windows Verification",
+      "evidence": "#2/7840071877 isolated R4 only; WARP 1.0 / null audio; long path pass, 8.3 alias fail closed",
+      "sha256": "a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978",
+      "scope": "R4 Windows evaluation matrix #2/7831122737 on declared ZIP"
+    },
+    {
+      "stage": "ACCEPTED",
+      "actor": "Windows Verification",
+      "evidence": "#2/7840071877 isolated R4 only; WARP 1.0 / null audio; long path pass, 8.3 alias fail closed",
+      "sha256": "a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978",
+      "scope": "R4 Windows evaluation matrix #2/7831122737 on declared ZIP"
+    }
+  ]
+}

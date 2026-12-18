@@ -1,5 +1,9 @@
 # 0.9.1 morning order · 18 December 2026, 11:52 UTC
 
+**12:17 update:** [Isolated R4 accepted](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840071877).
+The [closeout and next gates](091-r4-closeout.md) supersede the delivery,
+usability and prior Forge assignments below.
+
 Publication HOLD. GitHub #2 remains authoritative. This supersedes the
 overnight queue, not active claims. Check existing receipts first, acknowledge
 only changed work, return commit/tree, evidence, uncovered scope and receiver.
