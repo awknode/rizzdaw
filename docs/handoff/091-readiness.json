@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-18T03:23:21Z",
+    "generated_utc": "2026-12-18T03:51:46Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": null,
@@ -507,15 +507,20 @@
     {
       "id": "post-r2-template-location-input",
       "title": "Post-R2 template-location correction",
-      "status": "pending",
+      "status": "in_progress",
       "owner": "Windows integrator / owner",
-      "branch_revision": "task/091x-template-location \u00b7 f575e12fe06ee34df38252339dd1d4b58cb2d3eb",
-      "include_decision": "Owner-directed post-R2 input identified for possible combined RC4 composition after R3 acceptance; exact conflict resolution, composition manifest and evidence reuse/invalidation remain pending",
+      "branch_revision": "task/091x-template-location \u00b7 7fa3a32ea377890267934d8a916f73958790ff7b",
+      "include_decision": "Required owner-directed post-R2 input at corrected pin 7fa3a32e; supersedes f575e12f because that pin silently disabled the in-place-save regression test. Combined gate must explicitly run open_adopts_save_target_and_saves_in_place and distinguish integration events/order from ancestry.",
       "evidence": [
         {
           "label": "Linux composition review",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/blob/0c05892e/docs/handoff/091-release-review.md"
+        },
+        {
+          "label": "Combined probe reconciliation",
+          "type": "local",
+          "path": "docs/evidence/091-combined-probe-37a0-reconciliation.json"
         }
       ]
     },
@@ -531,6 +536,26 @@
           "label": "Linux composition review",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/blob/0c05892e/docs/handoff/091-release-review.md"
+        }
+      ]
+    },
+    {
+      "id": "combined-probe-37a0-input",
+      "title": "Combined-integration probe 37a0d2f7 \u2014 preparation only, blocked as final candidate input",
+      "status": "failed",
+      "owner": "Windows integrator",
+      "branch_revision": "task/091-rc4-combined-probe \u00b7 37a0d2f70e55d61ffa367ccd4aad1ee6070a7d53",
+      "include_decision": "Do not declare as final candidate: it lacks the verified 5d9d135c README reproducibility correction and R3 interactive acceptance remains pending. It is useful preparation evidence only.",
+      "evidence": [
+        {
+          "label": "Combined probe reconciliation",
+          "type": "local",
+          "path": "docs/evidence/091-combined-probe-37a0-reconciliation.json"
+        },
+        {
+          "label": "README blocker report",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829434734"
         }
       ]
     }
@@ -754,6 +779,21 @@
           "label": "Replacement declaration",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828889956"
+        }
+      ]
+    },
+    {
+      "id": "artifact-usability-r3-reported-zip",
+      "title": "Exact declared usability-r3-reported-zip \u2014 non-final input artifact under interactive QA",
+      "status": "in_progress",
+      "owner": "Windows Verification Agent / Windows integrator",
+      "sha256": "9b90ffc4d4952d197866fc377c2f82c91ec21e38f545656c952c28a0f019f446",
+      "bytes": 88131446,
+      "evidence": [
+        {
+          "label": "R3 declaration",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829285945"
         }
       ]
     },
@@ -2280,9 +2320,9 @@
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "RC3 ade89114 is verified baseline input; 5d9d135c is verified notices/README input; 2b926ee5 is rejected R2 input; 344b566b is unverified current R3 input; none is the final combined release candidate",
-      "recommended_resolution": "Windows integrator obtains R3 acceptance, composes verified packaging plus accepted R3, audio 3e601ccd, location f575e12f and zoom cd13478d as owner directs, publishes exact source-to-result composition manifest/conflict resolution/final commit/tree, and produces the final ZIP with the source-controlled POSIX producer",
-      "required_verification": "Exact final commit/tree plus ZIP SHA-256; composition manifest; fresh consolidated verification at current RE helper pin; evidence reuse/invalidation matrix",
+      "impact": "RC3 ade89114 is verified baseline input; 5d9d135c is verified notices/README input; 2b926ee5 is rejected R2 input; 344b566b is unverified current R3 input; combined probe 37a0d2f7 is preparation-only and fails final input composition because it omits the verified README reproducibility correction",
+      "recommended_resolution": "Windows integrator obtains R3 acceptance, composes verified packaging plus accepted R3, audio 3e601ccd, corrected template-location 7fa3a32e and zoom cd13478d, carries the actual 5d9d135c README reproducibility correction while retaining onboarding content, publishes exact source-to-result composition manifest/conflict resolution/final commit/tree, and produces the final ZIP with the source-controlled POSIX producer",
+      "required_verification": "Exact final commit/tree plus ZIP SHA-256; composition manifest with inclusion/path-delta evidence, required template test gate and integration-event ancestry accounting; fresh consolidated verification at current RE helper pin; evidence reuse/invalidation matrix",
       "evidence": [
         {
           "label": "candidate respin declaration",
@@ -2368,6 +2408,11 @@
           "label": "Linux composition review",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/blob/0c05892e/docs/handoff/091-release-review.md"
+        },
+        {
+          "label": "Combined probe reconciliation",
+          "type": "local",
+          "path": "docs/evidence/091-combined-probe-37a0-reconciliation.json"
         }
       ]
     },
@@ -2461,9 +2506,9 @@
       "gate_type": "recommendation",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "5d9d135c corrects reproducible README/notices; scripts/zip_package.py at the recovery-recents line fixes the Compress-Archive separator defect; the replacement notices ZIP passes 14/14, but this is not integrated into a final combined RC4 packaging line",
+      "impact": "5d9d135c corrects reproducible README/notices; scripts/zip_package.py at the recovery-recents line fixes the Compress-Archive separator defect; the replacement notices ZIP passes 14/14, but probe 37a0d2f7 still renders checkout-local branch into README and is missing the verified reproducibility correction",
       "recommended_resolution": "Windows integrator carries scripts/package.ps1, package-readme template and the pinned zip_package.py producer into the final composition, records exact archiver provenance, and does not use manual Compress-Archive",
-      "required_verification": "Exact final artifact passes raw central-directory validation, deterministic repack comparison, package-readme validation, notices validation, manifest/checksum verification and full consolidated verification",
+      "required_verification": "Exact final artifact passes raw central-directory validation, deterministic repack comparison, package-readme validation including attached/detached byte equality, notices validation, manifest/checksum verification and full consolidated verification",
       "evidence": [
         {
           "label": "initial Rune asset packaging",
@@ -3169,7 +3214,7 @@
       "owner": "Release Engineering Agent / Windows integrator",
       "impact": "Notices/POSIX evidence is reusable only for bit-for-bit unchanged payload inputs; dependency inventories and git-source review are reusable only if final lockfiles/manifests/dependency graph remain unchanged; interactive and runtime evidence is pin/artifact-specific",
       "recommended_resolution": "Windows integrator publishes composition manifest using docs/handoff/091-composition-manifest.template.json with exact source inputs, conflict resolutions, extra files and lock/manifest changes; Release Engineering validates it with docs/handoff/check_composition_manifest.py and maps every prior evidence item to reused or invalidated before final verification",
-      "required_verification": "check_composition_manifest.py passes against the integrator manifest using the externally accepted exact R3 pin, and the consolidated final artifact verifier includes the composition-manifest step with zero skipped checks",
+      "required_verification": "check_composition_manifest.py passes against the integrator manifest using the externally accepted exact R3 pin, validates inclusion evidence separately from input tree identity, and the consolidated final artifact verifier includes the composition-manifest step with zero skipped checks",
       "evidence": [
         {
           "label": "Linux composition review",

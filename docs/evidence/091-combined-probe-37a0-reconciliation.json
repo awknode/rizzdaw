@@ -1,0 +1,53 @@
+{
+  "combined_probe": {
+    "parents": [
+      "425b0ebe62ee28ac8bdd82cbe0e2676ab9862b4d",
+      "7fa3a32ea377890267934d8a916f73958790ff7b"
+    ],
+    "reported_gates": "193/193 studio tests, strict clippy zero errors, fmt clean reported by integrator; independent runtime QA not complete",
+    "revision": "37a0d2f70e55d61ffa367ccd4aad1ee6070a7d53",
+    "status": "probe-only-not-candidate",
+    "tree": "182b937a200425c635b2d9dd70f521e1764f3684"
+  },
+  "generated_utc": "2026-12-18T03:51:46Z",
+  "r3_input": {
+    "artifact_bytes": 88131446,
+    "artifact_filename": "rizzdaw-0.9.1-eval-usability-r3.zip",
+    "artifact_sha256": "9b90ffc4d4952d197866fc377c2f82c91ec21e38f545656c952c28a0f019f446",
+    "revision": "344b566b6339cfd0cbb62a1b6538f52cf0aca3e4",
+    "status": "declared input artifact; interactive QA in progress; not accepted for final composition",
+    "tree": "99de671513a7d4d93299a62de36d7b8ee3124867"
+  },
+  "readme_reproducibility_blocker": {
+    "ancestor_of_probe": false,
+    "detached_lf_model": {
+      "bytes": 5839,
+      "sha256": "bd913306395a0fedd2e0b8d72150bb5cdcd081971bf35c73e4cc4544af303640"
+    },
+    "independent_path_effects": "probe scripts/package.ps1 still renders checkout-local @BRANCH@ through git rev-parse --abbrev-ref HEAD, while scripts/package-readme.md carries newer onboarding content; the probe therefore does not carry the verified 5d9d135c reproducibility correction",
+    "named_branch_lf_model": {
+      "branch": "task/091-rc4-combined-probe",
+      "bytes": 5862,
+      "sha256": "745d6952fedfa1c7bae8fd017518c501024529f43dfa0cc8f312a04630799c16"
+    },
+    "required_resolution": "bring the actual 5d9d135c README reproducibility correction into the combined line while retaining onboarding content, then prove attached/detached byte equality on the final candidate",
+    "verified_notice_input": "5d9d135c8208e25f34d82620c402f4c2a929adff"
+  },
+  "references": {
+    "probe_declaration": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829402471",
+    "r3_declaration": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829285945",
+    "readme_blocker": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829434734"
+  },
+  "schema_version": 1,
+  "subject": "Combined-integration probe 37a0d2f7 reconciliation \u2014 preparation only, not a release candidate",
+  "template_location_correction": {
+    "accepted_input_revision": "7fa3a32ea377890267934d8a916f73958790ff7b",
+    "accepted_input_tree": "ce76f1520e13aa51c26e84968afd70d31949e78c",
+    "ancestry_note": "integration order is a declared composition sequence, not proof of ancestry; exact integration events and inclusion evidence remain separate",
+    "delta": "four-line restoration of the orphaned #[test] attribute for open_adopts_save_target_and_saves_in_place; product code unchanged",
+    "probe_restoration_revision": "425b0ebe62ee28ac8bdd82cbe0e2676ab9862b4d",
+    "required_test": "open_adopts_save_target_and_saves_in_place",
+    "superseded_revision": "f575e12fe06ee34df38252339dd1d4b58cb2d3eb"
+  },
+  "tool": "release-engineering-independent-reconciliation"
+}
