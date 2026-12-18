@@ -192,6 +192,56 @@ fn oscillator_frames_bounds_and_inactive_warp() {
 }
 
 #[test]
+fn envelope_preview_uses_descriptor_units_and_canonical_curves() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let shape = analysis::EnvelopeShape::read(&d, 1);
+    assert!((shape.attack_s - 0.005).abs() < 1e-6);
+    assert!((shape.decay_s - 0.2).abs() < 1e-6);
+    assert!((shape.sustain - 0.8).abs() < 1e-6);
+    assert!((shape.release_s - 0.2).abs() < 1e-6);
+    let default = shape.samples(129);
+    assert_eq!(default.len(), 129);
+    assert!(default.iter().any(|x| (*x - 1.).abs() < 0.01));
+    assert!(default.iter().any(|x| (*x - 0.8).abs() < 0.02));
+    assert_eq!(default[128], 0.);
+
+    d.set_plain("env1.attack", 2.).unwrap();
+    d.set_plain("env1.release", 4.).unwrap();
+    let edited = analysis::EnvelopeShape::read(&d, 1).samples(129);
+    assert_ne!(edited, default);
+
+    let curved = |curve: f64| {
+        let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+        for (key, value) in [
+            ("env1.attack", 0.5),
+            ("env1.decay", 0.5),
+            ("env1.sustain", 0.5),
+            ("env1.release", 0.5),
+        ] {
+            d.set_plain(key, value).unwrap();
+        }
+        d.set_plain("env1.attack_curve", curve).unwrap();
+        analysis::EnvelopeShape::read(&d, 1).samples(129)
+    };
+    let (log, linear, exp) = (curved(-100.), curved(0.), curved(100.));
+    assert!(log[32] > linear[32] && linear[32] > exp[32]);
+}
+
+#[test]
+fn envelope_preview_preserves_short_attack_peak() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    d.set_plain("env1.attack", 0.005).unwrap();
+    d.set_plain("env1.decay", 0.002).unwrap();
+    d.set_plain("env1.release", 1.).unwrap();
+    let samples = analysis::EnvelopeShape::read(&d, 1).samples(192);
+    assert!(
+        samples.iter().any(|x| (*x - 1.).abs() < 0.01),
+        "peak missing: max={}",
+        samples.iter().fold(0f32, |a, b| a.max(*b))
+    );
+}
+
+#[test]
 fn filter_log_units_real_response_and_bypass() {
     let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
     d.set_plain("filter1.cutoff", 200.).unwrap();
@@ -254,4 +304,208 @@ fn reject_unknown_or_malformed_controls() {
     ] {
         assert!(Draft::new(target(), patch).is_err());
     }
+}
+
+#[test]
+fn osc1_position_control_uses_canonical_wire_and_plain_values() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let control = control::ScalarControl::bind(&d, "osc1.pos").unwrap();
+    assert_eq!(control.key(), "osc1.pos");
+    assert_eq!(control.role(), control::Role::Slider);
+    assert_eq!(control.normalized(), 0.);
+    assert_eq!(control.normalized_step(), 0.01);
+    assert_eq!(control.plain(), Some(0.));
+    assert_eq!(control.readout(), "0.000");
+    assert_eq!(
+        control.accessibility_label("Position"),
+        "Position · osc1.pos"
+    );
+    assert_eq!(control.accessibility_help(), "Sweep between table frames.");
+
+    assert!(
+        control
+            .apply(&mut d, control::Gesture::SetPlain(0.625))
+            .unwrap()
+    );
+    assert_eq!(d.patch()["set"]["osc1.pos"], 0.625);
+    assert_eq!(d.last_touched(), Some("osc1.pos"));
+
+    let control = control::ScalarControl::bind(&d, "osc1.pos").unwrap();
+    assert_eq!(control.normalized(), 0.625);
+    assert!(control.apply(&mut d, control::Gesture::Step(1.)).unwrap());
+    let edited = control::ScalarControl::bind(&d, "osc1.pos").unwrap();
+    assert!((edited.normalized() - 0.635).abs() < 1e-12);
+    assert!((edited.plain().unwrap() - 0.635).abs() < 1e-12);
+
+    assert!(edited.apply(&mut d, control::Gesture::Reset).unwrap());
+    let reset = control::ScalarControl::bind(&d, "osc1.pos").unwrap();
+    assert_eq!(reset.normalized(), 0.);
+    assert!(!reset.apply(&mut d, control::Gesture::Reset).unwrap());
+    assert!(
+        reset
+            .apply(&mut d, control::Gesture::SetPlain(1.01))
+            .is_err()
+    );
+    assert!(
+        reset
+            .apply(&mut d, control::Gesture::Step(f64::NAN))
+            .is_err()
+    );
+}
+
+#[test]
+fn scalar_control_preserves_discrete_types_and_entry_text() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let unison = control::ScalarControl::bind(&d, "osc1.unison").unwrap();
+    assert_eq!(unison.role(), control::Role::SpinButton);
+    assert!(unison.apply(&mut d, control::Gesture::Step(1.)).unwrap());
+    assert_eq!(d.value("osc1.unison"), Some(json!(2)));
+    let unison = control::ScalarControl::bind(&d, "osc1.unison").unwrap();
+    assert_eq!(unison.readout(), "2");
+    assert!(
+        unison
+            .apply(&mut d, control::Gesture::Type("16".into()))
+            .unwrap()
+    );
+    assert_eq!(d.value("osc1.unison"), Some(json!(16)));
+
+    let cascade = control::ScalarControl::bind(&d, "filter1.cascade").unwrap();
+    assert_eq!(cascade.role(), control::Role::CheckBox);
+    assert!(
+        cascade
+            .apply(&mut d, control::Gesture::Type("on".into()))
+            .unwrap()
+    );
+    assert_eq!(d.value("filter1.cascade"), Some(json!(true)));
+    let cascade = control::ScalarControl::bind(&d, "filter1.cascade").unwrap();
+    assert_eq!(cascade.readout(), "On");
+
+    let table = control::ScalarControl::bind(&d, "osc2.table").unwrap();
+    assert_eq!(table.role(), control::Role::Choice);
+    assert!(
+        table
+            .apply(&mut d, control::Gesture::SetPosition(1.))
+            .unwrap()
+    );
+    assert_eq!(d.value("osc2.table"), Some(json!("White Rapids")));
+    let table = control::ScalarControl::bind(&d, "osc2.table").unwrap();
+    assert_eq!(table.readout(), "White Rapids");
+    assert!(
+        table
+            .apply(&mut d, control::Gesture::Type("Basic".into()))
+            .unwrap()
+    );
+    assert_eq!(d.value("osc2.table"), Some(json!("Basic")));
+    assert!(
+        table
+            .apply(&mut d, control::Gesture::Type("basic".into()))
+            .is_err()
+    );
+}
+
+#[test]
+fn live_route_feedback_uses_current_patch_and_depth_override() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    d.route(
+        2,
+        Some(json!({"slot":2,"source":"env1","dest":"osc1.pos","depth":-0.25})),
+    )
+    .unwrap();
+    d.route(
+        1,
+        Some(json!({"slot":1,"source":"lfo1","via":"wheel","dest":"osc1.pos","depth":0.5})),
+    )
+    .unwrap();
+
+    let rows = d.routes_to("osc1.pos");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].slot, 1);
+    assert_eq!(rows[0].source, "lfo1");
+    assert_eq!(rows[0].via, Some("wheel"));
+    assert_eq!(rows[0].depth, 0.5);
+    assert!(!rows[0].depth_overridden);
+    assert_eq!(rows[1].slot, 2);
+    assert!(d.routes_to("filter1.cutoff").is_empty());
+
+    d.set_plain("matrix.1.depth", -0.75).unwrap();
+    let rows = d.routes_to("osc1.pos");
+    assert_eq!(rows[0].base_depth, 0.5);
+    assert_eq!(rows[0].depth, -0.75);
+    assert!(rows[0].depth_overridden);
+
+    d.route(1, None).unwrap();
+    let rows = d.routes_to("osc1.pos");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].slot, 2);
+}
+
+#[test]
+fn scalar_snapshot_is_scalar_scoped_and_revision_checked() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let revision = d.edit_revision();
+    let snapshot = control::ScalarSnapshot::bind(&d, "osc1.pos").unwrap();
+    assert_eq!(snapshot.edit_revision(), revision);
+    assert_eq!(snapshot.control().plain(), Some(0.));
+    snapshot.validate(&d).unwrap();
+
+    d.set_plain("filter1.cutoff", 2400.).unwrap();
+    assert!(snapshot.validate(&d).unwrap_err().contains("revision"));
+    let rebound = control::ScalarSnapshot::bind(&d, "osc1.pos").unwrap();
+    assert_eq!(rebound.control().plain(), Some(0.));
+    rebound.validate(&d).unwrap();
+
+    d.set_plain("osc1.pos", 0.62).unwrap();
+    assert!(rebound.validate(&d).is_err());
+    let edited = control::ScalarSnapshot::bind(&d, "osc1.pos").unwrap();
+    assert_eq!(edited.control().plain(), Some(0.62));
+
+    let wrong_target = Draft::new(
+        Target {
+            track: TrackId::new(),
+            slot: DeviceId::new(),
+            revision: 1,
+        },
+        json!({"version":1,"set":{}}),
+    )
+    .unwrap();
+    assert!(
+        edited
+            .validate(&wrong_target)
+            .unwrap_err()
+            .contains("target")
+    );
+}
+
+#[test]
+fn scalar_cancel_restore_invalidates_existing_snapshots() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let snapshot = control::ScalarSnapshot::bind(&d, "osc1.pos").unwrap();
+    let revision = d.edit_revision();
+    let mut tx = control::ScalarTransaction::begin(&d, "osc1.pos").unwrap();
+    tx.change(&mut d, control::Gesture::Step(1.)).unwrap();
+    assert_ne!(d.edit_revision(), revision);
+    tx.cancel(&mut d).unwrap();
+    assert_ne!(d.edit_revision(), revision);
+    assert!(snapshot.validate(&d).is_err());
+    assert_eq!(
+        control::ScalarSnapshot::bind(&d, "osc1.pos")
+            .unwrap()
+            .control()
+            .plain(),
+        Some(0.)
+    );
+}
+
+#[test]
+fn scalar_control_text_entry_accepts_displayed_units() {
+    let cutoff = V1::get("filter1.cutoff").unwrap();
+    let one_khz = control::parse(cutoff, "1 kHz").unwrap();
+    let plain = cutoff.denormalize(one_khz.as_f64().unwrap()).unwrap();
+    assert!((plain - 1000.).abs() < 1e-9);
+    let glide = V1::get("glide.time").unwrap();
+    let ms = control::parse(glide, "250 ms").unwrap();
+    assert_eq!(glide.denormalize(ms.as_f64().unwrap()), Some(0.25));
+    let decay = V1::get("env1.decay").unwrap();
+    assert_eq!(control::parse(decay, "1 ms").unwrap(), json!(0.));
+    assert!(control::parse(cutoff, "21 kHz").is_err());
 }
