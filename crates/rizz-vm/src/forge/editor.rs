@@ -219,6 +219,52 @@ mod tests {
     }
 
     #[test]
+    fn staged_request_fixture_covers_replace_edit_route_depth_and_cancel() {
+        let track = fixture();
+        let factory = rizz_dsp::forge::presets::find("Deep Diction").unwrap();
+        let replacement = crate::forge::Preset {
+            name: factory.name.into(),
+            patch: serde_json::from_str(&factory.patch_json()).unwrap(),
+            mappings: Vec::new(),
+        };
+        assert!(
+            replacement.patch["route"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|route| route["dest"] == "osc1.pos"),
+            "fixture should use a preset with a moving oscillator table"
+        );
+
+        let mut editor = SlotEditor::open(&track, 31).unwrap();
+        editor.draft_mut().select(&replacement).unwrap();
+        editor.draft_mut().set_plain("osc1.pos", 0.62).unwrap();
+        editor.draft_mut().set_plain("matrix.1.depth", 0.5).unwrap();
+
+        let request = editor.apply_request(&track, 31).unwrap().unwrap();
+        assert!(request.replace);
+        assert_eq!(request.body["preset"], json!("Deep Diction"));
+        assert_eq!(request.body["set"], editor.draft().patch()["set"]);
+        assert_eq!(request.body["route"], editor.draft().patch()["route"]);
+        assert_eq!(request.body["set"]["osc1.pos"], json!(0.62));
+        assert_eq!(request.body["set"]["matrix.1.depth"], json!(0.75));
+        assert!(
+            request.body["route"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|route| route["dest"] == "osc1.pos")
+        );
+
+        editor.cancel().unwrap();
+        assert!(editor.apply_request(&track, 31).unwrap().is_none());
+        assert_eq!(
+            editor.draft().patch(),
+            &serde_json::from_str::<Value>(&track.native_instrument().unwrap().patch_json).unwrap()
+        );
+    }
+
+    #[test]
     fn apply_and_cancel_reject_a_swapped_foreign_target_draft() {
         let track_a = fixture();
         let track_b = fixture();
