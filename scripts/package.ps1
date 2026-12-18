@@ -93,9 +93,12 @@ try {
         $revision = (& git rev-parse HEAD 2>$null)
         $tree = (& git rev-parse 'HEAD^{tree}' 2>$null)
         $commitDate = (& git show -s --format='%cI' HEAD 2>$null)
-        $branch = (& git rev-parse --abbrev-ref HEAD 2>$null)
+        # The checkout-local branch name is deliberately not rendered: it
+        # differs between attached and detached worktrees for identical source,
+        # which broke byte-reproducibility across verifier checkouts. Revision,
+        # tree, commit date and variant already pin the build completely.
         if (!$revision -or !$tree -or !$commitDate) { throw 'Cannot establish git provenance for READ-ME-FIRST.md' }
-        $readme = $readme.Replace('@REVISION@', $revision).Replace('@TREE@', $tree).Replace('@DATE@', $commitDate).Replace('@BRANCH@', "$branch").Replace('@VARIANT@', $Variant)
+        $readme = $readme.Replace('@REVISION@', $revision).Replace('@TREE@', $tree).Replace('@DATE@', $commitDate).Replace('@VARIANT@', $Variant)
         if ($readme -match '@[A-Z]+@') { throw 'Unrendered placeholder remains in READ-ME-FIRST.md' }
         [IO.File]::WriteAllText((Join-Path $tmp 'READ-ME-FIRST.md'), $readme, $utf8)
         # The independent verifier Release Engineering wrote for exactly this

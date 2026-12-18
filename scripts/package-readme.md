@@ -2,7 +2,7 @@
 
 **This is a private release candidate for personal evaluation. Not a public release.**
 
-- Source revision: `@REVISION@` (branch `@BRANCH@`)
+- Source revision: `@REVISION@`
 - Tree: `@TREE@`
 - Built from commit dated: `@DATE@` — Windows x64 (MSVC), release profile
 - Variant: @VARIANT@
