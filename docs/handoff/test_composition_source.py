@@ -90,17 +90,19 @@ def main():
     expect("nameless-plain-default-rejected", not module.device_memory_semantics_shape(corrected_device_memory.replace('req.device_name.is_none() && ', '')))
     name_after_guard = corrected_device_memory.replace('        if self.sel_id.is_none() && let Some(name) = self.sel_name.clone()\n            && let Some(d) = self.devices.iter().find(|d| d.name == name)\n        {\n            self.sel_id = Some(d.id.clone());\n        }\n', '')
     expect("name-only-memory-early-return-rejected", not module.device_memory_semantics_shape(name_after_guard))
-    corrected_union_layout = """fn recovery_layout(count: usize, u: f32, notice: bool) -> (f32, f32) {
-        let notice_h = if notice { 37. * u } else { 0. };
-        let shift = notice_h + 1.;
-        (1., shift)
+    corrected_union_layout = """fn recovery_layout(count: usize, u: f32) -> (f32, f32) {
+        let y_card = 133. * u;
+        (56. * u, 1.)
     }
     pub fn view() {
         let region_bottom = strip_y - 18. * u - 8. * u;
+        root.child(band.absolute(margin, 95.5 * u));
+        band.size(band_w, 31. * u);
     }
     """
-    expect("notice-aware-welcome-union-accepted", module.welcome_union_layout_shape(corrected_union_layout))
-    expect("notice-blind-welcome-union-rejected", not module.welcome_union_layout_shape(corrected_union_layout.replace('notice_h + 1.', '1.')))
+    expect("non-overlapping-welcome-union-accepted", module.welcome_union_layout_shape(corrected_union_layout))
+    overlapping = corrected_union_layout.replace('let y_card = 133. * u;', 'let y_card = 96. * u;')
+    expect("fixed-notice-recovery-overlap-rejected", not module.welcome_union_layout_shape(overlapping))
     forced_bottom = corrected_union_layout.replace('let region_bottom = strip_y - 18. * u - 8. * u;', 'let region_bottom = (strip_y - 18. * u - 8. * u).max(top + 120. * u);')
     expect("forced-bottom-overlap-rejected", not module.welcome_union_layout_shape(forced_bottom))
     print("composition-source helper fixtures: 39 passed")

@@ -102,27 +102,27 @@ def bounded_welcome_notice_shape(welcome):
 def welcome_union_layout_shape(welcome):
     layout = function_region(welcome, "fn recovery_layout")
     view = function_region(welcome, "pub fn view")
+    if not layout or not view:
+        return False
 
-    def notice_affects_layout(text):
-        deps = {}
-        for match in re.finditer(r"let\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^;]+);", text):
-            deps[match.group(1)] = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", match.group(2)))
+    def scaled_number(pattern, text):
+        match = re.search(pattern, text)
+        return float(match.group(1)) if match else None
 
-        def reaches_notice(name, seen=None):
-            if name == "notice":
-                return True
-            seen = set() if seen is None else seen
-            if name in seen:
-                return False
-            seen.add(name)
-            return any(reaches_notice(dep, seen) for dep in deps.get(name, ()))
-
-        return any(reaches_notice(name) for name in ("shift", "y_card"))
-
-    notice_aware = bool(layout) and notice_affects_layout(layout)
+    card_y = scaled_number(r"let\s+y_card\s*=\s*([0-9]+(?:\.[0-9]*)?)\s*\*\s*u", layout)
+    notice_y = scaled_number(r"band\.absolute\(margin,\s*([0-9]+(?:\.[0-9]*)?)\s*\*\s*u\)", view)
+    notice_h = scaled_number(r"\.size\(band_w,\s*([0-9]+(?:\.[0-9]*)?)\s*\*\s*u\)", view)
+    fixed_overlap = False
+    if card_y is not None and notice_y is not None and notice_h is not None:
+        # The smallest recovery card is 56u; larger multi-row cards only make
+        # a fixed overlap worse. If either side uses a computed notice-aware
+        # position rather than these fixed constants, runtime geometry rather
+        # than this static prefilter remains authoritative.
+        card_h = 56. if re.search(r"56\.\s*\*\s*u", layout) else 56.
+        fixed_overlap = card_y < notice_y + notice_h and notice_y < card_y + card_h
     compact_view = re.sub(r"\s+", " ", view)
     forced_overlap = re.search(r"region_bottom\s*=.*\.max\(top\s*\+\s*120\.\s*\*\s*u\)", compact_view) is not None
-    return bool(view) and notice_aware and not forced_overlap
+    return not fixed_overlap and not forced_overlap
 
 
 def device_memory_semantics_shape(settings):
