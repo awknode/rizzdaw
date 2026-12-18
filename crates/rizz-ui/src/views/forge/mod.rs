@@ -118,6 +118,7 @@ impl Editor {
         {
             self.error = Some(error);
         }
+        destination_feedback(ui, draft, key);
     }
 
     fn overview_oscillator(&mut self, ui: &mut Ui, draft: &mut Draft, waveform: &[f32]) {
@@ -386,6 +387,28 @@ impl Editor {
 
 // Structural editors have no scalar descriptor of their own. Keep the
 // associated registry help and add the local action's consequence.
+
+fn destination_feedback(ui: &mut Ui, draft: &Draft, key: &str) {
+    let sources: Vec<String> = draft
+        .routes()
+        .iter()
+        .filter(|route| route["dest"] == key)
+        .map(|route| {
+            let source = route["source"].as_str().unwrap_or("unknown");
+            let via = route["via"].as_str().unwrap_or("");
+            let depth = route["depth"].as_f64().unwrap_or_default();
+            if via.is_empty() {
+                format!("{source} depth {depth:.2}")
+            } else {
+                format!("{source} via {via} depth {depth:.2}")
+            }
+        })
+        .collect();
+    if !sources.is_empty() {
+        ui.colored_label(LILAC, format!("{key} ← {}", sources.join(", ")));
+    }
+}
+
 fn registry_help(key: &str, detail: &str) -> String {
     match V1::get(key) {
         Some(d) if detail.is_empty() => d.help.to_owned(),

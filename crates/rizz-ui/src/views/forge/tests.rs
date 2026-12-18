@@ -429,6 +429,48 @@ fn instrument_overview_connects_oscillator_filter_envelope_and_keyboard() {
 }
 
 #[test]
+fn instrument_overview_shows_scalar_destination_feedback() {
+    let factory = rizz_dsp::forge::presets::find("Deep Diction").unwrap();
+    let draft = Draft::new(
+        Target {
+            track: TrackId::new(),
+            slot: DeviceId::new(),
+            revision: 1,
+        },
+        serde_json::from_str(&factory.patch_json()).unwrap(),
+    )
+    .unwrap();
+    let waveform = [0., 1., -1., 0.];
+    let mut h = Harness::builder()
+        .with_size(vec2(1120., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        waveform: &waveform,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    assert!(
+        h.query_all_by_label_contains("osc1.pos ← lfo1 depth 0.24")
+            .count()
+            > 0
+    );
+    assert!(
+        h.query_all_by_label_contains("filter1.cutoff ← lfo1 depth 0.27")
+            .count()
+            > 0
+    );
+}
+
+#[test]
 fn instrument_columns_keep_scalar_captions_visible_at_narrow_width() {
     let waveform = [0., 1., -1., 0.];
     let mut h = Harness::builder()
