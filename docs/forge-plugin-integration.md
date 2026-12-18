@@ -319,7 +319,13 @@ Implemented and covered by the embedded host harness:
   component/controller chunks, the SDK restore sequence loads them into a
   fresh compiled instance with bit-exact audible output, malformed component
   state rejects without mutation, and a checked-in Linux-authored `Rain
-  Chain` preset fixture is consumed as the cross-platform restoration artifact;
+  Chain` preset fixture is consumed as the cross-platform restoration artifact.
+  The scripted REAPER host harness additionally passes that fixture through
+  REAPER's documented full-path `TrackFX_SetPreset` API, requires the
+  host-saved project state to expose `Rain Chain`, and requires offline PCM
+  byte-identical to exact `Rain Chain` session-state restoration. This is
+  scripted host API ingestion evidence, not manual preset-browser UI
+  validation;
 - `IRemapParamID` same-class identity mappings for every stable parameter ID,
   with foreign class IDs and unknown parameter IDs rejected;
 - immutable `IUnitInfo` factory program-list exposure and controller-thread
@@ -523,7 +529,14 @@ IDs changed (`filter1.cutoff` 0.9, `filter2.cutoff` 0.75, `osc1.pos` 0.62,
 saves both projects, reopens them in fresh render processes and offline-renders
 a C4 note at 48 kHz stereo, with independent projects rendering the same
 note at 44.1, 88.2, 96 and 192 kHz to validate real host processing outside
-the baseline rate. It also has REAPER set the host-visible
+the baseline rate. It also passes the checked-in standard
+`rain-chain-linux.vstpreset` file to REAPER through the documented full-path
+`TrackFX_SetPreset` API before note rendering; the host must report the load,
+the host-saved project state must expose the `Rain Chain` scalar/program
+values, and the resulting offline render must be PCM-identical to the exact
+`Rain Chain` session-state render while materially differing from default.
+This is scripted host API ingestion evidence, not manual preset-browser UI
+validation. It also has REAPER set the host-visible
 factory-program parameter directly to the normalized `Rain Chain` value,
 saves and reopens that project, and compares its render with an otherwise
 identical project whose VST3 state chunk is the canonical exact `Rain Chain`
@@ -601,8 +614,9 @@ the selected program within host float precision and portable
 exercises actual third-party DAW instantiation, direct host program selection,
 Option A automation-withdrawal compatibility, MIDI pitch-bend,
 wheel/pressure/sustain and all-notes-off/all-sound-off host mapping,
-exact/legacy session-state restoration, invalid-state rejection, non-48 kHz host
-rendering and offline audio rendering rather than merely plugin scanning.
+exact/legacy session-state restoration, scripted `.vstpreset` API ingestion,
+invalid-state rejection, non-48 kHz host rendering and offline audio rendering
+rather than merely plugin scanning.
 
 With pluginval 1.0.4 this validated the current staged `Forge.vst3` bundle at
 strictness level 5 including its editor/open-editor/editor-automation tests and

@@ -105,6 +105,7 @@ build_project() {
   local note_length=${10:-}
   local midi_lifecycle=${11:-}
   local render_srate=${12:-}
+  local vstpreset=${13:-}
   local project=$PROJECT_DIR/$name.RPP
   local buildlog=$LOG_DIR/$name-build.lua.log
   rm -f "$buildlog" "$project"
@@ -126,6 +127,7 @@ build_project() {
     FORGE_NOTE_LENGTH_PPQ="$note_length" \
     FORGE_MIDI_LIFECYCLE="$midi_lifecycle" \
     FORGE_RENDER_SRATE="$render_srate" \
+    FORGE_VST3_PRESET="$vstpreset" \
     "$REAPER_BIN" -nosplash -ignoreerrors -new "$LUA_SCRIPT" \
     >"$LOG_DIR/$name-build.stdout.log" 2>&1
   grep -q '^saved$' "$buildlog"
@@ -170,6 +172,12 @@ build_project() {
   fi
   if [ -n "$render_srate" ]; then
     grep -q "^rendersrate=${render_srate}$" "$buildlog"
+  fi
+  if [ -n "$vstpreset" ]; then
+    grep -q '^setvstpreset=true$' "$buildlog"
+    grep -q '^getvstpreset=true ' "$buildlog"
+    grep -q '^vstpresetparam0 value=' "$buildlog"
+    grep -q '^vstpresetparam13 value=' "$buildlog"
   fi
 }
 
@@ -261,6 +269,7 @@ build_project sample-rate-44100 '' '' '' '' '' '' '' '' '' '' '44100'
 build_project sample-rate-96000 '' '' '' '' '' '' '' '' '' '' '96000'
 build_project sample-rate-88200 '' '' '' '' '' '' '' '' '' '' '88200'
 build_project sample-rate-192000 '' '' '' '' '' '' '' '' '' '' '192000'
+build_project vstpreset-rain '' '' '' '' '' '' '' '' '' '' '' "$SCRIPT_DIR/../fixtures/preset-exchange/rain-chain-linux.vstpreset"
 
 python3 - "$PROJECT_DIR/default.RPP" \
   "$SCRIPT_DIR/../fixtures/portable-state/states/presets/exact/001-flood-lock.json" \
@@ -495,6 +504,7 @@ rm -f "$RENDER_DIR/default.wav" "$RENDER_DIR/altered.wav" "$RENDER_DIR/altered-f
   "$RENDER_DIR/midi-allsound.wav" \
   "$RENDER_DIR/sample-rate-44100.wav" "$RENDER_DIR/sample-rate-96000.wav" \
   "$RENDER_DIR/sample-rate-88200.wav" "$RENDER_DIR/sample-rate-192000.wav" \
+  "$RENDER_DIR/vstpreset-rain.wav" \
   "$RENDER_DIR/invalid-malformed-state.wav" "$RENDER_DIR/invalid-future-state.wav" \
   "$RENDER_DIR/invalid-duplicate-key-state.wav" "$RENDER_DIR/invalid-recipe-mismatch-state.wav"
 run_reaper default-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/default.RPP"
@@ -528,6 +538,7 @@ run_reaper sample-rate-44100-render.stdout.log "$REAPER_BIN" -nosplash -ignoreer
 run_reaper sample-rate-96000-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/sample-rate-96000.RPP"
 run_reaper sample-rate-88200-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/sample-rate-88200.RPP"
 run_reaper sample-rate-192000-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/sample-rate-192000.RPP"
+run_reaper vstpreset-rain-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/vstpreset-rain.RPP"
 run_reaper exact-rain-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/exact-rain-state.RPP"
 run_reaper exact-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/exact-state.RPP"
 run_reaper legacy-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/legacy-state.RPP"
@@ -539,7 +550,9 @@ run_reaper invalid-recipe-mismatch-state-render.stdout.log "$REAPER_BIN" -nospla
 scale_probe 1x '1.0'
 scale_probe 125x '1.25'
 
-python3 - "$RUNDIR" "$LEGACY_PROGRAM_AUTOMATION_FIXTURE" <<'PY'
+python3 - "$RUNDIR" "$LEGACY_PROGRAM_AUTOMATION_FIXTURE" \
+  "$SCRIPT_DIR/../fixtures/preset-exchange/rain-chain-linux.vstpreset" \
+  "$SCRIPT_DIR/../fixtures/portable-state/states/presets/exact/080-rain-chain.json" <<'PY'
 import base64
 import hashlib
 import json
@@ -551,6 +564,8 @@ from pathlib import Path
 
 outdir = Path(sys.argv[1])
 legacy_fixture_path = Path(sys.argv[2])
+vstpreset_fixture_path = Path(sys.argv[3])
+rain_exact_fixture_path = Path(sys.argv[4])
 render = outdir / 'render'
 projects = outdir / 'projects'
 logs = outdir / 'logs'
@@ -722,6 +737,7 @@ try:
     sample_rate_96000_params, sample_rate_96000_pcm = pcm(render / 'sample-rate-96000.wav')
     sample_rate_88200_params, sample_rate_88200_pcm = pcm(render / 'sample-rate-88200.wav')
     sample_rate_192000_params, sample_rate_192000_pcm = pcm(render / 'sample-rate-192000.wav')
+    vstpreset_params, vstpreset_pcm = pcm(render / 'vstpreset-rain.wav')
     exact_rain_params, exact_rain_pcm = pcm(render / 'exact-rain-state.wav')
     exact_params, exact_pcm = pcm(render / 'exact-state.wav')
     legacy_params, legacy_pcm = pcm(render / 'legacy-state.wav')
@@ -765,6 +781,7 @@ if (
     or tuple(sample_rate_96000_params[:4]) != (2, 3, 96000, 288000)
     or tuple(sample_rate_88200_params[:4]) != (2, 3, 88200, 264600)
     or tuple(sample_rate_192000_params[:4]) != (2, 3, 192000, 576000)
+    or tuple(vstpreset_params[:4]) != expected
     or tuple(exact_rain_params[:4]) != expected
     or tuple(exact_params[:4]) != expected
     or tuple(legacy_params[:4]) != expected
@@ -789,6 +806,16 @@ savecopy_envelope = program_envelope_summary(projects / 'legacy-program-savecopy
 fixture_envelope = program_envelope_summary(legacy_fixture_path)
 fixture_bytes = legacy_fixture_path.read_bytes()
 fixture_sha256 = hashlib.sha256(fixture_bytes).hexdigest()
+vstpreset_fixture_bytes = vstpreset_fixture_path.read_bytes()
+vstpreset_fixture_sha256 = hashlib.sha256(vstpreset_fixture_bytes).hexdigest()
+rain_state_fixture_bytes = rain_exact_fixture_path.read_bytes()
+rain_state_fixture_sha256 = hashlib.sha256(rain_state_fixture_bytes).hexdigest()
+vstpreset_embeds_rain_state = rain_state_fixture_bytes in vstpreset_fixture_bytes
+vstpreset_build_log = (logs / 'vstpreset-rain-build.lua.log').read_text()
+vstpreset_build_evidence = [
+    line for line in vstpreset_build_log.splitlines()
+    if line.startswith(('setvstpreset', 'getvstpreset', 'vstpresetparam'))
+]
 savecopy_log = (logs / 'legacy-program-savecopy-open-save.lua.log').read_text()
 manual_recovery_log = (logs / 'legacy-program-manual-recovery-open-save.lua.log').read_text()
 cutoff_direct_state = state_summary(projects / 'cutoff-direct.RPP')
@@ -812,6 +839,7 @@ cutoff_automation_envelopes = [
     for parameter, expected in enumerate(expected_scalars)
 ]
 cutoff_automation_envelope = cutoff_automation_envelopes[0]
+vstpreset_state = state_summary(projects / 'vstpreset-rain.RPP')
 exact_rain_state = state_summary(projects / 'exact-rain-state.RPP')
 exact_state = state_summary(projects / 'exact-state.RPP')
 legacy_state = state_summary(projects / 'legacy-state.RPP')
@@ -832,6 +860,8 @@ invalid_state_diffs = {
     }
     for name, data in invalid_state_pcm_map.items()
 }
+vstpreset_exact_rain_diff_count = sum(a != b for a, b in zip(vstpreset_pcm, exact_rain_pcm))
+vstpreset_default_diff_count = sum(a != b for a, b in zip(vstpreset_pcm, default_pcm))
 host_exact_rain_diff_count = sum(a != b for a, b in zip(host_program_pcm, exact_rain_pcm))
 host_default_changed = sum(a != b for a, b in zip(host_program_pcm, default_pcm))
 automation_exact_rain_diff_count = sum(a != b for a, b in zip(automation_pcm, exact_rain_pcm))
@@ -908,6 +938,7 @@ checks = {
     'legacy_state_nonzero': pcm24_stats(legacy_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(legacy_pcm)['peak_fs'] > 0.001,
     'host_program_nonzero': pcm24_stats(host_program_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(host_program_pcm)['peak_fs'] > 0.001,
     'exact_rain_state_nonzero': pcm24_stats(exact_rain_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(exact_rain_pcm)['peak_fs'] > 0.001,
+    'vstpreset_nonzero': pcm24_stats(vstpreset_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(vstpreset_pcm)['peak_fs'] > 0.001,
     'program_automation_nonzero': pcm24_stats(automation_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(automation_pcm)['peak_fs'] > 0.001,
     'legacy_program_automation_nonzero': pcm24_stats(legacy_automation_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(legacy_automation_pcm)['peak_fs'] > 0.001,
     'legacy_program_manual_recovery_nonzero': pcm24_stats(manual_recovery_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(manual_recovery_pcm)['peak_fs'] > 0.001,
@@ -938,6 +969,12 @@ checks = {
     'invalid_recipe_mismatch_state_rejected_without_partial_restore': invalid_recipe_pcm == default_pcm and invalid_state_diffs['recipe_mismatch']['default'] == 0 and invalid_state_diffs['recipe_mismatch']['exact_fixture'] > 1000,
     'host_program_matches_exact_rain_render': host_program_pcm == exact_rain_pcm and host_exact_rain_diff_count == 0,
     'host_program_differs_from_default': host_program_pcm != default_pcm and host_default_changed > 1000,
+    'vstpreset_fixture_exact': len(vstpreset_fixture_bytes) == 1624 and vstpreset_fixture_sha256 == 'fb28b79ff4cf0a0096cceb693f9ec3f9994d1e830d59132441d6ce5bd0dea37e',
+    'vstpreset_embeds_exact_rain_state': len(rain_state_fixture_bytes) == 764 and rain_state_fixture_sha256 == 'c938c498ea7474c5873282f954a8f5af560963db787102da117b610771330ab7' and vstpreset_embeds_rain_state,
+    'vstpreset_host_api_load_reported': 'setvstpreset=true' in vstpreset_build_log and 'getvstpreset=true' in vstpreset_build_log,
+    'vstpreset_host_returned_state': rain_program_match(vstpreset_state) and rain_scalars_match(vstpreset_state),
+    'vstpreset_matches_exact_rain_render': vstpreset_pcm == exact_rain_pcm and vstpreset_exact_rain_diff_count == 0,
+    'vstpreset_differs_from_default': vstpreset_pcm != default_pcm and vstpreset_default_diff_count > 1000,
     'program_automation_not_exposed': not automation_envelope['present'],
     'program_automation_render_matches_unautomated_default': automation_pcm == default_pcm and automation_default_diff_count == 0,
     'program_automation_not_applied_as_exact_rain': automation_pcm != exact_rain_pcm and automation_exact_rain_diff_count > 1000,
@@ -1029,12 +1066,23 @@ legacy_expectation_observations = {
 result = {
     'status': 'passed' if all(checks.values()) else 'failed',
     'host': 'REAPER Linux evaluation/installation, external unmodified executable',
-    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct host program selection, verify withdrawn factory-program automation exposure, archived legacy-lane reopen/save-copy/inert-render behavior and manual recovery, exercise simultaneous automation of all seven exposed scalar controls, compare positive and negative MIDI pitch-bend plus simultaneous and separately isolated wheel/pressure/sustain input with direct host parameter state, verify MIDI all-notes-off against an early note-off reference and all-sound-off panic tail silence, restore exact and legacy serialized state, verify malformed/future/duplicate-key/recipe-mismatched state rejection without partial restore, repeat offline bounces, offline-render MIDI note at 44.1/48/88.2/96/192 kHz, and measure real host editor geometry at 1.0x and 1.25x UI scale',
+    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct host program selection, verify withdrawn factory-program automation exposure, archived legacy-lane reopen/save-copy/inert-render behavior and manual recovery, load the checked-in standard .vstpreset through REAPER\'s documented full-path TrackFX_SetPreset API and compare it with exact Rain Chain session-state rendering, exercise simultaneous automation of all seven exposed scalar controls, compare positive and negative MIDI pitch-bend plus simultaneous and separately isolated wheel/pressure/sustain input with direct host parameter state, verify MIDI all-notes-off against an early note-off reference and all-sound-off panic tail silence, restore exact and legacy serialized state, verify malformed/future/duplicate-key/recipe-mismatched state rejection without partial restore, repeat offline bounces, offline-render MIDI note at 44.1/48/88.2/96/192 kHz, and measure real host editor geometry at 1.0x and 1.25x UI scale',
     'factory_program_automation_contract': {
         'exposure': 'factory program kCanAutomate withdrawn; stable parameter ID, manual selection, program list, preset exchange and state recall retained',
         'reaper_new_lane_observation': 'REAPER did not create a new factory-program automation envelope for the nonautomatable parameter',
         'reaper_legacy_lane_observation': 'an archived real pre-upgrade project lane offline-rendered PCM-identically to the unautomated project; reopening did not expose the lane to ReaScript and save-copy dropped it; direct manual program selection recovered Rain Chain exactly',
         'fallback_input_semantics': 'if a host nevertheless emits the stable program ID in processor input, the adapter treats it as a queue-only eventual structural request; this is compatibility tolerance, not a deterministic sample-accurate or offline-render timing promise',
+    },
+    'vstpreset_probe': {
+        'classification': 'scripted third-party host API ingestion through REAPER TrackFX_SetPreset full-path support; not manual preset-browser UI validation',
+        'mechanism': 'the checked-in standard VST3 preset container is passed to the real host before note rendering; the host-saved project state must expose Rain Chain scalar/program values and the offline render must be byte-identical to the exact Rain Chain session-state render',
+        'fixture_path': str(vstpreset_fixture_path),
+        'fixture_len': len(vstpreset_fixture_bytes),
+        'fixture_sha256': vstpreset_fixture_sha256,
+        'embedded_exact_state_len': len(rain_state_fixture_bytes),
+        'embedded_exact_state_sha256': rain_state_fixture_sha256,
+        'embedded_exact_state_present': vstpreset_embeds_rain_state,
+        'api_log_evidence': vstpreset_build_evidence,
     },
     'invalid_state_rejection_probe': {
         'mechanism': 'each negative project replaces the duplicated component/controller state payload with malformed JSON, a future envelope version, duplicate-key JSON, or a recipe revision mismatch; rejection must leave the freshly instantiated default render intact rather than partially applying the exact Flood Lock fixture',
@@ -1080,6 +1128,11 @@ result = {
         'pcm_sha256': hashlib.sha256(host_program_pcm).hexdigest(),
         **pcm24_stats(host_program_pcm),
         'project_state': host_program_state,
+    },
+    'vstpreset_rain': {
+        'pcm_sha256': hashlib.sha256(vstpreset_pcm).hexdigest(),
+        **pcm24_stats(vstpreset_pcm),
+        'project_state': vstpreset_state,
     },
     'host_program_automation': {
         'pcm_sha256': hashlib.sha256(automation_pcm).hexdigest(),
@@ -1224,6 +1277,8 @@ result = {
     'default_vs_altered_pcm_byte_differences': changed_pcm_bytes,
     'exact_vs_legacy_pcm_byte_differences': exact_legacy_diff_count,
     'exact_vs_default_pcm_byte_differences': exact_default_changed,
+    'vstpreset_vs_exact_rain_pcm_byte_differences': vstpreset_exact_rain_diff_count,
+    'vstpreset_vs_default_pcm_byte_differences': vstpreset_default_diff_count,
     'host_program_vs_exact_rain_pcm_byte_differences': host_exact_rain_diff_count,
     'host_program_vs_default_pcm_byte_differences': host_default_changed,
     'program_automation_vs_exact_rain_pcm_byte_differences': automation_exact_rain_diff_count,
@@ -1259,6 +1314,7 @@ result = {
         'default_project': str(projects / 'default.RPP'),
         'altered_project': str(projects / 'altered.RPP'),
         'host_program_project': str(projects / 'host-program.RPP'),
+        'vstpreset_rain_project': str(projects / 'vstpreset-rain.RPP'),
         'host_program_automation_project': str(projects / 'host-program-automation.RPP'),
         'legacy_program_automation_project': str(projects / 'legacy-program-automation.RPP'),
         'legacy_program_savecopy_project': str(projects / 'legacy-program-savecopy.RPP'),
@@ -1294,6 +1350,7 @@ result = {
         'default_render': str(render / 'default.wav'),
         'altered_render': str(render / 'altered.wav'),
         'host_program_render': str(render / 'host-program.wav'),
+        'vstpreset_rain_render': str(render / 'vstpreset-rain.wav'),
         'host_program_automation_render': str(render / 'host-program-automation.wav'),
         'legacy_program_automation_render': str(render / 'legacy-program-automation.wav'),
         'legacy_program_manual_recovery_render': str(render / 'legacy-program-manual-recovery.wav'),

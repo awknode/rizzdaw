@@ -11,6 +11,7 @@ local midi_performance = os.getenv('FORGE_MIDI_PERFORMANCE') or ''
 local midi_lifecycle = os.getenv('FORGE_MIDI_LIFECYCLE') or ''
 local note_length_ppq = tonumber(os.getenv('FORGE_NOTE_LENGTH_PPQ') or '') or 960
 local render_srate = tonumber(os.getenv('FORGE_RENDER_SRATE') or '') or 48000
+local vstpreset = os.getenv('FORGE_VST3_PRESET') or ''
 local function performance_requested(name)
   if midi_performance == 'all' then
     return true
@@ -80,6 +81,16 @@ if idx >= 0 then
     local value, minval, maxval = reaper.TrackFX_GetParam(tr, idx, 13)
     log('getparam13 value=' .. tostring(value) ..
       ' min=' .. tostring(minval) .. ' max=' .. tostring(maxval))
+  end
+  if vstpreset ~= '' then
+    log('setvstpreset=' .. tostring(reaper.TrackFX_SetPreset(tr, idx, vstpreset)))
+    local preset_ok, preset_name = reaper.TrackFX_GetPreset(tr, idx, '')
+    log('getvstpreset=' .. tostring(preset_ok) .. ' name=' .. tostring(preset_name))
+    for _, param in ipairs({0, 2, 13}) do
+      local value, minval, maxval = reaper.TrackFX_GetParam(tr, idx, param)
+      log('vstpresetparam' .. tostring(param) .. ' value=' .. tostring(value) ..
+        ' min=' .. tostring(minval) .. ' max=' .. tostring(maxval))
+    end
   end
   if program_automation then
     local envelope = reaper.GetFXEnvelope(tr, idx, 13, true)
