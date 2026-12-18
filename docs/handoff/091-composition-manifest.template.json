@@ -68,10 +68,13 @@
       "required_tests": [],
       "path_effects": [],
       "acceptance_evidence": {
-        "checkpoint_ordering": "<independent two-pass ordering/recency evidence>",
-        "recovery_selection": "<independent intended-project chooser-or-selection-design evidence>",
-        "real_restore": "<real autosave edited-content restoration evidence>",
+        "checkpoint_ordering": "<independent two-pass newest-first and generation-vs-mtime disambiguation evidence>",
+        "recovery_selection": "<independent intended-project chooser/keyboard-selection evidence>",
+        "real_restore": "<real autosave edited-content restoration and unchanged-original evidence>",
         "layout_nonoverlap": "<standard/scaled capture nonoverlap evidence>",
+        "invalid_torn_stale_controls": "<malformed, torn, wrong-project, future-generation, alias, equal-source and stale-control evidence>",
+        "guarded_save_continuity": "<post-recovery guarded Save/Save As, recents/layout persistence and reopen evidence>",
+        "worker_correctness": "<nonblocking scan, stale-result isolation and checkpoint-refresh evidence>",
         "focused_regression": "<focused regression evidence or exact delta reuse justification>"
       }
     },

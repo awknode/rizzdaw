@@ -44,6 +44,9 @@ def valid_manifest():
                 "recovery_selection": "independent intended-project selection verification",
                 "real_restore": "real autosave edited-content restore verification",
                 "layout_nonoverlap": "standard and scaled capture nonoverlap evidence",
+                "invalid_torn_stale_controls": "malformed/torn/wrong-project/future-generation/alias/equal-source/stale control evidence",
+                "guarded_save_continuity": "guarded post-recovery save and recents persistence evidence",
+                "worker_correctness": "nonblocking scan, stale-result isolation and refresh evidence",
                 "focused_regression": "focused usability regression evidence",
             } if ident == "usability-input" else {}),
         })
@@ -213,6 +216,12 @@ def main():
         expect("missing-layout-evidence-rejected", result.returncode == 1 and "input-row-shape" in failed, result.stdout + result.stderr)
 
         invalid = valid_manifest()
+        invalid["inputs"][2]["acceptance_evidence"].pop("worker_correctness")
+        result, report = run(invalid, tmp, "missing-worker-evidence")
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("missing-worker-evidence-rejected", result.returncode == 1 and "input-row-shape" in failed, result.stdout + result.stderr)
+
+        invalid = valid_manifest()
         invalid["inputs"][2].pop("include_decision")
         result, report = run(invalid, tmp, "missing-input-decision")
         failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
@@ -229,7 +238,7 @@ def main():
         expect("substituted-artifact-sha-rejected", result.returncode == 1 and "artifact-sha256-match" in failed, result.stdout + result.stderr)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("composition-manifest fixtures: 22 passed")
+    print("composition-manifest fixtures: 23 passed")
     return 0
 
 

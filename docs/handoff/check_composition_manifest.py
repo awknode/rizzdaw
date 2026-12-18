@@ -199,6 +199,9 @@ def main():
                     "recovery_selection",
                     "real_restore",
                     "layout_nonoverlap",
+                    "invalid_torn_stale_controls",
+                    "guarded_save_continuity",
+                    "worker_correctness",
                     "focused_regression",
                 )
                 if (not isinstance(acceptance, dict)
