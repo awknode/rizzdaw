@@ -705,6 +705,31 @@ fn instrument_overview_modulation_card_is_visible_and_navigates() {
 }
 
 #[test]
+fn wide_mod_page_places_matrix_in_initial_viewport() {
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 720.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Mod,
+                    ..Editor::default()
+                },
+                fixture(),
+            ),
+        );
+    h.run_steps(4);
+    let source = h.get_by_label("Matrix slot 1 · Source").rect();
+    assert!(source.left() > 830., "{source:?}");
+    assert!(source.top() < 720., "{source:?}");
+    let add = h.get_by_label("Matrix slot 2 · Add route").rect();
+    assert!(add.bottom() <= 720., "{add:?}");
+}
+
+#[test]
 fn modulation_travel_is_exposed_on_routed_scalar_controls() {
     let mut h = Harness::builder()
         .with_size(vec2(1280., 720.))

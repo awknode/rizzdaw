@@ -6,7 +6,8 @@ use crate::vm::forge::{
 use serde_json::Value;
 
 fn choice(ui: &mut Ui, owner: &str, label: &str, value: &mut Value, options: &[&str], help: &str) {
-    let r = egui::ComboBox::from_label(label)
+    ui.label(label);
+    let r = egui::ComboBox::from_id_salt((owner, label))
         .width(112.)
         .selected_text(value.as_str().unwrap_or("None"))
         .show_ui(ui, |ui| {
@@ -18,6 +19,53 @@ fn choice(ui: &mut Ui, owner: &str, label: &str, value: &mut Value, options: &[&
         })
         .response;
     describe(r, &format!("{owner} · {label}"), help);
+}
+
+fn source_choice(ui: &mut Ui, owner: &str, route: &mut Value, depth: &str) {
+    choice(
+        ui,
+        owner,
+        "Source",
+        &mut route["source"],
+        &SOURCES,
+        &registry_help(depth, "Source selects the modulation signal."),
+    );
+}
+
+fn via_choice(ui: &mut Ui, owner: &str, route: &mut Value, depth: &str) {
+    let mut via = SOURCES.to_vec();
+    via.push("None");
+    choice(
+        ui,
+        owner,
+        "Via",
+        &mut route["via"],
+        &via,
+        &registry_help(
+            depth,
+            "Via optionally scales modulation by a second signal.",
+        ),
+    );
+    if (route["via"].is_null() || route["via"] == "None")
+        && let Some(m) = route.as_object_mut()
+    {
+        m.remove("via");
+    }
+}
+
+fn destination_choice(ui: &mut Ui, owner: &str, route: &mut Value) {
+    let help = registry_help(
+        route["dest"].as_str().unwrap_or_default(),
+        "Destination selects the control to modulate.",
+    );
+    let dest: Vec<_> = destinations().iter().map(|d| d.key).collect();
+    choice(ui, owner, "Destination", &mut route["dest"], &dest, &help);
+}
+
+fn route_choices(ui: &mut Ui, owner: &str, route: &mut Value, depth: &str) {
+    source_choice(ui, owner, route, depth);
+    via_choice(ui, owner, route, depth);
+    destination_choice(ui, owner, route);
 }
 
 fn pattern_strip(ui: &mut Ui, pattern: &RatePatternShape) -> egui::Response {
@@ -62,16 +110,24 @@ fn pattern_strip(ui: &mut Ui, pattern: &RatePatternShape) -> egui::Response {
 
 impl Editor {
     pub(super) fn modulation(&mut self, ui: &mut Ui, d: &mut Draft) {
-        if ui.available_width() >= 1080. {
-            ui.columns(2, |cols| {
+        if ui.available_width() >= 1240. {
+            ui.columns(3, |cols| {
                 self.lfo_card(&mut cols[0], d);
                 self.envelope(&mut cols[1], d);
+                card(&mut cols[2], "MODULATION MATRIX", |ui| self.matrix(ui, d));
             });
         } else {
-            self.lfo_card(ui, d);
-            self.envelope(ui, d);
+            if ui.available_width() >= 1080. {
+                ui.columns(2, |cols| {
+                    self.lfo_card(&mut cols[0], d);
+                    self.envelope(&mut cols[1], d);
+                });
+            } else {
+                self.lfo_card(ui, d);
+                self.envelope(ui, d);
+            }
+            card(ui, "MODULATION MATRIX", |ui| self.matrix(ui, d));
         }
-        card(ui, "MODULATION MATRIX", |ui| self.matrix(ui, d));
     }
 
     fn lfo_card(&mut self, ui: &mut Ui, d: &mut Draft) {
@@ -345,10 +401,23 @@ impl Editor {
         });
     }
 
+    fn matrix_depth_and_remove(
+        &mut self,
+        ui: &mut Ui,
+        d: &mut Draft,
+        slot: u64,
+        depth: &str,
+    ) -> bool {
+        self.control(ui, d, depth, "Depth");
+        describe(
+            ui.button("Remove route"),
+            &format!("Matrix slot {slot} · Remove route"),
+            &registry_help(depth, "Clear this route and its depth override."),
+        )
+        .clicked()
+    }
+
     fn matrix(&mut self, ui: &mut Ui, d: &mut Draft) {
-        let dest: Vec<_> = destinations().iter().map(|d| d.key).collect();
-        let mut via = SOURCES.to_vec();
-        via.push("None");
         for original in d.routes().to_vec() {
             let Some(slot) = original["slot"].as_u64() else {
                 continue;
@@ -358,45 +427,25 @@ impl Editor {
             let owner = format!("Matrix slot {slot}");
             let depth = format!("matrix.{slot}.depth");
             ui.push_id(slot, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(LILAC, format!("{slot:02}"));
-                    choice(
-                        ui,
-                        &owner,
-                        "Source",
-                        &mut route["source"],
-                        &SOURCES,
-                        &registry_help(&depth, "Source selects the modulation signal."),
-                    );
-                    choice(
-                        ui,
-                        &owner,
-                        "Via",
-                        &mut route["via"],
-                        &via,
-                        &registry_help(
-                            &depth,
-                            "Via optionally scales modulation by a second signal.",
-                        ),
-                    );
-                    if (route["via"].is_null() || route["via"] == "None")
-                        && let Some(m) = route.as_object_mut()
-                    {
-                        m.remove("via");
-                    }
-                    let help = registry_help(
-                        route["dest"].as_str().unwrap_or_default(),
-                        "Destination selects the control to modulate.",
-                    );
-                    choice(ui, &owner, "Destination", &mut route["dest"], &dest, &help);
-                    self.control(ui, d, &depth, "Depth");
-                    delete = describe(
-                        ui.button("Remove route"),
-                        &format!("{owner} · Remove route"),
-                        &registry_help(&depth, "Clear this route and its depth override."),
-                    )
-                    .clicked();
-                });
+                if ui.available_width() < 620. {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(LILAC, format!("{slot:02}"));
+                        source_choice(ui, &owner, &mut route, &depth);
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        via_choice(ui, &owner, &mut route, &depth);
+                        destination_choice(ui, &owner, &mut route);
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        delete = self.matrix_depth_and_remove(ui, d, slot, &depth);
+                    });
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(LILAC, format!("{slot:02}"));
+                        route_choices(ui, &owner, &mut route, &depth);
+                        delete = self.matrix_depth_and_remove(ui, d, slot, &depth);
+                    });
+                }
             });
             if delete || route != original {
                 self.error = d.route(slot, (!delete).then_some(route)).err();
