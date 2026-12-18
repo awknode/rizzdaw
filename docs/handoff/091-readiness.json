@@ -1249,8 +1249,8 @@
     }
   ],
   "forge_vst3_distribution": {
-    "current_target_revision": "ee739fe71b174b53009fb593733eff8c43e712a7",
-    "current_target_tree": "4c01726b9e06e479aaacb30655de575575d3b745",
+    "current_target_revision": "d081e07e0e8540e3a36c172b13fe0373b6bf48f5",
+    "current_target_tree": "f452f20a19ade4468dfacefc67161a0168cb60e9",
     "evidence": [
       {
         "label": "RE independent Forge ee739fe7 ABI/package/IRemapParamID/editor-evidence validation",
@@ -1411,6 +1411,31 @@
         "label": "RE Forge 1d115d19 exact evidence rejection and source/interface validation",
         "path": "docs/evidence/forge-abi-validation-1d115d19.json",
         "type": "local"
+      },
+      {
+        "label": "Forge d081e07e coordination target",
+        "type": "reported",
+        "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7854857896"
+      },
+      {
+        "label": "Native Windows QA d081e07e scoped audit",
+        "type": "reported",
+        "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7854898409"
+      },
+      {
+        "label": "RE Forge d081e07e scoped Linux validation",
+        "type": "local",
+        "path": "docs/evidence/forge-abi-validation-d081e07e.json"
+      },
+      {
+        "label": "Forge d081e07e independent moduleinfo package matrix",
+        "type": "local",
+        "path": "docs/evidence/forge-package-check-d081e07e-independent.json"
+      },
+      {
+        "label": "Forge d081e07e wrong-source negative control",
+        "type": "local",
+        "path": "docs/evidence/forge-package-check-d081e07e-wrong-source-negative.json"
       }
     ],
     "observed_option_a_revision": "d2aab2a2deb4a05607d12884716befa756ab36fc",
@@ -1774,11 +1799,11 @@
       }
     ],
     "status": "in_progress",
-    "observed_latest_revision": "1d115d198f7b2aa4afa03b6bfe4130aaec867bbb",
-    "observed_latest_tree": "1e044e344d181d967c115effeee5e6449a94c57d",
-    "observed_latest_status": "exact release evidence rejected pending canonical-module binding/reproducibility disposition; source/interface/test scope and internal package determinism pass, sender report now declares caller-supplied shape, but sender host/package bytes do not match the independently reproduced canonical distributable module",
-    "accepted_linux_target_revision": "ee739fe71b174b53009fb593733eff8c43e712a7",
-    "accepted_linux_target_tree": "4c01726b9e06e479aaacb30655de575575d3b745"
+    "observed_latest_revision": "d081e07e0e8540e3a36c172b13fe0373b6bf48f5",
+    "observed_latest_tree": "f452f20a19ade4468dfacefc67161a0168cb60e9",
+    "observed_latest_status": "scoped Linux RE validation PASS: exact canonical module, deterministic package/provenance/moduleinfo, ELF ABI shape, negative controls and sender host-row canonical-module binding all match independent evidence; scoped native Windows MSVC audit also passes",
+    "accepted_linux_target_revision": "d081e07e0e8540e3a36c172b13fe0373b6bf48f5",
+    "accepted_linux_target_tree": "f452f20a19ade4468dfacefc67161a0168cb60e9"
   },
   "known_defects": [
     {
@@ -2051,7 +2076,7 @@
     "candidate_source_revision": null,
     "candidate_stage": "publication-hold-final-combined-rc4-pending",
     "candidate_tree": null,
-    "generated_utc": "2026-12-18T22:07:35Z",
+    "generated_utc": "2026-12-18T22:22:13Z",
     "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
     "publication_hold": "active \u2014 no publication, tag or release until final combined RC4 source/tree/ZIP, exact artifact verification, exact R4/successor native runtime acceptance, composition manifest, visual/hardware gates and owner authorization are complete",
     "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
