@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-18T05:25:00Z",
+    "generated_utc": "2026-12-18T05:35:00Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": null,
@@ -3384,9 +3384,14 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
           },
           {
-            "label": "independent Linux package preflight",
+            "label": "independent Linux package preflight at b9d71ff1",
             "type": "local",
-            "path": "docs/evidence/forge-package-preflight-92f1b631.json"
+            "path": "docs/evidence/forge-package-preflight-b9d71ff1.json"
+          },
+          {
+            "label": "standalone Forge package/matrix validation at b9d71ff1",
+            "type": "local",
+            "path": "docs/evidence/forge-package-check-b9d71ff1.json"
           }
         ]
       },
@@ -3420,6 +3425,11 @@
             "label": "Windows Verification Forge claim",
             "type": "reported",
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7816605423"
+          },
+          {
+            "label": "native Windows MSVC delta verification at b9d71ff1",
+            "type": "reported",
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           }
         ]
       },
@@ -3427,13 +3437,18 @@
         "id": "forge-parity-matrix",
         "title": "Complete native-versus-plugin parity matrix and release-performance evidence exist",
         "gate_type": "existing_gate",
-        "status": "pending",
+        "status": "in_progress",
         "owner": "Forge Plugin Agent",
         "evidence": [
           {
             "label": "parity contract marks complete M3 matrix future work",
             "type": "repository",
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
+          },
+          {
+            "label": "native Windows MSVC delta verification at b9d71ff1",
+            "type": "reported",
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           }
         ]
       },
@@ -3469,9 +3484,14 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
           },
           {
-            "label": "independent Linux package preflight",
+            "label": "independent Linux package preflight at b9d71ff1",
             "type": "local",
-            "path": "docs/evidence/forge-package-preflight-92f1b631.json"
+            "path": "docs/evidence/forge-package-preflight-b9d71ff1.json"
+          },
+          {
+            "label": "standalone Forge package/matrix validation at b9d71ff1",
+            "type": "local",
+            "path": "docs/evidence/forge-package-check-b9d71ff1.json"
           }
         ]
       },
@@ -3491,6 +3511,11 @@
             "label": "pluginval strictness-5 evidence",
             "type": "repository",
             "url": "https://github.com/mojomast/rizzdaw/blob/fb6638705d4abb16f6aa50668c73f6fef87a1f18/docs/forge-plugin-integration.md"
+          },
+          {
+            "label": "native Windows MSVC delta verification at b9d71ff1",
+            "type": "reported",
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           }
         ]
       },
@@ -3502,9 +3527,14 @@
         "owner": "Windows integrator",
         "evidence": [
           {
-            "label": "independent Linux package preflight",
+            "label": "independent Linux package preflight at b9d71ff1",
             "type": "local",
-            "path": "docs/evidence/forge-package-preflight-92f1b631.json"
+            "path": "docs/evidence/forge-package-preflight-b9d71ff1.json"
+          },
+          {
+            "label": "standalone Forge package/matrix validation at b9d71ff1",
+            "type": "local",
+            "path": "docs/evidence/forge-package-check-b9d71ff1.json"
           }
         ]
       }
