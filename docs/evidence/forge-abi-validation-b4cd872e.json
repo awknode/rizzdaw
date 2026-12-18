@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "tool": "release-engineering-forge-abi-validation",
+  "generated_utc": "2026-12-18T08:56:57Z",
+  "source_revision": "b4cd872ef7dc2a4b0b62de1fe4a18603f801a099",
+  "source_tree": "b6f7e900ff5f796f2e232d1321816a8581a41fc2",
+  "scope": "independent Linux ELF ABI and transferred-report semantic validation only; not Windows runtime or host compatibility evidence",
+  "module": {
+    "bytes": 2919544,
+    "sha256": "413a6a877d6a3d6a3e1a0509e52b83246cd0946531ec82d7b309337298a109df"
+  },
+  "readelf": {
+    "exports": [
+      "GetPluginFactory",
+      "ModuleEntry",
+      "ModuleExit"
+    ],
+    "dependencies": [
+      "ld-linux-x86-64.so.2",
+      "libc.so.6",
+      "libgcc_s.so.1",
+      "libm.so.6"
+    ],
+    "exports_exact": true,
+    "dependencies_exact": true,
+    "banned_gui_audio_dependencies_present": []
+  },
+  "negative_fixture": {
+    "command": "cargo test --locked package_rejects_inexact_linux_dynamic_abi -- --nocapture",
+    "exit_code": 0,
+    "result": "1 passed; 0 failed; 87 filtered out"
+  },
+  "parity_report": {
+    "bytes": 226346,
+    "sha256": "4834d786de73d9efe743e495fa74aa976d4ee10a940c48d253a74dbf4d2237df",
+    "source_commit": "b4cd872ef7dc2a4b0b62de1fe4a18603f801a099",
+    "working_tree_dirty": false,
+    "audio_comparison_count": 196,
+    "performance_measurement_count": 33,
+    "runtime_fingerprint": "922cb4e7fcf35533"
+  },
+  "host_rows_validating_exact_reproducible_binary": {
+    "carla_discovery": {
+      "status": "passed",
+      "validated_binary_len": 2919544,
+      "validated_binary_fnv1a64": "f46ab09f44156aff"
+    },
+    "carla_single_smoke": {
+      "status": "passed",
+      "validated_binary_len": 2919544,
+      "validated_binary_fnv1a64": "f46ab09f44156aff"
+    },
+    "independent_external_host": {
+      "status": "passed",
+      "validated_binary_len": 2919544,
+      "validated_binary_fnv1a64": "f46ab09f44156aff"
+    },
+    "pluginval": {
+      "status": "passed",
+      "validated_binary_len": 2919544,
+      "validated_binary_fnv1a64": "f46ab09f44156aff"
+    },
+    "reaper_daw_smoke": {
+      "status": "passed",
+      "validated_binary_len": 2919544,
+      "validated_binary_fnv1a64": "f46ab09f44156aff"
+    },
+    "steinberg_vst3_validator": {
+      "status": "passed",
+      "validated_binary_len": 2919544,
+      "validated_binary_fnv1a64": "f46ab09f44156aff"
+    }
+  },
+  "reaper_restoration": {
+    "status": "passed",
+    "exact_vs_legacy_pcm_byte_differences": 0,
+    "exact_vs_default_pcm_byte_differences": 190412,
+    "checks": {
+      "altered_nonzero": true,
+      "altered_state_param": true,
+      "default_nonzero": true,
+      "default_state_param": true,
+      "exact_legacy_pcm_identical": true,
+      "exact_state_has_recipe_identity": true,
+      "exact_state_nonzero": true,
+      "exact_state_scalars": true,
+      "legacy_restore_differs_from_default": true,
+      "legacy_state_nonzero": true,
+      "legacy_state_omits_recipe_identity": true,
+      "legacy_state_scalars": true,
+      "recipe_identity_serialized": true,
+      "repeat_pcm_identical": true,
+      "restored_states_differ_in_render": true,
+      "stable_scalar_recall": true
+    }
+  },
+  "ok": true,
+  "errors": []
+}

@@ -3384,19 +3384,19 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
           },
           {
-            "label": "independent automated Linux reproducible package preflight at dc72def5",
+            "label": "independent automated Linux reproducible package preflight at b4cd872e",
             "type": "local",
-            "path": "docs/evidence/forge-preflight-automation-dc72def5.json"
+            "path": "docs/evidence/forge-preflight-automation-b4cd872e.json"
           },
           {
-            "label": "standalone Forge package/matrix validation of the exact sender artifact at dc72def5",
+            "label": "standalone Forge package/matrix validation of the exact sender artifact at b4cd872e",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-dc72def5-sender.json"
+            "path": "docs/evidence/forge-package-check-b4cd872e-automated.json"
           },
           {
-            "label": "independent sender-invocation package reproduction and provenance reconciliation at dc72def5",
+            "label": "independent ELF ABI, negative-fixture and exact-report semantic validation at b4cd872e",
             "type": "local",
-            "path": "docs/evidence/forge-sender-invocation-dc72def5.json"
+            "path": "docs/evidence/forge-abi-validation-b4cd872e.json"
           },
           {
             "label": "repeatable Forge reproducible package preflight automation",
@@ -3442,7 +3442,7 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "native Windows MSVC native-view pass at superseded pin 52c21a12; exact dc72def5 Windows validation remains pending",
+            "label": "native Windows MSVC native-view pass at superseded pin 52c21a12; exact b4cd872e Windows validation remains pending",
             "type": "reported",
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7831571220"
           }
@@ -3466,9 +3466,9 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "plugin Linux ABI hardening and deterministic packaging evidence at dc72def5",
+            "label": "plugin Linux Interface VM final preview contract and deterministic packaging evidence at b4cd872e",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7834296547"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7835447651"
           }
         ]
       },
@@ -3490,9 +3490,9 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/fb6638705d4abb16f6aa50668c73f6fef87a1f18/docs/forge-plugin-integration.md"
           },
           {
-            "label": "plugin Linux ABI hardening and deterministic packaging evidence at dc72def5",
+            "label": "plugin Linux Interface VM final preview contract and deterministic packaging evidence at b4cd872e",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7834296547"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7835447651"
           }
         ]
       },
@@ -3509,19 +3509,19 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
           },
           {
-            "label": "independent automated Linux reproducible package preflight at dc72def5",
+            "label": "independent automated Linux reproducible package preflight at b4cd872e",
             "type": "local",
-            "path": "docs/evidence/forge-preflight-automation-dc72def5.json"
+            "path": "docs/evidence/forge-preflight-automation-b4cd872e.json"
           },
           {
-            "label": "standalone Forge package/matrix validation of the exact sender artifact at dc72def5",
+            "label": "standalone Forge package/matrix validation of the exact sender artifact at b4cd872e",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-dc72def5-sender.json"
+            "path": "docs/evidence/forge-package-check-b4cd872e-automated.json"
           },
           {
-            "label": "independent sender-invocation package reproduction and provenance reconciliation at dc72def5",
+            "label": "independent ELF ABI, negative-fixture and exact-report semantic validation at b4cd872e",
             "type": "local",
-            "path": "docs/evidence/forge-sender-invocation-dc72def5.json"
+            "path": "docs/evidence/forge-abi-validation-b4cd872e.json"
           }
         ]
       },
@@ -3548,9 +3548,9 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "plugin Linux ABI hardening and deterministic packaging evidence at dc72def5",
+            "label": "plugin Linux Interface VM final preview contract and deterministic packaging evidence at b4cd872e",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7834296547"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7835447651"
           }
         ]
       },
@@ -3562,19 +3562,19 @@
         "owner": "Windows integrator",
         "evidence": [
           {
-            "label": "independent automated Linux reproducible package preflight at dc72def5",
+            "label": "independent automated Linux reproducible package preflight at b4cd872e",
             "type": "local",
-            "path": "docs/evidence/forge-preflight-automation-dc72def5.json"
+            "path": "docs/evidence/forge-preflight-automation-b4cd872e.json"
           },
           {
-            "label": "standalone Forge package/matrix validation of the exact sender artifact at dc72def5",
+            "label": "standalone Forge package/matrix validation of the exact sender artifact at b4cd872e",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-dc72def5-sender.json"
+            "path": "docs/evidence/forge-package-check-b4cd872e-automated.json"
           },
           {
-            "label": "independent sender-invocation package reproduction and provenance reconciliation at dc72def5",
+            "label": "independent ELF ABI, negative-fixture and exact-report semantic validation at b4cd872e",
             "type": "local",
-            "path": "docs/evidence/forge-sender-invocation-dc72def5.json"
+            "path": "docs/evidence/forge-abi-validation-b4cd872e.json"
           },
           {
             "label": "repeatable Forge reproducible package preflight automation",
