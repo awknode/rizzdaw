@@ -56,6 +56,7 @@ fn preset_query_matches_factory_metadata_tokens() {
     assert!(preset.matches_query("key:F♯2"));
     assert!(preset.matches_query("key:G♭2"));
     assert!(preset.matches_query("deep genre:dubstep key:f#2"));
+    assert!(preset.matches_query("character:\"vowel\""));
     assert!(!preset.matches_query("key:f#3"));
     assert!(!preset.matches_query("key:G♭3"));
     assert!(!preset.matches_query("key:f#m2"));
@@ -73,6 +74,19 @@ fn preset_query_matches_factory_metadata_tokens() {
     assert!(!custom.matches_query("genre:dubstep"));
     assert!(!custom.matches_query("key:f#2"));
     assert!(custom.matches_query("custom"));
+}
+
+#[test]
+fn quoted_scoped_preset_query_requires_the_exact_factory_metadata_value() {
+    let preset =
+        |name| Preset::from_factory(rizz_dsp::forge::presets::find(name).unwrap()).unwrap();
+    let parade = preset("Parade Float");
+    let wobble = preset("Wobble 1/8T");
+    assert!(parade.matches_query("character:\"wide\""));
+    assert!(!wobble.matches_query("character:\"wide\""));
+    assert!(wobble.matches_query("character:wide"));
+    assert!(wobble.matches_query("character:\"wide sweep\""));
+    assert!(!parade.matches_query("character:\"wide sweep\""));
 }
 
 #[test]

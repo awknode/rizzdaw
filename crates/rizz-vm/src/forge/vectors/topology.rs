@@ -208,6 +208,9 @@ const PRESET_BROWSER: &[TopologyVectorInput] = &[
     T::PresetBrowserSubmit,
     T::SetPresetBrowserQuery { query: "cloud" },
     T::SelectFactoryPreset("Cloud Map"),
+    T::SetPresetBrowserQuery {
+        query: "character:\"wide\"",
+    },
     T::CancelDraft,
 ];
 const MACRO_PERFORMANCE: &[TopologyVectorInput] = &[
@@ -940,7 +943,21 @@ pub fn validate_topology_vector(
                     ),
                 ));
             }
-            let cancelled = &report.stages[6];
+            let exact = &report.stages[6];
+            if exact.browser["query"] != json!("character:\"wide\"")
+                || exact.browser["match_count"] != json!(1)
+                || exact.browser["total_count"] != json!(128)
+                || exact.edit_revision != chosen.edit_revision
+            {
+                return Err(error(
+                    vector,
+                    format!(
+                        "quoted exact metadata query did not isolate Parade Float without mutating the patch: {}",
+                        exact.browser
+                    ),
+                ));
+            }
+            let cancelled = &report.stages[7];
             if cancelled.patch != json!({"version":1,"set":{}})
                 || cancelled.dirty
                 || cancelled.edit_revision <= chosen.edit_revision
