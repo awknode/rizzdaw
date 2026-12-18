@@ -120,6 +120,18 @@ pub struct Layout {
     pub tour_done: bool,
     /// Template instantiated by the Template startup behavior.
     pub default_template: String,
+    /// Remembered hardware output device id from Settings — stable across
+    /// restarts and matched first. `None` follows the system default output,
+    /// the behavior before this preference existed.
+    pub audio_device_id: Option<String>,
+    /// Remembered device display name — the fallback match when the id
+    /// changed (devices can be re-enumerated on another port).
+    pub audio_device_name: Option<String>,
+    /// Requested sample rate from the same Apply gesture; `None` uses the
+    /// device's own rate.
+    pub audio_sample_rate: Option<u32>,
+    /// Requested buffer size in frames from the same Apply gesture.
+    pub audio_buffer_size: Option<u32>,
     /// Runtime-only: floating windows reopen once, on the first poll after launch.
     #[serde(skip)]
     pub floats_restored: bool,
@@ -157,6 +169,10 @@ impl Default for Layout {
             recents: crate::recents::Recents::default(),
             tour_done: false,
             default_template: "empty".to_string(),
+            audio_device_id: None,
+            audio_device_name: None,
+            audio_sample_rate: None,
+            audio_buffer_size: None,
             floats_restored: false,
             dirty: false,
             last_save: None,
@@ -265,5 +281,42 @@ impl Layout {
     pub fn bottom_height(&self, u: f32, avail: f32) -> f32 {
         (self.bottom_tab_height(self.bottom_tab) * u)
             .clamp(150.0 * u, (avail * 0.68).max(150.0 * u))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remembered_audio_output_round_trips() {
+        let mut layout = Layout::default();
+        assert!(layout.audio_device_id.is_none(), "no memory by default");
+        layout.audio_device_id = Some("{0.0.0}.guid".into());
+        layout.audio_device_name = Some("Speakers (USB DAC)".into());
+        layout.audio_sample_rate = Some(96_000);
+        layout.audio_buffer_size = Some(256);
+        let text = serde_json::to_string(&layout).unwrap();
+        let back: Layout = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.audio_device_id.as_deref(), Some("{0.0.0}.guid"));
+        assert_eq!(
+            back.audio_device_name.as_deref(),
+            Some("Speakers (USB DAC)")
+        );
+        assert_eq!(back.audio_sample_rate, Some(96_000));
+        assert_eq!(back.audio_buffer_size, Some(256));
+    }
+
+    #[test]
+    fn layout_files_without_audio_memory_still_load() {
+        // Files written before the preference existed carry no audio keys;
+        // they must load with the follow-the-default memory rather than fail.
+        let text = r#"{"browser_open":true,"startup":"welcome"}"#;
+        let layout: Layout = serde_json::from_str(text).unwrap();
+        assert!(layout.audio_device_id.is_none());
+        assert!(layout.audio_device_name.is_none());
+        assert!(layout.audio_sample_rate.is_none());
+        assert!(layout.audio_buffer_size.is_none());
+        assert!(layout.browser_open);
     }
 }

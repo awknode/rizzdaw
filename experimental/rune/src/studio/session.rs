@@ -223,6 +223,19 @@ impl Studio {
                     self.layout.startup,
                     self.layout.default_template.clone(),
                 );
+                // The remembered output and the deliberate-silence flag are
+                // live memory too: the debounced layout flush may lag a
+                // fresh Apply by seconds, and a rebuild that re-read the
+                // stale disk copy would reopen the previous device — or
+                // worse, break the explicit silence the musician asked for
+                // with a transient hardware open.
+                let audio_memory = (
+                    self.layout.audio_device_id.clone(),
+                    self.layout.audio_device_name.clone(),
+                    self.layout.audio_sample_rate,
+                    self.layout.audio_buffer_size,
+                );
+                let null_explicit = self.null_explicit;
                 let pending_template = self.pending_template.take();
                 let relocating = self.relocating.take();
                 let ui_zoom = self.ui_zoom;
@@ -233,6 +246,18 @@ impl Studio {
                 self.layout.tour_done = tour_done;
                 self.layout.startup = startup;
                 self.layout.default_template = default_template;
+                self.layout.audio_device_id = audio_memory.0;
+                self.layout.audio_device_name = audio_memory.1;
+                self.layout.audio_sample_rate = audio_memory.2;
+                self.layout.audio_buffer_size = audio_memory.3;
+                self.null_explicit = null_explicit;
+                // The constructor seeded the settings panel from the stale
+                // disk copy; reseed from the live memory just restored, then
+                // reapply the remembered output against it. With deliberate
+                // silence active the reapply is a no-op — no transient
+                // hardware open — because the silent driver was a choice.
+                self.settings.seed_request(&self.layout);
+                crate::reapply_remembered_output(self);
                 self.pending_template = pending_template;
                 self.settings.reduced = reduced;
                 self.settings.hide_overview = hide;
@@ -617,8 +642,24 @@ mod tests {
     }
 
     fn transition_view(_: &Studio, _: &mut Cx<Studio>) -> El {
-        let open_for_button = root().join("open-target.rizz");
-        let new_for_button = root().join("new-target.rizz");
+        transition_buttons(root())
+    }
+
+    /// The audio-memory transition tests get their own button paths and
+    /// directories: sharing the appearance test's `root()` targets made the
+    /// outcome depend on parallel scheduling — exactly the race the adoption
+    /// test's isolation already documents.
+    fn audio_memory_transition_view(_: &Studio, _: &mut Cx<Studio>) -> El {
+        transition_buttons(isolated_root("audio-memory-transition"))
+    }
+
+    fn silence_transition_view(_: &Studio, _: &mut Cx<Studio>) -> El {
+        transition_buttons(isolated_root("silence-transition"))
+    }
+
+    fn transition_buttons(root: PathBuf) -> El {
+        let open_for_button = root.join("open-target.rizz");
+        let new_for_button = root.join("new-target.rizz");
         el().size(200., 80.)
             .child(el().key("test-open-project").size(80., 30.).on_press(
                 move |s: &mut Studio, tx: &mut Tx| {
@@ -734,6 +775,53 @@ mod tests {
         Ok(())
     }
 
+    /// The remembered output is live memory flushed debounced: opening or
+    /// creating a project seconds after an Apply must not revert the choice
+    /// to whatever layout.json last reached disk. The rebuild carries the
+    /// live copy, exactly like recents and startup preferences.
+    #[test]
+    fn remembered_output_survives_project_open_and_new() -> anyhow::Result<()> {
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let source = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+        let root = isolated_root("audio-memory-transition");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let open_path = root.join("open-target.rizz");
+        Controller::create(&open_path)?;
+
+        let mut studio = Studio::new(Score::load(&source, true)?);
+        studio.layout.audio_device_id = Some("{00000000-0000-0000-0000-000000000000}.bogus".into());
+        studio.layout.audio_device_name = Some("Ghost USB DAC ZZ9".into());
+        studio.layout.audio_sample_rate = Some(96000);
+        studio.layout.audio_buffer_size = Some(256);
+        let mut rt = Runtime::new(
+            studio,
+            audio_memory_transition_view,
+            (200., 80.),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.);
+        rt.click("test-open-project");
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.layout.audio_device_name.as_deref(),
+            Some("Ghost USB DAC ZZ9"),
+            "the live memory must not revert to the stale disk copy on open"
+        );
+        assert_eq!(rt.state.layout.audio_sample_rate, Some(96000));
+        assert_eq!(rt.state.layout.audio_buffer_size, Some(256));
+
+        rt.click("test-new-project");
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.layout.audio_device_name.as_deref(),
+            Some("Ghost USB DAC ZZ9"),
+            "the live memory must not revert to the stale disk copy on new"
+        );
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
     /// A musician starting a new project while the bundled demo is open
     /// must land in their own project home, never beside the install tree.
     #[test]
@@ -755,6 +843,48 @@ mod tests {
         assert_eq!(save_as, demo_dir);
     }
 
+    /// Deliberate silence is a choice that survives project transitions: the
+    /// rebuild must neither drop the flag nor probe hardware reapplying the
+    /// remembered output. Automatic null fallback is the opposite — an
+    /// accident to recover from — and never suppresses the retry.
+    #[test]
+    fn explicit_silence_survives_project_open_untouched() -> anyhow::Result<()> {
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let source = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+        let root = isolated_root("silence-transition");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let open_path = root.join("open-target.rizz");
+        Controller::create(&open_path)?;
+
+        let mut studio = Studio::new(Score::load(&source, true)?);
+        studio.layout.audio_device_id = Some("{00000000-0000-0000-0000-000000000000}.bogus".into());
+        studio.layout.audio_device_name = Some("Ghost USB DAC ZZ9".into());
+        studio.null_explicit = true;
+        let mut rt = Runtime::new(
+            studio,
+            silence_transition_view,
+            (200., 80.),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.);
+        rt.click("test-open-project");
+        rt.frame(0.016);
+        assert!(
+            rt.state.null_explicit,
+            "deliberate silence must survive the session rebuild"
+        );
+        assert!(
+            !rt.state
+                .notice
+                .contains("Remembered audio output unavailable"),
+            "no hardware probe ran while explicitly silent: {}",
+            rt.state.notice
+        );
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
     /// A musician opening a native project expects Ctrl+S to save in place.
     /// Opening must adopt the verified save target, and the in-place save
     /// must succeed through the pinned backup-and-replace machinery.
@@ -773,9 +903,22 @@ mod tests {
         rt.frame(0.);
         rt.click("test-adopt-open");
         rt.frame(0.016);
+        // When adoption fails the constructor fails closed and swallows the
+        // reason — re-probe the same controller here so a failure names its
+        // own cause instead of forcing a guess across environments.
+        let detail = if rt.state.target.is_some() {
+            String::new()
+        } else if !crate::adoptable_source(rt.state.song.ctl.source()) {
+            "source is not an adoptable plain file".to_string()
+        } else {
+            match rizzdaw_rune::controller::save::SaveTarget::adopt(&rt.state.song.ctl) {
+                Ok(_) => "independent re-adoption succeeded — the constructor-time attempt must have raced outside interference".to_string(),
+                Err(e) => format!("re-adoption fails the same way: {e:#}"),
+            }
+        };
         assert!(
             rt.state.target.is_some(),
-            "opening a native .rizz must adopt the save target"
+            "opening a native .rizz must adopt the save target — {detail}"
         );
         // The session must be editing exactly the file that was selected —
         // not an alias, a canonicalized sibling or a recovery artifact.
