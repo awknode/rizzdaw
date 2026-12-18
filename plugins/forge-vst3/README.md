@@ -120,7 +120,9 @@ repeat renders must be PCM-identical, direct `Rain Chain` program recall must
 be PCM-identical to the canonical exact fixture render, and simultaneous
 automation-lane rendering of all seven exposed scalar controls must be
 PCM-identical to direct host control and repeatable across offline bounces
-while materially differing from default. The
+while materially differing from default. A maximum positive MIDI pitch-bend
+message before note onset must render PCM-identically to direct host Pitch Bend
+control at normalized 1.0 while materially differing from center/default. The
 same real host is run at portable `ui_scale` 1.0 and 1.25 with a floating
 editor; the plugin's native child geometry must scale exactly from 1280x720 to
 1600x900. Exact/legacy restoration must be

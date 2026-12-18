@@ -5,6 +5,8 @@ local renderpattern = os.getenv('FORGE_RENDER_PATTERN') or 'forge-render'
 local cutoff = tonumber(os.getenv('FORGE_CUTOFF') or '')
 local program = tonumber(os.getenv('FORGE_PROGRAM') or '')
 local program_automation = tonumber(os.getenv('FORGE_PROGRAM_AUTOMATION') or '')
+local pitchbend_direct = tonumber(os.getenv('FORGE_PITCHBEND_DIRECT') or '')
+local midi_pitchbend = tonumber(os.getenv('FORGE_MIDI_PITCHBEND') or '')
 local function numeric_list(value)
   local out = {}
   for token in string.gmatch(value or '', '[^,]+') do
@@ -54,6 +56,13 @@ if idx >= 0 then
         tostring(reaper.TrackFX_SetParam(tr, idx, param - 1, value)) ..
         ' value=' .. tostring(value))
     end
+  end
+  if pitchbend_direct then
+    log('setparam9=' .. tostring(reaper.TrackFX_SetParam(tr, idx, 9, pitchbend_direct)) ..
+      ' value=' .. tostring(pitchbend_direct))
+    local value, minval, maxval = reaper.TrackFX_GetParam(tr, idx, 9)
+    log('getparam9 value=' .. tostring(value) ..
+      ' min=' .. tostring(minval) .. ' max=' .. tostring(maxval))
   end
   if program then
     log('setparam13=' .. tostring(reaper.TrackFX_SetParam(tr, idx, 13, program)) ..
@@ -113,6 +122,17 @@ if idx >= 0 then
   -- offline renderer can use large blocks. Keep the track active with an empty
   -- primer item and start the compared note after that initial preparation block.
   reaper.CreateNewMIDIItemInProj(tr, 0, 0.25, false)
+  if midi_pitchbend then
+    local bend_value = math.max(0, math.min(16383, math.floor(midi_pitchbend)))
+    local bend_item = reaper.CreateNewMIDIItemInProj(tr, 1.0, 1.25, false)
+    local bend_take = reaper.GetActiveTake(bend_item)
+    local lsb = bend_value % 128
+    local msb = math.floor(bend_value / 128)
+    log('insertpitchbend=' .. tostring(
+      reaper.MIDI_InsertCC(bend_take, false, false, 0, 0xE0, 0, lsb, msb)) ..
+      ' value=' .. tostring(bend_value) .. ' lsb=' .. tostring(lsb) ..
+      ' msb=' .. tostring(msb))
+  end
   local item = reaper.CreateNewMIDIItemInProj(tr, 1.25, 2.25, false)
   local take = reaper.GetActiveTake(item)
   log('insertnote=' .. tostring(

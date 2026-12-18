@@ -529,7 +529,11 @@ REAPER FX automation envelopes at the same normalized positions
 `osc2.pos` 0.58, `osc1.level` 0.77, `osc2.level` 0.66 and `glide.time` 0.44),
 requiring the automation render to be PCM-identical to direct host control,
 repeatable across offline bounces, and materially different from the default
-render. It also opens the floating editor
+render. A MIDI pitch-bend project places one maximum positive channel pitch-bend
+message before note onset; the harness requires its offline render to be
+PCM-identical to an otherwise identical project whose host-visible Pitch Bend
+parameter is set directly to normalized 1.0, and materially different from the
+center/default render. It also opens the floating editor
 in the real host at portable `ui_scale` 1.0 and 1.25 and uses X11 window-tree
 geometry to require the plugin's native child surface to scale exactly from
 1280x720 to 1600x900; this is real non-unit host scale-negotiation evidence,
@@ -545,15 +549,18 @@ materially differs from default, that no new factory-program automation lane is
 exposed, that the archived pre-upgrade legacy lane is unavailable on reopen,
 dropped by save-copy, inert and PCM-identical to the unautomated offline
 render, that direct manual recovery selects `Rain Chain` exactly without
-resurrecting the lane, that the real-host editor child surface scales exactly
+resurrecting the lane, that actual MIDI pitch-bend input is PCM-identical to
+direct host Pitch Bend control and materially different from center/default,
+that the real-host editor child surface scales exactly
 with non-unit host scale, that exact and legacy fixture restoration are
 PCM-identical to each other while materially differing from the default render,
 and that the serialized project state recalls all seven scalar positions plus
 the selected program within host float precision and portable
 `Basic`/revision-1 recipe identities where those identities are present. This
 exercises actual third-party DAW instantiation, direct host program selection,
-Option A automation-withdrawal compatibility, exact/legacy session-state
-restoration and offline audio rendering rather than merely plugin scanning.
+Option A automation-withdrawal compatibility, MIDI pitch-bend host mapping,
+exact/legacy session-state restoration and offline audio rendering rather than
+merely plugin scanning.
 
 With pluginval 1.0.4 this validated the current staged `Forge.vst3` bundle at
 strictness level 5 including its editor/open-editor/editor-automation tests and
