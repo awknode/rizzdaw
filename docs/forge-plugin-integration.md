@@ -266,9 +266,9 @@ Implemented and covered by the embedded host harness:
 
 Not complete; these remain release blockers or later-milestone items:
 
-- external DAW validation beyond pluginval has not been run (pluginval strictness
-  5 is independently observed when configured, but that is not a full DAW
-  workflow);
+- third-party DAW validation is currently limited to the scripted REAPER Linux
+  smoke workflow below; broader manual validation in additional shipping DAWs
+  and operating systems remains open;
 - the full canonical parameter registry is not exposed yet;
 - a professional editor and preset browser UI are not implemented;
 - the complete multidimensional M3 parity matrix does not exist yet; the
@@ -418,7 +418,24 @@ FORGE_PLUGINVAL=/path/to/pluginval   cargo test --locked external_pluginval_vali
 FORGE_VST3_VALIDATOR=/path/to/validator   cargo test --locked external_steinberg_validator_when_configured -- --nocapture
 FORGE_CARLA_DISCOVERY=/path/to/carla-discovery-native   cargo test --locked external_carla_discovery_when_configured -- --nocapture
 FORGE_CARLA_SINGLE=/path/to/carla-single   cargo test --locked external_carla_single_smoke_when_configured -- --nocapture
+FORGE_REAPER=/path/to/reaper   cargo test --locked external_reaper_daw_smoke_when_configured -- --nocapture
 ```
+
+The REAPER harness is an optional third-party DAW workflow, not a build or
+runtime dependency. `FORGE_REAPER` must point at a locally authorized REAPER
+Linux installation or evaluation executable supplied by the operator; Forge
+neither downloads nor distributes REAPER. The harness uses the public
+command-line/ReaScript interface in `plugins/forge-vst3/scripts/reaper-smoke.sh`
+and `reaper-build-project.lua`. It copies the staged `Forge.vst3` into an
+isolated home directory, instantiates it as a VST3 instrument, builds one
+project at the default state and one with `filter1.cutoff` changed to `0.9`,
+saves both projects, reopens them in fresh render processes and offline-renders
+a C4 note at 48 kHz stereo. It then verifies that both renders are non-silent,
+that a repeated altered-project render is PCM-identical, that the default and
+altered renders materially differ, and that the serialized project state
+contains the expected cutoff plus portable `Basic`/revision-1 recipe identities.
+This exercises actual third-party DAW instantiation, session-state restoration
+and offline audio rendering rather than merely plugin scanning.
 
 With pluginval 1.0.4 this validated the current staged `Forge.vst3` bundle at
 strictness level 5 with GUI tests skipped and completed with `SUCCESS`. The
@@ -432,8 +449,9 @@ observed exit status, markers, bundle path and binary fingerprint. Without that
 configuration entries are explicitly `filtered/not_run`. Compiled harness
 entries are marked as compiled coverage rather than independent host evidence.
 Carla smoke coverage is still not full DAW session validation or audible render
-validation. This independent host-harness evidence is not a substitute for
-manual validation in shipping DAWs.
+validation. The REAPER smoke is full session/render evidence for that one host
+on Linux, but it is not a substitute for manual validation in additional
+shipping DAWs, Windows/macOS hosts, or long interactive editing sessions.
 
 The official validator may additionally log rejected positive probe rates
 outside 44.1-192 kHz or fractional rates. Those rejections are intentional at

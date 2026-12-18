@@ -2356,6 +2356,74 @@ fn carla_single_smoke() -> &'static (serde_json::Value, bool, String) {
 }
 
 #[cfg(target_os = "linux")]
+fn run_reaper_daw_smoke() -> (serde_json::Value, bool, String) {
+    let Some(exe) = std::env::var_os("FORGE_REAPER") else {
+        return (
+            serde_json::json!({
+                "status": "not_run",
+                "classification": "filtered/not_run",
+                "reason": "FORGE_REAPER is not set"
+            }),
+            false,
+            "FORGE_REAPER is not set".into(),
+        );
+    };
+    let (bundle, binary, binary_bytes) = carla_bundle();
+    let output_dir = nested_cargo_target_dir().join("reaper");
+    std::fs::create_dir_all(&output_dir).unwrap();
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("scripts")
+        .join("reaper-smoke.sh");
+    let output = std::process::Command::new(&script)
+        .arg(&exe)
+        .arg(&bundle)
+        .arg(&output_dir)
+        .output()
+        .expect("run REAPER DAW smoke");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let report_file = output_dir.join("reaper-smoke.json");
+    let report = std::fs::read_to_string(&report_file)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    let report_passed = report
+        .as_ref()
+        .and_then(|value| value.get("status"))
+        .is_some_and(|status| status == "passed");
+    let passed = output.status.success() && report_passed;
+    let evidence = serde_json::json!({
+        "status": if passed { "passed" } else { "failed" },
+        "classification": if passed {
+            "independently_observed_pass"
+        } else {
+            "independently_observed_failure"
+        },
+        "executable": exe.to_string_lossy(),
+        "script": script.to_string_lossy(),
+        "exit_code": output.status.code(),
+        "report_file": report_file.to_string_lossy(),
+        "report_passed": report_passed,
+        "validated_bundle": bundle.to_string_lossy(),
+        "validated_binary": binary.to_string_lossy(),
+        "validated_binary_len": binary_bytes.len(),
+        "validated_binary_fnv1a64": byte_fingerprint(&binary_bytes),
+        "report": report.unwrap_or(serde_json::Value::Null)
+    });
+    (
+        evidence,
+        passed,
+        format!("stdout:\n{stdout}\nstderr:\n{stderr}"),
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn reaper_daw_smoke() -> &'static (serde_json::Value, bool, String) {
+    static EVIDENCE: std::sync::OnceLock<(serde_json::Value, bool, String)> =
+        std::sync::OnceLock::new();
+    EVIDENCE.get_or_init(run_reaper_daw_smoke)
+}
+
+#[cfg(target_os = "linux")]
 fn pluginval_validation() -> &'static (serde_json::Value, bool, String) {
     static EVIDENCE: std::sync::OnceLock<(serde_json::Value, bool, String)> =
         std::sync::OnceLock::new();
@@ -2410,6 +2478,20 @@ fn external_carla_single_smoke_when_configured() {
 evidence:
 {evidence:#}
 {output}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn external_reaper_daw_smoke_when_configured() {
+    let (evidence, passed, output) = reaper_daw_smoke();
+    if evidence["status"] == "not_run" {
+        eprintln!("skipping REAPER DAW smoke: FORGE_REAPER is not set");
+        return;
+    }
+    assert!(
+        passed,
+        "REAPER DAW smoke failed\nevidence:\n{evidence:#}\n{output}"
     );
 }
 
@@ -3280,6 +3362,8 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
     let carla_discovery = carla_discovery_validation().0.clone();
     #[cfg(target_os = "linux")]
     let carla_single = carla_single_smoke().0.clone();
+    #[cfg(target_os = "linux")]
+    let reaper_daw = reaper_daw_smoke().0.clone();
     #[cfg(not(target_os = "linux"))]
     let steinberg_validator = serde_json::json!({
         "status": "not_run",
@@ -3297,6 +3381,12 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         "status": "not_run",
         "classification": "filtered/not_run",
         "reason": "external Carla harness is currently implemented for Linux only"
+    });
+    #[cfg(not(target_os = "linux"))]
+    let reaper_daw = serde_json::json!({
+        "status": "not_run",
+        "classification": "filtered/not_run",
+        "reason": "external REAPER DAW harness is currently implemented for Linux only"
     });
     #[cfg(target_os = "linux")]
     let linux_compiled_coverage = serde_json::json!({
@@ -3425,7 +3515,8 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "pluginval": pluginval,
             "steinberg_vst3_validator": steinberg_validator,
             "carla_discovery": carla_discovery,
-            "carla_single_smoke": carla_single
+            "carla_single_smoke": carla_single,
+            "reaper_daw_smoke": reaper_daw
         },
         "performance_measurements": performance_measurements,
         "performance_polyphony_matrix": {

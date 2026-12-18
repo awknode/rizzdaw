@@ -48,7 +48,7 @@ Validation:
 ```sh
 cargo test --locked
 # Optional independent validator integration on Linux:
-FORGE_PLUGINVAL=/path/to/pluginval FORGE_VST3_VALIDATOR=/path/to/validator FORGE_CARLA_DISCOVERY=/path/to/carla-discovery-native FORGE_CARLA_SINGLE=/path/to/carla-single   cargo test --locked
+FORGE_PLUGINVAL=/path/to/pluginval FORGE_VST3_VALIDATOR=/path/to/validator FORGE_CARLA_DISCOVERY=/path/to/carla-discovery-native FORGE_CARLA_SINGLE=/path/to/carla-single FORGE_REAPER=/path/to/reaper   cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 
 # Release-profile parity evidence and validator coverage:
@@ -83,7 +83,14 @@ execution from the environment variables. The Steinberg validator path is the
 `validator` binary built from the official VST3 SDK validator sample. When the
 two Carla variables are set, the report also records third-party host discovery
 metadata and a five-second Carla single-plugin dummy-engine activation smoke;
-Carla evidence is host smoke coverage, not yet full DAW session validation.
+Carla evidence is host smoke coverage, not full DAW session validation. When
+`FORGE_REAPER` points at a locally authorized REAPER Linux installation or
+evaluation executable, `scripts/reaper-smoke.sh` additionally instantiates the
+VST3i in that unmodified third-party DAW, saves/reopens default and altered-state
+projects, verifies portable recipe/session state, and offline-renders non-silent
+48 kHz stereo audio; repeat renders must be PCM-identical and the default/altered
+state renders must materially differ. REAPER is optional operator-supplied
+validation tooling, never a build/runtime dependency or distributed artifact.
 
 Portable session exchange fixtures live in `fixtures/portable-state/`:
 byte-exact positive exact/legacy sessions for all 128 factory presets and 48
