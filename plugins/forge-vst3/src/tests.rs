@@ -3466,7 +3466,9 @@ fn portable_state_corpus() -> PortableStateCorpus {
         })
         .collect();
     let cross_version_pairs: Vec<_> = positive
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| {
             let exact = &pair[0];
             let legacy = &pair[1];
