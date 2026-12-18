@@ -17,8 +17,6 @@
     "sha256": "a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978"
   },
   "carried_combined_gate_gaps": [
-    "production-writer hard-kill plus distinctive note/content recovery evidence beyond tempo/title, or explicit log references for existing coverage",
-    "unchanged original project bytes and checkpoint bytes with exact log references",
     "exact mtime gap accounting: owner noted reported -7200 versus -10 is 7190 seconds, not 7200",
     "keyboard navigation/activation and scaled capture evidence beyond scale 1.0",
     "worker/session invalidation evidence per the original acceptance matrix",
@@ -43,6 +41,16 @@
     "tree": "f49b14386ff4fc475e501f243b290cb473018eef"
   },
   "ok": true,
+  "post_acceptance_physical_closure": {
+    "closed_rows": [
+      "packaged R4 physical recovery click-through",
+      "distinctive duplicated-clip unsaved content recovery",
+      "original project intact"
+    ],
+    "comment": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840146838",
+    "note": "owner-directed physical correction closes the production distinctive-content/original-intact gap for packaged R4; this does not close final combined-candidate verification",
+    "owner_correction": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840168859"
+  },
   "publication_hold": true,
   "schema_version": 1,
   "subject": "exact usability R4 isolated acceptance binding",

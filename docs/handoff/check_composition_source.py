@@ -346,6 +346,7 @@ def main():
     parser.add_argument("--repo-root", type=Path, required=True)
     parser.add_argument("--candidate-revision", required=True)
     parser.add_argument("--expected-usability-input", required=True)
+    parser.add_argument("--expected-template-location-input")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
     if not args.repo_root.is_dir():
@@ -353,8 +354,12 @@ def main():
         return 2
     candidate = args.candidate_revision.lower()
     expected_usability = args.expected_usability_input.lower()
+    expected_template = (args.expected_template_location_input or "").lower() or None
     if not HEX40.fullmatch(candidate) or not HEX40.fullmatch(expected_usability):
         print("ERROR: candidate and usability successor input revisions must be full lowercase hexadecimal commits", file=sys.stderr)
+        return 2
+    if expected_template and HEX40.fullmatch(expected_template) is None:
+        print("ERROR: template-location successor input revision must be a full lowercase hexadecimal commit", file=sys.stderr)
         return 2
 
     checks = []
@@ -365,6 +370,8 @@ def main():
 
     inputs = dict(EXPECTED_INPUTS)
     inputs["usability-input"] = expected_usability
+    if expected_template:
+        inputs["template-location"] = expected_template
     for ident, revision in inputs.items():
         present = git_stdout(args.repo_root, ["rev-parse", f"{revision}^{{commit}}"]) is not None
         ancestor = present and tree is not None and is_ancestor(args.repo_root, revision, candidate)

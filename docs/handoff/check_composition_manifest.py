@@ -107,12 +107,17 @@ def main():
     parser.add_argument("--expect-artifact-sha256", help="externally measured final ZIP SHA-256")
     parser.add_argument("--expect-artifact-bytes", type=int, help="externally measured final ZIP byte count")
     parser.add_argument("--expected-usability-input", help="externally accepted exact usability successor input revision")
+    parser.add_argument("--expected-template-location-input", help="externally accepted exact template-location successor input revision")
     parser.add_argument("--expected-usability-r3", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.expected_usability_input and args.expected_usability_r3 and args.expected_usability_input.lower() != args.expected_usability_r3.lower():
         print("ERROR: --expected-usability-input conflicts with deprecated --expected-usability-r3", file=sys.stderr)
         return 2
     args.expected_usability_input = (args.expected_usability_input or args.expected_usability_r3 or "").lower() or None
+    args.expected_template_location_input = (args.expected_template_location_input or "").lower() or None
+    if args.expected_template_location_input and HEX40.fullmatch(args.expected_template_location_input) is None:
+        print("ERROR: --expected-template-location-input must be a full lowercase hexadecimal commit", file=sys.stderr)
+        return 2
     if not args.manifest.is_file():
         print("ERROR: manifest must be a file", file=sys.stderr)
         return 2
@@ -223,7 +228,10 @@ def main():
     pin_ok = True
     for ident, (expected_rev, expected_tree) in EXPECTED_INPUT_PINS.items():
         item = by_id.get(ident)
-        if item and (item.get("revision") != expected_rev or item.get("tree") != expected_tree):
+        if ident == "template-location" and args.expected_template_location_input:
+            if item and item.get("revision") != args.expected_template_location_input:
+                pin_ok = False
+        elif item and (item.get("revision") != expected_rev or item.get("tree") != expected_tree):
             pin_ok = False
     if args.expected_usability_input:
         item = by_id.get("usability-input", {})

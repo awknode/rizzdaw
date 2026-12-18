@@ -264,6 +264,17 @@ def main():
         expect("missing-input-decision-rejected", result.returncode == 1 and "input-decisions-valid" in failed and "integration-order" in failed, result.stdout + result.stderr)
 
         valid = valid_manifest()
+        result, report = run(valid, tmp, "stale-template-pin", ["--expected-template-location-input", "3333333333333333333333333333333333333333"])
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("stale-template-pin-rejected", result.returncode == 1 and "input-pins-match-verified-evidence" in failed, result.stdout + result.stderr)
+
+        valid = valid_manifest()
+        valid["inputs"][4]["revision"] = "3333333333333333333333333333333333333333"
+        valid["inputs"][4]["tree"] = "4444444444444444444444444444444444444444"
+        result, report = run(valid, tmp, "accepted-template-successor", ["--expected-template-location-input", "3333333333333333333333333333333333333333"])
+        expect("accepted-template-successor-pin-allowed", result.returncode == 0 and report.get("ok"), result.stdout + result.stderr)
+
+        valid = valid_manifest()
         result, report = run(valid, tmp, "stale-usability-pin", ["--expected-usability-input", "3333333333333333333333333333333333333333"])
         failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
         expect("stale-usability-pin-rejected", result.returncode == 1 and "input-pins-match-verified-evidence" in failed, result.stdout + result.stderr)
@@ -274,7 +285,7 @@ def main():
         expect("substituted-artifact-sha-rejected", result.returncode == 1 and "artifact-sha256-match" in failed, result.stdout + result.stderr)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("composition-manifest fixtures: 27 passed")
+    print("composition-manifest fixtures: 29 passed")
     return 0
 
 

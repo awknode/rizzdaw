@@ -57,7 +57,7 @@
       "id": "r4-formal-runtime-evaluation",
       "preflight_disposition": "isolated-r4-pass-with-owner-carried-combined-gaps",
       "basis": "Windows QA formal exact-artifact matrix passed isolated R4 scope at PR #2 comment 7840071877; owner instruction 7840095655 closes the isolated run while carrying specified coverage gaps into the single combined gate",
-      "final_acceptance": "do not rerun the isolated matrix; carry production distinctive-content recovery, unchanged-original/checkpoint references, exact 7190-second mtime accounting, keyboard/scaled capture, worker/session invalidation and rapid close/menu Quit coverage into final combined verification"
+      "final_acceptance": "do not rerun the isolated matrix; packaged R4 physical distinctive-content/original-intact closure is recorded, while exact 7190-second mtime accounting, keyboard/scaled capture, worker/session invalidation and rapid close/menu Quit coverage carry into final combined verification"
     },
     {
       "id": "combined-probe-tests",

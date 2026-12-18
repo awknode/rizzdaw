@@ -200,13 +200,18 @@ def build_steps(args, output_dir):
                                     "--expect-artifact-bytes", str(args.zip.stat().st_size)])
         if args.expected_usability_input:
             composition_cmd.extend(["--expected-usability-input", args.expected_usability_input])
+        if args.expected_template_location_input:
+            composition_cmd.extend(["--expected-template-location-input", args.expected_template_location_input])
         add("composition-manifest", composition_cmd)
         if args.source_root and args.expected_usability_input:
-            add("composition-source", [py, SCRIPT_DIR / "check_composition_source.py",
-                                       "--repo-root", args.source_root,
-                                       "--candidate-revision", args.source_revision,
-                                       "--expected-usability-input", args.expected_usability_input,
-                                       "--json", output_dir / "composition-source.json"])
+            source_cmd = [py, SCRIPT_DIR / "check_composition_source.py",
+                          "--repo-root", args.source_root,
+                          "--candidate-revision", args.source_revision,
+                          "--expected-usability-input", args.expected_usability_input,
+                          "--json", output_dir / "composition-source.json"]
+            if args.expected_template_location_input:
+                source_cmd.extend(["--expected-template-location-input", args.expected_template_location_input])
+            add("composition-source", source_cmd)
     if args.source_root:
         add("version", [py, SCRIPT_DIR / "check_release_version.py", args.release_version,
                         "--root", args.source_root, "--package-root", args.root,
@@ -271,6 +276,12 @@ def verify(args):
         raise ValueError("--expected-usability-input must be a full 40-character hexadecimal commit")
     if args.expected_usability_input and not args.composition_manifest:
         raise ValueError("--expected-usability-input requires --composition-manifest")
+    if args.expected_template_location_input:
+        args.expected_template_location_input = args.expected_template_location_input.lower()
+        if not REVISION_RE.fullmatch(args.expected_template_location_input):
+            raise ValueError("--expected-template-location-input must be a full 40-character hexadecimal commit")
+        if not args.composition_manifest:
+            raise ValueError("--expected-template-location-input requires --composition-manifest")
     if args.require_complete:
         missing = []
         if not args.zip:
@@ -299,6 +310,8 @@ def verify(args):
             missing.append("--composition-manifest")
         if not args.expected_usability_input:
             missing.append("--expected-usability-input")
+        if not args.expected_template_location_input:
+            missing.append("--expected-template-location-input")
         if missing:
             raise ValueError("--require-complete final acceptance requires: " + ", ".join(missing))
     requested_skip = set(args.skip or ())
@@ -433,6 +446,8 @@ def main():
                         help="Windows integrator source-to-result composition manifest JSON")
     parser.add_argument("--expected-usability-input",
                         help="externally accepted exact usability successor input revision")
+    parser.add_argument("--expected-template-location-input",
+                        help="externally accepted exact template-location successor input revision")
     parser.add_argument("--expected-usability-r3", help=argparse.SUPPRESS)
     parser.add_argument("--require-complete", action="store_true",
                         help="final acceptance mode: require every consolidated verification input and fail if any step is skipped")

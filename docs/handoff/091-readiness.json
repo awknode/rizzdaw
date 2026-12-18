@@ -587,12 +587,22 @@
     },
     {
       "id": "post-r2-template-location-input",
-      "title": "Post-R2 template-location correction",
+      "title": "Post-R2 template-location correction \u2014 dbef78e2 retained pending exact successor disposition",
       "status": "in_progress",
       "owner": "Windows integrator / owner",
       "branch_revision": "task/091x-template-location \u00b7 dbef78e2648715077db70e86d5e25525b2e9f67b",
-      "include_decision": "Required owner-directed post-R2 input at corrected pin dbef78e2; supersedes 7fa3a32e after realistic raw-path fixture correction and f575e12f because that pin silently disabled the in-place-save regression test. Combined gate must explicitly run open_adopts_save_target_and_saves_in_place and distinguish integration events/order from ancestry.",
+      "include_decision": "Retained corrected input dbef78e2 for now, but physical evaluation shows the exact fresh-machine scenario is incomplete when Documents\\RizzDAW Projects is absent: the chooser can fall back to Windows MRU/install. Owner instruction 7840168859 requires a narrow Windows-owned successor over dbef78e2 before formal packaging. Do not silently substitute the pin; final scope requires exact successor commit/tree plus the requested physical matrix.",
       "evidence": [
+        {
+          "label": "Windows physical R4 recovery/template-location correction",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840146838"
+        },
+        {
+          "label": "owner assembly-order correction and successor instruction",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840168859"
+        },
         {
           "label": "corrected post-R2 input effect reconciliation",
           "type": "local",
@@ -1906,6 +1916,16 @@
       "owner": "Windows Verification Agent",
       "evidence": [
         {
+          "label": "Windows physical R4 recovery/template-location correction",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840146838"
+        },
+        {
+          "label": "owner assembly-order correction and successor instruction",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840168859"
+        },
+        {
           "label": "R4 isolated formal acceptance ingest",
           "type": "local",
           "path": "docs/evidence/091-usability-r4-f929-acceptance.json"
@@ -1976,7 +1996,7 @@
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7831122737"
         }
       ],
-      "notes": "Windows QA formal exact-artifact matrix passed isolated R4 scope at comment 7840071877. Owner instruction 7840095655 closes the isolated run and prohibits replacement/duplicate matrix, while carrying explicit gaps into the single combined gate: production-writer hard-kill distinctive note/content evidence or log references, unchanged original/checkpoint byte references, exact 7190-second mtime accounting, keyboard/scaled capture, worker/session invalidation, and rapid close/menu Quit coverage. This is not final-composition candidate evidence."
+      "notes": "Windows QA formal exact-artifact matrix passed isolated R4 scope at comment 7840071877, and owner-directed physical evidence at 7840146838/7840168859 closes packaged R4 click-through plus distinctive duplicated-clip recovery with original intact. Remaining owner-carried combined-gate rows are exact 7190-second mtime accounting, keyboard/scaled capture, worker/session invalidation, and rapid close/menu Quit coverage. This is not final-composition candidate evidence."
     },
     {
       "id": "verify-final-composition-manifest",
@@ -2603,14 +2623,29 @@
   "release_blockers": [
     {
       "id": "candidate-not-selected",
-      "title": "Final combined RC4 revision/tree/ZIP is pending after accepted usability r4 and post-R2 integration",
+      "title": "Final combined RC4 revision/tree/ZIP is held at source gate pending exact template-location successor and formal assembly",
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "RC3 ade89114 is verified baseline input; 5d9d135c is verified notices/README input; 2b926ee5 and 344b566b are rejected R2/R3 inputs; exact R4 f92979da exists but is not yet independently runtime-accepted, and no final composition exists",
-      "recommended_resolution": "Windows QA independently accepts exact R4 f92979da or a successor; Windows integrator then declares a new final combined line, publishes exact source-to-result composition manifest/final commit/tree, and produces the final ZIP with the source-controlled POSIX producer",
-      "required_verification": "Exact final commit/tree plus ZIP SHA-256; composition manifest with inclusion/path-delta evidence, required template test gate and integration-event ancestry accounting; final verifier invocation uses --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a or the independently accepted successor pin; fresh consolidated verification at current RE helper pin; evidence reuse/invalidation matrix",
+      "impact": "RC3 ade89114, notices 5d9d135c, accepted R4 f92979da/f49b1438, audio 443e20fd and zoom cd13478d are available inputs. Template-location dbef78e2 is retained pending explicit disposition but is physically incomplete for absent project-home creation; owner instruction 7840168859 requires a narrow Windows-owned successor before formal packaging. No final composition exists.",
+      "recommended_resolution": "Windows integrator produces the exact template-location successor over dbef78e2 with the required physical matrix, obtains explicit disposition, then declares the final combined line with exact commit/tree, composition manifest, overlay witness, POSIX artifact provenance and deterministic repack.",
+      "required_verification": "Exact accepted template-location successor evidence passes check_template_location_successor.py; final verifier invocation uses --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a unless owner accepts a later usability successor; exact final commit/tree plus ZIP SHA-256; composition manifest with inclusion/path-delta evidence, required template test gate, integration-event ancestry accounting and passing c7baa239 --r4-inputs overlay witness; fresh consolidated verification; evidence reuse/invalidation matrix.",
       "evidence": [
+        {
+          "label": "Windows physical R4 recovery/template-location correction",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840146838"
+        },
+        {
+          "label": "owner assembly-order correction and successor instruction",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840168859"
+        },
+        {
+          "label": "UIA zero-descendants isolation",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840201380"
+        },
         {
           "label": "candidate respin declaration",
           "type": "reported",
@@ -3027,10 +3062,20 @@
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows Verification Agent / Windows integrator",
-      "impact": "R2 and R3 remain rejected historical inputs. Exact R4 f92979da/tree f49b1438 is independently accepted in isolated scope by Windows QA comment 7840071877 and may be folded as the usability input. That verdict is not final-candidate evidence: final integration, composition validation, artifact verification and the owner-carried combined-gate gaps remain open.",
+      "impact": "R2 and R3 remain rejected historical inputs. Exact R4 f92979da/tree f49b1438 is independently accepted in isolated scope and packaged physical recovery click-through/distinctive-content/original-intact evidence is closed. Final integration, composition validation, artifact verification and remaining owner-carried combined-gate rows remain open; the template-location successor correction additionally holds formal packaging at the source gate.",
       "recommended_resolution": "Windows integrator assembles the authorized combined input set with exact R4 f92979da and returns full composition/provenance/evidence. Windows QA carries the uncovered affected checks into one final combined gate without rerunning the isolated matrix. Release Engineering validates exact composition and binds f92979da through --expected-usability-input.",
-      "required_verification": "Final combined candidate passes composition/source validation, exact artifact verification, and the remaining combined interactive/runtime rows including production distinctive-content recovery, keyboard/scaled chooser, worker/session invalidation and rapid close/menu Quit.",
+      "required_verification": "Final combined candidate passes composition/source validation, exact artifact verification, and the remaining combined interactive/runtime rows including exact 7190-second mtime accounting, keyboard/scaled chooser capture, worker/session invalidation and rapid close/menu Quit.",
       "evidence": [
+        {
+          "label": "Windows physical R4 recovery/template-location correction",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840146838"
+        },
+        {
+          "label": "owner assembly-order correction and successor instruction",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840168859"
+        },
         {
           "label": "R4 isolated formal acceptance ingest",
           "type": "local",
