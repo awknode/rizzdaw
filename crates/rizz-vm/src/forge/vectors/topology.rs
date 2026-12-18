@@ -493,9 +493,12 @@ fn visual_witness(draft: &Draft) -> Value {
         "lfo1_pattern": pattern,
         "lfo1_sync": wire("lfo1.sync"),
         "performance": {
-            "matrix_depth": wire("matrix.1.depth"),
-            "filter_drive": wire("filter1.drive"),
-            "oscillator_position": wire("osc1.pos"),
+            "matrix_depth": draft.plain("matrix.1.depth"),
+            "matrix_depth_wire": wire("matrix.1.depth"),
+            "filter_drive": draft.plain("filter1.drive"),
+            "filter_drive_wire": wire("filter1.drive"),
+            "oscillator_position": draft.plain("osc1.pos"),
+            "oscillator_position_wire": wire("osc1.pos"),
             "grit": draft.grit,
         },
         "route_depths": routes(draft).iter().map(|row| json!({

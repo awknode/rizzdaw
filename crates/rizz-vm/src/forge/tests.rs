@@ -786,6 +786,18 @@ fn topology_vectors_replay_patch_structural_preview_and_feedback_witnesses() {
     );
     assert_eq!(final_stage.request.as_ref().unwrap()["grit"], json!(0.5));
     assert_eq!(final_stage.visual["performance"]["grit"], json!(0.5));
+    assert_eq!(
+        final_stage.visual["performance"]["matrix_depth"],
+        json!(0.5)
+    );
+    assert_eq!(
+        final_stage.visual["performance"]["filter_drive"],
+        json!(9.0)
+    );
+    assert_eq!(
+        final_stage.visual["performance"]["oscillator_position"],
+        json!(0.625)
+    );
     assert_eq!(macros.stages.last().unwrap().patch, macros.patch_before);
     assert_eq!(macros.patch_after, macros.patch_before);
 
