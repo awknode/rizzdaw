@@ -201,7 +201,7 @@ impl Editor {
                 describe(
                     search,
                     "Find preset",
-                    "Filter by name or metadata. Factory presets accept bank:, genre: and character: terms. Arrow Down/Up previews matches; Enter previews the current match.",
+                    "Filter by name or metadata. Factory presets accept bank:, genre:, character: and key: terms. Arrow Down/Up previews matches; Enter previews the current match.",
                 );
                 let matches: Vec<_> = self
                     .browser
