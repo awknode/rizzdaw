@@ -166,6 +166,10 @@ pub struct Studio {
     tour: Option<tour::State>,
     /// Last window title pushed to the OS — avoids redundant title churn.
     last_title: String,
+    /// Missing recent-project entry the musician is relocating right now;
+    /// the successful open replaces this stale entry rather than adding
+    /// alongside it.
+    relocating: Option<PathBuf>,
 }
 
 /// Where blank startups live: a real folder the musician can find, with a
@@ -347,6 +351,7 @@ impl Studio {
             pending_template: None,
             tour: None,
             last_title: String::new(),
+            relocating: None,
         };
         // Adopt the opened file as the save target at every entry point —
         // startup, CLI and session opens alike — so open, edit, Ctrl+S saves
@@ -1073,6 +1078,7 @@ fn main() -> anyhow::Result<()> {
     };
     let mut pending_template: Option<&'static templates::TemplateSpec> = None;
     let mut show_welcome = false;
+    let has_explicit = explicit.is_some();
     let path = match explicit {
         Some(path) => path,
         None => match behavior {
@@ -1096,6 +1102,26 @@ fn main() -> anyhow::Result<()> {
             }
         },
     };
+    // Blank/Template startups name a project that does not exist yet: create
+    // it through the ordinary controller path first, then open it like any
+    // other project. The parent folder is created as needed — first launch on
+    // a new machine has no RizzDAW Projects directory.
+    let blank_boot = !has_explicit
+        && matches!(
+            behavior,
+            layout::StartupBehavior::Blank | layout::StartupBehavior::Template
+        );
+    if blank_boot {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        // If the musician relaunches within the same second the timestamped
+        // name can already exist; opening it is correct then, creating anew
+        // would fail — either outcome leaves a valid project to open.
+        if !path.is_file() {
+            Controller::create(&path)?;
+        }
+    }
     let mut state = match Score::open(&path) {
         Ok(song) => Studio::new(song),
         Err(e) if path != demo => {
@@ -1116,6 +1142,14 @@ fn main() -> anyhow::Result<()> {
     }
     if show_welcome {
         state.welcome = Some(welcome::State::default());
+    }
+    // Explicit project opens are user intent and belong in recent-project
+    // memory; so do freshly created blank/template projects. Only the
+    // implicit demo boot (the welcome hub's backdrop) is excluded.
+    let demo_boot = show_welcome && path == demo;
+    if !demo_boot && path.is_file() {
+        state.layout.recents.record(&path);
+        state.layout.mark();
     }
 
     // Opt-in verification hook: start playback as soon as the event loop runs.

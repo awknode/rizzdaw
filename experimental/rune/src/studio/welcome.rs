@@ -215,6 +215,8 @@ fn recent_rows(
         };
         row = row.child(
             p.label(path_text, 11., 450., p.dim)
+                .size(width - 84. * u, 14. * u)
+                .truncate()
                 .absolute(12. * u, (row_h - 24.) * u),
         );
         let path = entry.path.clone();
@@ -222,8 +224,9 @@ fn recent_rows(
             if path.is_file() {
                 s.request(Transition::Open(path.clone()), tx);
             } else {
-                // Locate moved project: the ordinary open dialog is the
-                // relocation mechanism; the stale entry is replaced on success.
+                // Locate moved project: remember the stale entry so the
+                // successful open replaces it rather than duplicating.
+                s.relocating = Some(path.clone());
                 crate::session::open(s, tx);
             }
         });
@@ -625,7 +628,6 @@ pub fn poll(s: &mut Studio) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::session::Page;
     use crate::{Controller, Score, Studio, view};
     use rune::{Env, Runtime};
     use std::path::PathBuf;

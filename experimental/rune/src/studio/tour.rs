@@ -17,42 +17,57 @@ pub struct Step {
 pub const STEPS: &[Step] = &[
     Step {
         title: "Play and stop",
-        body: "Space starts and stops playback from anywhere.\nThe arrangement follows the playhead; Ctrl+Home returns to the start.",
+        body: "Space starts and stops playback from anywhere.
+Ctrl+Home returns to the start of the song.",
         keys: "Space",
     },
     Step {
         title: "The arrangement",
-        body: "Clips live on tracks, left to right in time.\nDrag to move them, drag edges to trim, double-click a clip to edit its notes.",
+        body: "Clips live on tracks, left to right in time.
+Drag to move, drag edges to trim,
+double-click a clip to edit its notes.",
         keys: "",
     },
     Step {
         title: "Tracks",
-        body: "Ctrl+T adds a track. Click a track header to select it;\nright-click for duplication, freezing and more.",
+        body: "Ctrl+T adds a track. Click a track header
+to select it; right-click for duplication,
+freezing and more.",
         keys: "Ctrl+T",
     },
     Step {
         title: "Notes and drums",
-        body: "Ctrl+5 opens the piano roll, Ctrl+6 the drum editor.\nClick-drag writes notes; velocities drag vertically.",
+        body: "Ctrl+5 opens the piano roll, Ctrl+6 the drums.
+Click-drag writes notes; velocities drag
+vertically.",
         keys: "Ctrl+5 · Ctrl+6",
     },
     Step {
         title: "Forge instruments",
-        body: "Select a track and open Forge from the browser or the track menu\nto design instruments, then print them straight onto the timeline.",
+        body: "Select a track and open Forge from the browser
+to design instruments, then print them
+straight onto the timeline.",
         keys: "",
     },
     Step {
         title: "Mixer and effects",
-        body: "Ctrl+2 mixes, Ctrl+3 edits the device chain of the selected track.\nAdd reverbs, delays and dynamics from ADD TO CHAIN.",
+        body: "Ctrl+2 mixes, Ctrl+3 edits the device chain.
+Add reverbs, delays and dynamics from
+ADD TO CHAIN.",
         keys: "Ctrl+2 · Ctrl+3",
     },
     Step {
         title: "Automation",
-        body: "The automation page records parameter movements during playback.\nEvery knob can move with the song.",
+        body: "The automation page records parameter
+movements during playback. Every knob
+can move with the song.",
         keys: "",
     },
     Step {
         title: "Save and export",
-        body: "Ctrl+S saves in place — a timestamped backup is written beside the\nproject every time. Ctrl+8 renders a finished WAV.",
+        body: "Ctrl+S saves in place — a timestamped backup
+is written beside the project every time.
+Ctrl+8 renders a finished WAV.",
         keys: "Ctrl+S · Ctrl+8",
     },
 ];
