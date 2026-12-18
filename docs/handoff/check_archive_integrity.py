@@ -41,8 +41,10 @@ def add(checks, code, passed, detail):
 def raw_central_entries(path):
     """Return raw central/local names before zipfile platform normalization."""
     with zipfile.ZipFile(path) as archive:
-        expected = len(archive.infolist())
+        infos = archive.infolist()
+        expected = len(infos)
         start_dir = archive.start_dir
+        local_offsets = [info.header_offset for info in infos]
     entries = []
     with open(path, "rb") as handle:
         handle.seek(start_dir)
@@ -52,7 +54,7 @@ def raw_central_entries(path):
                 raise ValueError("central directory does not match ZIP entry metadata")
             flags = struct.unpack_from("<H", header, 8)[0]
             name_len, extra_len, comment_len = struct.unpack_from("<HHH", header, 28)
-            local_offset = struct.unpack_from("<I", header, 42)[0]
+            local_offset = local_offsets[len(entries)]
             raw_name = handle.read(name_len)
             if len(raw_name) != name_len:
                 raise ValueError("truncated central-directory file name")
