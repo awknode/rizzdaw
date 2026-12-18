@@ -1,0 +1,131 @@
+# 0.9.1 final RC4 verifier invocation template
+
+Publication remains on HOLD. This file is the Release Engineering invocation contract for the **future exact final combined RC4 candidate**. Replace every `<...>` placeholder with the integrator's exact value. Do not reuse evaluation/probe evidence as final-candidate evidence.
+
+## Required inputs
+
+- exact final commit: `<FINAL_COMMIT>` (full 40 lowercase hex)
+- exact final tree: `<FINAL_TREE>` (full 40 lowercase hex)
+- exact final ZIP: `<FINAL_ZIP>` and externally measured `<FINAL_ZIP_SHA256>` / byte count
+- exact extracted trusted package root: `<EXTRACTED_ROOT>`
+- matching source checkout at `<FINAL_COMMIT>`: `<SOURCE_ROOT>`
+- Windows integrator composition manifest: `<COMPOSITION_MANIFEST>`
+- accepted usability input: `f92979da49343cd9c739439d4b2fa7e89d178b4a` unless owner explicitly accepts a later successor
+- explicitly accepted template-location input: `<TEMPLATE_LOCATION_INPUT>`; retain `dbef78e2648715077db70e86d5e25525b2e9f67b` until owner disposition
+- revision-scoped inventories: `<ROOT_INVENTORY>`, `<RUNE_INVENTORY>`, `<GIT_SOURCE_REVIEW>`
+- released 0.9.0 CLI: `<OLD_CLI>` and upgrade fixture `<UPGRADE_PROJECT>`
+- packaging variant, expected `release` unless integrator/owner declares otherwise
+
+## 1. Template-location successor evidence
+
+Run before final composition acceptance if the template input is a successor over `dbef78e2`:
+
+```bash
+python3 -B docs/handoff/check_template_location_successor.py \
+  <TEMPLATE_SUCCESSOR_EVIDENCE_JSON> \
+  --repo-root <SOURCE_ROOT> \
+  --json <OUT>/template-location-successor.json
+```
+
+Required physical rows are real Ctrl+N from Welcome with absent/existing/obstructed project home, install-pointed MRU, cancel/no writes to install, sibling project/take location, ordinary Save As, and retained in-place-save regression.
+
+## 2. Source composition and overlay witness
+
+```bash
+python3 -B docs/handoff/check_composition_manifest.py \
+  <COMPOSITION_MANIFEST> \
+  --repo-root <SOURCE_ROOT> \
+  --expect-candidate-revision <FINAL_COMMIT> \
+  --expect-candidate-tree <FINAL_TREE> \
+  --expect-artifact-sha256 <FINAL_ZIP_SHA256> \
+  --expect-artifact-bytes <FINAL_ZIP_BYTES> \
+  --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a \
+  --expected-template-location-input <TEMPLATE_LOCATION_INPUT> \
+  --json <OUT>/composition-manifest.json
+
+python3 -B docs/handoff/check_composition_source.py \
+  --repo-root <SOURCE_ROOT> \
+  --candidate-revision <FINAL_COMMIT> \
+  --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a \
+  --expected-template-location-input <TEMPLATE_LOCATION_INPUT> \
+  --json <OUT>/composition-source.json
+
+python3 -B <CHECK_091_OVERLAY_PY> \
+  <FINAL_COMMIT> <FINAL_TREE> --r4-inputs \
+  > <OUT>/overlay-witness.json
+```
+
+`<CHECK_091_OVERLAY_PY>` must be exact `c7baa239fa360b807dc373ed06c2337f4d397d56` `docs/handoff/check_091_overlay.py` content. The witness must report all six R4 input ancestors true and zero mismatches.
+
+## 3. Raw archive and deterministic repack
+
+Before extraction, validate raw archive member names and payload identity through the consolidated verifier below. For the producer/repack comparison:
+
+```bash
+python3 -B scripts/zip_package.py <EXTRACTED_ROOT> <OUT>/repack.zip
+sha256sum <FINAL_ZIP> <OUT>/repack.zip
+cmp <FINAL_ZIP> <OUT>/repack.zip
+```
+
+Acceptance requires byte-for-byte equality. `scripts/zip_package.py` must be the exact source-controlled producer revision recorded in the composition manifest; do not use manual `Compress-Archive`.
+
+## 4. Exact artifact transfer evidence
+
+Use the fully pinned recipient-bound checker; substitute the final artifact identity and actual receiver/witness values:
+
+```bash
+python3 -B docs/handoff/check_artifact_transfer.py <TRANSFER_EVIDENCE_JSON> \
+  --expected-sha256 <FINAL_ZIP_SHA256> \
+  --expected-bytes <FINAL_ZIP_BYTES> \
+  --expected-receiver <RECEIVER_SESSION_ID> \
+  --expected-source-revision <FINAL_COMMIT> \
+  --expected-source-tree <FINAL_TREE> \
+  --expected-sender-role windows-integrator \
+  --expected-transfer-owner-role release-engineering \
+  --expected-receiver-role windows-verification \
+  --expected-receipt-witness '<RECEIVER_WITNESS_IDENTITY>' \
+  --json <OUT>/artifact-transfer-check.json
+```
+
+## 5. Consolidated final artifact verification
+
+Use Python 3.12+ because smoke/compatibility execute packaged CLIs:
+
+```bash
+python3 -B docs/handoff/verify_release_candidate.py \
+  <EXTRACTED_ROOT> \
+  --zip <FINAL_ZIP> \
+  --output-dir <EMPTY_VERIFIER_OUT> \
+  --release-version 0.9.1 \
+  --source-revision <FINAL_COMMIT> \
+  --source-root <SOURCE_ROOT> \
+  --run-smoke \
+  --old-cli <OLD_CLI> \
+  --upgrade-project <UPGRADE_PROJECT> \
+  --strict-warnings \
+  --expected-zip-sha256 <FINAL_ZIP_SHA256> \
+  --readme-variant release \
+  --root-inventory <ROOT_INVENTORY> \
+  --rune-inventory <RUNE_INVENTORY> \
+  --git-source-review <GIT_SOURCE_REVIEW> \
+  --composition-manifest <COMPOSITION_MANIFEST> \
+  --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a \
+  --expected-template-location-input <TEMPLATE_LOCATION_INPUT> \
+  --require-complete
+```
+
+Acceptance requires `verify_release_candidate: passed` with zero failed and zero incomplete skipped steps. This covers archive integrity/layout, manifests/checksums, notices, version/assets/README provenance, dependency inventories, composition manifest/source validation, smoke, compatibility and upgrade/rollback. It does not close native Windows interactive, physical hardware, real-GPU, signing or owner authorization gates.
+
+## 6. Remaining native/interactive combined-gate rows
+
+Windows QA/integrator must separately execute on the exact final artifact/source:
+
+- exact 7190-second mtime accounting;
+- keyboard navigation/activation and scaled capture evidence beyond scale 1.0;
+- worker/session invalidation evidence;
+- rapid close/menu Quit coverage;
+- affected focused regressions;
+- final source gate/fault injection;
+- real-GPU, mixed-DPI, physical audio/MIDI and rollback-limitation evidence.
+
+No publication or tag is authorized by this template.

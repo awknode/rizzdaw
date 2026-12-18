@@ -2006,6 +2006,11 @@
       "owner": "Windows integrator / Release Engineering Agent",
       "evidence": [
         {
+          "label": "final verifier invocation template",
+          "type": "local",
+          "path": "docs/handoff/091-final-verifier-invocation.md"
+        },
+        {
           "label": "Linux composition review",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/blob/0c05892e/docs/handoff/091-release-review.md"
@@ -2632,6 +2637,11 @@
       "required_verification": "Exact accepted template-location successor evidence passes check_template_location_successor.py; final verifier invocation uses --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a unless owner accepts a later usability successor; exact final commit/tree plus ZIP SHA-256; composition manifest with inclusion/path-delta evidence, required template test gate, integration-event ancestry accounting and passing c7baa239 --r4-inputs overlay witness; fresh consolidated verification; evidence reuse/invalidation matrix.",
       "evidence": [
         {
+          "label": "final verifier invocation template",
+          "type": "local",
+          "path": "docs/handoff/091-final-verifier-invocation.md"
+        },
+        {
           "label": "RE overlay witness executable preflight",
           "type": "local",
           "path": "docs/evidence/091-overlay-witness-preflight.json"
@@ -2979,6 +2989,11 @@
       "recommended_resolution": "After the exact RC4 pin is declared, Windows Verification reruns the authoritative gate, fault injection, focused save/transport, CLI/capture and package verification without duplicating superseded RC3 work except where the delta requires it",
       "required_verification": "Pinned RC4 report with commit/tree, host/toolchain, commands, exits and pass/fail/ignored counts; WARP software-renderer differences are owner-accepted, but hardware-GPU visual evidence is still required separately",
       "evidence": [
+        {
+          "label": "final verifier invocation template",
+          "type": "local",
+          "path": "docs/handoff/091-final-verifier-invocation.md"
+        },
         {
           "label": "Windows verification first assignments",
           "type": "repository",

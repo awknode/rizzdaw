@@ -397,6 +397,7 @@ def verify(args):
         "git_source_review": str(args.git_source_review.resolve()) if args.git_source_review else None,
         "composition_manifest": str(args.composition_manifest.resolve()) if args.composition_manifest else None,
         "expected_usability_input": args.expected_usability_input.lower() if args.expected_usability_input else None,
+        "expected_template_location_input": args.expected_template_location_input.lower() if args.expected_template_location_input else None,
         "complete_required": bool(args.require_complete),
         "incomplete_skipped_count": incomplete,
         "passed_count": len(passed),
