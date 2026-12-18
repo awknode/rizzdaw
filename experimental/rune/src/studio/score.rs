@@ -73,7 +73,11 @@ fn notes(fields: &serde_json::Map<String, Value>) -> Vec<Note> {
 
 impl Score {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
-        Self::load(path, std::env::var("RIZZ_AUDIO").as_deref() != Ok("1"))
+        // Tests must be hermetic: they never touch real audio hardware.
+        Self::load(
+            path,
+            cfg!(test) || std::env::var("RIZZ_AUDIO").as_deref() == Ok("0"),
+        )
     }
 
     pub fn load(path: &Path, null: bool) -> anyhow::Result<Self> {

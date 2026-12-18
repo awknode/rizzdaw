@@ -108,12 +108,47 @@ impl Audio {
         null: bool,
         warnings: &mut Vec<String>,
     ) -> Result<Self> {
-        let driver: Box<dyn AudioBackend> = if null {
-            Box::new(FakeBackend::new())
-        } else {
-            Box::new(CpalBackend::new()?)
+        if null {
+            return Self::with_backend(doc, path, true, warnings, Box::new(FakeBackend::new()));
+        }
+        Self::start_recovering(
+            doc,
+            path,
+            warnings,
+            CpalBackend::new()
+                .map_err(anyhow::Error::from)
+                .map(|b| Box::new(b) as Box<dyn AudioBackend>),
+        )
+    }
+
+    /// Real output is the default, but a missing or unopenable device must
+    /// never keep the project itself from opening: fall back to the null
+    /// driver with a warning, so the session loads silent and the output can
+    /// be retried from Settings.
+    fn start_recovering(
+        doc: &Document,
+        path: &Path,
+        warnings: &mut Vec<String>,
+        real: anyhow::Result<Box<dyn AudioBackend>>,
+    ) -> Result<Self> {
+        let real = match real {
+            Ok(backend) => backend,
+            Err(error) => {
+                warnings.push(format!(
+                    "No audio output device available ({error}). Playback is silent;                      retry output from Settings when a device is connected."
+                ));
+                return Self::with_backend(doc, path, true, warnings, Box::new(FakeBackend::new()));
+            }
         };
-        Self::with_backend(doc, path, null, warnings, driver)
+        match Self::with_backend(doc, path, false, warnings, real) {
+            Ok(audio) => Ok(audio),
+            Err(error) => {
+                warnings.push(format!(
+                    "Audio output failed to start ({error}). Playback is silent;                      retry output from Settings when a device is connected."
+                ));
+                Self::with_backend(doc, path, true, warnings, Box::new(FakeBackend::new()))
+            }
+        }
     }
 
     pub(super) fn with_backend(
@@ -421,6 +456,100 @@ impl super::DocumentController {
         staged.plugins.host.adopt_cache(self.plugin_cache().clone());
         self.audio = staged;
         self.warnings = warnings;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rizz_core::{ProjectId, ProjectMeta};
+
+    fn empty_doc() -> Document {
+        Document::new(ProjectMeta::new(
+            ProjectId::new(),
+            "Audio fallback",
+            "2026-01-01T00:00:00Z",
+            "0.1.0",
+        ))
+    }
+
+    #[test]
+    fn missing_output_device_falls_back_to_null_with_warning() -> Result<()> {
+        let doc = empty_doc();
+        let source = std::env::temp_dir().join("audio-fallback.rizz");
+        let mut warnings = Vec::new();
+        let mut audio = Audio::start_recovering(
+            &doc,
+            &source,
+            &mut warnings,
+            Err(anyhow::anyhow!("simulated absent device")),
+        )?;
+        assert!(
+            audio.telemetry().null_audio,
+            "falls back to the null driver"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("No audio output device")),
+            "the musician sees why playback is silent: {warnings:?}"
+        );
+        assert!(
+            warnings.iter().any(|w| w.contains("Settings")),
+            "the warning points at the retry path: {warnings:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failing_output_open_also_degrades_to_null() -> Result<()> {
+        // Even when a device exists but the stream cannot be opened (driver
+        // error, exclusive-mode grab), the project still opens — silent —
+        // rather than refusing to load the musician's work.
+        let doc = empty_doc();
+        let source = std::env::temp_dir().join("audio-fallback.rizz");
+        let mut warnings = Vec::new();
+        let backend = FakeBackend::new();
+        backend.add_device(rizz_audio_io::fake::FakeDevice::new("test", "Test"));
+        backend.set_default(Some("test"));
+        backend.set_fail_open(Some(rizz_audio_io::AudioIoError::NoDevice));
+        let mut audio = Audio::start_recovering(
+            &doc,
+            &source,
+            &mut warnings,
+            Ok(Box::new(backend) as Box<dyn AudioBackend>),
+        )?;
+        assert!(
+            audio.telemetry().null_audio,
+            "open failure falls back to the null driver"
+        );
+        assert!(
+            warnings.iter().any(|w| w.contains("failed to start")),
+            "the warning names the open failure: {warnings:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn working_device_stays_real_without_warnings() -> Result<()> {
+        let doc = empty_doc();
+        let source = std::env::temp_dir().join("audio-fallback.rizz");
+        let mut warnings = Vec::new();
+        let backend = FakeBackend::new();
+        backend.add_device(rizz_audio_io::fake::FakeDevice::new("test", "Test"));
+        backend.set_default(Some("test"));
+        let mut audio = Audio::start_recovering(
+            &doc,
+            &source,
+            &mut warnings,
+            Ok(Box::new(backend) as Box<dyn AudioBackend>),
+        )?;
+        assert!(
+            !audio.telemetry().null_audio,
+            "a working device never falls back"
+        );
+        assert!(warnings.is_empty(), "no fallback warnings: {warnings:?}");
         Ok(())
     }
 }
