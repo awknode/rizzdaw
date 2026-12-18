@@ -191,7 +191,10 @@ def render_markdown(note, final, open_blockers):
 
 
 def open_release_blockers(readiness):
-    return [b for b in readiness.get("release_blockers", []) if b.get("status") not in CLOSED_STATUSES]
+    blockers = readiness.get("release_blockers")
+    if not isinstance(blockers, list):
+        return None
+    return [b for b in blockers if not isinstance(b, dict) or b.get("status") not in CLOSED_STATUSES]
 
 
 def build(args):
@@ -202,6 +205,9 @@ def build(args):
     readiness = load_json(readiness_path)
     errors, item_count, limitation_count = validate_input(note, readiness, repo_root)
     open_blockers = open_release_blockers(readiness)
+    if open_blockers is None:
+        errors.append("readiness manifest release_blockers must be a list")
+        open_blockers = []
     final = bool(args.final)
     gate_errors = []
     if final and open_blockers:
