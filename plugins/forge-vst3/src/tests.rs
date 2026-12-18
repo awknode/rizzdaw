@@ -4894,6 +4894,121 @@ fn factory_preset_repeated_offline_export_measurements() -> Vec<serde_json::Valu
         .collect()
 }
 
+fn measure_release_tail(preset_index: usize, preset_name: &str) -> serde_json::Value {
+    const BLOCK_FRAMES: i32 = 1024;
+    const SCAN_SECONDS: usize = 32;
+    const SAMPLE_RATE: usize = 48000;
+    unsafe {
+        let c = instance();
+        let ctrl = c.cast::<IEditController>().unwrap();
+        assert_eq!(
+            ctrl.setParamNormalized(ID_PROGRAM_CHANGE, normalized_program(preset_index)),
+            kResultOk
+        );
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, BLOCK_FRAMES);
+        let reported_tail_samples = p.getTailSamples();
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let off = ComWrapper::new(Events(vec![note_off(0, 60)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let mut left = vec![0.; BLOCK_FRAMES as usize];
+        let mut right = vec![0.; BLOCK_FRAMES as usize];
+        // Hold the note for 47 complete blocks (slightly over one second at
+        // 48 kHz) so envelope, filter and effect state are meaningfully excited
+        // before the release-tail scan starts at a block boundary.
+        let note_off_frame = BLOCK_FRAMES as usize * 47;
+        let total_frames = note_off_frame + SCAN_SECONDS * SAMPLE_RATE;
+        let mut last_nonzero_frame = None;
+        let mut nonzero_channel_samples = 0usize;
+        let mut nonzero_channel_samples_after_reported_tail = 0usize;
+        let mut nonzero_channel_samples_after_30_seconds = 0usize;
+        let mut max_abs = 0f32;
+        let mut max_abs_after_reported_tail = 0f32;
+        let mut max_abs_after_30_seconds = 0f32;
+        let mut nonfinite = false;
+        let reported_tail_end = note_off_frame + reported_tail_samples as usize;
+        let thirty_second_end = note_off_frame + 30 * SAMPLE_RATE;
+        let mut frame = 0usize;
+        while frame < total_frames {
+            let events = if frame == 0 {
+                on.as_ptr()
+            } else if frame == note_off_frame {
+                off.as_ptr()
+            } else {
+                null_mut()
+            };
+            process_into(&p, events, BLOCK_FRAMES, &mut left, &mut right);
+            for channel in [&left, &right] {
+                for (offset, sample) in channel.iter().enumerate() {
+                    let sample_frame = frame + offset;
+                    nonfinite |= !sample.is_finite();
+                    if *sample != 0. {
+                        last_nonzero_frame = Some(sample_frame);
+                        nonzero_channel_samples += 1;
+                        max_abs = max_abs.max(sample.abs());
+                        if sample_frame >= reported_tail_end {
+                            nonzero_channel_samples_after_reported_tail += 1;
+                            max_abs_after_reported_tail =
+                                max_abs_after_reported_tail.max(sample.abs());
+                        }
+                        if sample_frame >= thirty_second_end {
+                            nonzero_channel_samples_after_30_seconds += 1;
+                            max_abs_after_30_seconds = max_abs_after_30_seconds.max(sample.abs());
+                        }
+                    }
+                }
+            }
+            frame += BLOCK_FRAMES as usize;
+        }
+        assert!(!nonfinite, "{preset_name} produced non-finite tail samples");
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+        let tail_seconds = last_nonzero_frame.map_or(0., |last| {
+            if last < note_off_frame {
+                0.
+            } else {
+                (last - note_off_frame + 1) as f64 / SAMPLE_RATE as f64
+            }
+        });
+        let scan_capped = last_nonzero_frame == Some(total_frames - 1);
+        serde_json::json!({
+            "name": format!("factory_preset_release_tail_{preset_index:03}"),
+            "preset_index": preset_index,
+            "preset": preset_name,
+            "sample_rate": SAMPLE_RATE,
+            "block_frames": BLOCK_FRAMES,
+            "scan_seconds": SCAN_SECONDS,
+            "note_off_frame": note_off_frame,
+            "reported_tail_samples": reported_tail_samples,
+            "reported_tail_seconds": reported_tail_samples as f64 / SAMPLE_RATE as f64,
+            "last_nonzero_frame": last_nonzero_frame,
+            "measured_nonzero_tail_seconds": tail_seconds,
+            "scan_capped": scan_capped,
+            "nonzero_channel_samples": nonzero_channel_samples,
+            "nonzero_channel_samples_after_reported_tail": nonzero_channel_samples_after_reported_tail,
+            "nonzero_channel_samples_after_30_seconds": nonzero_channel_samples_after_30_seconds,
+            "max_abs_whole_scan": max_abs,
+            "max_abs_after_reported_tail": max_abs_after_reported_tail,
+            "max_abs_after_30_seconds": max_abs_after_30_seconds,
+            "interpretation": "exact-zero scan of actual VST3 output after a one-second note is released through the release-mode ABI; it characterizes the current fixed host tail report for these presets but is not a psychoacoustic audibility threshold or a canonical maximum-tail proof"
+        })
+    }
+}
+
+fn release_tail_measurements() -> Vec<serde_json::Value> {
+    if build_profile() != "release" {
+        return Vec::new();
+    }
+    performance_benchmark_presets()
+        .into_iter()
+        .map(|(preset_index, preset_name)| measure_release_tail(preset_index, preset_name))
+        .collect()
+}
+
 fn measure_factory_program_selection_pass(
     ctrl: &ComPtr<IEditController>,
     order: &[usize],
@@ -5164,6 +5279,7 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
     let startup_measurements = instance_startup_measurements();
     let callback_allocation_measurements = callback_allocation_measurements();
     let factory_program_preparation_measurements = factory_program_preparation_measurements();
+    let release_tail_measurements = release_tail_measurements();
     unsafe {
         let c = instance();
         let p = c.cast::<IAudioProcessor>().unwrap();
@@ -5716,6 +5832,7 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         "startup_memory_measurements": startup_measurements,
         "callback_allocation_measurements": callback_allocation_measurements,
         "factory_program_preparation_measurements": factory_program_preparation_measurements,
+        "release_tail_measurements": release_tail_measurements,
         "performance_polyphony_matrix": {
             "status": if build_profile() == "release" { "measured" } else { "not_run_in_debug" },
             "preset_selection": "deterministic catalog spread including first/middle/last entries",

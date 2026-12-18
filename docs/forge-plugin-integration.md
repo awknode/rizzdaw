@@ -222,6 +222,15 @@ independent per-instance recipe-bank warming cost; they do not claim
 process-shared artifacts, deterministic program automation or target-machine
 latency guarantees.
 
+`release_tail_measurements` scans actual release-mode VST3 output for up to 32
+seconds after a one-second note is released across the same representative
+factory-preset set.
+Rows report the fixed host tail declaration, exact-zero tail duration, nonzero
+channel-sample counts and maximum magnitudes after 20/30 seconds. They
+characterize whether the current declaration is sufficient for those measured
+presets; they are not a psychoacoustic threshold, a proof of the canonical
+maximum tail for custom patches, or a dynamic-tail implementation.
+
 ## Parity contract
 
 Parity means same input contract, same canonical implementation, bit-identical
