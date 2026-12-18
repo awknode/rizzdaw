@@ -66,11 +66,18 @@ def opens_selected_checkpoint(content):
         return False
     if re.search(r"Transition::Open\s*\([^)]*(?:checkpoint|candidate|offer|selected)", content, re.DOTALL):
         return True
-    selected_vars = set(re.findall(
-        r"let\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=[^;]*(?:recent_offers|recent_candidate|\.checkpoint)",
+    bindings = re.findall(
+        r"(?:let\s+(?:mut\s+)?|if\s+let\s+Some\(\s*)([A-Za-z_][A-Za-z0-9_]*)\s*\)?\s*=\s*([^;\n]+)",
         content,
-        re.DOTALL,
-    ))
+    )
+    producer_vars = {
+        name for name, rhs in bindings
+        if "recent_offers" in rhs or "recent_candidate" in rhs or ".checkpoint" in rhs
+    }
+    selected_vars = set(producer_vars)
+    for name, rhs in bindings:
+        if any(re.search(r"\b" + re.escape(producer) + r"\b", rhs) for producer in producer_vars):
+            selected_vars.add(name)
     return any(
         re.search(r"Transition::Open\s*\([^)]*\b" + re.escape(name) + r"\b", content, re.DOTALL)
         for name in selected_vars
