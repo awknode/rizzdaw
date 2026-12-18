@@ -1,0 +1,152 @@
+{
+  "schema_version": 1,
+  "release": {
+    "version": "0.9.1",
+    "candidate_revision": "<exact-40-hex-final-candidate-revision>",
+    "candidate_tree": "<exact-40-hex-final-candidate-tree>",
+    "variant": "release",
+    "publication_hold": true
+  },
+  "inputs": [
+    {
+      "id": "rc3-base",
+      "role": "<input role/scope>",
+      "branch": "<branch-or-source>",
+      "revision": "<exact-40-hex-input-revision>",
+      "tree": "<exact-40-hex-input-tree>",
+      "include_decision": "included",
+      "evidence": "<url-or-report-reference>"
+    },
+    {
+      "id": "rc4-notices",
+      "role": "<input role/scope>",
+      "branch": "<branch-or-source>",
+      "revision": "<exact-40-hex-input-revision>",
+      "tree": "<exact-40-hex-input-tree>",
+      "include_decision": "included",
+      "evidence": "<url-or-report-reference>"
+    },
+    {
+      "id": "usability-r3",
+      "role": "<input role/scope>",
+      "branch": "<branch-or-source>",
+      "revision": "<exact-40-hex-input-revision>",
+      "tree": "<exact-40-hex-input-tree>",
+      "include_decision": "included",
+      "evidence": "<url-or-report-reference>"
+    },
+    {
+      "id": "audio-default",
+      "role": "<input role/scope>",
+      "branch": "<branch-or-source>",
+      "revision": "<exact-40-hex-input-revision>",
+      "tree": "<exact-40-hex-input-tree>",
+      "include_decision": "excluded",
+      "evidence": "<url-or-report-reference>"
+    },
+    {
+      "id": "template-location",
+      "role": "<input role/scope>",
+      "branch": "<branch-or-source>",
+      "revision": "<exact-40-hex-input-revision>",
+      "tree": "<exact-40-hex-input-tree>",
+      "include_decision": "excluded",
+      "evidence": "<url-or-report-reference>"
+    },
+    {
+      "id": "ui-zoom",
+      "role": "<input role/scope>",
+      "branch": "<branch-or-source>",
+      "revision": "<exact-40-hex-input-revision>",
+      "tree": "<exact-40-hex-input-tree>",
+      "include_decision": "excluded",
+      "evidence": "<url-or-report-reference>"
+    }
+  ],
+  "composition": {
+    "integration_order": [
+      "rc3-base",
+      "rc4-notices",
+      "usability-r3"
+    ],
+    "lockfiles_changed": false,
+    "dependency_manifests_changed": false,
+    "product_code_changed": true,
+    "conflict_resolutions": [
+      {
+        "path": "<path>",
+        "resolution": "<exact resolution>",
+        "evidence": "<review-reference>"
+      }
+    ],
+    "extra_files": [
+      {
+        "path": "<path>",
+        "source": "<input-or-generated>",
+        "reason": "<why shipped>"
+      }
+    ]
+  },
+  "artifact": {
+    "filename": "rizzdaw-0.9.1-rc4-final-windows-x64.zip",
+    "bytes": 0,
+    "sha256": "<exact-64-hex-lowercase>",
+    "payload_source_revision": "<exact-40-hex-final-candidate-revision>",
+    "producer": {
+      "script": "scripts/zip_package.py",
+      "revision": "<exact-40-hex-producer-source-revision>",
+      "command": "<exact command used>",
+      "raw_member_names": "posix-forward-slash"
+    },
+    "deterministic_repack": {
+      "performed": true,
+      "sha256": "<must-match-artifact-sha256>",
+      "evidence": "<independent-repack-reference>"
+    }
+  },
+  "evidence_reuse": [
+    {
+      "id": "rc4-notices-payload",
+      "evidence": "<prior-evidence>",
+      "disposition": "reused-bit-identical",
+      "comparison": "<payload equality evidence>",
+      "reason": "<why valid>"
+    },
+    {
+      "id": "posix-archive-producer",
+      "evidence": "<prior-evidence>",
+      "disposition": "regenerated",
+      "reason": "<why valid>"
+    },
+    {
+      "id": "dependency-inventory",
+      "evidence": "<prior-or-new-evidence>",
+      "disposition": "reused|invalidated|regenerated",
+      "reason": "<lock/graph comparison>"
+    },
+    {
+      "id": "rune-git-source-review",
+      "evidence": "<prior-or-new-evidence>",
+      "disposition": "reused|invalidated|regenerated",
+      "reason": "<git graph comparison>"
+    },
+    {
+      "id": "rc3-compatibility-rollback",
+      "evidence": "<prior-or-new-evidence>",
+      "disposition": "reused|invalidated|regenerated",
+      "reason": "<artifact/code comparison>"
+    }
+  ],
+  "rollback": {
+    "compatibility_evidence": "<final verifier/evidence reference>",
+    "upgrade_rollback_evidence": "<final verifier/evidence reference>",
+    "scope": "0.9.0 CLI/project compatibility; document rollback boundary"
+  },
+  "missing_evidence": [
+    {
+      "id": "<remaining-evidence-id>",
+      "owner": "<responsible-agent>",
+      "acceptance_criteria": "<exact closure criterion>"
+    }
+  ]
+}

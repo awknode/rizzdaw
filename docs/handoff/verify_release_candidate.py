@@ -22,6 +22,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_STEPS = {
     "archive-integrity", "audit-archive", "audit-tree", "manifest-archive", "manifest-tree",
     "manifest-compare", "assets", "rune-notices", "package-readme", "inventories", "version",
+    "composition-manifest",
 }
 OPTIONAL_STEPS = {"smoke-cli", "compat", "upgrade-rollback"}
 ALL_STEPS = DEFAULT_STEPS | OPTIONAL_STEPS
@@ -186,6 +187,12 @@ def build_steps(args, output_dir):
                             "--rune-inventory", args.rune_inventory,
                             "--git-source-review", args.git_source_review,
                             "--json", output_dir / "inventories.json"])
+    if args.composition_manifest:
+        composition_cmd = [py, SCRIPT_DIR / "check_composition_manifest.py", args.composition_manifest,
+                           "--json", output_dir / "composition-manifest.json"]
+        if args.source_root:
+            composition_cmd.extend(["--repo-root", args.source_root])
+        add("composition-manifest", composition_cmd)
     if args.source_root:
         add("version", [py, SCRIPT_DIR / "check_release_version.py", args.release_version,
                         "--root", args.source_root, "--package-root", args.root,
@@ -241,6 +248,8 @@ def verify(args):
             raise ValueError(f"{label} is not a file: {path}")
     if any(inventory_inputs) and not args.source_root:
         raise ValueError("dependency inventory validation requires --source-root")
+    if args.composition_manifest and not args.composition_manifest.is_file():
+        raise ValueError(f"--composition-manifest is not a file: {args.composition_manifest}")
     if args.require_complete:
         missing = []
         if not args.zip:
@@ -265,6 +274,8 @@ def verify(args):
             missing.append("--rune-inventory")
         if not args.git_source_review:
             missing.append("--git-source-review")
+        if not args.composition_manifest:
+            missing.append("--composition-manifest")
         if missing:
             raise ValueError("--require-complete final acceptance requires: " + ", ".join(missing))
     requested_skip = set(args.skip or ())
@@ -316,6 +327,8 @@ def verify(args):
             reason = "requires --readme-variant and --source-root"
         elif name == "inventories" and not (args.root_inventory and args.rune_inventory and args.git_source_review):
             reason = "requires --root-inventory, --rune-inventory, --git-source-review and --source-root"
+        elif name == "composition-manifest" and not args.composition_manifest:
+            reason = "requires --composition-manifest"
         elif name in (args.skip or ()):
             reason = "skipped by --skip"
         elif name in {"audit-archive", "manifest-archive", "manifest-compare"} and not args.zip:
@@ -344,6 +357,7 @@ def verify(args):
         "root_inventory": str(args.root_inventory.resolve()) if args.root_inventory else None,
         "rune_inventory": str(args.rune_inventory.resolve()) if args.rune_inventory else None,
         "git_source_review": str(args.git_source_review.resolve()) if args.git_source_review else None,
+        "composition_manifest": str(args.composition_manifest.resolve()) if args.composition_manifest else None,
         "complete_required": bool(args.require_complete),
         "incomplete_skipped_count": incomplete,
         "passed_count": len(passed),
@@ -389,6 +403,8 @@ def main():
                         help="revision-scoped Rune dependency inventory JSON")
     parser.add_argument("--git-source-review", type=Path,
                         help="technical pinned git-source review JSON corresponding to --rune-inventory")
+    parser.add_argument("--composition-manifest", type=Path,
+                        help="Windows integrator source-to-result composition manifest JSON")
     parser.add_argument("--require-complete", action="store_true",
                         help="final acceptance mode: require every consolidated verification input and fail if any step is skipped")
     parser.add_argument("--skip", action="append", choices=sorted(ALL_STEPS),

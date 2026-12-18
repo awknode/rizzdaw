@@ -1678,15 +1678,25 @@
     },
     {
       "id": "verify-final-composition-manifest",
-      "title": "Final combined source-to-result composition manifest identifies conflicts, extra files, lock/manifest changes and evidence reused versus invalidated",
+      "title": "Final combined source-to-result composition manifest passes automated input, conflict, artifact-provenance, evidence-reuse and rollback accounting validation",
       "gate_type": "existing_gate",
-      "status": "pending",
+      "status": "in_progress",
       "owner": "Windows integrator / Release Engineering Agent",
       "evidence": [
         {
           "label": "Linux composition review",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/blob/0c05892e/docs/handoff/091-release-review.md"
+        },
+        {
+          "label": "Composition manifest checker",
+          "type": "local",
+          "path": "docs/handoff/check_composition_manifest.py"
+        },
+        {
+          "label": "Composition manifest template",
+          "type": "local",
+          "path": "docs/handoff/091-composition-manifest.template.json"
         }
       ]
     }
@@ -3155,16 +3165,26 @@
       "id": "final-evidence-reuse-unresolved",
       "title": "Evidence reuse versus invalidation for the combined candidate is not yet reconciled",
       "gate_type": "existing_gate",
-      "status": "pending",
+      "status": "in_progress",
       "owner": "Release Engineering Agent / Windows integrator",
       "impact": "Notices/POSIX evidence is reusable only for bit-for-bit unchanged payload inputs; dependency inventories and git-source review are reusable only if final lockfiles/manifests/dependency graph remain unchanged; interactive and runtime evidence is pin/artifact-specific",
-      "recommended_resolution": "Windows integrator publishes composition manifest with exact source inputs, conflict resolutions, extra files and lock/manifest changes; Release Engineering maps every prior evidence item to reused or invalidated before final verification",
-      "required_verification": "Accepted composition manifest plus explicit reused-versus-invalidated evidence matrix accompanying the final exact artifact",
+      "recommended_resolution": "Windows integrator publishes composition manifest using docs/handoff/091-composition-manifest.template.json with exact source inputs, conflict resolutions, extra files and lock/manifest changes; Release Engineering validates it with docs/handoff/check_composition_manifest.py and maps every prior evidence item to reused or invalidated before final verification",
+      "required_verification": "check_composition_manifest.py passes against the integrator manifest, and the consolidated final artifact verifier includes the composition-manifest step with zero skipped checks",
       "evidence": [
         {
           "label": "Linux composition review",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/blob/0c05892e/docs/handoff/091-release-review.md"
+        },
+        {
+          "label": "Composition manifest checker",
+          "type": "local",
+          "path": "docs/handoff/check_composition_manifest.py"
+        },
+        {
+          "label": "Composition manifest template",
+          "type": "local",
+          "path": "docs/handoff/091-composition-manifest.template.json"
         }
       ]
     }
