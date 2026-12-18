@@ -4,7 +4,7 @@ use super::DIRECT_VECTOR_EPSILON;
 use crate::forge::analysis::RatePatternShape;
 use crate::forge::browser::PresetBrowser;
 use crate::forge::control::{Gesture, ScalarControl, ScalarTransaction};
-use crate::forge::modulation::{RatePatternEdit, RouteField};
+use crate::forge::modulation::{RatePatternEdit, RouteField, destinations};
 use crate::forge::{Draft, Preset, Target, json};
 use serde::Serialize;
 use serde_json::Value;
@@ -561,6 +561,14 @@ fn visual_witness(draft: &Draft) -> Value {
             "depth": row.depth,
             "overridden": row.depth_overridden,
         })).collect::<Vec<_>>(),
+        "modulation_travel": destinations().iter().filter_map(|descriptor| {
+            draft.modulation_travel(descriptor.key).map(|travel| json!({
+                "destination": descriptor.key,
+                "low": travel.low,
+                "base": travel.base,
+                "high": travel.high,
+            }))
+        }).collect::<Vec<_>>(),
     })
 }
 
