@@ -428,12 +428,15 @@ neither downloads nor distributes REAPER. The harness uses the public
 command-line/ReaScript interface in `plugins/forge-vst3/scripts/reaper-smoke.sh`
 and `reaper-build-project.lua`. It copies the staged `Forge.vst3` into an
 isolated home directory, instantiates it as a VST3 instrument, builds one
-project at the default state and one with `filter1.cutoff` changed to `0.9`,
+project at the default state and one with all seven first-phase stable scalar
+IDs changed (`filter1.cutoff` 0.9, `filter2.cutoff` 0.75, `osc1.pos` 0.62,
+`osc2.pos` 0.58, `osc1.level` 0.77, `osc2.level` 0.66 and `glide.time` 0.44),
 saves both projects, reopens them in fresh render processes and offline-renders
 a C4 note at 48 kHz stereo. It then verifies that both renders are non-silent,
 that a repeated altered-project render is PCM-identical, that the default and
 altered renders materially differ, and that the serialized project state
-contains the expected cutoff plus portable `Basic`/revision-1 recipe identities.
+recalls all seven scalar positions within host float precision plus portable
+`Basic`/revision-1 recipe identities.
 This exercises actual third-party DAW instantiation, session-state restoration
 and offline audio rendering rather than merely plugin scanning.
 

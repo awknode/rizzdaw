@@ -29,8 +29,12 @@ if idx >= 0 then
   log('fxname=' .. tostring(fxname))
   log('paramcount=' .. tostring(reaper.TrackFX_GetNumParams(tr, idx)))
   if cutoff then
-    log('setparam0=' .. tostring(reaper.TrackFX_SetParam(tr, idx, 0, cutoff)) ..
-      ' value=' .. tostring(cutoff))
+    local scalar_values = {cutoff, 0.75, 0.62, 0.58, 0.77, 0.66, 0.44}
+    for param, value in ipairs(scalar_values) do
+      log('setparam' .. tostring(param - 1) .. '=' ..
+        tostring(reaper.TrackFX_SetParam(tr, idx, param - 1, value)) ..
+        ' value=' .. tostring(value))
+    end
   end
 
   local item = reaper.CreateNewMIDIItemInProj(tr, 0, 1, false)

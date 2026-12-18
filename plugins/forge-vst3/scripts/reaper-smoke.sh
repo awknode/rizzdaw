@@ -153,11 +153,15 @@ def state_summary(path):
                 break
     raw = b''.join(base64.b64decode(chunk) for chunk in chunks)
     text = raw.decode('utf-8', 'ignore')
-    param = re.search(r'"params"\s*:\s*\[\s*([0-9.eE+-]+)', text)
+    params_match = re.search(r'"params"\s*:\s*\[([^\]]*)\]', text)
+    params = []
+    if params_match:
+        params = [float(value) for value in params_match.group(1).split(',')[:7]]
     return {
         'state_byte_len': len(raw),
         'state_sha256': hashlib.sha256(raw).hexdigest(),
-        'first_param': float(param.group(1)) if param else None,
+        'first_param': params[0] if params else None,
+        'stable_scalar_values': params,
         'contains_recipe_identity': '"recipes"' in text and '"name":"Basic"' in text and '"revision":1' in text,
     }
 
@@ -179,6 +183,12 @@ def_state = state_summary(projects / 'default.RPP')
 alt_state = state_summary(projects / 'altered.RPP')
 diff_count = sum(a != b for a, b in zip(altered_pcm, repeat_pcm))
 changed_pcm_bytes = sum(a != b for a, b in zip(default_pcm, altered_pcm))
+expected_scalars = [0.9, 0.75, 0.62, 0.58, 0.77, 0.66, 0.44]
+recalled_scalars = alt_state['stable_scalar_values']
+stable_scalar_recall = len(recalled_scalars) == len(expected_scalars) and all(
+    abs(actual - expected) < 0.000001
+    for actual, expected in zip(recalled_scalars, expected_scalars)
+)
 
 checks = {
     'default_nonzero': pcm24_stats(default_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(default_pcm)['peak_fs'] > 0.001,
@@ -188,6 +198,7 @@ checks = {
     'default_state_param': def_state['first_param'] is not None and abs(def_state['first_param'] - 0.534) < 0.0001,
     'altered_state_param': alt_state['first_param'] is not None and abs(alt_state['first_param'] - 0.8999999761581421) < 0.0001,
     'recipe_identity_serialized': def_state['contains_recipe_identity'] and alt_state['contains_recipe_identity'],
+    'stable_scalar_recall': stable_scalar_recall,
 }
 
 result = {
