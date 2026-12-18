@@ -29,7 +29,7 @@ python3 -B docs/handoff/check_template_location_successor.py \
   --json <OUT>/template-location-successor.json
 ```
 
-Required physical rows are real Ctrl+N from Welcome with absent/existing/obstructed project home, install-pointed MRU, cancel/no writes to install, sibling project/take location, ordinary Save As, and retained in-place-save regression.
+Required physical rows are real Ctrl+N from Welcome with absent/existing/obstructed project home, install-pointed MRU, cancel/no writes to install, sibling project/take location, ordinary Save As, retained in-place-save regression, non-overlapping bounded Welcome refusal layout at 1280x800 and 1024x640 logical, and clean Studio footer refusal layout.
 
 ## 2. Source composition and overlay witness
 
@@ -44,6 +44,10 @@ python3 -B docs/handoff/check_composition_manifest.py \
   --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a \
   --expected-template-location-input <TEMPLATE_LOCATION_INPUT> \
   --expected-template-location-tree <TEMPLATE_LOCATION_TREE> \
+  [--expected-device-memory-input <DEVICE_MEMORY_INPUT> \
+   --expected-device-memory-tree <DEVICE_MEMORY_TREE>] \
+  [--expected-menu-hint-input <MENU_HINT_INPUT> \
+   --expected-menu-hint-tree <MENU_HINT_TREE>] \
   --json <OUT>/composition-manifest.json
 
 python3 -B docs/handoff/check_composition_source.py \
@@ -51,6 +55,8 @@ python3 -B docs/handoff/check_composition_source.py \
   --candidate-revision <FINAL_COMMIT> \
   --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a \
   --expected-template-location-input <TEMPLATE_LOCATION_INPUT> \
+  [--expected-device-memory-input <DEVICE_MEMORY_INPUT>] \
+  [--expected-menu-hint-input <MENU_HINT_INPUT>] \
   --json <OUT>/composition-source.json
 
 python3 -B <CHECK_091_OVERLAY_PY> \

@@ -1901,7 +1901,7 @@
     "candidate_source_revision": null,
     "candidate_stage": "publication-hold-final-combined-rc4-pending",
     "candidate_tree": null,
-    "generated_utc": "2026-12-18T17:43:48Z",
+    "generated_utc": "2026-12-18T17:52:32Z",
     "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
     "publication_hold": "active \u2014 no publication, tag or release until final combined RC4 source/tree/ZIP, exact artifact verification, exact R4/successor native runtime acceptance, composition manifest, visual/hardware gates and owner authorization are complete",
     "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
@@ -3531,12 +3531,27 @@
           "label": "Linux composition review",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/blob/0c05892e/docs/handoff/091-release-review.md"
+        },
+        {
+          "label": "Windows integrator partial menu-hint/F12 evidence",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7848664247"
+        },
+        {
+          "label": "RE menu-hint 4c64746 evidence-shape preflight input",
+          "path": "docs/evidence/091-help-f12-4c64746-input.json",
+          "type": "local"
+        },
+        {
+          "label": "RE menu-hint 4c64746 evidence-shape preflight result",
+          "path": "docs/evidence/091-help-f12-4c64746-preflight.json",
+          "type": "local"
         }
       ],
       "id": "post-r2-ui-zoom-input",
-      "include_decision": "Owner-directed post-R2 input identified for possible combined RC4 composition after R3 acceptance; exact conflict resolution, composition manifest and evidence reuse/invalidation remain pending",
+      "include_decision": "Owner-directed post-R2 UI zoom input at cd13478d. Menu-hint/F12 successor 4c64746d148d4c53938509aa19226f5394ba756c / tree e442fe27362400b12a24d6fe49dea1a48f9453a9 exists over it and passes exact identity/base/source-effect/test evidence-shape preflight, but is not accepted: integrator evidence supplies only a non-numeric 125% separation claim; measured 100/125/150% gap rows, keyboard F12 toggle, keyboard menu activation and mouse activation regression rows remain missing pending independent QA. Exact conflict resolution, composition manifest and evidence reuse/invalidation remain pending.",
       "owner": "Windows integrator / owner",
-      "status": "pending",
+      "status": "in_progress",
       "title": "Post-R2 owner-directed UI zoom/scaling input"
     },
     {

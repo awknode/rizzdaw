@@ -347,6 +347,8 @@ def main():
     parser.add_argument("--candidate-revision", required=True)
     parser.add_argument("--expected-usability-input", required=True)
     parser.add_argument("--expected-template-location-input")
+    parser.add_argument("--expected-device-memory-input")
+    parser.add_argument("--expected-menu-hint-input")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
     if not args.repo_root.is_dir():
@@ -355,12 +357,18 @@ def main():
     candidate = args.candidate_revision.lower()
     expected_usability = args.expected_usability_input.lower()
     expected_template = (args.expected_template_location_input or "").lower() or None
+    expected_device_memory = (args.expected_device_memory_input or "").lower() or None
+    expected_menu_hint = (args.expected_menu_hint_input or "").lower() or None
     if not HEX40.fullmatch(candidate) or not HEX40.fullmatch(expected_usability):
         print("ERROR: candidate and usability successor input revisions must be full lowercase hexadecimal commits", file=sys.stderr)
         return 2
     if expected_template and HEX40.fullmatch(expected_template) is None:
         print("ERROR: template-location successor input revision must be a full lowercase hexadecimal commit", file=sys.stderr)
         return 2
+    for label, value in (("device-memory", expected_device_memory), ("menu-hint", expected_menu_hint)):
+        if value and HEX40.fullmatch(value) is None:
+            print(f"ERROR: {label} successor input revision must be a full lowercase hexadecimal commit", file=sys.stderr)
+            return 2
 
     checks = []
     ok = True
@@ -372,6 +380,10 @@ def main():
     inputs["usability-input"] = expected_usability
     if expected_template:
         inputs["template-location"] = expected_template
+    if expected_device_memory:
+        inputs["device-memory"] = expected_device_memory
+    if expected_menu_hint:
+        inputs["menu-hint-align"] = expected_menu_hint
     for ident, revision in inputs.items():
         present = git_stdout(args.repo_root, ["rev-parse", f"{revision}^{{commit}}"]) is not None
         ancestor = present and tree is not None and is_ancestor(args.repo_root, revision, candidate)
@@ -402,6 +414,7 @@ def main():
     audio = git_file(args.repo_root, candidate, "experimental/rune/src/controller/audio.rs")
     score = git_file(args.repo_root, candidate, "experimental/rune/src/studio/score.rs")
     layout = git_file(args.repo_root, candidate, "experimental/rune/src/studio/layout.rs")
+    settings = git_file(args.repo_root, candidate, "experimental/rune/src/studio/settings.rs")
     menus = git_file(args.repo_root, candidate, "experimental/rune/src/studio/menus.rs")
     mixer = git_file(args.repo_root, candidate, "experimental/rune/src/bin/mixer.rs")
     welcome = git_file(args.repo_root, candidate, "experimental/rune/src/studio/welcome.rs")
@@ -470,6 +483,19 @@ def main():
         zoom_effect = "pub ui_zoom" in layout and "cx.zoom(s.ui_zoom)" in studio
         ok &= add(checks, "ui-zoom-effects", zoom_effect,
                   "UI zoom layout persistence and application effects are present")
+    if expected_device_memory:
+        memory_shape = (layout is not None and settings is not None and studio is not None
+                        and "audio_device_id" in layout and "audio_device_name" in layout
+                        and "audio_sample_rate" in layout and "audio_buffer_size" in layout
+                        and "configure_output" in studio and "audio_device_id" in settings
+                        and "audio_device_name" in settings)
+        ok &= add(checks, "device-memory-source-effects", memory_shape,
+                  "remembered output identity/rate/buffer fields, boot reconfiguration and Settings persistence hooks are present; corrected intent-preservation behavior still requires runtime evidence")
+    if expected_menu_hint:
+        hint_shape = (menus is not None and "fn hint_layout" in menus and "item.shortcut" in menus
+                      and "every_menu_label_fits_before_its_shortcut_column" in menus)
+        ok &= add(checks, "menu-hint-source-effects", hint_shape,
+                  "menu shortcut hint layout correction and label-budget regression test are present; physical spacing/activation evidence remains mandatory")
     if menus is not None:
         ok &= add(checks, "collect-save-menu-effect", "collect-save" in menus,
                   "Collect and save menu registration is present")

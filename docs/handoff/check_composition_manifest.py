@@ -109,6 +109,10 @@ def main():
     parser.add_argument("--expected-usability-input", help="externally accepted exact usability successor input revision")
     parser.add_argument("--expected-template-location-input", help="externally accepted exact template-location successor input revision")
     parser.add_argument("--expected-template-location-tree", help="externally accepted exact template-location successor input tree")
+    parser.add_argument("--expected-device-memory-input", help="externally accepted exact device-memory successor input revision")
+    parser.add_argument("--expected-device-memory-tree", help="externally accepted exact device-memory successor input tree")
+    parser.add_argument("--expected-menu-hint-input", help="externally accepted exact menu-hint successor input revision")
+    parser.add_argument("--expected-menu-hint-tree", help="externally accepted exact menu-hint successor input tree")
     parser.add_argument("--expected-usability-r3", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.expected_usability_input and args.expected_usability_r3 and args.expected_usability_input.lower() != args.expected_usability_r3.lower():
@@ -125,6 +129,31 @@ def main():
         return 2
     if bool(args.expected_template_location_input) != bool(args.expected_template_location_tree):
         print("ERROR: --expected-template-location-input and --expected-template-location-tree must be supplied together", file=sys.stderr)
+        return 2
+    args.expected_device_memory_input = (args.expected_device_memory_input or "").lower() or None
+    args.expected_device_memory_tree = (args.expected_device_memory_tree or "").lower() or None
+    if args.expected_device_memory_input and HEX40.fullmatch(args.expected_device_memory_input) is None:
+        print("ERROR: --expected-device-memory-input must be a full lowercase hexadecimal commit", file=sys.stderr)
+        return 2
+    if args.expected_device_memory_tree and HEX40.fullmatch(args.expected_device_memory_tree) is None:
+        print("ERROR: --expected-device-memory-tree must be a full lowercase hexadecimal tree", file=sys.stderr)
+        return 2
+    if bool(args.expected_device_memory_input) != bool(args.expected_device_memory_tree):
+        print("ERROR: --expected-device-memory-input and --expected-device-memory-tree must be supplied together", file=sys.stderr)
+        return 2
+    if args.expected_device_memory_input and not args.expected_template_location_input:
+        print("ERROR: --expected-device-memory-input requires --expected-template-location-input because the overlay witness requires both", file=sys.stderr)
+        return 2
+    args.expected_menu_hint_input = (args.expected_menu_hint_input or "").lower() or None
+    args.expected_menu_hint_tree = (args.expected_menu_hint_tree or "").lower() or None
+    if args.expected_menu_hint_input and HEX40.fullmatch(args.expected_menu_hint_input) is None:
+        print("ERROR: --expected-menu-hint-input must be a full lowercase hexadecimal commit", file=sys.stderr)
+        return 2
+    if args.expected_menu_hint_tree and HEX40.fullmatch(args.expected_menu_hint_tree) is None:
+        print("ERROR: --expected-menu-hint-tree must be a full lowercase hexadecimal tree", file=sys.stderr)
+        return 2
+    if bool(args.expected_menu_hint_input) != bool(args.expected_menu_hint_tree):
+        print("ERROR: --expected-menu-hint-input and --expected-menu-hint-tree must be supplied together", file=sys.stderr)
         return 2
     if not args.manifest.is_file():
         print("ERROR: manifest must be a file", file=sys.stderr)
@@ -221,11 +250,16 @@ def main():
                         or not all(substantive_evidence(acceptance.get(key)) for key in required_acceptance)):
                     shape_ok = False
     ok &= add(checks, "input-row-shape", shape_ok, "input rows are unique and carry role, exact revision/tree, and inclusion evidence distinct from tree identity")
-    missing = sorted(set(EXPECTED_INPUTS) - set(by_id))
+    expected_inputs = dict(EXPECTED_INPUTS)
+    if args.expected_device_memory_input:
+        expected_inputs["device-memory"] = "included"
+    if args.expected_menu_hint_input:
+        expected_inputs["menu-hint-align"] = "included"
+    missing = sorted(set(expected_inputs) - set(by_id))
     ok &= add(checks, "expected-inputs-accounted", not missing,
               "all expected RC4 inputs are included or explicitly excluded" if not missing else "unaccounted inputs: " + ", ".join(missing))
     decision_ok = True
-    for ident, expected in EXPECTED_INPUTS.items():
+    for ident, expected in expected_inputs.items():
         if ident not in decisions:
             continue
         allowed = {expected} if isinstance(expected, str) else expected
@@ -241,6 +275,14 @@ def main():
                          or item.get("tree") != args.expected_template_location_tree):
                 pin_ok = False
         elif item and (item.get("revision") != expected_rev or item.get("tree") != expected_tree):
+            pin_ok = False
+    if args.expected_device_memory_input:
+        item = by_id.get("device-memory", {})
+        if item.get("revision") != args.expected_device_memory_input or item.get("tree") != args.expected_device_memory_tree:
+            pin_ok = False
+    if args.expected_menu_hint_input:
+        item = by_id.get("menu-hint-align", {})
+        if item.get("revision") != args.expected_menu_hint_input or item.get("tree") != args.expected_menu_hint_tree:
             pin_ok = False
     if args.expected_usability_input:
         item = by_id.get("usability-input", {})
@@ -317,7 +359,7 @@ def main():
     overlay = composition.get("overlay_witness") if isinstance(composition.get("overlay_witness"), dict) else {}
     overlay_command = overlay.get("command")
     location_successor = bool(args.expected_template_location_input)
-    expected_overlay_revision = ("459c0d22cc60a8197f99c2b5efbe66991731b4a8" if location_successor
+    expected_overlay_revision = ("6e0dcf74962b4d1f542158fbfc4ac8b874fa767e" if location_successor
                                  else "c7baa239fa360b807dc373ed06c2337f4d397d56")
     overlay_ok = (overlay.get("checker") == "docs/handoff/check_091_overlay.py"
                   and overlay.get("checker_revision") == expected_overlay_revision
@@ -331,9 +373,13 @@ def main():
                        or ("--location-successor" in overlay_command
                            and args.expected_template_location_input in overlay_command
                            and args.expected_template_location_tree in overlay_command))
+                  and (not args.expected_device_memory_input
+                       or ("--device-memory" in overlay_command
+                           and args.expected_device_memory_input in overlay_command
+                           and args.expected_device_memory_tree in overlay_command))
                   and substantive_evidence(overlay.get("evidence")))
-    overlay_detail = ("composition records a passing 459c0d22 check_091_overlay.py --r4-inputs "
-                      "--location-successor witness for the exact candidate commit/tree and externally pinned successor"
+    overlay_detail = ("composition records a passing 6e0dcf74 check_091_overlay.py --r4-inputs "
+                      "--location-successor witness (plus --device-memory when externally pinned) for the exact candidate commit/tree"
                       if location_successor else
                       "composition records a passing c7baa239 check_091_overlay.py --r4-inputs witness for the exact candidate commit/tree")
     ok &= add(checks, "overlay-witness", bool(overlay_ok), overlay_detail)

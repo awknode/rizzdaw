@@ -272,7 +272,7 @@ def main():
         valid = valid_manifest()
         valid["inputs"][4]["revision"] = "3333333333333333333333333333333333333333"
         valid["inputs"][4]["tree"] = "4444444444444444444444444444444444444444"
-        valid["composition"]["overlay_witness"]["checker_revision"] = "459c0d22cc60a8197f99c2b5efbe66991731b4a8"
+        valid["composition"]["overlay_witness"]["checker_revision"] = "6e0dcf74962b4d1f542158fbfc4ac8b874fa767e"
         valid["composition"]["overlay_witness"]["command"] = (
             f"python3 -B docs/handoff/check_091_overlay.py {ZERO40} {ONE40} --r4-inputs "
             "--location-successor 3333333333333333333333333333333333333333 4444444444444444444444444444444444444444"
@@ -306,13 +306,83 @@ def main():
         invalid = valid_manifest()
         invalid["inputs"][4]["revision"] = "3333333333333333333333333333333333333333"
         invalid["inputs"][4]["tree"] = "4444444444444444444444444444444444444444"
-        invalid["composition"]["overlay_witness"]["checker_revision"] = "459c0d22cc60a8197f99c2b5efbe66991731b4a8"
+        invalid["composition"]["overlay_witness"]["checker_revision"] = "6e0dcf74962b4d1f542158fbfc4ac8b874fa767e"
         result, report = run(invalid, tmp, "missing-location-successor-overlay-args", [
             "--expected-template-location-input", "3333333333333333333333333333333333333333",
             "--expected-template-location-tree", "4444444444444444444444444444444444444444",
         ])
         failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
         expect("missing-location-successor-overlay-args-rejected", result.returncode == 1 and "overlay-witness" in failed, result.stdout + result.stderr)
+
+
+        valid = valid_manifest()
+        valid["inputs"][4]["revision"] = "3333333333333333333333333333333333333333"
+        valid["inputs"][4]["tree"] = "4444444444444444444444444444444444444444"
+        device_row = dict(valid["inputs"][3])
+        device_row.update({
+            "id": "device-memory",
+            "role": "device-memory successor",
+            "revision": "8c81d2f61dd578a7e347b38b52664d3bb24aef40",
+            "tree": "41f681394f801e9611ebe3bd5e0b8f47f876b5d1",
+        })
+        valid["inputs"].append(device_row)
+        valid["composition"]["integration_order"].append("device-memory")
+        valid["composition"]["overlay_witness"]["checker_revision"] = "6e0dcf74962b4d1f542158fbfc4ac8b874fa767e"
+        valid["composition"]["overlay_witness"]["command"] = (
+            f"python3 -B docs/handoff/check_091_overlay.py {ZERO40} {ONE40} --r4-inputs "
+            "--location-successor 3333333333333333333333333333333333333333 4444444444444444444444444444444444444444 "
+            "--device-memory 8c81d2f61dd578a7e347b38b52664d3bb24aef40 41f681394f801e9611ebe3bd5e0b8f47f876b5d1"
+        )
+        result, report = run(valid, tmp, "accepted-device-memory", [
+            "--expected-template-location-input", "3333333333333333333333333333333333333333",
+            "--expected-template-location-tree", "4444444444444444444444444444444444444444",
+            "--expected-device-memory-input", "8c81d2f61dd578a7e347b38b52664d3bb24aef40",
+            "--expected-device-memory-tree", "41f681394f801e9611ebe3bd5e0b8f47f876b5d1",
+        ])
+        expect("accepted-device-memory-pin-and-overlay-allowed", result.returncode == 0 and report.get("ok"), result.stdout + result.stderr)
+
+        invalid = valid_manifest()
+        invalid["inputs"][4]["revision"] = "3333333333333333333333333333333333333333"
+        invalid["inputs"][4]["tree"] = "4444444444444444444444444444444444444444"
+        invalid["composition"]["overlay_witness"]["checker_revision"] = "6e0dcf74962b4d1f542158fbfc4ac8b874fa767e"
+        invalid["composition"]["overlay_witness"]["command"] = (
+            f"python3 -B docs/handoff/check_091_overlay.py {ZERO40} {ONE40} --r4-inputs "
+            "--location-successor 3333333333333333333333333333333333333333 4444444444444444444444444444444444444444"
+        )
+        result, report = run(invalid, tmp, "missing-device-memory-row", [
+            "--expected-template-location-input", "3333333333333333333333333333333333333333",
+            "--expected-template-location-tree", "4444444444444444444444444444444444444444",
+            "--expected-device-memory-input", "8c81d2f61dd578a7e347b38b52664d3bb24aef40",
+            "--expected-device-memory-tree", "41f681394f801e9611ebe3bd5e0b8f47f876b5d1",
+        ])
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("missing-device-memory-row-rejected", result.returncode == 1 and "expected-inputs-accounted" in failed, result.stdout + result.stderr)
+
+
+        valid = valid_manifest()
+        valid["inputs"][4]["revision"] = "3333333333333333333333333333333333333333"
+        valid["inputs"][4]["tree"] = "4444444444444444444444444444444444444444"
+        menu_row = dict(valid["inputs"][5])
+        menu_row.update({
+            "id": "menu-hint-align",
+            "role": "menu-hint successor",
+            "revision": "4c64746d148d4c53938509aa19226f5394ba756c",
+            "tree": "e442fe27362400b12a24d6fe49dea1a48f9453a9",
+        })
+        valid["inputs"].append(menu_row)
+        valid["composition"]["integration_order"].append("menu-hint-align")
+        valid["composition"]["overlay_witness"]["checker_revision"] = "6e0dcf74962b4d1f542158fbfc4ac8b874fa767e"
+        valid["composition"]["overlay_witness"]["command"] = (
+            f"python3 -B docs/handoff/check_091_overlay.py {ZERO40} {ONE40} --r4-inputs "
+            "--location-successor 3333333333333333333333333333333333333333 4444444444444444444444444444444444444444"
+        )
+        result, report = run(valid, tmp, "accepted-menu-hint", [
+            "--expected-template-location-input", "3333333333333333333333333333333333333333",
+            "--expected-template-location-tree", "4444444444444444444444444444444444444444",
+            "--expected-menu-hint-input", "4c64746d148d4c53938509aa19226f5394ba756c",
+            "--expected-menu-hint-tree", "e442fe27362400b12a24d6fe49dea1a48f9453a9",
+        ])
+        expect("accepted-menu-hint-pin-allowed", result.returncode == 0 and report.get("ok"), result.stdout + result.stderr)
 
         valid = valid_manifest()
         result, report = run(valid, tmp, "stale-usability-pin", ["--expected-usability-input", "3333333333333333333333333333333333333333"])
@@ -325,7 +395,7 @@ def main():
         expect("substituted-artifact-sha-rejected", result.returncode == 1 and "artifact-sha256-match" in failed, result.stdout + result.stderr)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("composition-manifest fixtures: 32 passed")
+    print("composition-manifest fixtures: 35 passed")
     return 0
 
 
