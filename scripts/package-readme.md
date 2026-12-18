@@ -16,12 +16,14 @@ same pin reproduces the same package layout and manifest.
 ## Quick start
 
 1. Extract this ZIP anywhere (a path with spaces is fine).
-2. Run **`studio.exe`** — the primary 0.9.1 frontend. It opens the Night Market
-   demo project automatically on first launch.
+2. Run **`studio.exe`** — the primary 0.9.1 frontend. First launch shows the
+   welcome hub: start from a template, open a recent project, explore the
+   demos, or jump straight into the featured Night Market demo underneath.
 3. Press **Space** to play.
-4. Open your own project any time with File → Open, or drag a `.rizz` file onto
-   `studio.exe` — you can also pass it on the command line:
-   `studio.exe "D:\Songs\My Song.rizz"`
+4. Open your own project any time with File → Open, File → Open Recent, or
+   drag a `.rizz` file onto `studio.exe` — you can also pass it on the command
+   line: `studio.exe "D:\Songs\My Song.rizz"`. Opening a project explicitly
+   always skips the welcome screen.
 
 Your existing RizzDAW installation and projects are untouched — this build never
 migrates or overwrites anything outside the folder you extract it to.
@@ -42,6 +44,22 @@ migrates or overwrites anything outside the folder you extract it to.
 - **First-launch audio guidance**: if no output device is available you get a
   plain-language notice; Settings → Audio explains the state and offers a retry.
 
+## Startup, recents and onboarding
+
+- **Welcome hub** on first launch — new project from six real templates
+  (empty first), recent projects with genuine metadata (tempo, tracks,
+  modified date), demo cards, keyboard-shortcut help and recovery when
+  autosave work exists. Pin favorites, remove entries, locate moved files.
+- **Startup behavior is configurable** in Settings: welcome screen, blank
+  project, reopen last project, or a chosen default template.
+- **Quick tour**: an optional 8-card overlay introduces transport, editing,
+  devices, mixing and saving. Esc dismisses it forever; Help → Quick tour
+  re-runs it any time.
+- **Save As suggests your project's own name**, the window title shows the
+  project and its unsaved state, and closing with unsaved work offers the
+  conventional Save / Don't save / Cancel. File → Collect and save… gathers
+  the project with its media into one folder.
+
 ## What's inside
 
 | File | Role |
@@ -57,8 +75,9 @@ migrates or overwrites anything outside the folder you extract it to.
 
 ## Recommended first-use walkthrough (15 min)
 
-1. **Launch** `studio.exe` — Night Market opens by itself. Press **Space**.
-   Watch the mixer meters (Ctrl+2).
+1. **Launch** `studio.exe` — the welcome hub appears over Night Market.
+   Click **Enter Studio** (or press Esc), then **Space**. Watch the mixer
+   meters (Ctrl+2).
 2. **Float the mixer**: click `Float` in the bottom panel — drag it anywhere,
    close it to redock.
 3. **Edit notes**: double-click a clip in the Lanterns track — the piano roll

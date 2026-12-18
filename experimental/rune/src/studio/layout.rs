@@ -29,6 +29,42 @@ impl BottomTab {
 
 /// Serializable subset of `rune::WindowPlacement` — physical pixels plus the
 /// monitor-independent restore frame, enough to reopen a window where it was.
+/// What launching without an explicit project does. Logic Pro's "Ask" is
+/// the model for `Welcome` (the default): beginners keep the hub, power users
+/// switch to reopening their last project or a blank canvas.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StartupBehavior {
+    /// Show the welcome screen over the featured demo project.
+    #[default]
+    Welcome,
+    /// Create a fresh timestamped blank project in the projects folder.
+    Blank,
+    /// Reopen the most recent project that still exists; welcome when none.
+    LastProject,
+    /// Instantiate the chosen default template.
+    Template,
+}
+
+impl StartupBehavior {
+    pub fn name(self) -> &'static str {
+        match self {
+            StartupBehavior::Welcome => "Welcome screen",
+            StartupBehavior::Blank => "Blank project",
+            StartupBehavior::LastProject => "Reopen last project",
+            StartupBehavior::Template => "Default template",
+        }
+    }
+    pub fn next(self) -> Self {
+        match self {
+            StartupBehavior::Welcome => StartupBehavior::Blank,
+            StartupBehavior::Blank => StartupBehavior::LastProject,
+            StartupBehavior::LastProject => StartupBehavior::Template,
+            StartupBehavior::Template => StartupBehavior::Welcome,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct SavedPlacement {
     pub position: (i32, i32),
@@ -73,6 +109,14 @@ pub struct Layout {
     pub placement_devices: Option<SavedPlacement>,
     pub placement_editor: Option<SavedPlacement>,
     pub placement_browser: Option<SavedPlacement>,
+    /// Startup behavior when no explicit project is given.
+    pub startup: StartupBehavior,
+    /// Recent-project memory (pinned entries lead; recovery artifacts never enter).
+    pub recents: crate::recents::Recents,
+    /// The quick tour has been completed or skipped; Help can always restart it.
+    pub tour_done: bool,
+    /// Template instantiated by the Template startup behavior.
+    pub default_template: String,
     /// Runtime-only: floating windows reopen once, on the first poll after launch.
     #[serde(skip)]
     pub floats_restored: bool,
@@ -105,6 +149,10 @@ impl Default for Layout {
             placement_devices: None,
             placement_editor: None,
             placement_browser: None,
+            startup: StartupBehavior::Welcome,
+            recents: crate::recents::Recents::default(),
+            tour_done: false,
+            default_template: "empty".to_string(),
             floats_restored: false,
             dirty: false,
             last_save: None,

@@ -70,7 +70,8 @@ def main():
                   'plugins': 'plugin-library', 'tracks': 'tracks-rename', 'settings': 'studio-settings',
                   'ideas': 'ideas-panel', 'link': 'agent-link', 'dock': 'bottom-slot',
                   'help': 'dock-dialog', 'styles': 'dock-dialog', 'diagnostics': 'dock-dialog',
-                  'commands': 'command-search'}
+                  'commands': 'command-search', 'welcome': 'welcome-enter', 'welcome-fresh': 'welcome-enter',
+                  'tour': 'tour-next', 'unsaved-close': 'unsaved'}
         for scene, control in panels.items():
             tree = Path(folder) / f'{scene}.json'
             snap('studio', f'studio/{scene}', '1440x900', '--scene', scene, '--tree', tree)

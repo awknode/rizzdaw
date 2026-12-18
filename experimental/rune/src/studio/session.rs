@@ -213,7 +213,24 @@ impl Studio {
                 let style = self.style;
                 let accent = self.layout.accent;
                 let (reduced, hide) = (self.settings.reduced, self.settings.hide_overview);
+                // App-level preferences live in memory and flush debounced; a
+                // session reset reloads layout.json from disk, so carry the
+                // live copies across or recent-project memory and startup
+                // choices would silently revert to the last flush.
+                let recents = std::mem::take(&mut self.layout.recents);
+                let (tour_done, startup, default_template) = (
+                    self.layout.tour_done,
+                    self.layout.startup,
+                    self.layout.default_template.clone(),
+                );
+                let pending_template = self.pending_template.take();
+                let relocating = self.relocating.take();
                 *self = Studio::new(song);
+                self.layout.recents = recents;
+                self.layout.tour_done = tour_done;
+                self.layout.startup = startup;
+                self.layout.default_template = default_template;
+                self.pending_template = pending_template;
                 self.settings.reduced = reduced;
                 self.settings.hide_overview = hide;
                 // The constructor adopts the verified save target at every
@@ -223,6 +240,20 @@ impl Studio {
                 // the session reset even if layout.json has not flushed yet.
                 self.set_style(style);
                 self.set_accent(accent);
+                // Chosen projects enter recent-project memory; the demo boot
+                // never passes through here, and recovery artifacts are
+                // filtered by the store itself.
+                self.layout.recents.record(&path);
+                // A relocation open resolves the stale entry it started from:
+                // the moved project must not haunt the list as permanently
+                // missing alongside its new location.
+                if let Some(stale) = relocating
+                    && stale != path
+                {
+                    self.layout.recents.remove(&stale);
+                }
+                self.layout.mark();
+                crate::apply_pending_template(self);
                 tx.focus("arrangement", false);
                 tx.instant();
             }
@@ -293,14 +324,29 @@ pub fn save_dialog(s: &mut Studio, tx: &mut Tx, new: bool) {
         title: if new {
             "New project"
         } else {
-            "Save as a new sibling"
+            "Save project as"
         }
         .into(),
         directory: s.song.ctl.source().parent().map(PathBuf::from),
         file_name: Some(if new {
             "Untitled.rizz".into()
         } else {
-            "Studio mix.rizz".into()
+            // Save As suggests the current name, not an unrelated stock name —
+            // the musician renames from their own starting point.
+            let stem = s
+                .song
+                .ctl
+                .source()
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .trim_end_matches(".rizz")
+                .to_string();
+            if stem.is_empty() {
+                "Untitled.rizz".into()
+            } else {
+                format!("{stem}.rizz")
+            }
         }),
         ..Default::default()
     }
@@ -333,6 +379,71 @@ pub fn save_dialog(s: &mut Studio, tx: &mut Tx, new: bool) {
     });
 }
 
+/// Save As in service of a pending close/open/quit transition. The musician
+/// clicked Save in the dirty-close dialog: completing the dialog must save,
+/// clear the dirty state and continue the pending transition — or, if they
+/// cancel, return them to the still-open decision dialog. This is the one
+/// flow where a file dialog legitimately lives alongside `s.prompt`.
+fn save_as_for_transition(s: &mut Studio, tx: &mut Tx) {
+    super::link::before_chooser(s);
+    let stem = s
+        .song
+        .ctl
+        .source()
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .trim_end_matches(".rizz")
+        .to_string();
+    let options = FileDialogOptions {
+        title: "Save project as".into(),
+        directory: s.song.ctl.source().parent().map(PathBuf::from),
+        file_name: Some(if stem.is_empty() {
+            "Untitled.rizz".into()
+        } else {
+            format!("{stem}.rizz")
+        }),
+        ..Default::default()
+    }
+    .filter("RizzDAW project", &["rizz"]);
+    let session_id = s.session_id;
+    tx.save_file(options, move |s: &mut Studio, answer, tx| {
+        if session_id != s.session_id {
+            return;
+        }
+        match answer {
+            Ok(Some(mut path)) => {
+                if path.extension().is_none() {
+                    path.set_extension("rizz");
+                }
+                match s.song.ctl.save_as_verified(&path) {
+                    Ok(target) => {
+                        s.target = target;
+                        s.notice = format!("Saved {}", path.display());
+                        // The save completed: continue the close/open/quit the
+                        // musician already confirmed. If anything is still
+                        // dirty the prompt stays and they decide again.
+                        if !s.dirty()
+                            && let Some(action) = s.prompt.take()
+                        {
+                            s.proceed(action, tx);
+                        }
+                    }
+                    Err(e) => {
+                        // Saving failed — the decision dialog is still up and
+                        // explains itself through the notice.
+                        s.notice = format!("Save failed: {e:#} — your work is still here");
+                    }
+                }
+            }
+            // Cancelling the dialog is not discarding: the dirty-close
+            // decision is still open and the project is untouched.
+            Ok(None) => {}
+            Err(e) => s.notice = format!("Save: {e}"),
+        }
+    });
+}
+
 pub fn page(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     match s.page {
         Page::Ideas => super::ideas::view(s, p, w, h),
@@ -357,6 +468,23 @@ pub fn page(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     }
 }
 
+/// The dirty-close dialog's Save choice: save, then continue the pending
+/// transition. In-place targets save synchronously and continue; projects
+/// without a save target yet — never-saved or interchange format — need the
+/// save-then-continue dialog, whose callback expects this pending prompt.
+pub(crate) fn save_and_continue(s: &mut Studio, tx: &mut Tx) {
+    if s.target.is_some() {
+        s.save_current(tx);
+        if !s.dirty()
+            && let Some(action) = s.prompt.take()
+        {
+            s.proceed(action, tx);
+        }
+    } else {
+        save_as_for_transition(s, tx);
+    }
+}
+
 pub fn confirmation(p: &Palette, w: f32, h: f32) -> El {
     let u = p.scale;
     let dialog = el()
@@ -369,12 +497,12 @@ pub fn confirmation(p: &Palette, w: f32, h: f32) -> El {
         .radius(8. * u)
         .border(1., p.dim)
         .child(
-            p.label("Discard unsaved changes?", 19., 700., p.accent)
+            p.label("Save changes before closing?", 19., 700., p.accent)
                 .absolute(22. * u, 18. * u),
         )
         .child(
             p.label(
-                "Cancel to keep editing or use Save as first.",
+                "Your work will be lost if you close without saving.",
                 13.,
                 500.,
                 p.dim,
@@ -382,23 +510,31 @@ pub fn confirmation(p: &Palette, w: f32, h: f32) -> El {
             .absolute(22. * u, 52. * u),
         )
         .child(
-            tooltip_keys(
-                p.control("cancel-discard", "Cancel", 96., true, |s| s.prompt = None),
-                "Keep editing this project",
-                ["Esc"],
+            tooltip(
+                p.control("save-and-continue", "Save", 96., true, |_| {})
+                    .on_press(save_and_continue),
+                "Save the project and continue",
             )
             .autofocus()
-            .absolute(194. * u, 96. * u),
+            .absolute(86. * u, 96. * u),
         )
         .child(
             tooltip(
-                p.control("discard", "Discard", 96., false, |_| {})
+                p.control("discard", "Don't save", 96., false, |_| {})
                     .on_press(|s: &mut Studio, tx: &mut Tx| {
                         if let Some(action) = s.prompt.take() {
                             s.proceed(action, tx);
                         }
                     }),
-                "Discard unsaved changes and continue",
+                "Close without saving — changes will be lost",
+            )
+            .absolute(194. * u, 96. * u),
+        )
+        .child(
+            tooltip_keys(
+                p.control("cancel-discard", "Cancel", 96., true, |s| s.prompt = None),
+                "Keep editing this project",
+                ["Esc"],
             )
             .absolute(302. * u, 96. * u),
         );
@@ -420,6 +556,14 @@ mod tests {
 
     fn isolated_root(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("rune-save-adopt-{name}-{}", std::process::id()))
+    }
+
+    /// Recents-sensitive tests cannot use the temp dir or the adopt/studio
+    /// prefixes: both are filtered out of recent-project history by design.
+    fn recents_scratch(name: &str) -> PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!("recents-scratch-{name}-{}", std::process::id()))
     }
 
     fn transition_view(_: &Studio, _: &mut Cx<Studio>) -> El {
@@ -563,6 +707,135 @@ mod tests {
         assert!(
             rt.state.target.is_none(),
             "interchange .rizz.json input must not adopt a save target"
+        );
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
+    /// Dirty-close Save on an interchange project: the save-as-for-transition
+    /// dialog must complete the save, clear dirty and continue the pending close.
+    /// Regression for the silent-drop deadlock Windows QA confirmed at `0d6af6dc`
+    /// (7825142334): the generic save dialog correctly ignores results while a
+    /// prompt is pending, so reusing it here discarded the save entirely. The
+    /// harness button invokes the same `save_and_continue` the dialog wires.
+    fn dirty_close_view(_: &Studio, _: &mut Cx<Studio>) -> El {
+        el().size(200., 40.)
+            .child(el().key("test-save-continue").size(80., 30.).on_press(
+                |s: &mut Studio, tx: &mut Tx| {
+                    save_and_continue(s, tx);
+                },
+            ))
+    }
+
+    #[test]
+    fn dirty_close_save_as_completes_and_continues() -> anyhow::Result<()> {
+        let root = recents_scratch("dirty-close");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+
+        // Work on a private copy of the interchange demo: the verified save
+        // publishes a sibling of the source by design (relative media references
+        // must survive), so the target lives beside the copied project.
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let example = manifest.join("../../examples/afterglow");
+        for entry in std::fs::read_dir(&example)? {
+            let entry = entry?;
+            if entry.path().is_file() {
+                std::fs::copy(entry.path(), root.join(entry.file_name()))?;
+            }
+        }
+        let source = root.join("Afterglow-Mix.rizz.json");
+        let target = root.join("Afterglow Mine.rizz");
+
+        let studio = Studio::new(Score::load(&source, true)?);
+        // The interchange demo has no in-place save target — exactly the path
+        // that deadlocked.
+        assert!(studio.target.is_none());
+        let mut rt = Runtime::new(studio, dirty_close_view, (200., 40.), Env::new(true, 1.));
+        rt.frame(0.);
+        // Dirty the project, then the close prompt arrives — same state the real
+        // close_request path produces.
+        let track = rt.state.song.doc().tracks()[0].id();
+        rt.state.run(|c| c.rename_track(track, "Mine").map(drop));
+        rt.state.prompt = Some(Transition::Close);
+        rt.frame(0.016);
+
+        // The musician clicks Save: the save-as-for-transition dialog opens, and
+        // the native dialog resolves with a real target.
+        rt.click("test-save-continue");
+        rt.frame(0.016);
+        rt.resolve_file_dialog(Some(target.clone())).unwrap();
+        rt.frame(0.016);
+        rt.frame(0.1);
+
+        assert!(
+            target.is_file(),
+            "the save actually wrote the project file — notice: {}",
+            rt.state.notice
+        );
+        assert!(
+            target.metadata()?.len() > 0,
+            "the file is not zero bytes — notice: {}",
+            rt.state.notice
+        );
+        assert!(
+            rt.state.prompt.is_none(),
+            "the pending close continued after the save"
+        );
+        assert!(
+            rt.state.allow_close,
+            "the close transition proceeded rather than deadlocking"
+        );
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
+    /// Relocating a missing recent-project entry replaces the stale row rather
+    /// than duplicating alongside it (7825142334 item 5). The harness button
+    /// plays the musician's file-dialog choice; what is verified is the
+    /// replacement logic inside the open transition itself.
+    fn relocation_view(_: &Studio, _: &mut Cx<Studio>) -> El {
+        let target = recents_scratch("relocation").join("relocated-copy.rizz");
+        el().size(200., 40.)
+            .child(el().key("test-relocate").size(80., 30.).on_press(
+                move |s: &mut Studio, tx: &mut Tx| {
+                    s.proceed(Transition::Open(target.clone()), tx);
+                },
+            ))
+    }
+
+    #[test]
+    fn relocation_replaces_stale_recent_entry() -> anyhow::Result<()> {
+        let root = recents_scratch("relocation");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let relocated = root.join("relocated-copy.rizz");
+        {
+            let _ctl = Controller::create(&relocated)?;
+        }
+        let missing = root.join("missing-original.rizz");
+
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let source = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+        let mut studio = Studio::new(Score::load(&source, true)?);
+        studio.layout.recents.record(&missing);
+        // The musician clicked the missing row on the welcome screen, which set
+        // the relocation marker before the open dialog appeared.
+        studio.relocating = Some(missing.clone());
+        let mut rt = Runtime::new(studio, relocation_view, (200., 40.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.click("test-relocate");
+        rt.frame(0.016);
+        rt.frame(0.1);
+
+        let entries = &rt.state.layout.recents.entries;
+        assert!(
+            entries.iter().any(|e| e.path == relocated),
+            "the relocated project is recorded: {entries:?}"
+        );
+        assert!(
+            !entries.iter().any(|e| e.path == missing),
+            "the stale missing entry is gone, not duplicated: {entries:?}"
         );
         let _ = std::fs::remove_dir_all(root);
         Ok(())
