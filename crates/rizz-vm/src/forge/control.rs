@@ -35,6 +35,49 @@ pub struct ScalarControl {
     value: Value,
 }
 
+/// Scalar-scoped, revision-checked view of one canonical control.
+///
+/// This is the native-consumer snapshot shape: it never serializes the patch
+/// and clones at most the addressed scalar wire value. Poll
+/// [`Draft::edit_revision`] once per frame; when it changes, rebind visible
+/// snapshots. Target/revision mismatches must invalidate the host control
+/// rather than write stale state back.
+#[derive(Clone, Debug)]
+pub struct ScalarSnapshot {
+    control: ScalarControl,
+    target: Target,
+    edit_revision: u64,
+}
+
+impl ScalarSnapshot {
+    pub fn bind(draft: &Draft, key: &str) -> Option<Self> {
+        let control = ScalarControl::bind(draft, key)?;
+        Some(Self {
+            control,
+            target: draft.target(),
+            edit_revision: draft.edit_revision(),
+        })
+    }
+
+    pub fn control(&self) -> &ScalarControl {
+        &self.control
+    }
+
+    pub fn edit_revision(&self) -> u64 {
+        self.edit_revision
+    }
+
+    pub fn validate(&self, draft: &Draft) -> Result<(), String> {
+        if draft.target() != self.target {
+            return Err("Stale Forge scalar snapshot target".into());
+        }
+        if draft.edit_revision() != self.edit_revision {
+            return Err("Stale Forge scalar snapshot revision".into());
+        }
+        Ok(())
+    }
+}
+
 /// Terminal result of one host scalar gesture. Hosts use this to decide
 /// whether the gesture produced a canonical wire edit; undo, publication and
 /// automation notification remain host responsibilities.
@@ -75,6 +118,7 @@ fn restore_entry(draft: &mut Draft, key: &str, entry: &Option<Value>) -> Result<
     }
     super::modulation::check(&next)?;
     draft.current = next;
+    draft.bumped();
     Ok(())
 }
 
@@ -112,8 +156,11 @@ impl ScalarTransaction {
     }
 
     fn restore_metadata(&self, draft: &mut Draft) {
-        draft.last = self.last_touched;
-        draft.grit = self.grit;
+        if draft.last != self.last_touched || draft.grit != self.grit {
+            draft.last = self.last_touched;
+            draft.grit = self.grit;
+            draft.bumped();
+        }
     }
 
     fn finish_noop(&self, draft: &mut Draft) -> Result<(), String> {

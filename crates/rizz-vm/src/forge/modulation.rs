@@ -106,6 +106,7 @@ impl Draft {
         }
         check(&next)?;
         self.current = next;
+        self.bumped();
         Ok(())
     }
     pub fn routes(&self) -> &[Value] {
@@ -131,6 +132,7 @@ impl Draft {
         next["route"] = json!(rows);
         check(&next)?;
         self.current = next;
+        self.bumped();
         Ok(())
     }
 }

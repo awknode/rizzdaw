@@ -404,6 +404,43 @@ fn scalar_control_preserves_discrete_types_and_entry_text() {
 }
 
 #[test]
+fn scalar_snapshot_is_scalar_scoped_and_revision_checked() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let revision = d.edit_revision();
+    let snapshot = control::ScalarSnapshot::bind(&d, "osc1.pos").unwrap();
+    assert_eq!(snapshot.edit_revision(), revision);
+    assert_eq!(snapshot.control().plain(), Some(0.));
+    snapshot.validate(&d).unwrap();
+
+    d.set_plain("filter1.cutoff", 2400.).unwrap();
+    assert!(snapshot.validate(&d).unwrap_err().contains("revision"));
+    let rebound = control::ScalarSnapshot::bind(&d, "osc1.pos").unwrap();
+    assert_eq!(rebound.control().plain(), Some(0.));
+    rebound.validate(&d).unwrap();
+
+    d.set_plain("osc1.pos", 0.62).unwrap();
+    assert!(rebound.validate(&d).is_err());
+    let edited = control::ScalarSnapshot::bind(&d, "osc1.pos").unwrap();
+    assert_eq!(edited.control().plain(), Some(0.62));
+
+    let wrong_target = Draft::new(
+        Target {
+            track: TrackId::new(),
+            slot: DeviceId::new(),
+            revision: 1,
+        },
+        json!({"version":1,"set":{}}),
+    )
+    .unwrap();
+    assert!(
+        edited
+            .validate(&wrong_target)
+            .unwrap_err()
+            .contains("target")
+    );
+}
+
+#[test]
 fn scalar_control_text_entry_accepts_displayed_units() {
     let cutoff = V1::get("filter1.cutoff").unwrap();
     let one_khz = control::parse(cutoff, "1 kHz").unwrap();
