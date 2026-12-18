@@ -701,9 +701,18 @@ pub fn poll(s: &mut Studio, tx: &mut rune::Tx) -> bool {
     if let Some(e) = &mut s.forge.editor {
         let draft = &e.draft;
         let revision = draft.edit_revision();
-        if e.audition
-            .maintain(|| draft.request().map(|req| req.body.to_string()), revision)
-        {
+        // The worker input is the whole validated canonical patch through
+        // DraftPreview, never the Apply request body: that payload uses JSON
+        // null deletions for inherited rate patterns and can misrender a
+        // perfectly valid draft. 64 KiB bounded, owned, immutable.
+        let body = || {
+            draft
+                .preview()
+                .to_bounded_json()
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+        };
+        if e.audition.maintain(body, revision) {
             tx.wake_after(std::time::Duration::from_millis(32));
         }
     }

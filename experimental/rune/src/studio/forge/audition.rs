@@ -459,6 +459,59 @@ mod tests {
     }
 
     #[test]
+    fn preview_serialization_binds_where_request_body_null_deletes() {
+        // The Apply payload represents removal of an inherited rate pattern
+        // as a JSON null deletion for the host merge; binding that payload
+        // misrenders a valid draft. DraftPreview carries the whole canonical
+        // patch instead — this is the exact factory-preset wobble-rate case
+        // Interface flagged.
+        use rizz_vm::forge::{Draft, Preset, Target};
+        use serde_json::json;
+
+        let target = Target {
+            track: TrackId::new(),
+            slot: DeviceId::new(),
+            revision: 19,
+        };
+        let pattern = json!({"steps":[{"length":"1/2","rate":"1/4"}]});
+        let preset = Preset {
+            name: "Bass · Orbit".into(),
+            patch: json!({"version":1,"preset":"Orbit","set":{"lfo1.pattern":pattern,"lfo1.sync":"1/8","osc1.table":"Basic","osc2.table":"Basic"}}),
+            mappings: vec![],
+        };
+        let mut draft = Draft::new(target, json!({"version":1,"set":{}})).unwrap();
+        draft.select(&preset).unwrap();
+        draft.wobble_rate("1/4").unwrap();
+        assert_eq!(
+            draft.request().unwrap().body["set"].get("lfo1.pattern"),
+            Some(&serde_json::Value::Null),
+            "precondition: the Apply payload really does null-delete the inherited pattern"
+        );
+
+        let bytes = draft.preview().to_bounded_json().unwrap();
+        let patch_json = String::from_utf8(bytes).unwrap();
+        // The rate edit musically replaces the inherited stepped pattern, so
+        // the canonical patch omits it — while the merge payload must still
+        // say "delete" explicitly. Only the former is bindable patch text.
+        let parsed: serde_json::Value = serde_json::from_str(&patch_json).unwrap();
+        assert!(
+            parsed["set"].get("lfo1.pattern").is_none(),
+            "the canonical patch carries exactly the live keys, never null deletions"
+        );
+        assert_eq!(parsed["set"]["lfo1.sync"], json!("1/4"));
+        let mut banks = RecipeBanks::default();
+        render(
+            &notes(),
+            &Lanes::default(),
+            None,
+            &patch_json,
+            &mut banks,
+            rizz_core::TempoBpm::DEFAULT,
+        )
+        .expect("the preview patch must bind and render where the request body misrenders");
+    }
+
+    #[test]
     fn toggle_off_stops_and_restart_requeues() {
         let doc = empty_doc();
         let mut audition =
