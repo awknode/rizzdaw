@@ -75,16 +75,74 @@ mod audition {
         println!("before={} {}", before_path.display(), before_stats);
         println!("osc1.pos_destinations={}", moving.join(", "));
 
-        for (name, key, input) in [
-            ("oscillator", "osc1.pos", "0,62"),
-            ("oscillator-table", "osc1.table", "Basic"),
-            ("filter", "filter1.cutoff", "1.25 kHz"),
-            ("modulation-depth", "matrix.2.depth", "0.5"),
-            ("envelope", "env1.attack", "500 ms"),
-            ("lfo", "lfo1.sync", "1/8"),
+        #[derive(Clone, Copy)]
+        enum EditKind {
+            Scalar,
+            RatePattern,
+        }
+
+        struct Scenario {
+            name: &'static str,
+            key: &'static str,
+            input: &'static str,
+            kind: EditKind,
+        }
+
+        for scenario in [
+            Scenario {
+                name: "oscillator",
+                key: "osc1.pos",
+                input: "0,62",
+                kind: EditKind::Scalar,
+            },
+            Scenario {
+                name: "oscillator-table",
+                key: "osc1.table",
+                input: "Basic",
+                kind: EditKind::Scalar,
+            },
+            Scenario {
+                name: "filter",
+                key: "filter1.cutoff",
+                input: "1.25 kHz",
+                kind: EditKind::Scalar,
+            },
+            Scenario {
+                name: "modulation-depth",
+                key: "matrix.2.depth",
+                input: "0.5",
+                kind: EditKind::Scalar,
+            },
+            Scenario {
+                name: "envelope",
+                key: "env1.attack",
+                input: "500 ms",
+                kind: EditKind::Scalar,
+            },
+            Scenario {
+                name: "lfo",
+                key: "lfo1.sync",
+                input: "1/8",
+                kind: EditKind::Scalar,
+            },
+            Scenario {
+                name: "lfo-rate-pattern",
+                key: "lfo1.pattern",
+                input: "starter at 1/16 step lengths",
+                kind: EditKind::RatePattern,
+            },
         ] {
+            let Scenario {
+                name,
+                key,
+                input,
+                kind,
+            } = scenario;
             let mut session = SlotEditor::open(&track, 1)?;
-            apply_type(&mut session, key, input)?;
+            match kind {
+                EditKind::Scalar => apply_type(&mut session, key, input)?,
+                EditKind::RatePattern => apply_rate_pattern(&mut session)?,
+            }
             let request = session
                 .apply_request(&track, 1)?
                 .ok_or(format!("Expected an audible Forge {name} edit"))?;
@@ -135,8 +193,16 @@ mod audition {
             if difference < 0.001 {
                 return Err(format!("Rendered {name} patches are not audibly distinct"));
             }
-            rollback_exact(&track, key, input)?;
-            println!("{name}.transaction_rollback=exact");
+            match kind {
+                EditKind::Scalar => {
+                    rollback_exact(&track, key, input)?;
+                    println!("{name}.transaction_rollback=exact");
+                }
+                EditKind::RatePattern => {
+                    rollback_exact_rate_pattern(&track)?;
+                    println!("{name}.draft_rollback=exact");
+                }
+            }
         }
         Ok(())
     }
@@ -177,6 +243,40 @@ mod audition {
         }
         if session.apply_request(track, 1)?.is_some() {
             return Err(format!("Cancel left a spurious {key} Apply request"));
+        }
+        Ok(())
+    }
+
+    fn apply_rate_pattern(session: &mut SlotEditor) -> Result<(), String> {
+        use rizz_vm::forge::modulation::RatePatternEdit;
+        let mut pattern = RatePatternEdit::starter();
+        for step in 0..pattern.len() {
+            pattern
+                .set_step_length(step, "1/16")
+                .map_err(|e| format!("Set rate-pattern step length: {e}"))?;
+        }
+        session
+            .draft_mut()
+            .pattern("lfo1.pattern", Some(pattern.into_value()))
+            .map_err(|e| format!("Apply rate pattern: {e}"))
+    }
+
+    fn rollback_exact_rate_pattern(track: &Track) -> Result<(), String> {
+        let original = track
+            .native_instrument()
+            .ok_or("Missing native instrument")?
+            .patch_json
+            .clone();
+        let mut session = SlotEditor::open(track, 1)?;
+        apply_rate_pattern(&mut session)?;
+        session.cancel()?;
+        let original: Value = serde_json::from_str(&original)
+            .map_err(|e| format!("Decode rate-pattern rollback opening patch: {e}"))?;
+        if session.draft().patch() != &original {
+            return Err("Cancel did not restore the opening rate-pattern patch".into());
+        }
+        if session.apply_request(track, 1)?.is_some() {
+            return Err("Cancel left a spurious rate-pattern Apply request".into());
         }
         Ok(())
     }
