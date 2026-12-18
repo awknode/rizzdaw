@@ -71,10 +71,11 @@ def opens_selected_checkpoint(content):
         content,
         re.DOTALL,
     )
-    checkpoint_path_vars = {
-        name for name, rhs in bindings
+    checkpoint_binding_indices = {
+        index for index, (name, rhs) in enumerate(bindings)
         if "recent_candidate" in rhs or ".checkpoint" in rhs
     }
+    checkpoint_path_vars = {bindings[index][0] for index in checkpoint_binding_indices}
 
     def simple_checkpoint_alias(rhs, name):
         compact = re.sub(r"\s+", "", rhs).removesuffix("?")
@@ -89,21 +90,21 @@ def opens_selected_checkpoint(content):
     changed = True
     while changed:
         changed = False
-        for name, rhs in bindings:
-            if name not in checkpoint_path_vars and any(
+        for index, (name, rhs) in enumerate(bindings):
+            if index not in checkpoint_binding_indices and any(
                 simple_checkpoint_alias(rhs, source) for source in checkpoint_path_vars
             ):
+                checkpoint_binding_indices.add(index)
                 checkpoint_path_vars.add(name)
                 changed = True
-    binding_counts = {}
-    for name, _ in bindings:
-        binding_counts[name] = binding_counts.get(name, 0) + 1
-    unshadowed_checkpoint_vars = {
-        name for name in checkpoint_path_vars if binding_counts.get(name, 0) == 1
-    }
+    trusted_checkpoint_vars = set()
+    for name in checkpoint_path_vars:
+        indices = [index for index, (bound_name, _) in enumerate(bindings) if bound_name == name]
+        if all(index in checkpoint_binding_indices for index in indices):
+            trusted_checkpoint_vars.add(name)
     return any(
         re.search(r"Transition::Open\s*\([^)]*\b" + re.escape(name) + r"\b", content, re.DOTALL)
-        for name in unshadowed_checkpoint_vars
+        for name in trusted_checkpoint_vars
     )
 
 

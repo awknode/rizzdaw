@@ -26,6 +26,7 @@ def main():
         ("first-offer-checkpoint-open", "if let Some(offer) = offers.first() { s.request(Transition::Open(offer.checkpoint.clone()), tx); }", True),
         ("mapped-first-offer-open", "if let Some(path) = offers.first().map(|offer| offer.checkpoint.clone()) { s.request(Transition::Open(path.clone()), tx); }", True),
         ("stored-candidate-unwrap-open", "let selected = recent_candidate(&paths); if let Some(path) = selected { s.request(Transition::Open(path), tx); }", True),
+        ("same-name-candidate-unwrap-open", "let selected = recent_candidate(&paths); if let Some(selected) = selected { s.request(Transition::Open(selected), tx); }", True),
         ("stored-candidate-clone-open", "let selected = recent_candidate(&paths); let path = selected.clone(); s.request(Transition::Open(path), tx);", True),
         ("unused-discovery-reference", "let offers = recent_offers(&paths); s.request(Transition::Open(path.clone()), tx);", False),
         ("offer-source-open", "let offers = recent_offers(&paths); s.request(Transition::Open(offer.source.clone()), tx);", False),
@@ -38,7 +39,7 @@ def main():
     ]
     for name, source, expected in cases:
         expect(name, module.opens_selected_checkpoint(source) is expected)
-    print("composition-source helper fixtures: 17 passed")
+    print("composition-source helper fixtures: 18 passed")
     return 0
 
 
