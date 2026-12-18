@@ -100,10 +100,11 @@ def bounded_welcome_notice_shape(welcome):
 
 
 def welcome_union_layout_shape(welcome):
-    layout = function_region(welcome, "fn recovery_layout")
-    view = function_region(welcome, "pub fn view")
-    if not layout or not view:
+    if not welcome.strip():
         return False
+    production = welcome.split("#[cfg(test)]", 1)[0]
+    layout = function_region(production, "fn recovery_layout")
+    view = function_region(production, "pub fn view")
 
     def scaled_number(pattern, text):
         match = re.search(pattern, text)
@@ -120,20 +121,31 @@ def welcome_union_layout_shape(welcome):
         # than this static prefilter remains authoritative.
         card_h = 56. if re.search(r"56\.\s*\*\s*u", layout) else 56.
         fixed_overlap = card_y < notice_y + notice_h and notice_y < card_y + card_h
-    compact_view = re.sub(r"\s+", " ", view)
-    forced_overlap = re.search(r"region_bottom\s*=.*\.max\(top\s*\+\s*120\.\s*\*\s*u\)", compact_view) is not None
+    compact_production = re.sub(r"\s+", " ", production)
+    forced_overlap = re.search(r"region_bottom\s*=.*\.max\(top\s*\+\s*120\.\s*\*\s*u\)", compact_production) is not None
+    # A modal/reflowed successor may legitimately rename or remove the helper
+    # functions. This prefilter is intentionally negative-only for those
+    # alternatives: reject the confirmed bad geometry when recognizable, but do
+    # not reject a redesign solely because the old helper names are gone.
     return not fixed_overlap and not forced_overlap
 
 
 def welcome_recovery_usable_surface_shape(welcome):
-    layout = function_region(welcome, "fn recovery_layout")
-    view = function_region(welcome, "pub fn view")
-    if not layout or not view:
+    if not welcome.strip():
         return False
-    exact_zero_cap = "let cap = (h - 250. * u - 18. * u - 8. * u - y_card).max(0.)" in layout
-    interior_pos = view.find("card = card.child(interior.absolute(0., 0.));")
-    dismiss_pos = view.find("welcome-recovery-dismiss", interior_pos if interior_pos >= 0 else 0)
+    production = welcome.split("#[cfg(test)]", 1)[0]
+    compact = re.sub(r"\s+", " ", production)
+    exact_zero_cap = re.search(
+        r"let\s+cap\s*=\s*\(\s*h\s*-\s*250\.\s*\*\s*u\s*-\s*18\.\s*\*\s*u\s*-\s*8\.\s*\*\s*u\s*-\s*y_card\s*\)\s*\.max\s*\(\s*0\.\s*\)",
+        compact,
+    ) is not None
+    interior_pos = compact.find("card = card.child(interior.absolute(0., 0.));")
+    dismiss_pos = compact.find("welcome-recovery-dismiss", interior_pos if interior_pos >= 0 else 0)
     fixed_dismiss_outside_scroll = interior_pos >= 0 and dismiss_pos > interior_pos
+    # Same admission principle as above: the exact cap-only defect is rejected
+    # even if the helper is renamed, while a structurally different modal or
+    # reflowed surface is admitted for physical evidence rather than rejected
+    # for missing legacy helper names.
     return not (exact_zero_cap and fixed_dismiss_outside_scroll)
 
 
@@ -142,19 +154,22 @@ def welcome_test_hygiene_shape(welcome):
 
 
 def welcome_recovery_strip_shape(welcome):
-    layout = function_region(welcome, "fn recovery_layout")
-    view = function_region(welcome, "pub fn view")
-    if not layout or not view:
+    if not welcome.strip():
         return False
-
+    production = welcome.split("#[cfg(test)]", 1)[0]
+    layout = function_region(production, "fn recovery_layout")
+    view = function_region(production, "pub fn view")
     compact_view = re.sub(r"\s+", " ", view)
     exact_unbounded_signature = re.search(
         r"fn\s+recovery_layout\s*\(\s*count\s*:\s*usize\s*,\s*y_card\s*:\s*f32\s*,\s*u\s*:\s*f32\s*\)",
-        welcome,
+        production,
     ) is not None
-    content_height_only = "count.min(4)" in layout and "strip_y" not in layout and re.search(r"\bh\s*:", layout) is None
+    content_height_only = "count.min(4)" in layout and "strip_y" not in layout and re.search(r"h\s*:", layout) is None
     direct_card_height = re.search(r"\.size\s*\(\s*card_w\s*,\s*recovery_card_h\s*\)", compact_view) is not None
     exact_unbounded_recovery_card = exact_unbounded_signature and content_height_only and direct_card_height
+    # The exact 7d8cb2f9 shape remains rejected. A modal/reflowed successor
+    # without these legacy helpers is not rejected by name alone; runtime
+    # geometry and operability evidence remain authoritative.
     return not exact_unbounded_recovery_card
 
 

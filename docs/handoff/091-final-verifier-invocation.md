@@ -12,6 +12,8 @@ Publication remains on HOLD. This file is the Release Engineering invocation con
 - Windows integrator composition manifest: `<COMPOSITION_MANIFEST>`
 - frozen three-event sender log: `<PRIVATE_SENDER_LOG>`; receiver log: `<PRIVATE_RECEIPT_JSON>`; independently declared verification scope: `<DECLARED_VERIFICATION_SCOPE>`; approved private route: `<APPROVED_PRIVATE_ROUTE>`
 - accepted usability input: `f92979da49343cd9c739439d4b2fa7e89d178b4a` unless owner explicitly accepts a later successor
+- successor-aware overlay checker: exact revision `a2ff112f7c7046b1724127734b4ec2ac06cb5518` / tree `d82f2f405281bfd86d349be7a034ceb6bd344b83`
+- independently Linux-reviewed Welcome successor pins: `<REVIEWED_WELCOME_COMMIT>` / `<REVIEWED_WELCOME_TREE>` / `<REVIEWED_WELCOME_BLOB>`; never derive these from the proposed final candidate
 - currently accepted template-location input/tree: `8cd1af7040e671a802582be50a733aaf2be85d4e` / `8cd9f861c55ae9e2667fac20f4e3eba49dfaa607` unless owner accepts a later successor; retained base `dbef78e2648715077db70e86d5e25525b2e9f67b` remains part of input accounting
 - revision-scoped inventories: `<ROOT_INVENTORY>`, `<RUNE_INVENTORY>`, `<GIT_SOURCE_REVIEW>`
 - released 0.9.0 CLI: `<OLD_CLI>` and upgrade fixture `<UPGRADE_PROJECT>`
@@ -60,7 +62,7 @@ python3 -B docs/handoff/check_composition_manifest.py \
   --expected-device-memory-tree b2fc5196e8254eb93bf22278658a84febe1ee598 \
   --expected-menu-hint-input 4c64746d148d4c53938509aa19226f5394ba756c \
   --expected-menu-hint-tree e442fe27362400b12a24d6fe49dea1a48f9453a9 \
-  --expected-overlay-checker-revision <SUCCESSOR_AWARE_OVERLAY_CHECKER_REVISION> \
+  --expected-overlay-checker-revision a2ff112f7c7046b1724127734b4ec2ac06cb5518 \
   --json <OUT>/composition-manifest.json
 
 python3 -B docs/handoff/check_composition_source.py \
@@ -77,10 +79,11 @@ python3 -B <CHECK_091_OVERLAY_PY> \
   --location-successor 8cd1af7040e671a802582be50a733aaf2be85d4e 8cd9f861c55ae9e2667fac20f4e3eba49dfaa607 \
   --device-memory 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3 b2fc5196e8254eb93bf22278658a84febe1ee598 \
   --menu-hints 4c64746d148d4c53938509aa19226f5394ba756c e442fe27362400b12a24d6fe49dea1a48f9453a9 \
+  --welcome-successor <REVIEWED_WELCOME_COMMIT> <REVIEWED_WELCOME_TREE> <REVIEWED_WELCOME_BLOB> \
   > <OUT>/overlay-witness.json
 ```
 
-`<CHECK_091_OVERLAY_PY>` currently starts from exact `23ca8cd44ab9edddb1097e459dcffd70b8cd0532` / tree `475f8840e48f8d8b784b0d962c97d470b912bee7`, but that revision predates accepted successor `8cd1af70`, rejects its narrow extra `art.rs`/`session.rs` deltas and hard-codes rejected device-memory identity. Linux must publish a successor-aware overlay revision that explicitly admits the reviewed `a7659e78 -> 8cd1af70` four-file delta while retaining all prior input/ancestor controls; the final invocation must pin that newer exact revision/tree once published through `<SUCCESSOR_AWARE_OVERLAY_CHECKER_REVISION>`, and `check_composition_manifest.py` rejects stale `23ca8cd4`/`c7baa239`/`459c0d22`/`6e0dcf74` witnesses for successor scope. Historical `c7baa239` does not cover the location-successor effect, `459c0d22` does not bind both afternoon respin surfaces, and `6e0dcf74` does not bind menu-hints. Current final scope binds menu-hint input `4c64746d148d4c53938509aa19226f5394ba756c` / tree `e442fe27362400b12a24d6fe49dea1a48f9453a9` unless the owner accepts a later successor reflected in a newer overlay. Do not use rejected device-memory `8c81d2f6` or `c598ce86` as a final input: in exact `23ca8cd4` `8c81d2f6` is diagnostic-only and always fails admission, and `c598ce86` is non-admissible for the confirmed no-memory/name-only/clippy defects. The scoped-accepted device-memory input is `36107ba33b7e951001ed7ed9beaadc98f4b5d6d3` / tree `b2fc5196e8254eb93bf22278658a84febe1ee598`, but the overlay must still be refreshed to model its explicit manual `session.rs`/`settings.rs` union before final use. `check_composition_source.py` rejects the known `c598ce86` defect shapes without mandating one exact implementation shape: no-memory Retry must not fall through to silent `None` semantics, plain-default classification must not omit `device_name`, and name-only memory must not hit an ID-only early return before valid-name re-anchoring. When usability R4 and the template successor are combined, it also requires notice-aware recovery-layout geometry, rejects the hard compact-column lower bound that exact-artifact QA showed colliding with the bottom strip in `8acc39c5`, and rejects the exact `7d8cb2f9` recovery-card defect shape where the card height is purely content-derived and detached from `strip_y`. Exact candidate `7d8cb2f9` is rejected before packaging/final acceptance; do not package it or consume transfer slots. The witness must report all required input ancestors true and zero mismatches for the corrective successor only.
+`<CHECK_091_OVERLAY_PY>` is the successor-aware checker at exact revision `a2ff112f7c7046b1724127734b4ec2ac06cb5518` / tree `d82f2f405281bfd86d349be7a034ceb6bd344b83` from `task/091-team-handoff`. It supersedes stale `23ca8cd4`/`c7baa239`/`459c0d22`/`6e0dcf74` witnesses for final scope. Pin the same full checker revision in both the composition-manifest verification and consolidated final verification. The overlay invocation must retain `--r4-inputs`, `--location-successor`, `--device-memory` and `--menu-hints` exactly as written and must append the independent Linux-reviewed `--welcome-successor` commit/tree/blob pins. Historical `0b602fac` is ancestry only. The witness must report all required input ancestors true and zero mismatches for the exact final candidate; the final source must include the reviewed Welcome successor and match every resulting blob/mode. `check_composition_source.py` is a negative prefilter for confirmed defect shapes: it still rejects the exact `7d8cb2f9` unbounded shape and the `0419f27b`/`0b602fac` cap-only shape even if helper names change, but it does not reject a structurally different modal/reflowed/compact design merely because legacy `fn recovery_layout` or `pub fn view` helper names are absent. Physical viewport operability evidence remains authoritative.
 
 ## 4. Raw archive and deterministic repack
 
@@ -157,6 +160,7 @@ python3 -B docs/handoff/verify_release_candidate.py \
   --expected-device-memory-tree b2fc5196e8254eb93bf22278658a84febe1ee598 \
   --expected-menu-hint-input 4c64746d148d4c53938509aa19226f5394ba756c \
   --expected-menu-hint-tree e442fe27362400b12a24d6fe49dea1a48f9453a9 \
+  --expected-overlay-checker-revision a2ff112f7c7046b1724127734b4ec2ac06cb5518 \
   --require-complete
 ```
 

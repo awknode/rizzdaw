@@ -133,7 +133,13 @@ def main():
     zero_cap_shape = 'fn recovery_layout(count: usize, y_card: f32, u: f32, h: f32) -> (f32, f32) { let cap = (h - 250. * u - 18. * u - 8. * u - y_card).max(0.); (0., 0.) } pub fn view() { card = card.child(interior.absolute(0., 0.)); card = card.child(el().key("welcome-recovery-dismiss")); }'
     expect("zero-cap-fixed-dismiss-surface-rejected", not module.welcome_recovery_usable_surface_shape(zero_cap_shape))
     expect("redesigned-recovery-surface-not-overconstrained", module.welcome_recovery_usable_surface_shape('fn recovery_layout(count: usize, y_card: f32, u: f32, h: f32) -> (f32, f32) { let cap = (h - 250. * u - 18. * u - 8. * u - y_card).max(0.); (0., 0.) } pub fn view() { card = card.child(el().key("welcome-recovery-modal")); }'))
-    print("composition-source helper fixtures: 45 passed")
+    helperless_modal = 'pub fn render_welcome() { card = card.child(el().key("welcome-recovery-modal").child(el().key("welcome-recovery-dismiss"))); }'
+    expect("helperless-modal-usable-surface-admitted-for-runtime", module.welcome_recovery_usable_surface_shape(helperless_modal))
+    expect("helperless-modal-strip-shape-admitted-for-runtime", module.welcome_recovery_strip_shape(helperless_modal))
+    expect("helperless-modal-union-shape-admitted-for-runtime", module.welcome_union_layout_shape(helperless_modal))
+    renamed_cap = zero_cap_shape.replace('fn recovery_layout', 'fn recovery_metrics')
+    expect("renamed-zero-cap-shape-still-rejected", not module.welcome_recovery_usable_surface_shape(renamed_cap))
+    print("composition-source helper fixtures: 50 passed")
     return 0
 
 
