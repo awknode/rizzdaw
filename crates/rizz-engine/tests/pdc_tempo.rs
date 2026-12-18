@@ -132,6 +132,68 @@ fn in_flight_plugin_events_keep_their_authored_tempo() {
     check_timing(true);
 }
 
+// Exactly one path to master: two latency buffers per insert and one
+// position history shared by every lane. Only a downstream curve adds
+// historical tempos. The internal delay allocation limit is 64 MiB.
+#[test]
+fn delayed_lane_budget_is_inclusive_and_charged_once() {
+    for (downstream, limit) in [(false, 2_796_202), (true, 2_097_152)] {
+        for delay in [limit, limit + 1] {
+            let mut p = Proj::new();
+            let media = p.mono(dc(0.25, 16));
+            let mut devices = vec![Arc::new(plugin_slot(&format!("test.latency{delay}")))];
+            let mut lanes = Lanes::default();
+            let mut factory = TestFactory::default();
+            for _ in 0..2 {
+                let gain = builtin(BuiltinKind::GainPan);
+                factory = factory.with(gain.id(), || Box::new(Target));
+                lanes.lanes.push(Lane {
+                    device: gain.id(),
+                    parameter: Parameter::Builtin {
+                        kind: BuiltinKind::GainPan,
+                        key: "gain_db".into(),
+                    },
+                    points: vec![
+                        Point {
+                            tick: 0,
+                            value: 0.,
+                            shape: Shape::Step,
+                        },
+                        Point {
+                            tick: 1,
+                            value: -0.5,
+                            shape: Shape::Step,
+                        },
+                    ],
+                });
+                devices.push(Arc::new(gain));
+            }
+            if !downstream {
+                devices.rotate_left(1);
+            }
+            let t = hard_left(track(vec![clip(media, 0, BAR)])).with_devices(devices);
+            let extra = lanes.apply(&t).unwrap();
+            p.add_track(t.with_passthrough(extra));
+            let admitted = match compile(&p.doc, &p.media, &factory, &Target, cfg(128)) {
+                Ok(plan) => {
+                    assert!(plan.report().is_clean(), "{:?}", plan.report());
+                    true
+                }
+                Err(report) => {
+                    assert_eq!(report.errors.len(), 1, "{report:?}");
+                    assert!(
+                        report.errors[0].message.contains("64 MiB of delay storage"),
+                        "{report:?}"
+                    );
+                    false
+                }
+            };
+            println!("downstream={downstream} latency={delay} admitted={admitted}");
+            assert_eq!(admitted, delay == limit);
+        }
+    }
+}
+
 fn check_timing(plugin: bool) {
     for shape in [Shape::Step, Shape::Linear] {
         for edits in [&[(24337, 150.)][..], &[(24337, 150.), (24413, 90.)]] {
