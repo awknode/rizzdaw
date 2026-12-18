@@ -2632,6 +2632,11 @@
       "required_verification": "Exact accepted template-location successor evidence passes check_template_location_successor.py; final verifier invocation uses --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a unless owner accepts a later usability successor; exact final commit/tree plus ZIP SHA-256; composition manifest with inclusion/path-delta evidence, required template test gate, integration-event ancestry accounting and passing c7baa239 --r4-inputs overlay witness; fresh consolidated verification; evidence reuse/invalidation matrix.",
       "evidence": [
         {
+          "label": "RE overlay witness executable preflight",
+          "type": "local",
+          "path": "docs/evidence/091-overlay-witness-preflight.json"
+        },
+        {
           "label": "Windows physical R4 recovery/template-location correction",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840146838"
