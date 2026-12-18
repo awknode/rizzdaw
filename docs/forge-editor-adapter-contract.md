@@ -309,12 +309,15 @@ takes no lock and allocates nothing. Component teardown closes any open host
 gesture without cancellation writeback before dropping the component handler.
 
 `rizz_vm::forge::vectors` is the shared host-neutral conformance catalog. The
-plugin harness validates the pinned twelve scalar and four direct interaction
-vectors against a plugin conformance target, while production behavior still
-uses the underlying `ScalarControl`, transaction, embedding and direct-drag
-primitives rather than embedding vector replay or the example binary. The
-catalog is framework-free test evidence, not a widget, render boundary,
-desktop dependency or transfer of Interface-owned visual/focus ownership.
+plugin harness validates the pinned twelve scalar, four direct and five
+structural/topology interaction vectors, plus the stale-Apply fixture, against
+a plugin conformance target. Production behavior still uses the underlying
+`ScalarControl`, transaction, embedding and direct-drag primitives rather than
+embedding vector replay or the example binary; structural vectors are shared
+draft expectations and do not imply that the native shell already exposes
+route, rate-pattern, preset or macro controls. The catalog is framework-free
+test evidence, not a widget, render boundary, desktop dependency or transfer
+of Interface-owned visual/focus ownership.
 
 The production native shell consumes this adapter in tests and through
 `createView`. Wheel input and arrow-key input use canonical `Gesture::Step`
