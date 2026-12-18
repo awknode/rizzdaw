@@ -83,6 +83,11 @@
       "status": "passed"
     },
     {
+      "code": "source-file-mixer",
+      "detail": "mixer source file is readable at candidate",
+      "status": "passed"
+    },
+    {
       "code": "template-in-place-save-test-enabled",
       "detail": "#[test] immediately precedes open_adopts_save_target_and_saves_in_place",
       "status": "passed"
@@ -104,7 +109,7 @@
     },
     {
       "code": "audio-default-effects",
-      "detail": "silent-boot audio fallback and hermetic RIZZ_AUDIO guard effects are present",
+      "detail": "silent-boot audio fallback and hermetic RIZZ_AUDIO guard effects are present in Studio and mixer entry points",
       "status": "passed"
     },
     {
@@ -119,9 +124,9 @@
     }
   ],
   "failed_count": 0,
-  "generated_utc": "2026-12-18T04:03:19Z",
+  "generated_utc": "2026-12-18T04:04:12Z",
   "ok": true,
-  "passed_count": 23,
+  "passed_count": 24,
   "schema_version": 1,
   "tool": "check_composition_source"
 }

@@ -107,7 +107,8 @@ def main():
     score = git_file(args.repo_root, candidate, "experimental/rune/src/studio/score.rs")
     layout = git_file(args.repo_root, candidate, "experimental/rune/src/studio/layout.rs")
     menus = git_file(args.repo_root, candidate, "experimental/rune/src/studio/menus.rs")
-    for name, content in (("session", session), ("studio", studio), ("audio", audio), ("score", score), ("layout", layout), ("menus", menus)):
+    mixer = git_file(args.repo_root, candidate, "experimental/rune/src/bin/mixer.rs")
+    for name, content in (("session", session), ("studio", studio), ("audio", audio), ("score", score), ("layout", layout), ("menus", menus), ("mixer", mixer)):
         ok &= add(checks, f"source-file-{name}", content is not None, f"{name} source file is readable at candidate")
 
     if session is not None:
@@ -124,11 +125,11 @@ def main():
     if studio is not None:
         ok &= add(checks, "r3-recovery-invalidation-effect", 'invalidate_memos_by_prefix("welcome-screen")' in studio,
                   "R3 recovery scan invalidates the memoized welcome screen")
-    if audio is not None and score is not None:
+    if audio is not None and score is not None and mixer is not None:
         audio_effect = "fn start_recovering" in audio and "Audio::start_recovering" in audio
-        null_guard = 'RIZZ_AUDIO' in score and 'cfg!(test)' in score
+        null_guard = all('RIZZ_AUDIO' in content and 'cfg!(test)' in content for content in (score, mixer))
         ok &= add(checks, "audio-default-effects", audio_effect and null_guard,
-                  "silent-boot audio fallback and hermetic RIZZ_AUDIO guard effects are present")
+                  "silent-boot audio fallback and hermetic RIZZ_AUDIO guard effects are present in Studio and mixer entry points")
     if layout is not None and studio is not None:
         zoom_effect = "pub ui_zoom" in layout and "cx.zoom(s.ui_zoom)" in studio
         ok &= add(checks, "ui-zoom-effects", zoom_effect,
