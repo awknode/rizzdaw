@@ -104,6 +104,7 @@ build_project() {
   local midi_performance=$9
   local note_length=${10:-}
   local midi_lifecycle=${11:-}
+  local render_srate=${12:-}
   local project=$PROJECT_DIR/$name.RPP
   local buildlog=$LOG_DIR/$name-build.lua.log
   rm -f "$buildlog" "$project"
@@ -124,6 +125,7 @@ build_project() {
     FORGE_MIDI_PERFORMANCE="$midi_performance" \
     FORGE_NOTE_LENGTH_PPQ="$note_length" \
     FORGE_MIDI_LIFECYCLE="$midi_lifecycle" \
+    FORGE_RENDER_SRATE="$render_srate" \
     "$REAPER_BIN" -nosplash -ignoreerrors -new "$LUA_SCRIPT" \
     >"$LOG_DIR/$name-build.stdout.log" 2>&1
   grep -q '^saved$' "$buildlog"
@@ -165,6 +167,9 @@ build_project() {
   fi
   if [ -n "$note_length" ]; then
     grep -q "^insertnote=true lengthppq=${note_length}$" "$buildlog"
+  fi
+  if [ -n "$render_srate" ]; then
+    grep -q "^rendersrate=${render_srate}$" "$buildlog"
   fi
 }
 
@@ -250,6 +255,8 @@ build_project midi-sustain-base '' '' '' '' '' '' '' 'sustain'
 build_project allnotes-reference '' '' '' '' '' '' '' '' '480' ''
 build_project midi-allnotes '' '' '' '' '' '' '' '' '' 'allnotes'
 build_project midi-allsound '' '' '' '' '' '' '' '' '' 'allsound'
+build_project sample-rate-44100 '' '' '' '' '' '' '' '' '' '' '44100'
+build_project sample-rate-96000 '' '' '' '' '' '' '' '' '' '' '96000'
 
 python3 - "$PROJECT_DIR/default.RPP" \
   "$SCRIPT_DIR/../fixtures/portable-state/states/presets/exact/001-flood-lock.json" \
@@ -481,6 +488,7 @@ rm -f "$RENDER_DIR/default.wav" "$RENDER_DIR/altered.wav" "$RENDER_DIR/altered-f
   "$RENDER_DIR/sustain-direct.wav" "$RENDER_DIR/midi-sustain.wav" \
   "$RENDER_DIR/allnotes-reference.wav" "$RENDER_DIR/midi-allnotes.wav" \
   "$RENDER_DIR/midi-allsound.wav" \
+  "$RENDER_DIR/sample-rate-44100.wav" "$RENDER_DIR/sample-rate-96000.wav" \
   "$RENDER_DIR/invalid-malformed-state.wav" "$RENDER_DIR/invalid-future-state.wav" \
   "$RENDER_DIR/invalid-duplicate-key-state.wav" "$RENDER_DIR/invalid-recipe-mismatch-state.wav"
 run_reaper default-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/default.RPP"
@@ -508,6 +516,8 @@ run_reaper midi-sustain-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors 
 run_reaper allnotes-reference-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/allnotes-reference.RPP"
 run_reaper midi-allnotes-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/midi-allnotes.RPP"
 run_reaper midi-allsound-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/midi-allsound.RPP"
+run_reaper sample-rate-44100-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/sample-rate-44100.RPP"
+run_reaper sample-rate-96000-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/sample-rate-96000.RPP"
 run_reaper exact-rain-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/exact-rain-state.RPP"
 run_reaper exact-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/exact-state.RPP"
 run_reaper legacy-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/legacy-state.RPP"
@@ -696,6 +706,8 @@ try:
     allnotes_reference_params, allnotes_reference_pcm = pcm(render / 'allnotes-reference.wav')
     midi_allnotes_params, midi_allnotes_pcm = pcm(render / 'midi-allnotes.wav')
     midi_allsound_params, midi_allsound_pcm = pcm(render / 'midi-allsound.wav')
+    sample_rate_44100_params, sample_rate_44100_pcm = pcm(render / 'sample-rate-44100.wav')
+    sample_rate_96000_params, sample_rate_96000_pcm = pcm(render / 'sample-rate-96000.wav')
     exact_rain_params, exact_rain_pcm = pcm(render / 'exact-rain-state.wav')
     exact_params, exact_pcm = pcm(render / 'exact-state.wav')
     legacy_params, legacy_pcm = pcm(render / 'legacy-state.wav')
@@ -733,6 +745,8 @@ if (
     or tuple(allnotes_reference_params[:4]) != expected
     or tuple(midi_allnotes_params[:4]) != expected
     or tuple(midi_allsound_params[:4]) != expected
+    or tuple(sample_rate_44100_params[:4]) != (2, 3, 44100, 132300)
+    or tuple(sample_rate_96000_params[:4]) != (2, 3, 96000, 288000)
     or tuple(exact_rain_params[:4]) != expected
     or tuple(exact_params[:4]) != expected
     or tuple(legacy_params[:4]) != expected
@@ -947,6 +961,8 @@ checks = {
     'midi_allsound_pretrigger_matches_full_note': allsound_prefix_diff_count == 0,
     'midi_allsound_tail_silent': allsound_tail_stats['peak_fs'] < 0.0001,
     'midi_allsound_differs_from_full_note_default': midi_allsound_pcm != default_pcm and allsound_default_diff_count > 1000,
+    'sample_rate_44100_nonzero': pcm24_stats(sample_rate_44100_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(sample_rate_44100_pcm)['peak_fs'] > 0.001,
+    'sample_rate_96000_nonzero': pcm24_stats(sample_rate_96000_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(sample_rate_96000_pcm)['peak_fs'] > 0.001,
     'real_host_scale_1x_editor_geometry': scale_1x['editor_open_ready'] and scale_1x['plugin_child_width'] == 1280 and scale_1x['plugin_child_height'] == 720,
     'real_host_scale_125x_editor_geometry': scale_125x['editor_open_ready'] and scale_125x['plugin_child_width'] == 1600 and scale_125x['plugin_child_height'] == 900,
     'real_host_nonunit_scale_width_ratio': abs(scale_width_ratio - 1.25) < 0.000001,
@@ -983,7 +999,7 @@ legacy_expectation_observations = {
 result = {
     'status': 'passed' if all(checks.values()) else 'failed',
     'host': 'REAPER Linux evaluation/installation, external unmodified executable',
-    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct host program selection, verify withdrawn factory-program automation exposure, archived legacy-lane reopen/save-copy/inert-render behavior and manual recovery, exercise simultaneous automation of all seven exposed scalar controls, compare MIDI pitch-bend plus simultaneous and separately isolated wheel/pressure/sustain input with direct host parameter state, verify MIDI all-notes-off against an early note-off reference and all-sound-off panic tail silence, restore exact and legacy serialized state, verify malformed/future/duplicate-key/recipe-mismatched state rejection without partial restore, repeat offline bounces, offline-render MIDI note, and measure real host editor geometry at 1.0x and 1.25x UI scale',
+    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct host program selection, verify withdrawn factory-program automation exposure, archived legacy-lane reopen/save-copy/inert-render behavior and manual recovery, exercise simultaneous automation of all seven exposed scalar controls, compare MIDI pitch-bend plus simultaneous and separately isolated wheel/pressure/sustain input with direct host parameter state, verify MIDI all-notes-off against an early note-off reference and all-sound-off panic tail silence, restore exact and legacy serialized state, verify malformed/future/duplicate-key/recipe-mismatched state rejection without partial restore, repeat offline bounces, offline-render MIDI note at 48/44.1/96 kHz, and measure real host editor geometry at 1.0x and 1.25x UI scale',
     'factory_program_automation_contract': {
         'exposure': 'factory program kCanAutomate withdrawn; stable parameter ID, manual selection, program list, preset exchange and state recall retained',
         'reaper_new_lane_observation': 'REAPER did not create a new factory-program automation envelope for the nonautomatable parameter',
@@ -1006,6 +1022,7 @@ result = {
             'sustain': 'E 0 b0 40 7f',
         },
         'lifecycle_controls': 'all-notes-off CC123 and all-sound-off CC120 are placed at PPQ 960 in a control item starting at 1.0s (1.5s project time); all-notes-off is compared byte-exactly with a reference note ending at the same project time, while all-sound-off must match the full-note render before the trigger and become silent after it; automatic note-end CC123 events are accounted for in the event-count checks',
+        'sample_rate_probe': 'independent REAPER projects render the same default note at 44.1 kHz and 96 kHz; exact WAV channel/rate/frame shape and materially nonzero output validate real host processing outside the 48 kHz baseline',
         'lifecycle_midi_events': {
             'all_notes_off': 'E 960 b0 7b 00',
             'all_sound_off': 'E 960 b0 78 00',
@@ -1130,6 +1147,14 @@ result = {
         'pretrigger_window': allsound_pretrigger_stats,
         'posttrigger_window': allsound_tail_stats,
     },
+    'sample_rate_44100': {
+        'pcm_sha256': hashlib.sha256(sample_rate_44100_pcm).hexdigest(),
+        **pcm24_stats(sample_rate_44100_pcm),
+    },
+    'sample_rate_96000': {
+        'pcm_sha256': hashlib.sha256(sample_rate_96000_pcm).hexdigest(),
+        **pcm24_stats(sample_rate_96000_pcm),
+    },
     'exact_rain_state': {
         'pcm_sha256': hashlib.sha256(exact_rain_pcm).hexdigest(),
         **pcm24_stats(exact_rain_pcm),
@@ -1204,6 +1229,8 @@ result = {
         'allnotes_reference_project': str(projects / 'allnotes-reference.RPP'),
         'midi_allnotes_project': str(projects / 'midi-allnotes.RPP'),
         'midi_allsound_project': str(projects / 'midi-allsound.RPP'),
+        'sample_rate_44100_project': str(projects / 'sample-rate-44100.RPP'),
+        'sample_rate_96000_project': str(projects / 'sample-rate-96000.RPP'),
         'exact_rain_state_project': str(projects / 'exact-rain-state.RPP'),
         'exact_state_project': str(projects / 'exact-state.RPP'),
         'legacy_state_project': str(projects / 'legacy-state.RPP'),
@@ -1233,6 +1260,8 @@ result = {
         'allnotes_reference_render': str(render / 'allnotes-reference.wav'),
         'midi_allnotes_render': str(render / 'midi-allnotes.wav'),
         'midi_allsound_render': str(render / 'midi-allsound.wav'),
+        'sample_rate_44100_render': str(render / 'sample-rate-44100.wav'),
+        'sample_rate_96000_render': str(render / 'sample-rate-96000.wav'),
         'exact_rain_state_render': str(render / 'exact-rain-state.wav'),
         'exact_state_render': str(render / 'exact-state.wav'),
         'legacy_state_render': str(render / 'legacy-state.wav'),

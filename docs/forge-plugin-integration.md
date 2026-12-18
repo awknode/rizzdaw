@@ -504,7 +504,9 @@ project at the default state and one with all seven first-phase stable scalar
 IDs changed (`filter1.cutoff` 0.9, `filter2.cutoff` 0.75, `osc1.pos` 0.62,
 `osc2.pos` 0.58, `osc1.level` 0.77, `osc2.level` 0.66 and `glide.time` 0.44),
 saves both projects, reopens them in fresh render processes and offline-renders
-a C4 note at 48 kHz stereo. It also has REAPER set the host-visible
+a C4 note at 48 kHz stereo, with independent projects rendering the same
+note at 44.1 and 96 kHz to validate real host processing outside the baseline
+rate. It also has REAPER set the host-visible
 factory-program parameter directly to the normalized `Rain Chain` value,
 saves and reopens that project, and compares its render with an otherwise
 identical project whose VST3 state chunk is the canonical exact `Rain Chain`
@@ -582,8 +584,8 @@ the selected program within host float precision and portable
 exercises actual third-party DAW instantiation, direct host program selection,
 Option A automation-withdrawal compatibility, MIDI pitch-bend,
 wheel/pressure/sustain and all-notes-off/all-sound-off host mapping,
-exact/legacy session-state restoration, invalid-state rejection and offline
-audio rendering rather than merely plugin scanning.
+exact/legacy session-state restoration, invalid-state rejection, non-48 kHz host
+rendering and offline audio rendering rather than merely plugin scanning.
 
 With pluginval 1.0.4 this validated the current staged `Forge.vst3` bundle at
 strictness level 5 including its editor/open-editor/editor-automation tests and

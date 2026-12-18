@@ -10,6 +10,7 @@ local midi_pitchbend = tonumber(os.getenv('FORGE_MIDI_PITCHBEND') or '')
 local midi_performance = os.getenv('FORGE_MIDI_PERFORMANCE') or ''
 local midi_lifecycle = os.getenv('FORGE_MIDI_LIFECYCLE') or ''
 local note_length_ppq = tonumber(os.getenv('FORGE_NOTE_LENGTH_PPQ') or '') or 960
+local render_srate = tonumber(os.getenv('FORGE_RENDER_SRATE') or '') or 48000
 local function performance_requested(name)
   if midi_performance == 'all' then
     return true
@@ -179,7 +180,8 @@ reaper.GetSetProjectInfo(0, 'RENDER_SETTINGS', 0, true)
 reaper.GetSetProjectInfo(0, 'RENDER_BOUNDSFLAG', 0, true)
 reaper.GetSetProjectInfo(0, 'RENDER_STARTPOS', 0, true)
 reaper.GetSetProjectInfo(0, 'RENDER_ENDPOS', 3, true)
-reaper.GetSetProjectInfo(0, 'RENDER_SRATE', 48000, true)
+reaper.GetSetProjectInfo(0, 'RENDER_SRATE', render_srate, true)
+log('rendersrate=' .. tostring(render_srate))
 reaper.GetSetProjectInfo(0, 'RENDER_CHANNELS', 2, true)
 reaper.GetSetProjectInfo(0, 'RENDER_TAILFLAG', 0, true)
 reaper.GetSetProjectInfo_String(0, 'RENDER_FILE', renderdir, true)
