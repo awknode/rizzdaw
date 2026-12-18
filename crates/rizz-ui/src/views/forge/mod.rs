@@ -3,6 +3,8 @@ use crate::vm::forge::{
     Mapping, WOBBLE_RATES,
     browser::{PresetBrowseKey, PresetBrowser},
     control as forge_control,
+    envelope::{EnvelopeDrag, EnvelopeHandle},
+    filter::FilterDrag,
 };
 use crate::{
     theme::{
@@ -32,12 +34,31 @@ pub enum Page {
     Mod,
 }
 
+pub(super) enum DirectDrag {
+    Envelope {
+        drag: EnvelopeDrag,
+        number: usize,
+        origin: egui::Pos2,
+        width: f32,
+        height: f32,
+        preview_total_seconds: f32,
+    },
+    Filter {
+        drag: FilterDrag,
+        number: usize,
+        origin: egui::Pos2,
+        width: f32,
+        height: f32,
+    },
+}
+
 #[derive(Default)]
 pub struct Editor {
     pub page: Page,
     error: Option<String>,
     browser: PresetBrowser,
     sound: sound::Cache,
+    direct_drag: Option<DirectDrag>,
     lfo: usize,
     env: usize,
 }
@@ -103,6 +124,9 @@ impl Editor {
                     ui.colored_label(theme::WARNING, error);
                 }
             });
+            if self.direct_drag.is_some() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                self.cancel_direct_drag(draft);
+            }
             ui.separator();
             egui::ScrollArea::vertical()
                 .id_salt(("forge-page", self.page))
@@ -633,9 +657,14 @@ fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
         });
 }
 
-fn plot_positive(ui: &mut Ui, samples: &[f32], height: f32, color: Color32) -> egui::Response {
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
+fn plot_positive_sense(
+    ui: &mut Ui,
+    samples: &[f32],
+    height: f32,
+    color: Color32,
+    sense: egui::Sense,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), sense);
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 6., theme::BG);
     for i in 1..8 {
@@ -673,9 +702,27 @@ fn plot_positive(ui: &mut Ui, samples: &[f32], height: f32, color: Color32) -> e
     response
 }
 
-fn plot(ui: &mut Ui, samples: &[f32], height: f32, color: Color32) -> egui::Response {
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
+fn plot_positive(ui: &mut Ui, samples: &[f32], height: f32, color: Color32) -> egui::Response {
+    plot_positive_sense(ui, samples, height, color, egui::Sense::hover())
+}
+
+fn plot_positive_interactive(
+    ui: &mut Ui,
+    samples: &[f32],
+    height: f32,
+    color: Color32,
+) -> egui::Response {
+    plot_positive_sense(ui, samples, height, color, egui::Sense::click_and_drag())
+}
+
+fn plot_sense(
+    ui: &mut Ui,
+    samples: &[f32],
+    height: f32,
+    color: Color32,
+    sense: egui::Sense,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), sense);
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 6., theme::BG);
     for i in 1..16 {
@@ -711,4 +758,12 @@ fn plot(ui: &mut Ui, samples: &[f32], height: f32, color: Color32) -> egui::Resp
         p.add(egui::Shape::line(points, Stroke::new(2., color)));
     }
     response
+}
+
+fn plot(ui: &mut Ui, samples: &[f32], height: f32, color: Color32) -> egui::Response {
+    plot_sense(ui, samples, height, color, egui::Sense::hover())
+}
+
+fn plot_interactive(ui: &mut Ui, samples: &[f32], height: f32, color: Color32) -> egui::Response {
+    plot_sense(ui, samples, height, color, egui::Sense::click_and_drag())
 }

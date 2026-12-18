@@ -1540,3 +1540,141 @@ fn shared_scalar_slider_modified_arrows_do_not_use_rail_geometry() {
     h.run_steps(3);
     assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.5));
 }
+
+#[test]
+fn filter_response_drag_edits_cutoff_and_resonance() {
+    let d = fixture();
+    let before_cutoff = d.plain("filter1.cutoff").unwrap();
+    let before_resonance = d.plain("filter1.resonance").unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 720.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (Editor::default(), d),
+        );
+    h.run_steps(4);
+    let rect = h.get_by_label("Filter 1 frequency response").rect();
+    let start = rect.center();
+    let end = start + vec2(rect.width() * 0.1, -rect.height() * 0.25);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(end);
+    h.run_steps(3);
+    h.drop_at(end);
+    h.run_steps(3);
+    let after_cutoff = h.state().1.plain("filter1.cutoff").unwrap();
+    let after_resonance = h.state().1.plain("filter1.resonance").unwrap();
+    assert!(
+        after_cutoff > before_cutoff,
+        "{before_cutoff} -> {after_cutoff}"
+    );
+    assert!(
+        after_resonance > before_resonance,
+        "{before_resonance} -> {after_resonance}"
+    );
+    assert_eq!(h.state().1.last_touched(), Some("filter1.cutoff"));
+}
+
+#[test]
+fn envelope_decay_drag_escape_restores_exact_representation() {
+    let d = fixture();
+    let before = d.patch().clone();
+    let shape = crate::vm::forge::analysis::EnvelopeShape::read(&d, 1);
+    let layout = crate::vm::forge::envelope::handle_layout(&shape)
+        .into_iter()
+        .find(|item| item.handle == EnvelopeHandle::DecayEnd)
+        .unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 720.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (Editor::default(), d),
+        );
+    h.run_steps(4);
+    let rect = h.get_by_label("Envelope 1 preview").rect();
+    let start = pos2(
+        rect.left() + rect.width() * layout.x,
+        rect.bottom() - 5. - layout.level * (rect.height() - 10.),
+    );
+    let end = start + vec2(36., 24.);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(end);
+    h.run_steps(3);
+    assert!(h.state().1.patch()["set"].get("env1.decay").is_some());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    h.drop_at(end);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch(), &before);
+}
+
+#[test]
+fn filter_response_drag_escape_restores_exact_representation() {
+    let d = fixture();
+    let before = d.patch().clone();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 720.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (Editor::default(), d),
+        );
+    h.run_steps(4);
+    let rect = h.get_by_label("Filter 1 frequency response").rect();
+    let start = rect.center();
+    let end = start + vec2(rect.width() * 0.08, -rect.height() * 0.2);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(end);
+    h.run_steps(3);
+    assert!(h.state().1.patch()["set"]["filter1.cutoff"] != before["set"]["filter1.cutoff"]);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    h.drop_at(end);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch(), &before);
+}
+
+#[test]
+fn off_filter_response_does_not_drag() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 720.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (Editor::default(), d),
+        );
+    h.run_steps(4);
+    let rect = h.get_by_label("Filter 1 frequency response").rect();
+    h.state_mut().1.set("filter1.mode", json!("off")).unwrap();
+    h.run_steps(4);
+    let before = h.state().1.patch().clone();
+    assert!(
+        h.get_by_label("Filter 1 frequency response")
+            .accesskit_node()
+            .description()
+            .unwrap()
+            .contains("unavailable while the filter is off")
+    );
+    let start = rect.center();
+    let end = start + vec2(rect.width() * 0.1, -rect.height() * 0.25);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(end);
+    h.run_steps(3);
+    h.drop_at(end);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch(), &before);
+}

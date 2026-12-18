@@ -1,5 +1,7 @@
 use super::*;
 use crate::vm::forge::analysis::{EnvelopeShape, Frames, Response};
+use crate::vm::forge::envelope::handle_layout as envelope_handle_layout;
+use crate::vm::forge::filter::handle_layout as filter_handle_layout;
 use rizz_dsp::forge::recipes;
 use std::thread::JoinHandle;
 
@@ -12,6 +14,143 @@ pub(super) struct Cache {
 }
 
 impl Editor {
+    pub(super) fn cancel_direct_drag(&mut self, d: &mut Draft) {
+        let Some(state) = self.direct_drag.take() else {
+            return;
+        };
+        let result = match state {
+            DirectDrag::Envelope { drag, .. } => drag.cancel(d),
+            DirectDrag::Filter { drag, .. } => drag.cancel(d),
+        };
+        if let Err(error) = result {
+            self.error = Some(error);
+        }
+    }
+
+    fn filter_direct(&mut self, ui: &Ui, d: &mut Draft, number: usize, response: &egui::Response) {
+        if response.drag_started_by(egui::PointerButton::Primary) && self.direct_drag.is_none() {
+            let origin = ui.input(|input| input.pointer.press_origin());
+            if let (Some(origin), Some(drag)) = (origin, FilterDrag::begin(d, number)) {
+                self.direct_drag = Some(DirectDrag::Filter {
+                    drag,
+                    number,
+                    origin,
+                    width: response.rect.width().max(1.),
+                    height: response.rect.height().max(1.),
+                });
+            }
+        }
+        let active = matches!(
+            &self.direct_drag,
+            Some(DirectDrag::Filter { number: n, .. }) if *n == number
+        );
+        if !active {
+            return;
+        }
+        if response.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            if let Some(pos) = response.interact_pointer_pos()
+                && let Some(DirectDrag::Filter {
+                    drag,
+                    origin,
+                    width,
+                    height,
+                    ..
+                }) = &mut self.direct_drag
+            {
+                let cutoff = f64::from((pos.x - origin.x) / *width);
+                let resonance = f64::from((origin.y - pos.y) / *height);
+                if let Err(error) = drag.change(d, cutoff, resonance) {
+                    self.error = Some(error);
+                }
+            }
+        }
+        if response.drag_stopped()
+            && let Some(DirectDrag::Filter { drag, .. }) = self.direct_drag.take()
+            && let Err(error) = drag.commit(d)
+        {
+            self.error = Some(error);
+        }
+    }
+
+    fn envelope_hit(
+        rect: egui::Rect,
+        pos: egui::Pos2,
+        shape: &EnvelopeShape,
+    ) -> Option<EnvelopeHandle> {
+        let mut nearest = None;
+        for item in envelope_handle_layout(shape) {
+            let center = pos2(
+                rect.left() + rect.width() * item.x,
+                rect.bottom() - 5. - item.level.clamp(0., 1.) * (rect.height() - 10.),
+            );
+            let distance = (center - pos).length();
+            if distance <= 28. && nearest.is_none_or(|(_, best)| distance < best) {
+                nearest = Some((item.handle, distance));
+            }
+        }
+        nearest.map(|(handle, _)| handle)
+    }
+
+    fn envelope_direct(
+        &mut self,
+        ui: &Ui,
+        d: &mut Draft,
+        number: usize,
+        response: &egui::Response,
+        shape: &EnvelopeShape,
+    ) {
+        if response.drag_started_by(egui::PointerButton::Primary) && self.direct_drag.is_none() {
+            let origin = ui.input(|input| input.pointer.press_origin());
+            if let Some(origin) = origin
+                && let Some(handle) = Self::envelope_hit(response.rect, origin, shape)
+                && let Some(drag) = EnvelopeDrag::begin(d, handle, number)
+            {
+                self.direct_drag = Some(DirectDrag::Envelope {
+                    drag,
+                    number,
+                    origin,
+                    width: response.rect.width().max(1.),
+                    height: response.rect.height().max(1.),
+                    preview_total_seconds: shape.preview_total_seconds(),
+                });
+            }
+        }
+        let active = matches!(
+            &self.direct_drag,
+            Some(DirectDrag::Envelope { number: n, .. }) if *n == number
+        );
+        if !active {
+            return;
+        }
+        if response.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            if let Some(pos) = response.interact_pointer_pos()
+                && let Some(DirectDrag::Envelope {
+                    drag,
+                    origin,
+                    width,
+                    height,
+                    preview_total_seconds,
+                    ..
+                }) = &mut self.direct_drag
+            {
+                let seconds =
+                    f64::from((pos.x - origin.x) / *width * (*preview_total_seconds).max(0.001));
+                let level = f64::from((origin.y - pos.y) / *height);
+                if let Err(error) = drag.change(d, seconds, level) {
+                    self.error = Some(error);
+                }
+            }
+        }
+        if response.drag_stopped()
+            && let Some(DirectDrag::Envelope { drag, .. }) = self.direct_drag.take()
+            && let Err(error) = drag.commit(d)
+        {
+            self.error = Some(error);
+        }
+    }
+
     pub(super) fn sound_page(&mut self, ui: &mut Ui, d: &mut Draft) {
         let osc = self.page == Page::Oscillators;
         let mut section = |ui: &mut Ui, i: usize| {
@@ -97,7 +236,7 @@ impl Editor {
     pub(super) fn filter_plot(
         &mut self,
         ui: &mut Ui,
-        d: &Draft,
+        d: &mut Draft,
         number: usize,
         height: f32,
         color: Color32,
@@ -112,19 +251,47 @@ impl Editor {
             let curve = settings.curve();
             *cache = Some((settings, curve));
         }
-        if let Some((_, curve)) = cache {
-            describe(
-                plot(ui, curve, height, color),
+        let interactive = d
+            .value(&format!("filter{number}.mode"))
+            .is_some_and(|mode| mode.as_str() != Some("off"));
+        let mut plotted = None;
+        if let Some((settings, curve)) = cache {
+            let response = if interactive {
+                plot_interactive(ui, curve, height, color).on_hover_cursor(egui::CursorIcon::Grab)
+            } else {
+                plot(ui, curve, height, color)
+            };
+            let help = if interactive {
+                "Small-signal frequency response from the canonical Forge filter processor at 48 kHz. Drag horizontally for cutoff and vertically for resonance; Escape cancels the drag."
+            } else {
+                "Small-signal frequency response from the canonical Forge filter processor at 48 kHz. The response handle is unavailable while the filter is off."
+            };
+            let response = describe(
+                response,
                 &format!("Filter {number} frequency response"),
-                "Small-signal frequency response from the canonical Forge filter processor at 48 kHz.",
+                help,
             );
+            if interactive {
+                let handle = filter_handle_layout(settings);
+                let rect = response.rect;
+                let center = pos2(
+                    rect.left() + rect.width() * handle.x,
+                    rect.bottom() - 5. - handle.resonance.clamp(0., 1.) * (rect.height() - 10.),
+                );
+                ui.painter_at(rect)
+                    .circle(center, 4.5, theme::BG, Stroke::new(1.5, color));
+                plotted = Some(response);
+            }
+        }
+        if let Some(response) = plotted {
+            self.filter_direct(ui, d, number, &response);
         }
     }
 
     pub(super) fn envelope_plot(
         &mut self,
         ui: &mut Ui,
-        d: &Draft,
+        d: &mut Draft,
         number: usize,
         height: f32,
         color: Color32,
@@ -139,13 +306,31 @@ impl Editor {
             let samples = settings.samples(192);
             *cache = Some((settings, samples));
         }
-        if let Some((_, samples)) = cache {
-            let response = plot_positive(ui, samples, height, color);
-            describe(
-                response,
+        let mut plotted = None;
+        if let Some((settings, samples)) = cache {
+            let response = describe(
+                plot_positive_interactive(ui, samples, height, color)
+                    .on_hover_cursor(egui::CursorIcon::Grab),
                 &format!("Envelope {number} preview"),
-                "Gate-on, hold and release preview rendered through the canonical Forge envelope processor.",
+                "Gate-on, hold and release preview rendered through the canonical Forge envelope processor. Drag a junction horizontally for time and the decay junction vertically for sustain; Escape cancels the drag.",
             );
+            let rect = response.rect;
+            let painter = ui.painter_at(rect);
+            for item in envelope_handle_layout(settings) {
+                painter.circle(
+                    pos2(
+                        rect.left() + rect.width() * item.x,
+                        rect.bottom() - 5. - item.level.clamp(0., 1.) * (rect.height() - 10.),
+                    ),
+                    4.,
+                    theme::BG,
+                    Stroke::new(1.5, color),
+                );
+            }
+            plotted = Some((response, settings.clone()));
+        }
+        if let Some((response, settings)) = plotted {
+            self.envelope_direct(ui, d, number, &response, &settings);
         }
     }
 
