@@ -79,6 +79,7 @@ mod audition {
             ("oscillator", "osc1.pos", "0,62"),
             ("oscillator-table", "osc1.table", "Basic"),
             ("filter", "filter1.cutoff", "1.25 kHz"),
+            ("modulation-depth", "matrix.2.depth", "0.5"),
             ("envelope", "env1.attack", "500 ms"),
             ("lfo", "lfo1.sync", "1/8"),
         ] {
