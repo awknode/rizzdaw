@@ -163,8 +163,9 @@ normalized wire position: keyboard/wheel increments use
 `ScalarControl::step_gesture` so continuous fine movement is exactly one tenth
 while discrete controls move one item. Linear knob drags convert cumulative
 pointer-down logical-point travel with `knob_position_delta` and apply it to
-`ScalarTransaction::baseline_normalized()`; pointer capture, rotary drawing and
-final visual arrangement remain host/Interface-owned. Deep-editor grouping uses
+`ScalarTransaction::baseline_normalized()`; native pointer capture/event
+delivery and embedding remain host-owned, while reusable rotary drawing and
+interaction semantics remain Interface-owned. Deep-editor grouping uses
 `ControlSection::ALL`, `title`, `accessibility_caption` and `controls` rather
 than consumer-local key tables. Scoped preset search may use the shared
 `Preset::matches_query` implementation rather than duplicating factory metadata
