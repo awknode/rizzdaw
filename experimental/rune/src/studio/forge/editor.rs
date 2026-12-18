@@ -1482,6 +1482,72 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn modulation_marks_appear_only_on_routed_destinations() -> anyhow::Result<()> {
+        let folder = Folder(
+            std::env::temp_dir().join(format!("rune-editor-mod-{}", rizz_core::ProjectId::new())),
+        );
+        fs::create_dir(&folder.0)?;
+        let path = Controller::create(&folder.0.join("Song.rizz"))?;
+        let mut s = Studio::new(Score::load(&path, true)?);
+        let track = s.song.doc().tracks()[0].id();
+        let midi = folder.0.join("note.mid");
+        fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
+        s.song.ctl.import_midi(track, &midi)?;
+        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        assert_eq!(wait(&mut s)?, track);
+        s.song.reindex();
+        let mut rt = Runtime::new(
+            s,
+            |s, _: &mut Cx<Studio>| fx::view(s, 1100., 760.),
+            (1100., 760.),
+            Env::new(true, 1.),
+        );
+        rt.poll = Some(crate::poll);
+        rt.click("forge-edit");
+        rt.frame(0.016);
+
+        // The Wobble preset routes an LFO at filter cutoff with depth 0.32;
+        // the Sound page must mark exactly the routed destinations.
+        let routed: Vec<String> = rt
+            .state
+            .forge
+            .editor
+            .as_ref()
+            .map(|e| {
+                e.draft
+                    .routes()
+                    .iter()
+                    .filter_map(|r| r["dest"].as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(!routed.is_empty(), "the wobble patch carries matrix routes");
+        assert!(
+            routed.iter().any(|d| d.starts_with("filter1.")),
+            "at least one filter1 destination keeps this test non-vacuous: {routed:?}"
+        );
+
+        rt.update(|s, _| s.forge.controls.group = 3);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        for dest in &routed {
+            if dest.starts_with("filter1.") {
+                assert!(
+                    rt.find(&format!("forge-mod-{dest}")).is_some(),
+                    "routed destination {dest} is marked"
+                );
+            }
+        }
+        assert!(
+            rt.find("forge-mod-filter1.drive").is_none()
+                && rt.find("forge-mod-filter1.resonance").is_none(),
+            "unrouted controls stay unmarked"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn viz_strip_renders_for_filter_envelope_and_osc_groups() -> anyhow::Result<()> {
         let folder = Folder(
             std::env::temp_dir().join(format!("rune-editor-viz-{}", rizz_core::ProjectId::new())),

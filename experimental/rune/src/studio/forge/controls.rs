@@ -115,6 +115,7 @@ fn knob(
     (x, label): (f64, &str),
     size: f32,
     cursor: Option<Cursor>,
+    modulated: &str,
     dock: &Dock,
 ) -> El {
     let colors = fx::PedalColors {
@@ -137,8 +138,13 @@ fn knob(
         .range_value(x, 0., 1.)
         .a11y_value(label.to_owned())
         .help(format!(
-            "{} Page Up/Down selects a control. {arrows} or wheel step; Delete or double-click resets.",
-            d.help
+            "{} Page Up/Down selects a control. {arrows} or wheel step; Delete or double-click resets.{mod_help}",
+            d.help,
+            mod_help = if modulated.is_empty() {
+                String::new()
+            } else {
+                format!(" Modulated by {modulated}.")
+            }
         ));
     let Some(cursor) = cursor else {
         return face.disabled(true);
@@ -262,6 +268,32 @@ fn tile(
     let x = position(d, &value);
     let label = readout(d, &value);
     let size = (h - 38.).clamp(28., 70.);
+    // Destination feedback: routes naming this parameter mark the tile, so a
+    // musician sees what is modulated without opening the Matrix page.
+    let mut sources: Vec<&str> = draft
+        .routes()
+        .iter()
+        .filter(|r| r["dest"].as_str() == Some(d.key))
+        .filter_map(|r| r["source"].as_str())
+        .collect();
+    sources.sort_unstable();
+    sources.dedup();
+    let modulated = sources.join(", ");
+    let caption = row()
+        .center_y()
+        .gap(3.)
+        .child(text(d.key).font(CAPTION).color(t.secondary).max_lines(1));
+    let caption = if sources.is_empty() {
+        caption
+    } else {
+        caption.child(
+            el().size(5., 5.)
+                .fill(t.accent)
+                .radius(2.5)
+                .key(format!("forge-mod-{}", d.key))
+                .label(format!("{} is modulated by {}", d.key, modulated)),
+        )
+    };
     col()
         .size(w, h)
         .items_center()
@@ -269,7 +301,7 @@ fn tile(
         .gap(2.)
         .fill(t.raised)
         .radius(t.control_radius)
-        .child(text(d.key).font(CAPTION).color(t.secondary).max_lines(1))
+        .child(caption)
         .child(knob(
             t,
             target,
@@ -277,6 +309,7 @@ fn tile(
             (x.unwrap_or_default(), &label),
             size,
             cursor.filter(|_| x.is_some()),
+            &modulated,
             dock,
         ))
         .child(if let Some(edit) = entry {
