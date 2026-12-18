@@ -64,6 +64,13 @@ def display_path(path):
         return str(path)
 
 
+def logical_input_path(path, root):
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return "<caller-supplied>"
+
+
 def count_local_path_strings(module):
     result = subprocess.run(["strings", str(module)], capture_output=True, text=True, timeout=30)
     if result.returncode != 0:
@@ -118,6 +125,8 @@ def main():
     parity_report = args.parity_report.resolve() if args.parity_report else None
     if parity_report and not parity_report.is_file():
         errors.append(f"parity report does not exist: {parity_report}")
+    if (args.stage_parity_report_target or args.sender_provenance_inputs) and not parity_report:
+        errors.append("requested parity-report staging requires --parity-report")
 
     source_tree = None
     tool_provenance = {}
@@ -263,19 +272,24 @@ def main():
                             "sha256": hashlib.sha256(module_payload).hexdigest(),
                         }
 
-                if (module_outside_root or stage_report_target) and parity_report and zip_path.is_file():
+                if (module_outside_root or stage_report_target) and zip_path.is_file():
                     try:
                         manifest_payload = json.loads(zip_member_bytes(zip_path, "manifest.json"))
                         evidence_payload = json.loads((package_dirs[0] / "validation-evidence.json").read_text(encoding="utf-8"))
                         provenance = {
                             "module_source": manifest_payload.get("modules", {}).get("linux", {}).get("source"),
-                            "report_path": evidence_payload.get("report_path"),
                         }
-                        artifacts["package_input_provenance"] = provenance
                         expected_provenance = {
                             "module_source": "<caller-supplied>" if module_outside_root else "target/release/libforge_vst3.so",
-                            "report_path": "target/forge-parity-report.json" if stage_report_target else "<caller-supplied>",
                         }
+                        if parity_report:
+                            provenance["report_path"] = evidence_payload.get("report_path")
+                            expected_provenance["report_path"] = (
+                                "target/forge-parity-report.json"
+                                if stage_report_target
+                                else logical_input_path(package_report_input, primary / "plugins" / "forge-vst3")
+                            )
+                        artifacts["package_input_provenance"] = provenance
                         checks["package_input_provenance_preserved"] = provenance == expected_provenance
                         if not checks["package_input_provenance_preserved"]:
                             errors.append(f"package input provenance was not preserved: {provenance}")
