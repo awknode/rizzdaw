@@ -157,9 +157,22 @@ def main():
         result, report = run(invalid, tmp, "missing-notice-path-effects")
         failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
         expect("notice-path-effects-required", result.returncode == 1 and "rc4-notices-path-effects" in failed, result.stdout + result.stderr)
+
+        invalid = valid_manifest()
+        invalid["inputs"][3]["path_delta_evidence"] = "<exact per-path delta comparison>"
+        result, report = run(invalid, tmp, "placeholder-path-delta")
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("placeholder-path-delta-rejected", result.returncode == 1 and "input-row-shape" in failed, result.stdout + result.stderr)
+
+        invalid = valid_manifest()
+        invalid["inputs"][4]["required_tests"] = None
+        invalid["inputs"][1]["path_effects"] = None
+        result, report = run(invalid, tmp, "null-list-fields")
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("null-list-fields-report", result.returncode == 1 and "input-row-shape" in failed and report.get("checks"), result.stdout + result.stderr)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("composition-manifest fixtures: 11 passed")
+    print("composition-manifest fixtures: 13 passed")
     return 0
 
 

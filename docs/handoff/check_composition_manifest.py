@@ -82,6 +82,10 @@ def nonblank(value):
     return isinstance(value, str) and bool(value.strip())
 
 
+def substantive_evidence(value):
+    return nonblank(value) and not re.search(r"<[^<>]+>", value)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
@@ -162,14 +166,14 @@ def main():
             if mode == "exact-path-delta":
                 paths = item.get("changed_paths")
                 if (not isinstance(paths, list) or not paths or not all(nonblank(path) for path in paths)
-                        or not nonblank(item.get("path_delta_evidence"))):
+                        or not substantive_evidence(item.get("path_delta_evidence"))):
                     shape_ok = False
             required_tests = item.get("required_tests")
             if not isinstance(required_tests, list) or not all(nonblank(test) for test in required_tests):
                 shape_ok = False
             effects = item.get("path_effects")
             if (not isinstance(effects, list) or not all(
-                    isinstance(effect, dict) and nonblank(effect.get("path")) and nonblank(effect.get("evidence"))
+                    isinstance(effect, dict) and nonblank(effect.get("path")) and substantive_evidence(effect.get("evidence"))
                     for effect in effects)):
                 shape_ok = False
     ok &= add(checks, "input-row-shape", shape_ok, "input rows are unique and carry role, exact revision/tree, and inclusion evidence distinct from tree identity")
@@ -197,9 +201,14 @@ def main():
     ok &= add(checks, "input-pins-match-verified-evidence", pin_ok,
               "fixed input rows match the verified RC3/RC4/post-R2 pins and any externally accepted R3 pin")
     template_tests = by_id.get("template-location", {}).get("required_tests", [])
+    if not isinstance(template_tests, list):
+        template_tests = []
     ok &= add(checks, "template-in-place-save-test-gate", "open_adopts_save_target_and_saves_in_place" in template_tests,
               "combined gate explicitly requires the restored template-location in-place-save regression test")
-    notice_paths = {effect.get("path") for effect in by_id.get("rc4-notices", {}).get("path_effects", []) if isinstance(effect, dict)}
+    notice_effects = by_id.get("rc4-notices", {}).get("path_effects", [])
+    if not isinstance(notice_effects, list):
+        notice_effects = []
+    notice_paths = {effect.get("path") for effect in notice_effects if isinstance(effect, dict)}
     ok &= add(checks, "rc4-notices-path-effects", {"scripts/package.ps1", "scripts/package-readme.md"} <= notice_paths,
               "RC4 notices inclusion accounts for the actual README reproducibility path effects, not only the input tree")
     if args.repo_root:
