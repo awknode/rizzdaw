@@ -20,7 +20,7 @@ mod audition {
         forge_patch::RecipeBanks,
     };
     use rizz_vm::forge::editor::SlotEditor;
-    use serde_json::json;
+    use serde_json::Value;
     use std::{
         fs,
         path::{Path, PathBuf},
@@ -36,7 +36,7 @@ mod audition {
             .unwrap_or_else(|| PathBuf::from("target/forge-audition"));
         fs::create_dir_all(&out).map_err(|e| format!("Create {}: {e}", out.display()))?;
 
-        let factory = presets::find("Wobble 1/8T").ok_or("Missing Wobble 1/8T preset")?;
+        let factory = presets::find("Deep Diction").ok_or("Missing Deep Diction preset")?;
         let track = Track::new(TrackId::new(), "Forge audition", Rgb::new(30, 180, 200))
             .with_native_instrument(Some(NativeInstrumentSlot {
                 id: DeviceId::new(),
@@ -49,12 +49,28 @@ mod audition {
             .patch_json
             .clone();
 
+        let before_patch: Value =
+            serde_json::from_str(&before_json).map_err(|e| format!("Decode factory patch: {e}"))?;
+        let moving: Vec<String> = before_patch["route"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|route| route["dest"] == "osc1.pos")
+            .map(|route| {
+                format!(
+                    "{} depth {}",
+                    route["source"].as_str().unwrap_or("unknown"),
+                    route["depth"].as_f64().unwrap_or_default()
+                )
+            })
+            .collect();
+        if moving.is_empty() {
+            return Err("Deep Diction no longer modulates osc1.pos".into());
+        }
+
         let mut session = SlotEditor::open(&track, 1)?;
         let draft = session.draft_mut();
-        draft.set_plain("osc1.pos", 0.825)?;
-        draft.set("filter1.mode", json!("high"))?;
-        draft.set_plain("filter1.cutoff", 900.)?;
-        draft.set_plain("env1.attack", 0.12)?;
+        draft.set_plain("osc1.pos", 0.62)?;
         let request = session
             .apply_request(&track, 1)?
             .ok_or("Expected an audible Forge edit")?;
@@ -72,8 +88,30 @@ mod audition {
             .patch_json
             .clone();
 
+        let after_patch: Value =
+            serde_json::from_str(&after_json).map_err(|e| format!("Decode edited patch: {e}"))?;
+        let before_set = before_patch["set"]
+            .as_object()
+            .ok_or("Missing factory set")?;
+        let after_set = after_patch["set"].as_object().ok_or("Missing edited set")?;
+        let mut changed: Vec<_> = before_set
+            .keys()
+            .chain(after_set.keys())
+            .filter(|key| before_set.get(*key) != after_set.get(*key))
+            .collect();
+        changed.sort();
+        changed.dedup();
+        if changed != ["osc1.pos"] || before_patch["route"] != after_patch["route"] {
+            return Err(format!("Audition is not isolated to osc1.pos: {changed:?}"));
+        }
+        if request.body["set"]["osc1.pos"] != after_patch["set"]["osc1.pos"] {
+            return Err("Apply request does not carry the rendered osc1.pos edit".into());
+        }
+
         let before = render(&before_json)?;
         let after = render(&after_json)?;
+        validate_stereo("before", &before.0, &before.1)?;
+        validate_stereo("after", &after.0, &after.1)?;
         let before_path = out.join("forge-before.wav");
         let after_path = out.join("forge-after.wav");
         write_wav(&before_path, &before.0, &before.1)?;
@@ -83,6 +121,7 @@ mod audition {
         let after_stats = stats(&after.0, &after.1);
         let difference = mean_abs_difference(&before.0, &after.0);
         println!("target={:?}", request.target);
+        println!("osc1.pos_destinations={}", moving.join(", "));
         println!("before={} {}", before_path.display(), before_stats);
         println!("after={} {}", after_path.display(), after_stats);
         println!("mean_abs_left_difference={difference:.6}");
@@ -112,6 +151,24 @@ mod audition {
         let mut right = vec![0.; FRAMES];
         node.render(&positions, &mut left, &mut right);
         Ok((left, right))
+    }
+
+    fn validate_stereo(name: &str, left: &[f32], right: &[f32]) -> Result<(), String> {
+        if left.len() != right.len() || left.is_empty() {
+            return Err(format!("{name}: invalid stereo frame count"));
+        }
+        if !left.iter().chain(right).all(|x| x.is_finite()) {
+            return Err(format!("{name}: non-finite sample"));
+        }
+        for (channel, samples) in [("left", left), ("right", right)] {
+            let rms = (samples.iter().map(|x| f64::from(x * x)).sum::<f64>()
+                / samples.len() as f64)
+                .sqrt();
+            if rms < 0.0001 {
+                return Err(format!("{name}: silent {channel} channel"));
+            }
+        }
+        Ok(())
     }
 
     struct Stats {
