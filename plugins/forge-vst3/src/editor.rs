@@ -1,5 +1,11 @@
 use super::*;
-use crate::{controller::same_c_string, native_view::NativeWindow, scalar::HeadlessScalarAdapter};
+use crate::{
+    controller::same_c_string,
+    native_view::{
+        NativeInputEvent, NativeInputHandler, NativeKey, NativeKeyModifiers, NativeWindow,
+    },
+    scalar::HeadlessScalarAdapter,
+};
 use rizz_vm::forge::embedding::{
     EMBEDDING_PREFERENCE, FALLBACK_SCALE_FACTOR, effective_scale_factor,
 };
@@ -73,9 +79,165 @@ struct ConsumedArrowKey {
     modifiers: int16,
 }
 
+struct NativeScalarInput {
+    scalar: Arc<Mutex<HeadlessScalarAdapter>>,
+    consumed_arrow_keys: Mutex<[Option<ConsumedArrowKey>; 4]>,
+}
+
+impl NativeScalarInput {
+    fn new(scalar: Arc<Mutex<HeadlessScalarAdapter>>) -> Self {
+        Self {
+            scalar,
+            consumed_arrow_keys: Mutex::new([None; 4]),
+        }
+    }
+
+    fn begin_scalar(&self, key: &str) -> tresult {
+        self.scalar.lock().unwrap().begin(key)
+    }
+
+    fn begin_osc1_pos(&self) -> tresult {
+        self.begin_scalar("osc1.pos")
+    }
+
+    #[cfg(test)]
+    fn change_scalar(&self, value: f64) -> tresult {
+        self.scalar.lock().unwrap().change_position(value)
+    }
+
+    fn finish_gesture(&self, cancel: bool, close: bool) -> tresult {
+        let mut scalar = self.scalar.lock().unwrap();
+        if close {
+            scalar.close_without_writeback()
+        } else if cancel {
+            scalar.cancel()
+        } else {
+            scalar.commit()
+        }
+    }
+
+    #[cfg(test)]
+    fn change_plain_scalar(&self, plain: f64) -> tresult {
+        self.scalar.lock().unwrap().change_plain(plain)
+    }
+
+    #[cfg(test)]
+    fn type_scalar(&self, text: &str) -> tresult {
+        self.scalar.lock().unwrap().type_text(text)
+    }
+
+    #[cfg(test)]
+    fn reset_scalar(&self) -> tresult {
+        self.scalar.lock().unwrap().reset()
+    }
+
+    fn commit_scalar(&self) -> tresult {
+        self.finish_gesture(false, false)
+    }
+
+    fn step_osc1_pos(&self, units: f64, fine: bool) -> tresult {
+        if self.begin_osc1_pos() != kResultOk {
+            return kResultFalse;
+        }
+        let performed = self.scalar.lock().unwrap().step_with_fine(units, fine);
+        let committed = self.commit_scalar();
+        if performed == kResultOk {
+            committed
+        } else {
+            performed
+        }
+    }
+
+    fn close_gesture_without_writeback(&self) {
+        let _ = self.finish_gesture(false, true);
+    }
+
+    fn wheel(&self, distance: f32) -> tresult {
+        if distance == 0. || !distance.is_finite() {
+            return kResultFalse;
+        }
+        self.step_osc1_pos(f64::from(distance), false)
+    }
+
+    fn key_down(&self, key_code: int16, modifiers: int16) -> tresult {
+        let Some(units) = keyboard_step_units(key_code, modifiers) else {
+            return kResultFalse;
+        };
+        let fine = modifiers & KeyModifier_::kShiftKey as int16 != 0;
+        let result = self.step_osc1_pos(units, fine);
+        if result == kResultOk
+            && let Some(index) = arrow_key_index(key_code)
+        {
+            self.consumed_arrow_keys.lock().unwrap()[index] = Some(ConsumedArrowKey {
+                key_code,
+                modifiers,
+            });
+        }
+        result
+    }
+
+    fn key_up(&self, key_code: int16, modifiers: int16) -> tresult {
+        if !is_arrow_key(key_code) {
+            return kResultFalse;
+        }
+        let Some(index) = arrow_key_index(key_code) else {
+            return kResultFalse;
+        };
+        let consumed = self.consumed_arrow_keys.lock().unwrap()[index].take();
+        if consumed.is_some_and(|key| key.key_code == key_code && key.modifiers == modifiers) {
+            kResultOk
+        } else {
+            kResultFalse
+        }
+    }
+
+    fn focus_lost(&self) {
+        self.consumed_arrow_keys.lock().unwrap().fill(None);
+    }
+}
+
+fn native_vst_key(key: NativeKey) -> int16 {
+    match key {
+        NativeKey::Up => VirtualKeyCodes_::KEY_UP as int16,
+        NativeKey::Right => VirtualKeyCodes_::KEY_RIGHT as int16,
+        NativeKey::Down => VirtualKeyCodes_::KEY_DOWN as int16,
+        NativeKey::Left => VirtualKeyCodes_::KEY_LEFT as int16,
+    }
+}
+
+fn native_vst_modifiers(modifiers: NativeKeyModifiers) -> int16 {
+    let mut result = 0;
+    if modifiers.shift {
+        result |= KeyModifier_::kShiftKey as int16;
+    }
+    if modifiers.control {
+        result |= KeyModifier_::kControlKey as int16;
+    }
+    if modifiers.command {
+        result |= KeyModifier_::kCommandKey as int16;
+    }
+    result
+}
+
+impl NativeInputHandler for NativeScalarInput {
+    fn handle_native_input(&self, event: NativeInputEvent) {
+        match event {
+            NativeInputEvent::Wheel(distance) => {
+                let _ = self.wheel(distance);
+            }
+            NativeInputEvent::KeyDown { key, modifiers } => {
+                let _ = self.key_down(native_vst_key(key), native_vst_modifiers(modifiers));
+            }
+            NativeInputEvent::KeyUp { key, modifiers } => {
+                let _ = self.key_up(native_vst_key(key), native_vst_modifiers(modifiers));
+            }
+            NativeInputEvent::FocusLost => self.focus_lost(),
+        }
+    }
+}
+
 struct EditorViewState {
     attached: bool,
-    consumed_arrow_keys: [Option<ConsumedArrowKey>; 4],
     parent: usize,
     native: Option<NativeWindow>,
     frame: Option<ComPtr<IPlugFrame>>,
@@ -88,7 +250,7 @@ struct EditorViewState {
 /// resizing and the first scalar input path while the shared visual editor
 /// remains Interface-owned.
 pub(crate) struct EditorView {
-    scalar: Arc<Mutex<HeadlessScalarAdapter>>,
+    input: Arc<NativeScalarInput>,
     ui_thread: ThreadId,
     state: Mutex<EditorViewState>,
 }
@@ -96,11 +258,10 @@ pub(crate) struct EditorView {
 impl EditorView {
     pub(crate) fn new(scalar: Arc<Mutex<HeadlessScalarAdapter>>) -> Self {
         Self {
-            scalar,
+            input: Arc::new(NativeScalarInput::new(scalar)),
             ui_thread: std::thread::current().id(),
             state: Mutex::new(EditorViewState {
                 attached: false,
-                consumed_arrow_keys: [None; 4],
                 parent: 0,
                 native: None,
                 frame: None,
@@ -123,13 +284,15 @@ impl EditorView {
         !self.on_ui_thread()
     }
 
+    #[cfg(test)]
     pub(crate) fn begin_scalar(&self, key: &str) -> tresult {
         if self.ui_thread_error() {
             return kResultFalse;
         }
-        self.scalar.lock().unwrap().begin(key)
+        self.input.begin_scalar(key)
     }
 
+    #[cfg(test)]
     pub(crate) fn begin_osc1_pos(&self) -> tresult {
         self.begin_scalar("osc1.pos")
     }
@@ -139,21 +302,7 @@ impl EditorView {
         if self.ui_thread_error() {
             return kResultFalse;
         }
-        self.scalar.lock().unwrap().change_position(value)
-    }
-
-    fn finish_gesture(&self, cancel: bool, close: bool) -> tresult {
-        if self.ui_thread_error() {
-            return kResultFalse;
-        }
-        let mut scalar = self.scalar.lock().unwrap();
-        if close {
-            scalar.close_without_writeback()
-        } else if cancel {
-            scalar.cancel()
-        } else {
-            scalar.commit()
-        }
+        self.input.change_scalar(value)
     }
 
     #[cfg(test)]
@@ -161,7 +310,7 @@ impl EditorView {
         if self.ui_thread_error() {
             return kResultFalse;
         }
-        self.scalar.lock().unwrap().change_plain(plain)
+        self.input.change_plain_scalar(plain)
     }
 
     #[cfg(test)]
@@ -169,7 +318,7 @@ impl EditorView {
         if self.ui_thread_error() {
             return kResultFalse;
         }
-        self.scalar.lock().unwrap().type_text(text)
+        self.input.type_scalar(text)
     }
 
     #[cfg(test)]
@@ -177,7 +326,7 @@ impl EditorView {
         if self.ui_thread_error() {
             return kResultFalse;
         }
-        self.scalar.lock().unwrap().reset()
+        self.input.reset_scalar()
     }
 
     #[cfg(test)]
@@ -185,34 +334,25 @@ impl EditorView {
         self.change_scalar(value)
     }
 
+    #[cfg(test)]
     pub(crate) fn commit_scalar(&self) -> tresult {
-        self.finish_gesture(false, false)
+        if self.ui_thread_error() {
+            return kResultFalse;
+        }
+        self.input.finish_gesture(false, false)
     }
 
     #[cfg(test)]
     pub(crate) fn cancel_scalar(&self) -> tresult {
-        self.finish_gesture(true, false)
-    }
-
-    pub(crate) fn commit_osc1_pos(&self) -> tresult {
-        self.commit_scalar()
-    }
-
-    fn step_osc1_pos(&self, units: f64, fine: bool) -> tresult {
-        if self.begin_osc1_pos() != kResultOk {
+        if self.ui_thread_error() {
             return kResultFalse;
         }
-        let performed = if self.ui_thread_error() {
-            kResultFalse
-        } else {
-            self.scalar.lock().unwrap().step_with_fine(units, fine)
-        };
-        let committed = self.commit_osc1_pos();
-        if performed == kResultOk {
-            committed
-        } else {
-            performed
-        }
+        self.input.finish_gesture(true, false)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn commit_osc1_pos(&self) -> tresult {
+        self.commit_scalar()
     }
 
     #[cfg(test)]
@@ -221,7 +361,12 @@ impl EditorView {
     }
 
     fn close_gesture_without_writeback(&self) {
-        let _ = self.finish_gesture(false, true);
+        self.input.close_gesture_without_writeback();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn handle_native_input(&self, event: NativeInputEvent) {
+        self.input.handle_native_input(event);
     }
 
     #[cfg(test)]
@@ -317,7 +462,8 @@ impl IPlugViewTrait for EditorView {
         }
         let width = u32::try_from(state.size.right.saturating_sub(state.size.left)).unwrap_or(0);
         let height = u32::try_from(state.size.bottom.saturating_sub(state.size.top)).unwrap_or(0);
-        let Some(native) = NativeWindow::create_child(parent, width, height) else {
+        let input = Arc::clone(&self.input) as Arc<dyn NativeInputHandler>;
+        let Some(native) = NativeWindow::create_child(parent, width, height, Some(input)) else {
             return kResultFalse;
         };
         state.native = Some(native);
@@ -343,45 +489,24 @@ impl IPlugViewTrait for EditorView {
     }
 
     unsafe fn onWheel(&self, distance: f32) -> tresult {
-        if self.ui_thread_error() || distance == 0. {
+        if self.ui_thread_error() {
             return kResultFalse;
         }
-        self.step_osc1_pos(f64::from(distance), false)
+        self.input.wheel(distance)
     }
 
     unsafe fn onKeyDown(&self, _: char16, key_code: int16, modifiers: int16) -> tresult {
         if self.ui_thread_error() {
             return kResultFalse;
         }
-        let Some(units) = keyboard_step_units(key_code, modifiers) else {
-            return kResultFalse;
-        };
-        let fine = modifiers & KeyModifier_::kShiftKey as int16 != 0;
-        let result = self.step_osc1_pos(units, fine);
-        if result == kResultOk
-            && let Some(index) = arrow_key_index(key_code)
-        {
-            self.state.lock().unwrap().consumed_arrow_keys[index] = Some(ConsumedArrowKey {
-                key_code,
-                modifiers,
-            });
-        }
-        result
+        self.input.key_down(key_code, modifiers)
     }
 
     unsafe fn onKeyUp(&self, _: char16, key_code: int16, modifiers: int16) -> tresult {
-        if !self.on_ui_thread() || !is_arrow_key(key_code) {
+        if !self.on_ui_thread() {
             return kResultFalse;
         }
-        let Some(index) = arrow_key_index(key_code) else {
-            return kResultFalse;
-        };
-        let consumed = self.state.lock().unwrap().consumed_arrow_keys[index].take();
-        if consumed.is_some_and(|key| key.key_code == key_code && key.modifiers == modifiers) {
-            kResultOk
-        } else {
-            kResultFalse
-        }
+        self.input.key_up(key_code, modifiers)
     }
 
     unsafe fn getSize(&self, size: *mut ViewRect) -> tresult {
@@ -415,7 +540,7 @@ impl IPlugViewTrait for EditorView {
             return kResultFalse;
         }
         if focused == 0 {
-            self.state.lock().unwrap().consumed_arrow_keys = [None; 4];
+            self.input.focus_lost();
         }
         kResultOk
     }

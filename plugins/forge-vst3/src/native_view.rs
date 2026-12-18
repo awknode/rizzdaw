@@ -2,6 +2,45 @@
 //! The shared visual editor remains Interface-owned; this shell is only a
 //! native child surface with minimal platform-specific placeholder identification.
 
+/// Platform-neutral arrow key identity delivered by a native child surface.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum NativeKey {
+    Up,
+    Right,
+    Down,
+    Left,
+}
+
+/// Keyboard modifiers needed by the minimal scalar shell. Platform backends
+/// map native modifier bits into this small contract rather than exposing
+/// host-specific key modifiers through the surface layer.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct NativeKeyModifiers {
+    pub(crate) shift: bool,
+    pub(crate) control: bool,
+    pub(crate) command: bool,
+}
+
+/// Input delivered directly by a native child surface. Host `IPlugView` input
+/// callbacks and platform-native delivery share this semantic contract.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum NativeInputEvent {
+    Wheel(f32),
+    KeyDown {
+        key: NativeKey,
+        modifiers: NativeKeyModifiers,
+    },
+    KeyUp {
+        key: NativeKey,
+        modifiers: NativeKeyModifiers,
+    },
+    FocusLost,
+}
+
+pub(crate) trait NativeInputHandler: Send + Sync {
+    fn handle_native_input(&self, event: NativeInputEvent);
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) use macos::NativeWindow;
 #[cfg(windows)]
@@ -11,6 +50,8 @@ pub(crate) use x11::NativeWindow;
 
 #[cfg(windows)]
 mod windows {
+    use super::NativeInputHandler;
+    use std::sync::Arc;
     use windows_sys::Win32::Foundation::HWND;
     #[cfg(test)]
     use windows_sys::Win32::Foundation::RECT;
@@ -70,7 +111,9 @@ mod windows {
             parent: *mut std::ffi::c_void,
             width: u32,
             height: u32,
+            input: Option<Arc<dyn NativeInputHandler>>,
         ) -> Option<Self> {
+            let _ = input;
             if parent.is_null() || width == 0 || height == 0 {
                 return None;
             }
@@ -158,12 +201,17 @@ mod windows {
 #[cfg(all(unix, not(target_os = "macos")))]
 #[allow(unsafe_code)]
 mod x11 {
+    use super::{NativeInputEvent, NativeInputHandler, NativeKey, NativeKeyModifiers};
     use libloading::Library;
-    use std::ffi::{c_char, c_int, c_ulong, c_void};
-    use std::sync::{Mutex, MutexGuard, OnceLock};
+    use std::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+    use std::thread::JoinHandle;
+    use std::time::Duration;
 
     type Display = *mut c_void;
     type Xid = c_ulong;
+    type XInitThreads = unsafe extern "C" fn() -> c_int;
     type XOpenDisplay = unsafe extern "C" fn(*const c_char) -> Display;
     type XCloseDisplay = unsafe extern "C" fn(Display) -> c_int;
     type XDefaultRootWindow = unsafe extern "C" fn(Display) -> Xid;
@@ -175,6 +223,49 @@ mod x11 {
     type XInternAtom = unsafe extern "C" fn(Display, *const c_char, c_int) -> Xid;
     type XChangeProperty =
         unsafe extern "C" fn(Display, Xid, Xid, Xid, c_int, c_int, *const u8, c_int) -> c_int;
+    type XSelectInput = unsafe extern "C" fn(Display, Xid, c_ulong) -> c_int;
+    type XSetInputFocus = unsafe extern "C" fn(Display, Xid, c_int, c_ulong) -> c_int;
+    type XPending = unsafe extern "C" fn(Display) -> c_int;
+    type XNextEvent = unsafe extern "C" fn(Display, *mut XEventBuffer) -> c_int;
+    type XConnectionNumber = unsafe extern "C" fn(Display) -> c_int;
+    type XLookupKeysym = unsafe extern "C" fn(*const XKeyEvent, c_int) -> c_ulong;
+
+    #[repr(C, align(8))]
+    struct XEventBuffer([i64; 24]);
+
+    #[repr(C)]
+    struct PollFd {
+        fd: c_int,
+        events: i16,
+        revents: i16,
+    }
+
+    unsafe extern "C" {
+        fn poll(fds: *mut PollFd, nfds: c_ulong, timeout: c_int) -> c_int;
+    }
+
+    const POLLIN: i16 = 1;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct XKeyEvent {
+        type_: c_int,
+        serial: c_ulong,
+        send_event: c_int,
+        display: Display,
+        window: Xid,
+        root: Xid,
+        subwindow: Xid,
+        time: c_ulong,
+        x: c_int,
+        y: c_int,
+        x_root: c_int,
+        y_root: c_int,
+        state: c_uint,
+        keycode: c_uint,
+        same_screen: c_int,
+    }
+
     #[cfg(test)]
     type XGetWindowProperty = unsafe extern "C" fn(
         Display,
@@ -224,6 +315,8 @@ mod x11 {
         free: XFree,
         #[cfg(test)]
         get_geometry: XGetGeometry,
+        init_threads: XInitThreads,
+        input_threads: bool,
         open_display: XOpenDisplay,
         close_display: XCloseDisplay,
         #[allow(dead_code)]
@@ -235,6 +328,12 @@ mod x11 {
         sync: XSync,
         intern_atom: XInternAtom,
         change_property: XChangeProperty,
+        select_input: XSelectInput,
+        set_input_focus: XSetInputFocus,
+        pending: XPending,
+        next_event: XNextEvent,
+        connection_number: Option<XConnectionNumber>,
+        lookup_keysym: XLookupKeysym,
         #[cfg(test)]
         get_window_property: XGetWindowProperty,
     }
@@ -244,7 +343,10 @@ mod x11 {
             .or_else(|_| unsafe { Library::new("libX11.so") })
             .ok()?;
         unsafe {
-            Some(Xlib {
+            let init_threads = *library.get::<XInitThreads>(b"XInitThreads\0").ok()?;
+            let mut xlib = Xlib {
+                init_threads,
+                input_threads: false,
                 open_display: *library.get::<XOpenDisplay>(b"XOpenDisplay\0").ok()?,
                 close_display: *library.get::<XCloseDisplay>(b"XCloseDisplay\0").ok()?,
                 default_root_window: *library
@@ -258,6 +360,15 @@ mod x11 {
                 sync: *library.get::<XSync>(b"XSync\0").ok()?,
                 intern_atom: *library.get::<XInternAtom>(b"XInternAtom\0").ok()?,
                 change_property: *library.get::<XChangeProperty>(b"XChangeProperty\0").ok()?,
+                select_input: *library.get::<XSelectInput>(b"XSelectInput\0").ok()?,
+                set_input_focus: *library.get::<XSetInputFocus>(b"XSetInputFocus\0").ok()?,
+                pending: *library.get::<XPending>(b"XPending\0").ok()?,
+                next_event: *library.get::<XNextEvent>(b"XNextEvent\0").ok()?,
+                connection_number: library
+                    .get::<XConnectionNumber>(b"XConnectionNumber\0")
+                    .ok()
+                    .map(|symbol| *symbol),
+                lookup_keysym: *library.get::<XLookupKeysym>(b"XLookupKeysym\0").ok()?,
                 #[cfg(test)]
                 get_window_property: *library
                     .get::<XGetWindowProperty>(b"XGetWindowProperty\0")
@@ -273,7 +384,9 @@ mod x11 {
                 #[cfg(test)]
                 get_geometry: *library.get::<XGetGeometry>(b"XGetGeometry\0").ok()?,
                 _library: library,
-            })
+            };
+            xlib.input_threads = (xlib.init_threads)() != 0;
+            Some(xlib)
         }
     }
 
@@ -298,76 +411,261 @@ mod x11 {
         0
     }
 
+    const EVENT_KEY_PRESS: c_int = 2;
+    const EVENT_KEY_RELEASE: c_int = 3;
+    const EVENT_BUTTON_PRESS: c_int = 4;
+    const EVENT_FOCUS_OUT: c_int = 10;
+    const KEY_PRESS_MASK: c_ulong = 1;
+    const KEY_RELEASE_MASK: c_ulong = 1 << 1;
+    const BUTTON_PRESS_MASK: c_ulong = 1 << 2;
+    const BUTTON_RELEASE_MASK: c_ulong = 1 << 3;
+    const FOCUS_CHANGE_MASK: c_ulong = 1 << 21;
+    const SHIFT_MASK: c_uint = 1;
+    const CONTROL_MASK: c_uint = 1 << 2;
+    const MOD4_MASK: c_uint = 1 << 6;
+    const REVERT_TO_PARENT: c_int = 2;
+    const CURRENT_TIME: c_ulong = 0;
+    const XK_LEFT: c_ulong = 0xff51;
+    const XK_UP: c_ulong = 0xff52;
+    const XK_RIGHT: c_ulong = 0xff53;
+    const XK_DOWN: c_ulong = 0xff54;
+
+    fn event_type(event: &XEventBuffer) -> c_int {
+        unsafe { event.0.as_ptr().cast::<c_int>().read_unaligned() }
+    }
+
+    fn key_event(event: &XEventBuffer) -> XKeyEvent {
+        unsafe { event.0.as_ptr().cast::<XKeyEvent>().read_unaligned() }
+    }
+
+    fn native_key(keysym: c_ulong) -> Option<NativeKey> {
+        match keysym {
+            XK_UP => Some(NativeKey::Up),
+            XK_RIGHT => Some(NativeKey::Right),
+            XK_DOWN => Some(NativeKey::Down),
+            XK_LEFT => Some(NativeKey::Left),
+            _ => None,
+        }
+    }
+
+    fn native_modifiers(state: c_uint) -> NativeKeyModifiers {
+        NativeKeyModifiers {
+            shift: state & SHIFT_MASK != 0,
+            control: state & CONTROL_MASK != 0,
+            command: state & MOD4_MASK != 0,
+        }
+    }
+
+    fn input_thread_main(
+        display_address: usize,
+        shutdown: Arc<AtomicBool>,
+        handler: Arc<dyn NativeInputHandler>,
+    ) {
+        let Some(x) = xlib() else { return };
+        let display = display_address as Display;
+        let mut event = XEventBuffer([0; 24]);
+        let input_fd = x.connection_number.map_or(-1, |connection_number| {
+            let _serial = x11_serial();
+            unsafe { connection_number(display) }
+        });
+        while !shutdown.load(Ordering::SeqCst) {
+            let pending = {
+                let _serial = x11_serial();
+                unsafe { (x.pending)(display) }
+            };
+            if pending <= 0 {
+                if input_fd >= 0 {
+                    let mut descriptor = PollFd {
+                        fd: input_fd,
+                        events: POLLIN,
+                        revents: 0,
+                    };
+                    unsafe {
+                        poll(&mut descriptor, 1, 20);
+                    }
+                } else {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                continue;
+            }
+            for _ in 0..pending {
+                {
+                    let _serial = x11_serial();
+                    unsafe {
+                        (x.next_event)(display, &mut event);
+                    }
+                }
+                match event_type(&event) {
+                    EVENT_BUTTON_PRESS => {
+                        let button = key_event(&event);
+                        {
+                            let _serial = x11_serial();
+                            unsafe {
+                                (x.set_input_focus)(
+                                    display,
+                                    button.window,
+                                    REVERT_TO_PARENT,
+                                    CURRENT_TIME,
+                                );
+                            }
+                        }
+                        match button.keycode {
+                            4 => handler.handle_native_input(NativeInputEvent::Wheel(1.)),
+                            5 => handler.handle_native_input(NativeInputEvent::Wheel(-1.)),
+                            _ => {}
+                        }
+                    }
+                    EVENT_KEY_PRESS | EVENT_KEY_RELEASE => {
+                        let raw_key = key_event(&event);
+                        let keysym = {
+                            let _serial = x11_serial();
+                            unsafe { (x.lookup_keysym)(&raw_key, 0) }
+                        };
+                        if let Some(key) = native_key(keysym) {
+                            let modifiers = native_modifiers(raw_key.state);
+                            let event = if event_type(&event) == EVENT_KEY_PRESS {
+                                NativeInputEvent::KeyDown { key, modifiers }
+                            } else {
+                                NativeInputEvent::KeyUp { key, modifiers }
+                            };
+                            handler.handle_native_input(event);
+                        }
+                    }
+                    EVENT_FOCUS_OUT => handler.handle_native_input(NativeInputEvent::FocusLost),
+                    _ => {}
+                }
+            }
+        }
+    }
+
     pub(crate) struct NativeWindow {
         display: Display,
         window: Xid,
+        input_shutdown: Option<Arc<AtomicBool>>,
+        input_thread: Option<JoinHandle<()>>,
     }
 
     impl NativeWindow {
-        fn create(parent: Xid, width: u32, height: u32) -> Option<Self> {
+        fn create(
+            parent: Xid,
+            width: u32,
+            height: u32,
+            input: Option<Arc<dyn NativeInputHandler>>,
+        ) -> Option<Self> {
             if parent == 0 || !valid_size(width, height) {
                 return None;
             }
             let x = xlib()?;
-            let _serial = x11_serial();
-            unsafe {
-                let display = (x.open_display)(std::ptr::null());
-                if display.is_null() {
-                    return None;
-                }
-                let window = (x.create_simple_window)(
-                    display,
-                    parent,
-                    0,
-                    0,
-                    width,
-                    height,
-                    0,
-                    0,
-                    0x0018_2028,
-                );
-                if window == 0 {
-                    (x.close_display)(display);
-                    return None;
-                }
-                let xembed_info = (x.intern_atom)(display, c"_XEMBED_INFO".as_ptr(), 0);
-                if xembed_info == 0 {
-                    (x.close_display)(display);
-                    return None;
-                }
-                let set_xembed_info = |flags: c_ulong| {
-                    let xembed_data = [0 as c_ulong, flags];
-                    (x.change_property)(
+            let input = if x.input_threads { input } else { None };
+            let wants_input = input.is_some();
+            let (display, window) = {
+                let _serial = x11_serial();
+                unsafe {
+                    let display = (x.open_display)(std::ptr::null());
+                    if display.is_null() {
+                        return None;
+                    }
+                    let window = (x.create_simple_window)(
                         display,
-                        window,
-                        xembed_info,
-                        xembed_info,
-                        32,
+                        parent,
                         0,
-                        xembed_data.as_ptr().cast(),
-                        2,
-                    ) != 0
-                };
-                // XEmbed protocol version 0 starts unmapped; publish the
-                // mapped flag only after the child is actually mapped.
-                if !set_xembed_info(0)
-                    || (x.map_window)(display, window) == 0
-                    || !set_xembed_info(1)
-                {
-                    (x.close_display)(display);
-                    return None;
+                        0,
+                        width,
+                        height,
+                        0,
+                        0,
+                        0x0018_2028,
+                    );
+                    if window == 0 {
+                        (x.close_display)(display);
+                        return None;
+                    }
+                    let xembed_info = (x.intern_atom)(display, c"_XEMBED_INFO".as_ptr(), 0);
+                    if xembed_info == 0 {
+                        (x.close_display)(display);
+                        return None;
+                    }
+                    if wants_input {
+                        let mask = KEY_PRESS_MASK
+                            | KEY_RELEASE_MASK
+                            | BUTTON_PRESS_MASK
+                            | BUTTON_RELEASE_MASK
+                            | FOCUS_CHANGE_MASK;
+                        if (x.select_input)(display, window, mask) == 0 {
+                            (x.close_display)(display);
+                            return None;
+                        }
+                    }
+                    let set_xembed_info = |flags: c_ulong| {
+                        let xembed_data = [0 as c_ulong, flags];
+                        (x.change_property)(
+                            display,
+                            window,
+                            xembed_info,
+                            xembed_info,
+                            32,
+                            0,
+                            xembed_data.as_ptr().cast(),
+                            2,
+                        ) != 0
+                    };
+                    // XEmbed protocol version 0 starts unmapped; publish the
+                    // mapped flag only after the child is actually mapped.
+                    if !set_xembed_info(0)
+                        || (x.map_window)(display, window) == 0
+                        || !set_xembed_info(1)
+                    {
+                        (x.close_display)(display);
+                        return None;
+                    }
+                    (x.sync)(display, 0);
+                    (display, window)
                 }
-                (x.sync)(display, 0);
-                Some(Self { display, window })
+            };
+            let mut input_shutdown = None;
+            let mut input_thread = None;
+            if let Some(handler) = input {
+                let shutdown = Arc::new(AtomicBool::new(false));
+                let thread_shutdown = shutdown.clone();
+                let display_address = display as usize;
+                let thread = std::thread::Builder::new()
+                    .name("forge-x11-input".into())
+                    .spawn(move || {
+                        input_thread_main(display_address, thread_shutdown, handler);
+                    });
+                match thread {
+                    Ok(thread) => {
+                        input_thread = Some(thread);
+                        input_shutdown = Some(shutdown);
+                    }
+                    Err(_) => {
+                        let _serial = x11_serial();
+                        unsafe {
+                            (x.close_display)(display);
+                        }
+                        return None;
+                    }
+                }
             }
+            Some(Self {
+                display,
+                window,
+                input_shutdown,
+                input_thread,
+            })
         }
 
         pub(crate) fn runtime_available() -> bool {
             xlib().is_some()
         }
 
-        pub(crate) fn create_child(parent: *mut c_void, width: u32, height: u32) -> Option<Self> {
-            Self::create(parent as Xid, width, height)
+        pub(crate) fn create_child(
+            parent: *mut c_void,
+            width: u32,
+            height: u32,
+            input: Option<Arc<dyn NativeInputHandler>>,
+        ) -> Option<Self> {
+            Self::create(parent as Xid, width, height, input)
         }
 
         #[cfg(test)]
@@ -405,6 +703,8 @@ mod x11 {
                 Some(Self {
                     display,
                     window: parent,
+                    input_shutdown: None,
+                    input_thread: None,
                 })
             }
         }
@@ -539,6 +839,12 @@ mod x11 {
     impl Drop for NativeWindow {
         fn drop(&mut self) {
             let Some(x) = xlib() else { return };
+            if let Some(shutdown) = self.input_shutdown.take() {
+                shutdown.store(true, Ordering::SeqCst);
+            }
+            if let Some(thread) = self.input_thread.take() {
+                let _ = thread.join();
+            }
             let _serial = x11_serial();
             unsafe {
                 // Closing the display makes the server destroy windows owned by
@@ -554,6 +860,9 @@ mod x11 {
 
 #[cfg(target_os = "macos")]
 mod macos {
+    use super::NativeInputHandler;
+    use std::sync::Arc;
+
     pub(crate) struct NativeWindow;
 
     impl NativeWindow {
@@ -561,7 +870,12 @@ mod macos {
             false
         }
 
-        pub(crate) fn create_child(_: *mut std::ffi::c_void, _: u32, _: u32) -> Option<Self> {
+        pub(crate) fn create_child(
+            _: *mut std::ffi::c_void,
+            _: u32,
+            _: u32,
+            _: Option<Arc<dyn NativeInputHandler>>,
+        ) -> Option<Self> {
             None
         }
 
