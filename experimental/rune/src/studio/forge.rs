@@ -687,6 +687,13 @@ pub fn poll(s: &mut Studio, tx: &mut rune::Tx) -> bool {
     if s.forge.editor.as_ref().is_some_and(|e| e.viz.waiting()) {
         tx.wake_after(std::time::Duration::from_millis(16));
     }
+    if viz_landed {
+        // Frame tables land off-thread: nothing in the element inputs carries
+        // them, so the memoized strip would keep its placeholder forever
+        // without an explicit invalidation — the same failure class as the
+        // welcome scan repaint.
+        tx.invalidate_memos_by_prefix("forge-viz");
+    }
     let viz = viz_landed;
     let printed = match s.song.ctl.poll_forge_edit() {
         ForgeEditPoll::None => false,
