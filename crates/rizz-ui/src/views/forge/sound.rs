@@ -1,5 +1,5 @@
 use super::*;
-use crate::vm::forge::analysis::{Frames, Response};
+use crate::vm::forge::analysis::{EnvelopeShape, Frames, Response};
 use rizz_dsp::forge::recipes;
 use std::thread::JoinHandle;
 
@@ -7,7 +7,8 @@ use std::thread::JoinHandle;
 pub(super) struct Cache {
     pub(super) frames: [Option<Frames>; 2],
     workers: [Option<JoinHandle<Frames>>; 2],
-    filters: [Option<(Response, Vec<f32>)>; 2],
+    pub(super) filters: [Option<(Response, Vec<f32>)>; 2],
+    pub(super) envelopes: [Option<(EnvelopeShape, Vec<f32>)>; 3],
 }
 
 impl Editor {
@@ -52,18 +53,7 @@ impl Editor {
                         self.control(ui, d, &key("cascade"), "Cascade");
                         self.control(ui, d, &key("negative"), "Negative feedback");
                     });
-                    let settings = Response::read(d, number);
-                    let cache = &mut self.sound.filters[i];
-                    if cache
-                        .as_ref()
-                        .is_none_or(|(previous, _)| previous != &settings)
-                    {
-                        let curve = settings.curve();
-                        *cache = Some((settings, curve));
-                    }
-                    if let Some((_, curve)) = cache {
-                        plot(ui, curve, 202., color);
-                    }
+                    self.filter_plot(ui, d, number, 202., color);
                     ui.colored_label(
                         theme::TEXT_DIM,
                         "20 Hz – 20 kHz   /   ±36 dB   /   small signal at 48 kHz",
@@ -92,6 +82,61 @@ impl Editor {
         }
     }
 
+    pub(super) fn filter_plot(
+        &mut self,
+        ui: &mut Ui,
+        d: &Draft,
+        number: usize,
+        height: f32,
+        color: Color32,
+    ) {
+        let i = number - 1;
+        let settings = Response::read(d, number);
+        let cache = &mut self.sound.filters[i];
+        if cache
+            .as_ref()
+            .is_none_or(|(previous, _)| previous != &settings)
+        {
+            let curve = settings.curve();
+            *cache = Some((settings, curve));
+        }
+        if let Some((_, curve)) = cache {
+            describe(
+                plot(ui, curve, height, color),
+                &format!("Filter {number} frequency response"),
+                "Small-signal frequency response from the canonical Forge filter processor at 48 kHz.",
+            );
+        }
+    }
+
+    pub(super) fn envelope_plot(
+        &mut self,
+        ui: &mut Ui,
+        d: &Draft,
+        number: usize,
+        height: f32,
+        color: Color32,
+    ) {
+        let i = number - 1;
+        let settings = EnvelopeShape::read(d, number);
+        let cache = &mut self.sound.envelopes[i];
+        if cache
+            .as_ref()
+            .is_none_or(|(previous, _)| previous != &settings)
+        {
+            let samples = settings.samples(192);
+            *cache = Some((settings, samples));
+        }
+        if let Some((_, samples)) = cache {
+            let response = plot_positive(ui, samples, height, color);
+            describe(
+                response,
+                &format!("Envelope {number} preview"),
+                "Gate-on, hold and release preview rendered through the canonical Forge envelope processor.",
+            );
+        }
+    }
+
     fn frame(
         &mut self,
         ui: &mut Ui,
@@ -108,7 +153,11 @@ impl Editor {
             *cache = job.join().ok();
         }
         if let Some(frames) = cache.as_ref().filter(|f| f.name == recipe.name) {
-            plot(ui, &frames.samples(x), 124., color);
+            describe(
+                plot(ui, &frames.samples(x), 124., color),
+                &format!("Oscillator {} waveform preview", i + 1),
+                recipe.description,
+            );
         } else {
             if worker.is_none() {
                 *worker = Some(std::thread::spawn(move || Frames::build(recipe)));

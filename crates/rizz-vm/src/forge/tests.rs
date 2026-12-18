@@ -192,6 +192,42 @@ fn oscillator_frames_bounds_and_inactive_warp() {
 }
 
 #[test]
+fn envelope_preview_uses_descriptor_units_and_canonical_curves() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let shape = analysis::EnvelopeShape::read(&d, 1);
+    assert!((shape.attack_s - 0.005).abs() < 1e-6);
+    assert!((shape.decay_s - 0.2).abs() < 1e-6);
+    assert!((shape.sustain - 0.8).abs() < 1e-6);
+    assert!((shape.release_s - 0.2).abs() < 1e-6);
+    let default = shape.samples(129);
+    assert_eq!(default.len(), 129);
+    assert!(default.iter().any(|x| (*x - 1.).abs() < 0.01));
+    assert!(default.iter().any(|x| (*x - 0.8).abs() < 0.02));
+    assert_eq!(default[128], 0.);
+
+    d.set_plain("env1.attack", 2.).unwrap();
+    d.set_plain("env1.release", 4.).unwrap();
+    let edited = analysis::EnvelopeShape::read(&d, 1).samples(129);
+    assert_ne!(edited, default);
+
+    let curved = |curve: f64| {
+        let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+        for (key, value) in [
+            ("env1.attack", 0.5),
+            ("env1.decay", 0.5),
+            ("env1.sustain", 0.5),
+            ("env1.release", 0.5),
+        ] {
+            d.set_plain(key, value).unwrap();
+        }
+        d.set_plain("env1.attack_curve", curve).unwrap();
+        analysis::EnvelopeShape::read(&d, 1).samples(129)
+    };
+    let (log, linear, exp) = (curved(-100.), curved(0.), curved(100.));
+    assert!(log[32] > linear[32] && linear[32] > exp[32]);
+}
+
+#[test]
 fn filter_log_units_real_response_and_bypass() {
     let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
     d.set_plain("filter1.cutoff", 200.).unwrap();

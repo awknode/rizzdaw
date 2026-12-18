@@ -258,6 +258,11 @@ impl Widget for Knob<'_> {
             i.current_text_value = Some(text.clone());
             i
         });
+        ui.ctx().accesskit_node_builder(response.id, |builder| {
+            builder.set_min_numeric_value(f64::from(lo));
+            builder.set_max_numeric_value(f64::from(hi));
+            builder.set_numeric_value_step(f64::from(span / 50.));
+        });
 
         if self.inline || self.caption.is_some() {
             response = response.on_hover_text(&self.label);

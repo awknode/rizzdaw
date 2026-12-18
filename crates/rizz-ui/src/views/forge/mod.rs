@@ -22,7 +22,7 @@ mod tests;
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Page {
     #[default]
-    Simple,
+    Instrument,
     Oscillators,
     Filter,
     Mod,
@@ -47,7 +47,7 @@ impl Editor {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("FORGE").size(24.).strong().color(AQUA));
                 for (page, label) in [
-                    (Page::Simple, "Simple"),
+                    (Page::Instrument, "Instrument"),
                     (Page::Oscillators, "Oscillators"),
                     (Page::Filter, "Filter"),
                     (Page::Mod, "Mod"),
@@ -104,7 +104,7 @@ impl Editor {
                 .id_salt(("forge-page", self.page))
                 .auto_shrink([false, false])
                 .show(ui, |ui| match self.page {
-                    Page::Simple => self.simple(ui, draft, inputs),
+                    Page::Instrument => self.instrument_page(ui, draft, inputs),
                     Page::Oscillators | Page::Filter => self.sound_page(ui, draft),
                     Page::Mod => self.modulation(ui, draft),
                 });
@@ -112,7 +112,72 @@ impl Editor {
         action
     }
 
-    fn simple(&mut self, ui: &mut Ui, draft: &mut Draft, inputs: Inputs<'_>) {
+    fn shared_scalar(&mut self, ui: &mut Ui, draft: &mut Draft, key: &str, caption: &str) {
+        if let Some(outcome) = scalar_slider(ui, draft, key, caption)
+            && let Some(error) = outcome.error
+        {
+            self.error = Some(error);
+        }
+    }
+
+    fn overview_oscillator(&mut self, ui: &mut Ui, draft: &mut Draft, waveform: &[f32]) {
+        ui.colored_label(AQUA, RichText::new("OSCILLATOR 01").strong());
+        self.control(ui, draft, "osc1.table", "Wavetable");
+        self.shared_scalar(ui, draft, "osc1.pos", "Position");
+        self.shared_scalar(ui, draft, "osc1.level", "Level");
+        if waveform.is_empty() {
+            ui.colored_label(theme::TEXT_DIM, "Preparing waveform preview…");
+        } else {
+            describe(
+                plot(ui, waveform, 74., AQUA),
+                "Oscillator 1 waveform preview",
+                "Interpolated wavetable frame at the current oscillator position.",
+            );
+        }
+    }
+
+    fn overview_filter(&mut self, ui: &mut Ui, draft: &mut Draft) {
+        ui.colored_label(LILAC, RichText::new("FILTER 01").strong());
+        self.control(ui, draft, "filter1.mode", "Response");
+        self.shared_scalar(ui, draft, "filter1.cutoff", "Cutoff");
+        self.shared_scalar(ui, draft, "filter1.resonance", "Resonance");
+        self.filter_plot(ui, draft, 1, 92., LILAC);
+        ui.colored_label(theme::TEXT_DIM, "20 Hz – 20 kHz · ±36 dB");
+    }
+
+    fn overview_envelope(&mut self, ui: &mut Ui, draft: &mut Draft) {
+        ui.colored_label(AQUA, RichText::new("ENVELOPE 01").strong());
+        for (key, label) in [
+            ("env1.attack", "Attack"),
+            ("env1.decay", "Decay"),
+            ("env1.sustain", "Sustain"),
+            ("env1.release", "Release"),
+        ] {
+            self.shared_scalar(ui, draft, key, label);
+        }
+        self.envelope_plot(ui, draft, 1, 92., AQUA);
+        ui.colored_label(theme::TEXT_DIM, "Canonical DSP preview · 0.25 s hold");
+    }
+
+    fn instrument_overview(&mut self, ui: &mut Ui, draft: &mut Draft, waveform: &[f32]) {
+        card(ui, "INSTRUMENT  /  OSC · FILTER · ENV", |ui| {
+            if ui.available_width() >= 960. {
+                ui.columns(3, |cols| {
+                    self.overview_oscillator(&mut cols[0], draft, waveform);
+                    self.overview_filter(&mut cols[1], draft);
+                    self.overview_envelope(&mut cols[2], draft);
+                });
+            } else {
+                self.overview_oscillator(ui, draft, waveform);
+                ui.separator();
+                self.overview_filter(ui, draft);
+                ui.separator();
+                self.overview_envelope(ui, draft);
+            }
+        });
+    }
+
+    fn instrument_page(&mut self, ui: &mut Ui, draft: &mut Draft, inputs: Inputs<'_>) {
         card(ui, "PRESETS", |ui| {
             ui.horizontal_wrapped(|ui| {
                 let narrow = ui.available_width() < 540.;
@@ -170,22 +235,7 @@ impl Editor {
                 }
             });
         });
-        card(ui, "WAVEFORM  /  PREVIEW", |ui| {
-            if inputs.waveform.is_empty() {
-                ui.label("Preparing waveform preview…");
-            } else {
-                plot(
-                    ui,
-                    inputs.waveform,
-                    if ui.available_width() < 650. {
-                        62.
-                    } else {
-                        110.
-                    },
-                    AQUA,
-                );
-            }
-        });
+        self.instrument_overview(ui, draft, inputs.waveform);
         let macros = draft.mappings(inputs.mappings).to_vec();
         if !macros.is_empty() {
             card(ui, "PERFORMANCE", |ui| {
@@ -368,8 +418,48 @@ fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
         });
 }
 
-fn plot(ui: &mut Ui, samples: &[f32], height: f32, color: Color32) {
-    let (rect, _) =
+fn plot_positive(ui: &mut Ui, samples: &[f32], height: f32, color: Color32) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 6., theme::BG);
+    for i in 1..8 {
+        p.vline(
+            rect.left() + rect.width() * i as f32 / 8.,
+            rect.y_range(),
+            Stroke::new(1., theme::PANEL),
+        );
+    }
+    for i in 1..4 {
+        p.hline(
+            rect.x_range(),
+            rect.bottom() - rect.height() * i as f32 / 4.,
+            Stroke::new(1., theme::STROKE),
+        );
+    }
+    let n = samples.len().min(1024);
+    if n >= 2 {
+        let points: Vec<_> = (0..n)
+            .map(|i| {
+                let v = samples[i * (samples.len() - 1) / (n - 1)];
+                pos2(
+                    rect.left() + rect.width() * i as f32 / (n - 1) as f32,
+                    rect.bottom() - 5. - v.clamp(0., 1.) * (rect.height() - 10.),
+                )
+            })
+            .collect();
+        p.add(egui::Shape::line(points, Stroke::new(2., color)));
+    }
+    p.hline(
+        rect.x_range(),
+        rect.bottom() - 4.,
+        Stroke::new(1.5, theme::TEXT_DIM.gamma_multiply(0.45)),
+    );
+    response
+}
+
+fn plot(ui: &mut Ui, samples: &[f32], height: f32, color: Color32) -> egui::Response {
+    let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 6., theme::BG);
@@ -388,22 +478,22 @@ fn plot(ui: &mut Ui, samples: &[f32], height: f32, color: Color32) {
         );
     }
     let n = samples.len().min(2048);
-    if n < 2 {
-        return;
+    if n >= 2 {
+        let points = (0..n)
+            .map(|i| {
+                let v = samples[i * (samples.len() - 1) / (n - 1)];
+                pos2(
+                    rect.left() + rect.width() * i as f32 / (n - 1) as f32,
+                    rect.center().y
+                        - if v.is_finite() {
+                            v.clamp(-1., 1.) * height * 0.46
+                        } else {
+                            0.
+                        },
+                )
+            })
+            .collect();
+        p.add(egui::Shape::line(points, Stroke::new(2., color)));
     }
-    let points = (0..n)
-        .map(|i| {
-            let v = samples[i * (samples.len() - 1) / (n - 1)];
-            pos2(
-                rect.left() + rect.width() * i as f32 / (n - 1) as f32,
-                rect.center().y
-                    - if v.is_finite() {
-                        v.clamp(-1., 1.) * height * 0.46
-                    } else {
-                        0.
-                    },
-            )
-        })
-        .collect();
-    p.add(egui::Shape::line(points, Stroke::new(2., color)));
+    response
 }

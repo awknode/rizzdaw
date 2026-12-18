@@ -1,0 +1,235 @@
+//! Host-neutral binding between a native Forge instrument slot and a local
+//! patch draft. Consumers keep document ownership, undo publication, print
+//! rendering and plugin gesture calls; this session only proves that edits
+//! still belong to the exact slot state that opened them.
+
+use super::{Draft, Request, Target};
+use rizz_core::{NativeInstrumentSlot, Track};
+use serde_json::Value;
+
+/// One open editor session for a typed native Forge instrument slot.
+///
+/// Native hosts should construct this after resolving track selection and an
+/// undo/project revision, render or mutate only `draft()`, and call
+/// [`SlotEditor::apply_request`] immediately before publishing their single
+/// undoable Apply. Cancel is local and must not create an undo entry. Plugin
+/// hosts can use the same identity checks around their consumer-owned stable
+/// parameter IDs, but keep `beginEdit`/`performEdit`/`endEdit` in the plugin
+/// adapter.
+pub struct SlotEditor {
+    draft: Draft,
+    original_patch_json: String,
+}
+
+impl std::fmt::Debug for SlotEditor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SlotEditor")
+            .field("target", &self.draft.target())
+            .field("dirty", &self.draft.dirty())
+            .finish_non_exhaustive()
+    }
+}
+
+impl SlotEditor {
+    /// Open the enabled typed native instrument on `track` at the host's
+    /// current undo/project revision.
+    pub fn open(track: &Track, revision: u64) -> Result<Self, String> {
+        let slot = enabled_slot(track)?;
+        let patch: Value = serde_json::from_str(&slot.patch_json)
+            .map_err(|e| format!("Invalid Forge patch: {e}"))?;
+        let draft = Draft::new(
+            Target {
+                track: track.id(),
+                slot: slot.id,
+                revision,
+            },
+            patch,
+        )?;
+        Ok(Self {
+            draft,
+            original_patch_json: slot.patch_json.clone(),
+        })
+    }
+
+    pub fn draft(&self) -> &Draft {
+        &self.draft
+    }
+
+    pub fn draft_mut(&mut self) -> &mut Draft {
+        &mut self.draft
+    }
+
+    /// Validate that `track` and `revision` still identify the exact state
+    /// that opened this editor. The exact patch string check is deliberately
+    /// conservative: any replacement of the slot must be accompanied by a new
+    /// host revision and a reopened editor.
+    pub fn validate(&self, track: &Track, revision: u64) -> Result<(), String> {
+        let target = self.draft.target();
+        if track.id() != target.track {
+            return Err("Forge editor target track mismatch".into());
+        }
+        if revision != target.revision {
+            return Err("Forge editor target revision is stale".into());
+        }
+        let slot = enabled_slot(track)?;
+        if slot.id != target.slot {
+            return Err("Forge editor target slot mismatch".into());
+        }
+        if slot.patch_json != self.original_patch_json {
+            return Err("Forge instrument patch changed outside the editor".into());
+        }
+        Ok(())
+    }
+
+    /// Return the validated host Apply request, or `None` for a clean draft.
+    /// This does not mutate the draft or host state. The consumer remains
+    /// responsible for canonical patch staging, print rendering, undo and
+    /// automation publication.
+    pub fn apply_request(&self, track: &Track, revision: u64) -> Result<Option<Request>, String> {
+        self.validate(track, revision)?;
+        Ok(self.draft.request())
+    }
+
+    /// Discard local edits. Cancellation never retargets or publishes.
+    pub fn cancel(&mut self) {
+        self.draft.cancel();
+    }
+}
+
+fn enabled_slot(track: &Track) -> Result<&NativeInstrumentSlot, String> {
+    let slot = track
+        .native_instrument()
+        .ok_or("Forge instrument is missing")?;
+    if !slot.enabled {
+        return Err("Forge instrument is disabled".into());
+    }
+    Ok(slot)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rizz_core::{DeviceId, Rgb, TrackId};
+    use serde_json::json;
+
+    fn fixture() -> Track {
+        let preset = rizz_dsp::forge::presets::find("Wobble 1/8T").unwrap();
+        Track::new(TrackId::new(), "Forge bass", Rgb::new(30, 180, 200)).with_native_instrument(
+            Some(NativeInstrumentSlot {
+                id: DeviceId::new(),
+                enabled: true,
+                patch_json: preset.patch_json(),
+            }),
+        )
+    }
+
+    #[test]
+    fn editor_binds_real_slot_state_and_cancel_is_lossless() {
+        let track = fixture();
+        let slot = track.native_instrument().unwrap().clone();
+        let mut editor = SlotEditor::open(&track, 41).unwrap();
+        assert_eq!(editor.draft().target().track, track.id());
+        assert_eq!(editor.draft().target().slot, slot.id);
+        assert_eq!(editor.draft().target().revision, 41);
+        assert_eq!(editor.draft().name(), "Wobble 1/8T");
+        assert!(editor.apply_request(&track, 41).unwrap().is_none());
+
+        editor.draft_mut().set_plain("osc1.pos", 0.625).unwrap();
+        editor
+            .draft_mut()
+            .set_plain("filter1.cutoff", 2400.)
+            .unwrap();
+        editor.draft_mut().set_plain("env1.attack", 0.08).unwrap();
+        assert!(editor.draft().dirty());
+        let request = editor.apply_request(&track, 41).unwrap().unwrap();
+        assert_eq!(request.target, editor.draft().target());
+        assert!(request.body["set"].get("osc1.pos").is_some());
+        assert!(request.body["set"].get("filter1.cutoff").is_some());
+        assert!(request.body["set"].get("env1.attack").is_some());
+
+        editor.cancel();
+        assert!(!editor.draft().dirty());
+        assert_eq!(
+            editor.draft().patch(),
+            &serde_json::from_str::<Value>(&slot.patch_json).unwrap()
+        );
+        assert!(editor.apply_request(&track, 41).unwrap().is_none());
+    }
+
+    #[test]
+    fn apply_rejects_stale_target_revision_slot_or_patch_before_use() {
+        let track = fixture();
+        let mut editor = SlotEditor::open(&track, 7).unwrap();
+        editor.draft_mut().set_plain("osc1.pos", 0.875).unwrap();
+        assert!(editor.draft().dirty());
+
+        let wrong_track = Track::new(TrackId::new(), "Other", Rgb::new(1, 2, 3))
+            .with_native_instrument(track.native_instrument().cloned());
+        assert!(
+            editor
+                .apply_request(&wrong_track, 7)
+                .unwrap_err()
+                .contains("track")
+        );
+        assert!(
+            editor
+                .apply_request(&track, 8)
+                .unwrap_err()
+                .contains("revision")
+        );
+
+        let wrong_slot = track
+            .clone()
+            .with_native_instrument(Some(NativeInstrumentSlot {
+                id: DeviceId::new(),
+                ..track.native_instrument().unwrap().clone()
+            }));
+        assert!(
+            editor
+                .apply_request(&wrong_slot, 7)
+                .unwrap_err()
+                .contains("slot")
+        );
+
+        let mut changed = track.native_instrument().unwrap().clone();
+        changed.patch_json = json!({"version":1,"set":{"osc1.pos":0.25}}).to_string();
+        let changed = track.clone().with_native_instrument(Some(changed));
+        assert!(
+            editor
+                .apply_request(&changed, 7)
+                .unwrap_err()
+                .contains("patch changed")
+        );
+        assert!(editor.draft().dirty());
+    }
+
+    #[test]
+    fn open_rejects_missing_disabled_or_malformed_slot_state() {
+        let missing = Track::new(TrackId::new(), "Audio", Rgb::new(1, 2, 3));
+        assert!(
+            SlotEditor::open(&missing, 1)
+                .unwrap_err()
+                .contains("missing")
+        );
+
+        let mut slot = fixture().native_instrument().unwrap().clone();
+        slot.enabled = false;
+        let disabled = missing.clone().with_native_instrument(Some(slot));
+        assert!(
+            SlotEditor::open(&disabled, 1)
+                .unwrap_err()
+                .contains("disabled")
+        );
+
+        let malformed = missing.with_native_instrument(Some(NativeInstrumentSlot {
+            id: DeviceId::new(),
+            enabled: true,
+            patch_json: "not json".into(),
+        }));
+        assert!(
+            SlotEditor::open(&malformed, 1)
+                .unwrap_err()
+                .contains("Invalid Forge patch")
+        );
+    }
+}

@@ -1,26 +1,29 @@
 //! Independent Forge editor harness.
 //!
 //! ```text
-//! cargo run -p rizz-ui --example forge_editor
+//! cargo run --locked -p rizz-ui --example forge_editor
 //! ```
 //!
-//! This is a host-independent editing harness. Apply/Cancel requests are
-//! captured and displayed locally; project ownership, undo and host automation
-//! gestures intentionally remain outside it.
+//! The harness opens an enabled `NativeInstrumentSlot` through `SlotEditor`.
+//! Apply validates the exact track/slot/revision before replacing this local
+//! example slot; Cancel is lossless. Project ownership, undo and host
+//! automation gestures intentionally remain consumer responsibilities.
 
 use eframe::egui;
-use rizz_core::{DeviceId, TrackId};
+use rizz_core::{DeviceId, NativeInstrumentSlot, Rgb, Track, TrackId};
 use rizz_dsp::forge::{presets, recipes};
 use rizz_ui::{
     theme,
-    views::forge::{Editor, scalar_slider},
-    vm::forge::{Action, Draft, Inputs, Mapping, Preset, Target, analysis::Frames},
+    views::forge::Editor,
+    vm::forge::{Action, Inputs, Mapping, Preset, analysis::Frames, editor::SlotEditor},
 };
 use serde_json::Value;
 
 struct App {
     editor: Editor,
-    draft: Draft,
+    session: SlotEditor,
+    track: Track,
+    revision: u64,
     presets: Vec<Preset>,
     mappings: Vec<Mapping>,
     frames: Option<Frames>,
@@ -57,33 +60,73 @@ impl App {
             .iter()
             .map(preset)
             .collect::<Result<Vec<_>, _>>()?;
-        let initial = presets
+        let initial_factory = presets::ALL
             .iter()
             .find(|p| p.name == "Wobble 1/8T")
-            .or_else(|| presets.first())
+            .or_else(|| presets::ALL.first())
             .ok_or("No factory Forge presets")?;
-        let draft = Draft::new(
-            Target {
-                track: TrackId::new(),
-                slot: DeviceId::new(),
-                revision: 1,
-            },
-            initial.patch.clone(),
-        )?;
+        let initial = presets
+            .iter()
+            .find(|p| p.name == initial_factory.name)
+            .ok_or("Factory Forge preset failed to convert")?;
+        let track = Track::new(
+            TrackId::new(),
+            "Forge vertical slice",
+            Rgb::new(30, 180, 200),
+        )
+        .with_native_instrument(Some(NativeInstrumentSlot {
+            id: DeviceId::new(),
+            enabled: true,
+            patch_json: initial_factory.patch_json(),
+        }));
+        let revision = 1;
+        let session = SlotEditor::open(&track, revision)?;
         Ok(Self {
             editor: Editor::default(),
             mappings: initial.mappings.clone(),
-            draft,
+            session,
+            track,
+            revision,
             presets,
             frames: None,
             frame_position: None,
             waveform: Vec::new(),
-            notice: "Harness only · Apply is captured, not published".into(),
+            notice: "Native slot harness · Apply updates local instrument state".into(),
         })
     }
 
+    fn install_applied_draft(&mut self) -> Result<String, String> {
+        let Some(request) = self.session.apply_request(&self.track, self.revision)? else {
+            return Ok("Forge patch already current".into());
+        };
+        // Harness-only installation: the draft already contains the complete
+        // validated v1 patch. Production consumers must instead hand
+        // `request.body` and `request.replace` to their canonical patch
+        // staging/rendering path so undo and media verification stay atomic.
+        let patch_json = serde_json::to_string(self.session.draft().patch())
+            .map_err(|e| format!("Encode Forge patch: {e}"))?;
+        if patch_json.len() > NativeInstrumentSlot::MAX_PATCH_BYTES {
+            return Err("Forge patch exceeds 128 KiB".into());
+        }
+        let mut slot = self
+            .track
+            .native_instrument()
+            .ok_or("Forge instrument is missing")?
+            .clone();
+        slot.patch_json = patch_json;
+        self.track = self.track.clone().with_native_instrument(Some(slot));
+        self.revision += 1;
+        self.session = SlotEditor::open(&self.track, self.revision)?;
+        Ok(format!(
+            "Applied {} at revision {} · replace={}",
+            request.last_touched.unwrap_or("preset"),
+            self.revision,
+            request.replace
+        ))
+    }
+
     fn update_waveform(&mut self) {
-        let table = self.draft.value("osc1.table");
+        let table = self.session.draft().value("osc1.table");
         let Some(recipe) = table
             .as_ref()
             .and_then(Value::as_str)
@@ -96,7 +139,7 @@ impl App {
             self.frames = Some(Frames::build(recipe));
             self.frame_position = None;
         }
-        let position = self.draft.plain("osc1.pos").unwrap_or_default() as f32;
+        let position = self.session.draft().plain("osc1.pos").unwrap_or_default() as f32;
         if self.frame_position != Some(position)
             && let Some(frames) = &self.frames
         {
@@ -113,37 +156,22 @@ impl eframe::App for App {
             ui.colored_label(theme::TEXT_DIM, &self.notice);
         });
         ui.separator();
-        let mut control_error = None;
-        egui::Frame::new()
-            .fill(theme::PANEL)
-            .stroke(egui::Stroke::new(1., theme::STROKE))
-            .corner_radius(9)
-            .inner_margin(10)
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.colored_label(theme::signal::AQUA, "SHARED CONTROL · OSC 1 POSITION");
-                if let Some(outcome) = scalar_slider(ui, &mut self.draft, "osc1.pos", "Position") {
-                    control_error = outcome.error;
-                }
-            });
-        if let Some(error) = control_error {
-            self.notice = error;
+        if let Err(error) = self.session.validate(&self.track, self.revision) {
+            self.notice = format!("Editor source invalidated: {error}");
+            return;
         }
-        ui.separator();
         let inputs = Inputs {
             presets: &self.presets,
             waveform: &self.waveform,
             mappings: &self.mappings,
         };
-        if let Some(action) = self.editor.show(ui, &mut self.draft, inputs) {
+        if let Some(action) = self.editor.show(ui, self.session.draft_mut(), inputs) {
             self.notice = match action {
-                Action::Apply(request) => format!(
-                    "Captured Apply for {} · {} · replace={}",
-                    request.target.slot,
-                    request.last_touched.unwrap_or("no parameter"),
-                    request.replace
-                ),
-                Action::Cancel => "Captured Cancel · local draft reset".into(),
+                Action::Apply(_) => match self.install_applied_draft() {
+                    Ok(message) => message,
+                    Err(error) => format!("Apply rejected before host mutation: {error}"),
+                },
+                Action::Cancel => "Cancelled · native slot unchanged".into(),
             };
         }
     }

@@ -210,6 +210,8 @@ impl Editor {
                 }
             });
             let prefix = format!("env{}", self.env + 1);
+            let color = [AQUA, LILAC, theme::WARNING][self.env];
+            self.envelope_plot(ui, d, self.env + 1, 112., color);
             self.control(ui, d, &format!("{prefix}.retrigger"), "Retrigger");
             for row in [
                 &[

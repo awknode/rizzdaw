@@ -54,7 +54,7 @@ fn forge_editor_pages_1280x720() {
             (editor, draft),
         );
     for (page, file) in [
-        (Page::Simple, "simple"),
+        (Page::Instrument, "instrument"),
         (Page::Oscillators, "oscillators"),
         (Page::Filter, "filter"),
         (Page::Mod, "mod"),
@@ -345,9 +345,13 @@ fn full_bank_search_and_page_switches_keep_controls_reachable() {
             let rect = h.get_by_label(label).rect();
             assert!(rect.right() <= width, "{label}: {rect:?}");
             if width == 1280. {
-                assert!(rect.bottom() < 720., "{label}: {rect:?}");
+                assert!(rect.left() < width, "{label}: {rect:?}");
             }
         }
+        let macro_node = h.get_by_label("Macro 8 · macro8").accesskit_node();
+        assert_eq!(macro_node.min_numeric_value(), Some(0.));
+        assert_eq!(macro_node.max_numeric_value(), Some(1.));
+        assert!((macro_node.numeric_value_step().unwrap() - 0.02).abs() < 1e-6);
         h.get_by_label("Find preset").click();
         h.run_steps(2);
         h.event(egui::Event::Text("study 128".into()));
@@ -357,12 +361,94 @@ fn full_bank_search_and_page_switches_keep_controls_reachable() {
         h.get_by_label("Study 128").click();
         h.run_steps(3);
         assert_eq!(h.state().1.name(), "Study 128");
-        for page in ["Oscillators", "Filter", "Mod", "Simple"] {
+        for page in ["Oscillators", "Filter", "Mod", "Instrument"] {
             h.get_by_label(page).click();
             h.run_steps(3);
             assert_eq!(h.state().1.patch()["set"], original["set"]);
             assert_eq!(h.state().1.request().unwrap().grit, None);
         }
+    }
+}
+
+#[test]
+fn instrument_overview_connects_oscillator_filter_envelope_and_keyboard() {
+    let waveform = [0., 0.8, 0.2, -0.7, -0.1];
+    let draft = fixture();
+    let presets = bank(&draft);
+    let mut h = Harness::builder()
+        .with_size(vec2(1120., 900.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        waveform: &waveform,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    for label in [
+        "Choose preset",
+        "Wavetable · osc1.table",
+        "Position · osc1.pos",
+        "Cutoff · filter1.cutoff",
+        "Attack · env1.attack",
+        "Oscillator 1 waveform preview",
+        "Filter 1 frequency response",
+        "Envelope 1 preview",
+    ] {
+        h.get_by_label(label);
+    }
+
+    let position = "Position · osc1.pos";
+    h.get_by_label(position).focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch()["set"]["osc1.pos"], json!(0.51));
+
+    let filter = h.state().0.sound.filters[0].as_ref().unwrap().1.clone();
+    let envelope = h.state().0.sound.envelopes[0].as_ref().unwrap().1.clone();
+    h.state_mut().1.set_plain("filter1.cutoff", 4000.).unwrap();
+    h.state_mut().1.set_plain("env1.attack", 1.5).unwrap();
+    h.run_steps(3);
+    assert_ne!(h.state().0.sound.filters[0].as_ref().unwrap().1, filter);
+    assert_ne!(h.state().0.sound.envelopes[0].as_ref().unwrap().1, envelope);
+}
+
+#[test]
+fn instrument_overview_keyboard_step_is_width_independent() {
+    for width in [440., 1120.] {
+        let waveform = [0., 1., -1., 0.];
+        let mut h = Harness::builder()
+            .with_size(vec2(width, 1100.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                move |ui, (e, d): &mut (Editor, Draft)| {
+                    e.show(
+                        ui,
+                        d,
+                        Inputs {
+                            waveform: &waveform,
+                            ..Inputs::default()
+                        },
+                    );
+                },
+                (Editor::default(), fixture()),
+            );
+        h.run_steps(4);
+        let label = "Position · osc1.pos";
+        h.get_by_label(label).focus();
+        h.run_steps(2);
+        h.key_press(egui::Key::ArrowRight);
+        h.run_steps(3);
+        assert_eq!(h.state().1.patch()["set"]["osc1.pos"], json!(0.51));
     }
 }
 
