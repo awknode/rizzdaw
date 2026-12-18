@@ -675,6 +675,36 @@ fn oscillators_page_exposes_voice_and_routing_controls() {
 }
 
 #[test]
+fn instrument_overview_modulation_card_is_visible_and_navigates() {
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 720.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d, mappings): &mut (Editor, Draft, Vec<Mapping>)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        mappings,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), fixture(), mappings()),
+        );
+    h.run_steps(4);
+    assert_eq!(h.query_all_by_label("lfo1 overview waveform").count(), 1);
+    assert!(
+        h.query_all_by_label_contains("→ filter1.cutoff").count() > 0,
+        "route destination row missing"
+    );
+    h.get_by_label("Edit modulation").click();
+    h.run_steps(3);
+    assert_eq!(h.state().0.page, Page::Mod);
+    assert_eq!(h.query_all_by_label("lfo1 waveform preview").count(), 1);
+}
+
+#[test]
 fn detailed_filter_knob_uses_canonical_normalized_contract() {
     let mut h = Harness::builder()
         .with_size(vec2(1280., 900.))

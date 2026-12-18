@@ -1,10 +1,12 @@
 //! V10: immediate-mode projection of the local patch, with no document writes.
 use crate::vm::forge::{
     Mapping, WOBBLE_RATES,
+    analysis::LfoShape,
     browser::{PresetBrowseKey, PresetBrowser},
     control as forge_control,
     envelope::{EnvelopeDrag, EnvelopeHandle},
     filter::FilterDrag,
+    modulation::destinations,
 };
 use crate::{
     theme::{
@@ -223,6 +225,99 @@ impl Editor {
         ui.colored_label(theme::TEXT_DIM, "Canonical DSP preview · 0.25 s hold");
     }
 
+    fn modulation_overview_card(&mut self, ui: &mut Ui, draft: &mut Draft) {
+        card(ui, "MODULATION  /  ROUTES", |ui| {
+            let wide = ui.available_width() >= 860.;
+            let body = |ui: &mut Ui, editor: &mut Editor| {
+                let mut rows: Vec<_> = destinations()
+                    .iter()
+                    .flat_map(|descriptor| draft.routes_to(descriptor.key))
+                    .collect();
+                rows.sort_by_key(|row| row.slot);
+                rows.dedup_by_key(|row| row.slot);
+                if rows.is_empty() {
+                    ui.colored_label(theme::TEXT_DIM, "No active modulation routes");
+                } else {
+                    egui::Grid::new(ui.scope_id().with("modulation-routes"))
+                        .num_columns(4)
+                        .spacing(vec2(14., 6.))
+                        .show(ui, |ui| {
+                            for row in rows.iter().take(8) {
+                                ui.colored_label(AQUA, format!("{:02}", row.slot));
+                                let source = row.via.map_or_else(
+                                    || row.source.to_owned(),
+                                    |via| format!("{} via {via}", row.source),
+                                );
+                                ui.label(source);
+                                ui.label(format!("→ {}", row.destination));
+                                let mut depth = feedback_depth(row);
+                                if row.depth >= 0. && !depth.starts_with('+') {
+                                    depth = format!("+{depth}");
+                                }
+                                ui.colored_label(LILAC, depth);
+                                ui.end_row();
+                            }
+                        });
+                    if rows.len() > 8 {
+                        ui.colored_label(
+                            theme::TEXT_DIM,
+                            format!("+ {} more routes", rows.len() - 8),
+                        );
+                    }
+                }
+                if describe(
+                    ui.button("Edit modulation"),
+                    "Edit modulation",
+                    "Open the full modulation matrix and LFO editor.",
+                )
+                .clicked()
+                {
+                    editor.page = Page::Mod;
+                }
+            };
+            let lfo = |ui: &mut Ui, editor: &mut Editor| {
+                ui.horizontal_wrapped(|ui| {
+                    for i in 0..4 {
+                        ui.selectable_value(&mut editor.lfo, i, format!("LFO {}", i + 1));
+                    }
+                });
+                let number = editor.lfo + 1;
+                let source = format!("lfo{number}");
+                if let Some(shape) = LfoShape::read(draft, number) {
+                    if let Some(samples) = shape.waveform(160) {
+                        describe(
+                            plot(ui, &samples, 54., AQUA),
+                            &format!("{source} overview waveform"),
+                            "Canonical modulation waveform preview at 120 BPM.",
+                        );
+                        if shape.has_gate_motion()
+                            && let Some(gate) = shape.gate(96)
+                        {
+                            describe(
+                                plot_positive(ui, &gate, 14., LILAC),
+                                &format!("{source} overview delay and fade"),
+                                "Canonical modulation activation depth, including delay and fade.",
+                            );
+                        }
+                    } else {
+                        ui.colored_label(theme::TEXT_DIM, "Rate pattern active — see Mod page");
+                    }
+                }
+                source_feedback(ui, draft, &source);
+            };
+            if wide {
+                ui.columns(2, |cols| {
+                    body(&mut cols[0], self);
+                    lfo(&mut cols[1], self);
+                });
+            } else {
+                body(ui, self);
+                ui.separator();
+                lfo(ui, self);
+            }
+        });
+    }
+
     fn instrument_overview(&mut self, ui: &mut Ui, draft: &mut Draft, waveform: &[f32]) {
         card(ui, "INSTRUMENT  /  OSC · FILTER · ENV", |ui| {
             if ui.available_width() >= 960. {
@@ -322,15 +417,17 @@ impl Editor {
         self.instrument_overview(ui, draft, inputs.waveform);
         let macros = draft.mappings(inputs.mappings).to_vec();
         if !macros.is_empty() && ui.available_width() >= 1100. {
-            ui.columns(2, |cols| {
+            ui.columns(3, |cols| {
                 self.performance_card(&mut cols[0], draft, &macros);
                 self.macro_matrix_card(&mut cols[1], draft);
+                self.modulation_overview_card(&mut cols[2], draft);
             });
         } else {
             if !macros.is_empty() {
                 self.performance_card(ui, draft, &macros);
             }
             self.macro_matrix_card(ui, draft);
+            self.modulation_overview_card(ui, draft);
         }
     }
 

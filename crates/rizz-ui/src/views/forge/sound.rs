@@ -451,9 +451,9 @@ impl Editor {
         if let Some(frames) = cache.as_ref().filter(|f| f.name == recipe.name) {
             let touch_active = ui.input(|input| input.any_touches());
             let plot_response = if touch_active {
-                plot(ui, &frames.samples(x), 84., color)
+                plot(ui, &frames.samples(x), 120., color)
             } else {
-                plot_interactive(ui, &frames.samples(x), 84., color)
+                plot_interactive(ui, &frames.samples(x), 120., color)
                     .on_hover_cursor(egui::CursorIcon::Grab)
             };
             let help = if touch_active {
@@ -473,7 +473,7 @@ impl Editor {
                 *worker = Some(std::thread::spawn(move || Frames::build(recipe)));
             }
             ui.add_sized(
-                [ui.available_width(), 84.],
+                [ui.available_width(), 120.],
                 egui::Label::new("Preparing table…"),
             );
             ui.ctx()
