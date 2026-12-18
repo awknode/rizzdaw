@@ -245,6 +245,9 @@ mod x11 {
     }
 
     const POLLIN: i16 = 1;
+    const POLLERR: i16 = 8;
+    const POLLHUP: i16 = 16;
+    const POLLNVAL: i16 = 32;
 
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -480,8 +483,14 @@ mod x11 {
                         events: POLLIN,
                         revents: 0,
                     };
-                    unsafe {
-                        poll(&mut descriptor, 1, 20);
+                    let status = unsafe { poll(&mut descriptor, 1, 20) };
+                    if status > 0
+                        && descriptor.revents & (POLLERR | POLLHUP | POLLNVAL) != 0
+                    {
+                        break;
+                    }
+                    if status < 0 {
+                        std::thread::sleep(Duration::from_millis(2));
                     }
                 } else {
                     std::thread::sleep(Duration::from_millis(2));
