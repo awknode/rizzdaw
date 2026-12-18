@@ -80,6 +80,57 @@ Callback allocation guard active. No adapter ABI or plugin transport clock
 change. Result index SHA-256
 `93dc9901e571c50363ee980f3ba7d88a20ce99350d94539904eeaf64d32b815b`.
 
+### Maintenance integration review
+
+[Windows independently passed](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823661963)
+the exact PDC branch (two focused, 408 engine / four ignored). Recommend
+review for the first maintenance integration after 0.9.1. No project schema
+or DSP formula change. `automation::bind` retains original tick anchors only
+for delayed lanes; source-map resolution reuses the existing historical clock.
+When a previously untimed plan first needs this history, its position history
+charge increases from N to 2N units, shared across inserts, not per lane.
+`plan.rs` still charges this against `1 << 23` stereo frames before allocation.
+The 4,353-frame fixture needs 34,824 additional bytes of raw tempo samples,
+excluding page headers and the worker's tick copies. Near-budget plans may
+now be refused: measure that boundary before inclusion, without increasing the
+limit. Recheck playback after two rapid edits on the integrated revision.
+
+### Routed seek/loop extension
+
+`bfa0411fb01778e4599f104614a1bdf88b0a7ba1` tree
+`555bcde3a96ef5696954a7ae102a89f3869c9823` adds a sample-grid oracle for
+44.1, 48 and 96 kHz × 64/127/511/4096 frames × two bar origins. A queued
+seek enters a nine-tick loop straddling a beat. Independent expected offsets
+are 161/175/350 frames and periods 207/225/450 frames. Across 24 cases
+and 1,560 wraps both channels hit every expected pulse, with zero samples
+elsewhere, correct stop return and subsequent silence under allocation guards.
+Linux `cargo test --locked -p rizz-engine --test musical_session -- --test-threads=1 --nocapture`:
+3 passed, 1 extended diagnostic ignored. Targeted Clippy and engine fmt passed.
+Index `0160fbc49391f54c1599ec429ab60408fbc68cdd99a7367747150db599f4f0d6`.
+The earlier [Windows corpus run](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823718246)
+and [64-bar run](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823786022)
+cover `12787b1f` only.
+
+### Polyphonic loop and post-release seek
+
+`61b9dcbd7ff7568531c6ee61219293e3bf22fec8`, tree
+`2008e34bf939634ea8596408137ced86d73894dd`. Two Forge layers enter a held
+chord at tick 1660, wrap across the second attack and jump beyond both
+releases to tick 3550. The dry signal clears exactly. With the Shaper, the
+44.1 kHz residual decays from −0.00001339092 at frame 3072 to −0.00000311755
+at 4095. All 1024 tail samples match the documented 10 Hz DC blocker to
+0.1% relative plus 1e-9 absolute tolerance. Both paths match bitwise across
+64, 511 and 4096 frames independently at 44.1 and 48 kHz. Callback allocation
+guards passed. The initial silence-only oracle `12843015` incorrectly counted
+this filter decay as a stuck note; `498badc5` passed audio but failed lint.
+No DSP modification was indicated.
+
+Final Linux run: same session command as above, 4 passed, 1 ignored;
+`cargo clippy --locked -p rizz-engine --test musical_session -- -D warnings`
+and `cargo fmt --check -p rizz-engine` passed. Index
+`0dcbb3e0468574f5667b1396773cb6cbc648edf4a2e61e4e8ae428e9d2c9bac9`.
+After desktop gates, use this single cumulative pin for both new tests.
+
 ## Pressure Lock and MIDI
 
 Preserve the original seed-7 F minor project, authored 64 bars and both J2

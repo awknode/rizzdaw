@@ -41,7 +41,9 @@ below are not requests to build unpublished commits.
 | Purpose | Branch or tag | Revision |
 | --- | --- | --- |
 | Compatibility control | `v0.9.0` | `745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8` |
-| [Private RC3 under verification](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821762553) | `task/091-integration` | `ade891149c697030cdfde09803f814e01df3aea9` |
+| [RC3 historical baseline](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821762553) | `task/091-integration` | `ade891149c697030cdfde09803f814e01df3aea9` |
+| [Notice-only RC4](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826860057) | `task/091-rc4` | `224433d142784d24113506c2a4642c6c9ab6083d` |
+| [Usability evaluation R2](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826775621) | `task/091x-usability-sprint` | `2b926ee5f8699d7d42e6daf141820161f1634162` |
 | [Published Linux gate][preview] | `preview/next-level-nl1` | `405340f3e6e8101263a3b70c8591ad6bb5bd4bd8` |
 | [Claimed Windows Rune baseline][rune] | `task/windows-rune-nl1` | `df0d39e4c9ae7bb1f5e9a11b1ce319fc20625e7d` |
 | [Later Rune chrome][chrome] | `task/windows-rune-nl1` | `a34b131601e7d384f45b0fe64a25f3b8f5f505a0` |
@@ -49,7 +51,8 @@ below are not requests to build unpublished commits.
 | [Standalone adapter timing baseline](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7820380464) | `task/forge-plugin` | `2085d9b4b25cd91577457213501baaffb688c49e` |
 
 Windows selected Rune with egui fallback for RC3. Keep the usability sprint
-on `task/091x-usability-sprint` until the owner decides its landing version.
+on `task/091x-usability-sprint` until independent acceptance. Windows owns
+composition and publication decisions under the owner's authorization.
 Linux preview's 43 stages and [earlier Windows GPU differences][gpu] are
 historical. Use only the exact candidate's receipts for release decisions. Preserve
 reference images, historical renders, routing v1, Inspire and saved projects.
