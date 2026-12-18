@@ -3,8 +3,9 @@ use super::describe;
 use crate::vm::forge::{
     Draft,
     control::{self, Gesture, Role, ScalarControl},
+    modulation::ModulationTravel,
 };
-use egui::{DragValue, Event, EventFilter, Key, PointerButton, Response, Slider, Ui};
+use egui::{DragValue, Event, EventFilter, Key, PointerButton, Response, Slider, Ui, pos2};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ScalarChange {
@@ -124,6 +125,18 @@ pub fn scalar_slider(
     key: &str,
     caption: &str,
 ) -> Option<ScalarOutcome> {
+    scalar_slider_with_travel(ui, draft, key, caption, None)
+}
+
+/// Render [`scalar_slider`] with optional canonical normalized modulation
+/// travel bounds painted as a noninteractive strip across the rail.
+pub fn scalar_slider_with_travel(
+    ui: &mut Ui,
+    draft: &mut Draft,
+    key: &str,
+    caption: &str,
+    travel: Option<ModulationTravel>,
+) -> Option<ScalarOutcome> {
     let control = ScalarControl::bind(draft, key)?;
     if control.role() != Role::Slider {
         return None;
@@ -167,12 +180,38 @@ pub fn scalar_slider(
     ui.spacing_mut().slider_width = previous_width;
 
     let (rail_response, value_response, caption_response) = inner.inner;
-    let help = control.accessibility_help();
+    let static_help = control.accessibility_help();
+    let travel_help;
+    let help = if let Some(travel) = travel {
+        travel_help = format!(
+            "{} Potential modulation travel spans {:.0}%–{:.0}% of normalized control travel around a {:.0}% base; it is a static depth bound, not live playback.",
+            static_help,
+            travel.low * 100.,
+            travel.high * 100.,
+            travel.base * 100.,
+        );
+        travel_help.as_str()
+    } else {
+        static_help
+    };
     let rail_response = describe(rail_response, &control.accessibility_label(caption), help);
     ui.ctx()
         .accesskit_node_builder(rail_response.id, |builder| {
             builder.set_numeric_value_step(control.normalized_step());
         });
+    if let Some(travel) = travel {
+        let rect = rail_response.rect.shrink2(egui::vec2(3., 0.));
+        let x = |position: f64| rect.left() + rect.width() * position.clamp(0., 1.) as f32;
+        let y = rect.bottom() - 2.5;
+        let painter = ui.painter();
+        if travel.high - travel.low > f64::EPSILON {
+            painter.line_segment(
+                [pos2(x(travel.low), y), pos2(x(travel.high), y)],
+                egui::Stroke::new(3., crate::theme::signal::LILAC.gamma_multiply(0.62)),
+            );
+        }
+        painter.circle_filled(pos2(x(travel.base), y), 2.2, egui::Color32::WHITE);
+    }
     let value_response = describe(
         value_response,
         &format!("{caption} value · {}", control.key()),

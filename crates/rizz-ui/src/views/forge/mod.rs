@@ -23,7 +23,7 @@ use serde_json::json;
 mod modulation;
 mod scalar;
 mod sound;
-pub use scalar::{ScalarChange, ScalarOutcome, scalar_slider};
+pub use scalar::{ScalarChange, ScalarOutcome, scalar_slider, scalar_slider_with_travel};
 #[cfg(test)]
 mod tests;
 
@@ -164,7 +164,8 @@ impl Editor {
     }
 
     fn shared_scalar(&mut self, ui: &mut Ui, draft: &mut Draft, key: &str, caption: &str) {
-        if let Some(outcome) = scalar_slider(ui, draft, key, caption)
+        let travel = draft.modulation_travel(key);
+        if let Some(outcome) = scalar_slider_with_travel(ui, draft, key, caption, travel)
             && let Some(error) = outcome.error
         {
             self.error = Some(error);
@@ -547,6 +548,11 @@ impl Editor {
                         "%" => ParamUnit::Percent,
                         _ => ParamUnit::None,
                     };
+                    let modulation_travel = if mapping.is_none() {
+                        draft.modulation_travel(key)
+                    } else {
+                        None
+                    };
                     let response = ui.add(
                         Knob::new(&mut x, 0.0..=1.0, &label)
                             .caption(caption)
@@ -555,6 +561,9 @@ impl Editor {
                             .step_size(control.normalized_step() as f32)
                             .unit(unit)
                             .bipolar(d.min < 0.)
+                            .travel(modulation_travel.map(|travel| {
+                                [travel.low as f32, travel.base as f32, travel.high as f32]
+                            }))
                             .exact_entry_value(move |v| {
                                 if let Some(max) = performance_max {
                                     f64::from(v) * f64::from(max)
@@ -585,12 +594,23 @@ impl Editor {
                                 })
                             }),
                     );
-                    let detail = match (key, mapping.map(|m| m.label.as_str())) {
-                        ("filter1.drive", Some("Grit")) => "Grit also sets the enabled Shaper if present. Unlink to keep only filter drive.",
-                        ("filter1.drive", None) => "Editing Drive directly unlinks Grit from the Shaper.",
-                        _ => "",
+                    let mut detail = match (key, mapping.map(|m| m.label.as_str())) {
+                        ("filter1.drive", Some("Grit")) => "Grit also sets the enabled Shaper if present. Unlink to keep only filter drive.".to_owned(),
+                        ("filter1.drive", None) => "Editing Drive directly unlinks Grit from the Shaper.".to_owned(),
+                        _ => String::new(),
                     };
-                    if describe(response, &label, &registry_help(key, detail)).changed() {
+                    if let Some(travel) = modulation_travel {
+                        if !detail.is_empty() {
+                            detail.push(' ');
+                        }
+                        detail.push_str(&format!(
+                            "Potential modulation travel spans {:.0}%–{:.0}% of normalized control travel around a {:.0}% base; it is a static depth bound, not live playback.",
+                            travel.low * 100.,
+                            travel.high * 100.,
+                            travel.base * 100.,
+                        ));
+                    }
+                    if describe(response, &label, &registry_help(key, &detail)).changed() {
                         self.error = match performance {
                             Some(m) => {
                                 let max = f64::from(m.performance_max().unwrap_or_default());

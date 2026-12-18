@@ -705,6 +705,39 @@ fn instrument_overview_modulation_card_is_visible_and_navigates() {
 }
 
 #[test]
+fn modulation_travel_is_exposed_on_routed_scalar_controls() {
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 720.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (Editor::default(), fixture()),
+        );
+    h.run_steps(4);
+    let slider = h.get_by_label("Cutoff · filter1.cutoff");
+    let help = slider.accesskit_node().description().unwrap();
+    assert!(
+        help.contains("Potential modulation travel spans 21%–85%"),
+        "{help}"
+    );
+    assert!(
+        help.contains("static depth bound, not live playback"),
+        "{help}"
+    );
+
+    h.state_mut().0.page = Page::Filter;
+    h.run_steps(4);
+    let knob = h.get_by_label("Cutoff · filter1.cutoff");
+    let help = knob.accesskit_node().description().unwrap();
+    assert!(
+        help.contains("Potential modulation travel spans 21%–85%"),
+        "{help}"
+    );
+}
+
+#[test]
 fn detailed_filter_knob_uses_canonical_normalized_contract() {
     let mut h = Harness::builder()
         .with_size(vec2(1280., 900.))
