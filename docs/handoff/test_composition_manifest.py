@@ -272,7 +272,7 @@ def main():
         valid = valid_manifest()
         valid["inputs"][4]["revision"] = "3333333333333333333333333333333333333333"
         valid["inputs"][4]["tree"] = "4444444444444444444444444444444444444444"
-        valid["composition"]["overlay_witness"]["checker_revision"] = "6e0dcf74962b4d1f542158fbfc4ac8b874fa767e"
+        valid["composition"]["overlay_witness"]["checker_revision"] = "23ca8cd44ab9edddb1097e459dcffd70b8cd0532"
         valid["composition"]["overlay_witness"]["command"] = (
             f"python3 -B docs/handoff/check_091_overlay.py {ZERO40} {ONE40} --r4-inputs "
             "--location-successor 3333333333333333333333333333333333333333 4444444444444444444444444444444444444444"
@@ -306,7 +306,7 @@ def main():
         invalid = valid_manifest()
         invalid["inputs"][4]["revision"] = "3333333333333333333333333333333333333333"
         invalid["inputs"][4]["tree"] = "4444444444444444444444444444444444444444"
-        invalid["composition"]["overlay_witness"]["checker_revision"] = "6e0dcf74962b4d1f542158fbfc4ac8b874fa767e"
+        invalid["composition"]["overlay_witness"]["checker_revision"] = "23ca8cd44ab9edddb1097e459dcffd70b8cd0532"
         result, report = run(invalid, tmp, "missing-location-successor-overlay-args", [
             "--expected-template-location-input", "3333333333333333333333333333333333333333",
             "--expected-template-location-tree", "4444444444444444444444444444444444444444",
@@ -327,7 +327,7 @@ def main():
         })
         valid["inputs"].append(device_row)
         valid["composition"]["integration_order"].append("device-memory")
-        valid["composition"]["overlay_witness"]["checker_revision"] = "6e0dcf74962b4d1f542158fbfc4ac8b874fa767e"
+        valid["composition"]["overlay_witness"]["checker_revision"] = "23ca8cd44ab9edddb1097e459dcffd70b8cd0532"
         valid["composition"]["overlay_witness"]["command"] = (
             f"python3 -B docs/handoff/check_091_overlay.py {ZERO40} {ONE40} --r4-inputs "
             "--location-successor 3333333333333333333333333333333333333333 4444444444444444444444444444444444444444 "
@@ -344,7 +344,7 @@ def main():
         invalid = valid_manifest()
         invalid["inputs"][4]["revision"] = "3333333333333333333333333333333333333333"
         invalid["inputs"][4]["tree"] = "4444444444444444444444444444444444444444"
-        invalid["composition"]["overlay_witness"]["checker_revision"] = "6e0dcf74962b4d1f542158fbfc4ac8b874fa767e"
+        invalid["composition"]["overlay_witness"]["checker_revision"] = "23ca8cd44ab9edddb1097e459dcffd70b8cd0532"
         invalid["composition"]["overlay_witness"]["command"] = (
             f"python3 -B docs/handoff/check_091_overlay.py {ZERO40} {ONE40} --r4-inputs "
             "--location-successor 3333333333333333333333333333333333333333 4444444444444444444444444444444444444444"
@@ -371,10 +371,11 @@ def main():
         })
         valid["inputs"].append(menu_row)
         valid["composition"]["integration_order"].append("menu-hint-align")
-        valid["composition"]["overlay_witness"]["checker_revision"] = "6e0dcf74962b4d1f542158fbfc4ac8b874fa767e"
+        valid["composition"]["overlay_witness"]["checker_revision"] = "23ca8cd44ab9edddb1097e459dcffd70b8cd0532"
         valid["composition"]["overlay_witness"]["command"] = (
             f"python3 -B docs/handoff/check_091_overlay.py {ZERO40} {ONE40} --r4-inputs "
-            "--location-successor 3333333333333333333333333333333333333333 4444444444444444444444444444444444444444"
+            "--location-successor 3333333333333333333333333333333333333333 4444444444444444444444444444444444444444 "
+            "--menu-hints 4c64746d148d4c53938509aa19226f5394ba756c e442fe27362400b12a24d6fe49dea1a48f9453a9"
         )
         result, report = run(valid, tmp, "accepted-menu-hint", [
             "--expected-template-location-input", "3333333333333333333333333333333333333333",

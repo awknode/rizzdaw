@@ -63,10 +63,11 @@ python3 -B <CHECK_091_OVERLAY_PY> \
   <FINAL_COMMIT> <FINAL_TREE> --r4-inputs \
   --location-successor <TEMPLATE_LOCATION_INPUT> <TEMPLATE_LOCATION_TREE> \
   [--device-memory <DEVICE_MEMORY_INPUT> <DEVICE_MEMORY_TREE>] \
+  [--menu-hints <MENU_HINT_INPUT> <MENU_HINT_TREE>] \
   > <OUT>/overlay-witness.json
 ```
 
-`<CHECK_091_OVERLAY_PY>` must be exact `6e0dcf74962b4d1f542158fbfc4ac8b874fa767e` `docs/handoff/check_091_overlay.py` content. Historical `c7baa239` does not cover the location-successor effect and `459c0d22` does not bind both afternoon respin surfaces or the optional device-memory input. Include `--device-memory` only when the final composition explicitly declares device-memory input `8c81d2f61dd578a7e347b38b52664d3bb24aef40` / tree `41f681394f801e9611ebe3bd5e0b8f47f876b5d1` (or an owner-accepted successor reflected in a newer overlay). The witness must report all required input ancestors true and zero mismatches.
+`<CHECK_091_OVERLAY_PY>` must be exact `23ca8cd44ab9edddb1097e459dcffd70b8cd0532` / tree `475f8840e48f8d8b784b0d962c97d470b912bee7` `docs/handoff/check_091_overlay.py` content. Historical `c7baa239` does not cover the location-successor effect, `459c0d22` does not bind both afternoon respin surfaces, and `6e0dcf74` does not bind menu-hints. Include `--menu-hints` only when the final composition explicitly declares menu-hint input `4c64746d148d4c53938509aa19226f5394ba756c` / tree `e442fe27362400b12a24d6fe49dea1a48f9453a9` (or an owner-accepted successor reflected in a newer overlay). Do not use rejected device-memory `8c81d2f6` as a final input: in exact `23ca8cd4` it is diagnostic-only and always fails admission; include `--device-memory` only after a separate corrected successor is accepted and reflected in a newer overlay. The witness must report all required input ancestors true and zero mismatches.
 
 ## 3. Raw archive and deterministic repack
 

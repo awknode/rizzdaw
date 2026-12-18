@@ -359,7 +359,7 @@ def main():
     overlay = composition.get("overlay_witness") if isinstance(composition.get("overlay_witness"), dict) else {}
     overlay_command = overlay.get("command")
     location_successor = bool(args.expected_template_location_input)
-    expected_overlay_revision = ("6e0dcf74962b4d1f542158fbfc4ac8b874fa767e" if location_successor
+    expected_overlay_revision = ("23ca8cd44ab9edddb1097e459dcffd70b8cd0532" if location_successor
                                  else "c7baa239fa360b807dc373ed06c2337f4d397d56")
     overlay_ok = (overlay.get("checker") == "docs/handoff/check_091_overlay.py"
                   and overlay.get("checker_revision") == expected_overlay_revision
@@ -377,9 +377,13 @@ def main():
                        or ("--device-memory" in overlay_command
                            and args.expected_device_memory_input in overlay_command
                            and args.expected_device_memory_tree in overlay_command))
+                  and (not args.expected_menu_hint_input
+                       or ("--menu-hints" in overlay_command
+                           and args.expected_menu_hint_input in overlay_command
+                           and args.expected_menu_hint_tree in overlay_command))
                   and substantive_evidence(overlay.get("evidence")))
-    overlay_detail = ("composition records a passing 6e0dcf74 check_091_overlay.py --r4-inputs "
-                      "--location-successor witness (plus --device-memory when externally pinned) for the exact candidate commit/tree"
+    overlay_detail = ("composition records a passing 23ca8cd4 check_091_overlay.py --r4-inputs "
+                      "--location-successor witness (plus --device-memory/--menu-hints when externally pinned) for the exact candidate commit/tree"
                       if location_successor else
                       "composition records a passing c7baa239 check_091_overlay.py --r4-inputs witness for the exact candidate commit/tree")
     ok &= add(checks, "overlay-witness", bool(overlay_ok), overlay_detail)
