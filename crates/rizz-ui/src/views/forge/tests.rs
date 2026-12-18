@@ -977,7 +977,7 @@ fn preset_search_matches_metadata_tokens() {
     h.run_steps(4);
     h.get_by_label("Find preset").click();
     h.run_steps(2);
-    h.event(egui::Event::Text("dubstep vowel".into()));
+    h.event(egui::Event::Text("genre:dubstep vowel".into()));
     h.run_steps(2);
     h.key_press(egui::Key::Enter);
     h.run_steps(3);

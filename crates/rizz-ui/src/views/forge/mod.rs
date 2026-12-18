@@ -197,7 +197,7 @@ impl Editor {
                 describe(
                     search,
                     "Find preset",
-                    "Filter the preset list by name. Arrow Down/Up previews matches; Enter previews the current match.",
+                    "Filter by name or metadata. Factory presets accept bank:, genre: and character: terms. Arrow Down/Up previews matches; Enter previews the current match.",
                 );
                 let query = self.query.trim();
                 let matches: Vec<_> = inputs
