@@ -58,6 +58,7 @@ PROFILES = {
             "dubstep style guide": ("examples/styles/dubstep/README.md",),
             "Rune Studio executable": ("studio.exe", "studio"),
             "SHA-256 checksums": ("SHA256SUMS.txt",),
+            "package provenance README": ("READ-ME-FIRST.md",),
         },
     },
 }
@@ -392,7 +393,7 @@ def audit(path, profile):
 
     top_level = Counter(path.split("/", 1)[0] for path in paths)
     expected_top = {"rizzdaw", "rizzdaw.exe", "rizzdaw-cli", "rizzdaw-cli.exe", "studio", "studio.exe",
-                    "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_LICENSES.md", "THIRD_PARTY_LICENSES_RUNE.md", "SHA256SUMS.txt",
+                    "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_LICENSES.md", "THIRD_PARTY_LICENSES_RUNE.md", "SHA256SUMS.txt", "READ-ME-FIRST.md",
                     "docs", "examples", "scripts"}
     for name in sorted(top_level):
         if name not in expected_top:

@@ -20,8 +20,8 @@ import sys
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_STEPS = {
-    "audit-archive", "audit-tree", "manifest-archive", "manifest-tree",
-    "manifest-compare", "assets", "rune-notices", "version",
+    "archive-integrity", "audit-archive", "audit-tree", "manifest-archive", "manifest-tree",
+    "manifest-compare", "assets", "rune-notices", "package-readme", "inventories", "version",
 }
 OPTIONAL_STEPS = {"smoke-cli", "compat", "upgrade-rollback"}
 ALL_STEPS = DEFAULT_STEPS | OPTIONAL_STEPS
@@ -143,6 +143,11 @@ def build_steps(args, output_dir):
 
     audit_extra = ["--strict-warnings"] if args.strict_warnings else []
     if args.zip:
+        archive_cmd = [py, SCRIPT_DIR / "check_archive_integrity.py", args.zip,
+                       "--json", output_dir / "archive-integrity.json"]
+        if args.expected_zip_sha256:
+            archive_cmd.extend(["--expected-sha256", args.expected_zip_sha256])
+        add("archive-integrity", archive_cmd)
         add("audit-archive", [py, SCRIPT_DIR / "audit_release_tree.py", args.zip,
                               "--profile", args.profile, "--json", output_dir / "audit-archive.json"]
                             + audit_extra)
@@ -164,6 +169,23 @@ def build_steps(args, output_dir):
     add("assets", [py, SCRIPT_DIR / "check_091_assets.py", args.root])
     add("rune-notices", [py, SCRIPT_DIR / "check_rune_notices.py", args.root,
                          "--json", output_dir / "rune-notices.json"])
+    if args.readme_variant and args.source_root:
+        source_root = args.source_root.resolve()
+        source_tree = git_output(["rev-parse", "HEAD^{tree}"], source_root)
+        commit_date = git_output(["show", "-s", "--format=%cI", "HEAD"], source_root)
+        add("package-readme", [py, SCRIPT_DIR / "check_package_readme.py", args.root,
+                               "--source-revision", args.source_revision,
+                               "--source-tree", source_tree,
+                               "--commit-date", commit_date,
+                               "--variant", args.readme_variant,
+                               "--json", output_dir / "package-readme.json"])
+    if args.root_inventory and args.rune_inventory and args.git_source_review and args.source_root:
+        add("inventories", [py, SCRIPT_DIR / "check_release_inventories.py",
+                            "--source-root", args.source_root,
+                            "--root-inventory", args.root_inventory,
+                            "--rune-inventory", args.rune_inventory,
+                            "--git-source-review", args.git_source_review,
+                            "--json", output_dir / "inventories.json"])
     if args.source_root:
         add("version", [py, SCRIPT_DIR / "check_release_version.py", args.release_version,
                         "--root", args.source_root, "--package-root", args.root,
@@ -202,6 +224,44 @@ def verify(args):
         raise ValueError("--source-revision must be a full 40-character hexadecimal commit")
     if args.timeout <= 0:
         raise ValueError("--timeout must be positive")
+    if args.expected_zip_sha256 and not re.fullmatch(r"[0-9a-fA-F]{64}", args.expected_zip_sha256):
+        raise ValueError("--expected-zip-sha256 must be exactly 64 hexadecimal characters")
+    if args.readme_variant is not None and (not args.readme_variant.strip() or args.readme_variant != args.readme_variant.strip() or any(c in args.readme_variant for c in "\r\n`")):
+        raise ValueError("--readme-variant must be a single trimmed line without backticks")
+    inventory_inputs = [args.root_inventory, args.rune_inventory, args.git_source_review]
+    if any(inventory_inputs) and not all(inventory_inputs):
+        raise ValueError("--root-inventory, --rune-inventory and --git-source-review must be supplied together")
+    for label, path in (("--root-inventory", args.root_inventory), ("--rune-inventory", args.rune_inventory), ("--git-source-review", args.git_source_review)):
+        if path and not path.is_file():
+            raise ValueError(f"{label} is not a file: {path}")
+    if any(inventory_inputs) and not args.source_root:
+        raise ValueError("dependency inventory validation requires --source-root")
+    if args.require_complete:
+        missing = []
+        if not args.zip:
+            missing.append("--zip")
+        if not args.expected_zip_sha256:
+            missing.append("--expected-zip-sha256")
+        if not args.source_root:
+            missing.append("--source-root")
+        if not args.strict_warnings:
+            missing.append("--strict-warnings")
+        if not args.run_smoke:
+            missing.append("--run-smoke")
+        if not args.old_cli:
+            missing.append("--old-cli")
+        if not args.upgrade_project:
+            missing.append("--upgrade-project")
+        if not args.readme_variant:
+            missing.append("--readme-variant")
+        if not args.root_inventory:
+            missing.append("--root-inventory")
+        if not args.rune_inventory:
+            missing.append("--rune-inventory")
+        if not args.git_source_review:
+            missing.append("--git-source-review")
+        if missing:
+            raise ValueError("--require-complete final acceptance requires: " + ", ".join(missing))
     requested_skip = set(args.skip or ())
     smoke_selected = args.run_smoke and "smoke-cli" not in requested_skip
     compat_selected = args.old_cli and "compat" not in requested_skip
@@ -245,6 +305,12 @@ def verify(args):
             reason = "requires --old-cli because it executes packaged binaries"
         elif name == "upgrade-rollback" and not args.upgrade_project:
             reason = "requires --upgrade-project and --old-cli because it executes packaged binaries"
+        elif name == "archive-integrity" and not args.zip:
+            reason = "requires --zip"
+        elif name == "package-readme" and not args.readme_variant:
+            reason = "requires --readme-variant and --source-root"
+        elif name == "inventories" and not (args.root_inventory and args.rune_inventory and args.git_source_review):
+            reason = "requires --root-inventory, --rune-inventory, --git-source-review and --source-root"
         elif name in (args.skip or ()):
             reason = "skipped by --skip"
         elif name in {"audit-archive", "manifest-archive", "manifest-compare"} and not args.zip:
@@ -253,11 +319,13 @@ def verify(args):
 
     failed = [check for check in checks if check["status"] == "failed"]
     passed = [check for check in checks if check["status"] == "passed"]
+    skipped_count = sum(check["status"] == "skipped" for check in checks)
+    incomplete = skipped_count if args.require_complete else 0
     report = {
         "schema_version": 1,
         "tool": "verify_release_candidate",
         "generated_utc": utcnow(),
-        "ok": not failed,
+        "ok": not failed and not incomplete,
         "root": str(root),
         "zip": str(args.zip.resolve()) if args.zip else None,
         "zip_sha256": sha256_file(args.zip) if args.zip else None,
@@ -266,9 +334,16 @@ def verify(args):
         "source_revision": args.source_revision,
         "smoke_requested": bool(args.run_smoke),
         "compat_requested": bool(args.old_cli),
+        "expected_zip_sha256": args.expected_zip_sha256.lower() if args.expected_zip_sha256 else None,
+        "readme_variant": args.readme_variant,
+        "root_inventory": str(args.root_inventory.resolve()) if args.root_inventory else None,
+        "rune_inventory": str(args.rune_inventory.resolve()) if args.rune_inventory else None,
+        "git_source_review": str(args.git_source_review.resolve()) if args.git_source_review else None,
+        "complete_required": bool(args.require_complete),
+        "incomplete_skipped_count": incomplete,
         "passed_count": len(passed),
         "failed_count": len(failed),
-        "skipped_count": sum(check["status"] == "skipped" for check in checks),
+        "skipped_count": skipped_count,
         "checks": checks,
     }
     write_json(output_dir / "release-verification.json", report)
@@ -299,6 +374,18 @@ def main():
                         help="per-step timeout in seconds (default 900)")
     parser.add_argument("--strict-warnings", action="store_true",
                         help="pass --strict-warnings to both release-tree audits")
+    parser.add_argument("--expected-zip-sha256",
+                        help="externally supplied exact sender/provenance SHA-256 for --zip")
+    parser.add_argument("--readme-variant",
+                        help="packaging -Variant expected in READ-ME-FIRST.md")
+    parser.add_argument("--root-inventory", type=Path,
+                        help="revision-scoped root dependency inventory JSON")
+    parser.add_argument("--rune-inventory", type=Path,
+                        help="revision-scoped Rune dependency inventory JSON")
+    parser.add_argument("--git-source-review", type=Path,
+                        help="technical pinned git-source review JSON corresponding to --rune-inventory")
+    parser.add_argument("--require-complete", action="store_true",
+                        help="final acceptance mode: require every consolidated verification input and fail if any step is skipped")
     parser.add_argument("--skip", action="append", choices=sorted(ALL_STEPS),
                         help="skip a named step; repeatable")
     args = parser.parse_args()
