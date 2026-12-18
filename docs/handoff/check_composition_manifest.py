@@ -85,9 +85,12 @@ def nonblank(value):
 def substantive_evidence(value):
     if not nonblank(value):
         return False
-    stripped = value.strip()
-    placeholder = re.fullmatch(r"<([^<>]+)>", stripped)
-    if placeholder and not placeholder.group(1).lower().startswith(("http://", "https://")):
+    for inner in re.findall(r"<([^<>]+)>", value):
+        lowered = inner.lower()
+        if lowered.startswith(("http://", "https://")):
+            scheme_end = lowered.find("://") + 3
+            if len(lowered) > scheme_end and not any(char.isspace() for char in lowered):
+                continue
         return False
     return True
 

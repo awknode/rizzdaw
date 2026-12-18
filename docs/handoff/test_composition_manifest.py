@@ -181,9 +181,21 @@ def main():
         result, report = run(invalid, tmp, "placeholder-integration-event")
         failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
         expect("placeholder-integration-event-rejected", result.returncode == 1 and "integration-events-ancestry-distinct" in failed, result.stdout + result.stderr)
+
+        invalid = valid_manifest()
+        invalid["inputs"][3]["path_delta_evidence"] = "filled later from <exact per-path delta comparison>"
+        result, report = run(invalid, tmp, "embedded-placeholder")
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("embedded-placeholder-rejected", result.returncode == 1 and "input-row-shape" in failed, result.stdout + result.stderr)
+
+        invalid = valid_manifest()
+        invalid["inputs"][3]["path_delta_evidence"] = "<https://>"
+        result, report = run(invalid, tmp, "incomplete-autolink")
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("incomplete-autolink-rejected", result.returncode == 1 and "input-row-shape" in failed, result.stdout + result.stderr)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("composition-manifest fixtures: 15 passed")
+    print("composition-manifest fixtures: 17 passed")
     return 0
 
 
