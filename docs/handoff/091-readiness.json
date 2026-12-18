@@ -3448,10 +3448,30 @@
           "label": "Windows QA 8c81d2f product-intent failure receipt",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7848513526"
+        },
+        {
+          "label": "Windows integrator c598ce86 audio-memory respin receipt",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7850302161"
+        },
+        {
+          "label": "Windows QA c598ce86 no-memory Retry defect pre-review",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7850585601"
+        },
+        {
+          "label": "Windows QA c598ce86 all-target clippy failure addendum",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7850907107"
+        },
+        {
+          "label": "Release Engineering independent c598ce86 rejection",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7850825995"
         }
       ],
       "id": "post-r2-audio-default-input",
-      "include_decision": "Required owner-directed post-R2 input at corrected pin 443e20fd; supersedes 3e601ccd after fallback warning spacing correction. Device-memory successor 8c81d2f61dd578a7e347b38b52664d3bb24aef40 / tree 41f681394f801e9611ebe3bd5e0b8f47f876b5d1 exists over it and passes portable compile plus exact identity/base preflight, but is rejected pending respin. Independent Windows QA and RE source inspection confirm project open/create can clobber explicit null mode and unflushed live audio memory, while Settings/Retry output is not seeded from remembered output and can destructively apply System default. Hardware rows for fresh default, remembered non-default restart, unplug/replug and retry restoration also remain unverified. Exact conflict resolution, composition manifest and evidence reuse/invalidation remain pending.",
+      "include_decision": "Required owner-directed post-R2 input at corrected pin 443e20fd; supersedes 3e601ccd after fallback warning spacing correction. Device-memory pins 8c81d2f61dd578a7e347b38b52664d3bb24aef40 and c598ce86f9adbb37b211a4e8975e649f689f72a3 are both rejected and non-admissible. The c598ce86 respin improved the remembered-intent/pending-edit separation at source level but is rejected because no-memory Retry passes None and therefore selects the silent driver instead of Some(AudioSettings::default()) system-default hardware; name-only memory is misclassified/mishandled; and portable all-target clippy fails with six test-code field_reassign_with_default errors. A corrected descendant must preserve explicit silence without confusing automatic null fallback, keep live/unflushed memory across New/Open, re-anchor stable id then valid name with missing choices visible, make Retry target memory/default hardware non-destructively, and pass the complete Windows physical matrix before isolated acceptance. Exact conflict resolution, composition manifest and evidence reuse/invalidation remain pending.",
       "owner": "Windows integrator / owner",
       "status": "in_progress",
       "title": "Post-R2 silent-boot audio default correction"
