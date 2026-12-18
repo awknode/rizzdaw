@@ -385,10 +385,13 @@ fn age_label(modified: std::time::SystemTime) -> String {
     format!("{days} days ago")
 }
 
-/// Recovery band metrics at scale `u`: card height and how far the columns
-/// must shift down so nothing ever overlaps. Zero shift when there is no
-/// offer — the welcome layout is unchanged in the common case.
-fn recovery_layout(count: usize, u: f32) -> (f32, f32) {
+/// Recovery band metrics at scale `u` with the card anchored at `y_card`:
+/// card height and how far the columns must shift down so nothing ever
+/// overlaps. Zero shift when there is no offer — the welcome layout is
+/// unchanged in the common case. The anchor is a parameter because the
+/// card must move below the notice band when one is active: anchoring it
+/// independently of the band painted the two over each other.
+fn recovery_layout(count: usize, y_card: f32, u: f32) -> (f32, f32) {
     if count == 0 {
         return (0., 0.);
     }
@@ -398,9 +401,37 @@ fn recovery_layout(count: usize, u: f32) -> (f32, f32) {
         // Title row, up to four visible rows (the rest scroll), breathing room.
         30. * u + (count.min(4) as f32) * 30. * u + 10. * u
     };
-    let y_card = 96. * u;
     let shift = (y_card + card + 14. * u - 128. * u).max(0.);
     (card, shift)
+}
+
+/// The notice band's vertical slot: reserved directly under the header
+/// block (which bottoms out at 94u), 31u tall. The recovery card anchors
+/// below this whenever a notice is active.
+fn notice_band_top(u: f32) -> f32 {
+    95.5 * u
+}
+
+/// The recovery card anchor given the notice state: directly below the
+/// notice band with a breathing gap when a notice is showing, the
+/// verified 96u slot otherwise — the no-notice layout is unchanged.
+fn recovery_anchor(notice_active: bool, u: f32) -> f32 {
+    if notice_active {
+        notice_band_top(u) + 31. * u + 6. * u
+    } else {
+        96. * u
+    }
+}
+
+/// The scroll-bounded columns region bottom: strictly above the bottom
+/// strip at every height. A floor here once guaranteed minimum column
+/// height by painting into EXPLORE DEMOS / LEARN at compact sizes — an
+/// overlap is never the right trade. Scrolling keeps every control
+/// reachable inside whatever height genuinely remains, and when nothing
+/// remains the region is empty rather than overlapping.
+fn columns_region_bottom(h: f32, top: f32, u: f32) -> f32 {
+    let strip_y = h - 250. * u;
+    (strip_y - 18. * u - 8. * u).max(top)
 }
 
 /// Two-line word wrap for the welcome notice band: the first line takes as
@@ -434,7 +465,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
     let margin = 56. * u;
     let col_w = (w - margin * 3.) / 2.;
     let rows_data = recovery_rows(s);
-    let (recovery_card_h, recovery_shift) = recovery_layout(rows_data.len(), u);
+    // Unified vertical flow below the header: the notice band owns its
+    // slot first, the recovery card anchors below it, and the columns
+    // shift clear of both — no pair may ever paint over another.
+    let notice_active = !s.notice.is_empty();
+    let y_card = recovery_anchor(notice_active, u);
+    let (recovery_card_h, recovery_shift) = recovery_layout(rows_data.len(), y_card, u);
 
     let mut root = el()
         .key("welcome-screen")
@@ -475,7 +511,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
     // the strip below.
     let top = 128. * u + recovery_shift;
     let strip_y = h - 250. * u;
-    let region_bottom = (strip_y - 18. * u - 8. * u).max(top + 120. * u);
+    let region_bottom = columns_region_bottom(h, top, u);
     let mut columns = el()
         .key("welcome-columns")
         .size(w - margin * 2., region_bottom - top)
@@ -568,7 +604,6 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
     if !rows_data.is_empty() {
         let card_w = (w - 64. * u).min(720. * u);
         let rx = (w - card_w) / 2.;
-        let y_card = 96. * u;
         let single = rows_data.len() == 1;
         let mut card = el()
             .key("welcome-recovery")
@@ -828,7 +863,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
         } else {
             band
         };
-        root = root.child(band.absolute(margin, 95.5 * u));
+        root = root.child(band.absolute(margin, notice_band_top(u)));
     }
     // Footer: startup behavior + audio status.
     let foot_y = h - 84. * u;
@@ -922,7 +957,7 @@ pub fn poll(s: &mut Studio) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::recovery_layout;
+    use super::{columns_region_bottom, notice_band_top, recovery_anchor, recovery_layout};
     use crate::{Controller, Score, Studio, view};
     use rune::{Env, Runtime};
     use std::path::PathBuf;
@@ -1515,17 +1550,73 @@ mod tests {
         // header band, at standard and scaled densities.
         for u in [0.55, 0.8, 1.0, 1.5] {
             for count in 0..9 {
-                let (card, shift) = recovery_layout(count, u);
-                if count == 0 {
-                    assert_eq!(shift, 0., "no offers means no shift");
-                    continue;
+                for notice in [false, true] {
+                    let y_card = recovery_anchor(notice, u);
+                    let (card, shift) = recovery_layout(count, y_card, u);
+                    if count == 0 {
+                        assert_eq!(shift, 0., "no offers means no shift");
+                        continue;
+                    }
+                    let top = 128. * u + shift;
+                    assert!(
+                        y_card + card + 14. * u <= top + 0.01,
+                        "card bottom must clear the columns: count={count} u={u} notice={notice}"
+                    );
                 }
-                let y_card = 96. * u;
-                let top = 128. * u + shift;
-                assert!(
-                    y_card + card + 14. * u <= top + 0.01,
-                    "card bottom must clear the columns: count={count} u={u}"
-                );
+            }
+        }
+    }
+
+    #[test]
+    fn notice_band_and_recovery_card_never_overlap() {
+        // QA's primary union defect: the notice band occupies 95.5u..126.5u
+        // and the recovery card once anchored independently at 96u, painting
+        // the two over each other whenever both were active. The card must
+        // anchor strictly below the band at every scale, and keep the
+        // verified 96u slot when no notice is showing.
+        for u in [0.55, 0.8, 1.0, 1.25, 1.5] {
+            let band_bottom = notice_band_top(u) + 31. * u;
+            let with_notice = recovery_anchor(true, u);
+            assert!(
+                with_notice >= band_bottom + 6. * u - 0.01,
+                "the card must clear the notice band with its gap: u={u}"
+            );
+            let without_notice = recovery_anchor(false, u);
+            assert!(
+                (without_notice - 96. * u).abs() < 0.01,
+                "no notice means the verified 96u anchor is unchanged: u={u}"
+            );
+            // And the band itself never moves: simultaneous notice plus
+            // recovery is a pure vertical flow, not a repaint of one slot.
+            assert!(
+                notice_band_top(u) + 31. * u <= with_notice + 0.01,
+                "band bottom above card top: u={u}"
+            );
+        }
+    }
+
+    #[test]
+    fn columns_region_never_bleeds_into_the_strip() {
+        // QA's compact-viewport defect: a minimum-height floor once pushed
+        // the columns region past the strip boundary at 1024x640 / 125%
+        // zoom, painting CREATE/RECENT over EXPLORE DEMOS/LEARN. The region
+        // bottom is now strictly bounded — shrinking to nothing rather than
+        // overlapping — at every height, shift and scale.
+        for u in [1.0, 1.25, 1.5] {
+            for h in [512., 640., 800., 1080.] {
+                for shift in [0., 40., 120., 200.] {
+                    let top = 128. * u + shift;
+                    let bottom = columns_region_bottom(h, top, u);
+                    let strip_bound = h - 250. * u - 18. * u - 8. * u;
+                    assert!(
+                        bottom <= strip_bound + 0.01 || bottom <= top + 0.01,
+                        "region bottom must clear the strip or be empty: h={h} u={u} shift={shift} bottom={bottom} bound={strip_bound}"
+                    );
+                    assert!(
+                        bottom >= top - 0.01,
+                        "region height is never negative: h={h} u={u} shift={shift}"
+                    );
+                }
             }
         }
     }
