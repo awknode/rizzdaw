@@ -29,7 +29,7 @@ EXPECTED_INPUT_PINS = {
 EXPECTED_INPUTS = {
     "rc3-base": "included",
     "rc4-notices": "included",
-    "usability-r3": "included",
+    "usability-input": "included",
     "audio-default": "included",
     "template-location": "included",
     "ui-zoom": "included",
@@ -106,8 +106,13 @@ def main():
     parser.add_argument("--expect-candidate-tree", help="externally verified final candidate tree")
     parser.add_argument("--expect-artifact-sha256", help="externally measured final ZIP SHA-256")
     parser.add_argument("--expect-artifact-bytes", type=int, help="externally measured final ZIP byte count")
-    parser.add_argument("--expected-usability-r3", help="externally accepted usability R3 input revision")
+    parser.add_argument("--expected-usability-input", help="externally accepted exact usability successor input revision")
+    parser.add_argument("--expected-usability-r3", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.expected_usability_input and args.expected_usability_r3 and args.expected_usability_input.lower() != args.expected_usability_r3.lower():
+        print("ERROR: --expected-usability-input conflicts with deprecated --expected-usability-r3", file=sys.stderr)
+        return 2
+    args.expected_usability_input = (args.expected_usability_input or args.expected_usability_r3 or "").lower() or None
     if not args.manifest.is_file():
         print("ERROR: manifest must be a file", file=sys.stderr)
         return 2
@@ -199,18 +204,18 @@ def main():
         if decisions[ident] not in allowed:
             decision_ok = False
     ok &= add(checks, "input-decisions-valid", decision_ok,
-              "RC3/notices/R3 and all declared post-R2 inputs are included in the current final scope")
+              "RC3/notices/usability successor and all declared post-R2 inputs are included in the current final scope")
     pin_ok = True
     for ident, (expected_rev, expected_tree) in EXPECTED_INPUT_PINS.items():
         item = by_id.get(ident)
         if item and (item.get("revision") != expected_rev or item.get("tree") != expected_tree):
             pin_ok = False
-    if args.expected_usability_r3:
-        item = by_id.get("usability-r3", {})
-        if item.get("revision") != args.expected_usability_r3.lower():
+    if args.expected_usability_input:
+        item = by_id.get("usability-input", {})
+        if item.get("revision") != args.expected_usability_input:
             pin_ok = False
     ok &= add(checks, "input-pins-match-verified-evidence", pin_ok,
-              "fixed input rows match the verified RC3/RC4/post-R2 pins and any externally accepted R3 pin")
+              "fixed input rows match the verified RC3/RC4/post-R2 pins and any externally accepted usability successor pin")
     template_tests = by_id.get("template-location", {}).get("required_tests", [])
     if not isinstance(template_tests, list):
         template_tests = []

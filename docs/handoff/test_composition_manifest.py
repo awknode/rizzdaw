@@ -15,11 +15,11 @@ SHA = "a" * 64
 
 def valid_manifest():
     inputs = []
-    for ident in ("rc3-base", "rc4-notices", "usability-r3", "audio-default", "template-location", "ui-zoom"):
+    for ident in ("rc3-base", "rc4-notices", "usability-input", "audio-default", "template-location", "ui-zoom"):
         revision, tree = {
             "rc3-base": ("ade891149c697030cdfde09803f814e01df3aea9", "0791f229611c7080d7b42bb38e301d26bf5cb711"),
             "rc4-notices": ("5d9d135c8208e25f34d82620c402f4c2a929adff", "089fcb7ad8bb5225a3ac34dfc68b35344a802374"),
-            "usability-r3": ("344b566b6339cfd0cbb62a1b6538f52cf0aca3e4", "99de671513a7d4d93299a62de36d7b8ee3124867"),
+            "usability-input": ("1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222"),
             "audio-default": ("3e601ccdd32655072dbadeec56d13bb061024ccd", "7bd8e36341d3fdfeb8171c49b8b2b753ff2f5e65"),
             "template-location": ("7fa3a32ea377890267934d8a916f73958790ff7b", "ce76f1520e13aa51c26e84968afd70d31949e78c"),
             "ui-zoom": ("cd13478def4e20f13527809556d20b49c7e7984e", "bdbd2bea4c418d1d24c8b4c1282fbf6e8bcd3903"),
@@ -45,7 +45,7 @@ def valid_manifest():
         "release": {"version": "0.9.1", "candidate_revision": ZERO40, "candidate_tree": ONE40, "variant": "release", "publication_hold": True},
         "inputs": inputs,
         "composition": {
-            "integration_order": ["rc3-base", "rc4-notices", "usability-r3", "audio-default", "template-location", "ui-zoom"],
+            "integration_order": ["rc3-base", "rc4-notices", "usability-input", "audio-default", "template-location", "ui-zoom"],
             "integration_events": [
                 {"input_id": "template-location", "revision": "f575e12fe06ee34df38252339dd1d4b58cb2d3eb", "action": "initial merge", "evidence": "probe declaration"},
                 {"input_id": "template-location", "revision": "425b0ebe62ee28ac8bdd82cbe0e2676ab9862b4d", "action": "in-place-save test restoration", "evidence": "probe declaration"},

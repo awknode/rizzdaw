@@ -198,14 +198,14 @@ def build_steps(args, output_dir):
         if args.zip:
             composition_cmd.extend(["--expect-artifact-sha256", sha256_file(args.zip),
                                     "--expect-artifact-bytes", str(args.zip.stat().st_size)])
-        if args.expected_usability_r3:
-            composition_cmd.extend(["--expected-usability-r3", args.expected_usability_r3])
+        if args.expected_usability_input:
+            composition_cmd.extend(["--expected-usability-input", args.expected_usability_input])
         add("composition-manifest", composition_cmd)
-        if args.source_root and args.expected_usability_r3:
+        if args.source_root and args.expected_usability_input:
             add("composition-source", [py, SCRIPT_DIR / "check_composition_source.py",
                                        "--repo-root", args.source_root,
                                        "--candidate-revision", args.source_revision,
-                                       "--expected-usability-r3", args.expected_usability_r3,
+                                       "--expected-usability-input", args.expected_usability_input,
                                        "--json", output_dir / "composition-source.json"])
     if args.source_root:
         add("version", [py, SCRIPT_DIR / "check_release_version.py", args.release_version,
@@ -244,6 +244,9 @@ def verify(args):
     if not REVISION_RE.fullmatch(args.source_revision):
         raise ValueError("--source-revision must be a full 40-character hexadecimal commit")
     args.source_revision = args.source_revision.lower()
+    if args.expected_usability_input and args.expected_usability_r3 and args.expected_usability_input.lower() != args.expected_usability_r3.lower():
+        raise ValueError("--expected-usability-input conflicts with deprecated --expected-usability-r3")
+    args.expected_usability_input = (args.expected_usability_input or args.expected_usability_r3 or "").lower() or None
     if args.timeout <= 0:
         raise ValueError("--timeout must be positive")
     if args.expected_zip_sha256 and not re.fullmatch(r"[0-9a-fA-F]{64}", args.expected_zip_sha256):
@@ -264,10 +267,10 @@ def verify(args):
         raise ValueError("dependency inventory validation requires --source-root")
     if args.composition_manifest and not args.composition_manifest.is_file():
         raise ValueError(f"--composition-manifest is not a file: {args.composition_manifest}")
-    if args.expected_usability_r3 and not REVISION_RE.fullmatch(args.expected_usability_r3):
-        raise ValueError("--expected-usability-r3 must be a full 40-character hexadecimal commit")
-    if args.expected_usability_r3 and not args.composition_manifest:
-        raise ValueError("--expected-usability-r3 requires --composition-manifest")
+    if args.expected_usability_input and not REVISION_RE.fullmatch(args.expected_usability_input):
+        raise ValueError("--expected-usability-input must be a full 40-character hexadecimal commit")
+    if args.expected_usability_input and not args.composition_manifest:
+        raise ValueError("--expected-usability-input requires --composition-manifest")
     if args.require_complete:
         missing = []
         if not args.zip:
@@ -294,8 +297,8 @@ def verify(args):
             missing.append("--git-source-review")
         if not args.composition_manifest:
             missing.append("--composition-manifest")
-        if not args.expected_usability_r3:
-            missing.append("--expected-usability-r3")
+        if not args.expected_usability_input:
+            missing.append("--expected-usability-input")
         if missing:
             raise ValueError("--require-complete final acceptance requires: " + ", ".join(missing))
     requested_skip = set(args.skip or ())
@@ -349,8 +352,8 @@ def verify(args):
             reason = "requires --root-inventory, --rune-inventory, --git-source-review and --source-root"
         elif name == "composition-manifest" and not args.composition_manifest:
             reason = "requires --composition-manifest"
-        elif name == "composition-source" and not (args.composition_manifest and args.source_root and args.expected_usability_r3):
-            reason = "requires --composition-manifest, --source-root and --expected-usability-r3"
+        elif name == "composition-source" and not (args.composition_manifest and args.source_root and args.expected_usability_input):
+            reason = "requires --composition-manifest, --source-root and --expected-usability-input"
         elif name in (args.skip or ()):
             reason = "skipped by --skip"
         elif name in {"audit-archive", "manifest-archive", "manifest-compare"} and not args.zip:
@@ -380,7 +383,7 @@ def verify(args):
         "rune_inventory": str(args.rune_inventory.resolve()) if args.rune_inventory else None,
         "git_source_review": str(args.git_source_review.resolve()) if args.git_source_review else None,
         "composition_manifest": str(args.composition_manifest.resolve()) if args.composition_manifest else None,
-        "expected_usability_r3": args.expected_usability_r3.lower() if args.expected_usability_r3 else None,
+        "expected_usability_input": args.expected_usability_input.lower() if args.expected_usability_input else None,
         "complete_required": bool(args.require_complete),
         "incomplete_skipped_count": incomplete,
         "passed_count": len(passed),
@@ -428,8 +431,9 @@ def main():
                         help="technical pinned git-source review JSON corresponding to --rune-inventory")
     parser.add_argument("--composition-manifest", type=Path,
                         help="Windows integrator source-to-result composition manifest JSON")
-    parser.add_argument("--expected-usability-r3",
-                        help="externally accepted exact usability R3 input revision")
+    parser.add_argument("--expected-usability-input",
+                        help="externally accepted exact usability successor input revision")
+    parser.add_argument("--expected-usability-r3", help=argparse.SUPPRESS)
     parser.add_argument("--require-complete", action="store_true",
                         help="final acceptance mode: require every consolidated verification input and fail if any step is skipped")
     parser.add_argument("--skip", action="append", choices=sorted(ALL_STEPS),

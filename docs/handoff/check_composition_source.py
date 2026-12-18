@@ -20,7 +20,7 @@ HEX40 = re.compile(r"^[0-9a-f]{40}$")
 EXPECTED_INPUTS = {
     "rc3-base": "ade891149c697030cdfde09803f814e01df3aea9",
     "rc4-notices": "5d9d135c8208e25f34d82620c402f4c2a929adff",
-    "usability-r3": "344b566b6339cfd0cbb62a1b6538f52cf0aca3e4",
+    "usability-input": "",
     "audio-default": "3e601ccdd32655072dbadeec56d13bb061024ccd",
     "template-location": "7fa3a32ea377890267934d8a916f73958790ff7b",
     "ui-zoom": "cd13478def4e20f13527809556d20b49c7e7984e",
@@ -61,16 +61,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-root", type=Path, required=True)
     parser.add_argument("--candidate-revision", required=True)
-    parser.add_argument("--expected-usability-r3", required=True)
+    parser.add_argument("--expected-usability-input", required=True)
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
     if not args.repo_root.is_dir():
         print("ERROR: --repo-root must be a directory", file=sys.stderr)
         return 2
     candidate = args.candidate_revision.lower()
-    expected_r3 = args.expected_usability_r3.lower()
-    if not HEX40.fullmatch(candidate) or not HEX40.fullmatch(expected_r3):
-        print("ERROR: candidate and usability R3 revisions must be full lowercase hexadecimal commits", file=sys.stderr)
+    expected_usability = args.expected_usability_input.lower()
+    if not HEX40.fullmatch(candidate) or not HEX40.fullmatch(expected_usability):
+        print("ERROR: candidate and usability successor input revisions must be full lowercase hexadecimal commits", file=sys.stderr)
         return 2
 
     checks = []
@@ -80,7 +80,7 @@ def main():
               f"candidate revision resolves to tree {tree}" if tree else "candidate revision does not resolve in repo")
 
     inputs = dict(EXPECTED_INPUTS)
-    inputs["usability-r3"] = expected_r3
+    inputs["usability-input"] = expected_usability
     for ident, revision in inputs.items():
         present = git_stdout(args.repo_root, ["rev-parse", f"{revision}^{{commit}}"]) is not None
         ancestor = present and tree is not None and is_ancestor(args.repo_root, revision, candidate)
@@ -135,16 +135,22 @@ def main():
         ok &= add(checks, "template-location-dialog-effect", "fn dialog_directory(new: bool" in session,
                   "template-location dialog directory correction is present")
     if studio is not None:
-        ok &= add(checks, "r3-recovery-invalidation-effect", 'invalidate_memos_by_prefix("welcome-screen")' in studio,
-                  "R3 recovery scan invalidates the memoized welcome screen")
+        ok &= add(checks, "usability-recovery-invalidation-effect", 'invalidate_memos_by_prefix("welcome-screen")' in studio,
+                  "Usability recovery scan invalidates the memoized welcome screen")
     if welcome is not None:
-        scan_effect = ('.contains(".rune_")' in welcome and '.ends_with(".rizz")' in welcome
-                       and "pub fn scan_recovery" in welcome)
-        selection_effect = ".recovery.first()" in welcome and ".or(scanned)" in welcome
-        ok &= add(checks, "r3-cross-project-recovery-scan", scan_effect,
+        scan_start = welcome.find("pub fn scan_recovery")
+        scan_region = welcome[scan_start:scan_start + 4000] if scan_start >= 0 else ""
+        scan_effect = ('.contains(".rune_")' in scan_region and '.ends_with(".rizz")' in scan_region
+                       and scan_start >= 0)
+        selection_effect = ".or(scanned)" in welcome or ("w.recovery" in welcome and "welcome-recover" in welcome)
+        recency_metadata = "modified()" in scan_region or "mtime" in scan_region.lower()
+        recency_ordering = any(token in scan_region for token in ("sort_by", "sort_unstable", "max_by"))
+        ok &= add(checks, "usability-cross-project-recovery-scan", scan_effect,
                   "welcome startup scan discovers .rune_<id>.rizz checkpoints beside recent projects")
-        ok &= add(checks, "r3-cross-project-recovery-selection", selection_effect,
-                  "welcome recovery card falls back to the first scanned cross-project checkpoint")
+        ok &= add(checks, "usability-cross-project-recovery-selection", selection_effect,
+                  "welcome recovery surface consumes scanned cross-project checkpoints")
+        ok &= add(checks, "usability-checkpoint-recency-ordering-mechanism", scan_effect and recency_metadata and recency_ordering,
+                  "checkpoint scan uses file modification time with an ordering/selection mechanism rather than relying only on directory enumeration; runtime QA remains authoritative for newest/intended selection")
     if audio is not None and score is not None and mixer is not None:
         audio_effect = "fn start_recovering" in audio and "Audio::start_recovering" in audio
         null_guard = all('RIZZ_AUDIO' in content and 'cfg!(test)' in content for content in (score, mixer))

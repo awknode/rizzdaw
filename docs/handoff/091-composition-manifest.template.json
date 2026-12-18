@@ -52,7 +52,7 @@
       ]
     },
     {
-      "id": "usability-r3",
+      "id": "usability-input",
       "role": "<input role/scope>",
       "branch": "<branch-or-source>",
       "revision": "<exact-40-hex-input-revision>",
@@ -126,7 +126,7 @@
     "integration_order": [
       "rc3-base",
       "rc4-notices",
-      "usability-r3",
+      "usability-input",
       "audio-default",
       "template-location",
       "ui-zoom"

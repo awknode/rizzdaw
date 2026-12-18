@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-18T04:21:30Z",
+    "generated_utc": "2026-12-18T04:31:48Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": null,
@@ -471,11 +471,11 @@
     },
     {
       "id": "usability-r3-input",
-      "title": "Usability R3 recovery/recents correction input",
-      "status": "in_progress",
+      "title": "Usability R3 recovery/recents correction input \u2014 rejected; r4 respin required",
+      "status": "failed",
       "owner": "Windows integrator / Windows Verification Agent",
       "branch_revision": "task/091x-recovery-recents \u00b7 344b566b6339cfd0cbb62a1b6538f52cf0aca3e4",
-      "include_decision": "Current candidate correction input over R2; requires exact artifact interactive verification before any RC4 fold decision",
+      "include_decision": "Rejected as final usability input by native Windows QA because competing checkpoints are not ordered/selected correctly and the recovery card overlaps recents. Do not fold 344b566b into RC4; require an r4 respin before composition.",
       "evidence": [
         {
           "label": "R3 replacement reconciliation",
@@ -486,6 +486,21 @@
           "label": "R3 source review",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828878023"
+        },
+        {
+          "label": "R3 native Windows rejection ingest",
+          "type": "local",
+          "path": "docs/evidence/091-usability-r3-final-verification.json"
+        },
+        {
+          "label": "R3 detailed native Windows verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7830078724"
+        },
+        {
+          "label": "Minimum r4 acceptance scope",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7830107910"
         }
       ]
     },
@@ -561,11 +576,11 @@
     },
     {
       "id": "combined-probe-bd868-input",
-      "title": "Corrected combined-integration probe bd868997 \u2014 preparation only pending R3 acceptance",
-      "status": "in_progress",
+      "title": "Corrected combined-integration probe bd868997 \u2014 superseded because it carries rejected R3",
+      "status": "failed",
       "owner": "Windows integrator / Windows Verification Agent",
       "branch_revision": "task/091-rc4-combined-probe \u00b7 bd8689972ab714f78687666ce528335faa1fd732",
-      "include_decision": "Corrected probe carries all six intended input tips as ancestors and resolves the README reproducibility blocker in Linux independent model, but remains preparation-only until R3 interactive acceptance, final declaration, composition manifest and exact final artifact exist.",
+      "include_decision": "Do not declare as final candidate: although it carries the README correction and all then-intended input tips, one of those inputs (R3 344b566b) is now rejected. A new probe/candidate must be generated after the accepted r4 usability input exists.",
       "evidence": [
         {
           "label": "Combined probe reconciliation",
@@ -804,8 +819,8 @@
     },
     {
       "id": "artifact-usability-r3-reported-zip",
-      "title": "Exact declared usability-r3-reported-zip \u2014 non-final input artifact under interactive QA",
-      "status": "in_progress",
+      "title": "Exact declared usability-r3-reported-zip \u2014 rejected as final usability input",
+      "status": "failed",
       "owner": "Windows Verification Agent / Windows integrator",
       "sha256": "9b90ffc4d4952d197866fc377c2f82c91ec21e38f545656c952c28a0f019f446",
       "bytes": 88131446,
@@ -814,6 +829,16 @@
           "label": "R3 declaration",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829285945"
+        },
+        {
+          "label": "R3 native Windows rejection ingest",
+          "type": "local",
+          "path": "docs/evidence/091-usability-r3-final-verification.json"
+        },
+        {
+          "label": "R3 detailed native Windows verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7830078724"
         }
       ]
     },
@@ -1718,10 +1743,10 @@
       ]
     },
     {
-      "id": "verify-usability-r3-interactive",
-      "title": "Exact usability R3 artifact passes recovery selection/restoration, Save-As recents persistence, negative controls and remaining interactive gaps",
+      "id": "verify-usability-successor-interactive",
+      "title": "Exact usability r4/successor artifact passes recovery ordering/selection, multi-project restoration where applicable, nonoverlap, Save-As recents persistence, negative controls and remaining interactive gaps",
       "gate_type": "existing_gate",
-      "status": "in_progress",
+      "status": "failed",
       "owner": "Windows Verification Agent",
       "evidence": [
         {
@@ -1733,6 +1758,21 @@
           "label": "R3 source review",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828878023"
+        },
+        {
+          "label": "R3 native Windows rejection ingest",
+          "type": "local",
+          "path": "docs/evidence/091-usability-r3-final-verification.json"
+        },
+        {
+          "label": "R3 detailed native Windows verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7830078724"
+        },
+        {
+          "label": "Minimum r4 acceptance scope",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7830107910"
         }
       ]
     },
@@ -2269,6 +2309,26 @@
           "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7816605423"
         }
       ]
+    },
+    {
+      "id": "defect-r3-competing-recovery-ordering",
+      "title": "R3 competing recovery checkpoints can select stale work and recovery card overlaps recents",
+      "status": "failed",
+      "owner": "Rune / Usability Integrator",
+      "impact": "Blocks acceptance of 344b566b as final usability input: stale alphabetically-first checkpoints can shadow newer autosaves with no way to choose the intended project; the recovery card also overlaps the first recent-project row",
+      "evidence": [
+        {
+          "label": "R3 detailed native Windows verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7830078724"
+        },
+        {
+          "label": "R3 native Windows rejection ingest",
+          "type": "local",
+          "path": "docs/evidence/091-usability-r3-final-verification.json"
+        }
+      ],
+      "gate_type": "existing_gate"
     }
   ],
   "deferred_features": [
@@ -2336,13 +2396,13 @@
   "release_blockers": [
     {
       "id": "candidate-not-selected",
-      "title": "Final combined RC4 revision/tree/ZIP is pending after accepted usability R3 and post-R2 integration",
+      "title": "Final combined RC4 revision/tree/ZIP is pending after accepted usability r4 and post-R2 integration",
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "RC3 ade89114 is verified baseline input; 5d9d135c is verified notices/README input; 2b926ee5 is rejected R2 input; 344b566b is under interactive QA; corrected probe bd868997 carries all six input tips and the README correction but remains preparation-only until R3 acceptance/final declaration",
-      "recommended_resolution": "Windows integrator obtains R3 acceptance, declares the final combined line from the corrected probe or equivalent verified composition, publishes exact source-to-result composition manifest/final commit/tree, and produces the final ZIP with the source-controlled POSIX producer",
-      "required_verification": "Exact final commit/tree plus ZIP SHA-256; composition manifest with inclusion/path-delta evidence, required template test gate and integration-event ancestry accounting; fresh consolidated verification at current RE helper pin; evidence reuse/invalidation matrix",
+      "impact": "RC3 ade89114 is verified baseline input; 5d9d135c is verified notices/README input; 2b926ee5 and 344b566b are rejected R2/R3 inputs; corrected probe bd868997 is superseded because it carries rejected R3, so no acceptable final composition exists",
+      "recommended_resolution": "Windows integrator obtains independent acceptance of the exact r4 usability successor pin, declares a new final combined line, publishes exact source-to-result composition manifest/final commit/tree, and produces the final ZIP with the source-controlled POSIX producer",
+      "required_verification": "Exact final commit/tree plus ZIP SHA-256; composition manifest with inclusion/path-delta evidence, required template test gate and integration-event ancestry accounting; final verifier invocation uses --expected-usability-input with the independently accepted exact r4 pin; fresh consolidated verification at current RE helper pin; evidence reuse/invalidation matrix",
       "evidence": [
         {
           "label": "candidate respin declaration",
@@ -2901,8 +2961,8 @@
       "gate_type": "existing_gate",
       "status": "failed",
       "owner": "Windows integrator",
-      "impact": "The invalid backslash ZIP is rejected; the POSIX replacement B958C2C7 passes 14/14 for the 5d9d135c notices-only payload and is byte-reproducible, but it excludes usability R3/post-R2 composition and therefore cannot close the release artifact gate",
-      "recommended_resolution": "Produce a new final combined ZIP after R3 acceptance and integration; do not rerun D3CBAE9A or treat B958C2C7 as final evidence",
+      "impact": "The invalid backslash ZIP is rejected; the POSIX replacement B958C2C7 passes 14/14 for the 5d9d135c notices-only payload and is byte-reproducible, but it excludes usability composition. Probe bd868997 is superseded because its R3 input 344b566b is rejected, so no acceptable final combined source or ZIP exists.",
+      "recommended_resolution": "Produce a new final combined ZIP only after the r4 usability respin is accepted and integrated; do not rerun D3CBAE9A, treat B958C2C7 as final evidence, or promote bd868997.",
       "required_verification": "Fresh exact final ZIP transfer/hash, raw archive integrity, strict archive/tree audit, manifest comparison, assets, notices, README, inventories, version, smoke, compatibility, upgrade/rollback, deterministic repack and archiver provenance",
       "evidence": [
         {
@@ -3237,9 +3297,9 @@
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Release Engineering Agent / Windows integrator",
-      "impact": "Corrected probe preflight shows zero dependency lockfile/manifest changes versus RC3, so dependency inventory/git-source evidence is potentially reusable if preserved; product-code, interactive and artifact evidence remains pin/artifact-specific and must be invalidated or regenerated where affected",
+      "impact": "The bd868997 evidence-reuse preflight is now invalidated for final composition because it carries rejected R3 344b566b. It remains useful preparation evidence only; all R3/probe runtime and composition evidence must be regenerated or explicitly remapped after r4.",
       "recommended_resolution": "Windows integrator publishes composition manifest using docs/handoff/091-composition-manifest.template.json with exact source inputs, conflict resolutions, extra files and lock/manifest changes; Release Engineering validates it with check_composition_manifest.py plus independent composition-source path effects and maps every prior evidence item to reused or invalidated before final verification",
-      "required_verification": "check_composition_manifest.py passes against the integrator manifest using the externally accepted exact R3 pin, validates inclusion evidence separately from input tree identity, check_composition_source.py independently confirms release-critical path effects, and the consolidated final artifact verifier includes both composition steps with zero skipped checks",
+      "required_verification": "check_composition_manifest.py passes against the integrator manifest using the externally accepted exact usability successor pin supplied as --expected-usability-input, validates inclusion evidence separately from input tree identity, check_composition_source.py independently confirms release-critical path effects including checkpoint recency ordering, and the consolidated final artifact verifier includes both composition steps with zero skipped checks",
       "evidence": [
         {
           "label": "Linux composition review",

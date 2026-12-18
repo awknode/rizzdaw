@@ -18,8 +18,8 @@
       "status": "passed"
     },
     {
-      "code": "input-tip-readable-usability-r3",
-      "detail": "usability-r3 input 344b566b6339cfd0cbb62a1b6538f52cf0aca3e4 is readable (ancestor); path effects below prove inclusion",
+      "code": "input-tip-readable-usability-input",
+      "detail": "usability-input input 344b566b6339cfd0cbb62a1b6538f52cf0aca3e4 is readable (ancestor); path effects below prove inclusion",
       "status": "passed"
     },
     {
@@ -108,19 +108,24 @@
       "status": "passed"
     },
     {
-      "code": "r3-recovery-invalidation-effect",
-      "detail": "R3 recovery scan invalidates the memoized welcome screen",
+      "code": "usability-recovery-invalidation-effect",
+      "detail": "Usability recovery scan invalidates the memoized welcome screen",
       "status": "passed"
     },
     {
-      "code": "r3-cross-project-recovery-scan",
+      "code": "usability-cross-project-recovery-scan",
       "detail": "welcome startup scan discovers .rune_<id>.rizz checkpoints beside recent projects",
       "status": "passed"
     },
     {
-      "code": "r3-cross-project-recovery-selection",
-      "detail": "welcome recovery card falls back to the first scanned cross-project checkpoint",
+      "code": "usability-cross-project-recovery-selection",
+      "detail": "welcome recovery surface consumes scanned cross-project checkpoints",
       "status": "passed"
+    },
+    {
+      "code": "usability-checkpoint-recency-ordering-mechanism",
+      "detail": "checkpoint scan uses file modification time with an ordering/selection mechanism rather than relying only on directory enumeration; runtime QA remains authoritative for newest/intended selection",
+      "status": "failed"
     },
     {
       "code": "audio-default-effects",
@@ -138,9 +143,9 @@
       "status": "passed"
     }
   ],
-  "failed_count": 0,
-  "generated_utc": "2026-12-18T04:12:08Z",
-  "ok": true,
+  "failed_count": 1,
+  "generated_utc": "2026-12-18T04:31:00Z",
+  "ok": false,
   "passed_count": 27,
   "schema_version": 1,
   "tool": "check_composition_source"
