@@ -3167,6 +3167,20 @@ fn linux_module_source(
 }
 
 #[cfg(target_os = "linux")]
+fn linux_module_is_cargo_output(source: &std::path::Path, cargo_output: &std::path::Path) -> bool {
+    if source == cargo_output {
+        return true;
+    }
+    match (
+        std::fs::canonicalize(source),
+        std::fs::canonicalize(cargo_output),
+    ) {
+        (Ok(source), Ok(cargo_output)) => source == cargo_output,
+        _ => false,
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn linux_module_build_required(override_module: Option<&std::ffi::OsStr>) -> bool {
     override_module.is_none()
 }
@@ -3191,6 +3205,12 @@ fn linux_module_source_preserves_default_and_explicit_override() {
     assert!(!linux_module_build_required(Some(std::ffi::OsStr::new(
         "/exact/reproducible/libforge_vst3.so"
     ))));
+    let cargo_output = target.join("release/libforge_vst3.so");
+    assert!(linux_module_is_cargo_output(&cargo_output, &cargo_output));
+    assert!(!linux_module_is_cargo_output(
+        std::path::Path::new("/exact/reproducible/libforge_vst3.so"),
+        &cargo_output,
+    ));
 }
 
 #[cfg(target_os = "linux")]
@@ -3229,6 +3249,14 @@ fn stage_linux_bundle() -> std::path::PathBuf {
         "Linux module input does not exist: {}",
         source.display()
     );
+    if override_module.is_some() {
+        let cargo_output = target.join(profile).join("libforge_vst3.so");
+        assert!(
+            !linux_module_is_cargo_output(&source, &cargo_output),
+            "FORGE_VST3_LINUX_MODULE must not be Cargo's replaceable build output: {}",
+            source.display()
+        );
+    }
     std::fs::copy(&source, &temporary).unwrap();
     std::fs::rename(&temporary, &binary).unwrap();
     binary

@@ -28,13 +28,15 @@ that directory layout. Windows uses `Contents/x86_64-win/Forge.vst3`.
 Reproducible Linux release module build:
 
 ```sh
-scripts/reproducible-build.sh target/release/libforge_vst3.so
+scripts/reproducible-build.sh
 ```
 
-The helper requires a clean committed checkout, archives exact `HEAD` into the
-fixed Linux-only workspace `/tmp/forge-vst3-reproducible-build`, uses a fixed
-logical cargo-home symlink, and remaps embedded source paths to stable logical
-prefixes. It removes builder-specific checkout/account paths from the module;
+The helper writes `target/reproducible/libforge_vst3.so` by default so the
+artifact cannot be mistaken for Cargo's normal `target/release` output. It
+requires a clean committed checkout, archives exact `HEAD` into the fixed
+Linux-only workspace `/tmp/forge-vst3-reproducible-build`, uses a fixed logical
+cargo-home symlink, and remaps embedded source paths to stable logical prefixes.
+It removes builder-specific checkout/account paths from the module;
 it does not make a Windows/MSVC module bitwise identical to a Linux module and
 it is not host validation.
 

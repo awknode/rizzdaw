@@ -6,7 +6,7 @@ set -euo pipefail
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 PLUGIN_ROOT=$(cd -- "$SCRIPT_DIR/.." && pwd -P)
 REPO_ROOT=$(cd -- "$PLUGIN_ROOT/../.." && pwd -P)
-OUTPUT=${1:-"$PLUGIN_ROOT/target/release/libforge_vst3.so"}
+OUTPUT=${1:-"$PLUGIN_ROOT/target/reproducible/libforge_vst3.so"}
 
 WORK=/tmp/forge-vst3-reproducible-build
 SRC=$WORK/src
