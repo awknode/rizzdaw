@@ -533,6 +533,11 @@ render. A MIDI pitch-bend project places one maximum positive channel pitch-bend
 message before note onset; the harness requires its offline render to be
 PCM-identical to an otherwise identical project whose host-visible Pitch Bend
 parameter is set directly to normalized 1.0, and materially different from the
+center/default render. A custom performance-state project pair routes mod wheel
+to filter cutoff and channel pressure to oscillator position; one maximum
+mod-wheel CC1, channel-pressure message and sustain CC64 before note onset must
+render PCM-identically to the same patch state with host parameter indexes 7,
+8 and 10 stored as normalized 1.0, while materially differing from the
 center/default render. It also opens the floating editor
 in the real host at portable `ui_scale` 1.0 and 1.25 and uses X11 window-tree
 geometry to require the plugin's native child surface to scale exactly from
@@ -551,15 +556,18 @@ dropped by save-copy, inert and PCM-identical to the unautomated offline
 render, that direct manual recovery selects `Rain Chain` exactly without
 resurrecting the lane, that actual MIDI pitch-bend input is PCM-identical to
 direct host Pitch Bend control and materially different from center/default,
-that the real-host editor child surface scales exactly
+that simultaneous maximum MIDI mod-wheel, channel-pressure and sustain input is
+PCM-identical to the corresponding direct host performance state and materially
+different from center/default, that the real-host editor child surface scales exactly
 with non-unit host scale, that exact and legacy fixture restoration are
 PCM-identical to each other while materially differing from the default render,
 and that the serialized project state recalls all seven scalar positions plus
 the selected program within host float precision and portable
 `Basic`/revision-1 recipe identities where those identities are present. This
 exercises actual third-party DAW instantiation, direct host program selection,
-Option A automation-withdrawal compatibility, MIDI pitch-bend host mapping,
-exact/legacy session-state restoration and offline audio rendering rather than
+Option A automation-withdrawal compatibility, MIDI pitch-bend and
+wheel/pressure/sustain host mapping, exact/legacy session-state restoration and
+offline audio rendering rather than
 merely plugin scanning.
 
 With pluginval 1.0.4 this validated the current staged `Forge.vst3` bundle at

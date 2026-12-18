@@ -89,6 +89,7 @@ build_project() {
   local scalar_automation=$6
   local pitchbend_direct=$7
   local midi_pitchbend=$8
+  local midi_performance=$9
   local project=$PROJECT_DIR/$name.RPP
   local buildlog=$LOG_DIR/$name-build.lua.log
   rm -f "$buildlog" "$project"
@@ -106,6 +107,7 @@ build_project() {
     FORGE_SCALAR_AUTOMATION="$scalar_automation" \
     FORGE_PITCHBEND_DIRECT="$pitchbend_direct" \
     FORGE_MIDI_PITCHBEND="$midi_pitchbend" \
+    FORGE_MIDI_PERFORMANCE="$midi_performance" \
     "$REAPER_BIN" -nosplash -ignoreerrors -new "$LUA_SCRIPT" \
     >"$LOG_DIR/$name-build.stdout.log" 2>&1
   grep -q '^saved$' "$buildlog"
@@ -129,6 +131,11 @@ build_project() {
   fi
   if [ -n "$midi_pitchbend" ]; then
     grep -q '^insertpitchbend=true value=16383 lsb=127 msb=127$' "$buildlog"
+  fi
+  if [ -n "$midi_performance" ]; then
+    grep -q '^insertmodwheel=true$' "$buildlog"
+    grep -q '^insertpressure=true$' "$buildlog"
+    grep -q '^insertsustain=true$' "$buildlog"
   fi
 }
 
@@ -197,15 +204,17 @@ scale_probe() {
   grep -q '^height=[0-9]' "$geometry"
 }
 
-build_project default '' '' '' '' '' '' ''
-build_project altered '0.9' '' '' '' '' '' ''
-build_project host-program '' '0.6299212598425197' '' '' '' '' ''
-build_project host-program-automation '' '' '0.6299212598425197' '' '' '' ''
+build_project default '' '' '' '' '' '' '' ''
+build_project altered '0.9' '' '' '' '' '' '' ''
+build_project host-program '' '0.6299212598425197' '' '' '' '' '' ''
+build_project host-program-automation '' '' '0.6299212598425197' '' '' '' '' ''
 SCALAR_MATRIX_VALUES='0.9,0.75,0.62,0.58,0.77,0.66,0.44'
-build_project cutoff-direct '' '' '' "$SCALAR_MATRIX_VALUES" '' '' ''
-build_project cutoff-automation '' '' '' '' "$SCALAR_MATRIX_VALUES" '' ''
-build_project pitchbend-direct '' '' '' '' '' '1.0' ''
-build_project midi-pitchbend '' '' '' '' '' '' '16383'
+build_project cutoff-direct '' '' '' "$SCALAR_MATRIX_VALUES" '' '' '' ''
+build_project cutoff-automation '' '' '' '' "$SCALAR_MATRIX_VALUES" '' '' ''
+build_project pitchbend-direct '' '' '' '' '' '1.0' '' ''
+build_project midi-pitchbend '' '' '' '' '' '' '16383' ''
+build_project performance-direct-base '' '' '' '' '' '' '' ''
+build_project midi-performance-base '' '' '' '' '' '' '' '1'
 
 python3 - "$PROJECT_DIR/default.RPP" \
   "$SCRIPT_DIR/../fixtures/portable-state/states/presets/exact/001-flood-lock.json" \
@@ -213,6 +222,7 @@ python3 - "$PROJECT_DIR/default.RPP" \
   "$SCRIPT_DIR/../fixtures/portable-state/states/presets/exact/080-rain-chain.json" \
   "$PROJECT_DIR" "$RENDER_DIR" "$LEGACY_PROGRAM_AUTOMATION_FIXTURE" <<'PY'
 import base64
+import json
 import re
 import struct
 import sys
@@ -311,14 +321,15 @@ def encoded_lines(raw):
     return lines
 
 
-def write_state_project(fixture, name):
-    state = fixture.read_bytes()
+def write_state_project(fixture, name, base_lines=None):
+    state = bytes(fixture) if isinstance(fixture, (bytes, bytearray)) else fixture.read_bytes()
     replacement = encoded_lines(vst3_project_state(state))
     output = []
     in_chunks = False
     replaced = False
     removed = 0
-    for line in source_lines:
+    lines = source_lines if base_lines is None else base_lines
+    for line in lines:
         if '<VST "VST3i: Forge' in line:
             if replaced:
                 raise SystemExit("expected exactly one Forge VST state chunk")
@@ -344,6 +355,34 @@ def write_state_project(fixture, name):
 write_state_project(exact_fixture, "exact-state")
 write_state_project(legacy_fixture, "legacy-state")
 write_state_project(rain_exact_fixture, "exact-rain-state")
+
+
+def compact_json(value):
+    return json.dumps(value, separators=(",", ":"))
+
+
+performance_state = json.loads(exact_fixture.read_text())
+performance_patch = json.loads(performance_state["patch"])
+performance_patch["route"].extend([
+    {"slot": 2, "source": "wheel", "dest": "filter1.cutoff", "depth": 0.4},
+    {"slot": 3, "source": "pressure", "dest": "osc1.pos", "depth": 0.5},
+])
+performance_state["patch"] = compact_json(performance_patch)
+
+
+def performance_state_bytes(direct):
+    state = json.loads(compact_json(performance_state))
+    if direct:
+        state["params"][7] = 1.0
+        state["params"][8] = 1.0
+        state["params"][10] = 1.0
+    return compact_json(state).encode()
+
+
+performance_direct_lines = (project_dir / "performance-direct-base.RPP").read_text().splitlines()
+midi_performance_lines = (project_dir / "midi-performance-base.RPP").read_text().splitlines()
+write_state_project(performance_state_bytes(True), "performance-direct", performance_direct_lines)
+write_state_project(performance_state_bytes(False), "midi-performance", midi_performance_lines)
 
 
 def write_legacy_program_automation_project():
@@ -379,7 +418,8 @@ rm -f "$RENDER_DIR/default.wav" "$RENDER_DIR/altered.wav" "$RENDER_DIR/altered-f
   "$RENDER_DIR/legacy-program-manual-recovery.wav" \
   "$RENDER_DIR/cutoff-direct.wav" "$RENDER_DIR/cutoff-automation.wav" \
   "$RENDER_DIR/cutoff-automation-first.wav" "$RENDER_DIR/exact-rain-state.wav" \
-  "$RENDER_DIR/pitchbend-direct.wav" "$RENDER_DIR/midi-pitchbend.wav"
+  "$RENDER_DIR/pitchbend-direct.wav" "$RENDER_DIR/midi-pitchbend.wav" \
+  "$RENDER_DIR/performance-direct.wav" "$RENDER_DIR/midi-performance.wav"
 run_reaper default-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/default.RPP"
 run_reaper altered-render-1.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/altered.RPP"
 cp "$RENDER_DIR/altered.wav" "$RENDER_DIR/altered-first.wav"
@@ -394,6 +434,8 @@ cp "$RENDER_DIR/cutoff-automation.wav" "$RENDER_DIR/cutoff-automation-first.wav"
 run_reaper cutoff-automation-render-2.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/cutoff-automation.RPP"
 run_reaper pitchbend-direct-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/pitchbend-direct.RPP"
 run_reaper midi-pitchbend-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/midi-pitchbend.RPP"
+run_reaper performance-direct-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/performance-direct.RPP"
+run_reaper midi-performance-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/midi-performance.RPP"
 run_reaper exact-rain-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/exact-rain-state.RPP"
 run_reaper exact-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/exact-state.RPP"
 run_reaper legacy-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/legacy-state.RPP"
@@ -507,6 +549,7 @@ def state_summary(path):
         'first_param': params[0] if params else None,
         'stable_scalar_values': params[:7],
         'performance_values': params[7:10] if len(params) > 9 else [],
+        'all_param_values': params,
         'program_value': params[13] if len(params) > 13 else None,
         'contains_recipe_identity': '"recipes"' in text and '"name":"Basic"' in text and '"revision":1' in text,
     }
@@ -562,6 +605,8 @@ try:
     cutoff_repeat_params, cutoff_repeat_pcm = pcm(render / 'cutoff-automation-first.wav')
     pitchbend_direct_params, pitchbend_direct_pcm = pcm(render / 'pitchbend-direct.wav')
     midi_pitchbend_params, midi_pitchbend_pcm = pcm(render / 'midi-pitchbend.wav')
+    performance_direct_params, performance_direct_pcm = pcm(render / 'performance-direct.wav')
+    midi_performance_params, midi_performance_pcm = pcm(render / 'midi-performance.wav')
     exact_rain_params, exact_rain_pcm = pcm(render / 'exact-rain-state.wav')
     exact_params, exact_pcm = pcm(render / 'exact-state.wav')
     legacy_params, legacy_pcm = pcm(render / 'legacy-state.wav')
@@ -584,6 +629,8 @@ if (
     or tuple(cutoff_repeat_params[:4]) != expected
     or tuple(pitchbend_direct_params[:4]) != expected
     or tuple(midi_pitchbend_params[:4]) != expected
+    or tuple(performance_direct_params[:4]) != expected
+    or tuple(midi_performance_params[:4]) != expected
     or tuple(exact_rain_params[:4]) != expected
     or tuple(exact_params[:4]) != expected
     or tuple(legacy_params[:4]) != expected
@@ -608,7 +655,9 @@ savecopy_log = (logs / 'legacy-program-savecopy-open-save.lua.log').read_text()
 manual_recovery_log = (logs / 'legacy-program-manual-recovery-open-save.lua.log').read_text()
 cutoff_direct_state = state_summary(projects / 'cutoff-direct.RPP')
 pitchbend_direct_state = state_summary(projects / 'pitchbend-direct.RPP')
+performance_direct_state = state_summary(projects / 'performance-direct.RPP')
 midi_pitchbend_project_text = (projects / 'midi-pitchbend.RPP').read_text()
+midi_performance_project_text = (projects / 'midi-performance.RPP').read_text()
 expected_scalars = [0.9, 0.75, 0.62, 0.58, 0.77, 0.66, 0.44]
 cutoff_automation_envelopes = [
     parameter_envelope_summary(projects / 'cutoff-automation.RPP', parameter, expected)
@@ -638,6 +687,8 @@ cutoff_automation_default_diff_count = sum(a != b for a, b in zip(cutoff_automat
 cutoff_automation_repeat_diff_count = sum(a != b for a, b in zip(cutoff_automation_pcm, cutoff_repeat_pcm))
 pitchbend_direct_diff_count = sum(a != b for a, b in zip(midi_pitchbend_pcm, pitchbend_direct_pcm))
 pitchbend_default_diff_count = sum(a != b for a, b in zip(midi_pitchbend_pcm, default_pcm))
+performance_direct_diff_count = sum(a != b for a, b in zip(midi_performance_pcm, performance_direct_pcm))
+performance_default_diff_count = sum(a != b for a, b in zip(midi_performance_pcm, default_pcm))
 recalled_scalars = alt_state['stable_scalar_values']
 stable_scalar_recall = len(recalled_scalars) == len(expected_scalars) and all(
     abs(actual - expected) < 0.000001
@@ -683,6 +734,8 @@ checks = {
     'cutoff_automation_nonzero': pcm24_stats(cutoff_automation_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(cutoff_automation_pcm)['peak_fs'] > 0.001,
     'pitchbend_direct_nonzero': pcm24_stats(pitchbend_direct_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(pitchbend_direct_pcm)['peak_fs'] > 0.001,
     'midi_pitchbend_nonzero': pcm24_stats(midi_pitchbend_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(midi_pitchbend_pcm)['peak_fs'] > 0.001,
+    'performance_direct_nonzero': pcm24_stats(performance_direct_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(performance_direct_pcm)['peak_fs'] > 0.001,
+    'midi_performance_nonzero': pcm24_stats(midi_performance_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(midi_performance_pcm)['peak_fs'] > 0.001,
     'repeat_pcm_identical': altered_pcm == repeat_pcm and diff_count == 0,
     'restored_states_differ_in_render': default_pcm != altered_pcm and changed_pcm_bytes > 1000,
     'exact_legacy_pcm_identical': exact_pcm == legacy_pcm and exact_legacy_diff_count == 0,
@@ -714,12 +767,22 @@ checks = {
     'midi_pitchbend_event_recorded': '\n        E 0 e0 7f 7f' in midi_pitchbend_project_text,
     'midi_pitchbend_matches_direct_render': midi_pitchbend_pcm == pitchbend_direct_pcm and pitchbend_direct_diff_count == 0,
     'midi_pitchbend_differs_from_center_default': midi_pitchbend_pcm != default_pcm and pitchbend_default_diff_count > 1000,
+    'midi_performance_events_recorded': all(
+        event in midi_performance_project_text
+        for event in ['\n        E 0 b0 01 7f', '\n        E 0 d0 7f 00', '\n        E 0 b0 40 7f']
+    ),
+    'midi_performance_matches_direct_render': midi_performance_pcm == performance_direct_pcm and performance_direct_diff_count == 0,
+    'midi_performance_differs_from_center_default': midi_performance_pcm != default_pcm and performance_default_diff_count > 1000,
     'real_host_scale_1x_editor_geometry': scale_1x['editor_open_ready'] and scale_1x['plugin_child_width'] == 1280 and scale_1x['plugin_child_height'] == 720,
     'real_host_scale_125x_editor_geometry': scale_125x['editor_open_ready'] and scale_125x['plugin_child_width'] == 1600 and scale_125x['plugin_child_height'] == 900,
     'real_host_nonunit_scale_width_ratio': abs(scale_width_ratio - 1.25) < 0.000001,
     'cutoff_direct_state_param': cutoff_direct_state['first_param'] is not None and abs(cutoff_direct_state['first_param'] - 0.8999999761581421) < 0.0001,
     'cutoff_direct_state_scalars': scalars_match(cutoff_direct_state, expected_scalars),
     'pitchbend_direct_state_value': len(pitchbend_direct_state['performance_values']) == 3 and abs(pitchbend_direct_state['performance_values'][2] - 1.0) < 0.000001,
+    'performance_direct_state_values': len(performance_direct_state['all_param_values']) > 10 and all(
+        abs(performance_direct_state['all_param_values'][index] - 1.0) < 0.000001
+        for index in [7, 8, 10]
+    ),
     'default_state_param': def_state['first_param'] is not None and abs(def_state['first_param'] - 0.534) < 0.0001,
     'altered_state_param': alt_state['first_param'] is not None and abs(alt_state['first_param'] - 0.8999999761581421) < 0.0001,
     'recipe_identity_serialized': def_state['contains_recipe_identity'] and alt_state['contains_recipe_identity'],
@@ -743,7 +806,7 @@ legacy_expectation_observations = {
 result = {
     'status': 'passed' if all(checks.values()) else 'failed',
     'host': 'REAPER Linux evaluation/installation, external unmodified executable',
-    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct host program selection, verify withdrawn factory-program automation exposure, archived legacy-lane reopen/save-copy/inert-render behavior and manual recovery, exercise simultaneous automation of all seven exposed scalar controls, compare MIDI pitch-bend input with direct host parameter control, restore exact and legacy serialized state, repeat offline bounces, offline-render MIDI note, and measure real host editor geometry at 1.0x and 1.25x UI scale',
+    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct host program selection, verify withdrawn factory-program automation exposure, archived legacy-lane reopen/save-copy/inert-render behavior and manual recovery, exercise simultaneous automation of all seven exposed scalar controls, compare MIDI pitch-bend and simultaneous wheel/pressure/sustain input with direct host parameter state, restore exact and legacy serialized state, repeat offline bounces, offline-render MIDI note, and measure real host editor geometry at 1.0x and 1.25x UI scale',
     'factory_program_automation_contract': {
         'exposure': 'factory program kCanAutomate withdrawn; stable parameter ID, manual selection, program list, preset exchange and state recall retained',
         'reaper_new_lane_observation': 'REAPER did not create a new factory-program automation envelope for the nonautomatable parameter',
@@ -754,6 +817,8 @@ result = {
         'mechanism': 'one maximum positive MIDI pitch-bend channel message is placed before the note; the direct comparison sets host parameter index 9 (Pitch Bend) to normalized 1.0',
         'midi_event': 'E 0 e0 7f 7f (14-bit value 16383 at channel 0 before note onset)',
         'direct_normalized_value': 1.0,
+        'performance_controls': 'mod wheel CC1, channel pressure and sustain CC64 are placed at maximum before note onset; the direct comparison is the same custom patch state with host parameter indexes 7, 8 and 10 stored at normalized 1.0',
+        'performance_midi_events': ['E 0 b0 01 7f', 'E 0 d0 7f 00', 'E 0 b0 40 7f'],
     },
     'scale_probe': {
         'mechanism': 'REAPER portable ui_scale setting, floating editor window geometry observed through X11/xdotool in a 1920x1200 Xvfb display',
@@ -824,6 +889,15 @@ result = {
         'pcm_sha256': hashlib.sha256(midi_pitchbend_pcm).hexdigest(),
         **pcm24_stats(midi_pitchbend_pcm),
     },
+    'performance_direct': {
+        'pcm_sha256': hashlib.sha256(performance_direct_pcm).hexdigest(),
+        **pcm24_stats(performance_direct_pcm),
+        'project_state': performance_direct_state,
+    },
+    'midi_performance': {
+        'pcm_sha256': hashlib.sha256(midi_performance_pcm).hexdigest(),
+        **pcm24_stats(midi_performance_pcm),
+    },
     'exact_rain_state': {
         'pcm_sha256': hashlib.sha256(exact_rain_pcm).hexdigest(),
         **pcm24_stats(exact_rain_pcm),
@@ -860,6 +934,8 @@ result = {
     'cutoff_automation_repeat_pcm_byte_differences': cutoff_automation_repeat_diff_count,
     'midi_pitchbend_vs_direct_pcm_byte_differences': pitchbend_direct_diff_count,
     'midi_pitchbend_vs_center_default_pcm_byte_differences': pitchbend_default_diff_count,
+    'midi_performance_vs_direct_pcm_byte_differences': performance_direct_diff_count,
+    'midi_performance_vs_center_default_pcm_byte_differences': performance_default_diff_count,
     'cutoff_automation_repeat': {
         'pcm_sha256': hashlib.sha256(cutoff_repeat_pcm).hexdigest(),
     },
@@ -875,6 +951,8 @@ result = {
         'cutoff_automation_project': str(projects / 'cutoff-automation.RPP'),
         'pitchbend_direct_project': str(projects / 'pitchbend-direct.RPP'),
         'midi_pitchbend_project': str(projects / 'midi-pitchbend.RPP'),
+        'performance_direct_project': str(projects / 'performance-direct.RPP'),
+        'midi_performance_project': str(projects / 'midi-performance.RPP'),
         'exact_rain_state_project': str(projects / 'exact-rain-state.RPP'),
         'exact_state_project': str(projects / 'exact-state.RPP'),
         'legacy_state_project': str(projects / 'legacy-state.RPP'),
@@ -889,6 +967,8 @@ result = {
         'cutoff_automation_repeat_render': str(render / 'cutoff-automation-first.wav'),
         'pitchbend_direct_render': str(render / 'pitchbend-direct.wav'),
         'midi_pitchbend_render': str(render / 'midi-pitchbend.wav'),
+        'performance_direct_render': str(render / 'performance-direct.wav'),
+        'midi_performance_render': str(render / 'midi-performance.wav'),
         'exact_rain_state_render': str(render / 'exact-rain-state.wav'),
         'exact_state_render': str(render / 'exact-state.wav'),
         'legacy_state_render': str(render / 'legacy-state.wav'),

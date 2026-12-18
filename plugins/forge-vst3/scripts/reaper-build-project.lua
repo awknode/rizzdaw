@@ -7,6 +7,7 @@ local program = tonumber(os.getenv('FORGE_PROGRAM') or '')
 local program_automation = tonumber(os.getenv('FORGE_PROGRAM_AUTOMATION') or '')
 local pitchbend_direct = tonumber(os.getenv('FORGE_PITCHBEND_DIRECT') or '')
 local midi_pitchbend = tonumber(os.getenv('FORGE_MIDI_PITCHBEND') or '')
+local midi_performance = tonumber(os.getenv('FORGE_MIDI_PERFORMANCE') or '')
 local function numeric_list(value)
   local out = {}
   for token in string.gmatch(value or '', '[^,]+') do
@@ -122,16 +123,26 @@ if idx >= 0 then
   -- offline renderer can use large blocks. Keep the track active with an empty
   -- primer item and start the compared note after that initial preparation block.
   reaper.CreateNewMIDIItemInProj(tr, 0, 0.25, false)
-  if midi_pitchbend then
-    local bend_value = math.max(0, math.min(16383, math.floor(midi_pitchbend)))
-    local bend_item = reaper.CreateNewMIDIItemInProj(tr, 1.0, 1.25, false)
-    local bend_take = reaper.GetActiveTake(bend_item)
-    local lsb = bend_value % 128
-    local msb = math.floor(bend_value / 128)
-    log('insertpitchbend=' .. tostring(
-      reaper.MIDI_InsertCC(bend_take, false, false, 0, 0xE0, 0, lsb, msb)) ..
-      ' value=' .. tostring(bend_value) .. ' lsb=' .. tostring(lsb) ..
-      ' msb=' .. tostring(msb))
+  if midi_pitchbend or midi_performance then
+    local midi_item = reaper.CreateNewMIDIItemInProj(tr, 1.0, 1.25, false)
+    local midi_take = reaper.GetActiveTake(midi_item)
+    if midi_pitchbend then
+      local bend_value = math.max(0, math.min(16383, math.floor(midi_pitchbend)))
+      local lsb = bend_value % 128
+      local msb = math.floor(bend_value / 128)
+      log('insertpitchbend=' .. tostring(
+        reaper.MIDI_InsertCC(midi_take, false, false, 0, 0xE0, 0, lsb, msb)) ..
+        ' value=' .. tostring(bend_value) .. ' lsb=' .. tostring(lsb) ..
+        ' msb=' .. tostring(msb))
+    end
+    if midi_performance then
+      log('insertmodwheel=' .. tostring(
+        reaper.MIDI_InsertCC(midi_take, false, false, 0, 0xB0, 0, 1, 127)))
+      log('insertpressure=' .. tostring(
+        reaper.MIDI_InsertCC(midi_take, false, false, 0, 0xD0, 0, 127, 0)))
+      log('insertsustain=' .. tostring(
+        reaper.MIDI_InsertCC(midi_take, false, false, 0, 0xB0, 0, 64, 127)))
+    end
   end
   local item = reaper.CreateNewMIDIItemInProj(tr, 1.25, 2.25, false)
   local take = reaper.GetActiveTake(item)
