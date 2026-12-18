@@ -653,7 +653,7 @@ fn physical_to_logical_points_bounds_input_and_quotient() {
 #[test]
 fn paired_scalar_vectors_replay_to_canonical_expectations() {
     let all = vectors::scalar_vectors();
-    assert_eq!(all.len(), 13);
+    assert_eq!(all.len(), 14);
     let mut reports = Vec::new();
     for vector in all {
         reports.push(
@@ -703,6 +703,10 @@ fn paired_scalar_vectors_replay_to_canonical_expectations() {
     assert_eq!(
         by_id("scalar-discrete-wheel-accumulates").wire,
         Some(json!(5))
+    );
+    assert_eq!(
+        by_id("scalar-discrete-wheel-boundary").wire,
+        Some(json!(15))
     );
 
     let superseded = by_id("scalar-host-supersession-wins");

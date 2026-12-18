@@ -246,6 +246,16 @@ const DISCRETE_WHEEL: &[ScalarVectorInput] = &[
         fine: false,
     },
 ];
+const DISCRETE_WHEEL_BOUNDARY: &[ScalarVectorInput] = &[
+    I::Wheel {
+        detents: 0.75,
+        fine: false,
+    },
+    I::Wheel {
+        detents: -1.,
+        fine: false,
+    },
+];
 
 /// Canonical scalar vectors consumed by both Plugin and Rune test harnesses.
 pub fn scalar_vectors() -> &'static [ScalarInteractionVector] {
@@ -427,6 +437,20 @@ pub fn scalar_vectors() -> &'static [ScalarInteractionVector] {
             end: ScalarVectorEnd::Commit,
             expect: ScalarVectorExpectation {
                 normalized: 4. / 15.,
+                explicit: true,
+                terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: None,
+            },
+        },
+        ScalarInteractionVector {
+            id: "scalar-discrete-wheel-boundary",
+            title: "outward fractional wheel input at a bound does not swallow reverse movement",
+            key: "osc1.unison",
+            opening: VectorOpening::Typed("16"),
+            inputs: DISCRETE_WHEEL_BOUNDARY,
+            end: ScalarVectorEnd::Commit,
+            expect: ScalarVectorExpectation {
+                normalized: 14. / 15.,
                 explicit: true,
                 terminal: ScalarTerminalExpectation::Commit { changed: true },
                 input_error: None,
