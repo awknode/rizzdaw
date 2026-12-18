@@ -208,13 +208,14 @@ impl IPlugViewContentScaleSupportTrait for EditorView {
                 return kResultOk;
             }
             let old_scale = state.scale_factor;
-            let logical_width = (state.size.right - state.size.left) as f32 / old_scale;
-            let logical_height = (state.size.bottom - state.size.top) as f32 / old_scale;
+            let logical_width = state.size.right.saturating_sub(state.size.left) as f32 / old_scale;
+            let logical_height =
+                state.size.bottom.saturating_sub(state.size.top) as f32 / old_scale;
             let width = scaled_extent(logical_width, scale, MAX_WIDTH);
             let height = scaled_extent(logical_height, scale, MAX_HEIGHT);
             state.scale_factor = scale;
-            state.size.right = state.size.left + width;
-            state.size.bottom = state.size.top + height;
+            state.size.right = state.size.left.saturating_add(width);
+            state.size.bottom = state.size.top.saturating_add(height);
             let rect = state.size;
             if state.frame.is_none()
                 && let Some(native) = state.native.as_ref()
@@ -252,8 +253,8 @@ impl IPlugViewTrait for EditorView {
         if state.attached {
             return kResultFalse;
         }
-        let width = u32::try_from(state.size.right - state.size.left).unwrap_or(0);
-        let height = u32::try_from(state.size.bottom - state.size.top).unwrap_or(0);
+        let width = u32::try_from(state.size.right.saturating_sub(state.size.left)).unwrap_or(0);
+        let height = u32::try_from(state.size.bottom.saturating_sub(state.size.top)).unwrap_or(0);
         let Some(native) = NativeWindow::create_child(parent, width, height) else {
             return kResultFalse;
         };
@@ -329,8 +330,8 @@ impl IPlugViewTrait for EditorView {
         let mut state = self.state.lock().unwrap();
         state.size = new_size;
         if let Some(native) = state.native.as_ref() {
-            let width = u32::try_from(new_size.right - new_size.left).unwrap_or(0);
-            let height = u32::try_from(new_size.bottom - new_size.top).unwrap_or(0);
+            let width = u32::try_from(new_size.right.saturating_sub(new_size.left)).unwrap_or(0);
+            let height = u32::try_from(new_size.bottom.saturating_sub(new_size.top)).unwrap_or(0);
             native.resize(width, height);
         }
         kResultOk
@@ -374,10 +375,16 @@ impl IPlugViewTrait for EditorView {
         let minimum = EMBEDDING_PREFERENCE.minimum_logical_size;
         let min_width = minimum_scaled_extent(minimum.width, scale, MAX_WIDTH);
         let min_height = minimum_scaled_extent(minimum.height, scale, MAX_HEIGHT);
-        let width = (rect.right - rect.left).clamp(min_width, MAX_WIDTH);
-        let height = (rect.bottom - rect.top).clamp(min_height, MAX_HEIGHT);
-        rect.right = rect.left + width;
-        rect.bottom = rect.top + height;
+        let width = rect
+            .right
+            .saturating_sub(rect.left)
+            .clamp(min_width, MAX_WIDTH);
+        let height = rect
+            .bottom
+            .saturating_sub(rect.top)
+            .clamp(min_height, MAX_HEIGHT);
+        rect.right = rect.left.saturating_add(width);
+        rect.bottom = rect.top.saturating_add(height);
         kResultOk
     }
 }
