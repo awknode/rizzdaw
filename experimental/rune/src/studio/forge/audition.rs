@@ -36,13 +36,16 @@ const CHUNK: usize = 2048;
 struct Job {
     generation: u64,
     patch_json: String,
+    /// Warm-up renders (queued at editor open) build banks and the score cache
+    /// so the first edit answers quickly, but never make sound by themselves.
+    play: bool,
 }
 
 pub struct Audition {
     enabled: bool,
     original_patch: String,
     tx: mpsc::Sender<Job>,
-    rx: mpsc::Receiver<(u64, Result<Arc<DecodedBuffer>, String>)>,
+    rx: mpsc::Receiver<(u64, bool, Result<Arc<DecodedBuffer>, String>)>,
     pub(super) generation: u64,
     pub(super) in_flight: u32,
     revision: u64,
@@ -133,7 +136,7 @@ fn render(
 
 fn worker(
     rx: mpsc::Receiver<Job>,
-    tx: mpsc::Sender<(u64, Result<Arc<DecodedBuffer>, String>)>,
+    tx: mpsc::Sender<(u64, bool, Result<Arc<DecodedBuffer>, String>)>,
     doc: Arc<Document>,
     track: TrackId,
     device: DeviceId,
@@ -144,9 +147,17 @@ fn worker(
         let mut notes = None;
         while let Ok(first) = rx.recv() {
             // Drain to the newest request: only the settled draft state is
-            // worth rendering, never the intermediate ones.
+            // worth rendering, never the intermediate ones. Superseded jobs
+            // still acknowledge so the caller's in-flight accounting balances;
+            // their generations are always stale at reap time by construction.
             let mut job = first;
             while let Ok(newer) = rx.try_recv() {
+                if tx
+                    .send((job.generation, false, Err("superseded".into())))
+                    .is_err()
+                {
+                    return;
+                }
                 job = newer;
             }
             if notes.is_none() {
@@ -164,7 +175,7 @@ fn worker(
                 Some(Err(message)) => Err(message.clone()),
                 None => unreachable!(),
             };
-            if tx.send((job.generation, result)).is_err() {
+            if tx.send((job.generation, job.play, result)).is_err() {
                 return;
             }
         }
@@ -178,16 +189,39 @@ impl Audition {
         device: DeviceId,
         original_patch: String,
     ) -> Self {
+        Self::with_warmup(doc, track, device, original_patch, true)
+    }
+
+    fn with_warmup(
+        doc: &Arc<Document>,
+        track: TrackId,
+        device: DeviceId,
+        original_patch: String,
+        warmup: bool,
+    ) -> Self {
         let (job_tx, job_rx) = mpsc::channel();
         let (done_tx, done_rx) = mpsc::channel();
         worker(job_rx, done_tx, Arc::clone(doc), track, device);
+        // Warm the extraction, wavetable banks and render path with the
+        // untouched patch while the musician is still reading the panel.
+        // The result never plays; the first edit's render skips all of it.
+        let in_flight = if warmup {
+            let _ = job_tx.send(Job {
+                generation: 0,
+                patch_json: original_patch.clone(),
+                play: false,
+            });
+            1
+        } else {
+            0
+        };
         Self {
             enabled: true,
             original_patch,
             tx: job_tx,
             rx: done_rx,
             generation: 0,
-            in_flight: 0,
+            in_flight,
             revision: 0,
             changed: None,
             queued: 0,
@@ -237,9 +271,9 @@ impl Audition {
     /// original; the original patch is the correct fallback because a
     /// revision bump can still land back on the opened state.
     pub fn maintain(&mut self, body: impl Fn() -> Option<String>, revision: u64) -> bool {
-        while let Ok((generation, result)) = self.rx.try_recv() {
+        while let Ok((generation, play, result)) = self.rx.try_recv() {
             self.in_flight = self.in_flight.saturating_sub(1);
-            if generation != self.generation || self.terminal.is_some() {
+            if generation != self.generation || self.terminal.is_some() || !play {
                 continue;
             }
             match result {
@@ -284,6 +318,7 @@ impl Audition {
             let job = Job {
                 generation: self.generation,
                 patch_json,
+                play: true,
             };
             if self.tx.send(job).is_ok() {
                 self.in_flight += 1;
@@ -392,7 +427,8 @@ mod tests {
     #[test]
     fn settled_revisions_coalesce_into_one_render() {
         let doc = empty_doc();
-        let mut audition = Audition::new(&doc, TrackId::new(), DeviceId::new(), "{}".into());
+        let mut audition =
+            Audition::with_warmup(&doc, TrackId::new(), DeviceId::new(), "{}".into(), false);
         let body = || None;
         // A burst of rapid edits inside one settle window queues exactly one
         // generation no matter how often the revision moves.
@@ -425,7 +461,8 @@ mod tests {
     #[test]
     fn toggle_off_stops_and_restart_requeues() {
         let doc = empty_doc();
-        let mut audition = Audition::new(&doc, TrackId::new(), DeviceId::new(), "{}".into());
+        let mut audition =
+            Audition::with_warmup(&doc, TrackId::new(), DeviceId::new(), "{}".into(), false);
         let body = || None;
         audition.maintain(body, 1);
         std::thread::sleep(SETTLE + Duration::from_millis(80));
