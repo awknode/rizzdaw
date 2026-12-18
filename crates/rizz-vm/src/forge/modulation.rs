@@ -1,6 +1,7 @@
 use super::{Draft, RATE_PATTERNS, Taper, V1, Value, json};
 use rizz_dsp::forge::params::{DESCRIPTORS, DESTINATIONS};
 use rizz_dsp::motion::rate_pattern::MAX_STEPS;
+use serde::Serialize;
 
 pub const SOURCES: [&str; 22] = [
     "lfo1", "lfo2", "lfo3", "lfo4", "env1", "env2", "env3", "velocity", "key", "wheel", "random",
@@ -20,7 +21,7 @@ pub fn destinations() -> &'static [rizz_dsp::forge::params::Descriptor] {
     &DESCRIPTORS[..DESTINATIONS]
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum RouteField {
     Source,
     Via,

@@ -1,6 +1,6 @@
-//! Replay and print the canonical paired Forge scalar interaction vectors.
-//! The JSON report is host-independent evidence; consumers still test their
-//! native event routing separately.
+//! Replay and print the canonical paired Forge interaction vectors.
+//! The JSON report is host-independent scalar, direct-visual and structural
+//! evidence; consumers still test their native event routing separately.
 use rizz_core::{DeviceId, TrackId};
 use rizz_vm::forge::{Target, vectors};
 use serde_json::json;
@@ -31,13 +31,25 @@ fn main() {
             }
         }
     }
+    let mut topology_reports = Vec::new();
+    for vector in vectors::topology_vectors() {
+        match vectors::validate_topology_vector(vector, target) {
+            Ok(report) => topology_reports.push(report),
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
+    }
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
             "vector_count": reports.len(),
             "direct_vector_count": direct_reports.len(),
+            "topology_vector_count": topology_reports.len(),
             "reports": reports,
             "direct_reports": direct_reports,
+            "topology_reports": topology_reports,
         }))
         .expect("serialize vector reports")
     );

@@ -661,6 +661,101 @@ fn playable_direct_vectors_replay_visual_patch_and_modulation_witnesses() {
 }
 
 #[test]
+fn topology_vectors_replay_patch_structural_preview_and_feedback_witnesses() {
+    let all = vectors::topology_vectors();
+    assert_eq!(all.len(), 4);
+    let mut reports = Vec::new();
+    for vector in all {
+        reports.push(
+            vectors::validate_topology_vector(vector, target())
+                .unwrap_or_else(|error| panic!("{error}")),
+        );
+    }
+    let by_id = |id: &str| {
+        reports
+            .iter()
+            .find(|report| report.vector_id == id)
+            .unwrap()
+    };
+
+    let routing = by_id("topology-routing-depth-override-feedback");
+    let route = routing.stages[1]
+        .routes
+        .iter()
+        .find(|row| row.slot == 2)
+        .unwrap();
+    assert_eq!(route.destination, "osc1.pos");
+    assert!(route.depth_overridden);
+    assert!((route.base_depth - 0.24).abs() < 1e-12);
+    assert!((route.depth - 0.278).abs() < 1e-9);
+    assert!(
+        routing
+            .stages
+            .iter()
+            .all(|stage| stage.preview_bytes.is_some())
+    );
+
+    let rhythm = by_id("topology-rhythmic-lfo-pattern-edit-cancel");
+    let edited = &rhythm.stages[rhythm.stages.len() - 2];
+    assert_eq!(
+        edited.patch["set"]["lfo1.pattern"]["mode"],
+        json!("continuous")
+    );
+    assert_eq!(
+        edited.patch["set"]["lfo1.pattern"]["steps"][0]["length"],
+        json!("1/2D")
+    );
+    assert_eq!(
+        edited.patch["set"]["lfo1.pattern"]["steps"][1]["rate"],
+        json!("1/8T")
+    );
+    assert_eq!(
+        edited.patch["set"]["lfo1.pattern"]["steps"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+    assert_eq!(
+        rhythm.stages.last().unwrap().patch,
+        json!({"version":1,"set":{}})
+    );
+
+    let preset = by_id("topology-preset-search-audition-cancel");
+    assert!(
+        preset.stages[0]
+            .search_results
+            .iter()
+            .any(|name| name == "Wobble 1/8T")
+    );
+    assert_eq!(preset.stages[1].patch["preset"], json!("Wobble 1/8T"));
+    assert_eq!(
+        preset.stages[1].request.as_ref().unwrap()["replace"],
+        json!(true)
+    );
+    assert!((preset.stages[2].patch["set"]["osc1.pos"].as_f64().unwrap() - 0.55).abs() < 1e-12);
+    assert_eq!(preset.stages[3].patch, json!({"version":1,"set":{}}));
+
+    let macros = by_id("topology-macro-performance-feedback");
+    let final_stage = macros.stages.last().unwrap();
+    assert_eq!(final_stage.patch["set"]["lfo1.sync"], json!("1/16"));
+    assert!((final_stage.patch["set"]["matrix.1.depth"].as_f64().unwrap() - 0.75).abs() < 1e-12);
+    assert!((final_stage.patch["set"]["osc1.pos"].as_f64().unwrap() - 0.625).abs() < 1e-12);
+    assert_eq!(final_stage.grit, Some(0.5));
+    assert_eq!(final_stage.last_touched, Some("osc1.pos"));
+    assert!(
+        final_stage.routes.iter().any(|row| row.slot == 1
+            && row.destination == "filter1.cutoff"
+            && row.depth_overridden)
+    );
+    assert_eq!(final_stage.request.as_ref().unwrap()["grit"], json!(0.5));
+
+    let serialized = serde_json::to_value(&reports).unwrap();
+    assert_eq!(serialized.as_array().unwrap().len(), 4);
+    assert_eq!(serialized[3]["stages"][3]["grit"], json!(0.5));
+}
+
+#[test]
 fn control_sections_cover_deep_navigation_in_canonical_order() {
     use control::ControlSection;
     assert_eq!(ControlSection::ALL.len(), 17);
