@@ -70,8 +70,12 @@ sample-rate changes, offline mode, multiple instances, an allocation guard
 and a real render through RizzDAW's native VST3 instrument host.
 
 The suite writes `forge-parity-report.json` in the active Cargo target directory (respecting `CARGO_TARGET_DIR`), a machine-readable
-registry/preset/parity/performance report. It is still not the complete
-multidimensional M3 matrix. Compatibility entries distinguish compiled harness coverage
+registry/preset/parity/performance report. In release profile it also measures
+a deterministic spread of factory presets at 1/8/16/32 input voices through the
+actual VST3 ABI: three repetitions at 48 kHz after a 64-frame note-on warmup,
+reporting minimum ns/sample and estimated one-core realtime CPU percentage.
+These are local lower-bound baselines for regression comparison, not
+target-machine real-time guarantees. Compatibility entries distinguish compiled harness coverage
 from filtered/not-run coverage; when `FORGE_PLUGINVAL` is set the report
 executes pluginval itself and records independently observed pass/fail
 evidence rather than inferring execution from the environment variable.

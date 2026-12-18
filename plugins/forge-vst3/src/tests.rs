@@ -2473,6 +2473,101 @@ fn timed_plugin_render(frames: i32) -> Duration {
     }
 }
 
+fn performance_benchmark_presets() -> Vec<(usize, &'static str)> {
+    let last = presets::ALL.len() - 1;
+    let mut indices = [0, 21, 42, 64, 85, 96, 112, last]
+        .into_iter()
+        .map(|index| index.min(last))
+        .collect::<Vec<_>>();
+    indices.sort_unstable();
+    indices.dedup();
+    indices
+        .into_iter()
+        .map(|index| (index, presets::ALL[index].name))
+        .collect()
+}
+
+fn measure_plugin_polyphony_block(preset_index: usize, voices: usize, frames: i32) -> Duration {
+    assert!((1..=32).contains(&voices));
+    unsafe {
+        let c = instance();
+        let ctrl = c.cast::<IEditController>().unwrap();
+        assert_eq!(
+            ctrl.setParamNormalized(ID_PROGRAM_CHANGE, normalized_program(preset_index)),
+            kResultOk
+        );
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, frames);
+        let preset = &presets::ALL[preset_index];
+        let [low, high] = preset.key_range;
+        let center = low + (high - low) / 2;
+        let chord = (0..voices)
+            .map(|voice| {
+                let pitch = center as i16 + (voice % 25) as i16 - 12;
+                let mut event = note_on_id(1, pitch, 100 + voice as i32, 0.8);
+                event.__field0.noteOn.channel = (voice / 25) as i16;
+                event
+            })
+            .collect();
+        let on = ComWrapper::new(Events(chord)).to_com_ptr::<IEventList>().unwrap();
+        let warmup_frames = 64;
+        let mut warm_left = vec![0.; warmup_frames as usize];
+        let mut warm_right = vec![0.; warmup_frames as usize];
+        process_into(
+            &p,
+            on.as_ptr(),
+            warmup_frames,
+            &mut warm_left,
+            &mut warm_right,
+        );
+        let mut left = vec![0.; frames as usize];
+        let mut right = vec![0.; frames as usize];
+        let start = Instant::now();
+        process_into(&p, null_mut(), frames, &mut left, &mut right);
+        let elapsed = start.elapsed();
+        assert!(left.iter().chain(&right).all(|x| x.is_finite()));
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+        elapsed
+    }
+}
+
+fn factory_preset_polyphony_measurements() -> Vec<serde_json::Value> {
+    if build_profile() != "release" {
+        return Vec::new();
+    }
+    let frames = 1024;
+    let mut rows = Vec::new();
+    for (preset_index, preset_name) in performance_benchmark_presets() {
+        for voices in [1, 8, 16, 32] {
+            let best = (0..3)
+                .map(|_| measure_plugin_polyphony_block(preset_index, voices, frames))
+                .min()
+                .unwrap();
+            let ns_per_sample = best.as_nanos() as f64 / f64::from(frames);
+            let realtime_cpu_percent = ns_per_sample * 48000. / 1_000_000_000. * 100.;
+            rows.push(serde_json::json!({
+                "name": format!("factory_preset_polyphony_{preset_index:03}_{voices}v"),
+                "preset_index": preset_index,
+                "preset": preset_name,
+                "voice_count": voices,
+                "sample_rate": 48000,
+                "warmup_frames": 64,
+                "frames": frames,
+                "build_profile": "release test harness",
+                "repetitions": 3,
+                "min_process_ns": best.as_nanos(),
+                "ns_per_sample": ns_per_sample,
+                "realtime_cpu_percent": realtime_cpu_percent,
+                "realtime_cpu_percent_per_voice": realtime_cpu_percent / voices as f64,
+                "interpretation": "local lower-bound release measurement through the actual VST3 ABI; useful baseline evidence but not an authoritative target-machine real-time guarantee"
+            }));
+        }
+    }
+    rows
+}
+
 fn timed_direct_render(frames: i32) -> Duration {
     let mut banks = RecipeBanks::default();
     let patch = banks.bind(&factory_patch()).unwrap();
@@ -2887,6 +2982,21 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         "classification": "filtered/not_run",
         "reason": "Linux-only dynamic bundle/native-host harness is not compiled on this target"
     });
+    let mut performance_measurements = vec![serde_json::json!({
+        "name": "adapter_minus_shared_estimate",
+        "sample_rate": 48000,
+        "frames": frames,
+        "build_profile": format!("{} test harness", build_profile()),
+        "shared_forge_min_ns": direct_min,
+        "plugin_min_ns": plugin_min,
+        "median_adapter_minus_shared_ns_per_sample": adapter_delta,
+        "interpretation": if build_profile() == "release" {
+            "local release-mode measurement; useful evidence but not an authoritative target-machine release benchmark"
+        } else {
+            "informational only; not release performance evidence"
+        }
+    })];
+    performance_measurements.extend(factory_preset_polyphony_measurements());
     let report = serde_json::json!({
         "schema_version": 1,
         "status": "initial_m1_evidence_incomplete_m3",
@@ -2986,20 +3096,17 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "independent_external_host": pluginval.clone(),
             "pluginval": pluginval
         },
-        "performance_measurements": [{
-            "name": "adapter_minus_shared_estimate",
+        "performance_measurements": performance_measurements,
+        "performance_polyphony_matrix": {
+            "status": if build_profile() == "release" { "measured" } else { "not_run_in_debug" },
+            "preset_selection": "deterministic catalog spread including first/middle/last entries",
+            "voice_counts": [1, 8, 16, 32],
             "sample_rate": 48000,
-            "frames": frames,
-            "build_profile": format!("{} test harness", build_profile()),
-            "shared_forge_min_ns": direct_min,
-            "plugin_min_ns": plugin_min,
-            "median_adapter_minus_shared_ns_per_sample": adapter_delta,
-            "interpretation": if build_profile() == "release" {
-                "local release-mode measurement; useful evidence but not an authoritative target-machine release benchmark"
-            } else {
-                "informational only; not release performance evidence"
-            }
-        }]
+            "warmup_frames": 64,
+            "measurement_frames": 1024,
+            "repetitions": 3,
+            "basis": "minimum process-call wall time through the actual compiled VST3 ABI after note-on warmup"
+        }
     });
     let path = current_target_dir()
         .join("forge-parity-report.json")
