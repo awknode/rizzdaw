@@ -26,6 +26,7 @@ struct App {
     revision: u64,
     presets: Vec<Preset>,
     mappings: Vec<Mapping>,
+    mapping_preset: String,
     frames: Option<Frames>,
     frame_position: Option<f32>,
     waveform: Vec<f32>,
@@ -54,6 +55,13 @@ fn preset(p: &presets::Preset) -> Result<Preset, String> {
     })
 }
 
+fn mappings_for<'a>(presets: &'a [Preset], name: &str) -> &'a [Mapping] {
+    presets
+        .iter()
+        .find(|p| p.name == name)
+        .map_or(&[], |p| p.mappings.as_slice())
+}
+
 impl App {
     fn new() -> Result<Self, String> {
         let presets = presets::ALL
@@ -69,6 +77,8 @@ impl App {
             .iter()
             .find(|p| p.name == initial_factory.name)
             .ok_or("Factory Forge preset failed to convert")?;
+        let initial_mappings = initial.mappings.clone();
+        let initial_name = initial.name.clone();
         let track = Track::new(
             TrackId::new(),
             "Forge vertical slice",
@@ -83,16 +93,25 @@ impl App {
         let session = SlotEditor::open(&track, revision)?;
         Ok(Self {
             editor: Editor::default(),
-            mappings: initial.mappings.clone(),
+            mappings: initial_mappings,
             session,
             track,
             revision,
             presets,
+            mapping_preset: initial_name,
             frames: None,
             frame_position: None,
             waveform: Vec::new(),
             notice: "Native slot harness · Apply updates local instrument state".into(),
         })
+    }
+
+    fn sync_mappings(&mut self) {
+        let name = self.session.draft().name();
+        if name != self.mapping_preset {
+            self.mappings = mappings_for(&self.presets, name).to_vec();
+            self.mapping_preset = name.to_owned();
+        }
     }
 
     fn install_applied_draft(&mut self) -> Result<String, String> {
@@ -160,6 +179,7 @@ impl eframe::App for App {
             self.notice = format!("Editor source invalidated: {error}");
             return;
         }
+        self.sync_mappings();
         let inputs = Inputs {
             presets: &self.presets,
             waveform: &self.waveform,
@@ -174,6 +194,30 @@ impl eframe::App for App {
                 Action::Cancel => "Cancelled · native slot unchanged".into(),
             };
         }
+        self.sync_mappings();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn performance_mappings_follow_preset_across_apply() {
+        let mut app = App::new().unwrap();
+        assert!(!app.mappings.is_empty());
+        let without_macros = app
+            .presets
+            .iter()
+            .find(|p| p.mappings.is_empty())
+            .expect("factory bank should include presets without macros")
+            .clone();
+        app.session.draft_mut().select(&without_macros).unwrap();
+        app.sync_mappings();
+        assert!(app.mappings.is_empty());
+        app.install_applied_draft().unwrap();
+        app.sync_mappings();
+        assert!(app.mappings.is_empty());
     }
 }
 
