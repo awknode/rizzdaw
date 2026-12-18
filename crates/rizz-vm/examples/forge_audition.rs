@@ -5,8 +5,8 @@
 //! ```
 //!
 //! The probe opens a real `NativeInstrumentSlot`, edits it through the shared
-//! draft/session contract, validates the Apply request, and renders the exact
-//! before/after patches through canonical `forge_patch` + `ForgeNode`. It
+//! draft/session contract, validates each Apply request, and renders exact
+//! before/after patch pairs through canonical `forge_patch` + `ForgeNode`. It
 //! writes stereo WAVs; it does not implement synthesis or patch merging itself.
 
 #[cfg(feature = "engine")]
@@ -77,7 +77,9 @@ mod audition {
 
         for (name, key, input) in [
             ("oscillator", "osc1.pos", "0,62"),
-            ("envelope", "env1.attack", "250 ms"),
+            ("oscillator-table", "osc1.table", "Basic"),
+            ("filter", "filter1.cutoff", "1.25 kHz"),
+            ("envelope", "env1.attack", "500 ms"),
             ("lfo", "lfo1.sync", "1/8"),
         ] {
             let mut session = SlotEditor::open(&track, 1)?;
