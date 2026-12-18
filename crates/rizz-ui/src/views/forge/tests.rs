@@ -742,6 +742,52 @@ fn detailed_filter_knob_uses_canonical_normalized_contract() {
 }
 
 #[test]
+fn confirming_envelope_exact_entry_without_typing_preserves_log_value() {
+    for plain in [
+        0.001234567,
+        0.001,
+        0.002,
+        0.005,
+        0.01,
+        0.02,
+        0.05,
+        0.1,
+        0.2,
+        0.5,
+    ] {
+        let mut draft = fixture();
+        draft.set_plain("env1.decay", plain).unwrap();
+        let opening = draft.patch().clone();
+        let mut h = Harness::builder()
+            .with_size(vec2(1280., 900.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                move |ui, (e, d): &mut (Editor, Draft)| {
+                    e.show(ui, d, Inputs::default());
+                },
+                (
+                    Editor {
+                        page: Page::Mod,
+                        ..Editor::default()
+                    },
+                    draft,
+                ),
+            );
+        h.run_steps(4);
+        h.get_by_label("Decay · env1.decay")
+            .click_modifiers(egui::Modifiers::COMMAND);
+        h.run_steps(4);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+        assert_eq!(
+            h.state().1.patch()["set"]["env1.decay"],
+            opening["set"]["env1.decay"],
+            "plain {plain} rewritten"
+        );
+    }
+}
+
+#[test]
 fn mod_page_keeps_gate_preview_when_rate_pattern_hides_waveform() {
     let mut draft = fixture();
     draft.set_plain("lfo1.delay", 0.5).unwrap();

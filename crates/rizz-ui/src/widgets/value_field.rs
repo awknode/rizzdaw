@@ -15,6 +15,7 @@ use crate::theme::{self, ACCENT_A, BG, RADIUS_CONTROL, STROKE, TEXT, TEXT_DIM, l
 #[derive(Debug, Clone, Default)]
 struct EditState {
     text: String,
+    opened: String,
     focus_requested: bool,
 }
 
@@ -33,6 +34,7 @@ pub fn begin_exact_entry(ui: &Ui, id: Id, value: f64, decimals: usize) {
         d.insert_temp(
             id.with("exact"),
             EditState {
+                opened: text.clone(),
                 text,
                 focus_requested: false,
             },
@@ -81,7 +83,11 @@ pub fn entry_with(
     if esc {
         done = true;
     } else if enter || r.lost_focus() {
-        if let Some(v) = parse(&st.text).filter(|v| v.is_finite()) {
+        // The opened text is rounded for display. Confirming it unchanged is
+        // a cancellation, not a request to quantize the underlying value.
+        if st.text != st.opened
+            && let Some(v) = parse(&st.text).filter(|v| v.is_finite())
+        {
             out = Some(v.clamp(*range.start(), *range.end()));
         }
         done = true;
