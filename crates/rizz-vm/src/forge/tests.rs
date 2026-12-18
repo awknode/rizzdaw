@@ -745,7 +745,7 @@ fn paired_scalar_vectors_replay_to_canonical_expectations() {
 #[test]
 fn playable_direct_vectors_replay_visual_patch_and_modulation_witnesses() {
     let all = vectors::direct_vectors();
-    assert_eq!(all.len(), 4);
+    assert_eq!(all.len(), 9);
     let mut reports = Vec::new();
     for vector in all {
         reports.push(
@@ -782,6 +782,47 @@ fn playable_direct_vectors_replay_visual_patch_and_modulation_witnesses() {
     assert_eq!(cancel.patch_before, cancel.patch_after);
     assert_eq!(cancel.visual_before, cancel.visual_after);
     assert_eq!(cancel.last_touched, None);
+
+    let env_cancel = by_id("direct-env1-decay-sustain-cancel");
+    assert_eq!(env_cancel.patch_before, env_cancel.patch_after);
+    assert_eq!(env_cancel.visual_before, env_cancel.visual_after);
+    assert_eq!(env_cancel.last_touched, None);
+
+    let env_scaled = by_id("direct-env1-decay-sustain-scaled-pointer");
+    assert_eq!(env_scaled.errors, Vec::<String>::new());
+    assert!((env_scaled.normalized["env1.decay"] - 0.6275171274276365).abs() < 1e-12);
+    assert!((env_scaled.normalized["env1.sustain"] - 0.600000011920929).abs() < 1e-12);
+    assert_eq!(env_scaled.visual_after, env.visual_after);
+
+    let filter_scaled = by_id("direct-filter1-response-scaled-pointer");
+    assert!((filter_scaled.normalized["filter1.cutoff"] - 0.6663233347786729).abs() < 1e-12);
+    assert!((filter_scaled.normalized["filter1.resonance"] - 0.35).abs() < 1e-9);
+    assert_eq!(filter_scaled.visual_after, filter.visual_after);
+    assert_eq!(filter_scaled.last_touched, Some("filter1.cutoff"));
+
+    let filter_stale = by_id("direct-filter1-response-stale-owner-refusal");
+    assert_eq!(filter_stale.end, None);
+    assert_eq!(filter_stale.errors.len(), 2);
+    assert!(
+        filter_stale
+            .errors
+            .iter()
+            .all(|error| error.contains("Stale Forge"))
+    );
+    assert_eq!(filter_stale.normalized["filter1.cutoff"], 0.8);
+    assert_eq!(filter_stale.normalized["filter1.resonance"], 0.1);
+
+    let env_stale = by_id("direct-env1-decay-sustain-stale-owner-refusal");
+    assert_eq!(env_stale.end, None);
+    assert_eq!(env_stale.errors.len(), 2);
+    assert!(
+        env_stale
+            .errors
+            .iter()
+            .all(|error| error.contains("Stale Forge"))
+    );
+    assert_eq!(env_stale.normalized["env1.decay"], 0.7);
+    assert_eq!(env_stale.normalized["env1.sustain"], 0.3);
 }
 
 #[test]
@@ -963,6 +1004,7 @@ fn accessibility_vectors_cover_fallback_labels_focus_order_and_typed_entries() {
     assert_eq!(report.sections.len(), 17);
     assert_eq!(report.controls.len(), 8);
     assert_eq!(report.typed_entry_vectors.len(), 5);
+    assert_eq!(report.editable_value_vectors.len(), 5);
     assert_eq!(report.sections[0].title, "Voice");
     assert_eq!(report.sections[0].caption, "Voice and routing");
     assert_eq!(report.sections[0].control_keys[0], "glide.time");
@@ -976,6 +1018,28 @@ fn accessibility_vectors_cover_fallback_labels_focus_order_and_typed_entries() {
             .range_value
             .contains("normalized wire position")
     );
+    assert!(
+        report
+            .action_contract
+            .editable_value
+            .contains("canonical readout text")
+    );
+
+    let cutoff_announcement = report
+        .editable_value_vectors
+        .iter()
+        .find(|vector| vector.vector_id == "scalar-typed-unit-scaled")
+        .unwrap();
+    assert_eq!(cutoff_announcement.before_readout, "1.000 kHz");
+    assert_eq!(cutoff_announcement.after_readout, "2.000 kHz");
+    assert_eq!(cutoff_announcement.value_announcement, "2.000 kHz");
+    let choice_announcement = report
+        .editable_value_vectors
+        .iter()
+        .find(|vector| vector.vector_id == "scalar-typed-choice-retry")
+        .unwrap();
+    assert_eq!(choice_announcement.before_readout, "low");
+    assert_eq!(choice_announcement.value_announcement, "band");
 
     let position = report
         .controls
@@ -1019,6 +1083,13 @@ fn accessibility_vectors_cover_fallback_labels_focus_order_and_typed_entries() {
     let serialized = serde_json::to_value(&report).unwrap();
     assert_eq!(serialized["sections"].as_array().unwrap().len(), 17);
     assert!(serialized["focus_contract"]["host_owned"].is_array());
+    assert_eq!(
+        serialized["editable_value_vectors"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
 }
 
 #[test]

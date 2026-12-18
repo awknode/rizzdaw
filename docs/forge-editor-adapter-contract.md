@@ -309,9 +309,10 @@ takes no lock and allocates nothing. Component teardown closes any open host
 gesture without cancellation writeback before dropping the component handler.
 
 `rizz_vm::forge::vectors` is the shared host-neutral conformance catalog. The
-plugin harness validates the pinned eighteen scalar, four direct and six
+plugin harness validates the pinned eighteen scalar, nine direct and six
 structural/topology interaction vectors, plus the stale-Apply fixture and
-canonical accessibility-vector report, against a plugin conformance target.
+canonical accessibility-vector report including five editable-value vectors,
+against a plugin conformance target.
 Production behavior still uses the underlying
 `ScalarControl`, transaction, embedding and direct-drag primitives rather than
 embedding vector replay or the example binary; structural vectors are shared

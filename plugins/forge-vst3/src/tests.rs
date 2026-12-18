@@ -852,7 +852,7 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
     let direct = rizz_vm::forge::vectors::direct_vectors();
     let topology = rizz_vm::forge::vectors::topology_vectors();
     assert_eq!(scalar.len(), 18);
-    assert_eq!(direct.len(), 4);
+    assert_eq!(direct.len(), 9);
     assert_eq!(topology.len(), 6);
 
     for vector in scalar {
@@ -878,6 +878,7 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
     assert!(!accessibility.sections.is_empty());
     assert_eq!(accessibility.controls.len(), 8);
     assert_eq!(accessibility.typed_entry_vectors.len(), 5);
+    assert_eq!(accessibility.editable_value_vectors.len(), 5);
 }
 
 #[test]
