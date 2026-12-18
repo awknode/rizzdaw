@@ -11,6 +11,7 @@ mod generate;
 mod input;
 mod roll;
 mod smf;
+mod steps;
 pub(crate) mod synth;
 #[cfg(test)]
 mod tests;
@@ -159,6 +160,7 @@ pub struct MidiStudio {
     triggers: Vec<(u8, u8)>,
     input: input::Input,
     generator: Option<generate::Generator>,
+    step_draft: Option<steps::Sequence>,
     groove: Option<roll::groove::Edit>,
     view: roll::View,
     editor_inactive: bool,

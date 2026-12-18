@@ -206,6 +206,19 @@ fn lane(p: &Pattern) -> Vec<(u32, String)> {
 }
 
 impl MidiStudio {
+    #[cfg(test)]
+    pub(super) fn stamp_test_strum(&mut self) {
+        self.stamp(
+            Stamp {
+                ms: 120,
+                ..Stamp::default()
+            },
+            120.,
+            &[1],
+        )
+        .unwrap();
+    }
+
     fn stamp(&mut self, settings: Stamp, bpm: f64, degrees: &[i32]) -> Result<(), &'static str> {
         if self.recording() || self.editor_inactive || !self.keys_ready() {
             return Err("Finish the current edit first");
