@@ -350,6 +350,14 @@ def verify(args):
             missing.append("--expected-template-location-input")
         if not args.expected_template_location_tree:
             missing.append("--expected-template-location-tree")
+        if not args.expected_device_memory_input:
+            missing.append("--expected-device-memory-input")
+        if not args.expected_device_memory_tree:
+            missing.append("--expected-device-memory-tree")
+        if not args.expected_menu_hint_input:
+            missing.append("--expected-menu-hint-input")
+        if not args.expected_menu_hint_tree:
+            missing.append("--expected-menu-hint-tree")
         if missing:
             raise ValueError("--require-complete final acceptance requires: " + ", ".join(missing))
     requested_skip = set(args.skip or ())
