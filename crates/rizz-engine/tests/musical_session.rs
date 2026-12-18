@@ -367,6 +367,62 @@ fn live_chords_rhythm_send_and_automation_match_fresh_export() {
     }
 }
 
+// Compare like-for-like DSP histories: each player enters the held chord,
+// crosses a second attack, wraps repeatedly and jumps past both releases.
+fn chase_chords(doc: &Document, media: &TestMedia, rate: u32, block: usize) -> Vec<[f32; 2]> {
+    let cfg = EngineConfig::new(rate, block);
+    let plan = compile(doc, media, &Synth, &NoPlugins, cfg).unwrap();
+    assert!(plan.report().is_clean());
+    let mut player = OfflineRenderer::new(Arc::new(plan), block).unwrap();
+    let mut output = Vec::new();
+    for repeat in [true, false] {
+        let range = repeat.then_some((Ticks(1660), Ticks(1760)));
+        let handle = player.handle_mut();
+        handle
+            .transport(TransportCmd::SetLoop(range, repeat))
+            .unwrap();
+        handle
+            .transport(TransportCmd::Seek(Ticks(if repeat { 1660 } else { 3550 })))
+            .unwrap();
+        let n = if repeat { 10001 } else { 4096 };
+        let (mut left, mut right) = (vec![0.; n], vec![0.; n]);
+        assert_no_alloc(|| player.render_into(&mut left, &mut right));
+        assert!(!player.engine_mut().is_faulted());
+        for channel in [&left, &right] {
+            assert!(channel.iter().all(|v| v.is_finite() && v.abs() < 1.));
+            if repeat {
+                // No pulse falls in this loop. The first 400 frames precede
+                // the second attack, so silence here would mean no chase.
+                assert!(channel[..400].iter().any(|v| v.abs() > 1e-5));
+                assert!(
+                    channel
+                        .chunks_exact(1024)
+                        .all(|part| part.iter().any(|v| v.abs() > 1e-5))
+                );
+            } else {
+                assert!(
+                    channel[3072..].iter().all(|v| v.abs() < 1e-7),
+                    "stuck voice after seek at {rate} Hz, block {block}"
+                );
+            }
+        }
+        output.extend(left.into_iter().zip(right).map(|(l, r)| [l, r]));
+    }
+    output
+}
+
+#[test]
+fn repeated_loop_chases_held_chords_and_seek_clears_them() {
+    for rate in [44100, 48000] {
+        let (doc, media) = rhythm(rate, 1);
+        let doc = layer(layer(doc, rate, 10), rate, 20);
+        let reference = chase_chords(&doc, &media, rate, 64);
+        for block in [511, 4096] {
+            exact(&reference, &chase_chords(&doc, &media, rate, block));
+        }
+    }
+}
+
 struct Scratch(PathBuf);
 impl Drop for Scratch {
     fn drop(&mut self) {
