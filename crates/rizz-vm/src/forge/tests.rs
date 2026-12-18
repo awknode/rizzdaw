@@ -477,6 +477,26 @@ fn scalar_snapshot_is_scalar_scoped_and_revision_checked() {
 }
 
 #[test]
+fn scalar_cancel_restore_invalidates_existing_snapshots() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let snapshot = control::ScalarSnapshot::bind(&d, "osc1.pos").unwrap();
+    let revision = d.edit_revision();
+    let mut tx = control::ScalarTransaction::begin(&d, "osc1.pos").unwrap();
+    tx.change(&mut d, control::Gesture::Step(1.)).unwrap();
+    assert_ne!(d.edit_revision(), revision);
+    tx.cancel(&mut d).unwrap();
+    assert_ne!(d.edit_revision(), revision);
+    assert!(snapshot.validate(&d).is_err());
+    assert_eq!(
+        control::ScalarSnapshot::bind(&d, "osc1.pos")
+            .unwrap()
+            .control()
+            .plain(),
+        Some(0.)
+    );
+}
+
+#[test]
 fn scalar_control_text_entry_accepts_displayed_units() {
     let cutoff = V1::get("filter1.cutoff").unwrap();
     let one_khz = control::parse(cutoff, "1 kHz").unwrap();
