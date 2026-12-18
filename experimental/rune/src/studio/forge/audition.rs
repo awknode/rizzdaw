@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use rizz_core::{ConstantTempoMap, DeviceId, Document, TrackId};
 use rizz_engine::forge_node::ForgeNode;
+use rizz_engine::forge_node::lanes::{Lanes, RackInputs};
 use rizz_engine::forge_patch::RecipeBanks;
 use rizz_engine::forge_score::{self, CompiledNote};
 use rizz_media::DecodedBuffer;
@@ -59,11 +60,13 @@ pub struct Audition {
     output_status: Option<String>,
 }
 
-fn extract_notes(
-    doc: &Document,
-    track: TrackId,
-    device: DeviceId,
-) -> Result<Vec<CompiledNote>, String> {
+struct ScoreContext {
+    notes: Vec<CompiledNote>,
+    automation: Lanes,
+    rack: Option<RackInputs>,
+}
+
+fn extract_score(doc: &Document, track: TrackId, device: DeviceId) -> Result<ScoreContext, String> {
     // Extraction depends only on the session's immutable document snapshot,
     // so every failure here is terminal for the session; render failures
     // instead depend on each patch and stay transient.
@@ -75,11 +78,22 @@ fn extract_notes(
         ConstantTempoMap::new(doc.tempo(), RATE).map_err(|_| terminal("project clock invalid"))?;
     let prepared = forge_score::read(doc, track, device, &map, &mut Default::default())
         .map_err(|e| terminal(e))?;
-    Ok(prepared.notes)
+    // Arrangement lanes and macro state are part of how the print sounds, so
+    // they are part of what audition must answer for. Local M2 modulation is
+    // documented as out of scope for speculative renders.
+    let automation = Lanes::read(track).map_err(|e| terminal(&e))?;
+    let rack = RackInputs::read(track).map_err(|e| terminal(&e))?;
+    Ok(ScoreContext {
+        notes: prepared.notes,
+        automation,
+        rack,
+    })
 }
 
 fn render(
     notes: &[CompiledNote],
+    automation: &Lanes,
+    rack: Option<&RackInputs>,
     patch_json: &str,
     banks: &mut RecipeBanks,
     tempo: rizz_core::TempoBpm,
@@ -87,9 +101,11 @@ fn render(
     if notes.is_empty() {
         return Err("Forge audition score is silent".into());
     }
-    let patch = banks
+    let mut patch = banks
         .bind(patch_json)
         .map_err(|e| format!("Forge audition patch rejected: {e}"))?;
+    patch.automation = automation.clone();
+    patch.rack = rack.cloned();
     let map = ConstantTempoMap::new(tempo, RATE)
         .map_err(|_| "Forge audition clock is invalid".to_owned())?;
     let mut node =
@@ -134,10 +150,17 @@ fn worker(
                 job = newer;
             }
             if notes.is_none() {
-                notes = Some(extract_notes(&doc, track, device));
+                notes = Some(extract_score(&doc, track, device));
             }
             let result = match &notes {
-                Some(Ok(notes)) => render(notes, &job.patch_json, &mut banks, tempo),
+                Some(Ok(score)) => render(
+                    &score.notes,
+                    &score.automation,
+                    score.rack.as_ref(),
+                    &job.patch_json,
+                    &mut banks,
+                    tempo,
+                ),
                 Some(Err(message)) => Err(message.clone()),
                 None => unreachable!(),
             };
@@ -313,6 +336,8 @@ mod tests {
         let mut banks = RecipeBanks::default();
         let buffer = render(
             &notes,
+            &Lanes::default(),
+            None,
             &patch_json,
             &mut banks,
             rizz_core::TempoBpm::DEFAULT,
@@ -340,11 +365,26 @@ mod tests {
         }];
         let patch_json = rizz_dsp::forge::presets::ALL[0].patch_json();
         let mut banks = RecipeBanks::default();
-        let buffer = render(&long, &patch_json, &mut banks, rizz_core::TempoBpm::DEFAULT)
-            .expect("long score must render capped");
+        let buffer = render(
+            &long,
+            &Lanes::default(),
+            None,
+            &patch_json,
+            &mut banks,
+            rizz_core::TempoBpm::DEFAULT,
+        )
+        .expect("long score must render capped");
         assert_eq!(buffer.frames(), MAX_FRAMES);
         assert!(
-            render(&[], &patch_json, &mut banks, rizz_core::TempoBpm::DEFAULT).is_err(),
+            render(
+                &[],
+                &Lanes::default(),
+                None,
+                &patch_json,
+                &mut banks,
+                rizz_core::TempoBpm::DEFAULT,
+            )
+            .is_err(),
             "an empty score is an audition error, never a silent loop"
         );
     }
