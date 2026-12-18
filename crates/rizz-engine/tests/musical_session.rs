@@ -410,7 +410,9 @@ fn chase_chords(
                 assert!(channel[..400].iter().any(|v| v.abs() > 1e-5));
                 assert!(
                     channel
-                        .chunks_exact(1024)
+                        .as_chunks::<1024>()
+                        .0
+                        .iter()
                         .all(|part| part.iter().any(|v| v.abs() > 1e-5))
                 );
             } else if shaper {
