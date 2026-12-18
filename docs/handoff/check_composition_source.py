@@ -598,7 +598,7 @@ def main():
     if expected_usability and expected_template and welcome is not None:
         union_shape = welcome_union_layout_shape(welcome)
         ok &= add(checks, "welcome-manual-union-layout-effects", union_shape,
-                  "simultaneous Welcome notice/recovery use a unified measured vertical layout and compact columns cannot be forced through the bottom strip; physical viewport evidence remains mandatory")
+                  "the confirmed fixed-coordinate Welcome notice/recovery overlap and hard compact-column bottom-strip overlap shape are absent; physical viewport evidence remains mandatory")
     if menus is not None:
         ok &= add(checks, "collect-save-menu-effect", "collect-save" in menus,
                   "Collect and save menu registration is present")
