@@ -345,7 +345,7 @@ impl PrivateXvfb {
             .mode(0o600)
             .open(&auth_file)
             .ok()?;
-        use std::io::Read as _;
+        use std::io::{Read as _, Write as _};
         let mut random = [0_u8; 16];
         if std::fs::File::open("/dev/urandom")
             .and_then(|mut file| file.read_exact(&mut random))
@@ -358,17 +358,28 @@ impl PrivateXvfb {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
-        let status = std::process::Command::new("xauth")
+        let spawned = std::process::Command::new("xauth")
             .arg("-f")
             .arg(&auth_file)
-            .arg("add")
-            .arg(format!(":{server_number}"))
-            .arg(".")
-            .arg(cookie)
+            .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .status();
-        let Ok(status) = status else {
+            .spawn();
+        let Ok(mut child) = spawned else {
+            let _ = std::fs::remove_file(&auth_file);
+            return None;
+        };
+        let write_result = child
+            .stdin
+            .take()
+            .map(|mut stdin| writeln!(stdin, "add :{server_number} . {cookie}"));
+        if !matches!(write_result, Some(Ok(()))) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_file(&auth_file);
+            return None;
+        }
+        let Ok(status) = child.wait() else {
             let _ = std::fs::remove_file(&auth_file);
             return None;
         };
