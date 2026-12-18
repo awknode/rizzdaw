@@ -471,6 +471,42 @@ fn instrument_overview_shows_scalar_destination_feedback() {
 }
 
 #[test]
+fn mod_page_shows_live_source_destinations() {
+    let factory = rizz_dsp::forge::presets::find("Deep Diction").unwrap();
+    let draft = Draft::new(
+        crate::vm::forge::Target {
+            track: rizz_core::TrackId::new(),
+            slot: rizz_core::DeviceId::new(),
+            revision: 1,
+        },
+        serde_json::from_str(&factory.patch_json()).unwrap(),
+    )
+    .unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(1120., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Mod,
+                    ..Editor::default()
+                },
+                draft,
+            ),
+        );
+    h.run_steps(4);
+    assert!(
+        h.query_all_by_label_contains("lfo1 → filter1.cutoff depth 0.27, osc1.pos depth 0.24")
+            .count()
+            > 0
+    );
+    assert_eq!(h.query_all_by_label("lfo1 waveform preview").count(), 1);
+}
+
+#[test]
 fn instrument_columns_keep_scalar_captions_visible_at_narrow_width() {
     let waveform = [0., 1., -1., 0.];
     let mut h = Harness::builder()

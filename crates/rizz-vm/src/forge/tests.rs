@@ -404,6 +404,40 @@ fn scalar_control_preserves_discrete_types_and_entry_text() {
 }
 
 #[test]
+fn lfo_preview_uses_canonical_modulator_and_hides_rate_patterns() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let shape = analysis::LfoShape::read(&d, 1).unwrap();
+    let samples = shape.samples(256).unwrap();
+    assert!(samples[0].abs() < 0.02);
+    assert!(samples.iter().copied().fold(0., f32::max) > 0.95);
+    assert!(samples.iter().copied().fold(0., f32::min) < -0.95);
+    let sparse = shape.samples(33).unwrap();
+    assert!(sparse[1] > 0.999);
+    assert!(sparse[4].abs() < 0.001);
+
+    d.set("lfo1.bipolar", json!(false)).unwrap();
+    let samples = analysis::LfoShape::read(&d, 1)
+        .unwrap()
+        .samples(256)
+        .unwrap();
+    assert!(samples.iter().all(|v| (0.0..=1.0).contains(v)));
+    assert!(samples.iter().copied().fold(0., f32::max) > 0.95);
+
+    let steps: Vec<_> = ["1/4", "1/8"]
+        .iter()
+        .map(|rate| json!({"length":"1/2","rate":rate}))
+        .collect();
+    d.pattern("lfo1.pattern", Some(json!({"mode":"reset","steps":steps})))
+        .unwrap();
+    assert!(
+        analysis::LfoShape::read(&d, 1)
+            .unwrap()
+            .samples(256)
+            .is_none()
+    );
+}
+
+#[test]
 fn live_route_feedback_uses_current_patch_and_depth_override() {
     let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
     d.route(
@@ -425,7 +459,12 @@ fn live_route_feedback_uses_current_patch_and_depth_override() {
     assert_eq!(rows[0].depth, 0.5);
     assert!(!rows[0].depth_overridden);
     assert_eq!(rows[1].slot, 2);
+    assert_eq!(rows[0].destination, "osc1.pos");
     assert!(d.routes_to("filter1.cutoff").is_empty());
+    let driven = d.routes_from("lfo1");
+    assert_eq!(driven.len(), 1);
+    assert_eq!(driven[0].destination, "osc1.pos");
+    assert!(d.routes_from("env2").is_empty());
 
     d.set_plain("matrix.1.depth", -0.75).unwrap();
     let rows = d.routes_to("osc1.pos");

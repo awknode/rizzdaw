@@ -1,10 +1,17 @@
 //! Local visualizations, completely separate from the render plan.
 use super::Draft;
-use rizz_dsp::forge::{
-    env::{Adsr, Env, Envelope, Retrigger},
-    filter::{Filter, FilterParams, Mode, Zdf},
-    recipes,
-    tables::CYCLE,
+use rizz_dsp::{
+    forge::{
+        Seed,
+        env::{Adsr, Env, Envelope, Retrigger},
+        filter::{Filter, FilterParams, Mode, Zdf},
+        recipes,
+        tables::CYCLE,
+    },
+    motion::{
+        division::{Division, Feel},
+        lfo::{Clock, Lfo, LfoParams, Modulator, Origin, Rate, Shape},
+    },
 };
 
 pub struct Frames {
@@ -108,6 +115,120 @@ impl EnvelopeShape {
             })
             .collect()
     }
+}
+
+/// Descriptor-backed LFO settings for a two-bar visual preview. Rendering uses
+/// the canonical DSP modulator; this analysis owns no render-plan state.
+pub struct LfoShape {
+    params: LfoParams,
+    pattern_active: bool,
+}
+
+impl LfoShape {
+    const PREVIEW_BARS: f64 = 2.;
+    const TICKS_PER_BAR: f64 = 4. * 960.;
+
+    pub fn read(d: &Draft, n: usize) -> Option<Self> {
+        let prefix = format!("lfo{n}");
+        let key = |suffix: &str| format!("{prefix}.{suffix}");
+        let plain = |suffix: &str| d.plain(&key(suffix)).unwrap_or_default();
+        let text = |suffix: &str| {
+            d.value(&key(suffix))
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_default()
+        };
+        let shape = match text("shape").as_str() {
+            "sine" => Shape::Sine,
+            "triangle" => Shape::Triangle,
+            "saw-up" => Shape::SawUp,
+            "saw-down" => Shape::SawDown,
+            "square" => Shape::Square,
+            "pulse" => Shape::Pulse,
+            "hold" => Shape::Hold,
+            "smooth-random" => Shape::SmoothRandom,
+            "steps" => Shape::Steps,
+            _ => return None,
+        };
+        let sync = text("sync");
+        let rate = if sync == "free" {
+            Rate::FreeHz(plain("rate"))
+        } else {
+            Rate::Sync(division(&sync)?)
+        };
+        let origin = match text("origin").as_str() {
+            "transport" => Origin::Transport,
+            "note" => Origin::Note,
+            "free" => Origin::Free,
+            _ => return None,
+        };
+        let mut steps = [(0., 0.); 32];
+        for (i, step) in steps.iter_mut().enumerate() {
+            step.0 = plain(&format!("step.{}.value", i + 1)) as f32;
+            step.1 = plain(&format!("step.{}.glide", i + 1)) as f32;
+        }
+        Some(Self {
+            params: LfoParams {
+                shape,
+                rate,
+                fine: plain("fine"),
+                phase_deg: plain("phase"),
+                origin,
+                delay_bars: plain("delay"),
+                fade_bars: plain("fade"),
+                bipolar: d.value(&key("bipolar"))?.as_bool()?,
+                width: plain("width") as f32,
+                steps,
+                count: plain("count").round().clamp(2., 32.) as u8,
+            },
+            pattern_active: !d.patch()["set"][key("pattern")].is_null(),
+        })
+    }
+
+    /// Two bars at 120 BPM through the canonical LFO. A structural rate pattern
+    /// changes phase in ways this fixed musical preview does not own, so it is
+    /// hidden rather than approximated.
+    pub fn samples(&self, points: usize) -> Option<Vec<f32>> {
+        if self.pattern_active || points < 2 {
+            return None;
+        }
+        let span = Self::PREVIEW_BARS * Self::TICKS_PER_BAR;
+        Some(
+            (0..points)
+                .map(|i| {
+                    Lfo::value(
+                        Clock {
+                            tick: span * i as f64 / (points - 1) as f64,
+                            frame: None,
+                            pattern: None,
+                            bpm: 120.,
+                            voice_start: 0,
+                            seed: Seed {
+                                note_tick: 0,
+                                key: 60,
+                            },
+                        },
+                        &self.params,
+                    )
+                })
+                .collect(),
+        )
+    }
+}
+
+fn division(text: &str) -> Option<Division> {
+    let n = text.strip_prefix("1/")?;
+    let (digits, feel) = if let Some(n) = n.strip_suffix('D') {
+        (n, Feel::Dotted)
+    } else if let Some(n) = n.strip_suffix('T') {
+        (n, Feel::Triplet)
+    } else {
+        (n, Feel::Straight)
+    };
+    let denominator = digits.parse::<u8>().ok()?;
+    if digits != denominator.to_string() {
+        return None;
+    }
+    Division::new(denominator, feel)
 }
 
 #[derive(PartialEq, Clone)]

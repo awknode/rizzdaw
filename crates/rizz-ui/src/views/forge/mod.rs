@@ -452,27 +452,40 @@ fn preset_enter_pressed(ui: &Ui) -> bool {
     })
 }
 
+fn feedback_depth(route: &crate::vm::forge::modulation::RouteFeedback<'_>) -> String {
+    if route.depth_overridden {
+        format!("{:.2} (base {:.2})", route.depth, route.base_depth)
+    } else {
+        format!("{:.2}", route.depth)
+    }
+}
+
 fn destination_feedback(ui: &mut Ui, draft: &Draft, key: &str) {
     let sources: Vec<String> = draft
         .routes_to(key)
         .iter()
         .map(|route| {
-            let source = route.source;
-            let via = route.via.unwrap_or("");
-            let depth = if route.depth_overridden {
-                format!("{:.2} (base {:.2})", route.depth, route.base_depth)
+            let depth = feedback_depth(route);
+            if let Some(via) = route.via {
+                format!("{} via {via} depth {depth}", route.source)
             } else {
-                format!("{:.2}", route.depth)
-            };
-            if via.is_empty() {
-                format!("{source} depth {depth}")
-            } else {
-                format!("{source} via {via} depth {depth}")
+                format!("{} depth {depth}", route.source)
             }
         })
         .collect();
     if !sources.is_empty() {
         ui.colored_label(LILAC, format!("{key} ← {}", sources.join(", ")));
+    }
+}
+
+fn source_feedback(ui: &mut Ui, draft: &Draft, source: &str) {
+    let destinations: Vec<String> = draft
+        .routes_from(source)
+        .iter()
+        .map(|route| format!("{} depth {}", route.destination, feedback_depth(route)))
+        .collect();
+    if !destinations.is_empty() {
+        ui.colored_label(LILAC, format!("{source} → {}", destinations.join(", ")));
     }
 }
 

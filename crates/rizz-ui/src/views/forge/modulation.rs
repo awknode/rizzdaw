@@ -1,5 +1,8 @@
 use super::*;
-use crate::vm::forge::modulation::{SOURCES, divisions};
+use crate::vm::forge::{
+    analysis::LfoShape,
+    modulation::{SOURCES, divisions},
+};
 use rizz_dsp::forge::params::{DESCRIPTORS, DESTINATIONS};
 use serde_json::Value;
 
@@ -41,6 +44,20 @@ impl Editor {
             });
             let prefix = format!("lfo{}", self.lfo + 1);
             let key = |suffix: &str| format!("{prefix}.{suffix}");
+            if let Some(shape) = LfoShape::read(d, self.lfo + 1) {
+                if let Some(samples) = shape.samples(256) {
+                    describe(
+                        plot(ui, &samples, 76., AQUA),
+                        &format!("{prefix} waveform preview"),
+                        "Canonical two-bar modulation preview at 120 BPM. Delay and fade are included.",
+                    );
+                } else {
+                    ui.colored_label(
+                        theme::TEXT_DIM,
+                        "Rate pattern active — fixed musical preview hidden",
+                    );
+                }
+            }
             ui.horizontal_wrapped(|ui| {
                 for (suffix, label) in [
                     ("shape", "Shape"),
@@ -86,6 +103,7 @@ impl Editor {
                     }
                 });
             }
+            source_feedback(ui, d, &prefix);
             let k = key("pattern");
             let len = d.patch()["set"][&k]["steps"].as_array().map_or(0, Vec::len);
             ui.push_id(&k, |ui| {
@@ -213,6 +231,7 @@ impl Editor {
             let color = [AQUA, LILAC, theme::WARNING][self.env];
             self.envelope_plot(ui, d, self.env + 1, 112., color);
             self.control(ui, d, &format!("{prefix}.retrigger"), "Retrigger");
+            source_feedback(ui, d, &prefix);
             for row in [
                 &[
                     ("attack", "Attack"),

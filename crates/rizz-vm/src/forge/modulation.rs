@@ -48,38 +48,52 @@ pub struct RouteFeedback<'a> {
     pub slot: u64,
     pub source: &'a str,
     pub via: Option<&'a str>,
+    pub destination: &'a str,
     pub base_depth: f64,
     pub depth: f64,
     pub depth_overridden: bool,
 }
 
 impl Draft {
-    /// Live routes feeding `destination`, in matrix-slot order.
-    pub fn routes_to(&self, destination: &str) -> Vec<RouteFeedback<'_>> {
+    fn feedback_row<'a>(&'a self, route: &'a Value) -> RouteFeedback<'a> {
+        let slot = route["slot"].as_u64().unwrap_or_default();
+        let base_depth = route["depth"].as_f64().unwrap_or_default();
+        let key = format!("matrix.{slot}.depth");
+        let depth_override = self.patch()["set"].get(&key).and_then(Value::as_f64);
+        let depth = depth_override
+            .and_then(|normalized| V1::get(&key).and_then(|d| d.denormalize(normalized)))
+            .unwrap_or(base_depth);
+        RouteFeedback {
+            slot,
+            source: route["source"].as_str().unwrap_or("unknown"),
+            via: route["via"].as_str(),
+            destination: route["dest"].as_str().unwrap_or("unknown"),
+            base_depth,
+            depth,
+            depth_overridden: depth_override.is_some(),
+        }
+    }
+
+    fn sorted_feedback<'a>(&'a self, accepts: impl Fn(&Value) -> bool) -> Vec<RouteFeedback<'a>> {
         let mut rows: Vec<_> = self
             .routes()
             .iter()
-            .filter(|route| route["dest"] == destination)
-            .map(|route| {
-                let slot = route["slot"].as_u64().unwrap_or_default();
-                let base_depth = route["depth"].as_f64().unwrap_or_default();
-                let key = format!("matrix.{slot}.depth");
-                let depth_override = self.patch()["set"].get(&key).and_then(Value::as_f64);
-                let depth = depth_override
-                    .and_then(|normalized| V1::get(&key).and_then(|d| d.denormalize(normalized)))
-                    .unwrap_or(base_depth);
-                RouteFeedback {
-                    slot,
-                    source: route["source"].as_str().unwrap_or("unknown"),
-                    via: route["via"].as_str(),
-                    base_depth,
-                    depth,
-                    depth_overridden: depth_override.is_some(),
-                }
-            })
+            .filter(|route| accepts(route))
+            .map(|route| self.feedback_row(route))
             .collect();
         rows.sort_by_key(|row| row.slot);
         rows
+    }
+
+    /// Live routes feeding `destination`, in matrix-slot order.
+    pub fn routes_to(&self, destination: &str) -> Vec<RouteFeedback<'_>> {
+        self.sorted_feedback(|route| route["dest"] == destination)
+    }
+
+    /// Live direct routes driven by `source`, in matrix-slot order. A source
+    /// used only as `via` remains visible on the destination row's `via` field.
+    pub fn routes_from(&self, source: &str) -> Vec<RouteFeedback<'_>> {
+        self.sorted_feedback(|route| route["source"] == source)
     }
 }
 
