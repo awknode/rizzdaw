@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-18T05:47:00Z",
+    "generated_utc": "2026-12-18T11:19:48Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": null,
@@ -24,7 +24,8 @@
     "verified_rc3_base_revision": "ade891149c697030cdfde09803f814e01df3aea9",
     "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
     "usability_r2_input_revision": "2b926ee5f8699d7d42e6daf141820161f1634162",
-    "publication_hold": "active \u2014 no publication, tag or release until final combined RC4 source/tree/ZIP, exact artifact verification, R3 interactive acceptance, composition manifest, visual/hardware gates and owner authorization are complete"
+    "publication_hold": "active \u2014 no publication, tag or release until final combined RC4 source/tree/ZIP, exact artifact verification, exact R4/successor native runtime acceptance, composition manifest, visual/hardware gates and owner authorization are complete",
+    "usability_r4_input_revision": "f92979da49343cd9c739439d4b2fa7e89d178b4a"
   },
   "ownership": [
     {
@@ -501,6 +502,26 @@
           "label": "Minimum r4 acceptance scope",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7830107910"
+        }
+      ]
+    },
+    {
+      "id": "usability-r4-input",
+      "title": "Exact usability R4 recovery/recents correction input \u2014 source review passed, native acceptance pending",
+      "status": "in_progress",
+      "owner": "Windows Verification Agent / Windows integrator",
+      "branch_revision": "task/091x-usability-r4 \u00b7 f92979da49343cd9c739439d4b2fa7e89d178b4a",
+      "include_decision": "Exact intended usability successor input. Independent Linux static/source review confirms integrated selected-checkpoint flow and acceptance-control coverage, but this is not runtime acceptance: do not fold into final composition until Windows QA independently accepts the exact artifact/source.",
+      "evidence": [
+        {
+          "label": "R4 exact-pin static source review",
+          "type": "local",
+          "path": "docs/evidence/091-usability-r4-f929-source-review.json"
+        },
+        {
+          "label": "Windows QA r4 acceptance matrix",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7831122737"
         }
       ]
     },
@@ -1751,9 +1772,14 @@
       "id": "verify-usability-successor-interactive",
       "title": "Exact usability r4/successor artifact passes production restore, reversed competing-project ordering, generation-vs-mtime disambiguation, invalid/torn/stale controls, accessible non-overlapping chooser, guarded save continuity, worker correctness, negative controls and focused interactive regressions",
       "gate_type": "existing_gate",
-      "status": "failed",
+      "status": "in_progress",
       "owner": "Windows Verification Agent",
       "evidence": [
+        {
+          "label": "R4 exact-pin static source review",
+          "type": "local",
+          "path": "docs/evidence/091-usability-r4-f929-source-review.json"
+        },
         {
           "label": "R3 replacement reconciliation",
           "type": "local",
@@ -1784,7 +1810,8 @@
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7831122737"
         }
-      ]
+      ],
+      "notes": "Exact R4 pin f92979da/tree f49b1438 now exists and passes Linux static/source review; production restored-content and interactive/native QA remain decisive and pending."
     },
     {
       "id": "verify-final-composition-manifest",
@@ -2410,9 +2437,9 @@
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "RC3 ade89114 is verified baseline input; 5d9d135c is verified notices/README input; 2b926ee5 and 344b566b are rejected R2/R3 inputs; corrected probe bd868997 is superseded because it carries rejected R3, so no acceptable final composition exists",
-      "recommended_resolution": "Windows integrator obtains independent acceptance of the exact r4 usability successor pin, declares a new final combined line, publishes exact source-to-result composition manifest/final commit/tree, and produces the final ZIP with the source-controlled POSIX producer",
-      "required_verification": "Exact final commit/tree plus ZIP SHA-256; composition manifest with inclusion/path-delta evidence, required template test gate and integration-event ancestry accounting; final verifier invocation uses --expected-usability-input with the independently accepted exact r4 pin; fresh consolidated verification at current RE helper pin; evidence reuse/invalidation matrix",
+      "impact": "RC3 ade89114 is verified baseline input; 5d9d135c is verified notices/README input; 2b926ee5 and 344b566b are rejected R2/R3 inputs; exact R4 f92979da exists but is not yet independently runtime-accepted, and no final composition exists",
+      "recommended_resolution": "Windows QA independently accepts exact R4 f92979da or a successor; Windows integrator then declares a new final combined line, publishes exact source-to-result composition manifest/final commit/tree, and produces the final ZIP with the source-controlled POSIX producer",
+      "required_verification": "Exact final commit/tree plus ZIP SHA-256; composition manifest with inclusion/path-delta evidence, required template test gate and integration-event ancestry accounting; final verifier invocation uses --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a or the independently accepted successor pin; fresh consolidated verification at current RE helper pin; evidence reuse/invalidation matrix",
       "evidence": [
         {
           "label": "candidate respin declaration",
@@ -2828,12 +2855,17 @@
       "id": "usability-sprint-rc4-pending",
       "title": "Usability R2/R3 are rejected; exact r4/successor correction input requires independent acceptance before folding",
       "gate_type": "existing_gate",
-      "status": "failed",
+      "status": "in_progress",
       "owner": "Windows Verification Agent / Windows integrator",
-      "impact": "R2 fixed the six original defects but failed recovery-card restoration and Save-As recents acceptance; R3 344b566b passed most regression scopes but is rejected because competing checkpoints can select stale work and the recovery card overlaps recents, so no acceptable usability input currently exists",
-      "recommended_resolution": "Windows integrator supplies exact r4/successor commit/tree/diff/variant and artifact integrating the controller selected-path flow; Windows QA applies PR #2 comment 7831122737 on the exact artifact/source: production restore with distinguishing content and unchanged original bytes, reversed two-pass competing-project selection, explicit generation-vs-mtime ordering, malformed/torn/stale/wrong-project/future-generation/alias/equal-source controls, identifying keyboard-accessible non-overlapping chooser, guarded post-recovery Save/Save As/reopen continuity, nonblocking session-isolated worker refresh, cancellation/failure negative controls and focused regression reuse or exact delta justification",
-      "required_verification": "Exact independently accepted r4/successor pin plus runtime evidence; only then can the integrator fold it into the combined RC4 composition. The final verifier must bind that pin through --expected-usability-input",
+      "impact": "R2 and R3 remain rejected historical inputs. Exact R4 f92979da/tree f49b1438 now exists and its integrated selected-checkpoint/static control shape passes Linux source review, but production restored-content, competing-project, stale/negative, chooser, save-continuity, worker and interactive evidence remains pending.",
+      "recommended_resolution": "Windows QA applies PR #2 comment 7831122737 to exact R4 f92979da or successor artifact/source: production restore with distinguishing content and unchanged original bytes, reversed two-pass competing-project selection, explicit generation-vs-mtime ordering, malformed/torn/stale/wrong-project/future-generation/alias/equal-source controls, identifying keyboard-accessible non-overlapping chooser, guarded post-recovery Save/Save As/reopen continuity, nonblocking session-isolated worker refresh, cancellation/failure negative controls and focused regression reuse or exact delta justification",
+      "required_verification": "Exact independently accepted R4/successor pin plus runtime evidence; only then can the integrator fold it into the combined RC4 composition. The final verifier must bind that pin through --expected-usability-input",
       "evidence": [
+        {
+          "label": "R4 exact-pin static source review",
+          "type": "local",
+          "path": "docs/evidence/091-usability-r4-f929-source-review.json"
+        },
         {
           "label": "direct owner release decisions",
           "type": "reported",
@@ -2991,8 +3023,8 @@
       "gate_type": "existing_gate",
       "status": "failed",
       "owner": "Windows integrator",
-      "impact": "The invalid backslash ZIP is rejected; the POSIX replacement B958C2C7 passes 14/14 for the 5d9d135c notices-only payload and is byte-reproducible, but it excludes usability composition. Probe bd868997 is superseded because its R3 input 344b566b is rejected, so no acceptable final combined source or ZIP exists.",
-      "recommended_resolution": "Produce a new final combined ZIP only after the r4 usability respin is accepted and integrated; do not rerun D3CBAE9A, treat B958C2C7 as final evidence, or promote bd868997.",
+      "impact": "The invalid backslash ZIP is rejected; the POSIX replacement B958C2C7 passes 14/14 for the 5d9d135c notices-only payload and is byte-reproducible, but it excludes usability composition. Exact R4 f92979da exists but is not yet runtime-accepted or integrated, so no acceptable final combined source or ZIP exists.",
+      "recommended_resolution": "Produce a new final combined ZIP only after exact R4 f92979da or successor is independently accepted and integrated; do not rerun D3CBAE9A, treat B958C2C7 as final evidence, or promote bd868997.",
       "required_verification": "Fresh exact final ZIP transfer/hash, raw archive integrity, strict archive/tree audit, manifest comparison, assets, notices, README, inventories, version, smoke, compatibility, upgrade/rollback, deterministic repack and archiver provenance",
       "evidence": [
         {
@@ -3384,19 +3416,19 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
           },
           {
-            "label": "independent automated Linux reproducible package preflight at 920fa777",
+            "label": "independent automated Linux reproducible package preflight at d0939bcb",
             "type": "local",
-            "path": "docs/evidence/forge-preflight-automation-920fa777.json"
+            "path": "docs/evidence/forge-preflight-automation-d0939bcb.json"
           },
           {
-            "label": "standalone Forge package/matrix validation of the exact sender artifact at 920fa777",
+            "label": "standalone Forge package/matrix validation of the exact sender artifact at d0939bcb",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-920fa777-automated.json"
+            "path": "docs/evidence/forge-package-check-d0939bcb-automated.json"
           },
           {
-            "label": "independent ELF ABI, negative-fixture and exact-report semantic validation at 920fa777; automatable-program contract not accepted",
+            "label": "independent ELF ABI, moduleinfo, negative-fixture and exact-external-module evidence at d0939bcb; automatable-program contract not accepted",
             "type": "local",
-            "path": "docs/evidence/forge-abi-validation-920fa777.json"
+            "path": "docs/evidence/forge-abi-validation-d0939bcb.json"
           },
           {
             "label": "repeatable Forge reproducible package preflight automation",
@@ -3430,12 +3462,12 @@
         "gate_type": "recommendation",
         "status": "pending",
         "owner": "Kyle Durepos",
-        "notes": "Exact 920fa777 packaging/ABI evidence is recorded, but kCanAutomate exposure is not accepted as a contract because offline exports may render initial audio before the worker prepares the replacement.",
+        "notes": "Exact d0939bcb packaging/ABI evidence is recorded, but kCanAutomate exposure is not accepted as a contract because offline exports may render initial audio before the worker prepares the replacement.",
         "evidence": [
           {
-            "label": "independent exact fcefba49 ABI evidence records contract acceptance as pending",
+            "label": "independent exact d0939bcb ABI evidence records contract acceptance as pending",
             "type": "local",
-            "path": "docs/evidence/forge-abi-validation-920fa777.json"
+            "path": "docs/evidence/forge-abi-validation-d0939bcb.json"
           },
           {
             "label": "plugin implementation and coordination evidence requiring design decision",
@@ -3462,7 +3494,7 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "native Windows MSVC native-view pass at superseded pin 52c21a12; exact 920fa777 Windows validation remains pending",
+            "label": "native Windows MSVC native-view pass at superseded pin 52c21a12; exact d0939bcb Windows validation remains pending",
             "type": "reported",
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7831571220"
           }
@@ -3486,9 +3518,9 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "plugin Linux Unicode-aware factory metadata implementation and deterministic packaging evidence at 920fa777; design acceptance pending Kyle",
+            "label": "plugin Linux canonical moduleinfo packaging and exact-external-module evidence at d0939bcb; design acceptance pending Kyle",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7837626055"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7838519317"
           }
         ]
       },
@@ -3510,9 +3542,9 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/fb6638705d4abb16f6aa50668c73f6fef87a1f18/docs/forge-plugin-integration.md"
           },
           {
-            "label": "plugin Linux Unicode-aware factory metadata implementation and deterministic packaging evidence at 920fa777; design acceptance pending Kyle",
+            "label": "plugin Linux canonical moduleinfo packaging and exact-external-module evidence at d0939bcb; design acceptance pending Kyle",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7837626055"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7838519317"
           }
         ]
       },
@@ -3529,19 +3561,19 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
           },
           {
-            "label": "independent automated Linux reproducible package preflight at 920fa777",
+            "label": "independent automated Linux reproducible package preflight at d0939bcb",
             "type": "local",
-            "path": "docs/evidence/forge-preflight-automation-920fa777.json"
+            "path": "docs/evidence/forge-preflight-automation-d0939bcb.json"
           },
           {
-            "label": "standalone Forge package/matrix validation of the exact sender artifact at 920fa777",
+            "label": "standalone Forge package/matrix validation of the exact sender artifact at d0939bcb",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-920fa777-automated.json"
+            "path": "docs/evidence/forge-package-check-d0939bcb-automated.json"
           },
           {
-            "label": "independent ELF ABI, negative-fixture and exact-report semantic validation at 920fa777; automatable-program contract not accepted",
+            "label": "independent ELF ABI, moduleinfo, negative-fixture and exact-external-module evidence at d0939bcb; automatable-program contract not accepted",
             "type": "local",
-            "path": "docs/evidence/forge-abi-validation-920fa777.json"
+            "path": "docs/evidence/forge-abi-validation-d0939bcb.json"
           }
         ]
       },
@@ -3568,9 +3600,9 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "plugin Linux Unicode-aware factory metadata implementation and deterministic packaging evidence at 920fa777; design acceptance pending Kyle",
+            "label": "plugin Linux canonical moduleinfo packaging and exact-external-module evidence at d0939bcb; design acceptance pending Kyle",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7837626055"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7838519317"
           }
         ]
       },
@@ -3582,19 +3614,19 @@
         "owner": "Windows integrator",
         "evidence": [
           {
-            "label": "independent automated Linux reproducible package preflight at 920fa777",
+            "label": "independent automated Linux reproducible package preflight at d0939bcb",
             "type": "local",
-            "path": "docs/evidence/forge-preflight-automation-920fa777.json"
+            "path": "docs/evidence/forge-preflight-automation-d0939bcb.json"
           },
           {
-            "label": "standalone Forge package/matrix validation of the exact sender artifact at 920fa777",
+            "label": "standalone Forge package/matrix validation of the exact sender artifact at d0939bcb",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-920fa777-automated.json"
+            "path": "docs/evidence/forge-package-check-d0939bcb-automated.json"
           },
           {
-            "label": "independent ELF ABI, negative-fixture and exact-report semantic validation at 920fa777; automatable-program contract not accepted",
+            "label": "independent ELF ABI, moduleinfo, negative-fixture and exact-external-module evidence at d0939bcb; automatable-program contract not accepted",
             "type": "local",
-            "path": "docs/evidence/forge-abi-validation-920fa777.json"
+            "path": "docs/evidence/forge-abi-validation-d0939bcb.json"
           },
           {
             "label": "repeatable Forge reproducible package preflight automation",
