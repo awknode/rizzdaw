@@ -101,7 +101,9 @@ def main():
     parser.add_argument("--parity-report", type=Path)
     parser.add_argument("--output-json", type=Path)
     parser.add_argument("--package-report-output", type=Path, help="optional persistent copy of the check_forge_package JSON report")
-    parser.add_argument("--sender-provenance-inputs", action="store_true", help="package with the sender coordination convention: module outside the plugin root and parity report at target/forge-parity-report.json")
+    parser.add_argument("--package-module-outside-root", action="store_true", help="package a copy of the module outside the plugin root so its logical provenance is <caller-supplied>")
+    parser.add_argument("--stage-parity-report-target", action="store_true", help="stage the parity report at target/forge-parity-report.json during packaging, restoring any pre-existing file afterward")
+    parser.add_argument("--sender-provenance-inputs", action="store_true", help="compatibility alias for --package-module-outside-root plus --stage-parity-report-target")
     parser.add_argument("--work-dir", type=Path, help="temporary parent directory; default is system temp")
     args = parser.parse_args()
 
@@ -197,19 +199,20 @@ def main():
             module = Path(modules["primary"]["path"])
             package_module = module
             package_report_input = parity_report
-            package_input_mode = "canonical"
-            if args.sender_provenance_inputs:
-                package_input_mode = "sender-logical-provenance"
+            module_outside_root = args.package_module_outside_root or args.sender_provenance_inputs
+            stage_report_target = args.stage_parity_report_target or args.sender_provenance_inputs
+            package_input_mode = f"module={'outside-plugin-root' if module_outside_root else 'in-plugin-root'};report={'target/forge-parity-report.json' if stage_report_target else 'caller-input'}"
+            if module_outside_root:
                 package_module = tmp_path / "sender-module.so"
                 shutil.copy2(module, package_module)
-                if parity_report:
-                    package_report_input = primary / "plugins" / "forge-vst3" / "target" / "forge-parity-report.json"
-                    package_report_input.parent.mkdir(parents=True, exist_ok=True)
+            if stage_report_target and parity_report:
+                package_report_input = primary / "plugins" / "forge-vst3" / "target" / "forge-parity-report.json"
+                package_report_input.parent.mkdir(parents=True, exist_ok=True)
             package_results = []
             package_dirs = [tmp_path / "package-a", tmp_path / "package-b"]
             staged_report_restore = None
             try:
-                if args.sender_provenance_inputs and parity_report and package_report_input != parity_report:
+                if stage_report_target and parity_report and package_report_input != parity_report:
                     if package_report_input.is_symlink():
                         raise ValueError(f"refusing to replace symlink parity report: {package_report_input}")
                     backup = None
@@ -260,7 +263,7 @@ def main():
                             "sha256": hashlib.sha256(module_payload).hexdigest(),
                         }
 
-                if args.sender_provenance_inputs and zip_path.is_file():
+                if (module_outside_root or stage_report_target) and parity_report and zip_path.is_file():
                     try:
                         manifest_payload = json.loads(zip_member_bytes(zip_path, "manifest.json"))
                         evidence_payload = json.loads((package_dirs[0] / "validation-evidence.json").read_text(encoding="utf-8"))
@@ -269,15 +272,16 @@ def main():
                             "report_path": evidence_payload.get("report_path"),
                         }
                         artifacts["package_input_provenance"] = provenance
-                        checks["sender_provenance_inputs"] = provenance == {
-                            "module_source": "<caller-supplied>",
-                            "report_path": "target/forge-parity-report.json",
+                        expected_provenance = {
+                            "module_source": "<caller-supplied>" if module_outside_root else "target/release/libforge_vst3.so",
+                            "report_path": "target/forge-parity-report.json" if stage_report_target else "<caller-supplied>",
                         }
-                        if not checks["sender_provenance_inputs"]:
-                            errors.append(f"sender provenance inputs were not preserved: {provenance}")
+                        checks["package_input_provenance_preserved"] = provenance == expected_provenance
+                        if not checks["package_input_provenance_preserved"]:
+                            errors.append(f"package input provenance was not preserved: {provenance}")
                     except (OSError, ValueError, json.JSONDecodeError, zipfile.BadZipFile) as error:
-                        checks["sender_provenance_inputs"] = False
-                        errors.append(f"cannot validate sender provenance inputs: {error}")
+                        checks["package_input_provenance_preserved"] = False
+                        errors.append(f"cannot validate package input provenance: {error}")
 
                 archive_report = tmp_path / "archive-report.json"
                 archive = run([sys.executable, "-B", str(SCRIPT_DIR / "check_archive_integrity.py"), str(zip_path), "--json", str(archive_report)], SCRIPT_DIR, timeout=60)
