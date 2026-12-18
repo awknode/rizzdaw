@@ -158,6 +158,16 @@ def evidence_markdown(entry):
     return target
 
 
+
+def item_markdown_lines(summary, evidence):
+    refs = "; ".join(evidence_markdown(entry) for entry in evidence)
+    summary_lines = summary.strip().splitlines()
+    lines = [f"- {summary_lines[0]}"]
+    lines.extend(f"  {line}" for line in summary_lines[1:])
+    lines.append(f"  Evidence: {refs}.")
+    return lines
+
+
 def render_markdown(note, final, open_blockers):
     title = note.get("title") or f"RizzDAW {note['release_version']} release notes"
     lines = [f"# {title}", ""]
@@ -174,15 +184,13 @@ def render_markdown(note, final, open_blockers):
     for section in note.get("sections", []):
         lines.extend([f"## {section['title']}", ""])
         for item in section.get("items", []):
-            refs = "; ".join(evidence_markdown(entry) for entry in item["evidence"])
-            lines.append(f"- {item['summary'].strip()} Evidence: {refs}.")
+            lines.extend(item_markdown_lines(item["summary"], item["evidence"]))
         lines.append("")
     limitations = note.get("known_limitations", [])
     if limitations:
         lines.extend(["## Known limitations", ""])
         for item in limitations:
-            refs = "; ".join(evidence_markdown(entry) for entry in item["evidence"])
-            lines.append(f"- {item['summary'].strip()} Evidence: {refs}.")
+            lines.extend(item_markdown_lines(item["summary"], item["evidence"]))
         lines.append("")
     if not final:
         lines.extend([
