@@ -182,8 +182,12 @@ closed:
   validator, Carla, the scripted REAPER harness, the embedded harness and
   RizzDAW's native host path is incomplete.
 - The professional shared Forge editor/preset browser is not embedded yet;
-  interactive non-1.0 display-scale, Wayland and macOS native-view evidence is
-  incomplete.
+  interactive editing at non-1.0 display scale plus Wayland and macOS
+  native-view evidence is incomplete. REAPER Linux floating-editor geometry is
+  validated at 1.0x and 1.25x, but that is not visual editing evidence; because
+  the minimal shell exposes no interactive scalar control, real-host
+  editor-gesture versus host-automation cancellation remains unevidenced even
+  though the adapter-level race probes are covered in-process.
 - Factory-program automation exposure is withdrawn: direct/manual program
   selection, stable IDs, program-list exchange and state recall remain
   validated, but the factory-program parameter is not host-automatable. Old

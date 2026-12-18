@@ -484,8 +484,12 @@ offline-render program-automation timing is promised. A separate project pair
 drives `filter1.cutoff` directly and through an actual REAPER FX automation
 envelope at normalized 0.9, requiring the automation render to be
 PCM-identical to direct host control, repeatable across offline bounces, and
-materially different from the default render. It additionally writes projects
-whose VST3 state chunks contain the shared exact and legacy `Flood Lock`
+materially different from the default render. It also opens the floating editor
+in the real host at portable `ui_scale` 1.0 and 1.25 and uses X11 window-tree
+geometry to require the plugin's native child surface to scale exactly from
+1280x720 to 1600x900; this is real non-unit host scale-negotiation evidence,
+not only the in-process fallback tests. It additionally writes projects whose
+VST3 state chunks contain the shared exact and legacy `Flood Lock`
 portable-session fixtures, reopens those projects in fresh render processes,
 and renders them.
 It then verifies that all renders are non-silent, that repeated
@@ -496,7 +500,8 @@ materially differs from default, that no new factory-program automation lane is
 exposed, that the archived pre-upgrade legacy lane is unavailable on reopen,
 dropped by save-copy, inert and PCM-identical to the unautomated offline
 render, that direct manual recovery selects `Rain Chain` exactly without
-resurrecting the lane, that exact and legacy fixture restoration are
+resurrecting the lane, that the real-host editor child surface scales exactly
+with non-unit host scale, that exact and legacy fixture restoration are
 PCM-identical to each other while materially differing from the default render,
 and that the serialized project state recalls all seven scalar positions plus
 the selected program within host float precision and portable

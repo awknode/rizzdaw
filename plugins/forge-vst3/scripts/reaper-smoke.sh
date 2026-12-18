@@ -23,6 +23,8 @@ BUNDLE_INPUT=$2
 OUT_INPUT=${3:-reaper-smoke-out}
 
 command -v xvfb-run >/dev/null || { echo "xvfb-run is required" >&2; exit 2; }
+command -v xdotool >/dev/null || { echo "xdotool is required for the real-host scale probe" >&2; exit 2; }
+command -v xwininfo >/dev/null || { echo "xwininfo is required for the real-host scale probe" >&2; exit 2; }
 command -v python3 >/dev/null || { echo "python3 is required" >&2; exit 2; }
 [ -x "$REAPER_INPUT" ] || { echo "REAPER binary is not executable: $REAPER_INPUT" >&2; exit 2; }
 [ -d "$BUNDLE_INPUT" ] || { echo "Forge.vst3 bundle not found: $BUNDLE_INPUT" >&2; exit 2; }
@@ -30,6 +32,8 @@ command -v python3 >/dev/null || { echo "python3 is required" >&2; exit 2; }
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 LUA_SCRIPT=$SCRIPT_DIR/reaper-build-project.lua
 OPEN_SAVE_SCRIPT=$SCRIPT_DIR/reaper-open-save.lua
+OPEN_EDITOR_SCRIPT=$SCRIPT_DIR/reaper-open-editor.lua
+SCALE_PROBE_SCRIPT=$SCRIPT_DIR/reaper-scale-probe.sh
 LEGACY_PROGRAM_AUTOMATION_FIXTURE=$SCRIPT_DIR/../fixtures/reaper/legacy-program-automation.RPP
 [ -f "$LEGACY_PROGRAM_AUTOMATION_FIXTURE" ] || { echo "legacy automation fixture not found: $LEGACY_PROGRAM_AUTOMATION_FIXTURE" >&2; exit 2; }
 OUTDIR=$(mkdir -p "$OUT_INPUT" && cd "$OUT_INPUT" && pwd)
@@ -125,6 +129,52 @@ open_save_project() {
     >"$LOG_DIR/$name-open-save.stdout.log" 2>&1
   grep -q '^saved$' "$log"
   [ -f "$output_project" ]
+}
+
+set_reaper_ui_scale() {
+  python3 - "$INI" "$1" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+scale = sys.argv[2]
+text = path.read_text() if path.exists() else '[.swell]\n'
+if re.search(r'^ui_scale=', text, re.M):
+    text = re.sub(r'^ui_scale=.*$', f'ui_scale={scale}', text, count=1, flags=re.M)
+elif '[.swell]' in text:
+    text = text.replace('[.swell]', f'[.swell]\nui_scale={scale}', 1)
+else:
+    text = '[.swell]\n' + f'ui_scale={scale}\n' + text
+if re.search(r'^ui_scale_auto=', text, re.M):
+    text = re.sub(r'^ui_scale_auto=.*$', 'ui_scale_auto=0', text, count=1, flags=re.M)
+elif '[.swell]' in text:
+    text = text.replace('[.swell]', '[.swell]\nui_scale_auto=0', 1)
+path.write_text(text)
+PY
+}
+
+scale_probe() {
+  local label=$1
+  local scale=$2
+  local lua_log=$LOG_DIR/scale-$label-open-editor.lua.log
+  local geometry=$LOG_DIR/scale-$label.geometry
+  rm -f "$lua_log" "$geometry" "$geometry.stdout"
+  set_reaper_ui_scale "$scale"
+  timeout 45 xvfb-run -a -s '-screen 0 1920x1200x24' env \
+    HOME="$HOME_DIR" \
+    XDG_CONFIG_HOME="$HOME_DIR/.config" \
+    REAPER_BIN="$REAPER_BIN" \
+    OPEN_EDITOR_SCRIPT="$OPEN_EDITOR_SCRIPT" \
+    LUA_LOG="$lua_log" \
+    GEOMETRY_LOG="$geometry" \
+    FORGE_OPEN_EDITOR_LOG="$lua_log" \
+    FORGE_OPEN_EDITOR_SHOW_MODE=3 \
+    "$SCALE_PROBE_SCRIPT" \
+    >"$LOG_DIR/scale-$label-probe.stdout.log" 2>&1
+  grep -q '^ready .*open=true' "$lua_log"
+  grep -q '^width=[0-9]' "$geometry"
+  grep -q '^height=[0-9]' "$geometry"
 }
 
 build_project default '' '' '' '' ''
@@ -322,6 +372,9 @@ run_reaper exact-rain-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerr
 run_reaper exact-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/exact-state.RPP"
 run_reaper legacy-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/legacy-state.RPP"
 
+scale_probe 1x '1.0'
+scale_probe 125x '1.25'
+
 python3 - "$RUNDIR" "$LEGACY_PROGRAM_AUTOMATION_FIXTURE" <<'PY'
 import base64
 import hashlib
@@ -337,6 +390,42 @@ legacy_fixture_path = Path(sys.argv[2])
 render = outdir / 'render'
 projects = outdir / 'projects'
 logs = outdir / 'logs'
+
+
+def scale_geometry(label):
+    geometry = {}
+    for line in (logs / f'scale-{label}.geometry').read_text().splitlines():
+        key, _, value = line.partition('=')
+        geometry[key] = value
+    lua_log = (logs / f'scale-{label}-open-editor.lua.log').read_text()
+    child = None
+    tree_path = logs / f'scale-{label}.geometry.tree'
+    if tree_path.exists():
+        for line in tree_path.read_text().splitlines():
+            match = re.match(r'^(\s*)0x[0-9a-fA-F]+\s+.*?(\d+)x(\d+)\+', line)
+            if not match:
+                continue
+            indent = len(match.group(1))
+            width = int(match.group(2))
+            height = int(match.group(3))
+            if width <= 1 or height <= 1:
+                continue
+            candidate = (indent, width * height, width, height)
+            if child is None or candidate[:2] > child[:2]:
+                child = candidate
+    return {
+        'editor_open_ready': 'ready ' in lua_log and 'open=true' in lua_log,
+        'window_name': geometry.get('name'),
+        'width': int(geometry['width']),
+        'height': int(geometry['height']),
+        'plugin_child_width': child[2] if child else None,
+        'plugin_child_height': child[3] if child else None,
+    }
+
+
+scale_1x = scale_geometry('1x')
+scale_125x = scale_geometry('125x')
+scale_width_ratio = scale_125x['plugin_child_width'] / scale_1x['plugin_child_width']
 
 
 def pcm(path):
@@ -577,6 +666,9 @@ checks = {
     'scalar_automation_differs_from_default': cutoff_automation_pcm != default_pcm and cutoff_automation_default_diff_count > 1000,
     'scalar_automation_envelope_persisted': cutoff_automation_envelope['present'] and cutoff_automation_envelope['initial_matches_expected'],
     'scalar_automation_repeat_pcm_identical': cutoff_automation_pcm == cutoff_repeat_pcm and cutoff_automation_repeat_diff_count == 0,
+    'real_host_scale_1x_editor_geometry': scale_1x['editor_open_ready'] and scale_1x['plugin_child_width'] == 1280 and scale_1x['plugin_child_height'] == 720,
+    'real_host_scale_125x_editor_geometry': scale_125x['editor_open_ready'] and scale_125x['plugin_child_width'] == 1600 and scale_125x['plugin_child_height'] == 900,
+    'real_host_nonunit_scale_width_ratio': abs(scale_width_ratio - 1.25) < 0.000001,
     'cutoff_direct_state_param': cutoff_direct_state['first_param'] is not None and abs(cutoff_direct_state['first_param'] - 0.8999999761581421) < 0.0001,
     'default_state_param': def_state['first_param'] is not None and abs(def_state['first_param'] - 0.534) < 0.0001,
     'altered_state_param': alt_state['first_param'] is not None and abs(alt_state['first_param'] - 0.8999999761581421) < 0.0001,
@@ -601,12 +693,18 @@ legacy_expectation_observations = {
 result = {
     'status': 'passed' if all(checks.values()) else 'failed',
     'host': 'REAPER Linux evaluation/installation, external unmodified executable',
-    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct host program selection, verify withdrawn factory-program automation exposure, archived legacy-lane reopen/save-copy/inert-render behavior and manual recovery, exercise scalar cutoff automation, restore exact and legacy serialized state, repeat offline bounces, offline-render MIDI note',
+    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct host program selection, verify withdrawn factory-program automation exposure, archived legacy-lane reopen/save-copy/inert-render behavior and manual recovery, exercise scalar cutoff automation, restore exact and legacy serialized state, repeat offline bounces, offline-render MIDI note, and measure real host editor geometry at 1.0x and 1.25x UI scale',
     'factory_program_automation_contract': {
         'exposure': 'factory program kCanAutomate withdrawn; stable parameter ID, manual selection, program list, preset exchange and state recall retained',
         'reaper_new_lane_observation': 'REAPER did not create a new factory-program automation envelope for the nonautomatable parameter',
         'reaper_legacy_lane_observation': 'an archived real pre-upgrade project lane offline-rendered PCM-identically to the unautomated project; reopening did not expose the lane to ReaScript and save-copy dropped it; direct manual program selection recovered Rain Chain exactly',
         'fallback_input_semantics': 'if a host nevertheless emits the stable program ID in processor input, the adapter treats it as a queue-only eventual structural request; this is compatibility tolerance, not a deterministic sample-accurate or offline-render timing promise',
+    },
+    'scale_probe': {
+        'mechanism': 'REAPER portable ui_scale setting, floating editor window geometry observed through X11/xdotool in a 1920x1200 Xvfb display',
+        'scale_1x': scale_1x,
+        'scale_125x': scale_125x,
+        'width_ratio': scale_width_ratio,
     },
     'checks': checks,
     'legacy_expectation_observations': legacy_expectation_observations,
