@@ -1,56 +1,21 @@
 use super::*;
 
 impl Plugin {
-    pub(super) fn replace_patch(&self, patch: String, params: [f64; PARAM_COUNT]) -> bool {
-        self.replace_patch_classified(patch, params, RecipeStateClass::Exact)
-    }
-
     fn replace_patch_classified(
         &self,
         patch: String,
         params: [f64; PARAM_COUNT],
         recipe_state: RecipeStateClass,
     ) -> bool {
-        let values = std::array::from_fn(|index| normalized(index, params[index]));
-        let Ok(mut control) = self.control.lock() else {
-            return false;
-        };
-        self.reclaim_retired();
-        match control.prepare_generation(&patch, values) {
-            Ok(prepared) => {
-                // Only a fully validated/prepared replacement may become the
-                // current patch. Failed preparation leaves the existing patch,
-                // bank, recipe classification and render generation untouched.
-                control.patch_json = patch;
-                control.dirty = true;
-                control.recipe_state = recipe_state;
-                self.begin_host_replacement_write(&values);
-                // Publish the render and parameter bank as one generation. Until
-                // audio reaches the next block boundary it keeps writing automation
-                // only to the outgoing bank captured with the outgoing render.
-                self.publish_generation(&mut control, prepared);
-                self.end_host_replacement_write();
-                true
-            }
-            Err(_) => false,
-        }
+        self.structural
+            .replace_patch_classified(patch, params, recipe_state, None)
     }
 
     /// Select a canonical factory preset for editor/program control. This is
     /// control-thread only and uses the same prepared render handoff as state
     /// restore; it never mutates audio-owned render state directly.
     pub(super) fn select_factory_preset(&self, name: &str) -> bool {
-        let Some((program, preset)) = presets::ALL
-            .iter()
-            .enumerate()
-            .find(|(_, preset)| preset.name == name)
-        else {
-            return false;
-        };
-        let patch = preset.patch_json();
-        let mut params = patch_parameters(&patch);
-        params[PROGRAM] = normalized_program(program);
-        self.replace_patch(patch, params)
+        self.structural.select_factory_preset(name)
     }
 
     pub(super) fn save(&self, stream: Option<ComRef<'_, IBStream>>) -> tresult {

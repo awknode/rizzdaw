@@ -64,7 +64,8 @@ actual shared object, renders canonical Forge audio through the exported VST3
 factory, checks bitwise parity with `ForgeNode` (including host project
 position and sample-offset cutoff automation), exercises self-contained
 session restore and invalid-state rejection, immutable factory program-list
-selection, uniform and irregular block sizes, note IDs and event ordering,
+selection plus queue-only program preparation on the bounded control worker,
+uniform and irregular block sizes, note IDs and event ordering,
 sustain, all-notes-off/all-sound-off behavior, pitch bend, host tempo,
 sample-rate changes, offline mode, multiple instances, an allocation guard
 and a real render through RizzDAW's native VST3 instrument host.

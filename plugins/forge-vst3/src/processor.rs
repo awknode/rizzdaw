@@ -4,10 +4,10 @@ unsafe fn parse_automation(
     changes: *mut IParameterChanges,
     automation: &mut AutomationBlock,
     frames: i32,
-) {
-    let Some(changes) = (unsafe { ComRef::from_raw(changes) }) else {
-        return;
-    };
+) -> Option<f64> {
+    let changes = (unsafe { ComRef::from_raw(changes) })?;
+    let mut program_change = None;
+    let mut program_offset = -1;
     unsafe {
         for queue_index in 0..changes.getParameterCount().min(32) {
             let Some(queue) = ComRef::from_raw(changes.getParameterData(queue_index)) else {
@@ -17,9 +17,20 @@ unsafe fn parse_automation(
                 continue;
             };
             if index == PROGRAM {
-                // Program changes are structural patch swaps prepared on the
-                // controller thread. They are intentionally not continuous
-                // audio automation and must never allocate in this callback.
+                // Program changes are structural patch swaps. Capture only the
+                // newest valid queue value here; preparation happens on the
+                // control worker, never in this audio callback.
+                for point in 0..queue.getPointCount().min(MAX_POINTS as i32) {
+                    let (mut offset, mut value) = (0, 0.);
+                    if queue.getPoint(point, &mut offset, &mut value) == kResultOk
+                        && (0..frames.max(1)).contains(&offset)
+                        && (0.0..=1.0).contains(&value)
+                        && offset >= program_offset
+                    {
+                        program_offset = offset;
+                        program_change = Some(value);
+                    }
+                }
                 continue;
             }
             for point in 0..queue.getPointCount().min(MAX_POINTS as i32) {
@@ -30,6 +41,7 @@ unsafe fn parse_automation(
             }
         }
     }
+    program_change
 }
 
 #[allow(clippy::unnecessary_cast)]
@@ -247,10 +259,14 @@ impl IAudioProcessorTrait for Plugin {
             // Hosts may flush parameter queues with a zero-frame, bufferless
             // process call. Consume that queue without requiring audio buses.
             render.automation.reset(params);
-            unsafe { parse_automation(data.inputParameterChanges, &mut render.automation, 0) };
+            let program_change =
+                unsafe { parse_automation(data.inputParameterChanges, &mut render.automation, 0) };
             self.note_host_automation(&render.automation, 0);
             flush_automation_params(params, &render.automation, 0);
             self.finish_host_automation(&render.automation);
+            if let Some(value) = program_change {
+                self.request_program_change(value);
+            }
             // Momentary MIDI actions are commands even when their conventionally
             // zero value equals the prior parameter value. Convert them as a
             // notional one-sample control block and retire them immediately;
@@ -275,10 +291,14 @@ impl IAudioProcessorTrait for Plugin {
         if frames as usize > render.positions.len() {
             return kInvalidArgument;
         }
-        unsafe { parse_automation(data.inputParameterChanges, &mut render.automation, frames) };
+        let program_change =
+            unsafe { parse_automation(data.inputParameterChanges, &mut render.automation, frames) };
         self.note_host_automation(&render.automation, frames);
         flush_automation_params(params, &render.automation, frames);
         self.finish_host_automation(&render.automation);
+        if let Some(value) = program_change {
+            self.request_program_change(value);
+        }
         let runnable = self.active.load(Relaxed)
             && self.processing.load(Relaxed)
             && self.audio_out.load(Relaxed);

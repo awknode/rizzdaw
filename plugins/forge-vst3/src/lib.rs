@@ -19,9 +19,10 @@ use std::{
         Arc, Mutex,
         atomic::{
             AtomicBool, AtomicU32, AtomicU64,
-            Ordering::{Relaxed, SeqCst},
+            Ordering::{Acquire, Relaxed, Release, SeqCst},
         },
     },
+    thread::{JoinHandle, Thread},
 };
 use vst3::{Class, ComPtr, ComRef, ComWrapper, Steinberg::Vst::*, Steinberg::*, uid};
 
@@ -117,7 +118,19 @@ struct Plugin {
     scalar_adapter: Arc<Mutex<scalar::HeadlessScalarAdapter>>,
     // Host-neutral audio-owned generation exchange. VST3 host process calls
     // are serialized; control hands off fully prepared replacements only.
-    exchange: GenerationExchange,
+    exchange: Arc<GenerationExchange>,
+    // Structural replacement context shared with the bounded program worker.
+    structural: StructuralContext,
+    // Latest queue-only host program request. The audio lane only writes these
+    // atomics; the parked control worker prepares off the audio thread.
+    program_request: Arc<AtomicU64>,
+    program_shutdown: Arc<AtomicBool>,
+    program_worker: Mutex<Option<JoinHandle<()>>>,
+    // Immutable wake handle for the bounded worker. Reading it and unparking
+    // are atomic/nonblocking operations; no mutex is taken by the audio lane.
+    program_unpark: Option<Thread>,
+    #[cfg(test)]
+    program_worker_gate: Arc<AtomicBool>,
     events_in: AtomicBool,
     audio_out: AtomicBool,
     active: AtomicBool,
@@ -224,6 +237,144 @@ impl HostGestureChannel {
     }
 }
 
+#[derive(Clone)]
+struct StructuralContext {
+    control: Arc<Mutex<ControlState>>,
+    exchange: Arc<GenerationExchange>,
+    param_revisions: Arc<[AtomicU64; PARAM_COUNT]>,
+    host_values: Arc<[AtomicU64; PARAM_COUNT]>,
+    host_write_sequences: Arc<[AtomicU64; PARAM_COUNT]>,
+    host_write_active: Arc<[AtomicU64; PARAM_COUNT]>,
+    structural_sequence: Arc<AtomicU64>,
+    structural_published: Arc<AtomicU64>,
+}
+
+impl StructuralContext {
+    fn next_sequence(&self) -> u64 {
+        self.structural_sequence
+            .fetch_add(1, SeqCst)
+            .wrapping_add(1)
+    }
+
+    fn begin_host_replacement_write(&self, values: &[f64; PARAM_COUNT]) {
+        for index in 0..PARAM_COUNT {
+            self.host_write_active[index].fetch_add(1, SeqCst);
+            self.host_write_sequences[index].fetch_add(1, SeqCst);
+            self.host_values[index].store(values[index].to_bits(), SeqCst);
+        }
+    }
+
+    fn end_host_replacement_write(&self) {
+        for index in 0..PARAM_COUNT {
+            self.param_revisions[index].fetch_add(1, SeqCst);
+            self.host_write_sequences[index].fetch_add(1, SeqCst);
+            self.host_write_active[index].fetch_sub(1, SeqCst);
+        }
+    }
+
+    /// Replace the patch through the canonical prepared-generation path.
+    /// Structural sequence ordering is convergent rather than lock-order
+    /// dependent: an older request may publish first, but can never publish
+    /// after a newer completed replacement.
+    fn replace_patch_classified(
+        &self,
+        patch: String,
+        params: [f64; PARAM_COUNT],
+        recipe_state: RecipeStateClass,
+        sequence: Option<u64>,
+    ) -> bool {
+        let sequence = sequence.unwrap_or_else(|| self.next_sequence());
+        let values = std::array::from_fn(|index| normalized(index, params[index]));
+        let Ok(mut control) = self.control.lock() else {
+            return false;
+        };
+        let was_dirty = control.dirty;
+        self.exchange.reclaim_retired();
+        match control.prepare_generation(&patch, values) {
+            Ok(prepared) => {
+                if sequence <= self.structural_published.load(SeqCst) {
+                    control.dirty = was_dirty;
+                    return false;
+                }
+                control.patch_json = patch;
+                control.dirty = true;
+                control.recipe_state = recipe_state;
+                self.begin_host_replacement_write(&values);
+                self.structural_published.store(sequence, SeqCst);
+                self.exchange.publish(&mut control, prepared);
+                self.end_host_replacement_write();
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    fn select_factory_program(&self, program: usize, sequence: Option<u64>) -> bool {
+        let Some(preset) = presets::ALL.get(program) else {
+            return false;
+        };
+        let patch = preset.patch_json();
+        let mut params = patch_parameters(&patch);
+        params[PROGRAM] = normalized_program(program);
+        self.replace_patch_classified(patch, params, RecipeStateClass::Exact, sequence)
+    }
+
+    fn select_factory_preset(&self, name: &str) -> bool {
+        let Some((program, _)) = presets::ALL
+            .iter()
+            .enumerate()
+            .find(|(_, preset)| preset.name == name)
+        else {
+            return false;
+        };
+        self.select_factory_program(program, None)
+    }
+}
+
+const PROGRAM_REQUEST_INDEX_BITS: u64 = 16;
+
+fn encode_program_request(sequence: u64, program: usize) -> u64 {
+    (sequence << PROGRAM_REQUEST_INDEX_BITS) | (program + 1) as u64
+}
+
+fn decode_program_request(request: u64) -> Option<(u64, usize)> {
+    let program_plus_one = request & ((1 << PROGRAM_REQUEST_INDEX_BITS) - 1);
+    if program_plus_one == 0 {
+        return None;
+    }
+    let program = (program_plus_one - 1) as usize;
+    (program < program_count()).then_some((request >> PROGRAM_REQUEST_INDEX_BITS, program))
+}
+
+fn spawn_program_worker(
+    structural: StructuralContext,
+    request: Arc<AtomicU64>,
+    shutdown: Arc<AtomicBool>,
+    #[cfg(test)] gate: Arc<AtomicBool>,
+) -> Option<JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("forge-program-worker".into())
+        .spawn(move || {
+            let mut seen = 0;
+            while !shutdown.load(SeqCst) {
+                #[cfg(test)]
+                if !gate.load(SeqCst) {
+                    std::thread::park_timeout(std::time::Duration::from_millis(5));
+                    continue;
+                }
+                let word = request.load(Acquire);
+                if word != 0 && word != seen {
+                    seen = word;
+                    if let Some((sequence, program)) = decode_program_request(word) {
+                        structural.select_factory_program(program, Some(sequence));
+                    }
+                }
+                std::thread::park();
+            }
+        })
+        .ok()
+}
+
 // The host serializes audio processing for one component. Control-thread code
 // communicates only by atomics and ownership-transfer pointers, never by
 // accessing `render` directly.
@@ -255,6 +406,37 @@ impl Plugin {
                 host_write_active: host_write_active.clone(),
             },
         )));
+        let exchange = Arc::new(GenerationExchange::new(Generation::with_bank(bank)));
+        let structural_sequence = Arc::new(AtomicU64::new(0));
+        let structural_published = Arc::new(AtomicU64::new(0));
+        let structural = StructuralContext {
+            control: control.clone(),
+            exchange: exchange.clone(),
+            param_revisions: param_revisions.clone(),
+            host_values: host_values.clone(),
+            host_write_sequences: host_write_sequences.clone(),
+            host_write_active: host_write_active.clone(),
+            structural_sequence,
+            structural_published,
+        };
+        let program_request = Arc::new(AtomicU64::new(0));
+        let program_shutdown = Arc::new(AtomicBool::new(false));
+        #[cfg(test)]
+        let program_worker_gate = Arc::new(AtomicBool::new(true));
+        #[cfg(test)]
+        let worker = spawn_program_worker(
+            structural.clone(),
+            program_request.clone(),
+            program_shutdown.clone(),
+            program_worker_gate.clone(),
+        );
+        #[cfg(not(test))]
+        let worker = spawn_program_worker(
+            structural.clone(),
+            program_request.clone(),
+            program_shutdown.clone(),
+        );
+        let program_unpark = worker.as_ref().map(|worker| worker.thread().clone());
         Self {
             control,
             component_handler,
@@ -263,7 +445,14 @@ impl Plugin {
             host_write_sequences,
             host_write_active,
             scalar_adapter,
-            exchange: GenerationExchange::new(Generation::with_bank(bank)),
+            exchange,
+            structural,
+            program_request,
+            program_shutdown,
+            program_worker: Mutex::new(worker),
+            program_unpark,
+            #[cfg(test)]
+            program_worker_gate,
             events_in: AtomicBool::new(true),
             audio_out: AtomicBool::new(true),
             active: AtomicBool::new(false),
@@ -301,22 +490,6 @@ impl Plugin {
         self.param_revisions[index].fetch_add(1, SeqCst);
         self.host_write_sequences[index].fetch_add(1, SeqCst);
         self.host_write_active[index].fetch_sub(1, SeqCst);
-    }
-
-    fn begin_host_replacement_write(&self, values: &[f64; PARAM_COUNT]) {
-        for index in 0..PARAM_COUNT {
-            self.host_write_active[index].fetch_add(1, SeqCst);
-            self.host_write_sequences[index].fetch_add(1, SeqCst);
-            self.host_values[index].store(values[index].to_bits(), SeqCst);
-        }
-    }
-
-    fn end_host_replacement_write(&self) {
-        for index in 0..PARAM_COUNT {
-            self.param_revisions[index].fetch_add(1, SeqCst);
-            self.host_write_sequences[index].fetch_add(1, SeqCst);
-            self.host_write_active[index].fetch_sub(1, SeqCst);
-        }
     }
 
     fn note_host_automation(&self, automation: &AutomationBlock, frames: i32) {
@@ -393,8 +566,42 @@ impl Plugin {
         self.editor_channel().end_edit(index)
     }
 
+    /// Queue the latest host program-change value for control-thread
+    /// preparation. The audio lane performs only atomic operations here; the
+    /// sequence reserves ordering before the worker ever touches shared state.
+    fn request_program_change(&self, value: f64) {
+        let program = program_index_for_normalized(value);
+        let sequence = self.structural.next_sequence();
+        self.program_request
+            .store(encode_program_request(sequence, program), Release);
+        if let Some(worker) = &self.program_unpark {
+            worker.unpark();
+        }
+    }
+
+    fn stop_program_worker(&self) {
+        self.program_shutdown.store(true, SeqCst);
+        if let Some(worker) = &self.program_unpark {
+            worker.unpark();
+        }
+        let mut worker = self
+            .program_worker
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(worker) = worker.take() {
+            let _ = worker.join();
+        }
+        self.program_request.store(0, Release);
+    }
+
     fn request_live_reset(&self) {
         self.exchange.request_live_reset();
+    }
+}
+
+impl Drop for Plugin {
+    fn drop(&mut self) {
+        self.stop_program_worker();
     }
 }
 
@@ -417,6 +624,7 @@ impl IPluginBaseTrait for Plugin {
         kResultOk
     }
     unsafe fn terminate(&self) -> tresult {
+        self.stop_program_worker();
         if let Ok(mut scalar) = self.scalar_adapter.lock() {
             let _ = scalar.close_without_writeback();
         }

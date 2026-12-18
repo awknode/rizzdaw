@@ -134,11 +134,22 @@ render state with its own parameter bank: the controller sees the new bank as
 soon as preparation is published, while audio adopts the render/bank pair at a
 block boundary. Automation writeback remains captured with the generation that
 received the queued points and cannot reach the replacement bank; unqueued
-parameters are not written back at all. Processor-side automation points for
-this parameter are ignored rather than allocating or pretending to be
-sample-accurate structural edits. The matching `IUnitInfo` program list exposes
-all canonical factory presets as immutable programs; modified patches remain
-self-contained component/session state.
+parameters are not written back at all. Processor-side queue-only program
+points are also structural requests, not continuous automation: the audio lane
+records only the newest valid value, reserves a structural ordering sequence
+with atomics and wakes a bounded control worker. That worker prepares the
+canonical factory replacement off the audio callback through the same
+`GenerationExchange` used by controller selection and session restore. Newer
+structural requests supersede older unpublished preparations regardless of
+lock acquisition order; stale preparations cannot overwrite a newer completed
+selection. Queue-only program replacement is therefore eventual and block
+boundary ordered, not sample accurate. Scalar automation received before a
+replacement is published belongs to the outgoing generation and is not migrated;
+hosts requiring exact program-versus-automation ordering must use explicit
+controller/state transactions rather than inferring cross-queue sample order.
+The matching `IUnitInfo` program list exposes all canonical factory presets as
+immutable programs; modified patches remain self-contained component/session
+state.
 
 ## Real-time contract
 
@@ -152,8 +163,10 @@ Current implementation rules:
   backing vectors;
 - queue overflow increments a bounded drop counter rather than allocating;
 - event-to-lane conversion uses fixed arrays and bounded scans;
-- `ForgeNode` resources are constructed in `setupProcessing` or state restore,
-  not in the audio callback;
+- `ForgeNode` resources are constructed in `setupProcessing`, state restore,
+  controller preset selection or the bounded queue-only program worker, never
+  in the audio callback. The audio lane's program request is limited to atomic
+  sequence/request publication plus a nonblocking worker wakeup;
 - the audio callback owns its active render/parameter generation and never
   takes a mutex. Control operations publish fully prepared replacement
   generations through bounded atomic ownership handoff; the previous generation
@@ -164,8 +177,9 @@ Current implementation rules:
   jumps;
 - no file, network or logging calls exist in the processor path.
 
-The allocator-guard test covers the audio callback with simultaneous note and
-automation input, including application of a prepared handoff. A teardown test
+The allocator-guard test covers the audio callback with simultaneous note,
+scalar automation and queue-only program input, including application of a
+prepared handoff. A teardown test
 verifies the retired state remains queued during the callback and is reclaimed
 by control-thread termination. This is necessary evidence but not a substitute
 for external host stress validation.
@@ -243,9 +257,10 @@ Implemented and covered by the embedded host harness:
   implicit-versus-explicit `Basic` defaults with both oscillators active;
 - immutable `IUnitInfo` factory program-list exposure and controller-thread
   program selection through prepared patch replacement. The program selector is
-  not flagged automatable; processor-queue program points are intentionally
-  ignored because preset automation is disallowed for this contract and a
-  structural patch swap cannot allocate or prepare inside the audio callback;
+  not flagged automatable; processor-queue program points are captured as
+  queue-only structural requests and prepared by the bounded control worker
+  because a structural patch swap cannot allocate or prepare inside the audio
+  callback;
 - no allocator calls in the guarded audio callback;
 - extraction of the host-neutral runtime into `rizz-engine::forge_live`, with
   VST3 reduced to the format-specific ABI/parser/stream layer;

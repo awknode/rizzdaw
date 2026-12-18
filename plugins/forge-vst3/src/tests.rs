@@ -1250,6 +1250,17 @@ fn factory_program_parameter_and_unit_info_expose_canonical_presets() {
     }
 }
 
+fn wait_for_program(ctrl: &ComPtr<IEditController>, expected: f64) -> bool {
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < deadline {
+        if unsafe { ctrl.getParamNormalized(ID_PROGRAM_CHANGE) }.to_bits() == expected.to_bits() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    false
+}
+
 #[test]
 fn program_change_parameter_selects_factory_preset_off_audio() {
     unsafe {
@@ -1279,17 +1290,62 @@ fn program_change_parameter_selects_factory_preset_off_audio() {
         assert_eq!(ctrl.getParamNormalized(ID_PROGRAM_CHANGE), rain_normalized);
 
         // A host must not turn the structural program selector into continuous
-        // audio automation. Processor queues for it are ignored so they cannot
-        // corrupt the controller-visible selection or allocate in render.
+        // audio automation. A queue-only value instead reserves ordering in the
+        // audio lane and is prepared by the bounded control worker.
         let p = c.cast::<IAudioProcessor>().unwrap();
         prepare(&c, &p, 128);
-        static POINTS: &[(i32, f64)] = &[(0, 0.)];
-        let automation = changes(ID_PROGRAM_CHANGE, POINTS);
+        static ZERO: &[(i32, f64)] = &[(0, 0.)];
+        static ONE: &[(i32, f64)] = &[(0, 1.)];
+        let (points, queued_program) = if rain == 0 {
+            (ONE, program_count() - 1)
+        } else {
+            (ZERO, 0)
+        };
+        let queued_normalized = normalized_program(queued_program);
+        let automation = changes(ID_PROGRAM_CHANGE, points);
         let _ = process_with(&p, null_mut(), automation.as_ptr(), 128);
-        assert_eq!(ctrl.getParamNormalized(ID_PROGRAM_CHANGE), rain_normalized);
+        assert!(
+            wait_for_program(&ctrl, queued_normalized),
+            "queue-only program change was not prepared by the control worker"
+        );
+        let updated = ComWrapper::new(Stream::new());
+        let updated_ptr = updated.as_com_ref::<IBStream>().unwrap().as_ptr();
+        assert_eq!(c.getState(updated_ptr), kResultOk);
+        let state: serde_json::Value = serde_json::from_slice(&updated.bytes.borrow()).unwrap();
+        let patch: serde_json::Value =
+            serde_json::from_str(state["patch"].as_str().unwrap()).unwrap();
+        assert_eq!(patch["preset"], presets::ALL[queued_program].name);
         assert_eq!(p.setProcessing(0), kResultOk);
         assert_eq!(c.setActive(0), kResultOk);
         assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn queued_program_change_yields_to_newer_controller_structural_selection() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        plugin.program_worker_gate.store(false, SeqCst);
+        let ctrl = plugin.to_com_ptr::<IEditController>().unwrap();
+        let rain = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Rain Chain")
+            .unwrap();
+        plugin.request_program_change(normalized_program(rain));
+        let newer = (rain + 7) % program_count();
+        let newer_normalized = normalized_program(newer);
+        assert_eq!(
+            ctrl.setParamNormalized(ID_PROGRAM_CHANGE, newer_normalized),
+            kResultOk
+        );
+        plugin.program_worker_gate.store(true, SeqCst);
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(
+            ctrl.getParamNormalized(ID_PROGRAM_CHANGE).to_bits(),
+            newer_normalized.to_bits(),
+            "stale queue-only program preparation overwrote the newer controller selection"
+        );
+        assert_eq!(plugin.terminate(), kResultOk);
     }
 }
 
@@ -2252,6 +2308,34 @@ fn zero_frame_bufferless_process_flushes_parameter_queues() {
 }
 
 #[test]
+fn zero_frame_bufferless_process_queues_program_change_off_audio() {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        let ctrl = c.cast::<IEditController>().unwrap();
+        prepare(&c, &p, 256);
+        let automation = changes(ID_PROGRAM_CHANGE, &[(0, 1.)]);
+        let mut data = ProcessData {
+            numSamples: 0,
+            numOutputs: 0,
+            outputs: null_mut(),
+            inputParameterChanges: automation.as_ptr(),
+            symbolicSampleSize: FLOAT,
+            ..zeroed()
+        };
+        assert_eq!(p.process(&mut data), kResultOk);
+        let last = normalized_program(program_count() - 1);
+        assert!(
+            wait_for_program(&ctrl, last),
+            "zero-frame queue-only program change was not prepared"
+        );
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn zero_frame_bufferless_process_applies_zero_valued_panic() {
     unsafe {
         let c = instance();
@@ -2638,6 +2722,7 @@ fn audio_callback_performs_no_heap_allocation_or_deallocation() {
             ID_FILTER1_CUTOFF,
             &[(0, 0.2), (64, 0.9), (128, 0.4), (192, 0.8)],
         );
+        let program_automation = changes(ID_PROGRAM_CHANGE, &[(0, 0.)]);
         let mut left = vec![0.; 256];
         let mut right = vec![0.; 256];
         let mut channels = [left.as_mut_ptr(), right.as_mut_ptr()];
@@ -2653,8 +2738,12 @@ fn audio_callback_performs_no_heap_allocation_or_deallocation() {
         };
         rizz_engine::alloc_guard::assert_no_alloc(|| {
             assert_eq!(p.process(&mut data), kResultOk);
+            data.inputEvents = null_mut();
+            data.inputParameterChanges = program_automation.as_ptr();
+            assert_eq!(p.process(&mut data), kResultOk);
         });
         assert!(left.iter().chain(&right).any(|x| x.abs() > 0.001));
+        drop(program_automation);
         drop(automation);
         drop(notes);
         assert_eq!(p.setProcessing(0), kResultOk);
@@ -4267,7 +4356,7 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 "interface": "IUnitInfo",
                 "immutable": true,
                 "parameter_host_id": format!("0x{ID_PROGRAM_CHANGE:08x}"),
-                "selection_model": "control-thread prepared patch replacement; processor automation points ignored"
+                "selection_model": "control-thread prepared patch replacement; queue-only processor requests are prepared by the bounded control worker"
             }
         },
         "parity_matrix": {
