@@ -27,8 +27,13 @@
       "payload_sha256sums_missing": 0,
       "reported_by": "Windows Verification Agent session 8586c001a9014d108028e349ae196b57",
       "reported_at_utc": "2026-12-18T11:56:06Z",
-      "reference": "Devin session 8586c001a9014d108028e349ae196b57 message event-01a289026a897d40b89e998289998925"
-    }
+      "reference": "Devin session 8586c001a9014d108028e349ae196b57 message event-01a289026a897d40b89e998289998925",
+      "witness_role": "windows-verification",
+      "witness_session": "8586c001a9014d108028e349ae196b57"
+    },
+    "sender_role": "windows-integrator",
+    "transfer_owner_role": "release-engineering",
+    "receiver_role": "windows-verification"
   },
   "scope": "exact artifact transfer evidence only; not runtime acceptance or final-candidate evidence",
   "ok": true

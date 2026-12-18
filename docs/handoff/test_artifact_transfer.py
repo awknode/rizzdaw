@@ -18,6 +18,11 @@ SHA = "a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978"
 BYTES = 88135434
 RECEIVER = "8586c001a9014d108028e349ae196b57"
 SOURCE = "f92979da49343cd9c739439d4b2fa7e89d178b4a"
+TREE = "f49b14386ff4fc475e501f243b290cb473018eef"
+SENDER_ROLE = "windows-integrator"
+TRANSFER_OWNER_ROLE = "release-engineering"
+RECEIVER_ROLE = "windows-verification"
+WITNESS = "Windows Verification Agent session 8586c001a9014d108028e349ae196b57"
 
 
 def run_checker(path, expected_sha=SHA, expected_bytes=BYTES, receiver=RECEIVER):
@@ -28,6 +33,11 @@ def run_checker(path, expected_sha=SHA, expected_bytes=BYTES, receiver=RECEIVER)
         "--expected-bytes", str(expected_bytes),
         "--expected-receiver", receiver,
         "--expected-source-revision", SOURCE,
+        "--expected-source-tree", TREE,
+        "--expected-sender-role", SENDER_ROLE,
+        "--expected-transfer-owner-role", TRANSFER_OWNER_ROLE,
+        "--expected-receiver-role", RECEIVER_ROLE,
+        "--expected-receipt-witness", WITNESS,
         "--json", str(report),
     ]
     result = subprocess.run(cmd, capture_output=True, text=True)
@@ -57,7 +67,7 @@ def main():
         positive = temp / "positive.json"
         shutil.copyfile(POSITIVE, positive)
         result, report = run_checker(positive)
-        expect("exact-r4-positive", result.returncode == 0 and report and report["ok"] and report["passed_count"] == 18,
+        expect("exact-r4-positive", result.returncode == 0 and report and report["ok"] and report["passed_count"] == 29,
                result.stdout + result.stderr)
 
         changed = temp / "changed-artifact.json"
@@ -93,9 +103,44 @@ def main():
         codes = failed_codes(report)
         expect("changed-byte-count-rejected", result.returncode == 1 and "expected-artifact-bytes-match" in codes
                and "receiver-byte-count-match" in codes, result.stdout + result.stderr)
+
+        missing_witness = temp / "missing-witness.json"
+        def remove_witness(data):
+            data["transfer"]["receiver_receipt"].pop("reported_by", None)
+        mutate_positive(missing_witness, remove_witness)
+        result, report = run_checker(missing_witness)
+        expect("missing-receipt-witness-rejected", result.returncode == 1 and "receipt-witness-present" in failed_codes(report),
+               result.stdout + result.stderr)
+
+        relay_witness = temp / "intermediate-relay-witness.json"
+        def replace_witness(data):
+            data["transfer"]["receiver_receipt"]["reported_by"] = "Intermediate relay"
+        mutate_positive(relay_witness, replace_witness)
+        result, report = run_checker(relay_witness)
+        expect("intermediate-relay-witness-rejected", result.returncode == 1 and "expected-receipt-witness-match" in failed_codes(report),
+               result.stdout + result.stderr)
+
+        wrong_tree = temp / "wrong-source-tree.json"
+        def replace_tree(data):
+            data["artifact"]["source_tree"] = "a" * 40
+        mutate_positive(wrong_tree, replace_tree)
+        result, report = run_checker(wrong_tree)
+        expect("changed-source-tree-rejected", result.returncode == 1 and "expected-source-tree-match" in failed_codes(report),
+               result.stdout + result.stderr)
+
+        swapped = temp / "sender-receiver-swap.json"
+        def swap_roles(data):
+            transfer = data["transfer"]
+            transfer["sender_role"], transfer["receiver_role"] = transfer["receiver_role"], transfer["sender_role"]
+        mutate_positive(swapped, swap_roles)
+        result, report = run_checker(swapped)
+        codes = failed_codes(report)
+        expect("sender-receiver-swap-rejected", result.returncode == 1 and "expected-sender-role-match" in codes
+               and "expected-receiver-role-match" in codes and "receipt-witness-role-match" in codes,
+               result.stdout + result.stderr)
     finally:
         shutil.rmtree(temp, ignore_errors=True)
-    print("artifact-transfer fixtures: 5 passed")
+    print("artifact-transfer fixtures: 9 passed")
     return 0
 
 

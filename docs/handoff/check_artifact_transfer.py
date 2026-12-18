@@ -25,6 +25,16 @@ def nonblank(value):
     return isinstance(value, str) and bool(value.strip())
 
 
+def valid_utc_timestamp(value):
+    if not isinstance(value, str) or not value.strip():
+        return False
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return parsed.tzinfo is not None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("evidence", type=Path)
@@ -32,6 +42,11 @@ def main():
     parser.add_argument("--expected-bytes", type=int)
     parser.add_argument("--expected-receiver")
     parser.add_argument("--expected-source-revision")
+    parser.add_argument("--expected-source-tree")
+    parser.add_argument("--expected-sender-role")
+    parser.add_argument("--expected-transfer-owner-role")
+    parser.add_argument("--expected-receiver-role")
+    parser.add_argument("--expected-receipt-witness")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
 
@@ -79,6 +94,24 @@ def main():
     if args.expected_source_revision:
         ok &= add(checks, "expected-source-revision-match", source_revision == args.expected_source_revision,
                   f"artifact source revision matches {args.expected_source_revision}")
+    if args.expected_source_tree:
+        ok &= add(checks, "expected-source-tree-match", source_tree == args.expected_source_tree,
+                  f"artifact source tree matches externally pinned tree {args.expected_source_tree}")
+
+    sender_role = transfer.get("sender_role")
+    transfer_owner_role = transfer.get("transfer_owner_role")
+    receiver_role = transfer.get("receiver_role")
+    ok &= add(checks, "transfer-role-fields", nonblank(sender_role) and nonblank(transfer_owner_role) and nonblank(receiver_role),
+              "sender, transfer-owner and receiver roles are independently recorded")
+    if args.expected_sender_role:
+        ok &= add(checks, "expected-sender-role-match", sender_role == args.expected_sender_role,
+                  f"sender role matches {args.expected_sender_role}")
+    if args.expected_transfer_owner_role:
+        ok &= add(checks, "expected-transfer-owner-role-match", transfer_owner_role == args.expected_transfer_owner_role,
+                  f"transfer-owner role matches {args.expected_transfer_owner_role}")
+    if args.expected_receiver_role:
+        ok &= add(checks, "expected-receiver-role-match", receiver_role == args.expected_receiver_role,
+                  f"receiver role matches {args.expected_receiver_role}")
 
     delivered_to = transfer.get("delivered_to_session")
     ok &= add(checks, "receiver-identity-present", nonblank(delivered_to), "recipient session identity is present")
@@ -96,6 +129,22 @@ def main():
     if receiver:
         receiver_sha = receiver.get("sha256")
         receiver_bytes = receiver.get("bytes")
+        witness_role = receiver.get("witness_role")
+        witness_session = receiver.get("witness_session")
+        reported_by = receiver.get("reported_by")
+        ok &= add(checks, "receipt-witness-role-match", nonblank(witness_role) and witness_role == receiver_role,
+                  "receipt witness role independently matches the intended receiver role")
+        if args.expected_receiver_role:
+            ok &= add(checks, "receipt-witness-expected-role-match", witness_role == args.expected_receiver_role,
+                      "receipt witness role matches the externally expected receiver role")
+        ok &= add(checks, "receipt-witness-session-match", nonblank(witness_session) and witness_session == delivered_to,
+                  "receipt witness session matches the delivery destination")
+        ok &= add(checks, "receipt-witness-present", nonblank(reported_by), "receipt witness identity is present")
+        if args.expected_receipt_witness:
+            ok &= add(checks, "expected-receipt-witness-match", reported_by == args.expected_receipt_witness,
+                      "receipt witness identity matches the externally expected witness")
+        ok &= add(checks, "receipt-time-present", valid_utc_timestamp(receiver.get("reported_at_utc")),
+                  "receiver receipt carries a parseable timezone-aware UTC timestamp")
         ok &= add(checks, "receiver-digest-match", receiver_sha == actual_sha,
                   "receiver whole-artifact SHA-256 matches transferred artifact")
         ok &= add(checks, "receiver-byte-count-match", receiver_bytes == byte_count,

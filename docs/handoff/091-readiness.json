@@ -927,6 +927,11 @@
       "bytes": 88135434,
       "evidence": [
         {
+          "label": "R4 exact artifact transfer binding CLI evidence",
+          "type": "local",
+          "path": "docs/evidence/091-usability-r4-artifact-transfer-check.json"
+        },
+        {
           "label": "recipient-bound artifact transfer checker",
           "type": "local",
           "path": "docs/handoff/check_artifact_transfer.py"
