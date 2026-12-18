@@ -137,7 +137,7 @@ received the queued points and cannot reach the replacement bank; unqueued
 parameters are not written back at all. Processor-side queue-only program
 points are also structural requests, not continuous automation: the audio lane
 records only the newest valid value, reserves a structural ordering sequence
-with atomics and wakes a bounded control worker. That worker prepares the
+with atomics. A bounded control worker polls that request and prepares the
 canonical factory replacement off the audio callback through the same
 `GenerationExchange` used by controller selection and session restore. Newer
 structural requests supersede older unpublished preparations regardless of
@@ -168,7 +168,8 @@ Current implementation rules:
 - `ForgeNode` resources are constructed in `setupProcessing`, state restore,
   controller preset selection or the bounded queue-only program worker, never
   in the audio callback. The audio lane's program request is limited to atomic
-  sequence/request publication plus a nonblocking worker wakeup;
+  sequence/request publication; all sleeping, polling and preparation stays on
+  the control worker;
 - the audio callback owns its active render/parameter generation and never
   takes a mutex. Control operations publish fully prepared replacement
   generations through bounded atomic ownership handoff; the previous generation

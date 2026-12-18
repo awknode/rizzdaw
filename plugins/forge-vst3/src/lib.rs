@@ -22,7 +22,8 @@ use std::{
             Ordering::{Acquire, Relaxed, Release, SeqCst},
         },
     },
-    thread::{JoinHandle, Thread},
+    thread::JoinHandle,
+    time::Duration,
 };
 use vst3::{Class, ComPtr, ComRef, ComWrapper, Steinberg::Vst::*, Steinberg::*, uid};
 
@@ -122,13 +123,10 @@ struct Plugin {
     // Structural replacement context shared with the bounded program worker.
     structural: StructuralContext,
     // Latest queue-only host program request. The audio lane only writes these
-    // atomics; the parked control worker prepares off the audio thread.
+    // atomics; the polling control worker prepares off the audio thread.
     program_request: Arc<AtomicU64>,
     program_shutdown: Arc<AtomicBool>,
     program_worker: Mutex<Option<JoinHandle<()>>>,
-    // Immutable wake handle for the bounded worker. Reading it and unparking
-    // are atomic/nonblocking operations; no mutex is taken by the audio lane.
-    program_unpark: Option<Thread>,
     #[cfg(test)]
     program_worker_gate: Arc<AtomicBool>,
     events_in: AtomicBool,
@@ -343,6 +341,7 @@ impl StructuralContext {
 }
 
 const PROGRAM_REQUEST_INDEX_BITS: u64 = 16;
+const PROGRAM_WORKER_POLL: Duration = Duration::from_millis(2);
 
 fn encode_program_request(sequence: u64, program: usize) -> u64 {
     (sequence << PROGRAM_REQUEST_INDEX_BITS) | (program + 1) as u64
@@ -370,7 +369,7 @@ fn spawn_program_worker(
             while !shutdown.load(SeqCst) {
                 #[cfg(test)]
                 if !gate.load(SeqCst) {
-                    std::thread::park_timeout(std::time::Duration::from_millis(5));
+                    std::thread::sleep(PROGRAM_WORKER_POLL);
                     continue;
                 }
                 let word = request.load(Acquire);
@@ -380,7 +379,7 @@ fn spawn_program_worker(
                         structural.select_factory_program(program, Some(sequence));
                     }
                 }
-                std::thread::park();
+                std::thread::sleep(PROGRAM_WORKER_POLL);
             }
         })
         .ok()
@@ -447,7 +446,6 @@ impl Plugin {
             program_request.clone(),
             program_shutdown.clone(),
         );
-        let program_unpark = worker.as_ref().map(|worker| worker.thread().clone());
         Self {
             control,
             component_handler,
@@ -461,7 +459,6 @@ impl Plugin {
             program_request,
             program_shutdown,
             program_worker: Mutex::new(worker),
-            program_unpark,
             #[cfg(test)]
             program_worker_gate,
             events_in: AtomicBool::new(true),
@@ -585,16 +582,10 @@ impl Plugin {
         let sequence = self.structural.next_sequence();
         self.program_request
             .store(encode_program_request(sequence, program), Release);
-        if let Some(worker) = &self.program_unpark {
-            worker.unpark();
-        }
     }
 
     fn stop_program_worker(&self) {
         self.program_shutdown.store(true, SeqCst);
-        if let Some(worker) = &self.program_unpark {
-            worker.unpark();
-        }
         let mut worker = self
             .program_worker
             .lock()
