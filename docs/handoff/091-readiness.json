@@ -1366,6 +1366,31 @@
         "label": "Forge 91208f7c coordination target",
         "type": "reported",
         "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7847911763"
+      },
+      {
+        "label": "Forge 55fdc141 coordination target",
+        "type": "reported",
+        "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7853737511"
+      },
+      {
+        "label": "Forge 55fdc141 exact reproducible package preflight (self-reproducible but sender mismatched)",
+        "path": "docs/evidence/forge-preflight-automation-55fdc141.json",
+        "type": "local"
+      },
+      {
+        "label": "Forge 55fdc141 moduleinfo package matrix",
+        "path": "docs/evidence/forge-package-check-55fdc141-automated.json",
+        "type": "local"
+      },
+      {
+        "label": "RE Forge 55fdc141 exact evidence-shape rejection and source/interface validation",
+        "path": "docs/evidence/forge-abi-validation-55fdc141.json",
+        "type": "local"
+      },
+      {
+        "label": "Windows QA full native MSVC validation at 55fdc141",
+        "type": "reported",
+        "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7853824572"
       }
     ],
     "observed_option_a_revision": "d2aab2a2deb4a05607d12884716befa756ab36fc",
@@ -1535,6 +1560,11 @@
       },
       {
         "evidence": [
+          {
+            "label": "full native Windows MSVC validation passes at exact 55fdc141 including shared modulation/topology VM delta, release DLL, package repeatability, pluginval and isolated scan",
+            "type": "reported",
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7853824572"
+          },
           {
             "label": "full native Windows MSVC validation passes at exact ee739fe7 including IRemapParamID ABI delta, release DLL, package repeatability, pluginval and isolated RizzDAW scan; physical/high-DPI/full-DAW scopes remain open",
             "type": "reported",
@@ -1723,7 +1753,12 @@
         "title": "Signing, packaging, upgrade, uninstall and platform-specific distribution requirements are decided"
       }
     ],
-    "status": "in_progress"
+    "status": "in_progress",
+    "observed_latest_revision": "55fdc1415771eb37c56894b3fb82fc96a197fc28",
+    "observed_latest_tree": "604bcea9601c7cb006da721f8ca64b67ef6108c0",
+    "observed_latest_status": "exact release-evidence shape rejected pending regeneration; source/interface/test scope passes but sender host/package evidence is not bound to the canonical reproducible distributable module",
+    "accepted_linux_target_revision": "ee739fe71b174b53009fb593733eff8c43e712a7",
+    "accepted_linux_target_tree": "4c01726b9e06e479aaacb30655de575575d3b745"
   },
   "known_defects": [
     {
