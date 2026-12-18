@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-18T00:23:33Z",
+    "generated_utc": "2026-12-18T00:54:47Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": "ade891149c697030cdfde09803f814e01df3aea9",
@@ -834,7 +834,7 @@
     },
     {
       "id": "artifact-checksums",
-      "title": "Exact rc3 ZIP SHA-256, packaged SHA256SUMS, executable hashes and verification manifests are independently retained",
+      "title": "Exact rc3 ZIP SHA-256 transfer provenance is retained; packaged SHA256SUMS, executable hashes and verification manifests still require consolidated verification",
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Release Engineering Agent",
@@ -893,8 +893,19 @@
           "label": "consolidated release candidate verifier",
           "type": "repository",
           "path": "docs/handoff/verify_release_candidate.py"
+        },
+        {
+          "label": "machine-readable exact artifact transfer provenance",
+          "type": "repository",
+          "path": "docs/evidence/091-artifact-transfer-provenance.json"
+        },
+        {
+          "label": "Release Engineering stable helper-pin coordination",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826256169"
         }
-      ]
+      ],
+      "verification": "Use exact artifact bytes and generated manifests to validate packaged SHA256SUMS completeness/hashes, executable hashes, independent-rebuild delta, and eventual RC4 artifact checksums; do not conflate artifact identities"
     },
     {
       "id": "artifact-content-manifest-automation",
@@ -2335,12 +2346,12 @@
     },
     {
       "id": "release-zip-missing",
-      "title": "Exact release ZIP verification is pending for the approved RC3 transfer and required RC4 artifact",
+      "title": "Exact RC3 reported ZIP transfer is provenance-verified but consolidated content verification and required RC4 artifact remain pending",
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "The owner approved transferring the reported RC3 ZIP A26624F1\u2026 for exact verification, but that transfer/verification has not completed; the owner-directed RC4 will also need its own exact artifact evidence. The independent RC3 rebuild remains a distinct artifact and must not be conflated with either integrator ZIP",
-      "recommended_resolution": "Transfer the exact reported RC3 ZIP to Windows Verification and run docs/handoff/verify_release_candidate.py on a fresh extraction; when the integrator cuts RC4, repeat exact artifact verification on the RC4 ZIP selected for release",
+      "impact": "Exact rc3-reported-zip was copied byte-for-byte with matching SHA-256 a26624f1...20ef3 (88,096,030 bytes; 516 file entries, 515 SHA256SUMS rows), but packaged-content verification, independent-rebuild delta analysis, corrected RC4 artifact creation, and final artifact verification are still open",
+      "recommended_resolution": "Windows Verification completes exact rc3-reported-zip consolidated verification at stable helper pin bb347864 and resolves the independent-rebuild delta; Windows integrator then produces the corrected exact RC4 artifact for fresh transfer and full verification",
       "required_verification": "For each exact artifact, retain ZIP SHA-256, packaged SHA256SUMS hash, executable hashes and canonical payload manifest, and pass fresh-extraction audit, asset, smoke, notice and compatibility checks outside the checkout; label RC3-transfer, RC3-rebuild and RC4 artifact identities separately",
       "evidence": [
         {
@@ -2402,6 +2413,16 @@
           "label": "machine-readable owner decision ingest",
           "type": "repository",
           "path": "docs/evidence/091-owner-release-decisions.json"
+        },
+        {
+          "label": "machine-readable exact artifact transfer provenance",
+          "type": "repository",
+          "path": "docs/evidence/091-artifact-transfer-provenance.json"
+        },
+        {
+          "label": "Release Engineering stable helper-pin coordination",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826256169"
         }
       ]
     },
