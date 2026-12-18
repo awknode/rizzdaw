@@ -8,6 +8,13 @@ use std::thread::ThreadId;
 const MAX_WIDTH: i32 = 4096;
 const MAX_HEIGHT: i32 = 4096;
 
+fn is_arrow_key(key_code: int16) -> bool {
+    key_code == VirtualKeyCodes_::KEY_UP as int16
+        || key_code == VirtualKeyCodes_::KEY_RIGHT as int16
+        || key_code == VirtualKeyCodes_::KEY_DOWN as int16
+        || key_code == VirtualKeyCodes_::KEY_LEFT as int16
+}
+
 fn keyboard_step_units(key_code: int16, modifiers: int16) -> Option<f64> {
     let host_reserved = KeyModifier_::kControlKey as int16 | KeyModifier_::kCommandKey as int16;
     if modifiers & host_reserved != 0 {
@@ -49,8 +56,15 @@ fn default_rect() -> ViewRect {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ConsumedArrowKey {
+    key_code: int16,
+    modifiers: int16,
+}
+
 struct EditorViewState {
     attached: bool,
+    consumed_arrow_key: Option<ConsumedArrowKey>,
     parent: usize,
     native: Option<NativeWindow>,
     frame: Option<ComPtr<IPlugFrame>>,
@@ -75,6 +89,7 @@ impl EditorView {
             ui_thread: std::thread::current().id(),
             state: Mutex::new(EditorViewState {
                 attached: false,
+                consumed_arrow_key: None,
                 parent: 0,
                 native: None,
                 frame: None,
@@ -331,11 +346,29 @@ impl IPlugViewTrait for EditorView {
             return kResultFalse;
         };
         let fine = modifiers & KeyModifier_::kShiftKey as int16 != 0;
-        self.step_osc1_pos(units, fine)
+        let result = self.step_osc1_pos(units, fine);
+        if result == kResultOk {
+            self.state.lock().unwrap().consumed_arrow_key = Some(ConsumedArrowKey {
+                key_code,
+                modifiers,
+            });
+        }
+        result
     }
 
     unsafe fn onKeyUp(&self, _: char16, key_code: int16, modifiers: int16) -> tresult {
-        if self.on_ui_thread() && keyboard_step_units(key_code, modifiers).is_some() {
+        if !self.on_ui_thread() || !is_arrow_key(key_code) {
+            return kResultFalse;
+        }
+        let consumed = {
+            let mut state = self.state.lock().unwrap();
+            let consumed = state.consumed_arrow_key;
+            if consumed.is_some_and(|key| key.key_code == key_code) {
+                state.consumed_arrow_key = None;
+            }
+            consumed
+        };
+        if consumed.is_some_and(|key| key.key_code == key_code && key.modifiers == modifiers) {
             kResultOk
         } else {
             kResultFalse

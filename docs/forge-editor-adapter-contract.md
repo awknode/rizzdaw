@@ -311,10 +311,11 @@ gesture without cancellation writeback before dropping the component handler.
 The production native shell consumes this adapter in tests and through
 `createView`. Wheel input and arrow-key input use canonical `Gesture::Step`
 rather than plugin-local step conversion; Shift selects the canonical fine
-step, Ctrl/Command arrows remain host-reserved, and consumed arrow key-up is
-only a no-op complement rather than another edit. The shell currently exposes
-no final shared visual controls; it exists to validate host embedding and
-lifetime without duplicating Interface rendering work.
+step, Ctrl/Command arrows remain host-reserved, and arrow key-up is consumed
+only when it matches the key code and modifier chord of a consumed key-down;
+it remains a no-op complement rather than another edit. The shell currently
+exposes no final shared visual controls; it exists to validate host embedding
+and lifetime without duplicating Interface rendering work.
 
 ## Harness plan
 
@@ -377,7 +378,7 @@ Required cases:
 20. arrow-key input consumes canonical coarse and Shift-fine steps through
     balanced host begin/perform/end gestures, while Ctrl/Command arrows,
     unrelated keys and all key-up events remain host-available unless they are
-    no-op complements to consumed arrow key-downs.
+    no-op key/code-plus-chord complements to consumed arrow key-downs.
 
 Visual embedding acceptance remains separate: pointer/keyboard access, reverse
 and forward traversal, Enter activation, resize, clipping, focus and DPI in a
