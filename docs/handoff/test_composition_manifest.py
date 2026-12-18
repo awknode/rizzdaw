@@ -21,7 +21,7 @@ def valid_manifest():
             "rc4-notices": ("5d9d135c8208e25f34d82620c402f4c2a929adff", "089fcb7ad8bb5225a3ac34dfc68b35344a802374"),
             "usability-r3": ("344b566b6339cfd0cbb62a1b6538f52cf0aca3e4", "99de671513a7d4d93299a62de36d7b8ee3124867"),
             "audio-default": ("3e601ccdd32655072dbadeec56d13bb061024ccd", "7bd8e36341d3fdfeb8171c49b8b2b753ff2f5e65"),
-            "template-location": ("f575e12fe06ee34df38252339dd1d4b58cb2d3eb", "b59907967f5922838e30e2f9613ba6d93956028a"),
+            "template-location": ("7fa3a32ea377890267934d8a916f73958790ff7b", "ce76f1520e13aa51c26e84968afd70d31949e78c"),
             "ui-zoom": ("cd13478def4e20f13527809556d20b49c7e7984e", "bdbd2bea4c418d1d24c8b4c1282fbf6e8bcd3903"),
         }[ident]
         inputs.append({
@@ -29,15 +29,28 @@ def valid_manifest():
             "role": ident,
             "revision": revision,
             "tree": tree,
-            "include_decision": "included" if ident in {"rc3-base", "rc4-notices", "usability-r3"} else "excluded",
+            "include_decision": "included",
             "evidence": "integrator composition evidence",
+            "inclusion_mode": "exact-path-delta",
+            "inclusion_evidence": "integrator inclusion evidence",
+            "changed_paths": ["apps/rizzdaw/src/main.rs"],
+            "path_delta_evidence": "exact path/delta comparison evidence",
+            "required_tests": ["open_adopts_save_target_and_saves_in_place"] if ident == "template-location" else [],
+            "path_effects": ([{"path": "scripts/package.ps1", "evidence": "exact README reproducibility comparison"},
+                              {"path": "scripts/package-readme.md", "evidence": "exact README reproducibility comparison"}]
+                             if ident == "rc4-notices" else []),
         })
     return {
         "schema_version": 1,
         "release": {"version": "0.9.1", "candidate_revision": ZERO40, "candidate_tree": ONE40, "variant": "release", "publication_hold": True},
         "inputs": inputs,
         "composition": {
-            "integration_order": ["rc3-base", "rc4-notices", "usability-r3"],
+            "integration_order": ["rc3-base", "rc4-notices", "usability-r3", "audio-default", "template-location", "ui-zoom"],
+            "integration_events": [
+                {"input_id": "template-location", "revision": "f575e12fe06ee34df38252339dd1d4b58cb2d3eb", "action": "initial merge", "evidence": "probe declaration"},
+                {"input_id": "template-location", "revision": "425b0ebe62ee28ac8bdd82cbe0e2676ab9862b4d", "action": "in-place-save test restoration", "evidence": "probe declaration"},
+                {"input_id": "template-location", "revision": "7fa3a32ea377890267934d8a916f73958790ff7b", "action": "corrected input tip merge", "evidence": "probe declaration"},
+            ],
             "lockfiles_changed": False,
             "dependency_manifests_changed": False,
             "product_code_changed": True,
@@ -98,7 +111,7 @@ def main():
         expect("dependency-reuse-consistency", result.returncode == 1 and "dependency-evidence-consistency" in failed, result.stdout + result.stderr)
 
         invalid = valid_manifest()
-        invalid["inputs"][3]["include_decision"] = "included"
+        invalid["composition"]["integration_order"].remove("audio-default")
         result, report = run(invalid, tmp, "order-contradiction")
         failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
         expect("integration-order-contradiction", result.returncode == 1 and "integration-order" in failed, result.stdout + result.stderr)
@@ -108,9 +121,45 @@ def main():
         result, report = run(invalid, tmp, "plain-reuse")
         failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
         expect("plain-payload-reuse-rejected", result.returncode == 1 and "payload-producer-reuse-comparison" in failed, result.stdout + result.stderr)
+
+        invalid = valid_manifest()
+        invalid["inputs"][3]["include_decision"] = "excluded"
+        result, report = run(invalid, tmp, "audio-excluded")
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("required-audio-input-included", result.returncode == 1 and "input-decisions-valid" in failed, result.stdout + result.stderr)
+
+        invalid = valid_manifest()
+        del invalid["inputs"][3]["path_delta_evidence"]
+        result, report = run(invalid, tmp, "missing-path-delta")
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("nonancestor-requires-path-delta-evidence", result.returncode == 1 and "input-row-shape" in failed, result.stdout + result.stderr)
+
+        invalid = valid_manifest()
+        invalid["inputs"][4]["revision"] = "f575e12fe06ee34df38252339dd1d4b58cb2d3eb"
+        result, report = run(invalid, tmp, "old-template-pin")
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("old-template-pin-rejected", result.returncode == 1 and "input-pins-match-verified-evidence" in failed, result.stdout + result.stderr)
+
+        invalid = valid_manifest()
+        invalid["inputs"][4]["required_tests"] = []
+        result, report = run(invalid, tmp, "missing-template-test")
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("template-test-name-required", result.returncode == 1 and "template-in-place-save-test-gate" in failed, result.stdout + result.stderr)
+
+        invalid = valid_manifest()
+        invalid["composition"]["integration_events"] = []
+        result, report = run(invalid, tmp, "missing-integration-events")
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("integration-events-required", result.returncode == 1 and "integration-events-ancestry-distinct" in failed, result.stdout + result.stderr)
+
+        invalid = valid_manifest()
+        invalid["inputs"][1]["path_effects"] = []
+        result, report = run(invalid, tmp, "missing-notice-path-effects")
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("notice-path-effects-required", result.returncode == 1 and "rc4-notices-path-effects" in failed, result.stdout + result.stderr)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("composition-manifest fixtures: 5 passed")
+    print("composition-manifest fixtures: 11 passed")
     return 0
 
 

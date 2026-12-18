@@ -15,7 +15,15 @@
       "revision": "<exact-40-hex-input-revision>",
       "tree": "<exact-40-hex-input-tree>",
       "include_decision": "included",
-      "evidence": "<url-or-report-reference>"
+      "evidence": "<url-or-report-reference>",
+      "inclusion_mode": "<ancestor-or-exact-path-delta>",
+      "inclusion_evidence": "<evidence that input content is present in final candidate>",
+      "changed_paths": [
+        "<path-affected-by-input; required for exact-path-delta>"
+      ],
+      "path_delta_evidence": "<exact per-path delta comparison; required for exact-path-delta>",
+      "required_tests": [],
+      "path_effects": []
     },
     {
       "id": "rc4-notices",
@@ -24,7 +32,24 @@
       "revision": "<exact-40-hex-input-revision>",
       "tree": "<exact-40-hex-input-tree>",
       "include_decision": "included",
-      "evidence": "<url-or-report-reference>"
+      "evidence": "<url-or-report-reference>",
+      "inclusion_mode": "<ancestor-or-exact-path-delta>",
+      "inclusion_evidence": "<evidence that input content is present in final candidate>",
+      "changed_paths": [
+        "<path-affected-by-input; required for exact-path-delta>"
+      ],
+      "path_delta_evidence": "<exact per-path delta comparison; required for exact-path-delta>",
+      "required_tests": [],
+      "path_effects": [
+        {
+          "path": "scripts/package.ps1",
+          "evidence": "<exact attached/detached README byte-equality evidence>"
+        },
+        {
+          "path": "scripts/package-readme.md",
+          "evidence": "<exact onboarding/README content reconciliation evidence>"
+        }
+      ]
     },
     {
       "id": "usability-r3",
@@ -33,7 +58,15 @@
       "revision": "<exact-40-hex-input-revision>",
       "tree": "<exact-40-hex-input-tree>",
       "include_decision": "included",
-      "evidence": "<url-or-report-reference>"
+      "evidence": "<url-or-report-reference>",
+      "inclusion_mode": "<ancestor-or-exact-path-delta>",
+      "inclusion_evidence": "<evidence that input content is present in final candidate>",
+      "changed_paths": [
+        "<path-affected-by-input; required for exact-path-delta>"
+      ],
+      "path_delta_evidence": "<exact per-path delta comparison; required for exact-path-delta>",
+      "required_tests": [],
+      "path_effects": []
     },
     {
       "id": "audio-default",
@@ -41,17 +74,35 @@
       "branch": "<branch-or-source>",
       "revision": "<exact-40-hex-input-revision>",
       "tree": "<exact-40-hex-input-tree>",
-      "include_decision": "excluded",
-      "evidence": "<url-or-report-reference>"
+      "include_decision": "included",
+      "evidence": "<url-or-report-reference>",
+      "inclusion_mode": "<ancestor-or-exact-path-delta>",
+      "inclusion_evidence": "<evidence that input content is present in final candidate>",
+      "changed_paths": [
+        "<path-affected-by-input; required for exact-path-delta>"
+      ],
+      "path_delta_evidence": "<exact per-path delta comparison; required for exact-path-delta>",
+      "required_tests": [],
+      "path_effects": []
     },
     {
       "id": "template-location",
       "role": "<input role/scope>",
       "branch": "<branch-or-source>",
-      "revision": "<exact-40-hex-input-revision>",
-      "tree": "<exact-40-hex-input-tree>",
-      "include_decision": "excluded",
-      "evidence": "<url-or-report-reference>"
+      "revision": "7fa3a32ea377890267934d8a916f73958790ff7b",
+      "tree": "ce76f1520e13aa51c26e84968afd70d31949e78c",
+      "include_decision": "included",
+      "evidence": "<url-or-report-reference>",
+      "inclusion_mode": "<ancestor-or-exact-path-delta>",
+      "inclusion_evidence": "<evidence that input content is present in final candidate>",
+      "changed_paths": [
+        "<path-affected-by-input; required for exact-path-delta>"
+      ],
+      "path_delta_evidence": "<exact per-path delta comparison; required for exact-path-delta>",
+      "required_tests": [
+        "open_adopts_save_target_and_saves_in_place"
+      ],
+      "path_effects": []
     },
     {
       "id": "ui-zoom",
@@ -59,15 +110,26 @@
       "branch": "<branch-or-source>",
       "revision": "<exact-40-hex-input-revision>",
       "tree": "<exact-40-hex-input-tree>",
-      "include_decision": "excluded",
-      "evidence": "<url-or-report-reference>"
+      "include_decision": "included",
+      "evidence": "<url-or-report-reference>",
+      "inclusion_mode": "<ancestor-or-exact-path-delta>",
+      "inclusion_evidence": "<evidence that input content is present in final candidate>",
+      "changed_paths": [
+        "<path-affected-by-input; required for exact-path-delta>"
+      ],
+      "path_delta_evidence": "<exact per-path delta comparison; required for exact-path-delta>",
+      "required_tests": [],
+      "path_effects": []
     }
   ],
   "composition": {
     "integration_order": [
       "rc3-base",
       "rc4-notices",
-      "usability-r3"
+      "usability-r3",
+      "audio-default",
+      "template-location",
+      "ui-zoom"
     ],
     "lockfiles_changed": false,
     "dependency_manifests_changed": false,
@@ -84,6 +146,32 @@
         "path": "<path>",
         "source": "<input-or-generated>",
         "reason": "<why shipped>"
+      }
+    ],
+    "integration_events": [
+      {
+        "input_id": "template-location",
+        "revision": "f575e12fe06ee34df38252339dd1d4b58cb2d3eb",
+        "action": "initial merge",
+        "evidence": "<probe/integration evidence>"
+      },
+      {
+        "input_id": "template-location",
+        "revision": "425b0ebe62ee28ac8bdd82cbe0e2676ab9862b4d",
+        "action": "in-place-save test restoration",
+        "evidence": "<probe/integration evidence>"
+      },
+      {
+        "input_id": "template-location",
+        "revision": "7fa3a32ea377890267934d8a916f73958790ff7b",
+        "action": "corrected input tip merge",
+        "evidence": "<probe/integration evidence>"
+      },
+      {
+        "input_id": "<input-id>",
+        "revision": "<exact-merge-or-cherry-pick-revision>",
+        "action": "<merge/cherry-pick/restoration>",
+        "evidence": "<integration evidence>"
       }
     ]
   },

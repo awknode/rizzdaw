@@ -23,16 +23,16 @@ EXPECTED_INPUT_PINS = {
     "rc3-base": ("ade891149c697030cdfde09803f814e01df3aea9", "0791f229611c7080d7b42bb38e301d26bf5cb711"),
     "rc4-notices": ("5d9d135c8208e25f34d82620c402f4c2a929adff", "089fcb7ad8bb5225a3ac34dfc68b35344a802374"),
     "audio-default": ("3e601ccdd32655072dbadeec56d13bb061024ccd", "7bd8e36341d3fdfeb8171c49b8b2b753ff2f5e65"),
-    "template-location": ("f575e12fe06ee34df38252339dd1d4b58cb2d3eb", "b59907967f5922838e30e2f9613ba6d93956028a"),
+    "template-location": ("7fa3a32ea377890267934d8a916f73958790ff7b", "ce76f1520e13aa51c26e84968afd70d31949e78c"),
     "ui-zoom": ("cd13478def4e20f13527809556d20b49c7e7984e", "bdbd2bea4c418d1d24c8b4c1282fbf6e8bcd3903"),
 }
 EXPECTED_INPUTS = {
     "rc3-base": "included",
     "rc4-notices": "included",
     "usability-r3": "included",
-    "audio-default": {"included", "excluded"},
-    "template-location": {"included", "excluded"},
-    "ui-zoom": {"included", "excluded"},
+    "audio-default": "included",
+    "template-location": "included",
+    "ui-zoom": "included",
 }
 REQUIRED_REUSE_IDS = {
     "rc4-notices-payload",
@@ -54,6 +54,17 @@ def load_json(path):
         return json.loads(path.read_text(encoding="utf-8")), None
     except (OSError, json.JSONDecodeError) as exc:
         return None, str(exc)
+
+
+def git_is_ancestor(repo, ancestor, descendant):
+    try:
+        result = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", ancestor, descendant],
+            cwd=repo, capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
 
 
 def git_object(repo, revision, kind):
@@ -145,7 +156,23 @@ def main():
                 shape_ok = False
             if not (isinstance(item.get("tree"), str) and HEX40.match(item["tree"])):
                 shape_ok = False
-    ok &= add(checks, "input-row-shape", shape_ok, "input rows are unique and carry role, exact included revision/tree, and evidence")
+            mode = item.get("inclusion_mode")
+            if mode not in {"ancestor", "exact-path-delta"} or not nonblank(item.get("inclusion_evidence")):
+                shape_ok = False
+            if mode == "exact-path-delta":
+                paths = item.get("changed_paths")
+                if (not isinstance(paths, list) or not paths or not all(nonblank(path) for path in paths)
+                        or not nonblank(item.get("path_delta_evidence"))):
+                    shape_ok = False
+            required_tests = item.get("required_tests")
+            if not isinstance(required_tests, list) or not all(nonblank(test) for test in required_tests):
+                shape_ok = False
+            effects = item.get("path_effects")
+            if (not isinstance(effects, list) or not all(
+                    isinstance(effect, dict) and nonblank(effect.get("path")) and nonblank(effect.get("evidence"))
+                    for effect in effects)):
+                shape_ok = False
+    ok &= add(checks, "input-row-shape", shape_ok, "input rows are unique and carry role, exact revision/tree, and inclusion evidence distinct from tree identity")
     missing = sorted(set(EXPECTED_INPUTS) - set(by_id))
     ok &= add(checks, "expected-inputs-accounted", not missing,
               "all expected RC4 inputs are included or explicitly excluded" if not missing else "unaccounted inputs: " + ", ".join(missing))
@@ -157,7 +184,7 @@ def main():
         if decisions[ident] not in allowed:
             decision_ok = False
     ok &= add(checks, "input-decisions-valid", decision_ok,
-              "RC3/notices/R3 are included and post-R2 inputs are explicitly included or excluded")
+              "RC3/notices/R3 and all declared post-R2 inputs are included in the current final scope")
     pin_ok = True
     for ident, (expected_rev, expected_tree) in EXPECTED_INPUT_PINS.items():
         item = by_id.get(ident)
@@ -169,15 +196,27 @@ def main():
             pin_ok = False
     ok &= add(checks, "input-pins-match-verified-evidence", pin_ok,
               "fixed input rows match the verified RC3/RC4/post-R2 pins and any externally accepted R3 pin")
+    template_tests = by_id.get("template-location", {}).get("required_tests", [])
+    ok &= add(checks, "template-in-place-save-test-gate", "open_adopts_save_target_and_saves_in_place" in template_tests,
+              "combined gate explicitly requires the restored template-location in-place-save regression test")
+    notice_paths = {effect.get("path") for effect in by_id.get("rc4-notices", {}).get("path_effects", []) if isinstance(effect, dict)}
+    ok &= add(checks, "rc4-notices-path-effects", {"scripts/package.ps1", "scripts/package-readme.md"} <= notice_paths,
+              "RC4 notices inclusion accounts for the actual README reproducibility path effects, not only the input tree")
     if args.repo_root:
         git_ok = True
+        inclusion_ok = True
         for ident, item in by_id.items():
             if item.get("include_decision") != "included":
                 continue
             tree = git_object(args.repo_root, item.get("revision", ""), "tree")
             if tree != item.get("tree"):
                 git_ok = False
+            if item.get("inclusion_mode") == "ancestor" and isinstance(candidate_rev, str) and HEX40.match(candidate_rev):
+                if not git_is_ancestor(args.repo_root, item.get("revision", ""), candidate_rev):
+                    inclusion_ok = False
         ok &= add(checks, "input-trees-match-git", git_ok, "included input revisions/trees match git object evidence")
+        ok &= add(checks, "ancestor-input-inclusion", inclusion_ok,
+                  "inputs declared as ancestor inclusions are ancestors of the final candidate; non-ancestor inputs must use exact path/delta evidence")
 
     composition = data.get("composition") if isinstance(data.get("composition"), dict) else {}
     order = composition.get("integration_order")
@@ -186,6 +225,28 @@ def main():
     order_ok = (order_shape_ok and len(order) == len(set(order))
                 and set(order) == included_ids)
     ok &= add(checks, "integration-order", order_ok, "composition integration order exactly covers each included input once and no excluded input")
+    events = composition.get("integration_events")
+    events_ok = isinstance(events, list)
+    if events_ok:
+        for row in events:
+            if not isinstance(row, dict):
+                events_ok = False
+                continue
+            if (row.get("input_id") not in by_id or not isinstance(row.get("revision"), str)
+                    or HEX40.match(row["revision"]) is None or not nonblank(row.get("action"))
+                    or not nonblank(row.get("evidence"))):
+                events_ok = False
+    template_event_revisions = {
+        row.get("revision") for row in events if isinstance(row, dict) and row.get("input_id") == "template-location"
+    } if isinstance(events, list) else set()
+    expected_template_events = {
+        "f575e12fe06ee34df38252339dd1d4b58cb2d3eb",
+        "425b0ebe62ee28ac8bdd82cbe0e2676ab9862b4d",
+        "7fa3a32ea377890267934d8a916f73958790ff7b",
+    }
+    events_ok = events_ok and expected_template_events <= template_event_revisions
+    ok &= add(checks, "integration-events-ancestry-distinct", events_ok,
+              "integration events record exact merge/restoration revisions separately from declared input order, including the template-location correction sequence")
     for flag in ("lockfiles_changed", "dependency_manifests_changed", "product_code_changed"):
         ok &= add(checks, flag.replace("_", "-"), isinstance(composition.get(flag), bool), f"composition declares {flag} as boolean")
     conflicts = composition.get("conflict_resolutions")
