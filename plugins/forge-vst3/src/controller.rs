@@ -217,7 +217,9 @@ impl IEditControllerTrait for Plugin {
                 "Factory Program",
                 "",
                 program_steps(),
-                ParameterFlags::kIsList | ParameterFlags::kIsProgramChange,
+                ParameterFlags::kCanAutomate
+                    | ParameterFlags::kIsList
+                    | ParameterFlags::kIsProgramChange,
             ),
             _ => unreachable!(),
         };

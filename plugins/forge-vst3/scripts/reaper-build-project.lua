@@ -4,6 +4,7 @@ local renderdir = os.getenv('FORGE_RENDER_DIR') or '.'
 local renderpattern = os.getenv('FORGE_RENDER_PATTERN') or 'forge-render'
 local cutoff = tonumber(os.getenv('FORGE_CUTOFF') or '')
 local program = tonumber(os.getenv('FORGE_PROGRAM') or '')
+local program_automation = tonumber(os.getenv('FORGE_PROGRAM_AUTOMATION') or '')
 
 local function log(s)
   local f = io.open(logpath, 'a')
@@ -44,8 +45,33 @@ if idx >= 0 then
     log('getparam13 value=' .. tostring(value) ..
       ' min=' .. tostring(minval) .. ' max=' .. tostring(maxval))
   end
+  if program_automation then
+    local envelope = reaper.GetFXEnvelope(tr, idx, 13, true)
+    log('programenvelope=' .. tostring(envelope ~= nil))
+    if envelope then
+      log('insertenv13=' .. tostring(
+        reaper.InsertEnvelopePoint(envelope, -1.0, program_automation, 1, 0.0, false, true)))
+      reaper.Envelope_SortPoints(envelope)
+      for point = reaper.CountEnvelopePoints(envelope) - 1, 0, -1 do
+        local ok, time, value = reaper.GetEnvelopePoint(envelope, point)
+        log('envpoint' .. tostring(point) .. ' ok=' .. tostring(ok) ..
+          ' time=' .. tostring(time) .. ' value=' .. tostring(value))
+        if time == 0 and value == 0 then
+          log('overwriteenvpoint' .. tostring(point) .. '=' .. tostring(
+            reaper.SetEnvelopePoint(
+              envelope, point, time, program_automation, 1, 0.0, false, true)))
+        end
+      end
+      reaper.Envelope_SortPoints(envelope)
+      log('envpoints=' .. tostring(reaper.CountEnvelopePoints(envelope)))
+    end
+  end
 
-  local item = reaper.CreateNewMIDIItemInProj(tr, 0, 1, false)
+  -- Queue-only program replacement is block-boundary ordered, while REAPER's
+  -- offline renderer can use large blocks. Keep the track active with an empty
+  -- primer item and start the compared note after that initial preparation block.
+  reaper.CreateNewMIDIItemInProj(tr, 0, 0.25, false)
+  local item = reaper.CreateNewMIDIItemInProj(tr, 1.25, 2.25, false)
   local take = reaper.GetActiveTake(item)
   log('insertnote=' .. tostring(
     reaper.MIDI_InsertNote(take, false, false, 0, 960, 0, 60, 100, false)))
@@ -54,7 +80,7 @@ end
 reaper.GetSetProjectInfo(0, 'RENDER_SETTINGS', 0, true)
 reaper.GetSetProjectInfo(0, 'RENDER_BOUNDSFLAG', 0, true)
 reaper.GetSetProjectInfo(0, 'RENDER_STARTPOS', 0, true)
-reaper.GetSetProjectInfo(0, 'RENDER_ENDPOS', 2, true)
+reaper.GetSetProjectInfo(0, 'RENDER_ENDPOS', 3, true)
 reaper.GetSetProjectInfo(0, 'RENDER_SRATE', 48000, true)
 reaper.GetSetProjectInfo(0, 'RENDER_CHANNELS', 2, true)
 reaper.GetSetProjectInfo(0, 'RENDER_TAILFLAG', 0, true)

@@ -36,7 +36,7 @@ adapter's format-specific flags and event semantics are separately approved.
 | `performance.sustain` | sustain pedal level | `0x46470104` | `0x46470104` | thresholded sustain; nonautomatable in VST3 |
 | `performance.all_notes_off` | momentary normal release action | `0x46470105` | `0x46470105` | every explicit point is a trigger; nonautomatable in VST3 |
 | `performance.all_sound_off` | momentary panic/hard-retirement action | `0x46470106` | `0x46470106` | every explicit point is a trigger; nonautomatable in VST3 |
-| `programs.factory` | immutable factory preset selector | `0x46470107` | `0x46470107` | stepped list/program selector; structural prepared replacement, not continuous automation |
+| `programs.factory` | immutable factory preset selector | `0x46470107` | `0x46470107` | automatable stepped list/program selector; structural prepared replacement, not continuous or sample-accurate automation |
 
 ## VST3 queue interpolation to preserve
 
@@ -50,8 +50,9 @@ bank value. Queued final values are written back only to the render generation
 that captured them; unqueued parameters have no writeback store.
 
 Program changes are explicitly outside this interpolation contract: the VST3
-program selector is not automatable and structural replacement is prepared off
-the audio callback.
+program selector is automatable as a stepped list, and every queued value is a
+structural replacement prepared off the audio callback. Replacement is eventual
+and block-boundary ordered rather than continuous or sample accurate.
 
 ## CLAP discrete-event boundary
 

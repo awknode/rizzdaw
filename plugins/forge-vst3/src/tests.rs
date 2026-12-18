@@ -1361,7 +1361,7 @@ fn factory_program_parameter_and_unit_info_expose_canonical_presets() {
             0
         );
         assert_ne!(info.flags & ParameterInfo_::ParameterFlags_::kIsList, 0);
-        assert_eq!(
+        assert_ne!(
             info.flags & ParameterInfo_::ParameterFlags_::kCanAutomate,
             0
         );

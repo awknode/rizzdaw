@@ -105,15 +105,17 @@ Carla evidence is host smoke coverage, not full DAW session validation. When
 evaluation executable, `scripts/reaper-smoke.sh` additionally instantiates the
 VST3i in that unmodified third-party DAW, saves/reopens default and altered-state
 projects, verifies portable recipe/session state plus recall of all seven first-
-phase stable scalar IDs (including `osc1.pos` at 0.62), sets the host-visible
-factory-program parameter to `Rain Chain`, restores injected exact and legacy
+phase stable scalar IDs (including `osc1.pos` at 0.62), selects `Rain Chain`
+both directly through the host-visible factory-program parameter and through an
+actual REAPER FX automation envelope, restores injected exact and legacy
 `Flood Lock` session fixtures plus an injected exact `Rain Chain` fixture, and
 offline-renders non-silent 48 kHz stereo audio; repeat renders must be
-PCM-identical, host-driven `Rain Chain` program recall must be PCM-identical to
-the canonical exact fixture render, exact/legacy restoration must be
-PCM-identical to each other, and restored-state comparisons must materially
-differ from the default render. REAPER is optional operator-supplied validation
-tooling, never a build/runtime dependency or distributed artifact.
+PCM-identical, direct and automation-lane `Rain Chain` program recall must be
+PCM-identical to the canonical exact fixture render, with the compared note
+started after the initial block-boundary preparation block, exact/legacy restoration must be PCM-identical to each other,
+and restored-state comparisons must materially differ from the default render.
+REAPER is optional operator-supplied validation tooling, never a build/runtime
+dependency or distributed artifact.
 
 Portable session exchange fixtures live in `fixtures/portable-state/`:
 byte-exact positive exact/legacy sessions for all 128 factory presets and 48

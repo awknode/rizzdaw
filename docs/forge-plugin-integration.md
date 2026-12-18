@@ -127,18 +127,18 @@ are live in the canonical Forge matrix today. The full 394-key registry is not
 yet exposed; exposing unimplemented keys would violate the rule that no host
 control may silently do nothing.
 
-The factory program selector is a list/program-change parameter, not continuous
-automation. Controller-thread selection prepares a complete canonical patch
-replacement off the audio callback. Each replacement generation couples the
-render state with its own parameter bank: the controller sees the new bank as
+The factory program selector is an automatable stepped list/program-change
+parameter, not a continuous control. Controller-thread selection prepares a
+complete canonical patch replacement off the audio callback. Each replacement
+generation couples the render state with its own parameter bank: the controller sees the new bank as
 soon as preparation is published, while audio adopts the render/bank pair at a
 block boundary. Automation writeback remains captured with the generation that
 received the queued points and cannot reach the replacement bank; unqueued
 parameters are not written back at all. Processor-side queue-only program
-points are also structural requests, not continuous automation: the audio lane
-records only the newest valid value, reserves a structural ordering sequence
-with atomics. A bounded control worker polls that request and prepares the
-canonical factory replacement off the audio callback through the same
+points are also stepped structural automation requests, not continuous control
+values: the audio lane records only the newest valid value, reserves a
+structural ordering sequence with atomics. A bounded control worker polls that
+request and prepares the canonical factory replacement off the audio callback through the same
 `GenerationExchange` used by controller selection and session restore. Newer
 structural requests supersede older unpublished preparations regardless of
 lock acquisition order; stale preparations cannot overwrite a newer completed
@@ -260,7 +260,7 @@ Implemented and covered by the embedded host harness:
   implicit-versus-explicit `Basic` defaults with both oscillators active;
 - immutable `IUnitInfo` factory program-list exposure and controller-thread
   program selection through prepared patch replacement. The program selector is
-  not flagged automatable; processor-queue program points are captured as
+  automatable as a stepped list; processor-queue program points are captured as
   queue-only structural requests and prepared by the bounded control worker
   because a structural patch swap cannot allocate or prepare inside the audio
   callback;
@@ -453,23 +453,29 @@ IDs changed (`filter1.cutoff` 0.9, `filter2.cutoff` 0.75, `osc1.pos` 0.62,
 `osc2.pos` 0.58, `osc1.level` 0.77, `osc2.level` 0.66 and `glide.time` 0.44),
 saves both projects, reopens them in fresh render processes and offline-renders
 a C4 note at 48 kHz stereo. It also has REAPER set the host-visible
-factory-program parameter to the normalized `Rain Chain` value, saves and
-reopens that project, and compares its render with an otherwise identical
-project whose VST3 state chunk is the canonical exact `Rain Chain`
-portable-session fixture. It additionally writes projects whose VST3 state
+factory-program parameter directly to the normalized `Rain Chain` value,
+saves and reopens that project, and compares its render with an otherwise
+identical project whose VST3 state chunk is the canonical exact `Rain Chain`
+portable-session fixture. A separate project drives the same program parameter
+through an actual REAPER FX automation envelope; because queue-only structural
+replacement is block-boundary ordered rather than sample accurate, the harness
+starts the compared note after the initial offline-render preparation block and
+requires the resulting render to be PCM-identical to the same canonical exact
+fixture render. It additionally writes projects whose VST3 state
 chunks contain the shared exact and legacy `Flood Lock` portable-session
 fixtures, reopens those projects in fresh render processes, and renders them.
 It then verifies that all renders are non-silent, that a repeated
 altered-project render is PCM-identical, that the default and altered renders
-materially differ, that host-driven `Rain Chain` recall is PCM-identical to the
-canonical exact fixture render and materially differs from default, that exact
-and legacy fixture restoration are PCM-identical to each other while materially
+materially differ, that direct and automation-lane host-driven `Rain Chain`
+recall are PCM-identical to the canonical exact fixture render and materially
+differ from default, that exact and legacy
+fixture restoration are PCM-identical to each other while materially
 differing from the default render, and that the serialized project state recalls
 all seven scalar positions plus the selected program within host float precision
 and portable `Basic`/revision-1 recipe identities where those identities are
-present. This exercises actual third-party DAW instantiation, host program
-selection, exact/legacy session-state restoration and offline audio rendering
-rather than merely plugin scanning.
+present. This exercises actual third-party DAW instantiation, direct and
+automation-lane host program selection, exact/legacy session-state restoration
+and offline audio rendering rather than merely plugin scanning.
 
 With pluginval 1.0.4 this validated the current staged `Forge.vst3` bundle at
 strictness level 5 including its editor/open-editor/editor-automation tests and
