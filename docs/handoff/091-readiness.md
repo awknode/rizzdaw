@@ -4,7 +4,7 @@ Generated from `docs/handoff/091-readiness.json` by `docs/handoff/check_release_
 
 ## Readiness verdict
 
-**Not ready for publication** as of 2026-12-18T21:54:50Z. 9 of 12 tracked blockers remain open (0 blocked, 8 in progress, 1 failed, 0 pending).
+**Not ready for publication** as of 2026-12-18T22:03:51Z. 9 of 12 tracked blockers remain open (0 blocked, 8 in progress, 1 failed, 0 pending).
 
 Next actions in ownership order:
 
@@ -24,7 +24,7 @@ Next actions in ownership order:
 | --- | --- |
 | Release version | 0.9.1 |
 | Overall state | in_progress |
-| Generated UTC | 2026-12-18T21:54:50Z |
+| Generated UTC | 2026-12-18T22:03:51Z |
 | Baseline | 0.9.0 · `745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8` |
 | Candidate stage | publication-hold-final-combined-rc4-pending |
 | Verified RC3 base revision | ade891149c697030cdfde09803f814e01df3aea9 |

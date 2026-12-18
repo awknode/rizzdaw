@@ -1391,6 +1391,26 @@
         "label": "Windows QA full native MSVC validation at 55fdc141",
         "type": "reported",
         "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7853824572"
+      },
+      {
+        "label": "Forge 1d115d19 coordination target",
+        "type": "reported",
+        "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7854293231"
+      },
+      {
+        "label": "Forge 1d115d19 exact reproducible package preflight (self-reproducible but sender mismatched)",
+        "path": "docs/evidence/forge-preflight-automation-1d115d19.json",
+        "type": "local"
+      },
+      {
+        "label": "Forge 1d115d19 moduleinfo package matrix",
+        "path": "docs/evidence/forge-package-check-1d115d19-automated.json",
+        "type": "local"
+      },
+      {
+        "label": "RE Forge 1d115d19 exact evidence rejection and source/interface validation",
+        "path": "docs/evidence/forge-abi-validation-1d115d19.json",
+        "type": "local"
       }
     ],
     "observed_option_a_revision": "d2aab2a2deb4a05607d12884716befa756ab36fc",
@@ -1754,9 +1774,9 @@
       }
     ],
     "status": "in_progress",
-    "observed_latest_revision": "55fdc1415771eb37c56894b3fb82fc96a197fc28",
-    "observed_latest_tree": "604bcea9601c7cb006da721f8ca64b67ef6108c0",
-    "observed_latest_status": "exact release-evidence shape rejected pending regeneration; source/interface/test scope passes but sender host/package evidence is not bound to the canonical reproducible distributable module",
+    "observed_latest_revision": "1d115d198f7b2aa4afa03b6bfe4130aaec867bbb",
+    "observed_latest_tree": "1e044e344d181d967c115effeee5e6449a94c57d",
+    "observed_latest_status": "exact release evidence rejected pending canonical-module binding/reproducibility disposition; source/interface/test scope and internal package determinism pass, sender report now declares caller-supplied shape, but sender host/package bytes do not match the independently reproduced canonical distributable module",
     "accepted_linux_target_revision": "ee739fe71b174b53009fb593733eff8c43e712a7",
     "accepted_linux_target_tree": "4c01726b9e06e479aaacb30655de575575d3b745"
   },
@@ -2031,7 +2051,7 @@
     "candidate_source_revision": null,
     "candidate_stage": "publication-hold-final-combined-rc4-pending",
     "candidate_tree": null,
-    "generated_utc": "2026-12-18T21:54:50Z",
+    "generated_utc": "2026-12-18T22:03:51Z",
     "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
     "publication_hold": "active \u2014 no publication, tag or release until final combined RC4 source/tree/ZIP, exact artifact verification, exact R4/successor native runtime acceptance, composition manifest, visual/hardware gates and owner authorization are complete",
     "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
