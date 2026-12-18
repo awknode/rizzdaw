@@ -114,7 +114,7 @@ fn advance_phase(phase: f64, rate: f64) -> f64 {
 // Return read phase and worst local rate multiplier for mip selection.
 // Mips don't band-limit hard resets or a warped fundamental above Nyquist;
 // the saw alias guarantee applies to unwarped playback.
-fn warp(x: f64, mode: Warp, a: f64) -> (f64, f64) {
+pub(super) fn warp(x: f64, mode: Warp, a: f64) -> (f64, f64) {
     match mode {
         Warp::None => (x, 1.),
         Warp::Bend => (x + a * x * (1. - x), 1. + a),

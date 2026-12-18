@@ -11,6 +11,8 @@ pub trait TableBank: Send + Sync + Sized {
 }
 
 const LEVELS: usize = CYCLE.ilog2() as usize;
+const PULSE_BANDS: u8 = 4;
+const PULSE_LEVELS: usize = 1 + (LEVELS - 1) * PULSE_BANDS as usize;
 // Bound the footprint of the faster representation per immutable bank. For
 // larger morph sets keep the original four-tap representation instead.
 const POLYNOMIAL_BUDGET: usize = 4 << 20;
@@ -23,6 +25,8 @@ enum Storage {
 pub struct Tables {
     storage: Storage,
     last_frame: f32,
+    bands: u8,
+    stride: usize,
 }
 
 /// One cached Nyquist-safe level pair per oscillator lane. Independent of
@@ -30,11 +34,12 @@ pub struct Tables {
 #[derive(Clone, Copy, Default)]
 pub(super) struct Mip {
     rate: f64,
-    // 0..LEVELS (11 for a 2048-sample cycle). Keep each lane's key and
-    // interpolation coordinates together in 16 bytes on 64-bit hosts.
+    // Keep each lane's key and interpolation coordinates in 16 bytes.
     level: u8,
     mix: f32,
-    valid: bool,
+    // Zero means invalid. Banks with different level spacing must not
+    // reuse the same coordinates, even at identical carrier frequencies.
+    bands: u8,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -44,7 +49,7 @@ pub(super) struct Morph {
 }
 
 // One coordinate per oscillator, shared by all its lanes. The default key
-// (position +0, last frame 0) really does map to base 0 and mix +0. No
+// (position +0, last frame 0, standard spacing) maps to base 0 and mix +0. No
 // sample data or references survive a change of bank.
 #[derive(Default)]
 pub(super) struct MorphCache {
@@ -55,7 +60,10 @@ pub(super) struct MorphCache {
 impl MorphCache {
     #[inline]
     pub(super) fn resolve(&mut self, tables: &Tables, pos: f32) -> Morph {
-        let key = [pos.to_bits(), tables.last_frame.to_bits()];
+        // Frame numbers are nonnegative, so the sign bit distinguishes
+        // the two bank strides without enlarging the cache.
+        let grid = u32::from(tables.bands == PULSE_BANDS) << 31;
+        let key = [pos.to_bits(), tables.last_frame.to_bits() | grid];
         if self.key != key {
             self.value = tables.morph(pos);
             self.key = key;
@@ -187,7 +195,60 @@ impl TableBank for Tables {
 }
 
 impl Tables {
+    /// Experimental worker-only bake for a fixed PulseWidth amount, 1–9
+    /// morph frames. Render through Warp::None: the warp is already present.
+    /// Removing DC changes the waveform; leave legacy projects on build().
+    pub fn build_static_pulse(frames: &[[f32; CYCLE]], amount: f32) -> Option<Arc<Self>> {
+        if !(1..=9).contains(&frames.len())
+            || !(0.0..=1.0).contains(&amount)
+            || frames
+                .iter()
+                .flatten()
+                .any(|x| !x.is_finite() || x.abs() > 1e20)
+        {
+            return None;
+        }
+        // The compressed segment runs at up to 50x. Sample the periodic
+        // source at 64x, then retain only base-rate Fourier coefficients.
+        const OVER: usize = 64;
+        const N: usize = OVER * CYCLE;
+        let forward = FftPlanner::<f64>::new().plan_fft_forward(N);
+        let mut scratch = vec![Complex::default(); forward.get_inplace_scratch_len()];
+        let mut cycle = vec![Complex::default(); N];
+        let inverse = FftPlanner::<f64>::new().plan_fft_inverse(CYCLE);
+        let mut warped = Vec::with_capacity(frames.len());
+        for frame in frames {
+            for (i, sample) in cycle.iter_mut().enumerate() {
+                let (phase, _) = super::osc::warp(
+                    i as f64 / N as f64,
+                    super::osc::Warp::PulseWidth,
+                    f64::from(amount),
+                );
+                let x = phase * CYCLE as f64;
+                *sample = Complex::from(f64::from(cubic(frame, x as usize, x.fract() as f32)));
+            }
+            forward.process_with_scratch(&mut cycle, &mut scratch);
+            let mut bins = [Complex::default(); CYCLE];
+            for k in 1..CYCLE / 2 {
+                bins[k] = cycle[k];
+                bins[CYCLE - k] = cycle[k].conj();
+            }
+            inverse.process(&mut bins);
+            warped.push(bins.map(|z| (z.re / N as f64) as f32));
+        }
+        Self::prepare_levels(&warped, 0, PULSE_BANDS, PULSE_LEVELS)
+    }
+
     fn prepare(frames: &[[f32; CYCLE]], budget: usize) -> Option<Arc<Self>> {
+        Self::prepare_levels(frames, budget, 1, LEVELS)
+    }
+
+    fn prepare_levels(
+        frames: &[[f32; CYCLE]],
+        budget: usize,
+        bands: u8,
+        stride: usize,
+    ) -> Option<Arc<Self>> {
         if !(1..=MAX_FRAMES).contains(&frames.len())
             || frames.iter().flatten().any(|x| !x.is_finite())
         {
@@ -196,7 +257,7 @@ impl Tables {
         let mut planner = FftPlanner::<f64>::new();
         let forward = planner.plan_fft_forward(CYCLE);
         let inverse = planner.plan_fft_inverse(CYCLE);
-        let count = frames.len() * LEVELS;
+        let count = frames.len() * stride;
         let mut storage = if count * CYCLE * size_of::<[f32; 4]>() <= budget {
             Storage::Polynomials(Vec::with_capacity(count * CYCLE))
         } else {
@@ -205,8 +266,12 @@ impl Tables {
         for frame in frames {
             let mut bins = frame.map(|x| Complex::from(f64::from(x)));
             forward.process(&mut bins);
-            for level in 0..LEVELS {
-                let limit = 1 << level;
+            for level in 0..stride {
+                let limit = if bands == 1 {
+                    1 << level
+                } else {
+                    (level as f64 / f64::from(bands)).exp2().floor() as usize
+                };
                 let mut filtered = bins;
                 if limit < CYCLE / 2 {
                     filtered[limit + 1..CYCLE - limit].fill(Complex::default());
@@ -238,6 +303,8 @@ impl Tables {
         Some(Arc::new(Self {
             storage,
             last_frame: (frames.len() - 1) as f32,
+            bands,
+            stride,
         }))
     }
 
@@ -246,7 +313,7 @@ impl Tables {
         let frame = if pos.is_nan() { 0. } else { pos.clamp(0., 1.) } * self.last_frame;
         let index = frame as u32;
         Morph {
-            base: index as usize * LEVELS,
+            base: index as usize * self.stride,
             mix: frame.abs() - index as f32,
         }
     }
@@ -277,16 +344,15 @@ impl Tables {
     ) -> f32 {
         // One-sample control quantum: both levels are always Nyquist-safe.
         // Fade the richer one out before its highest partial crosses Nyquist.
-        if !mip.valid || mip.rate != cycles_per_sample {
-            let octave = (0.5 / cycles_per_sample.abs())
-                .log2()
-                .clamp(1., LEVELS as f64)
+        if mip.bands != self.bands || mip.rate != cycles_per_sample {
+            let octave = ((0.5 / cycles_per_sample.abs()).log2() * f64::from(self.bands))
+                .clamp(1., self.stride as f64)
                 - 1.;
             *mip = Mip {
                 rate: cycles_per_sample,
                 level: octave as u8,
                 mix: octave.fract() as f32,
-                valid: true,
+                bands: self.bands,
             };
         }
         let level = usize::from(mip.level);
@@ -318,10 +384,40 @@ impl Tables {
         let y = if morph.mix == 0. {
             a
         } else {
-            a + morph.mix * (read(base + LEVELS) - a)
+            a + morph.mix * (read(base + self.stride) - a)
         };
         if y.is_normal() { y } else { 0. }
     }
+}
+
+#[test]
+fn prepared_pulse_is_dc_free_and_cached_reads_follow_bank_changes() {
+    let sine =
+        std::array::from_fn(|i| (std::f64::consts::TAU * i as f64 / CYCLE as f64).sin() as f32);
+    let frames = [sine, sine.map(|x| -x)];
+    assert!(Tables::build_static_pulse(&frames, f32::NAN).is_none());
+    assert!(Tables::build_static_pulse(&[sine; 10], 1.).is_none());
+    let pulse = Tables::build_static_pulse(&frames, 1.).unwrap();
+    let regular = Tables::build(&frames).unwrap();
+    let mut morph = MorphCache::default();
+    let mut mip = Mip::default();
+    let rate = 137. / 8192.;
+    crate::alloc_guard::assert_no_alloc(|| {
+        for bank in [&pulse, &regular, &pulse] {
+            let mut sum = 0.;
+            let mut energy = 0.;
+            for i in 0..8192 {
+                let phase = i as f64 * rate;
+                let point = morph.resolve(bank, 1.);
+                let sample = bank.read(phase, point, rate, &mut mip);
+                assert_eq!(sample.to_bits(), bank.sample(phase, 1., rate).to_bits());
+                sum += f64::from(sample);
+                energy += f64::from(sample).powi(2);
+            }
+            assert!((sum / 8192.).abs() < 1e-6);
+            assert!(energy / 8192. > 0.05);
+        }
+    });
 }
 
 #[inline]
