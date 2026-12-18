@@ -143,9 +143,12 @@ pub enum Action {
 /// last mirrored revision, clone or serialize the patch off the audio thread
 /// and compile the newest revision; stale worker results must be dropped. Use
 /// exact target/revision equality rather than numeric ordering because the
-/// local revision wraps. Cancel is an ordinary revision carrying the opening
-/// patch. External document or automation changes invalidate the editor and
-/// must win over both preview publication and cancellation.
+/// local revision wraps. The counter resets for every editor session, so a
+/// host that outlives one session must include its own session generation in
+/// worker identity or drop all pending preview work when the session changes.
+/// Cancel is an ordinary revision carrying the opening patch. External
+/// document or automation changes invalidate the editor and must win over
+/// both preview publication and cancellation.
 #[derive(Clone, Copy, Debug)]
 pub struct DraftPreview<'a> {
     target: Target,
