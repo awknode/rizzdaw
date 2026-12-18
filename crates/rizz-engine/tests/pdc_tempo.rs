@@ -140,7 +140,9 @@ fn delayed_lane_budget_is_inclusive_and_charged_once() {
     for (downstream, limit) in [(false, 2_796_202), (true, 2_097_152)] {
         for delay in [limit, limit + 1] {
             let mut p = Proj::new();
-            let media = p.mono(dc(0.25, 16));
+            // Match the full 120 BPM bar at 48 kHz. A short source would
+            // contaminate the admission verdict with a SourceClamped warning.
+            let media = p.mono(dc(0.25, 96_000));
             let mut devices = vec![Arc::new(plugin_slot(&format!("test.latency{delay}")))];
             let mut lanes = Lanes::default();
             let mut factory = TestFactory::default();
