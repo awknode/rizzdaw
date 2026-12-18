@@ -512,12 +512,27 @@
     },
     {
       "id": "usability-r4-input",
-      "title": "Exact usability R4 recovery/recents correction input \u2014 source review passed, native acceptance pending",
-      "status": "in_progress",
+      "title": "Exact usability R4 recovery/recents correction input \u2014 isolated acceptance passed, combined integration pending",
+      "status": "passed",
       "owner": "Windows Verification Agent / Windows integrator",
       "branch_revision": "task/091x-usability-r4 \u00b7 f92979da49343cd9c739439d4b2fa7e89d178b4a",
-      "include_decision": "Exact intended usability successor input plus declared evaluation artifact `rizzdaw-0.9.1-eval-usability-r4.zip` SHA-256 `a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978`. Independent Linux static/source review confirms integrated selected-checkpoint flow and acceptance-control coverage, but this is not runtime acceptance: do not fold into final composition until Windows QA independently closes the exact artifact/source acceptance matrix and outstanding physical-evaluation adjudications.",
+      "include_decision": "Exact independently accepted usability input `f92979da` / tree `f49b1438` plus exact evaluation artifact `a66f8393`. Windows QA formal matrix passed in isolated R4 scope; this authorizes use as the usability input to the combined assembly but is not final-candidate evidence or release authorization. Carry the specified production-content, keyboard/scaled, worker/session-invalidation and rapid-close/menu-Quit gaps into the single combined gate.",
       "evidence": [
+        {
+          "label": "R4 isolated formal acceptance ingest",
+          "type": "local",
+          "path": "docs/evidence/091-usability-r4-f929-acceptance.json"
+        },
+        {
+          "label": "Windows QA formal isolated R4 acceptance matrix PASS",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840071877"
+        },
+        {
+          "label": "owner R4 isolated-pass and combined-assembly instruction",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840095655"
+        },
         {
           "label": "exact R4 artifact transfer and hash verification",
           "type": "local",
@@ -920,12 +935,27 @@
     },
     {
       "id": "artifact-usability-r4-evaluation-zip",
-      "title": "Exact transferred usability-r4 evaluation ZIP \u2014 formal QA in progress",
-      "status": "in_progress",
+      "title": "Exact transferred usability-r4 evaluation ZIP \u2014 isolated formal QA PASS",
+      "status": "passed",
       "owner": "Windows integrator / Windows Verification Agent",
       "sha256": "a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978",
       "bytes": 88135434,
       "evidence": [
+        {
+          "label": "R4 isolated formal acceptance ingest",
+          "type": "local",
+          "path": "docs/evidence/091-usability-r4-f929-acceptance.json"
+        },
+        {
+          "label": "Windows QA formal isolated R4 acceptance matrix PASS",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840071877"
+        },
+        {
+          "label": "owner R4 isolated-pass and combined-assembly instruction",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840095655"
+        },
         {
           "label": "R4 exact artifact transfer binding CLI evidence",
           "type": "local",
@@ -1870,11 +1900,26 @@
     },
     {
       "id": "verify-usability-successor-interactive",
-      "title": "Exact usability r4/successor artifact passes production restore, reversed competing-project ordering, generation-vs-mtime disambiguation, invalid/torn/stale controls, accessible non-overlapping chooser, guarded save continuity, worker correctness, negative controls and focused interactive regressions",
+      "title": "Exact usability R4 isolated artifact passed the scoped formal matrix; specified uncovered/content/keyboard/scaled/worker/quit rows carry into the combined gate",
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows Verification Agent",
       "evidence": [
+        {
+          "label": "R4 isolated formal acceptance ingest",
+          "type": "local",
+          "path": "docs/evidence/091-usability-r4-f929-acceptance.json"
+        },
+        {
+          "label": "Windows QA formal isolated R4 acceptance matrix PASS",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840071877"
+        },
+        {
+          "label": "owner R4 isolated-pass and combined-assembly instruction",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840095655"
+        },
         {
           "label": "exact R4 artifact transfer and hash verification",
           "type": "local",
@@ -1931,7 +1976,7 @@
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7831122737"
         }
       ],
-      "notes": "Exact R4 pin f92979da/tree f49b1438 exists and exact artifact a66f8393 has been hash-verified/delivered to Windows QA; formal matrix execution is now in progress. Linux static/source review passes. Physical evaluation confirms crash-card presence but not click-through activation; production restored-content and formal native QA remain decisive and pending."
+      "notes": "Windows QA formal exact-artifact matrix passed isolated R4 scope at comment 7840071877. Owner instruction 7840095655 closes the isolated run and prohibits replacement/duplicate matrix, while carrying explicit gaps into the single combined gate: production-writer hard-kill distinctive note/content evidence or log references, unchanged original/checkpoint byte references, exact 7190-second mtime accounting, keyboard/scaled capture, worker/session invalidation, and rapid close/menu Quit coverage. This is not final-composition candidate evidence."
     },
     {
       "id": "verify-final-composition-manifest",
@@ -2978,14 +3023,29 @@
     },
     {
       "id": "usability-sprint-rc4-pending",
-      "title": "Usability R2/R3 are rejected; exact r4/successor correction input requires independent acceptance before folding",
+      "title": "Usability R4 isolated acceptance passed; final folding and combined-gate coverage remain pending",
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows Verification Agent / Windows integrator",
-      "impact": "R2 and R3 remain rejected historical inputs. Exact R4 f92979da/tree f49b1438 exists and exact evaluation artifact a66f8393 has now been hash-verified and delivered to Windows QA for formal matrix execution. Linux static/source review passes selected-checkpoint/control shape. Physical evaluation confirms crash-card presence but not click-through activation, while boot-audio persistence, new-project placement, UIA exposure and cosmetic scaling findings require owner/integrator adjudication or composition-input verification before acceptance.",
-      "recommended_resolution": "Windows QA applies PR #2 comment 7831122737 to exact R4 f92979da or successor artifact/source: production restore with distinguishing content and unchanged original bytes, reversed two-pass competing-project selection, explicit generation-vs-mtime ordering, malformed/torn/stale/wrong-project/future-generation/alias/equal-source controls, identifying keyboard-accessible non-overlapping chooser, guarded post-recovery Save/Save As/reopen continuity, nonblocking session-isolated worker refresh, cancellation/failure negative controls and focused regression reuse or exact delta justification",
-      "required_verification": "Exact independently accepted R4/successor pin plus runtime evidence; only then can the integrator fold it into the combined RC4 composition. The final verifier must bind that pin through --expected-usability-input",
+      "impact": "R2 and R3 remain rejected historical inputs. Exact R4 f92979da/tree f49b1438 is independently accepted in isolated scope by Windows QA comment 7840071877 and may be folded as the usability input. That verdict is not final-candidate evidence: final integration, composition validation, artifact verification and the owner-carried combined-gate gaps remain open.",
+      "recommended_resolution": "Windows integrator assembles the authorized combined input set with exact R4 f92979da and returns full composition/provenance/evidence. Windows QA carries the uncovered affected checks into one final combined gate without rerunning the isolated matrix. Release Engineering validates exact composition and binds f92979da through --expected-usability-input.",
+      "required_verification": "Final combined candidate passes composition/source validation, exact artifact verification, and the remaining combined interactive/runtime rows including production distinctive-content recovery, keyboard/scaled chooser, worker/session invalidation and rapid close/menu Quit.",
       "evidence": [
+        {
+          "label": "R4 isolated formal acceptance ingest",
+          "type": "local",
+          "path": "docs/evidence/091-usability-r4-f929-acceptance.json"
+        },
+        {
+          "label": "Windows QA formal isolated R4 acceptance matrix PASS",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840071877"
+        },
+        {
+          "label": "owner R4 isolated-pass and combined-assembly instruction",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840095655"
+        },
         {
           "label": "exact R4 artifact transfer and hash verification",
           "type": "local",
@@ -3799,6 +3859,30 @@
             "path": "docs/handoff/preflight_forge_package.py"
           }
         ]
+      }
+    ],
+    "current_target_revision": "58ae8c9e6fd5bc18ab46bbd2effdc0ab57c33fba",
+    "current_target_tree": "ba81254f719ffe8d0b8b6a96c7b1b522cec78c52",
+    "evidence": [
+      {
+        "label": "RE independent Forge 58ae8c9e ABI/package validation",
+        "type": "local",
+        "path": "docs/evidence/forge-abi-validation-58ae8c9e.json"
+      },
+      {
+        "label": "Forge 58ae8c9e exact reproducible package preflight",
+        "type": "local",
+        "path": "docs/evidence/forge-preflight-automation-58ae8c9e.json"
+      },
+      {
+        "label": "Forge 58ae8c9e moduleinfo package matrix",
+        "type": "local",
+        "path": "docs/evidence/forge-package-check-58ae8c9e-automated.json"
+      },
+      {
+        "label": "Forge 58ae8c9e coordination target",
+        "type": "reported",
+        "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7840014653"
       }
     ]
   }

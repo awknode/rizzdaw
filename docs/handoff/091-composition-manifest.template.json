@@ -55,10 +55,10 @@
       "id": "usability-input",
       "role": "<input role/scope>",
       "branch": "<branch-or-source>",
-      "revision": "<exact-40-hex-input-revision>",
-      "tree": "<exact-40-hex-input-tree>",
+      "revision": "f92979da49343cd9c739439d4b2fa7e89d178b4a",
+      "tree": "f49b14386ff4fc475e501f243b290cb473018eef",
       "include_decision": "included",
-      "evidence": "<url-or-report-reference>",
+      "evidence": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840071877",
       "inclusion_mode": "<ancestor-or-exact-path-delta>",
       "inclusion_evidence": "<evidence that input content is present in final candidate>",
       "changed_paths": [

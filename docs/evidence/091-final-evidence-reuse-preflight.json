@@ -49,15 +49,15 @@
     },
     {
       "id": "usability-r4-static-and-transfer",
-      "preflight_disposition": "conditionally-reusable-as-input-composition-evidence-only",
-      "basis": "exact R4 source static review and artifact transfer/hash evidence are valid for identity/composition binding, but not runtime acceptance or final-candidate evidence",
-      "final_acceptance": "bind exact independently accepted R4/successor pin in final manifest/verifier; runtime matrix must pass on exact artifact/source"
+      "preflight_disposition": "reusable-as-accepted-input-composition-and-identity-evidence-only",
+      "basis": "exact R4 source static review, transfer/hash evidence and formal isolated QA verdict bind f92979da/f49b1438 as the accepted usability input, but they are not final-candidate evidence",
+      "final_acceptance": "bind f92979da in final manifest/verifier through --expected-usability-input and validate its exact inclusion/path effects in the combined candidate"
     },
     {
-      "id": "r4-physical-evaluation",
-      "preflight_disposition": "open-adjudication-not-acceptance",
-      "basis": "physical evaluation confirms crash-card presence and many journey rows but does not execute recovery click-through; boot-audio persistence/project placement/UIA/scaling remain open",
-      "final_acceptance": "formal click-through plus owner/integrator dispositions or final-composition verification before acceptance"
+      "id": "r4-formal-runtime-evaluation",
+      "preflight_disposition": "isolated-r4-pass-with-owner-carried-combined-gaps",
+      "basis": "Windows QA formal exact-artifact matrix passed isolated R4 scope at PR #2 comment 7840071877; owner instruction 7840095655 closes the isolated run while carrying specified coverage gaps into the single combined gate",
+      "final_acceptance": "do not rerun the isolated matrix; carry production distinctive-content recovery, unchanged-original/checkpoint references, exact 7190-second mtime accounting, keyboard/scaled capture, worker/session invalidation and rapid close/menu Quit coverage into final combined verification"
     },
     {
       "id": "combined-probe-tests",
