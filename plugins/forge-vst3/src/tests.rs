@@ -851,7 +851,7 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
     let scalar = rizz_vm::forge::vectors::scalar_vectors();
     let direct = rizz_vm::forge::vectors::direct_vectors();
     let topology = rizz_vm::forge::vectors::topology_vectors();
-    assert_eq!(scalar.len(), 14);
+    assert_eq!(scalar.len(), 18);
     assert_eq!(direct.len(), 4);
     assert_eq!(topology.len(), 6);
 
@@ -873,6 +873,11 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
     let stale = rizz_vm::forge::vectors::validate_stale_apply_fixture(target)
         .unwrap_or_else(|error| panic!("stale Apply fixture: {error}"));
     assert!(stale.dirty_preserved);
+    let accessibility = rizz_vm::forge::vectors::validate_accessibility_vectors(target)
+        .unwrap_or_else(|error| panic!("accessibility vectors: {error}"));
+    assert!(!accessibility.sections.is_empty());
+    assert_eq!(accessibility.controls.len(), 8);
+    assert_eq!(accessibility.typed_entry_vectors.len(), 5);
 }
 
 #[test]

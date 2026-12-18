@@ -61,8 +61,9 @@ impl Preset {
     /// Case-insensitive token search across the preset name and canonical
     /// factory metadata when the name belongs to the factory library. Every
     /// whitespace-separated token must match at least one field. Factory
-    /// presets also accept `bank:`, `genre:` and `character:` scoped terms,
-    /// matching whole metadata words like the shared browser.
+    /// presets also accept `bank:`, `genre:`, `character:` and `key:` scoped
+    /// terms, using the shared browser's metadata-word and playable-note
+    /// semantics.
     pub fn matches_query(&self, query: &str) -> bool {
         let query = query.trim().to_lowercase();
         if query.is_empty() {
@@ -104,6 +105,11 @@ impl Preset {
                     "genre" => return factory.is_some_and(|factory| tagged(factory.genre)),
                     "character" => {
                         return factory.is_some_and(|factory| tagged(factory.character));
+                    }
+                    "key" => {
+                        return factory.is_some_and(|factory| {
+                            crate::browser::catalog::forge_key_matches(factory.key_range, term)
+                        });
                     }
                     _ => {}
                 }

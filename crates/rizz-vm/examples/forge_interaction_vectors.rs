@@ -1,6 +1,6 @@
 //! Replay and print the canonical paired Forge interaction vectors.
-//! The JSON report is host-independent scalar, direct-visual and structural
-//! evidence; consumers still test their native event routing separately.
+//! The JSON report is host-independent scalar, direct-visual, structural and
+//! accessibility evidence; consumers still test native event routing separately.
 use rizz_core::{DeviceId, TrackId};
 use rizz_vm::forge::{Target, vectors};
 use serde_json::json;
@@ -48,16 +48,25 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let accessibility = match vectors::validate_accessibility_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
             "vector_count": reports.len(),
             "direct_vector_count": direct_reports.len(),
             "topology_vector_count": topology_reports.len(),
+            "accessibility_control_count": accessibility.controls.len(),
             "reports": reports,
             "direct_reports": direct_reports,
             "topology_reports": topology_reports,
             "stale_apply": stale_apply,
+            "accessibility": accessibility,
         }))
         .expect("serialize vector reports")
     );

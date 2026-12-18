@@ -495,6 +495,20 @@ impl ScalarControl {
         format!("{caption} · {}", self.descriptor.key)
     }
 
+    /// Non-localized fallback when the host has no concise visual caption.
+    /// Hosts with a visible control name should prefer
+    /// [`Self::accessibility_label`]; this fallback still keeps the canonical
+    /// key discoverable instead of leaving the control unnamed.
+    pub fn accessibility_fallback_label(&self) -> String {
+        if self.key().starts_with("matrix.") {
+            return format!("Modulation matrix · {}", self.key());
+        }
+        control_section(self.key()).map_or_else(
+            || self.key().to_owned(),
+            |section| format!("{} · {}", section.accessibility_caption(), self.key()),
+        )
+    }
+
     pub fn accessibility_help(&self) -> &'static str {
         self.descriptor.help
     }

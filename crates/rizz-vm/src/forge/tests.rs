@@ -50,7 +50,16 @@ fn preset_query_matches_factory_metadata_tokens() {
     assert!(preset.matches_query("GENRE:DUBSTEP"));
     assert!(preset.matches_query("genre:dubstep"));
     assert!(preset.matches_query("character:vowel"));
-    assert!(preset.matches_query("deep genre:dubstep"));
+    assert!(preset.matches_query("key:f#"));
+    assert!(preset.matches_query("key:F♯m"));
+    assert!(preset.matches_query("key:f#2"));
+    assert!(preset.matches_query("key:F♯2"));
+    assert!(preset.matches_query("key:G♭2"));
+    assert!(preset.matches_query("deep genre:dubstep key:f#2"));
+    assert!(!preset.matches_query("key:f#3"));
+    assert!(!preset.matches_query("key:G♭3"));
+    assert!(!preset.matches_query("key:f#m2"));
+    assert!(!preset.matches_query("key:coffee"));
     assert!(!preset.matches_query("genre:ambient"));
     assert!(!preset.matches_query("character:airy"));
     assert!(!preset.matches_query("bank:pad"));
@@ -62,6 +71,7 @@ fn preset_query_matches_factory_metadata_tokens() {
         mappings: Vec::new(),
     };
     assert!(!custom.matches_query("genre:dubstep"));
+    assert!(!custom.matches_query("key:f#2"));
     assert!(custom.matches_query("custom"));
 }
 
@@ -653,7 +663,7 @@ fn physical_to_logical_points_bounds_input_and_quotient() {
 #[test]
 fn paired_scalar_vectors_replay_to_canonical_expectations() {
     let all = vectors::scalar_vectors();
-    assert_eq!(all.len(), 14);
+    assert_eq!(all.len(), 18);
     let mut reports = Vec::new();
     for vector in all {
         reports.push(
@@ -723,7 +733,13 @@ fn paired_scalar_vectors_replay_to_canonical_expectations() {
 
     let serialized = serde_json::to_value(&reports).unwrap();
     assert_eq!(serialized[0]["vector_id"], "scalar-pointer-dpi-100");
-    assert_eq!(serialized[10]["end"], Value::Null);
+    let serialized_superseded = serialized
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|report| report["vector_id"] == "scalar-host-supersession-wins")
+        .unwrap();
+    assert_eq!(serialized_superseded["end"], Value::Null);
 }
 
 #[test]
@@ -938,6 +954,71 @@ fn stale_apply_fixture_refuses_stale_revision_and_foreign_patch_before_use() {
     let serialized = serde_json::to_value(&report).unwrap();
     assert!(serialized["opening_patch"].is_object());
     assert!(serialized["edited_patch"].is_object());
+}
+
+#[test]
+fn accessibility_vectors_cover_fallback_labels_focus_order_and_typed_entries() {
+    let report =
+        vectors::validate_accessibility_vectors(target()).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(report.sections.len(), 17);
+    assert_eq!(report.controls.len(), 8);
+    assert_eq!(report.typed_entry_vectors.len(), 5);
+    assert_eq!(report.sections[0].title, "Voice");
+    assert_eq!(report.sections[0].caption, "Voice and routing");
+    assert_eq!(report.sections[0].control_keys[0], "glide.time");
+    assert_eq!(
+        report.focus_contract.section_order,
+        "ControlSection::ALL ascending"
+    );
+    assert!(
+        report
+            .action_contract
+            .range_value
+            .contains("normalized wire position")
+    );
+
+    let position = report
+        .controls
+        .iter()
+        .find(|control| control.key == "osc1.pos")
+        .unwrap();
+    assert_eq!(position.role, "slider");
+    assert_eq!(position.fallback_label, "Oscillator 1 · osc1.pos");
+    assert_eq!(position.default_readout, "0.000");
+    assert_eq!(position.normalized_step, 0.01);
+
+    let unison = report
+        .controls
+        .iter()
+        .find(|control| control.key == "osc1.unison")
+        .unwrap();
+    assert_eq!(unison.role, "spin-button");
+    assert_eq!(unison.default_readout, "1");
+
+    let mode = report
+        .controls
+        .iter()
+        .find(|control| control.key == "filter1.mode")
+        .unwrap();
+    assert_eq!(mode.role, "choice");
+    assert_eq!(mode.default_readout, "low");
+
+    let matrix = report
+        .controls
+        .iter()
+        .find(|control| control.key == "matrix.1.depth")
+        .unwrap();
+    assert_eq!(matrix.section_caption, None);
+    assert_eq!(matrix.fallback_label, "Modulation matrix · matrix.1.depth");
+
+    assert!(
+        report
+            .typed_entry_vectors
+            .contains(&"scalar-typed-choice-retry")
+    );
+    let serialized = serde_json::to_value(&report).unwrap();
+    assert_eq!(serialized["sections"].as_array().unwrap().len(), 17);
+    assert!(serialized["focus_contract"]["host_owned"].is_array());
 }
 
 #[test]
