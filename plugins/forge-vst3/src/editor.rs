@@ -144,11 +144,11 @@ impl EditorView {
     unsafe fn platform_supported(&self, platform: FIDString) -> bool {
         #[cfg(target_os = "windows")]
         {
-            same_c_string(platform, kPlatformTypeHWND)
+            unsafe { same_c_string(platform, kPlatformTypeHWND) }
         }
         #[cfg(target_os = "macos")]
         {
-            same_c_string(platform, kPlatformTypeNSView)
+            unsafe { same_c_string(platform, kPlatformTypeNSView) }
         }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
