@@ -27,18 +27,29 @@ pub fn params() -> &'static [ParamDesc] {
 /// Creates a stereo-linked de-esser (non-RT).
 #[must_use]
 pub fn create() -> Box<dyn Processor> {
-    device::<DeEsser, 6>(&PARAMS)
+    create_with_meter().0
+}
+
+/// Signed gain of the selected band; listen fades the cut out.
+#[must_use]
+pub fn create_with_meter() -> (Box<dyn Processor>, crate::template_effect::Meter) {
+    let (processor, [meter]) = device::<DeEsser, 6, 1>(&PARAMS);
+    (processor, meter)
 }
 
 #[derive(Default)]
 struct DeEsser {
+    applied: f32,
     tuning: Tuning,
     audio: [Svf; 2],
     detector: [Svf; 2],
     envelope: Envelope,
 }
 
-impl Effect<6> for DeEsser {
+impl Effect<6, 1> for DeEsser {
+    fn gains(&self) -> [f32; 1] {
+        [self.applied]
+    }
     fn frame(
         &mut self,
         input: [f64; 2],
@@ -54,6 +65,7 @@ impl Effect<6> for DeEsser {
         let target = (threshold - db).clamp(-range, 0.);
         let cut = self.envelope.smooth(target, attack, release, sr);
         let amount = 1. - f64::from(db_to_lin(cut));
+        self.applied = 1. - amount as f32 * (1. - listen);
         std::array::from_fn(|i| {
             let out = input[i] - amount * band[i];
             out + f64::from(listen) * (key[i] - out)
