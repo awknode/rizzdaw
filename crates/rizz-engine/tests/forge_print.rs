@@ -440,6 +440,87 @@ fn fixture() -> (Proj, DeviceId, [Clip; 2], Inputs) {
 }
 
 #[test]
+fn seeded_velocity_reprint_tracks_seed_and_order_but_not_project_key() {
+    use rizz_core::NativeInstrumentSlot;
+    use rizz_engine::forge_patch::RecipeBanks;
+    use rizz_engine::forge_print::BoundSource;
+    use rizz_engine::midi_fx::{Chain, Curve, Effect};
+    use rizz_engine::music::scale::{ProjectKey, Scale};
+
+    let (mut p, id, clips, mut inputs) = fixture();
+    inputs.patch = json!({"version":1,"set":{}});
+    let slot = NativeInstrumentSlot {
+        id,
+        enabled: true,
+        patch_json: inputs.patch.to_string(),
+    };
+    let owner = common::track(vec![]).with_native_instrument(Some(slot.clone()));
+    p.add_track(owner.clone());
+    let temp = Temp::new();
+    let print = |seed, reverse, scale, name: &str| {
+        let mut effects = vec![
+            Effect::Velocity {
+                curve: Curve::Soft,
+                min: 1,
+                max: 127,
+                random: 24,
+                seed,
+            },
+            Effect::Ratchet {
+                division: "1/32".into(),
+                count: 4,
+                ramp: -30,
+            },
+        ];
+        if reverse {
+            effects.reverse();
+        }
+        let chain = Chain::new(effects).unwrap();
+        let lane = Chain::from_value(chain.to_value())
+            .unwrap()
+            .apply(&owner)
+            .unwrap();
+        let doc = ProjectKey::new(0, scale)
+            .unwrap()
+            .apply(&p.doc)
+            .unwrap()
+            .with_tracks(vec![std::sync::Arc::new(lane)]);
+        let bound =
+            BoundSource::from_catalog(&slot, inputs.clone(), &mut RecipeBanks::default()).unwrap();
+        let path = temp.0.join(name);
+        let (plan, hash) = bound
+            .publish(&doc, &clips, 48000, &Default::default(), &path, &mut ())
+            .unwrap();
+        plan.verify(&path, plan.render_key(), &hash).unwrap();
+        // Both source clips are trimmed by 240 ticks. Only the last two
+        // 120-tick attacks per clip can reach the print, with no tail gate.
+        let mut gates = plan
+            .notes()
+            .iter()
+            .map(|n| (n.start, n.off))
+            .collect::<Vec<_>>();
+        gates.sort_unstable();
+        assert_eq!(
+            gates,
+            [(6000, 9000), (6000, 9000), (9000, 12000), (9000, 12000)]
+        );
+        (plan, fs::read(path).unwrap())
+    };
+    let (first, bytes) = print(17, false, Scale::Major, "first.wav");
+    let (repeat, copy) = print(17, false, Scale::NaturalMinor, "minor.wav");
+    assert_eq!(first.render_key(), repeat.render_key());
+    assert_eq!(bytes, copy);
+    for (changed, audio) in [
+        print(18, false, Scale::Major, "reseed.wav"),
+        print(17, true, Scale::Major, "reorder.wav"),
+    ] {
+        assert_ne!(first.render_key(), changed.render_key());
+        assert_ne!(bytes, audio);
+        assert_eq!(first.score()["clips"], changed.score()["clips"]);
+    }
+}
+
+#[test]
 fn forge_print_keys_midi_fx_and_project_scale_but_keeps_original_score() {
     use rizz_core::{MediaId, MediaRef, NativeInstrumentSlot};
     use rizz_engine::forge_patch::RecipeBanks;
