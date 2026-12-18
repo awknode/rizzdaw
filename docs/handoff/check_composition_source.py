@@ -61,6 +61,22 @@ def method_region(source, marker):
     return source[start:] if end < 0 else source[start:end + len("\n    }\n")]
 
 
+def opens_selected_checkpoint(content):
+    if content is None:
+        return False
+    if re.search(r"Transition::Open\s*\([^)]*(?:checkpoint|candidate|offer|selected)", content, re.DOTALL):
+        return True
+    selected_vars = set(re.findall(
+        r"let\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=[^;]*(?:recent_offers|recent_candidate|\.checkpoint)",
+        content,
+        re.DOTALL,
+    ))
+    return any(
+        re.search(r"Transition::Open\s*\([^)]*\b" + re.escape(name) + r"\b", content, re.DOTALL)
+        for name in selected_vars
+    )
+
+
 def is_ancestor(repo, ancestor, descendant):
     return git(repo, ["merge-base", "--is-ancestor", ancestor, descendant]).returncode == 0
 
@@ -152,17 +168,22 @@ def main():
         legacy_selection = ".or(scanned)" in welcome or ("w.recovery" in welcome and "welcome-recover" in welcome)
         recency_metadata = "modified()" in scan_region or "mtime" in scan_region.lower()
         lowered_scan = scan_region.lower()
-        direct_newest = recency_metadata and ">" in scan_region and any(
-            token in lowered_scan for token in ("newest", "latest", "best")
-        )
+        direct_newest = recency_metadata and re.search(
+            r"(?:mtime|modified|time|timestamp)[^;\n]{0,80}>\s*(?:newest|latest|best)"
+            r"|(?:newest|latest|best)[^;\n]{0,80}<\s*(?:mtime|modified|time|timestamp)",
+            lowered_scan,
+        ) is not None
         legacy_ordering = direct_newest or any(token in scan_region for token in ("sort_by", "sort_unstable", "max_by"))
         controller_parser = (controller_recovery is not None
                              and all(token in controller_recovery for token in (
                                  "fn checkpoint_parts", "pub fn recent_offers", "newest_edit",
                                  "sort_unstable_by", "read_preserving", "modified", "generation")))
-        integrated_flow = controller_parser and any(
+        uses_controller_selector = controller_parser and any(
             content is not None and ("recent_offers" in content or "recent_candidate" in content)
             for content in (welcome, studio)
+        )
+        integrated_flow = uses_controller_selector and any(
+            opens_selected_checkpoint(content) for content in (welcome, studio)
         )
         scan_effect = legacy_scan or integrated_flow
         ordering_effect = (integrated_flow or (legacy_scan and recency_metadata and legacy_ordering))
