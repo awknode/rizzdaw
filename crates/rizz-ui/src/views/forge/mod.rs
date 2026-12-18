@@ -1,5 +1,9 @@
 //! V10: immediate-mode projection of the local patch, with no document writes.
-use crate::vm::forge::{Mapping, WOBBLE_RATES, control as forge_control};
+use crate::vm::forge::{
+    Mapping, WOBBLE_RATES,
+    browser::{PresetBrowseKey, PresetBrowser},
+    control as forge_control,
+};
 use crate::{
     theme::{
         self,
@@ -32,8 +36,7 @@ pub enum Page {
 pub struct Editor {
     pub page: Page,
     error: Option<String>,
-    query: String,
-    browser_index: Option<usize>,
+    browser: PresetBrowser,
     sound: sound::Cache,
     lfo: usize,
     env: usize,
@@ -183,8 +186,9 @@ impl Editor {
         card(ui, "PRESETS", |ui| {
             ui.horizontal_wrapped(|ui| {
                 let narrow = ui.available_width() < 540.;
+                let mut query_text = self.browser.query().to_owned();
                 let search = ui.add(
-                    egui::TextEdit::singleline(&mut self.query)
+                    egui::TextEdit::singleline(&mut query_text)
                         .desired_width(if narrow { 112. } else { 192. })
                         .hint_text("Find preset"),
                 );
@@ -192,18 +196,18 @@ impl Editor {
                 let search_focused =
                     search.has_focus() || (enter_pressed && search.lost_focus());
                 if search.changed() {
-                    self.browser_index = None;
+                    self.browser.set_query(query_text);
                 }
                 describe(
                     search,
                     "Find preset",
                     "Filter by name or metadata. Factory presets accept bank:, genre: and character: terms. Arrow Down/Up previews matches; Enter previews the current match.",
                 );
-                let query = self.query.trim();
-                let matches: Vec<_> = inputs
-                    .presets
-                    .iter()
-                    .filter(|p| p.matches_query(query))
+                let matches: Vec<_> = self
+                    .browser
+                    .matching_indices(inputs.presets)
+                    .into_iter()
+                    .map(|index| &inputs.presets[index])
                     .collect();
                 if matches.is_empty() {
                     ui.label(if inputs.presets.is_empty() {
@@ -213,23 +217,20 @@ impl Editor {
                     });
                 } else {
                     let browse = if search_focused { preset_browse_key(ui) } else { 0 };
-                    if browse != 0 {
-                        let len = matches.len() as isize;
-                        let next = match self.browser_index {
-                            None if browse > 0 => 0,
-                            None => (len - 1) as usize,
-                            Some(index) => (index as isize + browse).rem_euclid(len) as usize,
-                        };
-                        self.browser_index = Some(next);
-                    }
                     if search_focused && (browse != 0 || enter_pressed) {
-                        let index = self.browser_index.unwrap_or(0).min(matches.len() - 1);
-                        self.browser_index = Some(index);
-                        let preset = matches[index];
-                        self.error = draft.select(preset).err();
+                        let result = if browse != 0 {
+                            self.browser.preview_move(draft, inputs.presets, browse)
+                        } else {
+                            self.browser.preview_key(
+                                draft,
+                                inputs.presets,
+                                PresetBrowseKey::Submit,
+                            )
+                        };
+                        self.error = result.err();
                     }
                     let title = draft.name();
-                    let picker = egui::ComboBox::from_id_salt(("preset picker", &query))
+                    let picker = egui::ComboBox::from_id_salt(("preset picker", self.browser.query()))
                         .width(if narrow { 166. } else { 270. })
                         .height(240.)
                         .selected_text(title)
@@ -239,10 +240,7 @@ impl Editor {
                                     .selectable_label(preset.name == draft.name(), &preset.name)
                                     .clicked()
                                 {
-                                    self.error = draft.select(preset).err();
-                                    if self.error.is_none() {
-                                        self.query.clear();
-                                    }
+                                    self.error = self.browser.choose(draft, preset).err();
                                 }
                             }
                         })

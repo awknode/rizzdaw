@@ -2,6 +2,7 @@
 
 use super::DIRECT_VECTOR_EPSILON;
 use crate::forge::analysis::RatePatternShape;
+use crate::forge::browser::PresetBrowser;
 use crate::forge::control::{Gesture, ScalarControl, ScalarTransaction};
 use crate::forge::modulation::{RatePatternEdit, RouteField};
 use crate::forge::{Draft, Preset, Target, json};
@@ -24,6 +25,7 @@ pub enum TopologyVectorKind {
     RoutingDepthStale,
     RhythmicLfo,
     PresetAudition,
+    PresetBrowser,
     MacroPerformance,
 }
 
@@ -97,6 +99,13 @@ pub enum TopologyVectorInput {
     SearchFactoryPreset {
         query: &'static str,
     },
+    SetPresetBrowserQuery {
+        query: &'static str,
+    },
+    PresetBrowserMove {
+        delta: isize,
+    },
+    PresetBrowserSubmit,
     SelectFactoryPreset(&'static str),
     PerformanceFactoryMacro {
         preset: &'static str,
@@ -190,6 +199,17 @@ const PRESET_AUDITION: &[TopologyVectorInput] = &[
     },
     T::CancelDraft,
 ];
+const PRESET_BROWSER: &[TopologyVectorInput] = &[
+    T::SetPresetBrowserQuery {
+        query: "bank:wobble",
+    },
+    T::PresetBrowserMove { delta: -1 },
+    T::PresetBrowserMove { delta: 1 },
+    T::PresetBrowserSubmit,
+    T::SetPresetBrowserQuery { query: "cloud" },
+    T::SelectFactoryPreset("Cloud Map"),
+    T::CancelDraft,
+];
 const MACRO_PERFORMANCE: &[TopologyVectorInput] = &[
     T::WobbleRate("1/16"),
     T::PerformanceFactoryMacro {
@@ -246,6 +266,14 @@ pub fn topology_vectors() -> &'static [TopologyInteractionVector] {
             expected_input_error: None,
         },
         TopologyInteractionVector {
+            id: "topology-preset-browser-wrap-choose-cancel",
+            title: "preset browser keyboard wraparound auditions factory matches, explicit choice clears search and cancel restores exactly",
+            kind: TopologyVectorKind::PresetBrowser,
+            opening: TopologyVectorOpening::Empty,
+            inputs: PRESET_BROWSER,
+            expected_input_error: None,
+        },
+        TopologyInteractionVector {
             id: "topology-macro-performance-feedback",
             title: "factory performance macros expose rate, depth, grit and table feedback through real patch wires",
             kind: TopologyVectorKind::MacroPerformance,
@@ -285,6 +313,7 @@ pub struct TopologyStageReport {
     pub last_touched: Option<&'static str>,
     pub grit: Option<f64>,
     pub search_results: Vec<String>,
+    pub browser: Value,
     pub routes: Vec<TopologyRouteWitness>,
 }
 
@@ -336,6 +365,8 @@ fn apply_input(
     input: TopologyVectorInput,
     search_results: &mut Vec<String>,
     active_scalar: &mut Option<ScalarTransaction>,
+    preset_browser: &mut PresetBrowser,
+    factory_presets: &[Preset],
 ) -> Result<(), String> {
     search_results.clear();
     match input {
@@ -415,19 +446,34 @@ fn apply_input(
         T::ClearRatePattern { key } => draft.pattern(key, None),
         T::WobbleRate(rate) => draft.wobble_rate(rate),
         T::SearchFactoryPreset { query } => {
-            for factory in rizz_dsp::forge::presets::ALL {
-                let preset = Preset::from_factory(factory)?;
-                if preset.matches_query(query) {
-                    search_results.push(preset.name);
-                }
-            }
+            preset_browser.set_query(query);
+            search_results.extend(
+                preset_browser
+                    .matching_indices(factory_presets)
+                    .into_iter()
+                    .map(|index| factory_presets[index].name.clone()),
+            );
             Ok(())
         }
+        T::SetPresetBrowserQuery { query } => {
+            preset_browser.set_query(query);
+            Ok(())
+        }
+        T::PresetBrowserMove { delta } => preset_browser
+            .preview_move(draft, factory_presets, delta)
+            .map(|_| ()),
+        T::PresetBrowserSubmit => preset_browser
+            .preview_key(
+                draft,
+                factory_presets,
+                crate::forge::browser::PresetBrowseKey::Submit,
+            )
+            .map(|_| ()),
         T::SelectFactoryPreset(name) => {
             let factory = rizz_dsp::forge::presets::find(name)
                 .ok_or_else(|| format!("Unknown factory preset {name}"))?;
             let preset = Preset::from_factory(factory)?;
-            draft.select(&preset)
+            preset_browser.choose(draft, &preset).map(|_| ())
         }
         T::PerformanceFactoryMacro {
             preset,
@@ -517,6 +563,8 @@ fn stage(
     input: TopologyVectorInput,
     input_index: usize,
     search_results: &[String],
+    preset_browser: &PresetBrowser,
+    factory_presets: &[Preset],
 ) -> TopologyStageReport {
     let preview = draft.preview().to_bounded_json();
     let request = draft.request().map(|request| {
@@ -527,6 +575,10 @@ fn stage(
             "grit": request.grit,
         })
     });
+    let browser_status = preset_browser.status(
+        preset_browser.matching_indices(factory_presets).len(),
+        factory_presets.len(),
+    );
     TopologyStageReport {
         input_index,
         input,
@@ -541,6 +593,13 @@ fn stage(
         last_touched: draft.last_touched(),
         grit: draft.grit,
         search_results: search_results.to_vec(),
+        browser: json!({
+            "query": preset_browser.query(),
+            "cursor": preset_browser.cursor(),
+            "match_count": browser_status.match_count,
+            "total_count": browser_status.total_count,
+            "cursor_position": browser_status.cursor_position,
+        }),
         routes: routes(draft),
     }
 }
@@ -557,9 +616,28 @@ pub fn replay_topology_vector(
     let mut errors = Vec::new();
     let mut search_results = Vec::new();
     let mut active_scalar = None;
+    let mut preset_browser = PresetBrowser::new();
+    let factory_presets = rizz_dsp::forge::presets::ALL
+        .iter()
+        .map(Preset::from_factory)
+        .collect::<Result<Vec<_>, _>>()?;
     for (input_index, input) in vector.inputs.iter().copied().enumerate() {
-        let result = apply_input(&mut draft, input, &mut search_results, &mut active_scalar);
-        stages.push(stage(&draft, input, input_index, &search_results));
+        let result = apply_input(
+            &mut draft,
+            input,
+            &mut search_results,
+            &mut active_scalar,
+            &mut preset_browser,
+            &factory_presets,
+        );
+        stages.push(stage(
+            &draft,
+            input,
+            input_index,
+            &search_results,
+            &preset_browser,
+            &factory_presets,
+        ));
         if let Err(input_error) = result {
             errors.push(format!("input {input_index}: {input_error}"));
             break;
@@ -768,6 +846,95 @@ pub fn validate_topology_vector(
                 return Err(error(
                     vector,
                     "preset audition cancellation did not restore the opening patch",
+                ));
+            }
+        }
+        TopologyVectorKind::PresetBrowser => {
+            let query = &report.stages[0];
+            if query.browser["query"] != json!("bank:wobble")
+                || query.browser["match_count"].as_u64().unwrap_or(0) < 2
+            {
+                return Err(error(
+                    vector,
+                    format!("preset browser query witness mismatch: {}", query.browser),
+                ));
+            }
+            let backwards = &report.stages[1];
+            if backwards.name != "Night Crane"
+                || backwards.browser["cursor_position"] != backwards.browser["match_count"]
+                || backwards.preview_bytes.is_none()
+            {
+                return Err(error(
+                    vector,
+                    format!(
+                        "previous-without-cursor did not audition the last match: {} / {}",
+                        backwards.name, backwards.browser
+                    ),
+                ));
+            }
+            let forwards = &report.stages[2];
+            if forwards.name != "Wobble 1/8T"
+                || forwards.browser["cursor_position"] != json!(1)
+                || forwards.preview_bytes.is_none()
+            {
+                return Err(error(
+                    vector,
+                    format!(
+                        "next did not wrap to the first match: {} / {}",
+                        forwards.name, forwards.browser
+                    ),
+                ));
+            }
+            let submitted = &report.stages[3];
+            if submitted.name != "Wobble 1/8T"
+                || submitted.edit_revision <= forwards.edit_revision
+                || submitted
+                    .request
+                    .as_ref()
+                    .is_none_or(|request| request["replace"] != json!(true))
+            {
+                return Err(error(
+                    vector,
+                    "submit did not audition the current wrapped match",
+                ));
+            }
+            let requeried = &report.stages[4];
+            if requeried.name != "Wobble 1/8T"
+                || requeried.browser["query"] != json!("cloud")
+                || !requeried.browser["cursor"].is_null()
+                || requeried.edit_revision != submitted.edit_revision
+            {
+                return Err(error(
+                    vector,
+                    format!(
+                        "query edit did not reset browsing without mutating the patch: {} / {}",
+                        requeried.name, requeried.browser
+                    ),
+                ));
+            }
+            let chosen = &report.stages[5];
+            if chosen.name != "Cloud Map"
+                || chosen.browser["query"] != json!("")
+                || !chosen.browser["cursor"].is_null()
+                || chosen.preview_bytes.is_none()
+            {
+                return Err(error(
+                    vector,
+                    format!(
+                        "explicit choice did not select Cloud Map and clear browsing: {} / {}",
+                        chosen.name, chosen.browser
+                    ),
+                ));
+            }
+            let cancelled = &report.stages[6];
+            if cancelled.patch != json!({"version":1,"set":{}})
+                || cancelled.dirty
+                || cancelled.edit_revision <= chosen.edit_revision
+                || report.patch_after != json!({"version":1,"set":{}})
+            {
+                return Err(error(
+                    vector,
+                    "preset browser cancellation did not restore the opening patch",
                 ));
             }
         }
