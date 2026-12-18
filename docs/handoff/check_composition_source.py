@@ -64,53 +64,244 @@ def method_region(source, marker):
 def opens_selected_checkpoint(content):
     if content is None:
         return False
-    if re.search(r"Transition::Open\s*\([^)]*(?:\.checkpoint|recent_candidate)", content, re.DOTALL):
-        return True
-    bindings = re.findall(
-        r"(?:let\s+(?:mut\s+)?|if\s+let\s+Some\(\s*)([A-Za-z_][A-Za-z0-9_]*)\s*\)?\s*=\s*([^;]+?)(?:;|\{)",
-        content,
-        re.DOTALL,
+
+    def mask_rust(text):
+        chars = list(text)
+        i = 0
+        while i < len(text):
+            if text.startswith("//", i):
+                end = text.find("\n", i)
+                end = len(text) if end < 0 else end
+                for pos in range(i, end):
+                    chars[pos] = " "
+                i = end
+                continue
+            if text.startswith("/*", i):
+                depth = 1
+                end = i + 2
+                while end < len(text) and depth:
+                    if text.startswith("/*", end):
+                        depth += 1
+                        end += 2
+                    elif text.startswith("*/", end):
+                        depth -= 1
+                        end += 2
+                    else:
+                        end += 1
+                for pos in range(i, min(end, len(text))):
+                    if chars[pos] != "\n":
+                        chars[pos] = " "
+                i = end
+                continue
+            raw = re.match(r"(?:b)?r(#+)?\"", text[i:])
+            if raw:
+                hashes = raw.group(1) or ""
+                terminator = "\"" + hashes
+                end = text.find(terminator, i + len(raw.group(0)))
+                end = len(text) if end < 0 else end + len(terminator)
+                for pos in range(i, end):
+                    if chars[pos] != "\n":
+                        chars[pos] = " "
+                i = end
+                continue
+            if text[i] == '"':
+                end = i + 1
+                while end < len(text):
+                    if text[end] == "\\":
+                        end += 2
+                    elif text[end] == '"':
+                        end += 1
+                        break
+                    else:
+                        end += 1
+                for pos in range(i, min(end, len(text))):
+                    if chars[pos] != "\n":
+                        chars[pos] = " "
+                i = end
+                continue
+            i += 1
+        return "".join(chars)
+
+    text = mask_rust(content)
+
+    blocks = []
+    stack = []
+    for pos, char in enumerate(text):
+        if char == "{":
+            stack.append(pos)
+        elif char == "}" and stack:
+            blocks.append((stack.pop(), pos))
+    brace_end = dict(blocks)
+
+    def innermost_block_end(pos):
+        containing = [(start, end) for start, end in blocks if start < pos < end]
+        return min((end for _, end in containing), default=len(text))
+
+    def find_top_level(start, targets, stop_close=False):
+        round_depth = square_depth = brace_depth = 0
+        for pos in range(start, len(text)):
+            char = text[pos]
+            if round_depth == square_depth == brace_depth == 0 and char in targets:
+                return pos
+            if stop_close and round_depth == square_depth == brace_depth == 0 and char == ")":
+                return pos
+            if char in "([":
+                if char == "(":
+                    round_depth += 1
+                else:
+                    square_depth += 1
+            elif char == "{":
+                brace_depth += 1
+            elif char == ")":
+                round_depth = max(0, round_depth - 1)
+            elif char == "]":
+                square_depth = max(0, square_depth - 1)
+            elif char == "}":
+                brace_depth = max(0, brace_depth - 1)
+        return None
+
+    bindings = []
+    patterns = (
+        (re.compile(r"\blet\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"), "let"),
+        (re.compile(r"\bif\s+let\s+Some\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)\s*=\s*"), "if-let"),
     )
-    direct_checkpoint_indices = {
-        index for index, (name, rhs) in enumerate(bindings)
-        if "recent_candidate" in rhs or ".checkpoint" in rhs
-    }
+    for pattern, kind in patterns:
+        for match in pattern.finditer(text):
+            rhs_start = match.end()
+            if kind == "let":
+                end = find_top_level(rhs_start, {";"})
+                if end is None:
+                    continue
+                scope_start = end + 1
+                scope_end = innermost_block_end(end)
+            else:
+                end = find_top_level(rhs_start, {"{"})
+                if end is None or text[end] != "{":
+                    continue
+                scope_start = end + 1
+                scope_end = brace_end.get(end, len(text))
+            bindings.append({
+                "name": match.group(1),
+                "rhs": text[rhs_start:end],
+                "pos": match.start(),
+                "rhs_pos": rhs_start,
+                "scope_start": scope_start,
+                "scope_end": scope_end,
+            })
 
-    def simple_checkpoint_alias(rhs, name):
-        compact = re.sub(r"\s+", "", rhs).removesuffix("?")
-        return compact in {
-            name,
-            name + ".clone()",
-            name + ".as_ref()",
-            name + ".to_path_buf()",
-            "Some(" + name + ")",
-        }
+    def encloses_all(expr, prefix):
+        opening = len(prefix)
+        if not expr.startswith(prefix + "(") or not expr.endswith(")"):
+            return False
+        depth = 0
+        for pos in range(opening, len(expr)):
+            char = expr[pos]
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if depth == 0 and pos != len(expr) - 1:
+                    return False
+        return depth == 0
 
-    trusted_checkpoint_indices = set(direct_checkpoint_indices)
-    changed = True
-    while changed:
-        changed = False
-        for index, (name, rhs) in enumerate(bindings):
-            prior_sources = {
-                bindings[source_index][0]
-                for source_index in trusted_checkpoint_indices
-                if source_index < index
-            }
-            if index not in trusted_checkpoint_indices and any(
-                simple_checkpoint_alias(rhs, source) for source in prior_sources
-            ):
-                trusted_checkpoint_indices.add(index)
+    def strip_method(expr, name):
+        marker = "." + name + "("
+        start = expr.rfind(marker)
+        if start < 0:
+            return expr
+        opening = start + len(marker) - 1
+        depth = 0
+        for pos in range(opening, len(expr)):
+            if expr[pos] == "(":
+                depth += 1
+            elif expr[pos] == ")":
+                depth -= 1
+                if depth == 0:
+                    return expr[:start] if pos == len(expr) - 1 else expr
+        return expr
+
+    def normalize(expr):
+        compact = re.sub(r"\s+", "", expr)
+        changed = True
+        while changed:
+            changed = False
+            if compact.endswith("?"):
+                compact = compact[:-1]
                 changed = True
-    trusted_checkpoint_vars = {bindings[index][0] for index in trusted_checkpoint_indices}
-    untrusted_names = {
-        name for index, (name, _) in enumerate(bindings)
-        if index not in trusted_checkpoint_indices
-    }
-    trusted_checkpoint_vars -= untrusted_names
-    return any(
-        re.search(r"Transition::Open\s*\([^)]*\b" + re.escape(name) + r"\b", content, re.DOTALL)
-        for name in trusted_checkpoint_vars
-    )
+            for method in ("clone", "as_ref", "to_path_buf", "unwrap", "expect"):
+                stripped = strip_method(compact, method)
+                if stripped != compact:
+                    compact = stripped
+                    changed = True
+            for prefix in ("Some", "PathBuf::from"):
+                if encloses_all(compact, prefix):
+                    compact = compact[len(prefix) + 1:-1]
+                    changed = True
+        return compact
+
+    def checkpoint_expr(expr):
+        compact = normalize(expr)
+        mapped_checkpoint = re.fullmatch(
+            r".*\.map\(\|[^|]*\|.*\.checkpoint(?:\.clone\(\)|\.as_ref\(\)|\.to_path_buf\(\))?\)",
+            compact,
+        ) is not None
+        return (re.fullmatch(r"recent_candidate\(.+\)", compact) is not None
+                or re.fullmatch(r".+\.checkpoint", compact) is not None
+                or mapped_checkpoint)
+
+    def visible_binding(name, pos):
+        candidates = [
+            binding for binding in bindings
+            if binding["name"] == name
+            and binding["pos"] < pos
+            and binding["scope_start"] <= pos < binding["scope_end"]
+        ]
+        return max(candidates, key=lambda binding: binding["pos"], default=None)
+
+    def binding_checkpoint_provenance(binding, seen):
+        key = (binding["pos"], binding["name"])
+        if key in seen:
+            return False
+        compact = normalize(binding["rhs"])
+        if checkpoint_expr(compact):
+            return True
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", compact):
+            source = visible_binding(compact, binding["rhs_pos"])
+            return source is not None and binding_checkpoint_provenance(source, seen | {key})
+        return False
+
+    def open_argument(pos):
+        round_depth = square_depth = brace_depth = 0
+        for end in range(pos, len(text)):
+            char = text[end]
+            if round_depth == square_depth == brace_depth == 0 and char in ",)":
+                return text[pos:end]
+            if char == "(":
+                round_depth += 1
+            elif char == "[":
+                square_depth += 1
+            elif char == "{":
+                brace_depth += 1
+            elif char == ")":
+                round_depth = max(0, round_depth - 1)
+            elif char == "]":
+                square_depth = max(0, square_depth - 1)
+            elif char == "}":
+                brace_depth = max(0, brace_depth - 1)
+        return None
+
+    for match in re.finditer(r"Transition::Open\s*\(", text):
+        argument = open_argument(match.end())
+        if argument is None:
+            continue
+        compact = normalize(argument)
+        if checkpoint_expr(compact):
+            return True
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", compact):
+            binding = visible_binding(compact, match.start())
+            if binding is not None and binding_checkpoint_provenance(binding, set()):
+                return True
+    return False
 
 
 def is_ancestor(repo, ancestor, descendant):

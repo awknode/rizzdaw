@@ -35,12 +35,13 @@ def main():
         ("existence-check-open", "let has_recovery = !recent_offers(&paths).is_empty(); s.request(Transition::Open(has_recovery), tx);", False),
         ("unrelated-unwrap-open", "let selected_original = original_project(); if let Some(path) = selected_original { s.request(Transition::Open(path), tx); }", False),
         ("shadowed-checkpoint-open", "let path = original_project(); if let Some(path) = recent_candidate(&paths) { log(path); } s.request(Transition::Open(path), tx);", False),
+        ("shadowed-checkpoint-open-inside", "let path = original_project(); if let Some(path) = recent_candidate(&paths) { s.request(Transition::Open(path), tx); }", True),
         ("tainted-shared-source-alias", "let source = original_project(); let selected = source.clone(); if let Some(source) = recent_candidate(&paths) { log(source); } s.request(Transition::Open(selected), tx);", False),
         ("transformed-checkpoint-open", "let selected = recent_candidate(&paths); let path = selected.with_file_name(\"other.rizz\"); s.request(Transition::Open(path), tx);", False),
     ]
     for name, source, expected in cases:
         expect(name, module.opens_selected_checkpoint(source) is expected)
-    print("composition-source helper fixtures: 19 passed")
+    print("composition-source helper fixtures: 20 passed")
     return 0
 
 
