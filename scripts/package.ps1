@@ -50,7 +50,37 @@ try {
             $text += "`n### $name`n`n~~~~`n$license`n~~~~`n"
         }
         [IO.File]::WriteAllText($notice, $text, $utf8)
+        # The Rune desktop is an independent workspace: cargo-about --workspace
+        # cannot see its graph, so its notices are generated separately with
+        # the clipboard-chain BSL-1.0 crates (owner-approved 2026-12-17).
+        $runeNotice = Join-Path $tmp 'THIRD_PARTY_LICENSES_RUNE.md'
+        Push-Location (Join-Path $root 'experimental/rune')
+        try {
+            # Release Engineering's reviewed generation inputs (pin 3610ffc5):
+            # rune-about.toml clarifies the workspace-inherited MIT licensing so
+            # the Anomaly attribution survives, and the matching template renders
+            # the per-crate rows the verifier requires.
+            & cargo about generate --locked --fail --output-file $runeNotice (Join-Path $root 'docs/handoff/rune-notices.hbs')
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to generate Rune third-party notices' }
+        } finally {
+            Pop-Location
+        }
+        $runeText = [IO.File]::ReadAllText($runeNotice, $utf8)
+        foreach ($crate in 'clipboard-win', 'error-code') {
+            if ($runeText -notmatch "\b$crate [0-9]") {
+                throw "Missing dependency in Rune third-party notices: $crate"
+            }
+        }
+        if ($runeText -notmatch 'Boost Software License') {
+            throw 'Rune notices missing the full BSL-1.0 license text'
+        }
         Copy-Item LICENSE-MIT,LICENSE-APACHE -Destination $tmp
+        # The independent verifier Release Engineering wrote for exactly this
+        # package layout (pin 3610ffc5): root licenses, BSL-1.0 rows and full
+        # text, and the Anomaly MIT attribution for every Rune workspace crate.
+        # Packaging fails rather than shipping notices QA cannot certify.
+        & python (Join-Path $root 'docs/handoff/check_rune_notices.py') $tmp
+        if ($LASTEXITCODE -ne 0) { throw 'Rune notices failed the independent verification checks' }
         if (!$NoticesOnly) {
             & cargo build @flags --target-dir $targetDir --release -p rizzdaw -p rizzdaw-cli
             if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
@@ -140,6 +170,11 @@ try {
             "$hash  $rel"
         }
         [IO.File]::WriteAllLines((Join-Path $tmp 'SHA256SUMS.txt'), [string[]]$rows, $utf8)
+        # License-notice compliance gate (Release Engineering's verifier, pin
+        # 3610ffc5): the staged package must carry the full BSL-1.0 text and the
+        # Anomaly-copyright Rune MIT crate rows before it may ship at all.
+        & python (Join-Path $root 'docs/handoff/check_rune_notices.py') $tmp
+        if ($LASTEXITCODE -ne 0) { throw 'Rune license notices failed verification — see check output above' }
         [IO.Directory]::Move($tmp, $dest)
         Write-Host "Output: $dest ($triple)"
     } finally {
