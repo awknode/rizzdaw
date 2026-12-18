@@ -927,6 +927,16 @@
       "bytes": 88135434,
       "evidence": [
         {
+          "label": "recipient-bound artifact transfer checker",
+          "type": "local",
+          "path": "docs/handoff/check_artifact_transfer.py"
+        },
+        {
+          "label": "wrong-receiver and changed-artifact transfer negative fixtures",
+          "type": "local",
+          "path": "docs/handoff/test_artifact_transfer.py"
+        },
+        {
           "label": "exact R4 artifact transfer and hash verification",
           "type": "local",
           "path": "docs/evidence/091-usability-r4-artifact-transfer.json"
