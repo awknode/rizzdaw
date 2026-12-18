@@ -67,6 +67,7 @@ pub struct Knob<'a> {
     caption: Option<&'a str>,
     format: Box<dyn Fn(f32) -> String + 'a>,
     exact_parser: Option<ExactParser<'a>>,
+    exact_entry_value: Option<Box<dyn Fn(f32) -> f64 + 'a>>,
     diameter: f32,
     inline: bool,
     bipolar: bool,
@@ -74,6 +75,7 @@ pub struct Knob<'a> {
     unit: Option<ParamUnit>,
     travel: Option<[f32; 3]>,
     enabled: bool,
+    step_size: Option<f32>,
 }
 
 impl<'a> Knob<'a> {
@@ -88,6 +90,7 @@ impl<'a> Knob<'a> {
             caption: None,
             format: Box::new(|v| format!("{v:.2}")),
             exact_parser: None,
+            exact_entry_value: None,
             diameter: 40.0,
             inline: false,
             bipolar: false,
@@ -95,6 +98,7 @@ impl<'a> Knob<'a> {
             unit: None,
             travel: None,
             enabled: true,
+            step_size: None,
         }
     }
     /// Restrict typed suffixes to the value's dimension.
@@ -128,6 +132,12 @@ impl<'a> Knob<'a> {
         self.exact_parser = Some(Box::new(f));
         self
     }
+    /// Convert the knob's internal value to the physical text shown when exact
+    /// entry opens. The parser still returns internal units.
+    pub fn exact_entry_value(mut self, f: impl Fn(f32) -> f64 + 'a) -> Self {
+        self.exact_entry_value = Some(Box::new(f));
+        self
+    }
     /// Knob diameter in points.
     pub fn diameter(mut self, d: f32) -> Self {
         self.diameter = d;
@@ -147,6 +157,12 @@ impl<'a> Knob<'a> {
     /// Double-click behaviour.
     pub fn double_click(mut self, d: DoubleClick) -> Self {
         self.double_click = d;
+        self
+    }
+    /// Coarse keyboard, wheel and accessibility increment in value units.
+    /// Shift-arrow input uses one tenth of this step.
+    pub fn step_size(mut self, step: f32) -> Self {
+        self.step_size = step.is_finite().then(|| step.abs().max(f32::EPSILON));
         self
     }
     /// Enables or disables the knob.
@@ -191,8 +207,14 @@ impl Widget for Knob<'_> {
         let (rect, mut response) = ui.allocate_exact_size(size, sense);
         let id = response.id;
         let (lo, hi) = (*self.range.start(), *self.range.end());
+        let exact_value = |value: f32| {
+            self.exact_entry_value
+                .as_ref()
+                .map_or(f64::from(value), |to_text| to_text(value))
+        };
         let old = *self.value;
         let span = (hi - lo).max(f32::EPSILON);
+        let step = self.step_size.unwrap_or(span / 50.).min(span);
         let readout_rect = if self.inline {
             Rect::from_center_size(
                 rect.right_center() - Vec2::new(16.0, 0.0),
@@ -226,7 +248,7 @@ impl Widget for Knob<'_> {
             if response.double_clicked() && self.double_click == DoubleClick::Reset {
                 *self.value = self.default;
             } else if response.double_clicked() || (response.clicked() && ctrl) {
-                begin_exact_entry(ui, id, f64::from(*self.value), 6);
+                begin_exact_entry(ui, id, exact_value(*self.value), 6);
                 ui.ctx().request_repaint();
             } else if response.dragged() {
                 *self.value += drag_step(
@@ -235,24 +257,34 @@ impl Widget for Knob<'_> {
                     ui.input(|i| i.modifiers.shift),
                 );
             } else {
-                *self.value += wheel(ui, &response) * span / 50.;
+                *self.value += wheel(ui, &response) * step;
             }
             if response.has_focus() {
                 super::lock_arrows(ui, id);
                 ui.input(|i| {
-                    let step = span / 50.0;
-                    if i.key_pressed(Key::ArrowUp) || i.key_pressed(Key::ArrowRight) {
-                        *self.value += step;
+                    let key_step = if self.step_size.is_some() && i.modifiers.shift {
+                        step * 0.1
+                    } else {
+                        step
+                    };
+                    let reserve_for_host =
+                        self.step_size.is_some() && (i.modifiers.command || i.modifiers.ctrl);
+                    if !reserve_for_host
+                        && (i.key_pressed(Key::ArrowUp) || i.key_pressed(Key::ArrowRight))
+                    {
+                        *self.value += key_step;
                     }
-                    if i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowLeft) {
-                        *self.value -= step;
+                    if !reserve_for_host
+                        && (i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowLeft))
+                    {
+                        *self.value -= key_step;
                     }
                     if i.key_pressed(Key::Home) {
                         *self.value = self.default;
                     }
                 });
                 if ui.input(|i| i.key_pressed(Key::Enter)) {
-                    begin_exact_entry(ui, id, f64::from(*self.value), 6);
+                    begin_exact_entry(ui, id, exact_value(*self.value), 6);
                 }
             }
             response = response.on_hover_cursor(CursorIcon::ResizeVertical);
@@ -273,7 +305,7 @@ impl Widget for Knob<'_> {
         ui.ctx().accesskit_node_builder(response.id, |builder| {
             builder.set_min_numeric_value(f64::from(lo));
             builder.set_max_numeric_value(f64::from(hi));
-            builder.set_numeric_value_step(f64::from(span / 50.));
+            builder.set_numeric_value_step(f64::from(step));
         });
 
         if self.inline || self.caption.is_some() {

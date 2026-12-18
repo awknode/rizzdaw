@@ -365,16 +365,25 @@ impl Editor {
             match d.taper {
                 Taper::Linear | Taper::Log => {
                     let performance = mapping.filter(|m| m.performance_max().is_some());
-                    let (min, max) = performance
-                        .and_then(Mapping::performance_max)
-                        .map_or((d.min, d.max), |max| (0., max));
-                    let Some(value) = draft.plain(key) else {
+                    let performance_max = performance.and_then(Mapping::performance_max);
+                    let Some(control) = forge_control::ScalarControl::bind(draft, key) else {
                         ui.colored_label(theme::WARNING, format!("{caption}: no route"));
                         return;
                     };
-                    // Pre-clamp just the display: Knob marks a clamp as a change.
-                    // Opening a preset must never emit a Shaper gesture.
-                    let mut x = (value as f32).clamp(min, max);
+                    // Knob travel is always the canonical normalized domain. Performance
+                    // mappings use their documented narrower span; patch controls use the
+                    // descriptor's full normalized wire domain, including log tapers.
+                    let mut x = if let Some(max) = performance_max {
+                        control.plain().unwrap_or_default() / f64::from(max)
+                    } else {
+                        control.normalized()
+                    }
+                    .clamp(0., 1.) as f32;
+                    let default = if let Some(max) = performance_max {
+                        (d.default / max).clamp(0., 1.)
+                    } else {
+                        forge_control::default_position(d) as f32
+                    };
                     let unit = match d.unit {
                         "Hz" => ParamUnit::Hz,
                         "dB" => ParamUnit::Db,
@@ -382,22 +391,41 @@ impl Editor {
                         _ => ParamUnit::None,
                     };
                     let response = ui.add(
-                        Knob::new(&mut x, min..=max, &label)
+                        Knob::new(&mut x, 0.0..=1.0, &label)
                             .caption(caption)
                             .diameter(diameter)
-                            .default_value(d.default)
+                            .default_value(default)
+                            .step_size(control.normalized_step() as f32)
                             .unit(unit)
-                            .bipolar(min < 0.)
-                            .exact_parser(move |text| {
-                                forge_control::parse(d, text)
-                                    .ok()?
-                                    .as_f64()
-                                    .and_then(|wire| d.denormalize(wire))
+                            .bipolar(d.min < 0.)
+                            .exact_entry_value(move |v| {
+                                if let Some(max) = performance_max {
+                                    f64::from(v) * f64::from(max)
+                                } else {
+                                    d.denormalize(f64::from(v)).unwrap_or_default()
+                                }
                             })
-                            .format(|v| match d.unit {
-                                "Hz" => format!("{v:.0} Hz"),
-                                "r" => format!("{v:.3}"),
-                                u => format!("{v:.2} {u}"),
+                            .exact_parser(move |text| {
+                                let wire = forge_control::parse(d, text).ok()?;
+                                if let Some(max) = performance_max {
+                                    wire.as_f64()
+                                        .and_then(|wire| d.denormalize(wire))
+                                        .map(|plain| plain / f64::from(max))
+                                } else {
+                                    forge_control::position(d, &wire)
+                                }
+                            })
+                            .format(move |v| {
+                                let wire = if let Some(max) = performance_max {
+                                    let plain = f64::from(v) * f64::from(max);
+                                    d.normalize(plain)
+                                        .map(|x| forge_control::wire(d, x))
+                                } else {
+                                    Some(forge_control::wire(d, f64::from(v)))
+                                };
+                                wire.map_or_else(|| format!("{v:.2}"), |wire| {
+                                    forge_control::readout(d, &wire)
+                                })
                             }),
                     );
                     let detail = match (key, mapping.map(|m| m.label.as_str())) {
@@ -407,8 +435,13 @@ impl Editor {
                     };
                     if describe(response, &label, &registry_help(key, detail)).changed() {
                         self.error = match performance {
-                            Some(m) => draft.performance(m, x.into()),
-                            None => draft.set_plain(key, x.into()),
+                            Some(m) => {
+                                let max = f64::from(m.performance_max().unwrap_or_default());
+                                draft.performance(m, f64::from(x) * max)
+                            }
+                            None => control
+                                .apply(draft, forge_control::Gesture::SetPosition(f64::from(x)))
+                                .map(|_| ()),
                         }
                         .err();
                     }

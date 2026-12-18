@@ -5,6 +5,7 @@ use egui_kittest::{
     kittest::{NodeT, Queryable},
 };
 use rizz_core::{DeviceId, TrackId};
+use rizz_dsp::forge::params;
 
 #[test]
 fn forge_editor_pages_1280x720() {
@@ -409,7 +410,7 @@ fn full_bank_search_and_page_switches_keep_controls_reachable() {
         let macro_node = h.get_by_label("Macro 8 · macro8").accesskit_node();
         assert_eq!(macro_node.min_numeric_value(), Some(0.));
         assert_eq!(macro_node.max_numeric_value(), Some(1.));
-        assert!((macro_node.numeric_value_step().unwrap() - 0.02).abs() < 1e-6);
+        assert!((macro_node.numeric_value_step().unwrap() - 0.01).abs() < 1e-6);
         h.get_by_label("Find preset").click();
         h.run_steps(2);
         h.event(egui::Event::Text("study 128".into()));
@@ -671,6 +672,73 @@ fn oscillators_page_exposes_voice_and_routing_controls() {
     ] {
         assert_eq!(h.query_all_by_label(label).count(), 1, "{label}");
     }
+}
+
+#[test]
+fn detailed_filter_knob_uses_canonical_normalized_contract() {
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 900.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Filter,
+                    ..Editor::default()
+                },
+                fixture(),
+            ),
+        );
+    h.run_steps(4);
+    let label = "Cutoff · filter1.cutoff";
+    let node = h.get_by_label(label).accesskit_node();
+    assert_eq!(node.min_numeric_value(), Some(0.));
+    assert_eq!(node.max_numeric_value(), Some(1.));
+    assert!((node.numeric_value_step().unwrap() - 0.01).abs() < 1e-6);
+
+    h.get_by_label(label).focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    let wire = h.state().1.patch()["set"]["filter1.cutoff"]
+        .as_f64()
+        .unwrap();
+    assert!((wire - 0.544).abs() < 1e-6, "coarse wire: {wire}");
+
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowRight);
+    h.run_steps(3);
+    let wire = h.state().1.patch()["set"]["filter1.cutoff"]
+        .as_f64()
+        .unwrap();
+    assert!((wire - 0.545).abs() < 1e-6, "fine wire: {wire}");
+
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::ArrowRight);
+    h.run_steps(3);
+    let wire = h.state().1.patch()["set"]["filter1.cutoff"]
+        .as_f64()
+        .unwrap();
+    assert!((wire - 0.545).abs() < 1e-6, "host-reserved wire: {wire}");
+
+    h.get_by_label(label)
+        .click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("1.25 kHz".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    let descriptor = params::V1::get("filter1.cutoff").unwrap();
+    let expected = descriptor.normalize(1250.).unwrap();
+    let wire = h.state().1.patch()["set"]["filter1.cutoff"]
+        .as_f64()
+        .unwrap();
+    assert!(
+        (wire - expected).abs() < 1e-6,
+        "typed wire: {wire}, expected {expected}"
+    );
 }
 
 #[test]
