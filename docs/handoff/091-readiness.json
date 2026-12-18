@@ -3384,14 +3384,14 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
           },
           {
-            "label": "independent Linux package preflight at 94af53a6",
+            "label": "independent Linux reproducible package preflight at d2b11bab",
             "type": "local",
-            "path": "docs/evidence/forge-package-preflight-94af53a6.json"
+            "path": "docs/evidence/forge-package-preflight-d2b11bab.json"
           },
           {
-            "label": "standalone Forge package/matrix validation at 94af53a6",
+            "label": "standalone Forge package/matrix validation at d2b11bab",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-94af53a6.json"
+            "path": "docs/evidence/forge-package-check-d2b11bab.json"
           }
         ]
       },
@@ -3432,7 +3432,7 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "native Windows MSVC native-view pass at superseded pin 52c21a12; exact 94af53a6 Windows validation remains pending",
+            "label": "native Windows MSVC native-view pass at superseded pin 52c21a12; exact d2b11bab Windows validation remains pending",
             "type": "reported",
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7831571220"
           }
@@ -3456,9 +3456,9 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "plugin Linux review-corrected queue-program evidence at 94af53a6",
+            "label": "plugin Linux deterministic packaging evidence at d2b11bab",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7832480585"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7832795502"
           }
         ]
       },
@@ -3480,9 +3480,9 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/fb6638705d4abb16f6aa50668c73f6fef87a1f18/docs/forge-plugin-integration.md"
           },
           {
-            "label": "plugin Linux review-corrected queue-program evidence at 94af53a6",
+            "label": "plugin Linux deterministic packaging evidence at d2b11bab",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7832480585"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7832795502"
           }
         ]
       },
@@ -3499,14 +3499,14 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
           },
           {
-            "label": "independent Linux package preflight at 94af53a6",
+            "label": "independent Linux reproducible package preflight at d2b11bab",
             "type": "local",
-            "path": "docs/evidence/forge-package-preflight-94af53a6.json"
+            "path": "docs/evidence/forge-package-preflight-d2b11bab.json"
           },
           {
-            "label": "standalone Forge package/matrix validation at 94af53a6",
+            "label": "standalone Forge package/matrix validation at d2b11bab",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-94af53a6.json"
+            "path": "docs/evidence/forge-package-check-d2b11bab.json"
           }
         ]
       },
@@ -3533,9 +3533,9 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "plugin Linux review-corrected queue-program evidence at 94af53a6",
+            "label": "plugin Linux deterministic packaging evidence at d2b11bab",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7832480585"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7832795502"
           }
         ]
       },
@@ -3547,14 +3547,14 @@
         "owner": "Windows integrator",
         "evidence": [
           {
-            "label": "independent Linux package preflight at 94af53a6",
+            "label": "independent Linux reproducible package preflight at d2b11bab",
             "type": "local",
-            "path": "docs/evidence/forge-package-preflight-94af53a6.json"
+            "path": "docs/evidence/forge-package-preflight-d2b11bab.json"
           },
           {
-            "label": "standalone Forge package/matrix validation at 94af53a6",
+            "label": "standalone Forge package/matrix validation at d2b11bab",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-94af53a6.json"
+            "path": "docs/evidence/forge-package-check-d2b11bab.json"
           }
         ]
       }
