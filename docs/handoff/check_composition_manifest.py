@@ -22,8 +22,8 @@ HEX64 = re.compile(r"^[0-9a-f]{64}$")
 EXPECTED_INPUT_PINS = {
     "rc3-base": ("ade891149c697030cdfde09803f814e01df3aea9", "0791f229611c7080d7b42bb38e301d26bf5cb711"),
     "rc4-notices": ("5d9d135c8208e25f34d82620c402f4c2a929adff", "089fcb7ad8bb5225a3ac34dfc68b35344a802374"),
-    "audio-default": ("3e601ccdd32655072dbadeec56d13bb061024ccd", "7bd8e36341d3fdfeb8171c49b8b2b753ff2f5e65"),
-    "template-location": ("7fa3a32ea377890267934d8a916f73958790ff7b", "ce76f1520e13aa51c26e84968afd70d31949e78c"),
+    "audio-default": ("443e20fd214403cba4f31fed530755ca6edb4dae", "5a85b7e813952aab7c45c6b9e011b80bb1857eef"),
+    "template-location": ("dbef78e2648715077db70e86d5e25525b2e9f67b", "de43f42588433b22e4ded63c35d5483a8f420d6e"),
     "ui-zoom": ("cd13478def4e20f13527809556d20b49c7e7984e", "bdbd2bea4c418d1d24c8b4c1282fbf6e8bcd3903"),
 }
 EXPECTED_INPUTS = {
@@ -283,6 +283,7 @@ def main():
         "f575e12fe06ee34df38252339dd1d4b58cb2d3eb",
         "425b0ebe62ee28ac8bdd82cbe0e2676ab9862b4d",
         "7fa3a32ea377890267934d8a916f73958790ff7b",
+        "dbef78e2648715077db70e86d5e25525b2e9f67b",
     }
     events_ok = events_ok and expected_template_events <= template_event_revisions
     ok &= add(checks, "integration-events-ancestry-distinct", events_ok,

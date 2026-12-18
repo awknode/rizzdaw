@@ -20,8 +20,8 @@ def valid_manifest():
             "rc3-base": ("ade891149c697030cdfde09803f814e01df3aea9", "0791f229611c7080d7b42bb38e301d26bf5cb711"),
             "rc4-notices": ("5d9d135c8208e25f34d82620c402f4c2a929adff", "089fcb7ad8bb5225a3ac34dfc68b35344a802374"),
             "usability-input": ("1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222"),
-            "audio-default": ("3e601ccdd32655072dbadeec56d13bb061024ccd", "7bd8e36341d3fdfeb8171c49b8b2b753ff2f5e65"),
-            "template-location": ("7fa3a32ea377890267934d8a916f73958790ff7b", "ce76f1520e13aa51c26e84968afd70d31949e78c"),
+            "audio-default": ("443e20fd214403cba4f31fed530755ca6edb4dae", "5a85b7e813952aab7c45c6b9e011b80bb1857eef"),
+            "template-location": ("dbef78e2648715077db70e86d5e25525b2e9f67b", "de43f42588433b22e4ded63c35d5483a8f420d6e"),
             "ui-zoom": ("cd13478def4e20f13527809556d20b49c7e7984e", "bdbd2bea4c418d1d24c8b4c1282fbf6e8bcd3903"),
         }[ident]
         inputs.append({
@@ -59,7 +59,8 @@ def valid_manifest():
             "integration_events": [
                 {"input_id": "template-location", "revision": "f575e12fe06ee34df38252339dd1d4b58cb2d3eb", "action": "initial merge", "evidence": "probe declaration"},
                 {"input_id": "template-location", "revision": "425b0ebe62ee28ac8bdd82cbe0e2676ab9862b4d", "action": "in-place-save test restoration", "evidence": "probe declaration"},
-                {"input_id": "template-location", "revision": "7fa3a32ea377890267934d8a916f73958790ff7b", "action": "corrected input tip merge", "evidence": "probe declaration"},
+                {"input_id": "template-location", "revision": "7fa3a32ea377890267934d8a916f73958790ff7b", "action": "restored regression-test input merge", "evidence": "probe declaration"},
+                {"input_id": "template-location", "revision": "dbef78e2648715077db70e86d5e25525b2e9f67b", "action": "corrected input tip merge", "evidence": "probe declaration"},
             ],
             "lockfiles_changed": False,
             "dependency_manifests_changed": False,
@@ -163,6 +164,12 @@ def main():
         expect("integration-events-required", result.returncode == 1 and "integration-events-ancestry-distinct" in failed, result.stdout + result.stderr)
 
         invalid = valid_manifest()
+        invalid["composition"]["integration_events"] = [row for row in invalid["composition"]["integration_events"] if row["revision"] != "dbef78e2648715077db70e86d5e25525b2e9f67b"]
+        result, report = run(invalid, tmp, "missing-corrected-template-event")
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("corrected-template-event-required", result.returncode == 1 and "integration-events-ancestry-distinct" in failed, result.stdout + result.stderr)
+
+        invalid = valid_manifest()
         invalid["inputs"][1]["path_effects"] = []
         result, report = run(invalid, tmp, "missing-notice-path-effects")
         failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
@@ -238,7 +245,7 @@ def main():
         expect("substituted-artifact-sha-rejected", result.returncode == 1 and "artifact-sha256-match" in failed, result.stdout + result.stderr)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("composition-manifest fixtures: 23 passed")
+    print("composition-manifest fixtures: 24 passed")
     return 0
 
 

@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-18T11:19:48Z",
+    "generated_utc": "2026-12-18T11:27:57Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": null,
@@ -511,12 +511,22 @@
       "status": "in_progress",
       "owner": "Windows Verification Agent / Windows integrator",
       "branch_revision": "task/091x-usability-r4 \u00b7 f92979da49343cd9c739439d4b2fa7e89d178b4a",
-      "include_decision": "Exact intended usability successor input. Independent Linux static/source review confirms integrated selected-checkpoint flow and acceptance-control coverage, but this is not runtime acceptance: do not fold into final composition until Windows QA independently accepts the exact artifact/source.",
+      "include_decision": "Exact intended usability successor input plus declared evaluation artifact `rizzdaw-0.9.1-eval-usability-r4.zip` SHA-256 `a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978`. Independent Linux static/source review confirms integrated selected-checkpoint flow and acceptance-control coverage, but this is not runtime acceptance: do not fold into final composition until Windows QA independently closes the exact artifact/source acceptance matrix and outstanding physical-evaluation adjudications.",
       "evidence": [
         {
           "label": "R4 exact-pin static source review",
           "type": "local",
           "path": "docs/evidence/091-usability-r4-f929-source-review.json"
+        },
+        {
+          "label": "R4 evaluation input declaration",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7833102746"
+        },
+        {
+          "label": "R4 packaged physical evaluation with open adjudications",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7838243124"
         },
         {
           "label": "Windows QA r4 acceptance matrix",
@@ -530,9 +540,14 @@
       "title": "Post-R2 silent-boot audio default correction",
       "status": "pending",
       "owner": "Windows integrator / owner",
-      "branch_revision": "task/091x-audio-default \u00b7 3e601ccdd32655072dbadeec56d13bb061024ccd",
-      "include_decision": "Owner-directed post-R2 input identified for possible combined RC4 composition after R3 acceptance; exact conflict resolution, composition manifest and evidence reuse/invalidation remain pending",
+      "branch_revision": "task/091x-audio-default \u00b7 443e20fd214403cba4f31fed530755ca6edb4dae",
+      "include_decision": "Required owner-directed post-R2 input at corrected pin 443e20fd; supersedes 3e601ccd after fallback warning spacing correction. Exact conflict resolution, composition manifest and evidence reuse/invalidation remain pending.",
       "evidence": [
+        {
+          "label": "pre-combination corrected input declaration",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7832636207"
+        },
         {
           "label": "Linux composition review",
           "type": "reported",
@@ -545,9 +560,14 @@
       "title": "Post-R2 template-location correction",
       "status": "in_progress",
       "owner": "Windows integrator / owner",
-      "branch_revision": "task/091x-template-location \u00b7 7fa3a32ea377890267934d8a916f73958790ff7b",
-      "include_decision": "Required owner-directed post-R2 input at corrected pin 7fa3a32e; supersedes f575e12f because that pin silently disabled the in-place-save regression test. Combined gate must explicitly run open_adopts_save_target_and_saves_in_place and distinguish integration events/order from ancestry.",
+      "branch_revision": "task/091x-template-location \u00b7 dbef78e2648715077db70e86d5e25525b2e9f67b",
+      "include_decision": "Required owner-directed post-R2 input at corrected pin dbef78e2; supersedes 7fa3a32e after realistic raw-path fixture correction and f575e12f because that pin silently disabled the in-place-save regression test. Combined gate must explicitly run open_adopts_save_target_and_saves_in_place and distinguish integration events/order from ancestry.",
       "evidence": [
+        {
+          "label": "pre-combination corrected input declaration",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7832636207"
+        },
         {
           "label": "Linux composition review",
           "type": "reported",
@@ -1781,6 +1801,16 @@
           "path": "docs/evidence/091-usability-r4-f929-source-review.json"
         },
         {
+          "label": "R4 packaged physical evaluation with open adjudications",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7838243124"
+        },
+        {
+          "label": "R4 evaluation input declaration",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7833102746"
+        },
+        {
           "label": "R3 replacement reconciliation",
           "type": "local",
           "path": "docs/evidence/091-rc4-replacement-r3-reconciliation.json"
@@ -1811,7 +1841,7 @@
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7831122737"
         }
       ],
-      "notes": "Exact R4 pin f92979da/tree f49b1438 now exists and passes Linux static/source review; production restored-content and interactive/native QA remain decisive and pending."
+      "notes": "Exact R4 pin f92979da/tree f49b1438 and evaluation artifact a66f8393 exist; Linux static/source review passes. Physical evaluation confirms crash-card presence and many journey rows but recovery-card click-through remains incomplete, and boot-audio/project-location/UIA/questions require composition-scope adjudication; production restored-content and formal native QA remain decisive and pending."
     },
     {
       "id": "verify-final-composition-manifest",
@@ -2857,7 +2887,7 @@
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows Verification Agent / Windows integrator",
-      "impact": "R2 and R3 remain rejected historical inputs. Exact R4 f92979da/tree f49b1438 now exists and its integrated selected-checkpoint/static control shape passes Linux source review, but production restored-content, competing-project, stale/negative, chooser, save-continuity, worker and interactive evidence remains pending.",
+      "impact": "R2 and R3 remain rejected historical inputs. Exact R4 f92979da/tree f49b1438 and evaluation artifact a66f8393 exist; Linux static/source review passes selected-checkpoint/control shape. Physical evaluation confirms crash-card presence but not click-through activation, while boot-audio persistence, new-project placement, UIA exposure and cosmetic scaling findings require owner/integrator adjudication or composition-input verification before acceptance.",
       "recommended_resolution": "Windows QA applies PR #2 comment 7831122737 to exact R4 f92979da or successor artifact/source: production restore with distinguishing content and unchanged original bytes, reversed two-pass competing-project selection, explicit generation-vs-mtime ordering, malformed/torn/stale/wrong-project/future-generation/alias/equal-source controls, identifying keyboard-accessible non-overlapping chooser, guarded post-recovery Save/Save As/reopen continuity, nonblocking session-isolated worker refresh, cancellation/failure negative controls and focused regression reuse or exact delta justification",
       "required_verification": "Exact independently accepted R4/successor pin plus runtime evidence; only then can the integrator fold it into the combined RC4 composition. The final verifier must bind that pin through --expected-usability-input",
       "evidence": [
@@ -2865,6 +2895,16 @@
           "label": "R4 exact-pin static source review",
           "type": "local",
           "path": "docs/evidence/091-usability-r4-f929-source-review.json"
+        },
+        {
+          "label": "R4 packaged physical evaluation with open adjudications",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7838243124"
+        },
+        {
+          "label": "R4 evaluation input declaration",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7833102746"
         },
         {
           "label": "direct owner release decisions",

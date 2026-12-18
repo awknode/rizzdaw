@@ -21,8 +21,8 @@ EXPECTED_INPUTS = {
     "rc3-base": "ade891149c697030cdfde09803f814e01df3aea9",
     "rc4-notices": "5d9d135c8208e25f34d82620c402f4c2a929adff",
     "usability-input": "",
-    "audio-default": "3e601ccdd32655072dbadeec56d13bb061024ccd",
-    "template-location": "7fa3a32ea377890267934d8a916f73958790ff7b",
+    "audio-default": "443e20fd214403cba4f31fed530755ca6edb4dae",
+    "template-location": "dbef78e2648715077db70e86d5e25525b2e9f67b",
     "ui-zoom": "cd13478def4e20f13527809556d20b49c7e7984e",
 }
 REQUIRED_TEST = "open_adopts_save_target_and_saves_in_place"
