@@ -324,15 +324,6 @@ fn bank(d: &Draft) -> Vec<Preset> {
                 name,
                 patch,
                 mappings: mappings(),
-                metadata: if n == 3 {
-                    crate::vm::forge::PresetMetadata {
-                        genre: "dubstep".into(),
-                        character: "vowel".into(),
-                        ..crate::vm::forge::PresetMetadata::default()
-                    }
-                } else {
-                    crate::vm::forge::PresetMetadata::default()
-                },
             }
         })
         .collect()
@@ -805,7 +796,15 @@ fn enter_previews_first_preset_match() {
 #[test]
 fn preset_search_matches_metadata_tokens() {
     let draft = fixture();
-    let presets = bank(&draft);
+    let presets = {
+        let factory = rizz_dsp::forge::presets::find("Deep Diction").unwrap();
+        vec![Preset {
+            name: factory.name.into(),
+            patch: serde_json::from_str(&factory.patch_json()).unwrap(),
+            mappings: vec![],
+        }]
+    };
+
     let waveform = [0., 1., -1., 0.];
     let mut h = Harness::builder()
         .with_size(vec2(760., 1100.))
@@ -831,7 +830,7 @@ fn preset_search_matches_metadata_tokens() {
     h.run_steps(2);
     h.key_press(egui::Key::Enter);
     h.run_steps(3);
-    assert_eq!(h.state().1.name(), "Study 003");
+    assert_eq!(h.state().1.name(), "Deep Diction");
 }
 
 #[test]

@@ -21,51 +21,41 @@ pub struct Mapping {
     pub key: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PresetMetadata {
-    pub bank: String,
-    pub genre: String,
-    pub character: String,
-    pub tags: Vec<String>,
-    pub key_range: Option<[u8; 2]>,
-}
-
-impl PresetMetadata {
-    pub fn from_factory(preset: &rizz_dsp::forge::presets::Preset) -> Self {
-        Self {
-            bank: preset.bank.into(),
-            genre: preset.genre.into(),
-            character: preset.character.into(),
-            tags: preset.tags.iter().map(|tag| (*tag).into()).collect(),
-            key_range: Some(preset.key_range),
-        }
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct Preset {
     pub name: String,
     pub patch: Value,
     pub mappings: Vec<Mapping>,
-    pub metadata: PresetMetadata,
 }
 
 impl Preset {
-    /// Case-insensitive token search across the preset name and consumer-supplied
-    /// metadata. Every whitespace-separated token must match at least one field.
+    /// Case-insensitive token search across the preset name and canonical
+    /// factory metadata when the name belongs to the factory library. Every
+    /// whitespace-separated token must match at least one field.
     pub fn matches_query(&self, query: &str) -> bool {
         let query = query.trim().to_lowercase();
         if query.is_empty() {
             return true;
         }
-        let contains = |text: &str, token: &str| text.to_lowercase().contains(token);
-        query.split_whitespace().all(|token| {
-            contains(&self.name, token)
-                || contains(&self.metadata.bank, token)
-                || contains(&self.metadata.genre, token)
-                || contains(&self.metadata.character, token)
-                || self.metadata.tags.iter().any(|tag| contains(tag, token))
-        })
+        fn push_lower(out: &mut String, text: &str) {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.extend(text.chars().flat_map(char::to_lowercase));
+        }
+        let mut haystack = String::new();
+        push_lower(&mut haystack, &self.name);
+        if let Some(factory) = rizz_dsp::forge::presets::find(&self.name) {
+            push_lower(&mut haystack, factory.bank);
+            push_lower(&mut haystack, factory.genre);
+            push_lower(&mut haystack, factory.character);
+            for tag in factory.tags {
+                push_lower(&mut haystack, tag);
+            }
+        }
+        query
+            .split_whitespace()
+            .all(|token| haystack.contains(token))
     }
 }
 

@@ -8,7 +8,6 @@ fn factory_pattern_removal_survives_reexpansion() {
         name: "Bass · Orbit".into(),
         patch: json!({"version":1,"preset":"Orbit","set":{"lfo1.pattern":pattern,"lfo2.pattern":pattern,"lfo1.sync":"1/8"}}),
         mappings: vec![],
-        metadata: PresetMetadata::default(),
     };
     for rate in ["1/4", "1/8", "1/8T", "1/16"] {
         draft.select(&preset).unwrap();
@@ -37,7 +36,6 @@ fn preset_query_matches_factory_metadata_tokens() {
         name: factory.name.into(),
         patch: serde_json::from_str(&factory.patch_json()).unwrap(),
         mappings: vec![],
-        metadata: PresetMetadata::from_factory(factory),
     };
     assert!(preset.matches_query(""));
     assert!(preset.matches_query("deep"));
@@ -85,7 +83,6 @@ fn performance_ranges_are_distinct_from_registry_and_grit_is_explicit() {
         name: "Orbit".into(),
         patch,
         mappings: vec![],
-        metadata: PresetMetadata::default(),
     })
     .unwrap();
     assert_eq!(d.request().unwrap().grit, None);
@@ -300,7 +297,6 @@ fn simple_is_local_and_target_bound() {
             label: "Wobble Rate".into(),
             key: "lfo1.sync".into(),
         }],
-        metadata: PresetMetadata::default(),
     })
     .unwrap();
     let k = d.mappings(&[])[0].key.clone();
