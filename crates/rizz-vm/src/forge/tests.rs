@@ -233,6 +233,22 @@ fn rate_pattern_editor_preserves_canonical_shape_and_bounds() {
 }
 
 #[test]
+fn rate_pattern_phase_toggle_roundtrip_preserves_mode_representation() {
+    use crate::forge::modulation::RatePatternEdit;
+
+    let steps = json!([{"length":"1/2","rate":"1/4"}]);
+    for initial in [
+        json!({"mode":"reset","steps":steps.clone()}),
+        json!({"steps":steps}),
+    ] {
+        let mut pattern = RatePatternEdit::from_value(initial.clone()).unwrap();
+        pattern.set_continuous(true);
+        pattern.set_continuous(false);
+        assert_eq!(pattern.value(), &initial);
+    }
+}
+
+#[test]
 fn matrix_route_helpers_share_canonical_topology_edits() {
     use crate::forge::modulation::RouteField;
 

@@ -132,7 +132,10 @@ impl Draft {
 /// draft; this type only centralizes the musical defaults, bounds and choice
 /// ordering so host UIs do not duplicate raw object manipulation.
 #[derive(Clone, Debug, PartialEq)]
-pub struct RatePatternEdit(Value);
+pub struct RatePatternEdit {
+    value: Value,
+    explicit_reset: bool,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RatePatternStep<'a> {
@@ -150,25 +153,33 @@ impl RatePatternEdit {
             .iter()
             .map(|rate| json!({"length":"1/2","rate":rate}))
             .collect();
-        Self(json!({"steps": steps}))
+        Self {
+            value: json!({"steps": steps}),
+            explicit_reset: false,
+        }
     }
 
     pub fn from_value(value: Value) -> Result<Self, String> {
-        pattern_valid(&value)
-            .then_some(Self(value))
-            .ok_or_else(|| "Invalid rate pattern".into())
+        if !pattern_valid(&value) {
+            return Err("Invalid rate pattern".into());
+        }
+        let explicit_reset = value.get("mode").and_then(Value::as_str) == Some("reset");
+        Ok(Self {
+            value,
+            explicit_reset,
+        })
     }
 
     pub fn value(&self) -> &Value {
-        &self.0
+        &self.value
     }
 
     pub fn into_value(self) -> Value {
-        self.0
+        self.value
     }
 
     pub fn mode(&self) -> &str {
-        self.0
+        self.value
             .get("mode")
             .and_then(Value::as_str)
             .unwrap_or("reset")
@@ -176,8 +187,10 @@ impl RatePatternEdit {
 
     pub fn set_continuous(&mut self, continuous: bool) {
         if continuous {
-            self.0["mode"] = json!("continuous");
-        } else if let Some(object) = self.0.as_object_mut() {
+            self.value["mode"] = json!("continuous");
+        } else if self.explicit_reset {
+            self.value["mode"] = json!("reset");
+        } else if let Some(object) = self.value.as_object_mut() {
             object.remove("mode");
         }
     }
@@ -187,7 +200,7 @@ impl RatePatternEdit {
     }
 
     pub fn len(&self) -> usize {
-        self.0["steps"].as_array().map_or(0, Vec::len)
+        self.value["steps"].as_array().map_or(0, Vec::len)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -195,7 +208,7 @@ impl RatePatternEdit {
     }
 
     pub fn step(&self, index: usize) -> Option<RatePatternStep<'_>> {
-        let step = self.0["steps"].as_array()?.get(index)?;
+        let step = self.value["steps"].as_array()?.get(index)?;
         Some(RatePatternStep {
             length: step["length"].as_str()?,
             rate: step["rate"].as_str()?,
@@ -203,7 +216,7 @@ impl RatePatternEdit {
     }
 
     fn step_mut(&mut self, index: usize) -> Result<&mut Value, String> {
-        self.0
+        self.value
             .get_mut("steps")
             .and_then(Value::as_array_mut)
             .and_then(|steps| steps.get_mut(index))
@@ -241,7 +254,7 @@ impl RatePatternEdit {
 
     pub fn add_step(&mut self) -> Result<(), String> {
         let steps = self
-            .0
+            .value
             .get_mut("steps")
             .and_then(Value::as_array_mut)
             .ok_or("Invalid rate pattern")?;
@@ -259,7 +272,7 @@ impl RatePatternEdit {
     /// caller should clear the patch key instead of storing an empty object.
     pub fn remove_step(&mut self, index: usize) -> Result<bool, String> {
         let steps = self
-            .0
+            .value
             .get_mut("steps")
             .and_then(Value::as_array_mut)
             .ok_or("Invalid rate pattern")?;
