@@ -1,5 +1,5 @@
 use super::*;
-use crate::controller::same_c_string;
+use crate::{controller::same_c_string, scalar::HeadlessScalarAdapter};
 use std::thread::ThreadId;
 
 const DEFAULT_WIDTH: i32 = 640;
@@ -18,42 +18,32 @@ fn default_rect() -> ViewRect {
     }
 }
 
-#[derive(Clone, Copy)]
-struct EditorGesture {
-    index: usize,
-    baseline: f64,
-    revision: u64,
-}
-
 struct EditorViewState {
     attached: bool,
     parent: usize,
     frame: Option<ComPtr<IPlugFrame>>,
     size: ViewRect,
-    gesture: Option<EditorGesture>,
 }
 
 /// Recording host/editor embedding shim. This is deliberately not exposed
-/// through `createView` until the Interface `rizz-vm` control implementation is
-/// available in a consumer integration pin; tests drive it as the consumer side
-/// of the agreed shared scalar contract.
+/// through `createView` before native view integration; tests drive it as the
+/// consumer side of the shared `rizz-vm` scalar contract.
 pub(crate) struct EditorView {
-    channel: HostGestureChannel,
+    scalar: Arc<Mutex<HeadlessScalarAdapter>>,
     ui_thread: ThreadId,
     state: Mutex<EditorViewState>,
 }
 
 impl EditorView {
-    pub(crate) fn new(channel: HostGestureChannel) -> Self {
+    pub(crate) fn new(scalar: Arc<Mutex<HeadlessScalarAdapter>>) -> Self {
         Self {
-            channel,
+            scalar,
             ui_thread: std::thread::current().id(),
             state: Mutex::new(EditorViewState {
                 attached: false,
                 parent: 0,
                 frame: None,
                 size: default_rect(),
-                gesture: None,
             }),
         }
     }
@@ -66,34 +56,11 @@ impl EditorView {
         !self.on_ui_thread()
     }
 
-    fn fresh(&self, gesture: EditorGesture) -> bool {
-        self.channel.revision(gesture.index) == gesture.revision
-    }
-
     pub(crate) fn begin_scalar(&self, key: &str) -> tresult {
         if self.ui_thread_error() {
             return kResultFalse;
         }
-        let Some(index) = DESCRIPTORS[..7]
-            .iter()
-            .position(|descriptor| descriptor.key == key)
-        else {
-            return kInvalidArgument;
-        };
-        let mut state = self.state.lock().unwrap();
-        if state.gesture.is_some() {
-            return kResultFalse;
-        }
-        let gesture = EditorGesture {
-            index,
-            baseline: self.channel.value(index),
-            revision: self.channel.revision(index),
-        };
-        let result = self.channel.begin_edit(index);
-        if result == kResultOk {
-            state.gesture = Some(gesture);
-        }
-        result
+        self.scalar.lock().unwrap().begin(key)
     }
 
     pub(crate) fn begin_osc1_pos(&self) -> tresult {
@@ -101,42 +68,24 @@ impl EditorView {
     }
 
     pub(crate) fn change_scalar(&self, value: f64) -> tresult {
-        if self.ui_thread_error() || !(0.0..=1.0).contains(&value) {
+        if self.ui_thread_error() {
             return kResultFalse;
         }
-        let Some(gesture) = self.state.lock().unwrap().gesture else {
-            return kResultFalse;
-        };
-        if !self.fresh(gesture) {
-            return kResultFalse;
-        }
-        self.channel.perform_edit(gesture.index, value)
+        self.scalar.lock().unwrap().change_position(value)
     }
 
     fn finish_gesture(&self, cancel: bool, close: bool) -> tresult {
         if self.ui_thread_error() {
             return kResultFalse;
         }
-        let gesture = self.state.lock().unwrap().gesture.take();
-        let Some(gesture) = gesture else {
-            return kResultFalse;
-        };
-        let fresh = self.fresh(gesture);
-        let mut result = if fresh || close {
-            kResultOk
+        let mut scalar = self.scalar.lock().unwrap();
+        if close {
+            scalar.close_without_writeback()
+        } else if cancel {
+            scalar.cancel()
         } else {
-            kResultFalse
-        };
-        if cancel && !close && fresh {
-            let restore = self.channel.perform_edit(gesture.index, gesture.baseline);
-            if restore != kResultOk {
-                result = restore;
-            }
+            scalar.commit()
         }
-        // Closing the editor never writes a baseline or current value back.
-        // It only closes the host gesture so automation recording is not left open.
-        let end = self.channel.end_edit(gesture.index);
-        if result == kResultOk { end } else { result }
     }
 
     pub(crate) fn change_osc1_pos(&self, value: f64) -> tresult {
@@ -231,10 +180,14 @@ impl IPlugViewTrait for EditorView {
         if self.begin_osc1_pos() != kResultOk {
             return kResultFalse;
         }
-        let index = param_index(ID_OSC1_POS).unwrap();
-        let current = self.channel.value(index);
-        let next = (current + f64::from(distance.signum()) * 0.01).clamp(0., 1.);
-        let performed = self.change_osc1_pos(next);
+        let performed = if self.ui_thread_error() {
+            kResultFalse
+        } else {
+            self.scalar
+                .lock()
+                .unwrap()
+                .step(f64::from(distance.signum()))
+        };
         let committed = self.commit_osc1_pos();
         if performed == kResultOk {
             committed

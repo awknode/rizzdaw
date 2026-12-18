@@ -180,7 +180,7 @@ fn editor_binding_forwards_osc1_pos_gestures_to_host_handler() {
 }
 
 fn recording_editor(plugin: &ComWrapper<Plugin>) -> ComWrapper<editor::EditorView> {
-    ComWrapper::new(editor::EditorView::new(plugin.editor_channel()))
+    ComWrapper::new(editor::EditorView::new(plugin.editor_scalar_adapter()))
 }
 
 fn editor_platform() -> FIDString {
@@ -316,6 +316,33 @@ fn editor_shim_all_stable_scalar_ids_have_balanced_commit_and_cancel_gestures() 
         assert_eq!(view.begin_scalar("performance.bend"), kInvalidArgument);
         assert_eq!(view.begin_scalar("programs.factory"), kInvalidArgument);
         assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn editor_teardown_closes_open_scalar_gesture_without_writeback() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let index = param_index(ID_OSC1_POS).unwrap();
+
+        assert_eq!(view.begin_osc1_pos(), kResultOk);
+        assert_eq!(view.change_osc1_pos(0.68), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+
+        assert_eq!(plugin.value(index), 0.68);
+        assert_eq!(
+            recorder.0.borrow().as_slice(),
+            [
+                (0, ID_OSC1_POS, 0.),
+                (1, ID_OSC1_POS, 0.68),
+                (2, ID_OSC1_POS, 0.),
+            ]
+        );
     }
 }
 

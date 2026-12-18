@@ -236,6 +236,7 @@ dependencies = [
  "rizz-dsp",
  "rizz-engine",
  "rizz-plugin-clap",
+ "rizz-vm",
  "serde_json",
  "sha2",
  "vst3",
@@ -538,6 +539,16 @@ dependencies = [
 name = "rizz-score-wire"
 version = "0.9.0"
 dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rizz-vm"
+version = "0.9.0"
+dependencies = [
+ "rizz-core",
+ "rizz-dsp",
  "serde",
  "serde_json",
 ]

@@ -26,6 +26,7 @@ mod controller;
 #[cfg(test)]
 mod editor;
 mod processor;
+mod scalar;
 
 const AUDIO: i32 = MediaTypes_::kAudio as i32;
 const EVENT: i32 = MediaTypes_::kEvent as i32;
@@ -102,6 +103,9 @@ struct Plugin {
     // cancellation compares these atomics and never overwrites a superseding
     // host value; the audio callback only performs atomic increments.
     param_revisions: Arc<[AtomicU64; PARAM_COUNT]>,
+    // Consumer-owned headless scalar adapter state. It is control/UI-thread
+    // only and is closed during teardown before the component handler drops.
+    scalar_adapter: Arc<Mutex<scalar::HeadlessScalarAdapter>>,
     // Host-neutral audio-owned generation exchange. VST3 host process calls
     // are serialized; control hands off fully prepared replacements only.
     exchange: GenerationExchange,
@@ -116,7 +120,6 @@ struct Plugin {
 struct HostGestureChannel {
     control: Arc<Mutex<ControlState>>,
     component_handler: Arc<Mutex<Option<ComPtr<IComponentHandler>>>>,
-    #[cfg(test)]
     param_revisions: Arc<[AtomicU64; PARAM_COUNT]>,
 }
 
@@ -167,7 +170,6 @@ impl HostGestureChannel {
             .unwrap_or(0.)
     }
 
-    #[cfg(test)]
     fn revision(&self, index: usize) -> u64 {
         self.param_revisions[index].load(Relaxed)
     }
@@ -183,13 +185,24 @@ impl Plugin {
         let patch = factory_patch();
         let values = patch_parameters(&patch);
         let bank = Arc::new(ParameterBank::new(values));
+        let control = Arc::new(Mutex::new(ControlState {
+            patch_json: patch,
+            ..ControlState::new(bank.clone())
+        }));
+        let component_handler = Arc::new(Mutex::new(None));
+        let param_revisions = Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
+        let scalar_adapter = Arc::new(Mutex::new(scalar::HeadlessScalarAdapter::new(
+            HostGestureChannel {
+                control: control.clone(),
+                component_handler: component_handler.clone(),
+                param_revisions: param_revisions.clone(),
+            },
+        )));
         Self {
-            control: Arc::new(Mutex::new(ControlState {
-                patch_json: patch,
-                ..ControlState::new(bank.clone())
-            })),
-            component_handler: Arc::new(Mutex::new(None)),
-            param_revisions: Arc::new(std::array::from_fn(|_| AtomicU64::new(0))),
+            control,
+            component_handler,
+            param_revisions,
+            scalar_adapter,
             exchange: GenerationExchange::new(Generation::with_bank(bank)),
             events_in: AtomicBool::new(true),
             audio_out: AtomicBool::new(true),
@@ -203,11 +216,15 @@ impl Plugin {
         self.editor_channel().value(index)
     }
 
+    #[cfg(test)]
+    fn editor_scalar_adapter(&self) -> Arc<Mutex<scalar::HeadlessScalarAdapter>> {
+        self.scalar_adapter.clone()
+    }
+
     fn editor_channel(&self) -> HostGestureChannel {
         HostGestureChannel {
             control: self.control.clone(),
             component_handler: self.component_handler.clone(),
-            #[cfg(test)]
             param_revisions: self.param_revisions.clone(),
         }
     }
@@ -312,6 +329,9 @@ impl IPluginBaseTrait for Plugin {
         kResultOk
     }
     unsafe fn terminate(&self) -> tresult {
+        if let Ok(mut scalar) = self.scalar_adapter.lock() {
+            let _ = scalar.close_without_writeback();
+        }
         *self.component_handler.lock().unwrap() = None;
         let _control = self.control.lock();
         self.reclaim_retired();

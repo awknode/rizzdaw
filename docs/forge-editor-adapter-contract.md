@@ -1,8 +1,9 @@
 # Forge editor adapter contract
 
-Status: plugin-owned proposed contract against Shared Interface pin
-`94ce82a0bcf1f5ab391db36b9c6fdd016d8b2013` (tree
-`d6a44cc74714548a806847a61dfa7ac74c321618`); awaiting Interface acknowledgment.
+Status: active plugin-owned headless adapter contract. The plugin consumes the
+isolated headless bridge pin `093cefab0880a2a4590e6620a5b1591ed43f40e7` (tree
+`d82a76676bade067cad5f7324543642000bfe964`), whose `crates/rizz-vm` tree is the
+exact Interface `9197c48c` VM tree `9141a65849ef0dadc58f9659b5a32165194838b8`.
 This document defines the plugin-owned boundary only; it does not assign the
 shared visual implementation to the plugin agent.
 
@@ -238,6 +239,24 @@ visual embedding evidence.
 - Telemetry for visual modulation feedback must be bounded, revisioned and
   snapshot-based; no shared mutable audio object is read by the UI.
 
+## Headless adapter implementation status
+
+`plugins/forge-vst3/src/scalar.rs` is the consumer-owned production headless
+binding. It mirrors the seven host-backed scalar positions into a validated
+canonical draft, opens a real `ScalarTransaction`, applies canonical
+`Gesture::SetPosition`/`Gesture::Step` inputs through `ScalarControl`, and maps
+only resulting canonical normalized positions onto stable VST3 host IDs.
+Cancellation is a shared transaction cancel followed by one explicit restored
+`performEdit` when the transaction restored a changed representation. Host
+revision supersession remains adapter-owned because host automation does not
+mutate the editor-local draft. Component teardown closes any open host gesture
+without cancellation writeback before dropping the component handler.
+
+The recording platform-view shim consumes this production adapter in tests.
+The wheel path uses canonical `Gesture::Step` rather than a plugin-local step
+conversion. Production `createView` still returns null; no visual control is
+exposed yet.
+
 ## Harness plan
 
 Initial plugin-side harness coverage should be executable without a custom UI:
@@ -275,9 +294,10 @@ named host on each supported OS.
   currently returns null even though Interface has confirmed shape (a)
   (host-neutral interaction logic/state; consumer-rendered native elements).
   Only the test-only recording shim exists.
-- The plugin does not yet consume `rizz-vm` `ScalarTransaction` directly; the
-  mapping above is proposed against Interface pin `94ce82a0` and still requires
-  Interface acknowledgment plus a dependency/integration decision after #8 lands.
+- The production headless adapter consumes `rizz-vm` `ScalarTransaction`
+  directly from the isolated bridge pin. Its normal dependency chain is limited
+  to core/DSP/serde/serde_json for `rizz-vm`; no GUI, Rune, egui or desktop
+  application dependency is introduced.
 - Host component-handler gesture storage/forwarding is implemented for
   host-backed scalars and covered by the recording shim, but no visual control
   is wired to it yet.
