@@ -35,7 +35,8 @@ fn zero_gate_matches_wide_frame_comparison_and_absolute_sine_bits() {
                                 ..at(tick)
                             };
                             // Always use the original general grid comparison, even at zero.
-                            let depth = if reached_frame(frame, bpm, 0., 1.) {
+                            let depth = if reached_frame(frame, bpm, 0., 1., GridAnchor::default())
+                            {
                                 1.
                             } else {
                                 0.

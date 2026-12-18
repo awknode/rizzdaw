@@ -1,6 +1,6 @@
 //! M7: compiled LFO rate patterns.
 use super::division::Division;
-use super::lfo::{Clock, Frame, LfoParams, Origin, PatternPhase, Shape};
+use super::lfo::{Clock, GridAnchor, LfoParams, Origin, PatternPhase, Shape, reached_frame};
 
 pub const MAX_STEPS: usize = 32;
 // LCM of the straight, dotted and triplet whole notes (3840, 5760,
@@ -124,6 +124,15 @@ impl RatePattern {
     }
 
     pub fn phase(&self, clock: Clock, params: &LfoParams) -> PatternPhase {
+        self.phase_on_grid(clock, params, GridAnchor::default())
+    }
+
+    pub fn phase_on_grid(
+        &self,
+        clock: Clock,
+        params: &LfoParams,
+        grid: GridAnchor,
+    ) -> PatternPhase {
         let offset = clamp_finite(params.phase_deg, 0.0, 0.0, 360.0) / 360.0;
         let fine = clamp_finite(params.fine, 1.0, 0.5, 2.0);
         if !clock.tick.is_finite() {
@@ -158,7 +167,7 @@ impl RatePattern {
             let wrap = i64::from(next == 0);
             let boundary =
                 anchor + (loops as f64 + wrap as f64) * loop_ticks + self.prefix_ticks[next] as f64;
-            if reached_frame(frame, clock.bpm, boundary, 1.0) {
+            if reached_frame(frame, clock.bpm, boundary, 1.0, grid) {
                 index = next;
                 loops = loops.saturating_add(wrap);
                 local = 0.0;
@@ -218,7 +227,7 @@ impl RatePattern {
                 }
                 let numerator = start_tick * denominator + delta;
                 let reached = match frame {
-                    Some(f) => reached_frame(f, clock.bpm, numerator, denominator),
+                    Some(f) => reached_frame(f, clock.bpm, numerator, denominator, grid),
                     None => clock.tick >= numerator / denominator,
                 };
                 if !reached {
@@ -253,7 +262,8 @@ impl RatePattern {
                     let local_tick = (candidate * UNITS as f64 - start) / speed;
                     if (0.0..step_len).contains(&local_tick) {
                         let tick = start_tick + local_tick;
-                        if reached_frame(frame, clock.bpm, tick, 1.0) && candidate > effective {
+                        if reached_frame(frame, clock.bpm, tick, 1.0, grid) && candidate > effective
+                        {
                             effective = candidate;
                         }
                     }
@@ -325,20 +335,6 @@ fn split_loop(position: f64, loop_ticks: f64) -> (i64, f64) {
         rel = loop_ticks.next_down().max(0.0);
     }
     (loops, rel)
-}
-
-fn reached_frame(frame: Frame, bpm: f64, tick_num: f64, tick_den: f64) -> bool {
-    const SCALE: i128 = 1 << 48;
-    if tick_num.fract() == 0.0 && tick_den.fract() == 0.0 {
-        let lhs = (tick_num as i128).checked_mul(i128::from(frame.sample_rate) * SCALE);
-        let rhs = (2 * i128::from(frame.absolute) + 1)
-            .checked_mul((bpm * SCALE as f64) as i128 * 8 * tick_den as i128);
-        if let (Some(lhs), Some(rhs)) = (lhs, rhs) {
-            return lhs < rhs || (lhs == rhs && frame.absolute < 0);
-        }
-    }
-    let frames = tick_num * f64::from(frame.sample_rate) / (16.0 * bpm * tick_den);
-    frame.absolute >= frames.round() as i64
 }
 
 #[cfg(test)]
@@ -435,6 +431,29 @@ mod tests {
             }),
             bpm,
             ..clock(absolute as f64 * bpm * 16.0 / f64::from(sample_rate))
+        }
+    }
+
+    #[test]
+    fn live_pattern_edges_follow_the_segment_after_a_tempo_jump() {
+        let pattern = RatePattern::compile(PatternMode::Continuous, &gate_steps()).unwrap();
+        let mut p = params();
+        p.shape = Shape::Steps;
+        p.count = 4;
+        // At sample 24000 the host starts beat 1 at 60 BPM, then delivers
+        // a new anchor halfway through the next tick (25 frames later).
+        let grid = GridAnchor {
+            sample: 24025,
+            tick: 960.5,
+        };
+        for offset in [0, 1, 5999, 6000, 6001, 47999, 48000] {
+            let reference = framed(48000 + offset, 48000, 60.);
+            let mut shifted = reference;
+            shifted.frame.as_mut().unwrap().absolute -= 24000;
+            assert!(same_phase(
+                pattern.phase(reference, &p),
+                pattern.phase_on_grid(shifted, &p, grid)
+            ));
         }
     }
 

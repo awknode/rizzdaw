@@ -45,6 +45,14 @@ pub struct Frame {
     pub sample_rate: u32,
 }
 
+/// A known point on the current constant-tempo segment. Keep it separate
+/// from the musical phase origin (transport, voice start or note).
+#[derive(Clone, Copy, Default)]
+pub struct GridAnchor {
+    pub sample: i64,
+    pub tick: f64,
+}
+
 /// M7 resolves at most 32 rate steps to this constant-size input. Includes
 /// origin, fine, phase offset and grid rounding; hold repeats the same value.
 #[derive(Clone, Copy)]
@@ -99,6 +107,12 @@ const STREAM_SMOOTH: u64 = 2;
 
 impl Modulator for Lfo {
     fn value(time: Clock, params: &LfoParams) -> f32 {
+        Self::value_on_grid(time, params, GridAnchor::default())
+    }
+}
+
+impl Lfo {
+    pub fn value_on_grid(time: Clock, params: &LfoParams, grid: GridAnchor) -> f32 {
         if !time.tick.is_finite() {
             return 0.0;
         }
@@ -125,7 +139,7 @@ impl Modulator for Lfo {
             if !raw.is_finite() {
                 return 0.0;
             }
-            let snapped = snap_phase(raw, params, time, anchor, period / fine, bpm, phase_offset);
+            let snapped = snap_phase(raw, params, time, anchor, period / fine, grid, phase_offset);
             split_phase(snapped)
         };
 
@@ -162,13 +176,13 @@ impl Modulator for Lfo {
                 if time.pattern.is_some() {
                     step_value_fraction(params, frac)
                 } else {
-                    step_value_at_tick(params, time, anchor, period, fine, phase_offset)
+                    step_value_at_tick(params, time, anchor, period, fine, phase_offset, grid)
                 }
             }
         };
         let signed = signed.clamp(-1.0, 1.0);
 
-        let depth = Self::depth_gate(time, params, anchor, bpm);
+        let depth = Self::depth_on_grid(time, params, anchor, bpm, grid);
         let mapped = if params.bipolar {
             signed
         } else {
@@ -183,6 +197,16 @@ impl Lfo {
     /// Canonical delay/fade depth at one musical time. This is analysis-safe
     /// pure calculation shared by rendering and visual previews.
     pub fn depth_gate(time: Clock, params: &LfoParams, anchor: f64, bpm: f64) -> f64 {
+        Self::depth_on_grid(time, params, anchor, bpm, GridAnchor::default())
+    }
+
+    fn depth_on_grid(
+        time: Clock,
+        params: &LfoParams,
+        anchor: f64,
+        bpm: f64,
+        grid: GridAnchor,
+    ) -> f64 {
         let elapsed = time.tick - anchor;
         let delay = clamp_finite(params.delay_bars, 0.0, 0.0, 4.0);
         let fade = clamp_finite(params.fade_bars, 0.0, 0.0, 4.0);
@@ -191,12 +215,10 @@ impl Lfo {
         let gate_open = if let Some(frame) = time.frame {
             if frame.sample_rate > 0 && time.bpm.is_finite() && (20.0..=999.0).contains(&time.bpm) {
                 let gate_tick = anchor + delay_ticks;
-                // Tick zero rounds to frame zero at every valid rate and tempo.
-                // Zero delay alone is insufficient for a nonzero note anchor.
-                if gate_tick == 0. {
-                    frame.absolute >= 0
+                if gate_tick == grid.tick {
+                    frame.absolute >= grid.sample
                 } else {
-                    reached_frame(frame, bpm, gate_tick, 1.)
+                    reached_frame(frame, bpm, gate_tick, 1., grid)
                 }
             } else {
                 elapsed >= delay_ticks
@@ -248,22 +270,54 @@ fn split_phase(phase: f64) -> (i64, f64) {
 
 /// Compare tick_num / tick_den against the far half-frame without dividing.
 /// At equality half-away rounding includes the edge only for negative frames.
-fn reached_frame(frame: Frame, bpm: f64, tick_num: f64, tick_den: f64) -> bool {
+pub(super) fn reached_frame(
+    frame: Frame,
+    bpm: f64,
+    tick_num: f64,
+    tick_den: f64,
+    grid: GridAnchor,
+) -> bool {
+    let relative = i128::from(frame.absolute) - i128::from(grid.sample);
+    let tick_num = tick_num - grid.tick * tick_den;
     // Every binary64 BPM in [20,999] is an integer multiple of 2^-48.
     // Reduce 960 / 60 / 2 to 8 before scaling. Keep the exact integer
     // grid (including fractional steps) through the comparison, as in core.
     const SCALE: i128 = 1 << 48;
     if tick_num.fract() == 0. && tick_den.fract() == 0. {
         let lhs = (tick_num as i128).checked_mul(i128::from(frame.sample_rate) * SCALE);
-        let rhs = (2 * i128::from(frame.absolute) + 1)
-            .checked_mul((bpm * SCALE as f64) as i128 * 8 * tick_den as i128);
+        let rhs =
+            (2 * relative + 1).checked_mul((bpm * SCALE as f64) as i128 * 8 * tick_den as i128);
         if let (Some(lhs), Some(rhs)) = (lhs, rhs) {
             return lhs < rhs || (lhs == rhs && frame.absolute < 0);
         }
     }
     // Non-grid modulation or positions beyond the integer product range.
     let frames = tick_num * f64::from(frame.sample_rate) / (16. * bpm * tick_den);
-    frame.absolute >= frames.round() as i64
+    if grid.sample == 0 && grid.tick == 0. {
+        return frame.absolute >= frames.round() as i64;
+    }
+    // Do not add half a frame to a large sample counter in floating point.
+    // Keep the whole position integral and resolve ties in project space.
+    let whole = frames.floor();
+    let fraction = frames - whole;
+    let rounded_up = fraction > 0.5 || (fraction == 0.5 && frame.absolute >= 0);
+    relative >= (whole as i128).saturating_add(i128::from(rounded_up))
+}
+
+#[test]
+fn anchored_half_sample_rounds_away_from_absolute_zero() {
+    // 120 BPM at 48 kHz: 25 frames per tick. Place tick 10 at 202.5
+    // or -197.5 using an anchor at a later tick on the same segment.
+    for (sample, first) in [(215, 203), (-185, -198)] {
+        let grid = GridAnchor { sample, tick: 10.5 };
+        for absolute in [first - 1, first] {
+            let frame = Frame {
+                absolute,
+                sample_rate: 48000,
+            };
+            assert_eq!(reached_frame(frame, 120., 10., 1., grid), absolute == first);
+        }
+    }
 }
 
 /// Promote the phase to a grid boundary whose rounded absolute frame has been
@@ -275,7 +329,7 @@ fn snap_phase(
     time: Clock,
     anchor: f64,
     ticks_per_cycle: f64,
-    bpm: f64,
+    grid: GridAnchor,
     phase_offset: f64,
 ) -> f64 {
     let Some(frame) = time.frame else {
@@ -296,7 +350,7 @@ fn snap_phase(
         }
         if candidate > raw && candidate.is_finite() {
             let boundary_tick = anchor + (candidate - phase_offset) * ticks_per_cycle;
-            if reached_frame(frame, bpm, boundary_tick, 1.) && candidate > effective {
+            if reached_frame(frame, time.bpm, boundary_tick, 1., grid) && candidate > effective {
                 effective = candidate;
             }
         }
@@ -368,6 +422,7 @@ fn step_value_at_tick(
     period: f64,
     fine: f64,
     phase_offset: f64,
+    grid: GridAnchor,
 ) -> f64 {
     let count = usize::from(params.count.clamp(2, 32));
     let denominator = fine * count as f64;
@@ -379,7 +434,7 @@ fn step_value_at_tick(
     let reached = |index: i64| {
         let num = numerator(index);
         if let Some(frame) = frame_allowed {
-            reached_frame(frame, time.bpm, num, denominator)
+            reached_frame(frame, time.bpm, num, denominator, grid)
         } else {
             time.tick >= num / denominator
         }

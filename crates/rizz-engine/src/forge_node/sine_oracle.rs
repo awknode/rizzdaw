@@ -1,5 +1,6 @@
 use super::*;
 use rizz_core::TempoBpm;
+use rizz_dsp::forge::lfo::Modulator;
 
 #[test]
 fn shared_sine_matches_scalar_bits_at_absolute_grid_edges() {
@@ -76,7 +77,7 @@ fn nondefault_clocks_stay_scalar() {
         for at in [1, 513, 7999, 8000, 101] {
             let frame = node.controls(at, &mut ());
             let expected = if node.patch.global[0] {
-                node.patch.lfo(0, frame.clock)
+                node.patch.lfo(0, frame.clock, frame.grid)
             } else {
                 0.
             };

@@ -6,7 +6,7 @@ use rizz_dsp::{
         Seed,
         env::{Adsr, Env, Envelope, Retrigger},
         filter::{Filter, FilterParams, Mode, PreparedLow, Prewarp, Zdf},
-        lfo::{Clock, Frame, Lfo, LfoParams, Modulator, Origin, Rate, Shape},
+        lfo::{Clock, Frame, GridAnchor, Lfo, LfoParams, Origin, Rate, Shape},
         matrix::{Destination, Matrix, ModMatrix, Route, Source, Sources, TrackInput},
         osc::{Osc, OscParams, Oscillator, Warp},
         params::{DESCRIPTORS, Descriptor, ParamId, Registry, V1},
@@ -270,12 +270,12 @@ impl Patch {
         }
     }
 
-    fn lfo(&self, i: usize, mut clock: Clock) -> f32 {
+    fn lfo(&self, i: usize, mut clock: Clock, grid: GridAnchor) -> f32 {
         let params = &self.lfos[i];
         if let Some(pattern) = &self.patterns[i] {
-            clock.pattern = Some(pattern.phase(clock, params));
+            clock.pattern = Some(pattern.phase_on_grid(clock, params, grid));
         }
-        Lfo::value(clock, params)
+        Lfo::value_on_grid(clock, params, grid)
     }
 
     fn valid_constants(&self) -> bool {
@@ -907,6 +907,7 @@ impl Slot {
                         voice_start: self.seed.note_tick,
                         ..frame.clock
                     },
+                    frame.grid,
                 );
             }
         }
@@ -974,6 +975,7 @@ impl Slot {
 
 struct ControlFrame {
     clock: Clock,
+    grid: GridAnchor,
     rate: u32,
     performance: [f32; 3],
     inputs: [TrackInput; CONTROLS],
@@ -1117,6 +1119,10 @@ impl ForgeNode {
     fn controls(&self, sample: i64, hooks: &mut impl Hooks) -> ControlFrame {
         let rate = self.map.sample_rate();
         let bpm = self.map.tempo().get();
+        let grid = GridAnchor {
+            sample: self.transport_anchor_sample,
+            tick: self.transport_anchor_tick,
+        };
         let clock = Clock {
             frame: Some(Frame {
                 absolute: sample,
@@ -1136,7 +1142,7 @@ impl ForgeNode {
                 return 0.;
             }
             let period = self.dependencies.sine_ticks[i];
-            if period > 0. && sample >= 0 {
+            if period > 0. && clock.tick >= 0. {
                 // The map gives finite nonnegative ticks. With zero anchor and
                 // phase, unit fine and an open gate, only the division remains.
                 // Sine never snaps; exact integers subtract to positive zero.
@@ -1144,7 +1150,7 @@ impl ForgeNode {
                 let frac = raw - raw.floor();
                 (std::f64::consts::TAU * frac).sin().clamp(-1., 1.) as f32
             } else {
-                self.patch.lfo(i, clock)
+                self.patch.lfo(i, clock, grid)
             }
         });
         let mut bases = self.patch.bases();
@@ -1171,6 +1177,7 @@ impl ForgeNode {
         }
         ControlFrame {
             clock,
+            grid,
             rate,
             performance: hooks.performance(),
             inputs,
@@ -1706,6 +1713,34 @@ mod tests {
     }
 
     #[test]
+    fn live_note_lfo_obeys_host_beat_after_tempo_change() {
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        for bpm in [60., 90., 120., 240.] {
+            let mut patch = Patch::wobble();
+            patch.global[0] = false;
+            patch.lfos[0].origin = Origin::Note;
+            patch.lfos[0].shape = Shape::Square;
+            patch.lfos[0].rate = Rate::Sync(Division::new(4, Feel::Straight).unwrap());
+            let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+            node.set_live_transport(120., 0, 0.);
+            let gate = LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: 1.,
+            };
+            crate::alloc_guard::assert_no_alloc(|| {
+                node.set_live_transport(bpm, 24000, 1.);
+                node.live_gate(gate, 24000, &mut ());
+                let half = (48000. * 30. / bpm) as i64;
+                for (offset, expected) in [(0, 1.), (half - 1, 1.), (half, -1.)] {
+                    node.sample(24000 + offset, &mut (), ALL_TARGETS);
+                    assert_eq!(node.state.slots[0].sources.lfo[0], expected);
+                }
+            });
+        }
+    }
+
+    #[test]
     fn live_transport_anchor_integrates_tempo_changes() {
         let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
         let mut node = ForgeNode::prepare(map, Patch::wobble(), &[]).unwrap();
@@ -2156,7 +2191,7 @@ mod tests {
             assert_eq!(frame.shared[0], 1.);
             let mut clock = frame.clock;
             clock.seed.note_tick = 80;
-            assert_eq!(local.lfo(0, clock), -1.);
+            assert_eq!(local.lfo(0, clock, GridAnchor::default()), -1.);
             assert!(same.transfer_from(&mut original));
             assert!(!changed.transfer_from(&mut same));
         });
