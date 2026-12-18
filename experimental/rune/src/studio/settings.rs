@@ -245,26 +245,26 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 650.,
                 p.ink,
             )
-            .absolute(600. * u, 186. * u),
+            .absolute(600. * u, 189. * u),
         )
         .child(
             p.control("zoom-out", "-", 36., false, zoom_out)
                 .label("Decrease interface density")
-                .absolute(600. * u, 206. * u),
+                .absolute(762. * u, 182. * u),
         )
         .child(
             p.control("zoom-in", "+", 36., false, zoom_in)
                 .label("Increase interface density")
-                .absolute(642. * u, 206. * u),
+                .absolute(804. * u, 182. * u),
         )
         .child(
             p.control("zoom-reset", "Reset", 66., false, zoom_reset)
                 .label("Reset interface density to 100%")
-                .absolute(684. * u, 206. * u),
+                .absolute(846. * u, 182. * u),
         )
         .child(
             p.label("ABOUT   /   RizzDAW · Rune preview", 15., 650., p.accent)
-                .absolute(600. * u, 250. * u),
+                .absolute(600. * u, 230. * u),
         )
         .child(
             p.label(
@@ -273,11 +273,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 500.,
                 p.dim,
             )
-            .absolute(600. * u, 283. * u),
+            .absolute(600. * u, 263. * u),
         )
         .child(
             p.label("Ctrl+K   Search tools and shortcuts", 13., 500., p.dim)
-                .absolute(600. * u, 311. * u),
+                .absolute(600. * u, 291. * u),
         );
     if let Some(info) = &s.frame {
         let stat = &info.status;
