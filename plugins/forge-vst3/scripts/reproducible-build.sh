@@ -27,7 +27,9 @@ if [ -e "$WORK" ]; then
 fi
 mkdir -p "$WORK"
 
-exec 9>"$LOCK"
+# Open append-only: flock never writes, and this must not truncate a hostile
+# symlink target in the shared temporary directory.
+exec 9>>"$LOCK"
 flock -x 9
 
 cd "$REPO_ROOT"
