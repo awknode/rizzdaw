@@ -89,11 +89,149 @@ build_project() {
 build_project default ''
 build_project altered '0.9'
 
-rm -f "$RENDER_DIR/default.wav" "$RENDER_DIR/altered.wav" "$RENDER_DIR/altered-first.wav"
+python3 - "$PROJECT_DIR/default.RPP" \
+  "$SCRIPT_DIR/../fixtures/portable-state/states/presets/exact/001-flood-lock.json" \
+  "$SCRIPT_DIR/../fixtures/portable-state/states/presets/legacy/001-flood-lock.json" \
+  "$PROJECT_DIR" "$RENDER_DIR" <<'PY'
+import base64
+import re
+import struct
+import sys
+from pathlib import Path
+
+source_project = Path(sys.argv[1])
+exact_fixture = Path(sys.argv[2])
+legacy_fixture = Path(sys.argv[3])
+project_dir = Path(sys.argv[4])
+render_dir = Path(sys.argv[5])
+source_lines = source_project.read_text().splitlines()
+
+
+def chunk_token(line):
+    token = line.strip()
+    if line.startswith("        ") and re.fullmatch(r"[A-Za-z0-9+/=]+", token):
+        return token
+    return None
+
+
+def extract_state_chunk(lines):
+    in_vst = False
+    chunks = []
+    for line in lines:
+        if '<VST "VST3i: Forge' in line:
+            in_vst = True
+            continue
+        if in_vst:
+            token = chunk_token(line)
+            if token is not None:
+                chunks.append(token)
+            elif chunks:
+                break
+    if not chunks:
+        raise SystemExit("Forge VST state chunk not found")
+    return b"".join(base64.b64decode(chunk) for chunk in chunks)
+
+
+def validate_container_template(template):
+    # REAPER stores the component and controller IBStream payloads in one
+    # length-prefixed VST3 chunk. Derive the host-version-specific header and
+    # trailing framing from the project REAPER just saved, then validate the
+    # duplicated-payload shape before replacing only the bare shared JSON.
+    if len(template) < 60:
+        raise SystemExit("Forge VST state template is too short")
+    state_len, first_flag = struct.unpack_from("<II", template, 44)
+    second_len_pos = 52 + state_len
+    if state_len == 0 or second_len_pos + 8 > len(template):
+        raise SystemExit("Forge VST state template has invalid first state length")
+    second_len, second_flag = struct.unpack_from("<II", template, second_len_pos)
+    first_state = template[52:second_len_pos]
+    second_state_pos = second_len_pos + 8
+    second_state_end = second_state_pos + second_len
+    if second_state_end > len(template):
+        raise SystemExit("Forge VST state template has invalid second state length")
+    second_state = template[second_state_pos:second_state_end]
+    if (
+        first_flag != 1
+        or second_flag != 0
+        or state_len != second_len
+        or first_state != second_state
+    ):
+        raise SystemExit("Forge VST state template does not duplicate component/controller state")
+    return template[:44], template[second_state_end:]
+
+
+template = extract_state_chunk(source_lines)
+template_header, template_tail = validate_container_template(template)
+
+
+def vst3_project_state(state):
+    header = bytearray(template_header)
+    struct.pack_into("<I", header, 32, len(state) * 2 + 16)
+    return (
+        bytes(header)
+        + struct.pack("<II", len(state), 1)
+        + state
+        + struct.pack("<II", len(state), 0)
+        + state
+        + template_tail
+    )
+
+
+def encoded_lines(raw):
+    lines = []
+    offset = 0
+    first = True
+    while offset < len(raw):
+        width = 44 if first else 96
+        chunk = raw[offset : offset + width]
+        lines.append(base64.b64encode(chunk).decode("ascii"))
+        offset += len(chunk)
+        first = False
+    return lines
+
+
+def write_state_project(fixture, name):
+    state = fixture.read_bytes()
+    replacement = encoded_lines(vst3_project_state(state))
+    output = []
+    in_chunks = False
+    replaced = False
+    removed = 0
+    for line in source_lines:
+        if '<VST "VST3i: Forge' in line:
+            if replaced:
+                raise SystemExit("expected exactly one Forge VST state chunk")
+            output.append(line)
+            output.extend("        " + chunk for chunk in replacement)
+            in_chunks = True
+            replaced = True
+            continue
+        if in_chunks:
+            if chunk_token(line) is not None:
+                removed += 1
+                continue
+            in_chunks = False
+        output.append(line)
+    if not replaced or removed == 0:
+        raise SystemExit("Forge VST state chunk was not replaced")
+    text = "\n".join(output) + "\n"
+    render_file = (render_dir / f"{name}.wav").as_posix()
+    text = re.sub(r'RENDER_FILE "[^"]*"', f'RENDER_FILE "{render_file}"', text, count=1)
+    (project_dir / f"{name}.RPP").write_text(text)
+
+
+write_state_project(exact_fixture, "exact-state")
+write_state_project(legacy_fixture, "legacy-state")
+PY
+
+rm -f "$RENDER_DIR/default.wav" "$RENDER_DIR/altered.wav" "$RENDER_DIR/altered-first.wav" \
+  "$RENDER_DIR/exact-state.wav" "$RENDER_DIR/legacy-state.wav"
 run_reaper default-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/default.RPP"
 run_reaper altered-render-1.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/altered.RPP"
 cp "$RENDER_DIR/altered.wav" "$RENDER_DIR/altered-first.wav"
 run_reaper altered-render-2.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/altered.RPP"
+run_reaper exact-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/exact-state.RPP"
+run_reaper legacy-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/legacy-state.RPP"
 
 python3 - "$RUNDIR" <<'PY'
 import base64
@@ -169,42 +307,72 @@ try:
     default_params, default_pcm = pcm(render / 'default.wav')
     altered_params, altered_pcm = pcm(render / 'altered.wav')
     repeat_params, repeat_pcm = pcm(render / 'altered-first.wav')
+    exact_params, exact_pcm = pcm(render / 'exact-state.wav')
+    legacy_params, legacy_pcm = pcm(render / 'legacy-state.wav')
 except Exception as exc:
     print(f'missing or invalid render output: {exc}', file=sys.stderr)
     sys.exit(1)
 
 expected = (2, 3, 48000, 96000)
 actual = tuple(default_params[:4])
-if actual != expected or tuple(altered_params[:4]) != expected or tuple(repeat_params[:4]) != expected:
+if (
+    actual != expected
+    or tuple(altered_params[:4]) != expected
+    or tuple(repeat_params[:4]) != expected
+    or tuple(exact_params[:4]) != expected
+    or tuple(legacy_params[:4]) != expected
+):
     print(f'unexpected WAV shape: {actual}, expected {expected}', file=sys.stderr)
     sys.exit(1)
 
 def_state = state_summary(projects / 'default.RPP')
 alt_state = state_summary(projects / 'altered.RPP')
+exact_state = state_summary(projects / 'exact-state.RPP')
+legacy_state = state_summary(projects / 'legacy-state.RPP')
 diff_count = sum(a != b for a, b in zip(altered_pcm, repeat_pcm))
 changed_pcm_bytes = sum(a != b for a, b in zip(default_pcm, altered_pcm))
+exact_legacy_diff_count = sum(a != b for a, b in zip(exact_pcm, legacy_pcm))
+exact_default_changed = sum(a != b for a, b in zip(exact_pcm, default_pcm))
 expected_scalars = [0.9, 0.75, 0.62, 0.58, 0.77, 0.66, 0.44]
 recalled_scalars = alt_state['stable_scalar_values']
 stable_scalar_recall = len(recalled_scalars) == len(expected_scalars) and all(
     abs(actual - expected) < 0.000001
     for actual, expected in zip(recalled_scalars, expected_scalars)
 )
+expected_fixture_scalars = [0.43, 0.5663233347786729, 0.42, 0.0, 0.45, 0.0, 0.0]
+
+
+def fixture_scalars_match(state):
+    values = state['stable_scalar_values']
+    return len(values) == len(expected_fixture_scalars) and all(
+        abs(actual - expected) < 0.000001
+        for actual, expected in zip(values, expected_fixture_scalars)
+    )
+
 
 checks = {
     'default_nonzero': pcm24_stats(default_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(default_pcm)['peak_fs'] > 0.001,
     'altered_nonzero': pcm24_stats(altered_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(altered_pcm)['peak_fs'] > 0.001,
+    'exact_state_nonzero': pcm24_stats(exact_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(exact_pcm)['peak_fs'] > 0.001,
+    'legacy_state_nonzero': pcm24_stats(legacy_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(legacy_pcm)['peak_fs'] > 0.001,
     'repeat_pcm_identical': altered_pcm == repeat_pcm and diff_count == 0,
     'restored_states_differ_in_render': default_pcm != altered_pcm and changed_pcm_bytes > 1000,
+    'exact_legacy_pcm_identical': exact_pcm == legacy_pcm and exact_legacy_diff_count == 0,
+    'legacy_restore_differs_from_default': exact_pcm != default_pcm and exact_default_changed > 1000,
     'default_state_param': def_state['first_param'] is not None and abs(def_state['first_param'] - 0.534) < 0.0001,
     'altered_state_param': alt_state['first_param'] is not None and abs(alt_state['first_param'] - 0.8999999761581421) < 0.0001,
     'recipe_identity_serialized': def_state['contains_recipe_identity'] and alt_state['contains_recipe_identity'],
     'stable_scalar_recall': stable_scalar_recall,
+    'exact_state_scalars': fixture_scalars_match(exact_state),
+    'legacy_state_scalars': fixture_scalars_match(legacy_state),
+    'exact_state_has_recipe_identity': exact_state['contains_recipe_identity'],
+    'legacy_state_omits_recipe_identity': not legacy_state['contains_recipe_identity'],
 }
 
 result = {
     'status': 'passed' if all(checks.values()) else 'failed',
     'host': 'REAPER Linux evaluation/installation, external unmodified executable',
-    'workflow': 'instantiate VST3i, save/reopen projects, restore serialized state, offline-render MIDI note',
+    'workflow': 'instantiate VST3i, save/reopen projects, restore exact and legacy serialized state, offline-render MIDI note',
     'checks': checks,
     'default': {
         'pcm_sha256': hashlib.sha256(default_pcm).hexdigest(),
@@ -216,16 +384,32 @@ result = {
         **pcm24_stats(altered_pcm),
         'project_state': alt_state,
     },
+    'exact_state': {
+        'pcm_sha256': hashlib.sha256(exact_pcm).hexdigest(),
+        **pcm24_stats(exact_pcm),
+        'project_state': exact_state,
+    },
+    'legacy_state': {
+        'pcm_sha256': hashlib.sha256(legacy_pcm).hexdigest(),
+        **pcm24_stats(legacy_pcm),
+        'project_state': legacy_state,
+    },
     'repeat': {
         'pcm_sha256': hashlib.sha256(repeat_pcm).hexdigest(),
         'pcm_byte_differences_vs_altered': diff_count,
     },
     'default_vs_altered_pcm_byte_differences': changed_pcm_bytes,
+    'exact_vs_legacy_pcm_byte_differences': exact_legacy_diff_count,
+    'exact_vs_default_pcm_byte_differences': exact_default_changed,
     'files': {
         'default_project': str(projects / 'default.RPP'),
         'altered_project': str(projects / 'altered.RPP'),
+        'exact_state_project': str(projects / 'exact-state.RPP'),
+        'legacy_state_project': str(projects / 'legacy-state.RPP'),
         'default_render': str(render / 'default.wav'),
         'altered_render': str(render / 'altered.wav'),
+        'exact_state_render': str(render / 'exact-state.wav'),
+        'legacy_state_render': str(render / 'legacy-state.wav'),
     },
 }
 

@@ -105,9 +105,11 @@ Carla evidence is host smoke coverage, not full DAW session validation. When
 evaluation executable, `scripts/reaper-smoke.sh` additionally instantiates the
 VST3i in that unmodified third-party DAW, saves/reopens default and altered-state
 projects, verifies portable recipe/session state plus recall of all seven first-
-phase stable scalar IDs (including `osc1.pos` at 0.62), and offline-renders
-non-silent 48 kHz stereo audio; repeat renders must be PCM-identical and the
-default/altered state renders must materially differ. REAPER is optional operator-supplied
+phase stable scalar IDs (including `osc1.pos` at 0.62), restores injected exact
+and legacy `Flood Lock` session fixtures, and offline-renders non-silent 48 kHz
+stereo audio; repeat renders must be PCM-identical, exact/legacy restoration must
+be PCM-identical to each other, and both restored-state comparisons must
+materially differ from the default render. REAPER is optional operator-supplied
 validation tooling, never a build/runtime dependency or distributed artifact.
 
 Portable session exchange fixtures live in `fixtures/portable-state/`:
