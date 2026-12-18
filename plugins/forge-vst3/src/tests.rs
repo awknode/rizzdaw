@@ -4492,6 +4492,7 @@ fn pluginval_validation() -> &'static (serde_json::Value, bool, String) {
 #[cfg(target_os = "linux")]
 #[test]
 fn external_steinberg_validator_when_configured() {
+    let _native_window_serial = native_window_test_guard();
     let (evidence, passed, output) = steinberg_validator_validation();
     if evidence["status"] == "not_run" {
         eprintln!("skipping Steinberg validator: FORGE_VST3_VALIDATOR is not set");
@@ -4509,6 +4510,7 @@ evidence:
 #[cfg(target_os = "linux")]
 #[test]
 fn external_carla_discovery_when_configured() {
+    let _native_window_serial = native_window_test_guard();
     let (evidence, passed, output) = carla_discovery_validation();
     if evidence["status"] == "not_run" {
         eprintln!("skipping Carla discovery: FORGE_CARLA_DISCOVERY is not set");
@@ -4526,6 +4528,7 @@ evidence:
 #[cfg(target_os = "linux")]
 #[test]
 fn external_carla_single_smoke_when_configured() {
+    let _native_window_serial = native_window_test_guard();
     let (evidence, passed, output) = carla_single_smoke();
     if evidence["status"] == "not_run" {
         eprintln!("skipping Carla single smoke: FORGE_CARLA_SINGLE is not set");
@@ -4543,6 +4546,7 @@ evidence:
 #[cfg(target_os = "linux")]
 #[test]
 fn external_carla_editor_input_when_configured() {
+    let _native_window_serial = native_window_test_guard();
     let (evidence, passed, output) = carla_editor_input_validation();
     if evidence["status"] == "not_run" {
         eprintln!(
@@ -4562,6 +4566,7 @@ evidence:
 #[cfg(target_os = "linux")]
 #[test]
 fn external_reaper_daw_smoke_when_configured() {
+    let _native_window_serial = native_window_test_guard();
     let (evidence, passed, output) = reaper_daw_smoke();
     if evidence["status"] == "not_run" {
         eprintln!("skipping REAPER DAW smoke: FORGE_REAPER is not set");
@@ -4576,6 +4581,7 @@ fn external_reaper_daw_smoke_when_configured() {
 #[cfg(target_os = "linux")]
 #[test]
 fn external_pluginval_validation_when_configured() {
+    let _native_window_serial = native_window_test_guard();
     let (evidence, passed, output) = pluginval_validation();
     if evidence["status"] == "not_run" {
         eprintln!("skipping pluginval: FORGE_PLUGINVAL is not set");
