@@ -323,17 +323,40 @@ fn recovery_rows(s: &Studio) -> Vec<RecoveryRow> {
                 .to_string(),
             checkpoint: offer.checkpoint.clone(),
             age: age_label(offer.modified),
-            dir: offer
-                .source
-                .parent()
-                .map(|d| d.display().to_string())
-                .unwrap_or_default(),
+            dir: elide_middle(
+                &offer
+                    .source
+                    .parent()
+                    .map(|d| d.display().to_string())
+                    .unwrap_or_default(),
+                34,
+            ),
         }
     }
     s.welcome
         .as_ref()
         .map(|w| w.offers().iter().map(row).collect())
         .unwrap_or_default()
+}
+
+/// Middle-elide a display path to fit the card: enough of the tail to
+/// recognize the folder, never a bleed past the Recover action.
+fn elide_middle(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let keep_tail = max_chars / 2;
+    let keep_head = max_chars - keep_tail;
+    let head: String = text.chars().take(keep_head).collect();
+    let tail: String = text
+        .chars()
+        .rev()
+        .take(keep_tail)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    format!("{head}…{tail}")
 }
 
 /// Relative age of a checkpoint, the way a musician thinks about it —
@@ -419,11 +442,20 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
         .absolute(w - margin - 170. * u, 66. * u),
     );
 
-    // CREATE column.
-    let create_x = margin;
+    // CREATE and RECENT columns live inside a scroll-bounded region between
+    // the recovery band and the bottom strip. The welcome content is taller
+    // than what fits at cramped heights even without offers — clipping plus
+    // scrolling keeps every control reachable and nothing ever collides with
+    // the strip below.
     let top = 128. * u + recovery_shift;
-    root = root.child(p.label("CREATE", 12., 700., p.dim).absolute(create_x, top));
-    let mut y = top + 22. * u;
+    let strip_y = h - 250. * u;
+    let region_bottom = (strip_y - 18. * u - 8. * u).max(top + 120. * u);
+    let mut columns = el()
+        .key("welcome-columns")
+        .size(w - margin * 2., region_bottom - top)
+        .scroll(ScrollSpec::default());
+    columns = columns.child(p.label("CREATE", 12., 700., p.dim).absolute(0., 0.));
+    let mut y = 22. * u;
     for (i, t) in templates::TEMPLATES.iter().enumerate() {
         let spec: &'static TemplateSpec = t;
         let card = el()
@@ -443,10 +475,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                 p.label(t.description, 12., 450., p.dim)
                     .absolute(12. * u, 30. * u),
             );
-        root = root.child(card.absolute(create_x, y));
+        columns = columns.child(card.absolute(0., y));
         y += 60. * u;
     }
-    root = root.child(
+    columns = columns.child(
         el().key("welcome-open")
             .role("button")
             .label("Open project…")
@@ -459,30 +491,31 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
             .hover_fill(p.bg)
             .on_press(|s: &mut Studio, tx: &mut Tx| crate::session::open(s, tx))
             .child(p.label("Open project…", 13., 600., p.ink))
-            .absolute(create_x, y),
+            .absolute(0., y),
     );
 
     // RECENT column.
     let recent_x = margin * 2. + col_w;
-    root = root.child(
+    let recent_rel = recent_x - margin;
+    columns = columns.child(
         p.label("RECENT PROJECTS", 12., 700., p.dim)
-            .absolute(recent_x, top),
+            .absolute(recent_rel, 0.),
     );
     if s.layout.recents.entries.is_empty() {
-        root = root.child(
+        columns = columns.child(
             p.label(
                 "Projects you open will appear here.\nStart with a template or explore the demo below.",
                 13.,
                 500.,
                 p.dim,
             )
-            .absolute(recent_x, top + 26. * u),
+            .absolute(recent_rel, 26. * u),
         );
     } else {
-        for row in recent_rows(s, p, recent_x, top + 22. * u, col_w, 62. * u, 6) {
-            root = root.child(row);
+        for row in recent_rows(s, p, recent_rel, 22. * u, col_w, 62. * u, 6) {
+            columns = columns.child(row);
         }
-        root = root.child(
+        columns = columns.child(
             el().key("welcome-clear-recents")
                 .role("button")
                 .label("Clear recent project history")
@@ -497,9 +530,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                     s.layout.mark();
                 })
                 .child(p.label("Clear history", 12., 500., p.dim))
-                .absolute(recent_x, top + 22. * u + 62. * u * 6. + 4. * u),
+                .absolute(recent_rel, 22. * u + 62. * u * 6. + 4. * u),
         );
     }
+    root = root.child(columns.absolute(margin, top));
 
     // Recovery band: verified offers in a card that reserves real layout
     // space — the columns shifted down above rather than overlapping. One
@@ -531,7 +565,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                 .child(
                     p.label(
                         format!(
-                            "Autosaved {} · {} — recovery never overwrites the original.",
+                            "Autosaved {} · {} — the original stays untouched.",
                             row.age, row.dir
                         ),
                         11.5,
@@ -652,7 +686,6 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
     }
 
     // Bottom strip: demos, learn, setup.
-    let strip_y = h - 250. * u;
     root = root.child(
         el().size(w - margin * 2., 1.)
             .fill(p.dim.alpha(0.4))
@@ -1362,6 +1395,50 @@ mod tests {
             reopen.doc().tempo().get(),
             177.,
             "the saved project reopens with the recovered edit"
+        );
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
+    #[test]
+    fn welcome_columns_scroll_to_reveal_overflowed_controls() -> anyhow::Result<()> {
+        // The scroll region is functional, not decorative: with the recovery
+        // band pushing the columns down, the Open-project control starts
+        // clipped below the visible region and the wheel must bring it up.
+        let root = iso_root("scrolling");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let project = root.join("ScrollTest.rizz");
+        Controller::create(&project)?;
+        let _ = genuine_checkpoint(&project, 150.)?;
+        let mut studio = demo_studio();
+        studio.welcome = Some(crate::welcome::State::default());
+        studio.layout.recents.record(&project);
+        // A cramped window guarantees overflow even without the card.
+        let mut rt = Runtime::new(studio, view, (1280., 700.), Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        frames(&mut rt, 6);
+        assert!(rt.find("welcome-recovery").is_some());
+        let (_, before) = rt.find("welcome-open").expect("open control exists");
+        for step in 0..30 {
+            rt.wheel_event(rune::WheelEvent::new(0., -1.).at(640., 300.));
+            rt.frame(0.016 + step as f64 * 0.016);
+        }
+        let (_, after) = rt.find("welcome-open").expect("open control exists");
+        assert!(
+            after < before - 20.,
+            "scrolling raises overflowed controls into view: before={before} after={after}"
+        );
+        // And the region itself stays put — only its content moved.
+        let region_before = rt.find("welcome-columns").expect("region exists");
+        for step in 0..2 {
+            rt.wheel_event(rune::WheelEvent::new(0., 1.).at(640., 300.));
+            rt.frame(0.2 + step as f64 * 0.016);
+        }
+        let region_after = rt.find("welcome-columns").expect("region exists");
+        assert_eq!(
+            region_before, region_after,
+            "the scroll region never drifts — content moves inside it"
         );
         let _ = std::fs::remove_dir_all(root);
         Ok(())
