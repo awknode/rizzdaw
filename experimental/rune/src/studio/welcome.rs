@@ -403,6 +403,32 @@ fn recovery_layout(count: usize, u: f32) -> (f32, f32) {
     (card, shift)
 }
 
+/// Two-line word wrap for the welcome notice band: the first line takes as
+/// many whole words as fit the character budget, the second takes the rest
+/// (elided). Long notices — OneDrive-redirected project homes, the audio
+/// fallback warning — keep their reason on line one and their retry guidance
+/// visible on line two instead of losing the tail to a single-line elision.
+fn wrap_notice(notice: &str, budget: usize) -> (String, Option<String>) {
+    if notice.chars().count() <= budget {
+        return (notice.to_owned(), None);
+    }
+    let mut end = 0;
+    let mut last_space = None;
+    for (count, (i, ch)) in notice.char_indices().enumerate() {
+        if count == budget {
+            break;
+        }
+        if ch == ' ' {
+            last_space = Some(i);
+        }
+        end = i + ch.len_utf8();
+    }
+    let split = last_space.filter(|sp| *sp > budget / 2).unwrap_or(end);
+    let first = notice[..split].trim_end().to_owned();
+    let rest = notice[split..].trim_start();
+    (first, Some(crate::art::short(rest, budget)))
+}
+
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El {
     let u = p.scale;
     let margin = 56. * u;
@@ -769,6 +795,41 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
         root = root.child(card.absolute(learn_x, strip_y + 22. * u + 46. * u * i as f32));
     }
 
+    // A session notice — for example the new-project refusal when the
+    // project home cannot be created — must stay visible on the welcome
+    // screen too: the studio footer that ordinarily carries it is not
+    // rendered here, and an invisible refusal reads as a dead button.
+    // The slot is reserved, measured and bounded: the band between the
+    // header block (Enter Studio bottoms out at 94u) and the column headers
+    // (at 128u) is free across the full width at every window size, unlike
+    // the footer strip where the LEARN cards end a few points above it.
+    // The text elides against the actual window width — OneDrive-redirected
+    // project homes and the longer audio warnings run long — keeping the
+    // reason and the retry guidance readable rather than clipping mid-glyph
+    // off the window edge.
+    if !s.notice.is_empty() {
+        let band_w = w - margin * 2.;
+        let budget = ((band_w - 16. * u) / (12. * 0.62 * u)).max(12.) as usize;
+        let (line1, line2) = wrap_notice(&s.notice, budget);
+        let band = el()
+            .key("welcome-notice")
+            .size(band_w, 31. * u)
+            .radius(5. * u)
+            .fill(p.panel)
+            .child(
+                p.label(line1, 12., 600., p.accent)
+                    .absolute(10. * u, 2.5 * u),
+            );
+        let band = if let Some(second) = line2 {
+            band.child(
+                p.label(second, 12., 600., p.accent)
+                    .absolute(10. * u, 15.5 * u),
+            )
+        } else {
+            band
+        };
+        root = root.child(band.absolute(margin, 95.5 * u));
+    }
     // Footer: startup behavior + audio status.
     let foot_y = h - 84. * u;
     let behavior = s.layout.startup;
@@ -1545,5 +1606,31 @@ mod tests {
         rt.frame(0.016);
         assert!(rt.state.layout.recents.entries.is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn notice_wrap_keeps_reason_and_guidance_visible() {
+        // Short notices stay on one line.
+        let (line1, line2) = super::wrap_notice("Output unchanged", 80);
+        assert_eq!(line1, "Output unchanged");
+        assert!(line2.is_none());
+        // Long notices split at a word boundary: the reason fills line one
+        // and the retry guidance survives on line two rather than being
+        // elided off the end of a single line.
+        let long = concat!(
+            "New project: cannot create the project home ",
+            "C:\\Users\\kyle\\Documents\\RizzDAW Projects: ",
+            "Cannot create a file when that file already exists. (os error 183) ",
+            "- free the path or fix its permissions, then try again"
+        );
+        let (line1, line2) = super::wrap_notice(long, 90);
+        assert!(line1.len() <= 90, "line one respects the budget");
+        let line2 = line2.expect("long notice wraps to a second line");
+        assert!(
+            line2.contains("permissions")
+                || line2.contains("try again")
+                || line2.contains("free the path"),
+            "retry guidance survives on line two: {line1:?} / {line2:?}"
+        );
     }
 }

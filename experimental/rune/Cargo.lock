@@ -2796,6 +2796,7 @@ dependencies = [
  "anyhow",
  "blake3",
  "cpal",
+ "directories",
  "hound",
  "midly",
  "png",
