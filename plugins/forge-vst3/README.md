@@ -138,9 +138,7 @@ project time, while all-sound-off CC120 must match the full-note render before
 the trigger and become silent after it. The same real host is run at portable
 `ui_scale` 1.0 and 1.25 with a floating
 editor; the plugin's native child geometry must scale exactly from 1280x720 to
-1600x900. At 1.25x, physical XTEST input must also focus the child and apply
-one wheel-up notch plus one Up-arrow key as the canonical `osc1.pos` steps.
-Exact/legacy restoration must be
+1600x900. Exact/legacy restoration must be
 PCM-identical to each other, and restored-state comparisons must materially
 differ from the default render.
 REAPER is optional operator-supplied validation tooling, never a build/runtime

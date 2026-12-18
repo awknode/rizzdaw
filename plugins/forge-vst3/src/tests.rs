@@ -1,5 +1,4 @@
 use super::*;
-use crate::native_view::{NativeInputEvent, NativeKey, NativeKeyModifiers};
 use rizz_core::{ConstantTempoMap, DeviceId, TempoBpm, TrackId};
 use rizz_dsp::forge::recipes;
 use rizz_engine::{
@@ -453,72 +452,6 @@ fn editor_native_commit_cancel_supersession_and_close_preserve_host_values() {
             ],
             "closing the editor must end the host gesture without writeback"
         );
-        assert_eq!(plugin.terminate(), kResultOk);
-    }
-}
-
-#[test]
-fn editor_native_input_events_share_scalar_step_semantics() {
-    unsafe {
-        let plugin = ComWrapper::new(Plugin::new());
-        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
-        let recorder = ComWrapper::new(RecordingComponentHandler::default());
-        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
-        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
-        let index = param_index(ID_OSC1_POS).unwrap();
-        assert_eq!(plugin.host_perform_edit(index, 0.5), kResultOk);
-        recorder.0.borrow_mut().clear();
-        let view = recording_editor(&plugin);
-
-        view.handle_native_input(NativeInputEvent::Wheel(1.));
-        assert!((plugin.value(index) - 0.51).abs() < 1e-6);
-        assert_eq!(
-            recorder.0.borrow().as_slice(),
-            &[
-                (0, ID_OSC1_POS, 0.),
-                (1, ID_OSC1_POS, 0.51),
-                (2, ID_OSC1_POS, 0.)
-            ]
-        );
-
-        recorder.0.borrow_mut().clear();
-        view.handle_native_input(NativeInputEvent::KeyDown {
-            key: NativeKey::Up,
-            modifiers: NativeKeyModifiers {
-                shift: true,
-                control: false,
-                command: false,
-            },
-        });
-        assert!((plugin.value(index) - 0.511).abs() < 1e-6);
-        view.handle_native_input(NativeInputEvent::KeyUp {
-            key: NativeKey::Up,
-            modifiers: NativeKeyModifiers {
-                shift: true,
-                control: false,
-                command: false,
-            },
-        });
-        assert_eq!(recorder.0.borrow().len(), 3);
-        assert_eq!(recorder.0.borrow()[0], (0, ID_OSC1_POS, 0.));
-        assert_eq!(recorder.0.borrow()[2], (2, ID_OSC1_POS, 0.));
-        let performed = recorder.0.borrow()[1];
-        assert_eq!(performed.0, 1);
-        assert_eq!(performed.1, ID_OSC1_POS);
-        assert!((performed.2 - 0.511).abs() < 1e-6);
-
-        recorder.0.borrow_mut().clear();
-        view.handle_native_input(NativeInputEvent::KeyDown {
-            key: NativeKey::Left,
-            modifiers: NativeKeyModifiers {
-                shift: false,
-                control: true,
-                command: false,
-            },
-        });
-        view.handle_native_input(NativeInputEvent::FocusLost);
-        assert!((plugin.value(index) - 0.511).abs() < 1e-6);
-        assert!(recorder.0.borrow().is_empty());
         assert_eq!(plugin.terminate(), kResultOk);
     }
 }

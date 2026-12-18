@@ -554,12 +554,7 @@ trigger and become silent after it. It also opens the floating editor
 in the real host at portable `ui_scale` 1.0 and 1.25 and uses X11 window-tree
 geometry to require the plugin's native child surface to scale exactly from
 1280x720 to 1600x900; this is real non-unit host scale-negotiation evidence,
-not only the in-process fallback tests. At 1.25x it also targets the visible
-Plugin-owned child with physical XTEST input: a click focuses the child, then
-one wheel-up notch and one Up arrow must each apply the canonical coarse
-`osc1.pos` step for a total normalized delta of 0.02. This validates native
-X11 wheel/arrow delivery to the minimal shell, not final visual editing or
-host focus traversal. It additionally writes projects whose
+not only the in-process fallback tests. It additionally writes projects whose
 VST3 state chunks contain the shared exact and legacy `Flood Lock`
 portable-session fixtures, reopens those projects in fresh render processes,
 and renders them. Additional negative projects replace the duplicated state
@@ -583,7 +578,7 @@ host performance state and materially different from center/default, that MIDI
 all-notes-off is PCM-identical to an early note-off reference while
 all-sound-off matches the pre-trigger full-note render and becomes silent after
 the trigger, that the real-host editor child surface scales exactly with
-non-unit host scale and accepts physical wheel/arrow input there, that
+non-unit host scale, that
 exact and legacy fixture restoration are
 PCM-identical to each other while materially differing from the default render,
 that malformed, future-version, duplicate-key and recipe-mismatched state are

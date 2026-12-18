@@ -249,10 +249,7 @@ native editor shell for `ViewType::kEditor`. On Windows it creates a child
 `HWND` with native placeholder identification text; on Linux it creates a
 mapped X11 child window carrying `_XEMBED_INFO` version/flags `(0, 1)` after mapping, dynamically
 loading libX11 at runtime so headless or non-X11 installations can still load
-the audio plugin. The X11 surface selects button, key and focus events, takes
-keyboard focus on physical button press, and translates wheel/button-4/5 plus
-arrow-key delivery on a dedicated control-thread pump into the same canonical
-scalar step semantics as host `IPlugView` callbacks. The harness verifies
+the audio plugin. The harness verifies
 production view creation, platform support reporting, real native child
 parenting, XEmbed registration, native resize geometry, detach destruction,
 re-open, UI-thread confinement, parent-first destruction robustness,
@@ -330,9 +327,14 @@ step, Ctrl/Command arrows remain host-reserved, and arrow key-up is consumed
 only when it matches the key code and modifier chord of a consumed key-down.
 Consumed ownership is tracked independently per arrow so overlapping presses
 do not steal each other's releases, and focus loss clears stale ownership;
-key-up remains a no-op complement rather than another edit. The shell
-currently exposes no final shared visual controls; it exists to validate host
-embedding and lifetime without duplicating Interface rendering work.
+key-up remains a no-op complement rather than another edit. Keyboard and wheel
+input must reach this adapter through host `IPlugView` callbacks. The X11 shell
+must not select keyboard/button input, grab or assign keyboard focus, or run a
+platform-input pump that invokes host edit callbacks off the host UI thread;
+VST3 keyboard handling is explicitly host-mediated so unhandled host shortcuts
+remain host-owned. The shell currently exposes no final shared visual controls;
+it exists to validate host embedding and lifetime without duplicating Interface
+rendering work.
 
 ## Harness plan
 
@@ -406,10 +408,9 @@ named host on each supported OS.
 ## Current gaps
 
 - Production `IPlugView` exposure now provides the minimal native shell
-  described above, including VST3 content-scale negotiation and minimal X11
-  wheel/arrow delivery against the shared logical embedding contract. Wayland,
-  macOS `NSView`, host focus/keyboard traversal, clipping and final visual
-  content remain open.
+  described above, including VST3 content-scale negotiation against the shared
+  logical embedding contract. Wayland, macOS `NSView`, host focus/keyboard
+  traversal, clipping and final visual content remain open.
 - The production headless adapter consumes `rizz-vm` `ScalarTransaction`
   directly from the pinned Interface VM tree. Its normal dependency chain
   introduces no GUI framework, Rune, egui or desktop application dependency.

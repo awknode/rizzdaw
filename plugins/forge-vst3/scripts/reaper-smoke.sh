@@ -33,9 +33,7 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 LUA_SCRIPT=$SCRIPT_DIR/reaper-build-project.lua
 OPEN_SAVE_SCRIPT=$SCRIPT_DIR/reaper-open-save.lua
 OPEN_EDITOR_SCRIPT=$SCRIPT_DIR/reaper-open-editor.lua
-EDITOR_INPUT_SCRIPT=$SCRIPT_DIR/reaper-editor-input.lua
 SCALE_PROBE_SCRIPT=$SCRIPT_DIR/reaper-scale-probe.sh
-EDITOR_INPUT_PROBE_SCRIPT=$SCRIPT_DIR/reaper-editor-input-probe.sh
 LEGACY_PROGRAM_AUTOMATION_FIXTURE=$SCRIPT_DIR/../fixtures/reaper/legacy-program-automation.RPP
 [ -f "$LEGACY_PROGRAM_AUTOMATION_FIXTURE" ] || { echo "legacy automation fixture not found: $LEGACY_PROGRAM_AUTOMATION_FIXTURE" >&2; exit 2; }
 OUTDIR=$(mkdir -p "$OUT_INPUT" && cd "$OUT_INPUT" && pwd)
@@ -238,30 +236,6 @@ scale_probe() {
   grep -q '^ready .*open=true' "$lua_log"
   grep -q '^width=[0-9]' "$geometry"
   grep -q '^height=[0-9]' "$geometry"
-}
-
-editor_input_probe() {
-  local label=$1
-  local scale=$2
-  local lua_log=$LOG_DIR/editor-input-$label.lua.log
-  local target=$LOG_DIR/editor-input-$label.target
-  rm -f "$lua_log" "$target" "$target.tree" "$target.stdout"
-  set_reaper_ui_scale "$scale"
-  timeout 45 xvfb-run -a -s '-screen 0 1920x1200x24' env \
-    HOME="$HOME_DIR" \
-    XDG_CONFIG_HOME="$HOME_DIR/.config" \
-    REAPER_BIN="$REAPER_BIN" \
-    INPUT_EDITOR_SCRIPT="$EDITOR_INPUT_SCRIPT" \
-    LUA_LOG="$lua_log" \
-    TARGET_LOG="$target" \
-    FORGE_EDITOR_INPUT_LOG="$lua_log" \
-    FORGE_OPEN_EDITOR_SHOW_MODE=3 \
-    "$EDITOR_INPUT_PROBE_SCRIPT" \
-    >"$LOG_DIR/editor-input-$label-probe.stdout.log" 2>&1
-  grep -q '^ready .*open=true' "$lua_log"
-  grep -q '^done param2=' "$lua_log"
-  grep -q '^target_x=[0-9]' "$target"
-  grep -q '^target_y=[0-9]' "$target"
 }
 
 build_project default '' '' '' '' '' '' '' ''
@@ -564,7 +538,6 @@ run_reaper invalid-recipe-mismatch-state-render.stdout.log "$REAPER_BIN" -nospla
 
 scale_probe 1x '1.0'
 scale_probe 125x '1.25'
-editor_input_probe 125x '1.25'
 
 python3 - "$RUNDIR" "$LEGACY_PROGRAM_AUTOMATION_FIXTURE" <<'PY'
 import base64
@@ -614,32 +587,9 @@ def scale_geometry(label):
     }
 
 
-def editor_input_summary(label):
-    target = {}
-    for line in (logs / f'editor-input-{label}.target').read_text().splitlines():
-        key, _, value = line.partition('=')
-        target[key] = value
-    lua_log = (logs / f'editor-input-{label}.lua.log').read_text()
-    initial = re.search(r'^param2 initial=([0-9.]+)$', lua_log, re.M)
-    done = re.search(r'^done param2=([0-9.]+)$', lua_log, re.M)
-    initial_value = float(initial.group(1)) if initial else None
-    done_value = float(done.group(1)) if done else None
-    return {
-        'editor_open_ready': 'ready ' in lua_log and 'open=true' in lua_log,
-        'initial_param2': initial_value,
-        'done_param2': done_value,
-        'delta_param2': (done_value - initial_value) if initial_value is not None and done_value is not None else None,
-        'child_width': int(target['child_width']),
-        'child_height': int(target['child_height']),
-        'target_x': int(target['target_x']),
-        'target_y': int(target['target_y']),
-    }
-
-
 scale_1x = scale_geometry('1x')
 scale_125x = scale_geometry('125x')
 scale_width_ratio = scale_125x['plugin_child_width'] / scale_1x['plugin_child_width']
-editor_input_125x = editor_input_summary('125x')
 
 
 def pcm(path):
@@ -1045,7 +995,6 @@ checks = {
     'real_host_scale_1x_editor_geometry': scale_1x['editor_open_ready'] and scale_1x['plugin_child_width'] == 1280 and scale_1x['plugin_child_height'] == 720,
     'real_host_scale_125x_editor_geometry': scale_125x['editor_open_ready'] and scale_125x['plugin_child_width'] == 1600 and scale_125x['plugin_child_height'] == 900,
     'real_host_nonunit_scale_width_ratio': abs(scale_width_ratio - 1.25) < 0.000001,
-    'real_host_nonunit_editor_native_input': editor_input_125x['editor_open_ready'] and editor_input_125x['child_width'] == 1600 and editor_input_125x['child_height'] == 900 and editor_input_125x['delta_param2'] is not None and abs(editor_input_125x['delta_param2'] - 0.02) < 0.0001,
     'cutoff_direct_state_param': cutoff_direct_state['first_param'] is not None and abs(cutoff_direct_state['first_param'] - 0.8999999761581421) < 0.0001,
     'cutoff_direct_state_scalars': scalars_match(cutoff_direct_state, expected_scalars),
     'pitchbend_direct_state_value': len(pitchbend_direct_state['performance_values']) == 3 and abs(pitchbend_direct_state['performance_values'][2] - 1.0) < 0.000001,
@@ -1080,7 +1029,7 @@ legacy_expectation_observations = {
 result = {
     'status': 'passed' if all(checks.values()) else 'failed',
     'host': 'REAPER Linux evaluation/installation, external unmodified executable',
-    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct host program selection, verify withdrawn factory-program automation exposure, archived legacy-lane reopen/save-copy/inert-render behavior and manual recovery, exercise simultaneous automation of all seven exposed scalar controls, compare positive and negative MIDI pitch-bend plus simultaneous and separately isolated wheel/pressure/sustain input with direct host parameter state, verify MIDI all-notes-off against an early note-off reference and all-sound-off panic tail silence, restore exact and legacy serialized state, verify malformed/future/duplicate-key/recipe-mismatched state rejection without partial restore, repeat offline bounces, offline-render MIDI note at 44.1/48/88.2/96/192 kHz, measure real host editor geometry at 1.0x and 1.25x UI scale, and deliver physical X11 wheel/arrow input to the non-unit native editor child',
+    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct host program selection, verify withdrawn factory-program automation exposure, archived legacy-lane reopen/save-copy/inert-render behavior and manual recovery, exercise simultaneous automation of all seven exposed scalar controls, compare positive and negative MIDI pitch-bend plus simultaneous and separately isolated wheel/pressure/sustain input with direct host parameter state, verify MIDI all-notes-off against an early note-off reference and all-sound-off panic tail silence, restore exact and legacy serialized state, verify malformed/future/duplicate-key/recipe-mismatched state rejection without partial restore, repeat offline bounces, offline-render MIDI note at 44.1/48/88.2/96/192 kHz, and measure real host editor geometry at 1.0x and 1.25x UI scale',
     'factory_program_automation_contract': {
         'exposure': 'factory program kCanAutomate withdrawn; stable parameter ID, manual selection, program list, preset exchange and state recall retained',
         'reaper_new_lane_observation': 'REAPER did not create a new factory-program automation envelope for the nonautomatable parameter',
@@ -1114,11 +1063,6 @@ result = {
         'scale_1x': scale_1x,
         'scale_125x': scale_125x,
         'width_ratio': scale_width_ratio,
-    },
-    'native_editor_input_probe': {
-        'mechanism': 'at REAPER 1.25x UI scale, physical XTEST pointer/wheel/keyboard input is delivered to the visible Plugin-owned X11 child; one click focuses the child, one wheel-up notch and one Up arrow each step osc1.pos (VST3 parameter index 2) by the canonical coarse increment',
-        'scale_125x': editor_input_125x,
-        'expected_delta_param2': 0.02,
     },
     'checks': checks,
     'legacy_expectation_observations': legacy_expectation_observations,
