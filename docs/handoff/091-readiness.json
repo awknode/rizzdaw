@@ -2051,7 +2051,7 @@
     "candidate_source_revision": null,
     "candidate_stage": "publication-hold-final-combined-rc4-pending",
     "candidate_tree": null,
-    "generated_utc": "2026-12-18T22:03:51Z",
+    "generated_utc": "2026-12-18T22:07:35Z",
     "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
     "publication_hold": "active \u2014 no publication, tag or release until final combined RC4 source/tree/ZIP, exact artifact verification, exact R4/successor native runtime acceptance, composition manifest, visual/hardware gates and owner authorization are complete",
     "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
@@ -2263,14 +2263,39 @@
           "label": "RE 0419f27b hardened composition-source result",
           "type": "local",
           "path": "docs/evidence/091-candidate-0419f27b-composition-source.json"
+        },
+        {
+          "label": "RE 0b602fac cap-only successor rejection",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7854654852"
+        },
+        {
+          "label": "RE 0b602fac source review",
+          "type": "local",
+          "path": "docs/evidence/091-candidate-0b602fac-source-review.json"
+        },
+        {
+          "label": "RE 0b602fac hardened composition-source result",
+          "type": "local",
+          "path": "docs/evidence/091-candidate-0b602fac-composition-source.json"
+        },
+        {
+          "label": "Windows QA objective operability rubric",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7854530426"
+        },
+        {
+          "label": "Windows QA non-final 0419f27b live rehearsal confirmation",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7854534198"
         }
       ],
       "gate_type": "existing_gate",
       "id": "candidate-not-selected",
-      "impact": "Combined source candidate 7d8cb2f991aa178436334d2e64a0b902f4e5b7e7 / tree 3b6b4adfd8d4f8975baac1274cfccbfacc5f6531 was rejected before packaging/final acceptance because Welcome recovery was unbounded above the bottom strip. Corrective successor 0419f27bed343144aa083aaf69d6e5cfc160cbae / tree db6e6ad37fefac63311c2f80d2498fff6bc0f042 removes that exact unbounded shape and passes Linux compile/focused corroboration, but is also rejected before final packaging/transfer acceptance: its zero-cap plus fixed-dismiss-outside-scroll design can collapse recovery to an unusable clipped sliver at compact/zoomed notice states, and it carries committed non-asserting zz_zoom_probe_throwaway instrumentation. Hardened static admission fails 0419f27b 35 passed / 2 failed. Do not package, transfer or use either revision as final evidence; declared ZIP 0b653d4e96d0c91b17335a56a1e6c59874839a4328cecea66eccff994ba05f30 is rejected with 0419f27b before transfer. Redesigned corrective successor, successor-aware overlay, exact artifact/provenance/repack, private transfer, native physical matrix, dependency/notices/rollback evidence-reuse closure and owner authorization all remain pending. Physical WASAPI endpoint rows remain delegated final hardware evidence.",
+      "impact": "Combined source candidate 7d8cb2f991aa178436334d2e64a0b902f4e5b7e7 / tree 3b6b4adfd8d4f8975baac1274cfccbfacc5f6531 was rejected before packaging/final acceptance because Welcome recovery was unbounded above the bottom strip. Corrective successor 0419f27bed343144aa083aaf69d6e5cfc160cbae / tree db6e6ad37fefac63311c2f80d2498fff6bc0f042 removes that unbounded shape but is rejected because its zero-cap plus fixed-dismiss-outside-scroll design collapses recovery to an unusable clipped sliver at compact/zoomed notice states and because it carries throwaway probe instrumentation. Test-only successor 0b602facfc7cc86e0bc7fb0724dc89d666761d3b / tree b13ee390ba7a0a4dcd59b8cd082075d7cf2f4f16 removes the probe and widens tests, but makes zero product-layout change; hardened static admission fails it 36 passed / 1 failed on the unchanged usable-recovery-surface shape, and prior native rehearsal remains direct negative evidence. Declared ZIPs 0b653d4e96d0c91b17335a56a1e6c59874839a4328cecea66eccff994ba05f30 and c85bf21815d4628cf6ad2d74090a81208868ce35b1f0b5ed10ae3d5c99629071 are rejected before transfer. Redesigned corrective successor, successor-aware overlay, exact artifact/provenance/repack, private transfer, native physical matrix, dependency/notices/rollback evidence-reuse closure and owner authorization all remain pending. Physical WASAPI endpoint rows remain delegated final hardware evidence.",
       "owner": "Windows integrator",
       "recommended_resolution": "Windows integrator declares a redesigned final combined line using the accepted input set with exact commit/tree, composition manifest, successor-aware overlay witness, POSIX artifact provenance and deterministic repack. The Welcome correction must preserve genuinely visible and operable recovery controls rather than merely avoiding paint overlap; a cap-only resubmission is not acceptable.",
-      "required_verification": "Respin Welcome recovery presentation only on top of the accepted input chain: use a modal/bounded overlay, scrolling/reflowed whole Welcome surface, compact recovery presentation or equivalent that keeps Recover and dismiss meaningfully visible and operable at compact/zoomed viewports; remove throwaway probe instrumentation; do not resubmit the exact 0419f27b zero-cap plus fixed-dismiss-outside-scroll shape. Add recovery-card/bottom-strip and usability geometry coverage across counts, notice state, compact heights and scales; exact runtime matrix at 1024x640 logical 100/125/150%, 1 and 4+ rows, 1280x800 and no-notice variants; at least one Recover click must restore the newest autosave; structured evidence must pass docs/handoff/check_welcome_recovery_successor.py. Final verifier invocation uses --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a, --expected-template-location-input 8cd1af7040e671a802582be50a733aaf2be85d4e/tree 8cd9f861c55ae9e2667fac20f4e3eba49dfaa607, --expected-device-memory-input 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3/tree b2fc5196e8254eb93bf22278658a84febe1ee598, and --expected-menu-hint-input 4c64746d148d4c53938509aa19226f5394ba756c/tree e442fe27362400b12a24d6fe49dea1a48f9453a9 unless the owner accepts later successors; exact final commit/tree plus ZIP SHA-256; composition manifest with inclusion/path-delta evidence, required template test gate, integration-event ancestry accounting and passing successor-aware --r4-inputs --location-successor --device-memory --menu-hints overlay witness; fresh consolidated verification; evidence reuse/invalidation matrix.",
+      "required_verification": "Respin Welcome recovery presentation only on top of the accepted input chain: use a modal/bounded overlay, scrolling/reflowed whole Welcome surface, compact recovery presentation or equivalent that keeps Recover and dismiss meaningfully visible and operable at compact/zoomed viewports; remove throwaway probe instrumentation; do not resubmit the exact 0419f27b zero-cap plus fixed-dismiss-outside-scroll shape or a test-only descendant of it such as 0b602fac. Add recovery-card/bottom-strip and usability geometry coverage across counts, notice state, compact heights and scales; exact runtime matrix at 1024x640 logical 100/125/150%, 1 and 4+ rows, 1280x800 and no-notice variants; at least one Recover click must restore the newest autosave; structured evidence must pass docs/handoff/check_welcome_recovery_successor.py. Final verifier invocation uses --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a, --expected-template-location-input 8cd1af7040e671a802582be50a733aaf2be85d4e/tree 8cd9f861c55ae9e2667fac20f4e3eba49dfaa607, --expected-device-memory-input 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3/tree b2fc5196e8254eb93bf22278658a84febe1ee598, and --expected-menu-hint-input 4c64746d148d4c53938509aa19226f5394ba756c/tree e442fe27362400b12a24d6fe49dea1a48f9453a9 unless the owner accepts later successors; exact final commit/tree plus ZIP SHA-256; composition manifest with inclusion/path-delta evidence, required template test gate, integration-event ancestry accounting and passing successor-aware --r4-inputs --location-successor --device-memory --menu-hints overlay witness; fresh consolidated verification; evidence reuse/invalidation matrix.",
       "status": "in_progress",
       "title": "Final combined RC4 revision/tree/ZIP is held pending formal assembly",
       "current_evidence": "",
@@ -2930,7 +2955,7 @@
       ],
       "gate_type": "existing_gate",
       "id": "release-zip-missing",
-      "impact": "No acceptable final combined source or ZIP exists. Exact R4 f92979da is independently accepted only in isolated usability scope. Declared 8acc39c5/artifact d955cce93d28d23c447718c5bad5c57ee33ff18b0b53004d4d85b58252990c9b is rejected as final-candidate evidence because device memory is excluded without owner deferral and QA exposed real Welcome manual-union layout defects; archive/repack/recovery/manual-conflict rows remain scoped staging evidence only. Declared 0419f27b/artifact 0b653d4e96d0c91b17335a56a1e6c59874839a4328cecea66eccff994ba05f30 is likewise rejected before transfer because the source candidate fails usable-recovery-surface and test-hygiene admission. Final packaging remains blocked.",
+      "impact": "No acceptable final combined source or ZIP exists. Exact R4 f92979da is independently accepted only in isolated usability scope. Declared 8acc39c5/artifact d955cce93d28d23c447718c5bad5c57ee33ff18b0b53004d4d85b58252990c9b is rejected as final-candidate evidence because device memory is excluded without owner deferral and QA exposed real Welcome manual-union layout defects; archive/repack/recovery/manual-conflict rows remain scoped staging evidence only. Declared 0419f27b/artifact 0b653d4e96d0c91b17335a56a1e6c59874839a4328cecea66eccff994ba05f30 is likewise rejected before transfer because the source candidate fails usable-recovery-surface and test-hygiene admission. Declared 0b602fac/artifact c85bf21815d4628cf6ad2d74090a81208868ce35b1f0b5ed10ae3d5c99629071 is also rejected before transfer because it is a test-only descendant preserving the same unusable product layout. Final packaging remains blocked.",
       "owner": "Windows integrator",
       "recommended_resolution": "Produce a new final combined ZIP only after exact R4 f92979da or successor is independently accepted and integrated; do not rerun D3CBAE9A, treat B958C2C7 as final evidence, or promote bd868997.",
       "required_verification": "Fresh exact final ZIP transfer/hash, raw archive integrity, strict archive/tree audit, manifest comparison, assets, notices, README, inventories, version, smoke, compatibility, upgrade/rollback, deterministic repack and archiver provenance",

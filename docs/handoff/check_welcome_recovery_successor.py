@@ -1,8 +1,9 @@
 """Validate physical evidence for the Welcome recovery/bottom-strip respin.
 
 Python 3.10+. This checker encodes the Windows QA minimum respin matrix for
-the combined RC4 candidate after rejected 7d8cb2f9. It validates structured
-producer/QA evidence; it does not execute Windows GUI tests.
+the combined RC4 candidate after rejected 7d8cb2f9 and cap-only 0419f27b/0b602fac.
+It validates structured producer/QA evidence; it does not execute Windows GUI
+tests.
 
 Expected evidence schema (JSON object):
 {
@@ -43,6 +44,13 @@ Expected evidence schema (JSON object):
     "evidence": "evidence reference/path/URL"
   }
 }
+
+Visibility/reachability booleans use the objective QA rubric: dismiss must be
+fully visible/recognizable/clickable without scrolling; a single-offer Recover
+must be fully visible/recognizable/clickable without scrolling; at least one
+multi-row Recover must be fully visible/clickable initially and wheel, keyboard
+or equivalent navigation must bring every additional row/action fully into
+view, not merely expose clipped pixels.
 """
 
 import argparse
@@ -57,6 +65,9 @@ SCHEMA_VERSION = 1
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 REJECTED_7D8 = "7d8cb2f991aa178436334d2e64a0b902f4e5b7e7"
+REJECTED_0419 = "0419f27bed343144aa083aaf69d6e5cfc160cbae"
+REJECTED_0B60 = "0b602facfc7cc86e0bc7fb0724dc89d666761d3b"
+REJECTED_REVISIONS = {REJECTED_7D8, REJECTED_0419, REJECTED_0B60}
 
 
 def add(checks, code, passed, detail):
@@ -75,7 +86,7 @@ def valid_identity(evidence):
     revision = evidence.get("candidate_revision", "")
     tree = evidence.get("candidate_tree", "")
     return (HEX40.fullmatch(revision) is not None and HEX40.fullmatch(tree) is not None
-            and revision != REJECTED_7D8)
+            and revision not in REJECTED_REVISIONS)
 
 
 def valid_binary(evidence):

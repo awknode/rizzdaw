@@ -1,6 +1,6 @@
 # 0.9.1 final RC4 verifier invocation template
 
-Publication remains on HOLD. This file is the Release Engineering invocation contract for the exact final combined RC4 candidate. There is currently **no acceptable final candidate**: observed combined source `7d8cb2f991aa178436334d2e64a0b902f4e5b7e7` / tree `3b6b4adfd8d4f8975baac1274cfccbfacc5f6531` is rejected before packaging/final acceptance for unbounded Welcome recovery-card/bottom-strip overlap, and corrective successor `0419f27bed343144aa083aaf69d6e5cfc160cbae` / tree `db6e6ad37fefac63311c2f80d2498fff6bc0f042` is rejected before final packaging/transfer acceptance because its cap-only design can collapse recovery to an unusable clipped sliver and it carries committed throwaway probe instrumentation. Await a redesigned corrective successor over the accepted input chain, then replace every remaining `<...>` placeholder with the integrator's exact artifact/transfer value. Do not reuse evaluation/probe evidence or rejected `7d8cb2f9`/`0419f27b` evidence as final-candidate evidence.
+Publication remains on HOLD. This file is the Release Engineering invocation contract for the exact final combined RC4 candidate. There is currently **no acceptable final candidate**: observed combined source `7d8cb2f991aa178436334d2e64a0b902f4e5b7e7` / tree `3b6b4adfd8d4f8975baac1274cfccbfacc5f6531` is rejected before packaging/final acceptance for unbounded Welcome recovery-card/bottom-strip overlap, corrective successor `0419f27bed343144aa083aaf69d6e5cfc160cbae` / tree `db6e6ad37fefac63311c2f80d2498fff6bc0f042` is rejected before final packaging/transfer acceptance because its cap-only design can collapse recovery to an unusable clipped sliver and it carries committed throwaway probe instrumentation, and test-only descendant `0b602facfc7cc86e0bc7fb0724dc89d666761d3b` / tree `b13ee390ba7a0a4dcd59b8cd082075d7cf2f4f16` is rejected because it preserves the same product shape. Await a redesigned corrective successor over the accepted input chain, then replace every remaining `<...>` placeholder with the integrator's exact artifact/transfer value. Do not reuse evaluation/probe evidence or rejected `7d8cb2f9`/`0419f27b`/`0b602fac` evidence as final-candidate evidence.
 
 ## Required inputs
 
@@ -33,7 +33,7 @@ Required physical rows are real Ctrl+N from Welcome with absent/existing/obstruc
 
 ## 2. Welcome recovery/bottom-strip successor evidence
 
-Run against the structured producer/QA evidence for the redesigned corrective successor over rejected `7d8cb2f9`/`0419f27b`:
+Run against the structured producer/QA evidence for the redesigned corrective successor over rejected `7d8cb2f9`/`0419f27b`/`0b602fac`:
 
 ```bash
 python3 -B docs/handoff/check_welcome_recovery_successor.py \

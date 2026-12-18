@@ -92,6 +92,14 @@ def main():
     rejected["candidate_revision"] = module.REJECTED_7D8
     expect("rejected-7d8-revision-fails", not check(rejected))
 
+    rejected0419 = copy.deepcopy(valid)
+    rejected0419["candidate_revision"] = module.REJECTED_0419
+    expect("rejected-0419-revision-fails", not check(rejected0419))
+
+    rejected0b60 = copy.deepcopy(valid)
+    rejected0b60["candidate_revision"] = module.REJECTED_0B60
+    expect("rejected-0b602fac-revision-fails", not check(rejected0b60))
+
     missing_row = copy.deepcopy(valid)
     missing_row["runtime_rows"] = [row for row in missing_row["runtime_rows"] if row["id"] != "compact-150-4-notice"]
     expect("missing-compact-150-four-row-fails", not check(missing_row))
@@ -122,7 +130,7 @@ def main():
     no_restore["restore_proof"]["clicked_recover"] = False
     expect("missing-recover-click-fails", not check(no_restore))
 
-    print("welcome-recovery-successor fixtures: 9 passed")
+    print("welcome-recovery-successor fixtures: 11 passed")
     return 0
 
 

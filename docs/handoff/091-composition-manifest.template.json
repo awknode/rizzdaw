@@ -240,9 +240,15 @@
         "evidence": "docs/evidence/091-candidate-0419f27b-source-preflight.json"
       },
       {
+        "input_id": "welcome-recovery",
+        "revision": "0b602facfc7cc86e0bc7fb0724dc89d666761d3b",
+        "action": "rejected test-only cap-only successor: probe removed and coverage widened, but zero product-layout change leaves the unusable clipped-sliver recovery shape intact; retain only as ancestry/rejection evidence, not final evidence",
+        "evidence": "docs/evidence/091-candidate-0b602fac-source-review.json"
+      },
+      {
         "input_id": "template-location",
         "revision": "<exact-corrective-welcome-successor-revision>",
-        "action": "redesigned bounded/modal/reflowed/compact Welcome recovery successor over rejected 7d8cb2f9 and 0419f27b, with genuinely visible and operable Recover/dismiss controls and no throwaway probe instrumentation",
+        "action": "redesigned bounded/modal/reflowed/compact Welcome recovery successor over rejected 7d8cb2f9, 0419f27b and 0b602fac, with genuinely visible and operable Recover/dismiss controls and no throwaway probe instrumentation",
         "evidence": "<structured evidence passing check_welcome_recovery_successor.py plus physical QA receipt>"
       }
     ],
