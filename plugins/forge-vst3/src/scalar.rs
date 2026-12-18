@@ -148,20 +148,33 @@ impl HeadlessScalarAdapter {
         probe: &mut dyn FnMut(&'static str),
     ) -> bool {
         // The mirror can advance between reading it and acquiring the control
-        // lock. Treat repair as a bounded seqlock-style transaction: write the
-        // mirror, then prove no host writer started or finished anywhere in
-        // that window and no writer remains active. Revision validation removes
-        // the even/odd sequence ABA case. If another write overlaps,
-        // retry with the newer mirror rather than unconditionally storing the
-        // older value. A host write that starts after the final validation
-        // writes the bank later and therefore wins without repair.
+        // lock. Treat repair as a bounded seqlock-style transaction: validate
+        // the mirror/bank snapshot before writing, then prove no host writer
+        // started or finished anywhere in the write window and no writer
+        // remains active. Revision validation removes the even/odd sequence
+        // ABA case. The bank write itself is a guarded compare-exchange against
+        // the bank value captured with the mirror, so a concurrent host bank
+        // write makes the repair fail instead of being overwritten by a stale
+        // mirror. If another write overlaps, retry with the newer mirror. A
+        // host write that starts after the final validation writes the bank
+        // later and therefore wins without repair.
         for _ in 0..4 {
             let sequence_before = channel.host_write_sequence(index);
             let revision_before = channel.revision(index);
             let host = channel.authoritative_host_value(index);
+            let bank_before = channel.value(index);
             probe("reconcile_after_mirror_before_write");
-            if !channel.write_value_only(index, host) {
-                return false;
+            let sequence_validated = channel.host_write_sequence(index);
+            let revision_validated = channel.revision(index);
+            if sequence_validated != sequence_before
+                || revision_validated != revision_before
+                || channel.host_write_in_progress(index)
+            {
+                continue;
+            }
+            probe("reconcile_after_validation_before_write");
+            if !channel.write_value_if_current(index, bank_before, host) {
+                continue;
             }
             let sequence_after = channel.host_write_sequence(index);
             let revision_after = channel.revision(index);

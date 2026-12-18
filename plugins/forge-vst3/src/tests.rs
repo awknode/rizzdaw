@@ -699,6 +699,135 @@ fn scalar_reconcile_probe_retries_a_newer_host_mirror_before_repair() {
 }
 
 #[test]
+fn scalar_reconcile_probe_guarded_cas_rejects_host_bank_write_before_repair() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let index = param_index(ID_OSC1_POS).unwrap();
+        assert_eq!(edit.setParamNormalized(ID_OSC1_POS, 0.25), kResultOk);
+        recorder.0.borrow_mut().clear();
+
+        let adapter = plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.change_position(0.3), kResultOk);
+        let mut injected_a = false;
+        let mut injected_b = false;
+        let mut mirror_reads = 0usize;
+        let mut probe = |stage: &'static str| {
+            if stage == "perform_after_write_before_validate" && !injected_a {
+                injected_a = true;
+                flush_zero_frame_param(&processor, ID_OSC1_POS, &[(0, 0.8)]);
+            }
+            if stage == "reconcile_after_mirror_before_write" {
+                if mirror_reads == 1 {
+                    assert_eq!(
+                        plugin.value(index),
+                        0.9,
+                        "the first repair attempt must not store stale mirror 0.8 over host 0.9"
+                    );
+                }
+                mirror_reads += 1;
+            }
+            if stage == "reconcile_after_validation_before_write" && injected_a && !injected_b {
+                injected_b = true;
+                flush_zero_frame_param(&processor, ID_OSC1_POS, &[(0, 0.9)]);
+            }
+        };
+        assert_eq!(scalar.cancel_with_probe(&mut probe), kResultFalse);
+        assert!(injected_a && injected_b);
+        assert_eq!(mirror_reads, 2);
+        assert_eq!(plugin.value(index), 0.9);
+        assert_eq!(
+            recorder.0.borrow().as_slice(),
+            [
+                (0, ID_OSC1_POS, 0.),
+                (1, ID_OSC1_POS, 0.3),
+                (2, ID_OSC1_POS, 0.),
+            ]
+        );
+        drop(scalar);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn scalar_reconcile_retry_exhaustion_leaves_latest_host_value_in_bank_snapshot_and_audio() {
+    unsafe {
+        const HOST_VALUES: [f64; 4] = [0.4, 0.5, 0.6, 0.7];
+        let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        prepare(&component, &processor, 256);
+        let index = param_index(ID_OSC1_POS).unwrap();
+        assert_eq!(edit.setParamNormalized(ID_OSC1_POS, 0.25), kResultOk);
+        recorder.0.borrow_mut().clear();
+
+        let adapter = plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.change_position(0.3), kResultOk);
+        let mut injected_initial = false;
+        let mut reconcile_reads = 0usize;
+        let mut probe = |stage: &'static str| {
+            if stage == "perform_after_write_before_validate" && !injected_initial {
+                injected_initial = true;
+                flush_zero_frame_param(&processor, ID_OSC1_POS, &[(0, 0.3)]);
+            }
+            if stage == "reconcile_after_mirror_before_write" && reconcile_reads < 4 {
+                if reconcile_reads > 0 {
+                    assert_eq!(
+                        plugin.value(index),
+                        HOST_VALUES[reconcile_reads - 1],
+                        "retry {} must begin with the prior host value intact",
+                        reconcile_reads + 1
+                    );
+                }
+                let value = HOST_VALUES[reconcile_reads];
+                reconcile_reads += 1;
+                match reconcile_reads {
+                    1 => flush_zero_frame_param(&processor, ID_OSC1_POS, &[(0, 0.4)]),
+                    2 => flush_zero_frame_param(&processor, ID_OSC1_POS, &[(0, 0.5)]),
+                    3 => flush_zero_frame_param(&processor, ID_OSC1_POS, &[(0, 0.6)]),
+                    4 => flush_zero_frame_param(&processor, ID_OSC1_POS, &[(0, 0.7)]),
+                    _ => unreachable!(),
+                }
+                assert_eq!(plugin.value(index), value);
+            }
+        };
+        assert_eq!(scalar.cancel_with_probe(&mut probe), kResultFalse);
+        assert!(injected_initial);
+        assert_eq!(reconcile_reads, 4);
+        assert_eq!(plugin.value(index), 0.7);
+
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.change_position(0.2), kResultOk);
+        assert_eq!(scalar.cancel(), kResultOk);
+        assert_eq!(plugin.value(index), 0.7);
+
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let rendered = process(&processor, on.as_ptr(), 256);
+        let direct = direct_forge_automated_control(256, index, 0.7, &[]);
+        assert_eq!(stereo_bits(&rendered), stereo_bits(&direct));
+        drop(scalar);
+        assert_eq!(processor.setProcessing(0), kResultOk);
+        assert_eq!(component.setActive(0), kResultOk);
+        assert_eq!(component.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn scalar_cancel_probe_repairs_but_cannot_unsend_late_perform_edit() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());

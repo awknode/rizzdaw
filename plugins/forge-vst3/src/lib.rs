@@ -213,6 +213,15 @@ impl HostGestureChannel {
         control.current_params.values[index].store(value.to_bits(), Relaxed);
         true
     }
+
+    fn write_value_if_current(&self, index: usize, expected: f64, value: f64) -> bool {
+        let Ok(control) = self.control.lock() else {
+            return false;
+        };
+        control.current_params.values[index]
+            .compare_exchange(expected.to_bits(), value.to_bits(), SeqCst, SeqCst)
+            .is_ok()
+    }
 }
 
 // The host serializes audio processing for one component. Control-thread code

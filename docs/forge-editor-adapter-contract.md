@@ -259,7 +259,12 @@ idle bank. Change/cancel paths write locally, revalidate before host
 notification and suppress stale `performEdit` when supersession is already
 visible. Repair is a bounded seqlock-style mirror write whose sequence and
 revision must both remain unchanged, with no active writer, before it is
-accepted; this prevents an older mirror from overwriting a newer host value.
+attempted and again before it is accepted. The bank write is a guarded
+compare-exchange against the bank value captured with the mirror rather than an
+unconditional store; a concurrent host bank write therefore makes that repair
+iteration fail instead of letting an older mirror overwrite the newer host
+value. If bounded retries exhaust while host writes continue, the latest host
+write remains in the bank rather than forcing a final stale repair.
 A host write that starts after the final validation remains outside any
 lock-free happens-before edge: if it completes in the validation/notification
 gap, the emitted `performEdit` cannot be unsent, so the adapter performs a
@@ -319,7 +324,14 @@ Required cases:
     repair preserves the host bank value;
 16. two overlapping host writers keep the transaction closed even when the
     odd/even write sequence is transiently even, because the active-writer count
-    is nonzero.
+    is nonzero;
+17. a host bank write injected after mirror/revision validation but before
+    repair makes the guarded compare-exchange fail, so the next retry starts
+    with the newer host bank intact;
+18. distinct host values injected at every mirror-repair probe (`.4/.5/.6/.7`)
+    exhaust the bounded retry without storing the fourth old mirror over the
+    newest value; final bank, next transaction snapshot and rendered audio use
+    `.7`.
 
 Visual embedding acceptance remains separate: pointer/keyboard access, reverse
 and forward traversal, Enter activation, resize, clipping, focus and DPI in a
