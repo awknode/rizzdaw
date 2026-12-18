@@ -135,7 +135,7 @@ impl Audio {
             Ok(backend) => backend,
             Err(error) => {
                 warnings.push(format!(
-                    "No audio output device available ({error}). Playback is silent;                      retry output from Settings when a device is connected."
+                    "No audio output device available ({error}). Playback is silent; retry output from Settings when a device is connected."
                 ));
                 return Self::with_backend(doc, path, true, warnings, Box::new(FakeBackend::new()));
             }
@@ -144,7 +144,7 @@ impl Audio {
             Ok(audio) => Ok(audio),
             Err(error) => {
                 warnings.push(format!(
-                    "Audio output failed to start ({error}). Playback is silent;                      retry output from Settings when a device is connected."
+                    "Audio output failed to start ({error}). Playback is silent; retry output from Settings when a device is connected."
                 ));
                 Self::with_backend(doc, path, true, warnings, Box::new(FakeBackend::new()))
             }
