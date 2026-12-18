@@ -60,6 +60,13 @@ REAPER_BASE=$(basename "$REAPER_INPUT_ABS")
 cp -a "$REAPER_DIR" "$WORK/reaper-portable"
 REAPER_BIN=$WORK/reaper-portable/$REAPER_BASE
 INI=$WORK/reaper-portable/reaper.ini
+if [ -L "$INI" ]; then
+  INI_TARGET=$(readlink -f "$INI" || true)
+  rm -f "$INI"
+  if [ -n "$INI_TARGET" ] && [ -f "$INI_TARGET" ]; then
+    cp "$INI_TARGET" "$INI"
+  fi
+fi
 if [ ! -s "$INI" ]; then
   printf '[reaper]\nrenderclosewhendone=4\n' >"$INI"
 fi
