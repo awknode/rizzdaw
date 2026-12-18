@@ -1196,6 +1196,42 @@ fn preset_metadata_shortcut_filters_and_focuses_search() {
 }
 
 #[test]
+fn preset_metadata_shortcut_scopes_the_exact_factory_character() {
+    let presets: Vec<_> = ["Parade Float", "Wobble 1/8T"]
+        .into_iter()
+        .map(|name| Preset::from_factory(rizz_dsp::forge::presets::find(name).unwrap()).unwrap())
+        .collect();
+    let mut draft = fixture();
+    draft.select(&presets[0]).unwrap();
+    let waveform = [0., 1., -1., 0.];
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 720.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        waveform: &waveform,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    h.get_by_label("Filter presets: wide").click();
+    h.run_steps(4);
+    assert!(h.get_by_label("Find preset").is_focused());
+    assert!(
+        h.query_all_by_label("1 / 2").count() > 0,
+        "exact metadata shortcut match count"
+    );
+}
+
+#[test]
 fn preset_search_and_keyboard_step_work_at_high_dpi() {
     for pixels_per_point in [1., 2.] {
         let draft = fixture();

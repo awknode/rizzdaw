@@ -358,7 +358,7 @@ impl Editor {
                 describe(
                     search,
                     "Find preset",
-                    "Filter by name or metadata. Factory presets accept bank:, genre:, character: and key: terms. Arrow Down/Up previews matches; Enter previews the current match.",
+                    "Filter by name or metadata. Factory presets accept bank:, genre:, character: and key: terms; quote scoped values for exact metadata. Arrow Down/Up previews matches; Enter previews the current match.",
                 );
                 let matches: Vec<_> = self
                     .browser
@@ -757,11 +757,7 @@ fn preset_row_text(name: &str, summary: Option<&str>) -> egui::text::LayoutJob {
 }
 
 fn scoped_metadata_query(field: &str, value: &str) -> String {
-    value
-        .split_whitespace()
-        .map(|word| format!("{field}:{word}"))
-        .collect::<Vec<_>>()
-        .join(" ")
+    format!("{field}:\"{value}\"")
 }
 
 fn factory_preset_summary(name: &str) -> Option<String> {

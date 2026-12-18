@@ -34,6 +34,32 @@ pub struct Preset {
     pub mappings: Vec<Mapping>,
 }
 
+fn query_tokens(query: &str) -> Vec<(String, bool)> {
+    let mut tokens = Vec::new();
+    let mut token = String::new();
+    let mut quoted = false;
+    let mut in_quotes = false;
+    for c in query.chars() {
+        match c {
+            '"' => {
+                quoted = true;
+                in_quotes = !in_quotes;
+            }
+            c if c.is_whitespace() && !in_quotes => {
+                if !token.is_empty() {
+                    tokens.push((std::mem::take(&mut token), quoted));
+                }
+                quoted = false;
+            }
+            c => token.push(c),
+        }
+    }
+    if !token.is_empty() {
+        tokens.push((token, quoted));
+    }
+    tokens
+}
+
 impl Preset {
     /// Expand a factory preset into the shared consumer representation.
     /// The four Wobble/Bass performance mappings mirror the canonical
@@ -63,7 +89,8 @@ impl Preset {
     /// whitespace-separated token must match at least one field. Factory
     /// presets also accept `bank:`, `genre:`, `character:` and `key:` scoped
     /// terms, using the shared browser's metadata-word and playable-note
-    /// semantics.
+    /// semantics. Quote a scoped value (for example `character:"wide sweep"`)
+    /// to require the exact metadata value rather than individual words.
     pub fn matches_query(&self, query: &str) -> bool {
         let query = query.trim().to_lowercase();
         if query.is_empty() {
@@ -86,25 +113,30 @@ impl Preset {
                 push_lower(&mut haystack, tag);
             }
         }
-        query.split_whitespace().all(|token| {
+        query_tokens(&query).iter().all(|(token, quoted)| {
             if let Some((field, term)) = token.split_once(':') {
-                let tagged = |text: &str| {
-                    text.split_whitespace()
-                        .any(|word| word.eq_ignore_ascii_case(term))
+                let scoped = |text: &str| {
+                    if *quoted {
+                        text.eq_ignore_ascii_case(term)
+                    } else {
+                        text.split_whitespace()
+                            .any(|word| word.eq_ignore_ascii_case(term))
+                    }
                 };
                 match field {
                     "bank" => {
                         return factory.is_some_and(|factory| {
-                            tagged(factory.bank)
-                                || factory
-                                    .tags
-                                    .first()
-                                    .is_some_and(|tag| tag.eq_ignore_ascii_case(term))
+                            scoped(factory.bank)
+                                || (!quoted
+                                    && factory
+                                        .tags
+                                        .first()
+                                        .is_some_and(|tag| tag.eq_ignore_ascii_case(term)))
                         });
                     }
-                    "genre" => return factory.is_some_and(|factory| tagged(factory.genre)),
+                    "genre" => return factory.is_some_and(|factory| scoped(factory.genre)),
                     "character" => {
-                        return factory.is_some_and(|factory| tagged(factory.character));
+                        return factory.is_some_and(|factory| scoped(factory.character));
                     }
                     "key" => {
                         return factory.is_some_and(|factory| {
