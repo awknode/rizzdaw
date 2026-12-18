@@ -86,7 +86,13 @@ def main():
     }
     """
     expect("corrected-device-memory-semantics-accepted", module.device_memory_semantics_shape(corrected_device_memory))
-    expect("no-memory-retry-silent-rejected", not module.device_memory_semantics_shape(corrected_device_memory.replace('Some(AudioSettings::default())', 'None')))
+    c598_like_retry = corrected_device_memory.replace(
+        "        let request = if remembered { Some(memory) } else { Some(AudioSettings::default()) };\n        s.song.ctl.configure_output(request);\n",
+        "        let request = remembered.then(|| memory);\n        s.song.ctl.configure_output(request);\n",
+    )
+    expect("no-memory-retry-silent-rejected", not module.device_memory_semantics_shape(c598_like_retry))
+    helper_default_retry = corrected_device_memory.replace("Some(AudioSettings::default())", "Some(system_default_request())")
+    expect("helper-default-retry-shape-not-overconstrained", module.device_memory_semantics_shape(helper_default_retry))
     expect("nameless-plain-default-rejected", not module.device_memory_semantics_shape(corrected_device_memory.replace('req.device_name.is_none() && ', '')))
     name_after_guard = corrected_device_memory.replace('        if self.sel_id.is_none() && let Some(name) = self.sel_name.clone()\n            && let Some(d) = self.devices.iter().find(|d| d.name == name)\n        {\n            self.sel_id = Some(d.id.clone());\n        }\n', '')
     expect("name-only-memory-early-return-rejected", not module.device_memory_semantics_shape(name_after_guard))

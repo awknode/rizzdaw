@@ -127,16 +127,24 @@ def welcome_union_layout_shape(welcome):
 
 def device_memory_semantics_shape(settings):
     retry = function_region(settings, "fn retry")
-    explicit_default = ("AudioSettings::default" in retry or "Default::default" in retry
-                        or all(token in retry for token in (
-                            "device_id: None", "device_name: None", "sample_rate: None", "buffer_size: None")))
-    default_retry = bool(retry) and "configure_output" in retry and explicit_default
-    plain_default_includes_name = ".device_name.is_none()" in settings or "device_name.is_none()" in settings
+    remembered_optional = re.search(r"let\s+request\s*=\s*remembered\.then\s*\(", retry) is not None
+    fallback_markers = ("AudioSettings::default", "Default::default", "unwrap_or", "or_else", "if remembered", "match remembered")
+    no_memory_retry_is_silent = (remembered_optional and "configure_output(request)" in retry
+                                 and not any(marker in retry for marker in fallback_markers))
+
+    plain_default_ignores_name = False
+    plain = re.search(r"let\s+plain_default\s*=\s*(.*?);", retry + settings, re.S)
+    if plain:
+        expr = plain.group(1)
+        plain_default_ignores_name = ("device_id.is_none" in expr and "sample_rate.is_none" in expr
+                                      and "buffer_size.is_none" in expr and "device_name.is_none" not in expr)
+
     resolve = function_region(settings, "fn resolve")
     guard = re.search(r"let\s+Some\(id\)\s*=\s*self\.sel_id\.clone\(\)\s*else", resolve)
     name_pos = resolve.find("sel_name")
-    name_can_reanchor_before_id_guard = bool(resolve) and name_pos >= 0 and (guard is None or name_pos < guard.start())
-    return default_retry and plain_default_includes_name and name_can_reanchor_before_id_guard
+    name_only_memory_early_return = bool(resolve) and guard is not None and (name_pos < 0 or guard.start() < name_pos)
+
+    return not (no_memory_retry_is_silent or plain_default_ignores_name or name_only_memory_early_return)
 
 
 def opens_selected_checkpoint(content):
@@ -581,7 +589,7 @@ def main():
                         and "audio_device_name" in settings)
         semantic_shape = memory_shape and device_memory_semantics_shape(settings)
         ok &= add(checks, "device-memory-source-effects", semantic_shape,
-                  "remembered output identity/rate/buffer fields, boot reconfiguration, Settings persistence hooks, no-memory Retry default-output semantics, device-name default classification and name-only re-anchoring are present; runtime evidence remains mandatory")
+                  "remembered output identity/rate/buffer fields, boot reconfiguration and Settings persistence hooks are present, and the known c598ce86 no-memory-silent-Retry/nameless-plain-default/name-only-early-return defect shapes are absent; runtime evidence remains mandatory")
     if expected_menu_hint:
         hint_shape = (menus is not None and "fn hint_layout" in menus and "item.shortcut" in menus
                       and "every_menu_label_fits_before_its_shortcut_column" in menus)
