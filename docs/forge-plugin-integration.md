@@ -579,7 +579,14 @@ trigger and become silent after it. It also opens the floating editor
 in the real host at portable `ui_scale` 1.0 and 1.25 and uses X11 window-tree
 geometry to require the plugin's native child surface to scale exactly from
 1280x720 to 1600x900; this is real non-unit host scale-negotiation evidence,
-not only the in-process fallback tests. It additionally writes projects whose
+not only the in-process fallback tests. The A1.1 osc1.pos probe starts MIDI
+playback in REAPER's isolated dummy-audio configuration, closes and reopens
+the editor during playback, drags the visible native rotary control to 0.62
+with scripted XTEST pointer events, requires host-observed continuous movement,
+requires host writes 0.62→0.40→0.62 to be visually reflected, saves and
+reopens the project, requires saved/reopened offline renders to be
+PCM-byte-identical, and requires the 0.62 render to differ materially from the
+same MIDI history at the default position. It additionally writes projects whose
 VST3 state chunks contain the shared exact and legacy `Flood Lock`
 portable-session fixtures, reopens those projects in fresh render processes,
 and renders them. Additional negative projects replace the duplicated state
@@ -636,20 +643,19 @@ bare Xvfb server has no window-manager-created atoms, the harness keeps a live
 atom-priming client for the standard window-manager atoms Carla/JUCE queries;
 this emulates only display-server baseline state and does not synthesize host
 plug-in callbacks. `scripts/carla-editor-input.py` then sends synthetic X11
-XTEST wheel events to the real plugin editor window and uses Carla's own
-SIGUSR1 `.carxs` state save to verify host-observed state. The
-required positive evidence is exact canonical `osc1.pos` movement by two Carla
-wheel deltas followed by exact partial reversal, with every non-target parameter
-unchanged and matching component/controller state. The harness also writes the
-exact decoded `IComponent` bytes Carla/JUCE saved after the wheel change,
-restores them through a fresh compiled VST3 instance and requires a byte-exact
-resave; this is host-container state-portability evidence, not cross-platform
-or legacy-version migration evidence. The same probe sends one Up
-arrow and records whether the host delivered it; current Carla/JUCE evidence is
-keyboard nondelivery, so that negative result documents host capability rather
-than passing keyboard coverage. Carla wheel coverage is real host-mediated
-editor input evidence, but it is still not full visual editing, keyboard,
-multi-control gesture, complete host session or audible render validation.
+XTEST wheel, keyboard and Shift-fine drag events to the real plugin editor
+window and uses Carla's own SIGUSR1 `.carxs` state save plus cropped window
+captures to verify host-observed state and visible readout changes. The
+required positive evidence is canonical `osc1.pos` movement to exactly 0.62,
+with every non-target parameter unchanged and matching component/controller
+state. The harness also writes the exact decoded `IComponent` bytes
+Carla/JUCE saved after the input sequence, restores them through a fresh
+compiled VST3 instance and requires a byte-exact resave; this is host-container
+state-portability evidence, not cross-platform or legacy-version migration
+evidence. Keyboard delivery remains host-dependent and is recorded explicitly
+rather than treated as guaranteed coverage. Carla input coverage is real
+host/editor evidence, but it is still scripted XTEST input rather than manual
+interaction, complete host session validation or audible render validation.
 Carla smoke coverage is not full DAW session validation or audible render
 validation. The REAPER smoke is full session/render evidence for that one host
 on Linux, but it is not a substitute for manual validation in additional

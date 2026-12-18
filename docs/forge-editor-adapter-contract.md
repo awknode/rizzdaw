@@ -244,21 +244,26 @@ Harness results must be labeled separately from embedded-host results. If a
 harness is headless, it verifies semantic binding and parameter synchronization
 only; it is not evidence of visual embedding, focus, scaling or window parenting.
 
-Current plugin harness status: production `createView` returns a minimal
-native editor shell for `ViewType::kEditor`. On Windows it creates a child
-`HWND` with native placeholder identification text; on Linux it creates a
-mapped X11 child window carrying `_XEMBED_INFO` version/flags `(0, 1)` after mapping, dynamically
-loading libX11 at runtime so headless or non-X11 installations can still load
-the audio plugin. The harness verifies
-production view creation, platform support reporting, real native child
-parenting, XEmbed registration, native resize geometry, detach destruction,
-re-open, UI-thread confinement, parent-first destruction robustness,
-independent scalar-gesture lifetime and non-unit scale negotiation for
-simultaneous overlapping views, canonical keyboard/wheel scalar stepping, and
-close-without-writeback for open scalar gestures. This is
-native attachment/lifecycle evidence only. The shell is not the shared visual
-editor: it has no final control layout, drawing, focus traversal, accessibility
-or DPI-aware visual content, and Interface still owns reusable visuals.
+Current plugin harness status: production `createView` returns a native
+editor shell for `ViewType::kEditor`. On Windows it creates a child `HWND`
+with placeholder identification text; native Windows painting/pointer capture
+remain later platform-backend work. On Linux it creates a mapped X11 child
+window carrying `_XEMBED_INFO` version/flags `(0, 1)` after mapping,
+dynamically loading libX11 at runtime so headless or non-X11 installations can
+still load the audio plugin. The Linux backend paints the first additive
+Interface `osc1.pos` rotary control from
+`rizz_vm::forge::control::osc1_position_view`; Interface owns logical geometry,
+text and interaction semantics, while Plugin owns physical scaling, colors,
+core X11 rasterization, pointer capture and host notification. The harness
+verifies production view creation, platform support reporting, real native
+child parenting, XEmbed registration, native resize geometry, detach
+destruction, re-open, UI-thread confinement, parent-first destruction
+robustness, independent scalar-gesture lifetime and non-unit scale negotiation
+for simultaneous overlapping views, canonical keyboard/wheel scalar stepping,
+close-without-writeback for open scalar gestures, shared control geometry/text,
+and host-value visual invalidation. This is still a one-control milestone, not
+the complete professional Forge editor, preset browser, focus traversal or
+accessibility surface.
 
 ## Threading and real-time rules
 
@@ -334,14 +339,15 @@ step, Ctrl/Command arrows remain host-reserved, and arrow key-up is consumed
 only when it matches the key code and modifier chord of a consumed key-down.
 Consumed ownership is tracked independently per arrow so overlapping presses
 do not steal each other's releases, and focus loss clears stale ownership;
-key-up remains a no-op complement rather than another edit. Keyboard and wheel
-input must reach this adapter through host `IPlugView` callbacks. The X11 shell
-must not select keyboard/button input, grab or assign keyboard focus, or run a
-platform-input pump that invokes host edit callbacks off the host UI thread;
-VST3 keyboard handling is explicitly host-mediated so unhandled host shortcuts
-remain host-owned. The shell currently exposes no final shared visual controls;
-it exists to validate host embedding and lifetime without duplicating Interface
-rendering work.
+key-up remains a no-op complement rather than another edit. VST3 keyboard
+handling is explicitly host-mediated through `IPlugView` so unhandled host
+shortcuts remain host-owned. On Linux the native X11 child additionally
+selects exposure, button and pointer-motion input and polls it through the
+host-provided `Linux::IRunLoop` on the UI thread. Pointer capture is limited to
+an active left-button drag and is released on commit, cancel, focus loss or
+teardown; the shell does not select keyboard input or assign itself keyboard
+focus. Pointer deltas are converted from physical pixels back to logical points
+before calling Interface reducers.
 
 ## Harness plan
 
@@ -414,19 +420,23 @@ named host on each supported OS.
 
 ## Current gaps
 
-- Production `IPlugView` exposure now provides the minimal native shell
-  described above, including VST3 content-scale negotiation against the shared
-  logical embedding contract. Carla Linux host-mediated wheel input is covered
-  by the interactive `.carxs` state harness. Wayland, macOS `NSView`, host
-  keyboard delivery/traversal, clipping and final visual content remain open.
+- Production `IPlugView` exposure now provides the native shell and first
+  visible `osc1.pos` control described above, including VST3 content-scale
+  negotiation against the shared logical embedding contract. REAPER Linux
+  scripted XTEST pointer input, host-value visual invalidation, playback
+  editor reopen and save/reopen render evidence are covered by the interactive
+  A1.1 harness; Carla Linux covers wheel/drag state in the `.carxs` harness.
+  Wayland, macOS `NSView`, host keyboard delivery/traversal, clipping, full
+  multi-control layout and the remaining visual editor surface remain open.
 - The production headless adapter consumes `rizz-vm` `ScalarTransaction`
   directly from the pinned Interface VM tree. Its normal dependency chain
   introduces no GUI framework, Rune, egui or desktop application dependency.
   Windows uses OS windowing APIs through `windows-sys`; X11 is loaded
   dynamically at runtime only when a host attaches an X11 editor view.
 - Host component-handler gesture storage/forwarding is implemented for
-  host-backed scalars and covered by the native shell/scalar harness, but no
-  final shared visual control is wired to it yet.
+  host-backed scalars and covered by the native shell/scalar harness. The
+  shared `osc1.pos` visual control is wired through it; broader shared visual
+  controls are not.
 - Preset browser UI, structural patch editing UX, visual modulation telemetry,
   accessibility and DPI-aware visual content belong to the shared editor milestone.
   Structural editing also requires the explicit baseline/overlay publication decision above.

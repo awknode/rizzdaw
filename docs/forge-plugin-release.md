@@ -181,23 +181,22 @@ closed:
 - Commercial/full interactive DAW validation beyond pluginval, the Steinberg
   validator, Carla, the scripted REAPER harness, the embedded harness and
   RizzDAW's native host path is incomplete.
-- The professional shared Forge editor/preset browser is not embedded yet;
-  interactive editing at non-1.0 display scale plus Wayland and macOS
-  native-view evidence is incomplete. REAPER Linux floating-editor geometry is
-  validated at 1.0x and 1.25x, but that is not visual editing evidence. The X11
-  shell intentionally does not capture platform keyboard/button input or assign
-  itself focus because VST3 editor input must remain host-mediated. Physical
-  REAPER input did not reach the minimal shell through host `IPlugView`
-  callbacks. Supplemental REAPER 7.86 Linux probes that enabled the documented
-  `want_all_kb` keyboard-routing setting and separately sent an explicit
-  XEmbed `XEMBED_REQUEST_FOCUS` client message also produced no parameter
-  movement. Carla Linux does deliver host-mediated wheel input: the interactive
-  harness observes exact canonical `osc1.pos` movement in Carla-saved VST3
-  state after synthetic X11 wheel events on a private atom-primed Xvfb display. Carla/JUCE still does not deliver the
-  probed Up arrow as a host `IPlugView` keyboard callback, so real-host
-  interactive keyboard input, simultaneous visual gestures and editor-gesture
-  versus host-automation cancellation remain unevidenced even though the
-  adapter-level race probes are covered in-process.
+- The complete professional shared Forge editor/preset browser is not
+  embedded yet. The first visible playable `osc1.pos` rotary control is
+  validated in REAPER 7.86 Linux: scripted XTEST pointer input reaches the real
+  native X11 editor during MIDI playback, the editor closes/reopens during
+  playback, host-originated movement is visually reflected, the value returns
+  to 0.62, save/reopen renders are byte-identical and the 0.62 render differs
+  materially from the default render. That evidence uses scripted synthetic
+  XTEST input plus REAPER's dummy Linux audio path, not manual or acoustic
+  validation. Wayland, macOS native-view evidence, full multi-control editing,
+  interactive keyboard traversal and non-X11 platform input remain incomplete.
+  Windows native painting/pointer capture is not implemented in this checkpoint.
+  The first Linux X11 text backend estimates text width because the minimal
+  core-X11 GC rasterizer has no exact font metrics. Real-host keyboard input
+  remains host-dependent: Carla/JUCE keyboard delivery has been inconsistent,
+  so adapter-level keyboard coverage must not be represented as complete
+  interactive keyboard validation.
 - Factory-program automation exposure is withdrawn: direct/manual program
   selection, stable IDs, program-list exchange and state recall remain
   validated, but the factory-program parameter is not host-automatable. Old

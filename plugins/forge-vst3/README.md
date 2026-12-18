@@ -107,10 +107,11 @@ two Carla variables are set, the report also records third-party host discovery
 metadata and a five-second Carla single-plugin dummy-engine activation smoke;
 Carla evidence is host smoke coverage, not full DAW session validation. Setting
 `FORGE_CARLA_EDITOR_INPUT=1` additionally runs
-`scripts/carla-editor-input.py`, which verifies exact host-mediated wheel
-movement in Carla-saved VST3 state and records the current keyboard-delivery
-negative/positive result without treating keyboard nondelivery as coverage.
-The Linux harness isolates Carla on a private Xvfb display and keeps a live
+`scripts/carla-editor-input.py`, which verifies canonical wheel, keyboard and
+Shift-fine drag movement of the visible native `osc1.pos` control in
+Carla-saved VST3 state and cropped editor captures. Keyboard delivery remains
+host-dependent and is recorded without treating nondelivery as coverage. The
+Linux harness isolates Carla on a private Xvfb display and keeps a live
 atom-priming client for standard window-manager atoms that Carla/JUCE expects;
 the input events remain synthetic XTEST injections into the real host/editor,
 not user interaction.
@@ -151,9 +152,14 @@ per-controller project pairs. MIDI all-notes-off CC123 during the note must
 render PCM-identically to a reference project whose note ends at the same
 project time, while all-sound-off CC120 must match the full-note render before
 the trigger and become silent after it. The same real host is run at portable
-`ui_scale` 1.0 and 1.25 with a floating
-editor; the plugin's native child geometry must scale exactly from 1280x720 to
-1600x900. Exact/legacy restoration must be
+`ui_scale` 1.0 and 1.25 with a floating editor; the plugin's native child
+geometry must scale exactly from 1280x720 to 1600x900. A dedicated A1.1 probe
+also starts MIDI playback in REAPER's isolated dummy-audio configuration,
+closes/reopens the editor during playback, drags the visible `osc1.pos` rotary
+to 0.62 through scripted XTEST pointer input, verifies host-originated
+0.62→0.40→0.62 movement visually, and requires save/reopen offline renders to
+be PCM-byte-identical while differing materially from the default-position
+render. Exact/legacy restoration must be
 PCM-identical to each other, and restored-state comparisons must materially
 differ from the default render.
 REAPER is optional operator-supplied validation tooling, never a build/runtime
