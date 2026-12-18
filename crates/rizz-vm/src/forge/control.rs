@@ -362,14 +362,27 @@ pub fn readout(d: &Descriptor, value: &Value) -> String {
     }
 }
 
+fn ambiguous_comma_grouping(text: &str) -> bool {
+    let unsigned = text
+        .trim()
+        .strip_prefix('-')
+        .or_else(|| text.trim().strip_prefix('+'))
+        .unwrap_or_else(|| text.trim());
+    let Some((before, after)) = unsigned.split_once(',') else {
+        return false;
+    };
+    !after.contains(',')
+        && !before.is_empty()
+        && before.chars().all(|c| c.is_ascii_digit())
+        && after.len() == 3
+        && after.chars().all(|c| c.is_ascii_digit())
+}
+
 pub fn parse(d: &Descriptor, text: &str) -> Result<Value, String> {
     let text = text.trim();
     match d.taper {
         Taper::Linear | Taper::Log => {
-            let normalized = text
-                .replace('−', "-")
-                .replace(',', ".")
-                .to_ascii_lowercase();
+            let normalized = text.replace('−', "-").to_ascii_lowercase();
             let mut body = normalized.as_str();
             let mut factor = 1.;
             let lower = normalized.as_str();
@@ -387,6 +400,13 @@ pub fn parse(d: &Descriptor, text: &str) -> Result<Value, String> {
             } else if d.unit == "%" && body.ends_with('%') {
                 body = body[..body.len() - 1].trim();
             }
+            if ambiguous_comma_grouping(body) {
+                return Err(format!(
+                    "Ambiguous comma grouping for {}; use a decimal point or remove grouping",
+                    d.key
+                ));
+            }
+            let body = body.replace(',', ".");
             let plain = body
                 .parse::<f64>()
                 .map_err(|_| format!("Enter a number for {}", d.key))?
