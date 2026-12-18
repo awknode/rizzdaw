@@ -183,7 +183,7 @@ def main():
         if not errors:
             for label, worktree in zip(("primary", "comparison"), worktrees):
                 plugin_root = worktree / "plugins" / "forge-vst3"
-                output = plugin_root / "target" / "release" / "libforge_vst3.so"
+                output = plugin_root / "target" / "reproducible" / "libforge_vst3.so"
                 build = run(["bash", "scripts/reproducible-build.sh", str(output)], plugin_root, timeout=300)
                 build["label"] = label
                 commands.append(build)
@@ -296,7 +296,7 @@ def main():
                             "module_source": manifest_payload.get("modules", {}).get("linux", {}).get("source"),
                         }
                         expected_provenance = {
-                            "module_source": "<caller-supplied>" if module_outside_root else "target/release/libforge_vst3.so",
+                            "module_source": "<caller-supplied>" if module_outside_root else "target/reproducible/libforge_vst3.so",
                         }
                         if parity_report:
                             provenance["report_path"] = evidence_payload.get("report_path")
