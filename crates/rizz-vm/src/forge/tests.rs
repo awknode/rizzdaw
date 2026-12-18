@@ -514,6 +514,106 @@ fn scalar_input_feel_uses_canonical_fine_ratio_and_drag_travel() {
     assert_eq!(tx.control().normalized(), 0.625);
 }
 
+fn wheel_step(
+    d: &mut Draft,
+    accumulator: &mut control::DiscreteStepAccumulator,
+    detents: f64,
+) -> control::ScalarGestureEnd {
+    let mut tx = control::ScalarTransaction::begin(d, "osc1.unison").unwrap();
+    let units = accumulator.push(tx.control(), detents).unwrap();
+    if units != 0. {
+        let gesture = tx.control().step_gesture(units, false);
+        tx.change(d, gesture).unwrap();
+    }
+    tx.commit(d).unwrap()
+}
+
+#[test]
+fn discrete_wheel_accumulator_spans_independent_transactions() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{"osc1.unison":4}})).unwrap();
+    let mut accumulator = control::DiscreteStepAccumulator::default();
+    for _ in 0..3 {
+        assert_eq!(
+            wheel_step(&mut d, &mut accumulator, 0.25),
+            control::ScalarGestureEnd::Commit { changed: false }
+        );
+        assert_eq!(d.value("osc1.unison"), Some(json!(4)));
+    }
+    assert_eq!(
+        wheel_step(&mut d, &mut accumulator, 0.25),
+        control::ScalarGestureEnd::Commit { changed: true }
+    );
+    assert_eq!(d.value("osc1.unison"), Some(json!(5)));
+    assert_eq!(accumulator.pending(), 0.);
+
+    assert_eq!(
+        wheel_step(&mut d, &mut accumulator, -1.),
+        control::ScalarGestureEnd::Commit { changed: true }
+    );
+    assert_eq!(d.value("osc1.unison"), Some(json!(4)));
+}
+
+#[test]
+fn discrete_wheel_accumulator_cancels_opposite_fractions_before_editing() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{"osc1.unison":4}})).unwrap();
+    let mut accumulator = control::DiscreteStepAccumulator::default();
+    for detents in [0.25, 0.25, -0.5] {
+        assert_eq!(
+            wheel_step(&mut d, &mut accumulator, detents),
+            control::ScalarGestureEnd::Commit { changed: false }
+        );
+    }
+    assert_eq!(d.value("osc1.unison"), Some(json!(4)));
+    assert_eq!(accumulator.pending(), 0.);
+}
+
+#[test]
+fn discrete_wheel_accumulator_discards_debt_at_control_bounds() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{"osc1.unison":16}})).unwrap();
+    let mut accumulator = control::DiscreteStepAccumulator::default();
+    for _ in 0..4 {
+        wheel_step(&mut d, &mut accumulator, 0.25);
+    }
+    assert_eq!(d.value("osc1.unison"), Some(json!(16)));
+    assert_eq!(accumulator.pending(), 0.);
+    wheel_step(&mut d, &mut accumulator, -1.);
+    assert_eq!(d.value("osc1.unison"), Some(json!(15)));
+}
+
+#[test]
+fn discrete_wheel_accumulator_drops_outward_fractions_at_bounds() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{"osc1.unison":16}})).unwrap();
+    let mut accumulator = control::DiscreteStepAccumulator::default();
+    wheel_step(&mut d, &mut accumulator, 0.75);
+    assert_eq!(d.value("osc1.unison"), Some(json!(16)));
+    assert_eq!(accumulator.pending(), 0.);
+    wheel_step(&mut d, &mut accumulator, -1.);
+    assert_eq!(d.value("osc1.unison"), Some(json!(15)));
+}
+
+#[test]
+fn discrete_wheel_accumulator_drops_remainder_after_landing_on_a_bound() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{"osc1.unison":15}})).unwrap();
+    let mut accumulator = control::DiscreteStepAccumulator::default();
+    wheel_step(&mut d, &mut accumulator, 0.75);
+    wheel_step(&mut d, &mut accumulator, 0.5);
+    assert_eq!(d.value("osc1.unison"), Some(json!(16)));
+    assert_eq!(accumulator.pending(), 0.);
+    wheel_step(&mut d, &mut accumulator, -1.);
+    assert_eq!(d.value("osc1.unison"), Some(json!(15)));
+}
+
+#[test]
+fn discrete_wheel_accumulator_rejects_continuous_and_nonfinite_input() {
+    let d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let continuous = control::ScalarControl::bind(&d, "osc1.pos").unwrap();
+    let discrete = control::ScalarControl::bind(&d, "osc1.unison").unwrap();
+    let mut accumulator = control::DiscreteStepAccumulator::default();
+    assert!(accumulator.push(&continuous, 0.25).is_err());
+    assert!(accumulator.push(&discrete, f64::NAN).is_err());
+    assert_eq!(accumulator.pending(), 0.);
+}
+
 #[test]
 fn physical_to_logical_points_bounds_input_and_quotient() {
     assert_eq!(
@@ -553,7 +653,7 @@ fn physical_to_logical_points_bounds_input_and_quotient() {
 #[test]
 fn paired_scalar_vectors_replay_to_canonical_expectations() {
     let all = vectors::scalar_vectors();
-    assert_eq!(all.len(), 12);
+    assert_eq!(all.len(), 14);
     let mut reports = Vec::new();
     for vector in all {
         reports.push(
@@ -600,6 +700,14 @@ fn paired_scalar_vectors_replay_to_canonical_expectations() {
     assert_eq!(by_id("scalar-typed-decimal-comma").wire, Some(json!(0.625)));
     assert_eq!(by_id("scalar-focus-cancel-implicit").wire, None);
     assert_eq!(by_id("scalar-discrete-fine-step").wire, Some(json!(3)));
+    assert_eq!(
+        by_id("scalar-discrete-wheel-accumulates").wire,
+        Some(json!(5))
+    );
+    assert_eq!(
+        by_id("scalar-discrete-wheel-boundary").wire,
+        Some(json!(15))
+    );
 
     let superseded = by_id("scalar-host-supersession-wins");
     assert_eq!(superseded.wire, Some(json!(0.7)));

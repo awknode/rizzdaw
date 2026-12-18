@@ -8,7 +8,8 @@
 //! undo and publication remain host responsibilities.
 
 use super::control::{
-    Gesture, ScalarControl, ScalarGestureEnd, ScalarTransaction, knob_position_delta,
+    DiscreteStepAccumulator, Gesture, Role, ScalarControl, ScalarGestureEnd, ScalarTransaction,
+    knob_position_delta,
 };
 use super::embedding::physical_to_logical_points;
 use super::{Draft, Target, json};
@@ -44,7 +45,9 @@ pub enum ScalarVectorInput {
         fine: bool,
     },
     /// Mouse-wheel detents or fractional detents after the host's canonical
-    /// wheel-unit conversion.
+    /// wheel-unit conversion. Continuous controls consume fractions directly;
+    /// discrete controls replay through `DiscreteStepAccumulator` so sub-detent
+    /// movement survives independent wheel transactions.
     Wheel { detents: f64, fine: bool },
     /// Keyboard step count after the host filters focus and reserved chords.
     Key { steps: f64, fine: bool },
@@ -225,6 +228,34 @@ const DISCRETE: &[ScalarVectorInput] = &[
         fine: false,
     },
 ];
+const DISCRETE_WHEEL: &[ScalarVectorInput] = &[
+    I::Wheel {
+        detents: 0.25,
+        fine: false,
+    },
+    I::Wheel {
+        detents: 0.25,
+        fine: false,
+    },
+    I::Wheel {
+        detents: 0.25,
+        fine: false,
+    },
+    I::Wheel {
+        detents: 0.25,
+        fine: false,
+    },
+];
+const DISCRETE_WHEEL_BOUNDARY: &[ScalarVectorInput] = &[
+    I::Wheel {
+        detents: 0.75,
+        fine: false,
+    },
+    I::Wheel {
+        detents: -1.,
+        fine: false,
+    },
+];
 
 /// Canonical scalar vectors consumed by both Plugin and Rune test harnesses.
 pub fn scalar_vectors() -> &'static [ScalarInteractionVector] {
@@ -397,6 +428,34 @@ pub fn scalar_vectors() -> &'static [ScalarInteractionVector] {
                 input_error: None,
             },
         },
+        ScalarInteractionVector {
+            id: "scalar-discrete-wheel-accumulates",
+            title: "fractional wheel detents accumulate across discrete control items",
+            key: "osc1.unison",
+            opening: VectorOpening::Typed("4"),
+            inputs: DISCRETE_WHEEL,
+            end: ScalarVectorEnd::Commit,
+            expect: ScalarVectorExpectation {
+                normalized: 4. / 15.,
+                explicit: true,
+                terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: None,
+            },
+        },
+        ScalarInteractionVector {
+            id: "scalar-discrete-wheel-boundary",
+            title: "outward fractional wheel input at a bound does not swallow reverse movement",
+            key: "osc1.unison",
+            opening: VectorOpening::Typed("16"),
+            inputs: DISCRETE_WHEEL_BOUNDARY,
+            end: ScalarVectorEnd::Commit,
+            expect: ScalarVectorExpectation {
+                normalized: 14. / 15.,
+                explicit: true,
+                terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: None,
+            },
+        },
     ]
 }
 
@@ -450,6 +509,7 @@ pub fn replay_scalar_vector(
     let mut draft = Draft::new(target, json!({"version":1,"set":{}}))?;
     apply_opening(&mut draft, vector.key, vector.opening)?;
     let mut tx = ScalarTransaction::begin(&draft, vector.key).ok_or("Missing vector control")?;
+    let mut discrete_wheel = DiscreteStepAccumulator::default();
     let mut errors = Vec::new();
     fn record(errors: &mut Vec<String>, result: Result<bool, String>) {
         if let Err(error) = result {
@@ -468,12 +528,26 @@ pub fn replay_scalar_vector(
                 Ok(gesture) => record(&mut errors, tx.change(&mut draft, gesture)),
                 Err(error) => errors.push(error),
             },
-            I::Wheel { detents, fine }
-            | I::Key {
-                steps: detents,
-                fine,
-            } => {
-                let gesture = tx.control().step_gesture(detents, fine);
+            I::Wheel { detents, fine } => {
+                let discrete = !matches!(tx.control().role(), Role::Slider);
+                let units = if discrete {
+                    match discrete_wheel.push(tx.control(), detents) {
+                        Ok(units) => units,
+                        Err(error) => {
+                            errors.push(error);
+                            0.
+                        }
+                    }
+                } else {
+                    detents
+                };
+                if units != 0. {
+                    let gesture = tx.control().step_gesture(units, fine);
+                    record(&mut errors, tx.change(&mut draft, gesture));
+                }
+            }
+            I::Key { steps, fine } => {
+                let gesture = tx.control().step_gesture(steps, fine);
                 record(&mut errors, tx.change(&mut draft, gesture));
             }
             I::HostReservedKey { .. } => {}

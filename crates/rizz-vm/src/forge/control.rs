@@ -38,6 +38,69 @@ pub const FINE_STEP_RATIO: f64 = 0.1;
 /// translate physical pixels to logical points through their embedding scale.
 pub const KNOB_DRAG_SPAN_POINTS: f32 = 180.;
 
+/// Host-independent accumulator for fractional wheel input on discrete
+/// controls. Continuous controls consume fractional detents directly; discrete
+/// controls retain sub-detent movement here until it forms a whole item step.
+/// Keep one accumulator per visible discrete control/editor session. Reset it
+/// when focus, host automation, preset replacement or another input modality
+/// supersedes that control.
+#[derive(Clone, Debug, Default)]
+pub struct DiscreteStepAccumulator {
+    remainder: f64,
+}
+
+impl DiscreteStepAccumulator {
+    pub fn reset(&mut self) {
+        self.remainder = 0.;
+    }
+
+    /// Signed fractional item movement not yet emitted as a whole step.
+    pub fn pending(&self) -> f64 {
+        self.remainder
+    }
+
+    /// Add canonical wheel detents and return the whole discrete step count to
+    /// pass through [`ScalarControl::step_gesture`]. Opposite fractions cancel
+    /// before either direction emits. Movement is clamped at the control
+    /// bounds without invisible debt: input accumulated beyond an edge is
+    /// discarded rather than delaying the first reverse step.
+    pub fn push(&mut self, control: &ScalarControl, detents: f64) -> Result<f64, String> {
+        if matches!(control.descriptor.taper, Taper::Linear | Taper::Log) {
+            return Err("Discrete step accumulator requires a discrete Forge control".into());
+        }
+        if !detents.is_finite() {
+            return Err("Unsupported Forge gesture".into());
+        }
+        let step = control.normalized_step();
+        let current = (control.normalized() / step).round();
+        let last = (1. / step).round();
+        self.remainder += detents;
+        if !self.remainder.is_finite() {
+            self.reset();
+            return Err("Unsupported Forge gesture".into());
+        }
+        if (current == last && self.remainder > 0.) || (current == 0. && self.remainder < 0.) {
+            self.remainder = 0.;
+        }
+        let whole = self.remainder.trunc();
+        self.remainder -= whole;
+        if whole == 0. {
+            return Ok(0.);
+        }
+
+        let desired = current + whole;
+        let target = desired.clamp(0., last);
+        let emitted = target - current;
+        if target != desired
+            || (target == last && self.remainder > 0.)
+            || (target == 0. && self.remainder < 0.)
+        {
+            self.remainder = 0.;
+        }
+        Ok(emitted)
+    }
+}
+
 /// Canonical linear knob-drag conversion: right or upward pointer travel is
 /// positive (`dy` is positive downward), the dominant axis wins, and fine mode
 /// multiplies travel by ten.
@@ -448,7 +511,9 @@ impl ScalarControl {
 
     /// Canonical keyboard/wheel step input. Fine mode scales continuous
     /// movement by [`FINE_STEP_RATIO`]; discrete controls ignore fine mode
-    /// because their smallest useful movement is one item.
+    /// because their smallest useful movement is one item. Fractional wheel
+    /// input for a discrete control should first pass through
+    /// [`DiscreteStepAccumulator`] so sub-detent movement is not lost.
     pub fn step_gesture(&self, delta: f64, fine: bool) -> Gesture {
         let scale = if fine && matches!(self.descriptor.taper, Taper::Linear | Taper::Log) {
             FINE_STEP_RATIO
