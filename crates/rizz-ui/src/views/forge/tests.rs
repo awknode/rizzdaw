@@ -757,6 +757,40 @@ fn detailed_sound_pages_show_contextual_destination_feedback() {
 }
 
 #[test]
+fn voice_routing_shows_glide_destination_feedback() {
+    let draft = Draft::new(
+        Target {
+            track: TrackId::new(),
+            slot: DeviceId::new(),
+            revision: 1,
+        },
+        json!({"version":1,"set":{},"route":[{"slot":1,"source":"lfo1","dest":"glide.time","depth":0.2}]}),
+    )
+    .unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 720.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Oscillators,
+                    ..Editor::default()
+                },
+                draft,
+            ),
+        );
+    h.run_steps(4);
+    assert!(
+        h.query_all_by_label_contains("glide.time ← lfo1 depth 0.20")
+            .count()
+            > 0
+    );
+}
+
+#[test]
 fn wide_oscillator_page_keeps_scalar_row_and_voice_routing_in_initial_viewport() {
     let mut h = Harness::builder()
         .with_size(vec2(1280., 720.))

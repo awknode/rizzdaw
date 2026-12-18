@@ -27,6 +27,15 @@ fn primary_release_pos(ui: &Ui) -> Option<egui::Pos2> {
     })
 }
 
+fn contextual_destination_feedback(ui: &mut Ui, d: &Draft, prefix: &str) {
+    for descriptor in destinations()
+        .iter()
+        .filter(|descriptor| descriptor.key.starts_with(prefix))
+    {
+        destination_feedback(ui, d, descriptor.key);
+    }
+}
+
 impl Editor {
     pub(super) fn cancel_direct_drag(&mut self, d: &mut Draft) {
         let Some(state) = self.direct_drag.take() else {
@@ -285,18 +294,7 @@ impl Editor {
                         }
                     });
                     ui.horizontal_wrapped(|ui| {
-                        for suffix in [
-                            "pos",
-                            "warp.amount",
-                            "level",
-                            "detune",
-                            "curve",
-                            "spread",
-                            "blend",
-                            "random",
-                        ] {
-                            destination_feedback(ui, d, &key(suffix));
-                        }
+                        contextual_destination_feedback(ui, d, &format!("osc{number}."));
                     });
                 } else {
                     ui.horizontal_wrapped(|ui| {
@@ -320,9 +318,7 @@ impl Editor {
                         }
                     });
                     ui.horizontal_wrapped(|ui| {
-                        for suffix in ["cutoff", "resonance", "drive", "vowel"] {
-                            destination_feedback(ui, d, &key(suffix));
-                        }
+                        contextual_destination_feedback(ui, d, &format!("filter{number}."));
                     });
                 }
             });
@@ -346,6 +342,7 @@ impl Editor {
                     self.control(ui, d, "glide.type", "Glide type");
                     self.control_sized(ui, d, "glide.time", "Glide time", 48.);
                 });
+                destination_feedback(ui, d, "glide.time");
             });
         }
     }
