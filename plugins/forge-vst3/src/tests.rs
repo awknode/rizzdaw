@@ -4894,7 +4894,11 @@ fn factory_preset_repeated_offline_export_measurements() -> Vec<serde_json::Valu
         .collect()
 }
 
-fn measure_release_tail(preset_index: usize, preset_name: &str) -> serde_json::Value {
+fn measure_release_tail(
+    preset_index: usize,
+    preset_name: &str,
+    force_max_release: bool,
+) -> serde_json::Value {
     const BLOCK_FRAMES: i32 = 1024;
     const SCAN_SECONDS: usize = 32;
     const SAMPLE_RATE: usize = 48000;
@@ -4905,6 +4909,21 @@ fn measure_release_tail(preset_index: usize, preset_name: &str) -> serde_json::V
             ctrl.setParamNormalized(ID_PROGRAM_CHANGE, normalized_program(preset_index)),
             kResultOk
         );
+        if force_max_release {
+            let mut patch: serde_json::Value =
+                serde_json::from_str(&presets::ALL[preset_index].patch_json()).unwrap();
+            patch["set"]["env1.release"] = serde_json::json!(1.0);
+            let patch = patch.to_string();
+            let params = patch_parameters(&patch);
+            let state = encode_session_state(&patch, params, RecipeStateClass::Exact).unwrap();
+            let stream = ComWrapper::new(Stream::new());
+            stream
+                .bytes
+                .borrow_mut()
+                .extend_from_slice(state.as_bytes());
+            let ptr = stream.as_com_ref::<IBStream>().unwrap().as_ptr();
+            assert_eq!(c.setState(ptr), kResultOk);
+        }
         let p = c.cast::<IAudioProcessor>().unwrap();
         prepare(&c, &p, BLOCK_FRAMES);
         let reported_tail_samples = p.getTailSamples();
@@ -4976,9 +4995,14 @@ fn measure_release_tail(preset_index: usize, preset_name: &str) -> serde_json::V
         });
         let scan_capped = last_nonzero_frame == Some(total_frames - 1);
         serde_json::json!({
-            "name": format!("factory_preset_release_tail_{preset_index:03}"),
+            "name": if force_max_release {
+                format!("canonical_max_release_tail_{preset_index:03}")
+            } else {
+                format!("factory_preset_release_tail_{preset_index:03}")
+            },
             "preset_index": preset_index,
             "preset": preset_name,
+            "patch_variant": if force_max_release { "env1.release_maximum" } else { "factory" },
             "sample_rate": SAMPLE_RATE,
             "block_frames": BLOCK_FRAMES,
             "scan_seconds": SCAN_SECONDS,
@@ -5003,10 +5027,12 @@ fn release_tail_measurements() -> Vec<serde_json::Value> {
     if build_profile() != "release" {
         return Vec::new();
     }
-    performance_benchmark_presets()
+    let mut rows: Vec<_> = performance_benchmark_presets()
         .into_iter()
-        .map(|(preset_index, preset_name)| measure_release_tail(preset_index, preset_name))
-        .collect()
+        .map(|(preset_index, preset_name)| measure_release_tail(preset_index, preset_name, false))
+        .collect();
+    rows.push(measure_release_tail(0, presets::ALL[0].name, true));
+    rows
 }
 
 fn measure_factory_program_selection_pass(

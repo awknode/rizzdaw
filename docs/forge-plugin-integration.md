@@ -224,7 +224,8 @@ latency guarantees.
 
 `release_tail_measurements` scans actual release-mode VST3 output for up to 32
 seconds after a one-second note is released across the same representative
-factory-preset set.
+factory-preset set, plus one patch variant with normalized `env1.release`
+forced to its maximum.
 Rows report the fixed host tail declaration, exact-zero tail duration, nonzero
 channel-sample counts and maximum magnitudes after 20/30 seconds. They
 characterize whether the current declaration is sufficient for those measured
