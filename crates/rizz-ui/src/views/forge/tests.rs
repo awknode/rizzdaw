@@ -18,18 +18,13 @@ fn forge_editor_pages_1280x720() {
     assert!(folder.is_absolute());
     std::fs::create_dir(&folder).expect("choose a fresh capture directory");
     let mut editor = Editor::default();
-    let mut draft = fixture();
+    let draft = fixture();
     let maps = mappings();
     let presets = bank(&draft);
     let basic = recipes::find("Basic").unwrap();
     let first = Frames::build(basic);
     let waveform = first.samples(0.5);
-    let second = &recipes::ALL[4];
-    draft.set("osc2.table", json!(second.name)).unwrap();
-    draft.set_plain("osc2.pos", 0.625).unwrap();
-    draft.set("filter2.mode", json!("high")).unwrap();
-    draft.set_plain("filter2.cutoff", 125.).unwrap();
-    editor.sound.frames = [Some(first), Some(Frames::build(second))];
+    editor.sound.frames = [Some(first), None];
     let renderer = WgpuTestRenderer::from_render_state(create_render_state(
         default_wgpu_setup(),
         egui_wgpu::RendererOptions::PREDICTABLE,
@@ -59,6 +54,17 @@ fn forge_editor_pages_1280x720() {
         (Page::Filter, "filter"),
         (Page::Mod, "mod"),
     ] {
+        if page == Page::Oscillators {
+            let second = &recipes::ALL[4];
+            h.state_mut()
+                .1
+                .set("osc2.table", json!(second.name))
+                .unwrap();
+            h.state_mut().1.set_plain("osc2.pos", 0.625).unwrap();
+            h.state_mut().1.set("filter2.mode", json!("high")).unwrap();
+            h.state_mut().1.set_plain("filter2.cutoff", 125.).unwrap();
+            h.state_mut().0.sound.frames[1] = Some(Frames::build(second));
+        }
         h.state_mut().0.page = page;
         h.event(egui::Event::PointerGone);
         h.run_steps(12);
