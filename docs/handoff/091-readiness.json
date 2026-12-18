@@ -2038,11 +2038,26 @@
           "label": "Corrected probe composition-source validation",
           "path": "docs/evidence/091-bd868-composition-source.json",
           "type": "local"
+        },
+        {
+          "label": "Windows integrator 8acc39c5 combined staging declaration",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7850973957"
+        },
+        {
+          "label": "RE 8acc39c5 final-candidate disposition hold",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7851158591"
+        },
+        {
+          "label": "RE 8acc39c5 combined-source staging review",
+          "path": "docs/evidence/091-candidate-8acc-staging-review.json",
+          "type": "local"
         }
       ],
       "gate_type": "existing_gate",
       "id": "candidate-not-selected",
-      "impact": "RC3 ade89114, notices 5d9d135c, accepted R4 f92979da/f49b1438, audio 443e20fd, scoped-accepted template-location successor 8cd1af70, UI zoom cd13478d and scoped-accepted menu-hint successor 4c64746d are available inputs. Device-memory remains rejected pending a corrected successor. No final composition exists.",
+      "impact": "RC3 ade89114, notices 5d9d135c, accepted R4 f92979da/f49b1438, audio 443e20fd, scoped-accepted template-location successor 8cd1af70, UI zoom cd13478d and scoped-accepted menu-hint successor 4c64746d are available inputs. Device-memory remains required but rejected pending a corrected successor. Combined staging source 8acc39c5b30aedb247f7c077610bc3b63123347e / tree 189a9124e654c52757c27e80cc8892e75e9b9cf4 now exists and passes independent 31/31 composition-source plus compile/fmt/clippy/focused-test preflight, but deliberately excludes the device-memory correction and is therefore not accepted as final absent explicit owner deferral. No final composition, artifact acceptance or private-transfer closure exists.",
       "owner": "Windows integrator",
       "recommended_resolution": "Windows integrator declares the final combined line using the accepted input set with exact commit/tree, composition manifest, successor-aware overlay witness, POSIX artifact provenance and deterministic repack.",
       "required_verification": "Final verifier invocation uses --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a unless owner accepts a later usability successor, plus --expected-template-location-input 8cd1af7040e671a802582be50a733aaf2be85d4e/tree 8cd9f861c55ae9e2667fac20f4e3eba49dfaa607 unless owner accepts a later successor; exact final commit/tree plus ZIP SHA-256; composition manifest with inclusion/path-delta evidence, required template test gate, integration-event ancestry accounting and passing successor-aware --r4-inputs --location-successor overlay witness (plus --menu-hints when declared, and --device-memory only after a corrected successor is accepted in a newer overlay); fresh consolidated verification; evidence reuse/invalidation matrix.",
@@ -2705,7 +2720,7 @@
       ],
       "gate_type": "existing_gate",
       "id": "release-zip-missing",
-      "impact": "No acceptable final combined source or ZIP exists. Exact R4 f92979da is independently accepted only in isolated usability scope; formal packaging remains source-gated because the fresh-profile project-home successor is not yet accepted. Initial successor a7659e78 is rejected for portable compile failure plus measured Welcome refusal overlap/clipping, so assembly must wait for a compile-clean successor plus independent Windows QA physical verification.",
+      "impact": "No acceptable final combined source or ZIP exists. Exact R4 f92979da is independently accepted only in isolated usability scope. Declared 8acc39c5/artifact d955cce93d28d23c447718c5bad5c57ee33ff18b0b53004d4d85b58252990c9b is staging/probe evidence only because the owner-required device-memory correction is excluded without owner deferral, the overlay witness is unavailable, and the frozen artifact receiver/verification process has not closed. Final packaging remains blocked.",
       "owner": "Windows integrator",
       "recommended_resolution": "Produce a new final combined ZIP only after exact R4 f92979da or successor is independently accepted and integrated; do not rerun D3CBAE9A, treat B958C2C7 as final evidence, or promote bd868997.",
       "required_verification": "Fresh exact final ZIP transfer/hash, raw archive integrity, strict archive/tree audit, manifest comparison, assets, notices, README, inventories, version, smoke, compatibility, upgrade/rollback, deterministic repack and archiver provenance",
