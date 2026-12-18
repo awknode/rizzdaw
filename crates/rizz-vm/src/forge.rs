@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 pub mod analysis;
 pub mod control;
 pub mod editor;
+pub mod embedding;
 pub mod modulation;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

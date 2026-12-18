@@ -15,7 +15,7 @@ use rizz_dsp::forge::{presets, recipes};
 use rizz_ui::{
     theme,
     views::forge::Editor,
-    vm::forge::{Action, Inputs, Mapping, Preset, analysis::Frames, editor::SlotEditor},
+    vm::forge::{Action, Inputs, Mapping, Preset, analysis::Frames, editor::SlotEditor, embedding},
 };
 use serde_json::Value;
 
@@ -203,8 +203,16 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Forge shared editor harness")
-            .with_inner_size([1120.0, 780.0])
-            .with_min_inner_size([420.0, 280.0]),
+            .with_inner_size([
+                embedding::EMBEDDING_PREFERENCE.preferred_logical_size.width,
+                embedding::EMBEDDING_PREFERENCE
+                    .preferred_logical_size
+                    .height,
+            ])
+            .with_min_inner_size([
+                embedding::EMBEDDING_PREFERENCE.minimum_logical_size.width,
+                embedding::EMBEDDING_PREFERENCE.minimum_logical_size.height,
+            ]),
         ..Default::default()
     };
     eframe::run_native(

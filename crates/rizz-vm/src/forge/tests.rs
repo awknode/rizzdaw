@@ -770,6 +770,28 @@ fn exact_reversal_preview_restores_opening_patch_with_new_revision() {
 }
 
 #[test]
+fn embedding_geometry_is_host_advisory_with_unit_scale_fallback() {
+    let preference = embedding::EMBEDDING_PREFERENCE;
+    assert_eq!(
+        preference.preferred_logical_size,
+        embedding::LogicalSize::new(1280., 720.)
+    );
+    assert_eq!(
+        preference.minimum_logical_size,
+        embedding::LogicalSize::new(420., 280.)
+    );
+    assert!(preference.resizable);
+    assert_eq!(preference.fixed_aspect_ratio, None);
+
+    assert_eq!(embedding::effective_scale_factor(None), 1.);
+    assert_eq!(embedding::effective_scale_factor(Some(1.25)), 1.25);
+    assert_eq!(embedding::effective_scale_factor(Some(0.)), 1.);
+    assert_eq!(embedding::effective_scale_factor(Some(-1.)), 1.);
+    assert_eq!(embedding::effective_scale_factor(Some(f32::NAN)), 1.);
+    assert_eq!(embedding::effective_scale_factor(Some(f32::INFINITY)), 1.);
+}
+
+#[test]
 fn bounded_preview_json_covers_canonical_patch_and_rejects_overflow() {
     let mut set = serde_json::Map::new();
     for descriptor in rizz_dsp::forge::params::DESCRIPTORS.iter() {
