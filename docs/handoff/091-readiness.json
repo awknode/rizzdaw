@@ -439,6 +439,11 @@
       "include_decision": "Valid notices/README payload input after POSIX replacement verification, but still notices-only and not combined with accepted usability/post-R2 inputs",
       "evidence": [
         {
+          "label": "corrected post-R2 input effect reconciliation",
+          "type": "local",
+          "path": "docs/evidence/091-corrected-input-effects.json"
+        },
+        {
           "label": "RC4 packaging inspection",
           "type": "local",
           "path": "docs/evidence/091-rc4-5d9d-packaging-inspection.json"
@@ -514,6 +519,11 @@
       "include_decision": "Exact intended usability successor input plus declared evaluation artifact `rizzdaw-0.9.1-eval-usability-r4.zip` SHA-256 `a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978`. Independent Linux static/source review confirms integrated selected-checkpoint flow and acceptance-control coverage, but this is not runtime acceptance: do not fold into final composition until Windows QA independently closes the exact artifact/source acceptance matrix and outstanding physical-evaluation adjudications.",
       "evidence": [
         {
+          "label": "exact R4 artifact transfer and hash verification",
+          "type": "local",
+          "path": "docs/evidence/091-usability-r4-artifact-transfer.json"
+        },
+        {
           "label": "R4 exact-pin static source review",
           "type": "local",
           "path": "docs/evidence/091-usability-r4-f929-source-review.json"
@@ -544,6 +554,11 @@
       "include_decision": "Required owner-directed post-R2 input at corrected pin 443e20fd; supersedes 3e601ccd after fallback warning spacing correction. Exact conflict resolution, composition manifest and evidence reuse/invalidation remain pending.",
       "evidence": [
         {
+          "label": "corrected post-R2 input effect reconciliation",
+          "type": "local",
+          "path": "docs/evidence/091-corrected-input-effects.json"
+        },
+        {
           "label": "pre-combination corrected input declaration",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7832636207"
@@ -563,6 +578,11 @@
       "branch_revision": "task/091x-template-location \u00b7 dbef78e2648715077db70e86d5e25525b2e9f67b",
       "include_decision": "Required owner-directed post-R2 input at corrected pin dbef78e2; supersedes 7fa3a32e after realistic raw-path fixture correction and f575e12f because that pin silently disabled the in-place-save regression test. Combined gate must explicitly run open_adopts_save_target_and_saves_in_place and distinguish integration events/order from ancestry.",
       "evidence": [
+        {
+          "label": "corrected post-R2 input effect reconciliation",
+          "type": "local",
+          "path": "docs/evidence/091-corrected-input-effects.json"
+        },
         {
           "label": "pre-combination corrected input declaration",
           "type": "reported",
@@ -589,6 +609,11 @@
       "include_decision": "Owner-directed post-R2 input identified for possible combined RC4 composition after R3 acceptance; exact conflict resolution, composition manifest and evidence reuse/invalidation remain pending",
       "evidence": [
         {
+          "label": "corrected post-R2 input effect reconciliation",
+          "type": "local",
+          "path": "docs/evidence/091-corrected-input-effects.json"
+        },
+        {
           "label": "Linux composition review",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/blob/0c05892e/docs/handoff/091-release-review.md"
@@ -603,6 +628,11 @@
       "branch_revision": "task/091-rc4-combined-probe \u00b7 37a0d2f70e55d61ffa367ccd4aad1ee6070a7d53",
       "include_decision": "Do not declare as final candidate: it lacks the verified 5d9d135c README reproducibility correction and R3 interactive acceptance remains pending. It is useful preparation evidence only.",
       "evidence": [
+        {
+          "label": "current final evidence reuse/invalidation preflight",
+          "type": "local",
+          "path": "docs/evidence/091-final-evidence-reuse-preflight.json"
+        },
         {
           "label": "Combined probe reconciliation",
           "type": "local",
@@ -623,6 +653,11 @@
       "branch_revision": "task/091-rc4-combined-probe \u00b7 bd8689972ab714f78687666ce528335faa1fd732",
       "include_decision": "Do not declare as final candidate: although it carries the README correction and all then-intended input tips, one of those inputs (R3 344b566b) is now rejected. A new probe/candidate must be generated after the accepted r4 usability input exists.",
       "evidence": [
+        {
+          "label": "current final evidence reuse/invalidation preflight",
+          "type": "local",
+          "path": "docs/evidence/091-final-evidence-reuse-preflight.json"
+        },
         {
           "label": "Combined probe reconciliation",
           "type": "local",
@@ -1904,6 +1939,11 @@
           "label": "Composition manifest template",
           "type": "local",
           "path": "docs/handoff/091-composition-manifest.template.json"
+        },
+        {
+          "label": "current final evidence reuse/invalidation preflight",
+          "type": "local",
+          "path": "docs/evidence/091-final-evidence-reuse-preflight.json"
         }
       ]
     }
@@ -3025,6 +3065,16 @@
           "label": "Windows QA r4 acceptance matrix",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7831122737"
+        },
+        {
+          "label": "current final evidence reuse/invalidation preflight",
+          "type": "local",
+          "path": "docs/evidence/091-final-evidence-reuse-preflight.json"
+        },
+        {
+          "label": "corrected post-R2 input effect reconciliation",
+          "type": "local",
+          "path": "docs/evidence/091-corrected-input-effects.json"
         }
       ]
     },
@@ -3477,6 +3527,11 @@
           "label": "Probe evidence reuse preflight",
           "type": "local",
           "path": "docs/evidence/091-bd868-evidence-reuse-preflight.json"
+        },
+        {
+          "label": "current final evidence reuse/invalidation preflight",
+          "type": "local",
+          "path": "docs/evidence/091-final-evidence-reuse-preflight.json"
         }
       ]
     }
@@ -3506,19 +3561,19 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
           },
           {
-            "label": "independent automated Linux reproducible package preflight at 47aba429",
+            "label": "independent automated Linux reproducible package preflight at 1c23da52",
             "type": "local",
-            "path": "docs/evidence/forge-preflight-automation-47aba429.json"
+            "path": "docs/evidence/forge-preflight-automation-1c23da52.json"
           },
           {
-            "label": "standalone Forge package/matrix validation of the exact sender artifact at 47aba429",
+            "label": "standalone Forge package/matrix validation of the exact sender artifact at 1c23da52",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-47aba429-automated.json"
+            "path": "docs/evidence/forge-package-check-1c23da52-automated.json"
           },
           {
-            "label": "independent ELF ABI, moduleinfo, negative-fixture, Interface-tree and exact-external-module evidence at 47aba429; automatable-program contract not accepted",
+            "label": "independent ELF ABI, moduleinfo, negative-fixture, Interface-tree and exact-external-module evidence at 1c23da52; automatable-program contract not accepted",
             "type": "local",
-            "path": "docs/evidence/forge-abi-validation-47aba429.json"
+            "path": "docs/evidence/forge-abi-validation-1c23da52.json"
           },
           {
             "label": "repeatable Forge reproducible package preflight automation",
@@ -3552,12 +3607,12 @@
         "gate_type": "recommendation",
         "status": "pending",
         "owner": "Kyle Durepos",
-        "notes": "Exact 47aba429 packaging/ABI/Interface evidence is recorded, but kCanAutomate exposure is not accepted as a contract because offline exports may render initial audio before the worker prepares the replacement.",
+        "notes": "Exact 1c23da52 packaging/ABI/Interface evidence is recorded, but kCanAutomate exposure is not accepted as a contract because offline exports may render initial audio before the worker prepares the replacement.",
         "evidence": [
           {
-            "label": "independent exact 47aba429 ABI evidence records contract acceptance as pending",
+            "label": "independent exact 1c23da52 ABI evidence records contract acceptance as pending",
             "type": "local",
-            "path": "docs/evidence/forge-abi-validation-47aba429.json"
+            "path": "docs/evidence/forge-abi-validation-1c23da52.json"
           },
           {
             "label": "plugin implementation and coordination evidence requiring design decision",
@@ -3574,6 +3629,11 @@
         "owner": "Windows Verification Agent",
         "evidence": [
           {
+            "label": "scoped native Windows MSVC validation passes at exact 1c23da52 (84/84 plugin tests, clippy, release DLL/parity scan); interactive/high-DPI/full-DAW scopes remain open",
+            "type": "reported",
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7839552737"
+          },
+          {
             "label": "Windows Verification Forge claim",
             "type": "reported",
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7816605423"
@@ -3584,7 +3644,7 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "native Windows MSVC native-view pass at superseded pin 52c21a12; exact 47aba429 Windows validation remains pending",
+            "label": "native Windows MSVC native-view pass at superseded pin 52c21a12; exact 1c23da52 Windows validation remains pending",
             "type": "reported",
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7831571220"
           }
@@ -3608,9 +3668,9 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "plugin Linux canonical moduleinfo packaging, Interface-tree and exact-external-module evidence at 47aba429; design acceptance pending Kyle",
+            "label": "plugin Linux canonical moduleinfo packaging, Interface-tree and exact-external-module evidence at 1c23da52; design acceptance pending Kyle",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7838980009"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7839461198"
           }
         ]
       },
@@ -3632,9 +3692,9 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/fb6638705d4abb16f6aa50668c73f6fef87a1f18/docs/forge-plugin-integration.md"
           },
           {
-            "label": "plugin Linux canonical moduleinfo packaging, Interface-tree and exact-external-module evidence at 47aba429; design acceptance pending Kyle",
+            "label": "plugin Linux canonical moduleinfo packaging, Interface-tree and exact-external-module evidence at 1c23da52; design acceptance pending Kyle",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7838980009"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7839461198"
           }
         ]
       },
@@ -3651,19 +3711,19 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
           },
           {
-            "label": "independent automated Linux reproducible package preflight at 47aba429",
+            "label": "independent automated Linux reproducible package preflight at 1c23da52",
             "type": "local",
-            "path": "docs/evidence/forge-preflight-automation-47aba429.json"
+            "path": "docs/evidence/forge-preflight-automation-1c23da52.json"
           },
           {
-            "label": "standalone Forge package/matrix validation of the exact sender artifact at 47aba429",
+            "label": "standalone Forge package/matrix validation of the exact sender artifact at 1c23da52",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-47aba429-automated.json"
+            "path": "docs/evidence/forge-package-check-1c23da52-automated.json"
           },
           {
-            "label": "independent ELF ABI, moduleinfo, negative-fixture, Interface-tree and exact-external-module evidence at 47aba429; automatable-program contract not accepted",
+            "label": "independent ELF ABI, moduleinfo, negative-fixture, Interface-tree and exact-external-module evidence at 1c23da52; automatable-program contract not accepted",
             "type": "local",
-            "path": "docs/evidence/forge-abi-validation-47aba429.json"
+            "path": "docs/evidence/forge-abi-validation-1c23da52.json"
           }
         ]
       },
@@ -3690,9 +3750,9 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "plugin Linux canonical moduleinfo packaging, Interface-tree and exact-external-module evidence at 47aba429; design acceptance pending Kyle",
+            "label": "plugin Linux canonical moduleinfo packaging, Interface-tree and exact-external-module evidence at 1c23da52; design acceptance pending Kyle",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7838980009"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7839461198"
           }
         ]
       },
@@ -3704,19 +3764,19 @@
         "owner": "Windows integrator",
         "evidence": [
           {
-            "label": "independent automated Linux reproducible package preflight at 47aba429",
+            "label": "independent automated Linux reproducible package preflight at 1c23da52",
             "type": "local",
-            "path": "docs/evidence/forge-preflight-automation-47aba429.json"
+            "path": "docs/evidence/forge-preflight-automation-1c23da52.json"
           },
           {
-            "label": "standalone Forge package/matrix validation of the exact sender artifact at 47aba429",
+            "label": "standalone Forge package/matrix validation of the exact sender artifact at 1c23da52",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-47aba429-automated.json"
+            "path": "docs/evidence/forge-package-check-1c23da52-automated.json"
           },
           {
-            "label": "independent ELF ABI, moduleinfo, negative-fixture, Interface-tree and exact-external-module evidence at 47aba429; automatable-program contract not accepted",
+            "label": "independent ELF ABI, moduleinfo, negative-fixture, Interface-tree and exact-external-module evidence at 1c23da52; automatable-program contract not accepted",
             "type": "local",
-            "path": "docs/evidence/forge-abi-validation-47aba429.json"
+            "path": "docs/evidence/forge-abi-validation-1c23da52.json"
           },
           {
             "label": "repeatable Forge reproducible package preflight automation",
