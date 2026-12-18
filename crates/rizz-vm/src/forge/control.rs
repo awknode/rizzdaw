@@ -362,20 +362,30 @@ pub fn readout(d: &Descriptor, value: &Value) -> String {
     }
 }
 
-fn ambiguous_comma_grouping(text: &str) -> bool {
-    let unsigned = text
-        .trim()
-        .strip_prefix('-')
-        .or_else(|| text.trim().strip_prefix('+'))
-        .unwrap_or_else(|| text.trim());
-    let Some((before, after)) = unsigned.split_once(',') else {
-        return false;
+fn comma_grouping_candidate(text: &str) -> Option<String> {
+    let text = text.trim();
+    if !text.contains(',') || text.contains('.') {
+        return None;
+    }
+    let (sign, unsigned) = if let Some(rest) = text.strip_prefix('-') {
+        ("-", rest)
+    } else if let Some(rest) = text.strip_prefix('+') {
+        ("+", rest)
+    } else {
+        ("", text)
     };
-    !after.contains(',')
-        && !before.is_empty()
-        && before.chars().all(|c| c.is_ascii_digit())
-        && after.len() == 3
-        && after.chars().all(|c| c.is_ascii_digit())
+    let parts: Vec<_> = unsigned.split(',').collect();
+    if parts.len() < 2
+        || parts[0].is_empty()
+        || parts[0].len() > 3
+        || !parts[0].chars().all(|c| c.is_ascii_digit())
+        || parts[1..]
+            .iter()
+            .any(|part| part.len() != 3 || !part.chars().all(|c| c.is_ascii_digit()))
+    {
+        return None;
+    }
+    Some(format!("{sign}{}", parts.concat()))
 }
 
 pub fn parse(d: &Descriptor, text: &str) -> Result<Value, String> {
@@ -400,17 +410,29 @@ pub fn parse(d: &Descriptor, text: &str) -> Result<Value, String> {
             } else if d.unit == "%" && body.ends_with('%') {
                 body = body[..body.len() - 1].trim();
             }
-            if ambiguous_comma_grouping(body) {
+            let decimal_body = body.replace(',', ".");
+            let decimal_plain = decimal_body.parse::<f64>().ok().map(|v| v * factor);
+            let grouped_plain = comma_grouping_candidate(body)
+                .and_then(|grouped| grouped.parse::<f64>().ok())
+                .map(|v| v * factor);
+            let in_range =
+                |plain: Option<f64>| plain.is_some_and(|plain| d.normalize(plain).is_some());
+            let decimal_in_range = in_range(decimal_plain);
+            let grouped_in_range = in_range(grouped_plain);
+            if decimal_in_range && grouped_in_range && decimal_plain != grouped_plain {
                 return Err(format!(
                     "Ambiguous comma grouping for {}; use a decimal point or remove grouping",
                     d.key
                 ));
             }
-            let body = body.replace(',', ".");
-            let plain = body
-                .parse::<f64>()
-                .map_err(|_| format!("Enter a number for {}", d.key))?
-                * factor;
+            let plain = if decimal_in_range {
+                decimal_plain
+            } else if grouped_in_range {
+                grouped_plain
+            } else {
+                decimal_plain.or(grouped_plain)
+            }
+            .ok_or_else(|| format!("Enter a number for {}", d.key))?;
             let normalized = d
                 .normalize(plain)
                 .ok_or_else(|| format!("Outside control range: {}", d.key))?;

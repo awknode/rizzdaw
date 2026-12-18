@@ -630,6 +630,8 @@ fn scalar_control_text_entry_accepts_displayed_units() {
     assert_eq!(glide.denormalize(ms.as_f64().unwrap()), Some(0.25));
     let comma = control::parse(glide, "0,25").unwrap();
     assert_eq!(glide.denormalize(comma.as_f64().unwrap()), Some(0.25));
+    let position = V1::get("osc1.pos").unwrap();
+    assert_eq!(control::parse(position, "0,625").unwrap(), json!(0.625));
     let free_rate = V1::get("lfo1.rate").unwrap();
     let short_k = control::parse(free_rate, "0.02k").unwrap();
     assert!((free_rate.denormalize(short_k.as_f64().unwrap()).unwrap() - 20.).abs() < 1e-9);
