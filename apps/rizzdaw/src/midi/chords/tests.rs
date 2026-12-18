@@ -1,6 +1,43 @@
 use super::*;
 
 #[test]
+fn locked_strum_undo_redo_and_reopen_keep_exact_gates() {
+    let mut s = MidiStudio::default();
+    s.pattern.scale = Scale::Major;
+    s.view.lock = true;
+    let empty = s.save();
+    let settings = Stamp {
+        ms: 120,
+        beat: 8,
+        ..Default::default()
+    };
+    s.stamp(settings, 120., &[1]).unwrap();
+    let gates = [
+        (6720, 960, 60, 96),
+        (6835, 845, 64, 96),
+        (6950, 730, 67, 96),
+    ];
+    assert_eq!(s.notes(), gates);
+    assert!(
+        s.pattern
+            .notes
+            .iter()
+            .all(|n| s.input_pitch(n.key) == n.key)
+    );
+    let encoded = s.save();
+    s.history(false);
+    assert_eq!(s.save(), empty);
+    assert!(s.stamp(settings, 120., &[1, 5]).is_err());
+    s.history(true);
+    assert_eq!(s.save(), encoded);
+    let mut reopened = MidiStudio::default();
+    reopened.restore(&encoded).unwrap();
+    assert_eq!(reopened.notes(), gates);
+    assert_eq!(lane(&reopened.pattern), [(6720, "C".to_owned())]);
+    assert!(reopened.undo.is_empty());
+}
+
+#[test]
 fn pentatonic_uses_parent_triads_without_wrapping_missing_degrees() {
     let mut studio = MidiStudio::default();
     studio.pattern.scale = Scale::Pentatonic;

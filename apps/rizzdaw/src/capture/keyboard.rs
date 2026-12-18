@@ -110,11 +110,13 @@ impl Synth {
         match msg {
             Message::On(channel, key, velocity, sound) => {
                 self.serial = self.serial.wrapping_add(1);
-                if let Some(v) = self
-                    .voices
-                    .iter_mut()
-                    .min_by_key(|v| (v.serial != 0, !v.released, v.serial))
-                {
+                if let Some(v) = self.voices.iter_mut().min_by_key(|v| {
+                    // Scale lock can map multiple physical attacks to one
+                    // monitored pitch with a single final Off. Retrigger
+                    // that held voice before consuming another slot.
+                    let held = v.serial != 0 && !v.released && v.id == (channel, key);
+                    (!held, v.serial != 0, !v.released, v.serial)
+                }) {
                     *v = Voice {
                         id: (channel, key),
                         serial: self.serial,
