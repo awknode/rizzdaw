@@ -3167,6 +3167,11 @@ fn linux_module_source(
 }
 
 #[cfg(target_os = "linux")]
+fn linux_module_build_required(override_module: Option<&std::ffi::OsStr>) -> bool {
+    override_module.is_none()
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn linux_module_source_preserves_default_and_explicit_override() {
     let target = std::path::Path::new("/target");
@@ -3182,26 +3187,33 @@ fn linux_module_source_preserves_default_and_explicit_override() {
         ),
         std::path::PathBuf::from("/exact/reproducible/libforge_vst3.so")
     );
+    assert!(linux_module_build_required(None));
+    assert!(!linux_module_build_required(Some(std::ffi::OsStr::new(
+        "/exact/reproducible/libforge_vst3.so"
+    ))));
 }
 
 #[cfg(target_os = "linux")]
 fn stage_linux_bundle() -> std::path::PathBuf {
     let manifest = env!("CARGO_MANIFEST_DIR");
     let profile = build_profile();
-    let mut args = vec!["build", "--locked"];
-    if profile == "release" {
-        args.push("--release");
+    let override_module = std::env::var_os("FORGE_VST3_LINUX_MODULE");
+    if linux_module_build_required(override_module.as_deref()) {
+        let mut args = vec!["build", "--locked"];
+        if profile == "release" {
+            args.push("--release");
+        }
+        let build = std::process::Command::new("cargo")
+            .args(args)
+            .current_dir(manifest)
+            .output()
+            .expect("run cargo build");
+        assert!(
+            build.status.success(),
+            "cargo build failed: {}",
+            String::from_utf8_lossy(&build.stderr)
+        );
     }
-    let build = std::process::Command::new("cargo")
-        .args(args)
-        .current_dir(manifest)
-        .output()
-        .expect("run cargo build");
-    assert!(
-        build.status.success(),
-        "cargo build failed: {}",
-        String::from_utf8_lossy(&build.stderr)
-    );
     let target = nested_cargo_target_dir();
     let binary = target.join("Forge.vst3/Contents/x86_64-linux/Forge.so");
     std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
@@ -3211,11 +3223,7 @@ fn stage_linux_bundle() -> std::path::PathBuf {
         std::process::id(),
         COPY_INDEX.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    let source = linux_module_source(
-        &target,
-        profile,
-        std::env::var_os("FORGE_VST3_LINUX_MODULE").as_deref(),
-    );
+    let source = linux_module_source(&target, profile, override_module.as_deref());
     assert!(
         source.is_file(),
         "Linux module input does not exist: {}",
