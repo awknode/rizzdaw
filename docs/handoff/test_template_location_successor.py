@@ -20,6 +20,9 @@ ROWS = (
     "sibling_project_take_location",
     "ordinary_save_as",
     "in_place_save_regression",
+    "welcome_refusal_no_overlap_1280x800",
+    "welcome_refusal_bounded_1024x640_logical",
+    "studio_footer_refusal_no_overlap",
 )
 
 

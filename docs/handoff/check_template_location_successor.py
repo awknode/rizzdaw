@@ -32,6 +32,9 @@ REQUIRED_PHYSICAL_ROWS = {
     "sibling_project_take_location",
     "ordinary_save_as",
     "in_place_save_regression",
+    "welcome_refusal_no_overlap_1280x800",
+    "welcome_refusal_bounded_1024x640_logical",
+    "studio_footer_refusal_no_overlap",
 }
 
 
@@ -475,7 +478,7 @@ def main():
         if not isinstance(row, dict) or row.get("status") != "passed" or not substantive(row.get("evidence")):
             row_shape = False
     ok &= add(checks, "physical-matrix-complete", row_shape,
-              "all requested Ctrl+N, absent/existing/obstructed home, install-MRU, cancel/no-write, sibling media, Save As and in-place rows pass with substantive evidence"
+              "all requested Ctrl+N, absent/existing/obstructed home, install-MRU, cancel/no-write, sibling media, Save As, in-place and measured welcome/studio refusal-layout rows pass with substantive evidence"
               if row_shape else "missing or incomplete physical rows: " + (", ".join(missing) if missing else "one or more rows are not passed/substantive"))
 
     effects = data.get("source_effects") if isinstance(data.get("source_effects"), dict) else {}

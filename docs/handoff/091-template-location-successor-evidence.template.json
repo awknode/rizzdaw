@@ -22,6 +22,9 @@
     "cancel_no_install_writes": {"status": "passed", "evidence": "<cancel evidence and no writes to install>"},
     "sibling_project_take_location": {"status": "passed", "evidence": "<sibling project and take location evidence>"},
     "ordinary_save_as": {"status": "passed", "evidence": "<ordinary Save As evidence>"},
-    "in_place_save_regression": {"status": "passed", "evidence": "<open_adopts_save_target_and_saves_in_place regression evidence>"}
+    "in_place_save_regression": {"status": "passed", "evidence": "<open_adopts_save_target_and_saves_in_place regression evidence>"},
+    "welcome_refusal_no_overlap_1280x800": {"status": "passed", "evidence": "<measured/native evidence that the Welcome refusal has a separate non-overlapping slot at 1280x800>"},
+    "welcome_refusal_bounded_1024x640_logical": {"status": "passed", "evidence": "<measured/native evidence that the Welcome refusal is bounded/wrapped without right-edge clipping at 1024x640 logical viewport>"},
+    "studio_footer_refusal_no_overlap": {"status": "passed", "evidence": "<measured/native evidence that the Studio footer refusal remains clean and non-overlapping>"}
   }
 }
