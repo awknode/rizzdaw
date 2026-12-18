@@ -2,10 +2,18 @@
 
 Status: M6 implementation planning current. The M6.1 host-neutral runtime
 extraction is implemented as `rizz-engine::forge_live`; the post-extraction
-VST3 parity/automation suite passed at `642375e7` and later branch changes are
-documentation-only unless explicitly stated. CLAP implementation has not
-started. This document is a work breakdown and contract-decision list, not
-compatibility evidence.
+VST3 parity/automation suite passed at `642375e7`, and the current VST3 head
+has since added portable session/host validation, native editor shell
+lifecycle coverage and host-driven factory-program recall. CLAP implementation
+has not started. This document is a work breakdown and contract-decision list,
+not compatibility evidence.
+
+Current external constraint: VST3 factory-program automation is under an owner
+design review because structural replacement is prepared asynchronously and
+applied at audio-block boundaries. CLAP must not inherit or freeze an
+automatable preset contract until that decision is resolved. Direct preset
+load/selection through a nonautomatable control or preset-discovery load does
+not have the same offline-render timing requirement as host automation.
 
 ## Feasibility decision
 
@@ -62,17 +70,43 @@ output, one CLAP-note input port, zero latency, and dynamic tail.
 parameter identity and interpolation boundary. It must be frozen before CLAP
 adapter implementation.
 
+Exact pinned-`clack` 0.2.0 constraints verified from the dependency source:
+
+- `ParamValueEvent` carries only time, parameter ID, a PCKN target and one
+  `f64` value. There is no curve type or slope. Treating sparse events as if
+  they were VST3 linear automation segments would invent behavior, so CLAP
+  parity tests must compare the effective stepped control curve rather than
+  raw VST3 queue bytes.
+- CLAP parameter flags distinguish global automation/modulation from
+  per-port, per-channel, per-key and per-note-ID modulation. Numeric ID reuse
+  therefore does not imply reuse of VST3 flags.
+- `NoteExpressionEvent` supports pressure and other expressions targeted by
+  PCKN and is explicitly per-voice. Forge's current wheel/pressure/bend
+  controls are instrument-global host parameters; per-note expressions must
+  not be collapsed into them silently.
+- `TransportEvent` exposes flags, beat and second positions, tempo and
+  `tempo_inc`. The shared Forge live transport currently accepts a constant
+  tempo plus sample/musical anchors. Block-start beats are well-defined;
+  continuous in-block tempo ramps need an explicit adapter/runtime contract.
+- CLAP state is a byte stream. The shared Forge session JSON is already
+  self-contained and versioned, so no additional adapter-specific magic or
+  framing is required unless an owner wants binary envelope versioning.
+- `clack-extensions` 0.2.0 includes preset-discovery factory/provider types
+  and a preset-load extension. The authorized local REAPER installation also
+  advertises CLAP factory-preset loading support, making preset discovery a
+  concrete host-compatible path rather than a theoretical extension.
+
 | Shared/VST3 concept | CLAP mapping | Gate |
 |---|---|---|
 | stereo output bus | one main stereo output port | host probes port count/type/flags |
 | live MIDI notes | CLAP note dialect on one input note port | overlapping note IDs and release tails bit-match shared runtime |
 | VST3 note IDs | CLAP note IDs where supplied, including wildcard/unknown-ID behavior defined explicitly; otherwise adapter lane assignment with no fallback collisions | overlapping same-key notes remain independent and wildcard/unknown IDs are traced separately |
 | sample-offset interpolated VST3 parameter queues | CLAP parameter value events as discrete sample-offset values; do not assume identical interpolation | dense, block-edge, same-offset and irregular-block traces before implementation |
-| wheel/pressure/bend controls | CLAP note expression where appropriate plus plain parameters for global controls | explicit contract decision before implementation |
+| wheel/pressure/bend controls | plain global parameters in the recommended v1 contract; no silent per-note expression collapse | targeted-expression drop/rejection behavior traced before implementation |
 | sustain/all-notes-off/panic | host input semantics remain adapter controls; CLAP `NOTE_END` is plugin-to-host voice retirement notification, not host sustain; use choke semantics only for hard retirement | choke, sustain-release and all-notes-off versus panic tests separately |
 | `projectTimeSamples` | `transport.song_pos_seconds` converted at the actual sample rate | sample-exact anchor tests |
 | `projectTimeMusic` | `transport.song_pos_beats` using CLAP timeline semantics | tempo-change, loopback and half-tick parity against the shared anchor contract |
-| factory program list | CLAP preset discovery or nonautomatable stepped parameter; do not silently reuse VST3 program-change semantics | owner/interface decision |
+| factory program list | recommended preset discovery plus stepped nonautomatable compatibility parameter; no automatable structural program control while the VST3 decision is unresolved | exact factory recall/stale-sequence behavior in an authorized host |
 | component state | CLAP state extension with the same self-contained patch JSON and schema/version identity as the shared state contract | invalid/truncated/future-state rejection and exact restore |
 | editor | shared Forge editor through CLAP GUI after the shared visual editor exists | no duplicate plugin-specific editor |
 
@@ -87,34 +121,59 @@ These decisions are intentionally separate from the already approved runtime
 extraction. They must be answered in the adapter contract before public CLAP
 behavior is frozen:
 
-1. **Parameter IDs:** confirm whether CLAP reuses the VST3 numeric IDs in
-   `docs/forge-parameter-id-mapping.md`. Numeric reuse is convenient but does
-   not imply identical flags or event interpolation.
-2. **Parameter event interpolation:** choose step-at-sample, explicit ramp
-   reconstruction when supplied by the host/protocol, or another documented
-   representation for each continuous control. This decision owns the CLAP-side
-   golden dense/same-offset/irregular-block traces.
-3. **Wheel/pressure/bend representation:** decide which controls are plain
-   global parameters and which, if any, are CLAP note expressions. Do not
-   silently map global performance inputs to per-note expressions.
-4. **Factory presets:** choose CLAP preset discovery, a stepped nonautomatable
-   parameter, or both. Define whether preset selection resets host-backed
-   parameter values exactly as the VST3 structural replacement does.
-5. **State identity:** freeze CLAP state stream framing/magic while keeping the
-   payload the shared exact/legacy Forge session JSON contract. Malformed,
-   duplicate-key, catalog-mismatched and partial recipe identities must reject
-   without generation mutation just as VST3 does.
-6. **Lifecycle ownership:** map activate/deactivate/start/stop/reset and flush
-   onto the shared prepared-generation/live-reset machinery without allocation
-   or blocking in `process`.
+1. **Parameter IDs:** recommended default is to reuse the VST3 numeric IDs in
+   `docs/forge-parameter-id-mapping.md` because both formats expose `u32` IDs
+   and the canonical keys are already stable. Flags remain format-specific:
+   continuous scalar/performance controls are global automatable parameters,
+   momentary controls retain their existing semantics, and preset selection is
+   not automatable unless the owner separately accepts a deterministic
+   structural-automation design.
+2. **Parameter event interpolation:** recommended default is step-at-sample.
+   CLAP value events are statements of value, not ramp segments. Each event
+   becomes an effective control step at its sample offset inside the shared
+   bounded control-input representation; if two events share an offset, input
+   order is preserved and the last effective value wins exactly as the shared
+   ordering rules define. Golden tests compare rendered audio against shared
+   runtime traces driven by that effective stepped curve, not against raw VST3
+   linear-segment input.
+3. **Wheel/pressure/bend representation:** recommended default is plain global
+   parameters only. Do not implement CLAP per-note expressions in v1. Wildcard
+   or global expression input may be translated only if the final contract
+   proves it is semantically global; key/channel/note-ID-targeted expressions are
+   outside current canonical Forge semantics and must be dropped or rejected
+   deterministically, never folded into the global control.
+4. **Factory presets:** recommended default is preset discovery plus a stepped
+   nonautomatable compatibility parameter. Preset discovery is the primary
+   CLAP-native interface; the parameter exists for hosts that expose preset
+   selection as a control. Either path uses the same structural prepared
+   replacement and exact host-backed parameter reset as VST3 direct program
+   selection. No automatable preset parameter is exposed while the VST3
+   offline-render design question is unresolved.
+5. **State identity:** recommended default is no additional adapter magic or
+   framing. Write the exact shared Forge session JSON bytes to the CLAP state
+   stream and read them through the same decoder. Malformed, duplicate-key,
+   catalog-mismatched and partial recipe identities must reject without
+   generation mutation just as VST3 does.
+6. **Lifecycle ownership:** activate/deactivate/start/stop/reset and flush must
+   map onto the shared prepared-generation/live-reset machinery without
+   allocation or blocking in `process`. Control-thread preset loads may use the
+   same sequencing worker model as VST3, but format callbacks must not grow
+   shared ownership into a second runtime.
 7. **Tail and `NOTE_END`:** define dynamic tail reporting and bounded output
    event capacity for voice-retirement notifications. `NOTE_END` is output
-   notification only, never sustain input.
-8. **Transport:** pin exact use of `song_pos_seconds`, `song_pos_beats`, tempo,
-   transport flags and in-block changes against the shared 960-PPQ anchor
-   contract.
-9. **Host validation targets:** select authorized independent CLAP hosts besides
-   RizzDAW's own host harness, with versions/platforms recorded as evidence.
+   notification only, never sustain input. Output-capacity exhaustion is a
+   deterministic drop counter, not allocation or retry inside `process`.
+8. **Transport:** recommended default is to use `song_pos_beats` when
+   `HAS_BEATS_TIMELINE` is present, otherwise fall back to deriving position
+   from `song_pos_seconds` and tempo only where that conversion is exact under
+   the shared 960-PPQ contract. Use block-start tempo for v1. `tempo_inc` and
+   in-block transport events need explicit characterization before they are
+   honored; ignoring them silently would be a format-contract bug.
+9. **Host validation targets:** RizzDAW's own `rizz-plugin-clap` host harness
+   is the first executable gate. The authorized local REAPER installation is
+   the leading independent Linux target because it supports CLAP factory
+   presets; Windows validation needs the QA host to identify an authorized
+   independent CLAP host/version before implementation rather than after.
 10. **GUI embedding:** defer until the shared editor contract acknowledges the
     plugin-owned host mapping; no CLAP-specific visual editor or duplicated
     control implementation.
@@ -123,7 +182,11 @@ behavior is frozen:
 
 - **W0 contract freeze (documentation/review only).** Resolve the ten decisions
   above, update the parameter-ID table from proposed to frozen, and record any
-  owner-required deviations. No crate or DSP scaffold is created here.
+  owner-required deviations. The freeze must explicitly include step-at-sample
+  parameter semantics or an owner-approved alternative, global-only performance
+  controls or an approved per-note DSP contract change, preset-discovery
+  behavior, transport-ramp behavior and the unresolved VST3 structural-program
+  automation decision. No crate or DSP scaffold is created here.
 - **W1 crate shell.** Create isolated `plugins/forge-clap` with path deps on
   canonical crates, `clack-plugin = "=0.2.0"`, plugin ID, descriptor metadata,
   stereo audio output and one note input. Acceptance: actual scan/instantiation
@@ -138,16 +201,25 @@ behavior is frozen:
   semantics characterized by golden tests. Acceptance: bitwise parity against
   `ForgeNode` for overlapping same-key lanes, release tails, sustain and panic.
 - **W4 parameter path.** Implement the frozen ID table, descriptor conversion,
-  host gestures and block control representation. Acceptance: dense, endpoint,
-  same-offset, irregular-block, bufferless-flush and generation-interleaving
-  parity tests pass.
-- **W5 transport/performance.** Implement transport conversion and performance
-  controls according to W0. Acceptance: loopback/seek/tempo-change and
-  wheel/pressure/bend bitwise traces match the shared runtime.
-- **W6 tail/output events.** Implement dynamic tail reporting and bounded
+  host gestures and frozen effective control-curve representation. Acceptance:
+  dense, endpoint, same-offset, irregular-block, bufferless-flush and
+  generation-interleaving parity tests pass against shared runtime traces
+  driven by the same effective curve.
+- **W5 transport/performance.** Implement transport conversion and global
+  performance controls according to W0. Acceptance: loopback/seek/tempo-change
+  and wheel/pressure/bend bitwise traces match the shared runtime; unsupported
+  per-note expressions and in-block tempo ramps have explicit deterministic
+  behavior plus tests.
+- **W6 preset discovery/selection.** Implement the frozen preset-discovery
+  provider/load path and any nonautomatable stepped compatibility parameter.
+  Acceptance: REAPER or another authorized independent host can enumerate and
+  load factory presets, duplicate current selection is a no-op, stale or
+  invalid load cannot overwrite newer structural state, and exact recall is
+  byte-identical to the canonical fixture render.
+- **W7 tail/output events.** Implement dynamic tail reporting and bounded
   `NOTE_END` output without audio-thread allocation. Acceptance: retirement
   ordering and capacity-drop behavior are deterministic and documented.
-- **W7 host validation/package.** Run RizzDAW host plus authorized independent
+- **W8 host validation/package.** Run RizzDAW host plus authorized independent
   hosts on Linux/Windows, then package `.clap` with hashes/notices. Acceptance:
   actual executable host logs and artifact hashes; compilation or scanning is
   never called compatibility evidence.
@@ -155,15 +227,17 @@ behavior is frozen:
 ## Implementation slices
 
 1. **M6.0 — contract freeze.** Record final plugin ID, feature flags, canonical
-   key/VST3/CLAP parameter ID table, note-expression mapping, transport
-   interpretation and state magic. Include the shared-runtime extraction CR.
-   Plugin-owned golden VST3 adapter traces and retirement counters now exist in
-   the harness for lane allocation/reuse/choke, generation publication/
-   retirement, same-offset ordering, parameter queue interpolation,
-   sustain-release, wildcard/unknown note IDs, block-scoped transport flags and
-   seek/loopback positions. These traces characterized the completed extraction
-   and become the regression baseline for CLAP. This characterization creates no
-   new crate, no parallel DSP implementation and no RC3 dependency.
+   key/VST3/CLAP parameter ID table, effective parameter-event curve,
+   global-only versus per-note performance-input boundary, transport
+   interpretation, state byte-stream identity and preset-discovery behavior.
+   Include the shared-runtime extraction CR. Plugin-owned golden VST3 adapter
+   traces and retirement counters now exist in the harness for lane
+   allocation/reuse/choke, generation publication/retirement, same-offset
+   ordering, parameter queue interpolation, sustain-release, wildcard/unknown
+   note IDs, block-scoped transport flags and seek/loopback positions. These
+   traces characterized the completed extraction and become the regression
+   baseline for CLAP. This characterization creates no new crate, no parallel
+   DSP implementation and no RC3 dependency.
 2. **M6.1 — extraction.** Move host-neutral prepared-generation/state/parameter
    machinery out of the VST3 crate without behavior changes, reusing
    `ForgeNode` and the original 960 PPQ musical tick contract. Gate: existing
@@ -176,13 +250,15 @@ behavior is frozen:
 4. **M6.3 — genuine audio.** Render live CLAP notes through the canonical
    runtime and compare bitwise with the same shared references and block-size
    matrix used for VST3.
-5. **M6.4 — automation/transport/state.** Implement sample-accurate parameters,
-   performance controls, transport anchoring, state round-trip, patch
-   replacement and generation-concurrency interleavings.
+5. **M6.4 — automation/transport/state.** Implement the frozen parameter-event
+   curve at sample offsets, global performance controls, transport anchoring,
+   state round-trip, patch replacement and generation-concurrency
+   interleavings.
 6. **M6.5 — host validation.** Validate in RizzDAW's CLAP host and at least one
-   independent host or validator on Windows and Linux. Record actual binary
-   hashes, command lines, host versions and failures separately from compiled
-   coverage.
+   independent host or validator on Windows and Linux. REAPER is the leading
+   authorized Linux candidate because the installed copy advertises CLAP and
+   factory-preset support. Record actual binary hashes, command lines, host
+   versions and failures separately from compiled coverage.
 7. **M6.6 — packaging.** Extend package assembly for single-file `.clap`
    artifacts and platform install documentation; include dependency notices and
    never mark unsigned/macOS artifacts as release-ready.
