@@ -621,6 +621,10 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
         s.layout.save(&dir);
     }
     if s.welcome.is_some() && welcome::poll(s) {
+        // The welcome subtree is memoized: scan/peek results that land after
+        // the first frame never repaint unless the memos are evicted. Recovery
+        // cards and metadata rows both depend on this invalidation.
+        tx.invalidate_memos_by_prefix("welcome-screen");
         finished = true;
     }
     if let Some(message) = s.recovery.tick(&s.song.ctl) {

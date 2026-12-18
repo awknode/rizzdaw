@@ -400,8 +400,15 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
         );
     }
 
-    // Recovery: attention card when the engine has a candidate.
-    if let Some(candidate) = s.recovery.candidate() {
+    // Recovery: attention card when the engine has a candidate for the boot
+    // project — or when the startup scan found a checkpoint beside any recent
+    // project. The scan is the only cross-project recovery signal at startup:
+    // a crashed project that is not the boot demo still earns its card.
+    let scanned = s
+        .welcome
+        .as_ref()
+        .and_then(|w| w.recovery.first().map(PathBuf::as_path));
+    if let Some(candidate) = s.recovery.candidate().or(scanned) {
         let card_w = (w - 64. * u).min(720. * u);
         let rx = (w - card_w) / 2.;
         // Recovery checkpoint names carry the internal `.rune_<id>` infix;
@@ -664,6 +671,69 @@ mod tests {
             "entering must dismiss the welcome screen"
         );
         assert!(rt.find("studio").is_some(), "studio chrome returns");
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_card_appears_for_crashed_recent_project() -> anyhow::Result<()> {
+        // QA journey E6: a project crashes with an autosave checkpoint beside
+        // it; bare relaunch must surface the recovery card even though the
+        // boot project (the demo) itself has no recovery candidate.
+        let root = iso_root("recovery");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let crashed = root.join("RecoveryTest.rizz");
+        Controller::create(&crashed)?;
+        // The checkpoint naming the scan looks for: <project>.rune_<id>.rizz
+        // beside the crashed project. Its content carries the musician's last
+        // autosaved edit (tempo 177 vs the created 120), so the restore below
+        // proves edited content comes back, not just any copy of the file.
+        let checkpoint =
+            root.join("RecoveryTest.rizz.rune_3041cc55-aaaa-bbbb-cccc-dddddddddddd.rizz");
+        let mut ctl = Controller::open(&crashed, true)?;
+        ctl.set_tempo(177.)?;
+        let staged = root.join("checkpoint-staging.rizz");
+        ctl.save_as(&staged)?;
+        std::fs::copy(&staged, &checkpoint)?;
+        std::fs::remove_file(&staged)?;
+        let mut studio = demo_studio();
+        studio.welcome = Some(crate::welcome::State::default());
+        // The crashed project is what recent memory knows about.
+        studio.layout.recents.record(&crashed);
+        let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
+        // The production poll hook: the scan completes after the first frame,
+        // exactly as on a real launch — the memo invalidation must repaint it.
+        rt.poll = Some(crate::poll);
+        rt.frame(0.);
+        rt.frame(0.016);
+        rt.frame(0.032);
+        assert!(
+            rt.find("welcome-recovery").is_some(),
+            "the recovery card must render for a crashed recent project"
+        );
+        assert!(
+            rt.find("welcome-recover-open").is_some(),
+            "the recover action must be present"
+        );
+        // Recovering opens the checkpoint itself.
+        rt.click("welcome-recover-open");
+        rt.frame(0.016);
+        assert!(
+            rt.state
+                .song
+                .ctl
+                .source()
+                .to_string_lossy()
+                .contains("rune_3041cc55"),
+            "recover opens the checkpoint: {}",
+            rt.state.song.ctl.source().display()
+        );
+        assert_eq!(
+            rt.state.song.doc().tempo().get(),
+            177.,
+            "the restored session carries the autosaved edit, not the original"
+        );
+        let _ = std::fs::remove_dir_all(root);
         Ok(())
     }
 
