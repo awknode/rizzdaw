@@ -1,5 +1,8 @@
 # 0.9.1 morning order · 18 December 2026, 11:52 UTC
 
+**13:08 update:** [Owner direction, six queues and Linux verification](091-direction.md)
+supersede the pending choices and assignments below. Publication HOLD.
+
 **12:17 update:** [Isolated R4 accepted](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840071877).
 The [closeout and next gates](091-r4-closeout.md) supersede the delivery,
 usability and prior Forge assignments below.

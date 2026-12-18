@@ -1,10 +1,12 @@
 """Read-only Linux source preflight. Does not admit or assemble a candidate."""
+import argparse
 import json
 
 from check_091_overlay import differences, entries, git, merge
 
 
 BASE = 'c25af0a077c43aa63b4f1d87abb117c097a25ade'
+PHASE = 'd8b9bcc2d6d29da8e794302097261e20929245c0'
 PINS = {
     'T5': '5a7d55678d90ad37c88f8db819c4c38ff8fcd05e',
     'K4': '10b4ccf07f4a9dc520a2130b00d82976dec64b80',
@@ -65,5 +67,35 @@ def review():
     return dict(scope='source-only', base=BASE, deltas=findings, guarded_effects=effects)
 
 
+def verify_sequencer(commit, tree):
+    """Check all blobs and modes, including unchanged paths, without writing an index."""
+    if any(len(pin) != 40 or any(c not in '0123456789abcdef' for c in pin) for pin in (commit, tree)):
+        raise ValueError('full lowercase commit and tree IDs required')
+    if git('show', '-s', '--format=%H %T %P', commit).decode().split() != [commit, tree, PHASE]:
+        raise ValueError('wrong revision, tree or parent')
+    expected = entries(PHASE)
+    if differences(entries(BASE), expected) != ['crates/rizz-engine/tests/modulation_inserts.rs']:
+        raise ValueError('unexpected phase delta')
+    findings = review()['deltas']
+    selected = {k: findings[k] for k in ('T5', 'K4', 'K5')}
+    for row in selected.values():
+        source = entries(row['commit'])
+        for path in differences(entries(row['common_base']), source):
+            if path in row['overlaps']:
+                expected[path] = b'100644 blob ' + row['overlaps'][path].encode()
+            elif path in source:
+                expected[path] = source[path]
+            else:
+                expected.pop(path)
+    changed = differences(expected, entries(commit))
+    if changed:
+        raise ValueError(f'unexpected sequencer delta: {changed}')
+    return dict(scope='sequencer-source-only', commit=commit, tree=tree, parent=PHASE,
+                entries=len(expected), deltas=selected)
+
+
 if __name__ == '__main__':
-    print(json.dumps(review(), indent=2))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--sequencer', nargs=2, metavar=('COMMIT', 'TREE'))
+    args = parser.parse_args()
+    print(json.dumps(verify_sequencer(*args.sequencer) if args.sequencer else review(), indent=2))
