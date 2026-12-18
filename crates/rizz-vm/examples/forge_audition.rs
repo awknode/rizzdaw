@@ -79,6 +79,8 @@ mod audition {
         enum EditKind {
             Scalar,
             RatePattern,
+            Performance,
+            MatrixTopology,
         }
 
         struct Scenario {
@@ -86,6 +88,8 @@ mod audition {
             key: &'static str,
             input: &'static str,
             kind: EditKind,
+            expected_keys: &'static [&'static str],
+            route_change: bool,
         }
 
         for scenario in [
@@ -94,42 +98,72 @@ mod audition {
                 key: "osc1.pos",
                 input: "0,62",
                 kind: EditKind::Scalar,
+                expected_keys: &["osc1.pos"],
+                route_change: false,
             },
             Scenario {
                 name: "oscillator-table",
                 key: "osc1.table",
                 input: "Basic",
                 kind: EditKind::Scalar,
+                expected_keys: &["osc1.table"],
+                route_change: false,
             },
             Scenario {
                 name: "filter",
                 key: "filter1.cutoff",
                 input: "1.25 kHz",
                 kind: EditKind::Scalar,
+                expected_keys: &["filter1.cutoff"],
+                route_change: false,
             },
             Scenario {
                 name: "modulation-depth",
                 key: "matrix.2.depth",
                 input: "0.5",
                 kind: EditKind::Scalar,
+                expected_keys: &["matrix.2.depth"],
+                route_change: false,
             },
             Scenario {
                 name: "envelope",
                 key: "env1.attack",
                 input: "500 ms",
                 kind: EditKind::Scalar,
+                expected_keys: &["env1.attack"],
+                route_change: false,
             },
             Scenario {
                 name: "lfo",
                 key: "lfo1.sync",
                 input: "1/8",
                 kind: EditKind::Scalar,
+                expected_keys: &["lfo1.sync"],
+                route_change: false,
             },
             Scenario {
                 name: "lfo-rate-pattern",
                 key: "lfo1.pattern",
                 input: "starter at 1/16 step lengths",
                 kind: EditKind::RatePattern,
+                expected_keys: &["lfo1.pattern"],
+                route_change: false,
+            },
+            Scenario {
+                name: "performance-grit",
+                key: "filter1.drive",
+                input: "Grit 9 dB",
+                kind: EditKind::Performance,
+                expected_keys: &["filter1.drive"],
+                route_change: false,
+            },
+            Scenario {
+                name: "matrix-topology",
+                key: "route",
+                input: "cycle slot 1 source forward to env1",
+                kind: EditKind::MatrixTopology,
+                expected_keys: &[],
+                route_change: true,
             },
         ] {
             let Scenario {
@@ -137,11 +171,15 @@ mod audition {
                 key,
                 input,
                 kind,
+                expected_keys,
+                route_change,
             } = scenario;
             let mut session = SlotEditor::open(&track, 1)?;
             match kind {
                 EditKind::Scalar => apply_type(&mut session, key, input)?,
                 EditKind::RatePattern => apply_rate_pattern(&mut session)?,
+                EditKind::Performance => apply_performance_grit(&mut session)?,
+                EditKind::MatrixTopology => apply_matrix_topology(&mut session)?,
             }
             let request = session
                 .apply_request(&track, 1)?
@@ -167,15 +205,30 @@ mod audition {
                 .collect();
             changed.sort();
             changed.dedup();
-            if changed != [key] || before_patch["route"] != after_patch["route"] {
+            let changed_keys: Vec<_> = changed.iter().map(|key| key.as_str()).collect();
+            if changed_keys != expected_keys
+                || (before_patch["route"] != after_patch["route"]) != route_change
+            {
                 return Err(format!(
-                    "{name} audition is not isolated to {key}: {changed:?}"
+                    "{name} audition does not have the expected isolated patch shape: {changed:?}"
                 ));
             }
-            if request.body["set"][key] != after_patch["set"][key] {
+            if !expected_keys.is_empty() && request.body["set"][key] != after_patch["set"][key] {
                 return Err(format!(
                     "Apply request does not carry the rendered {key} edit"
                 ));
+            }
+            if matches!(kind, EditKind::MatrixTopology)
+                && !after_patch["route"].as_array().is_some_and(|routes| {
+                    routes
+                        .iter()
+                        .any(|route| route["slot"] == 1 && route["source"] == "env1")
+                })
+            {
+                return Err("Matrix topology edit did not move slot 1 to env1".into());
+            }
+            if matches!(kind, EditKind::Performance) && request.grit != Some(0.5) {
+                return Err("Apply request does not carry the explicit Grit insert intent".into());
             }
 
             let after = render(&after_json)?;
@@ -200,6 +253,14 @@ mod audition {
                 }
                 EditKind::RatePattern => {
                     rollback_exact_rate_pattern(&track)?;
+                    println!("{name}.draft_rollback=exact");
+                }
+                EditKind::Performance => {
+                    rollback_exact_performance_grit(&track)?;
+                    println!("{name}.draft_rollback=exact");
+                }
+                EditKind::MatrixTopology => {
+                    rollback_exact_matrix_topology(&track)?;
                     println!("{name}.draft_rollback=exact");
                 }
             }
@@ -277,6 +338,71 @@ mod audition {
         }
         if session.apply_request(track, 1)?.is_some() {
             return Err("Cancel left a spurious rate-pattern Apply request".into());
+        }
+        Ok(())
+    }
+
+    fn apply_performance_grit(session: &mut SlotEditor) -> Result<(), String> {
+        let factory = presets::find("Deep Diction").ok_or("Missing Deep Diction preset")?;
+        let preset = rizz_vm::forge::Preset::from_factory(factory)?;
+        let mapping = preset
+            .mappings
+            .iter()
+            .find(|mapping| mapping.label == "Grit" && mapping.key == "filter1.drive")
+            .ok_or("Deep Diction lost its canonical Grit mapping")?;
+        session
+            .draft_mut()
+            .performance(mapping, 9.)
+            .map_err(|e| format!("Apply Grit performance edit: {e}"))
+    }
+
+    fn rollback_exact_performance_grit(track: &Track) -> Result<(), String> {
+        let original = track
+            .native_instrument()
+            .ok_or("Missing native instrument")?
+            .patch_json
+            .clone();
+        let mut session = SlotEditor::open(track, 1)?;
+        apply_performance_grit(&mut session)?;
+        session.cancel()?;
+        let original: Value = serde_json::from_str(&original)
+            .map_err(|e| format!("Decode performance rollback opening patch: {e}"))?;
+        if session.draft().patch() != &original {
+            return Err("Cancel did not restore the opening performance patch".into());
+        }
+        if session.apply_request(track, 1)?.is_some() {
+            return Err("Cancel left a spurious performance Apply request".into());
+        }
+        Ok(())
+    }
+
+    fn apply_matrix_topology(session: &mut SlotEditor) -> Result<(), String> {
+        use rizz_vm::forge::modulation::RouteField;
+        for _ in 0..4 {
+            session
+                .draft_mut()
+                .cycle_route(1, RouteField::Source, false)
+                .map_err(|e| format!("Cycle matrix source: {e}"))?;
+        }
+        Ok(())
+    }
+
+    fn rollback_exact_matrix_topology(track: &Track) -> Result<(), String> {
+        let original = track
+            .native_instrument()
+            .ok_or("Missing native instrument")?
+            .patch_json
+            .clone();
+        let mut session = SlotEditor::open(track, 1)?;
+        apply_matrix_topology(&mut session)?;
+        session.cancel()?;
+        let original: Value = serde_json::from_str(&original)
+            .map_err(|e| format!("Decode matrix rollback opening patch: {e}"))?;
+        if session.draft().patch() != &original {
+            return Err("Cancel did not restore the opening matrix patch".into());
+        }
+        if session.apply_request(track, 1)?.is_some() {
+            return Err("Cancel left a spurious matrix Apply request".into());
         }
         Ok(())
     }
