@@ -1249,8 +1249,8 @@
     }
   ],
   "forge_vst3_distribution": {
-    "current_target_revision": "46686f7f541402cce917b78e6fd0a8ad586745d8",
-    "current_target_tree": "26e933dea3a41b9145b50706a5adffb0df9aae94",
+    "current_target_revision": "91208f7cc8cb61a497e84324df1949c083e311cd",
+    "current_target_tree": "5c0575cfa4d43adf26510b903eb1805b5dcd7bdf",
     "evidence": [
       {
         "label": "RE independent Forge 46686f7f ABI/package validation",
@@ -1291,6 +1291,26 @@
         "label": "Forge 58ae8c9e coordination target",
         "type": "reported",
         "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7840014653"
+      },
+      {
+        "label": "RE independent batch delta review 076b7215 through 91208f7c",
+        "path": "docs/evidence/forge-delta-review-91208f7c.json",
+        "type": "local"
+      },
+      {
+        "label": "Forge 91208f7c exact reproducible package preflight",
+        "path": "docs/evidence/forge-preflight-automation-91208f7c.json",
+        "type": "local"
+      },
+      {
+        "label": "Forge 91208f7c moduleinfo package matrix",
+        "path": "docs/evidence/forge-package-check-91208f7c-automated.json",
+        "type": "local"
+      },
+      {
+        "label": "Forge 91208f7c coordination target",
+        "type": "reported",
+        "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7847911763"
       }
     ],
     "observed_option_a_revision": "d2aab2a2deb4a05607d12884716befa756ab36fc",
@@ -1330,6 +1350,21 @@
           {
             "label": "repeatable Forge reproducible package preflight automation",
             "path": "docs/handoff/preflight_forge_package.py",
+            "type": "local"
+          },
+          {
+            "label": "RE independent batch delta review 076b7215 through 91208f7c",
+            "path": "docs/evidence/forge-delta-review-91208f7c.json",
+            "type": "local"
+          },
+          {
+            "label": "Forge 91208f7c exact reproducible package preflight",
+            "path": "docs/evidence/forge-preflight-automation-91208f7c.json",
+            "type": "local"
+          },
+          {
+            "label": "Forge 91208f7c moduleinfo package matrix",
+            "path": "docs/evidence/forge-package-check-91208f7c-automated.json",
             "type": "local"
           }
         ],
@@ -1414,11 +1449,16 @@
             "label": "Interface boundary review of exact 076b7215 accepted",
             "type": "reported",
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7847013999"
+          },
+          {
+            "label": "RE batch delta review preserves Option A verdict through 91208f7c",
+            "path": "docs/evidence/forge-delta-review-91208f7c.json",
+            "type": "local"
           }
         ],
         "gate_type": "recommendation",
         "id": "forge-option-a-compatibility-acceptance",
-        "notes": "Scoped interim Option A compatibility is accepted at exact 076b72158555e0d600aeb1f548f6b93e16d6d65b / tree 1d9591bef0a65951e790e711673bfbb1b6ff1615. The real archived pre-upgrade REAPER lane is unavailable after reopen, dropped from save-copy and inert in offline render, but direct manual program selection exactly recovers Rain Chain; that loss plus recovery path is documented compatibility evidence. Continuous scalar/performance automation, stable IDs, program selection/state and package/module evidence are preserved. This is not publication approval, RizzDAW inclusion, Option B acceptance or full commercial/interactive DAW validation.",
+        "notes": "Scoped interim Option A compatibility is accepted at exact 076b72158555e0d600aeb1f548f6b93e16d6d65b / tree 1d9591bef0a65951e790e711673bfbb1b6ff1615. The real archived pre-upgrade REAPER lane is unavailable after reopen, dropped from save-copy and inert in offline render, but direct manual program selection exactly recovers Rain Chain; that loss plus recovery path is documented compatibility evidence. Continuous scalar/performance automation, stable IDs, program selection/state and package/module evidence are preserved. This is not publication approval, RizzDAW inclusion, Option B acceptance or full commercial/interactive DAW validation. Batch review at 91208f7c verifies no production Rust/DSP/VM/Cargo delta over accepted 076b7215, byte-identical module, exact package determinism, cumulative negative session-state, non-48 kHz and negative pitch-bend host evidence; prior Option A verdict is preserved without expanding scope.",
         "owner": "Release Engineering",
         "status": "passed",
         "title": "Option A program-automation withdrawal passes compatibility acceptance before adoption"
@@ -1861,7 +1901,7 @@
     "candidate_source_revision": null,
     "candidate_stage": "publication-hold-final-combined-rc4-pending",
     "candidate_tree": null,
-    "generated_utc": "2026-12-18T17:17:45Z",
+    "generated_utc": "2026-12-18T17:32:14Z",
     "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
     "publication_hold": "active \u2014 no publication, tag or release until final combined RC4 source/tree/ZIP, exact artifact verification, exact R4/successor native runtime acceptance, composition manifest, visual/hardware gates and owner authorization are complete",
     "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",

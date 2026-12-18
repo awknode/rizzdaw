@@ -12,8 +12,10 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
+import os
 import subprocess
 import sys
+import tempfile
 
 TOOL = "check_template_location_successor"
 SCHEMA_VERSION = 1
@@ -356,6 +358,36 @@ def analyze_new_home_precreation(session):
     return False, f"direct form rejected ({direct_detail}); delegated form rejected ({delegated_detail})"
 
 
+
+
+def portable_compile_check(repo, revision):
+    """Compile the extracted exact revision on Linux with the locked manifest."""
+    with tempfile.TemporaryDirectory(prefix="template-successor-compile-") as tmp:
+        archive = subprocess.run(["git", "archive", revision, "experimental/rune"], cwd=repo,
+                                 capture_output=True, timeout=30)
+        if archive.returncode != 0:
+            return False, "git archive of exact successor failed"
+        extract = subprocess.run(["tar", "-x", "-C", tmp], input=archive.stdout,
+                                 capture_output=True, timeout=30)
+        if extract.returncode != 0:
+            return False, "exact successor archive extraction failed"
+        rune = Path(tmp) / "experimental" / "rune"
+        target = Path(tmp) / "target"
+        env = dict(os.environ)
+        env["CARGO_TARGET_DIR"] = str(target)
+        env.setdefault("CARGO_NET_GIT_FETCH_WITH_CLI", "true")
+        command = ["cargo", "check", "--locked", "--bin", "studio"]
+        try:
+            result = subprocess.run(command, cwd=rune, env=env, capture_output=True, text=True, timeout=1800)
+        except subprocess.TimeoutExpired:
+            return False, "portable cargo check timed out after 1800 seconds"
+        output = (result.stdout + result.stderr).strip()
+        tail = "\n".join(output.splitlines()[-12:])
+        if result.returncode == 0:
+            return True, "cargo check --locked --bin studio passes on Linux for the exact extracted successor"
+        return False, "cargo check --locked --bin studio fails on Linux for the exact extracted successor: " + tail.replace("\n", " / ")
+
+
 def substantive(value):
     return isinstance(value, str) and bool(value.strip()) and "<" not in value
 
@@ -365,6 +397,8 @@ def main():
     parser.add_argument("evidence", type=Path)
     parser.add_argument("--repo-root", type=Path, required=True)
     parser.add_argument("--json", type=Path)
+    parser.add_argument("--portable-compile", action="store_true",
+                        help="also compile the exact extracted successor with cargo check --locked --bin studio")
     args = parser.parse_args()
     if not args.evidence.is_file():
         print("ERROR: evidence must be a file", file=sys.stderr)
@@ -412,6 +446,9 @@ def main():
         session = git_file(args.repo_root, revision, "experimental/rune/src/studio/session.rs")
         ok &= add(checks, "session-source-readable", session is not None,
                   "candidate successor session.rs is readable")
+        if args.portable_compile:
+            compile_ok, compile_detail = portable_compile_check(args.repo_root, revision)
+            ok &= add(checks, "portable-compile", compile_ok, compile_detail)
         if session is not None:
             lines = session.splitlines()
             test_line = next((i for i, line in enumerate(lines) if f"fn {REQUIRED_TEST}" in line), None)

@@ -25,6 +25,7 @@ Run before final composition acceptance if the template input is a successor ove
 python3 -B docs/handoff/check_template_location_successor.py \
   <TEMPLATE_SUCCESSOR_EVIDENCE_JSON> \
   --repo-root <SOURCE_ROOT> \
+  --portable-compile \
   --json <OUT>/template-location-successor.json
 ```
 
