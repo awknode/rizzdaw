@@ -54,8 +54,10 @@ fn preset_query_matches_factory_metadata_tokens() {
     assert!(preset.matches_query("key:F♯m"));
     assert!(preset.matches_query("key:f#2"));
     assert!(preset.matches_query("key:F♯2"));
+    assert!(preset.matches_query("key:G♭2"));
     assert!(preset.matches_query("deep genre:dubstep key:f#2"));
     assert!(!preset.matches_query("key:f#3"));
+    assert!(!preset.matches_query("key:G♭3"));
     assert!(!preset.matches_query("key:f#m2"));
     assert!(!preset.matches_query("key:coffee"));
     assert!(!preset.matches_query("genre:ambient"));
