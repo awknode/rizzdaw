@@ -362,6 +362,8 @@ pub fn readout(d: &Descriptor, value: &Value) -> String {
     }
 }
 
+// Thousands groups never have a leading zero; that leaves `0,625`
+// unambiguously available as a decimal-comma fraction.
 fn comma_grouping_candidate(text: &str) -> Option<String> {
     let text = text.trim();
     if !text.contains(',') || text.contains('.') {
@@ -377,6 +379,7 @@ fn comma_grouping_candidate(text: &str) -> Option<String> {
     let parts: Vec<_> = unsigned.split(',').collect();
     if parts.len() < 2
         || parts[0].is_empty()
+        || parts[0].starts_with('0')
         || parts[0].len() > 3
         || !parts[0].chars().all(|c| c.is_ascii_digit())
         || parts[1..]
@@ -419,7 +422,7 @@ pub fn parse(d: &Descriptor, text: &str) -> Result<Value, String> {
                 |plain: Option<f64>| plain.is_some_and(|plain| d.normalize(plain).is_some());
             let decimal_in_range = in_range(decimal_plain);
             let grouped_in_range = in_range(grouped_plain);
-            if decimal_in_range && grouped_in_range && decimal_plain != grouped_plain {
+            if decimal_in_range && grouped_plain.is_some() && decimal_plain != grouped_plain {
                 return Err(format!(
                     "Ambiguous comma grouping for {}; use a decimal point or remove grouping",
                     d.key

@@ -638,5 +638,6 @@ fn scalar_control_text_entry_accepts_displayed_units() {
     let decay = V1::get("env1.decay").unwrap();
     assert_eq!(control::parse(decay, "1 ms").unwrap(), json!(0.));
     assert!(control::parse(cutoff, "20,000 Hz").is_err());
+    assert!(control::parse(cutoff, "21,000 Hz").is_err());
     assert!(control::parse(cutoff, "21 kHz").is_err());
 }
