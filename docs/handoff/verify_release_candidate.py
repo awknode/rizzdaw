@@ -226,8 +226,12 @@ def verify(args):
         raise ValueError("--timeout must be positive")
     if args.expected_zip_sha256 and not re.fullmatch(r"[0-9a-fA-F]{64}", args.expected_zip_sha256):
         raise ValueError("--expected-zip-sha256 must be exactly 64 hexadecimal characters")
+    if args.expected_zip_sha256 and not args.zip:
+        raise ValueError("--expected-zip-sha256 requires --zip")
     if args.readme_variant is not None and (not args.readme_variant.strip() or args.readme_variant != args.readme_variant.strip() or any(c in args.readme_variant for c in "\r\n`")):
         raise ValueError("--readme-variant must be a single trimmed line without backticks")
+    if args.readme_variant and not args.source_root:
+        raise ValueError("--readme-variant requires --source-root")
     inventory_inputs = [args.root_inventory, args.rune_inventory, args.git_source_review]
     if any(inventory_inputs) and not all(inventory_inputs):
         raise ValueError("--root-inventory, --rune-inventory and --git-source-review must be supplied together")
