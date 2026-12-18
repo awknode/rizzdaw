@@ -505,8 +505,8 @@ IDs changed (`filter1.cutoff` 0.9, `filter2.cutoff` 0.75, `osc1.pos` 0.62,
 `osc2.pos` 0.58, `osc1.level` 0.77, `osc2.level` 0.66 and `glide.time` 0.44),
 saves both projects, reopens them in fresh render processes and offline-renders
 a C4 note at 48 kHz stereo, with independent projects rendering the same
-note at 44.1 and 96 kHz to validate real host processing outside the baseline
-rate. It also has REAPER set the host-visible
+note at 44.1, 88.2, 96 and 192 kHz to validate real host processing outside
+the baseline rate. It also has REAPER set the host-visible
 factory-program parameter directly to the normalized `Rain Chain` value,
 saves and reopens that project, and compares its render with an otherwise
 identical project whose VST3 state chunk is the canonical exact `Rain Chain`
