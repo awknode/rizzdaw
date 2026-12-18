@@ -25,6 +25,19 @@ install -Dm755 target/x86_64-pc-windows-gnu/debug/forge_vst3.dll \
 The package is a real VST3 bundle only when the shared object is installed in
 that directory layout. Windows uses `Contents/x86_64-win/Forge.vst3`.
 
+Reproducible Linux release module build:
+
+```sh
+scripts/reproducible-build.sh target/release/libforge_vst3.so
+```
+
+The helper requires a clean committed checkout, archives exact `HEAD` into the
+fixed Linux-only workspace `/tmp/forge-vst3-reproducible-build`, uses a fixed
+logical cargo-home symlink, and remaps embedded source paths to stable logical
+prefixes. It removes builder-specific checkout/account paths from the module;
+it does not make a Windows/MSVC module bitwise identical to a Linux module and
+it is not host validation.
+
 Package assembly:
 
 ```sh
@@ -36,12 +49,15 @@ python3 package.py \
 
 Either module may be omitted. The script writes `target/forge-vst3-dist/` with
 `Forge.vst3`, licenses, module hashes, `THIRD_PARTY_LICENSES.md`, a manifest
-and zip/tar archives. It generates the dependency notices with `cargo-about`
-when available; use `--third-party-notices` to supply a pregenerated
-`cargo about` document instead. It checks platform magic, machine architecture
-and required exported-entry strings, but packaging is not host compatibility
-evidence; use fresh validation evidence and the Windows MSVC/actual-host pass
-before release.
+and deterministic zip/tar archives. The format-version-2 manifest records
+logical rather than builder-local paths and uses the commit/`SOURCE_DATE_EPOCH`
+timestamp; volatile validation-report hashes and paths are kept in the adjacent
+`validation-evidence.json`, outside the deterministic manifest and archives.
+It generates the dependency notices with `cargo-about` when available; use
+`--third-party-notices` to supply a pregenerated `cargo about` document instead.
+It checks platform magic, machine architecture and required exported-entry
+strings, but packaging is not host compatibility evidence; use fresh validation
+evidence and the Windows MSVC/actual-host pass before release.
 
 Validation:
 

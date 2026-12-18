@@ -2,15 +2,19 @@
 """Assemble a distributable Forge.vst3 bundle without inventing validation.
 
 The script only packages explicitly supplied module binaries. It checks platform
-magic and required exported-entry strings, copies licenses, and records hashes
-plus any caller-supplied parity report in a manifest. It never treats packaging
-or compilation as host compatibility evidence.
+magic and required exported-entry strings, copies licenses, records hashes and
+writes deterministic format-version-2 archives/manifests with logical paths.
+Volatile caller-supplied parity-report hashes are kept in adjacent validation
+evidence rather than the deterministic artifact manifest. It never treats
+packaging or compilation as host compatibility evidence.
 """
 
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -18,7 +22,9 @@ import shutil
 import subprocess
 import sys
 import re
+import tarfile
 import tempfile
+import zipfile
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parent
@@ -101,6 +107,108 @@ def source_commit() -> str:
         return "unknown"
 
 
+def git_numeric_timestamp(format_string: str) -> int | None:
+    try:
+        out = subprocess.run(
+            ["git", "show", "-s", f"--format={format_string}", "HEAD"],
+            cwd=REPO,
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        return int(out.stdout.strip())
+    except Exception:
+        return None
+
+
+def source_date_epoch() -> int:
+    override = os.environ.get("SOURCE_DATE_EPOCH")
+    if override:
+        try:
+            return max(0, int(override))
+        except ValueError:
+            pass
+    return git_numeric_timestamp("%ct") or 0
+
+
+def iso_utc(epoch: int) -> str:
+    return datetime.fromtimestamp(epoch, timezone.utc).isoformat()
+
+
+def logical_input_path(path: Path) -> str:
+    """Return stable provenance without leaking builder-local absolute paths."""
+    try:
+        return path.relative_to(ROOT).as_posix()
+    except ValueError:
+        return "<caller-supplied>"
+
+
+def archive_mode(path: Path, directory: bool = False) -> int:
+    if directory:
+        return 0o755
+    return 0o755 if path.stat().st_mode & 0o111 else 0o644
+
+
+def staged_files(staging: Path) -> list[Path]:
+    return sorted(
+        (path for path in staging.rglob("*") if path.is_file()),
+        key=lambda path: path.relative_to(staging).as_posix(),
+    )
+
+
+def write_zip_archive(staging: Path, destination: Path, epoch: int) -> None:
+    # ZIP timestamps cannot precede 1980-01-01.
+    zip_epoch = max(epoch, 315532800)
+    timestamp = datetime.fromtimestamp(zip_epoch, timezone.utc).timetuple()[:6]
+    with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+        for path in staged_files(staging):
+            relative = path.relative_to(staging).as_posix()
+            info = zipfile.ZipInfo(relative, timestamp)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 3
+            info.external_attr = archive_mode(path) << 16
+            archive.writestr(info, path.read_bytes())
+
+
+def tar_parents(relative: Path) -> list[Path]:
+    parents = list(relative.parents)[:-1]
+    return list(reversed(parents))
+
+
+def write_tar_archive(staging: Path, destination: Path, epoch: int) -> None:
+    entries: dict[Path, tuple[bool, Path | None]] = {}
+    for path in staged_files(staging):
+        relative = path.relative_to(staging)
+        for parent in tar_parents(relative):
+            entries.setdefault(parent, (True, None))
+        entries[relative] = (False, path)
+
+    with destination.open("wb") as raw:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=9, mtime=epoch) as compressed:
+            with tarfile.open(fileobj=compressed, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+                for relative in sorted(entries, key=lambda item: item.as_posix()):
+                    directory, source = entries[relative]
+                    info = tarfile.TarInfo(relative.as_posix())
+                    info.mtime = epoch
+                    info.uid = 0
+                    info.gid = 0
+                    info.uname = ""
+                    info.gname = ""
+                    if directory:
+                        info.type = tarfile.DIRTYPE
+                        info.mode = 0o755
+                        info.size = 0
+                        archive.addfile(info)
+                    else:
+                        assert source is not None
+                        data = source.read_bytes()
+                        info.type = tarfile.REGTYPE
+                        info.mode = archive_mode(source)
+                        info.size = len(data)
+                        archive.addfile(info, io.BytesIO(data))
+
+
 def module_architecture(platform: str, head: bytes) -> str:
     if platform == "linux":
         machine = int.from_bytes(head[18:20], "little")
@@ -177,7 +285,7 @@ def copy_module(staging: Path, source: Path, platform: str) -> dict:
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, destination)
     return {
-        "source": str(source),
+        "source": logical_input_path(source),
         "architecture": architecture,
         "bundle_path": str(relative).replace(os.sep, "/"),
         "sha256": sha256(source),
@@ -298,30 +406,37 @@ def main() -> int:
         shutil.copy2(notices, staging / "THIRD_PARTY_LICENSES.md")
 
         validation = {"status": "not_supplied"}
+        validation_evidence = {"status": "not_supplied"}
         if report is not None:
             validation = {
                 "status": "caller_supplied",
-                "report_path": str(args.parity_report),
-                "report_sha256": report_hash,
                 "report_source_commit": report.get("source_commit"),
                 "runtime_fingerprint": report.get("forge_runtime", {}).get("fingerprint"),
                 "runtime_revision": report.get("forge_runtime", {}).get("revision"),
                 "audio_comparison_count": len(report.get("audio_comparisons", [])),
                 "note": "report freshness and execution context remain the caller's responsibility",
             }
+            validation_evidence = {
+                **validation,
+                "report_path": logical_input_path(args.parity_report),
+                "report_sha256": report_hash,
+            }
 
         commit = source_commit()
+        epoch = source_date_epoch()
         if validation.get("status") == "caller_supplied":
             validation["source_commit_matches_package"] = validation.get("report_source_commit") == commit
+            validation_evidence["source_commit_matches_package"] = validation["source_commit_matches_package"]
 
         manifest = {
-            "format_version": 1,
+            "format_version": 2,
             "plugin": "Forge",
             "vendor": "RizzDAW",
             "vst3_class_id": CLASS_ID,
             "scan_id": f"vst3:{CLASS_ID}",
             "source_commit": commit,
-            "generated_utc": datetime.now(timezone.utc).isoformat(),
+            "source_date_epoch": epoch,
+            "source_date_utc": iso_utc(epoch),
             "modules": modules,
             "third_party_notices": {
                 "file": "THIRD_PARTY_LICENSES.md",
@@ -346,9 +461,13 @@ def main() -> int:
         (staging / "manifest.json").write_text(
             json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
         )
-        archive_base = build_root / "Forge-vst3"
-        zip_path = shutil.make_archive(str(archive_base), "zip", staging)
-        tar_path = shutil.make_archive(str(archive_base), "gztar", staging)
+        zip_path = build_root / "Forge-vst3.zip"
+        tar_path = build_root / "Forge-vst3.tar.gz"
+        write_zip_archive(staging, zip_path, epoch)
+        write_tar_archive(staging, tar_path, epoch)
+        (build_root / "validation-evidence.json").write_text(
+            json.dumps(validation_evidence, indent=2) + "\n", encoding="utf-8"
+        )
         (build_root / ".forge-vst3-package-output").write_text(
             "generated by forge-vst3 package.py\n", encoding="utf-8"
         )

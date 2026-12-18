@@ -4571,6 +4571,73 @@ fn package_output_uses_filesystem_symlink_parent_semantics() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn package_output_is_repeatable_and_uses_logical_provenance() {
+    let unique = format!(
+        "forge-package-repeat-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let root = std::env::temp_dir().join(unique);
+    let input = root.join("input");
+    std::fs::create_dir_all(&input).unwrap();
+    let mut module = vec![0; 4096];
+    module[..4].copy_from_slice(b"\x7fELF");
+    module[18..20].copy_from_slice(&0x3eu16.to_le_bytes());
+    module.extend_from_slice(b"GetPluginFactory\0ModuleEntry\0ModuleExit\0");
+    let module_path = input.join("fake.so");
+    std::fs::write(&module_path, module).unwrap();
+    let report_path = input.join("report.json");
+    std::fs::write(&report_path, "{}").unwrap();
+    let notices_path = input.join("notices.md");
+    std::fs::write(&notices_path, "blake3 1\nrustfft 6\nserde_json 1\nvst3 0\n").unwrap();
+
+    let package = concat!(env!("CARGO_MANIFEST_DIR"), "/package.py");
+    let mut first = None;
+    for name in ["one", "two"] {
+        let output_root = root.join(name);
+        let output = std::process::Command::new("python3")
+            .arg(package)
+            .arg("--linux")
+            .arg(&module_path)
+            .arg("--parity-report")
+            .arg(&report_path)
+            .arg("--third-party-notices")
+            .arg(&notices_path)
+            .arg("--output")
+            .arg(&output_root)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "package failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let artifacts = [
+            std::fs::read(output_root.join("Forge-vst3.zip")).unwrap(),
+            std::fs::read(output_root.join("Forge-vst3.tar.gz")).unwrap(),
+            std::fs::read(output_root.join("staging/manifest.json")).unwrap(),
+        ];
+        assert!(output_root.join("validation-evidence.json").is_file());
+        if let Some(previous) = &first {
+            assert_eq!(*previous, artifacts, "repeated package output differs");
+        } else {
+            first = Some(artifacts);
+        }
+    }
+
+    let manifest = String::from_utf8(first.unwrap()[2].clone()).unwrap();
+    assert!(manifest.contains("\"format_version\": 2"));
+    assert!(!manifest.contains("report_sha256"));
+    assert!(!manifest.contains(root.to_string_lossy().as_ref()));
+    assert!(!manifest.contains("/home/"));
+    let _ = std::fs::remove_dir_all(root);
+}
+
 fn restore_state_bytes(c: &ComPtr<IComponent>, bytes: &[u8]) -> tresult {
     unsafe {
         let ctrl = c.cast::<IEditController>().unwrap();
