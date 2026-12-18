@@ -226,6 +226,7 @@ mod tests {
             name: factory.name.into(),
             patch: serde_json::from_str(&factory.patch_json()).unwrap(),
             mappings: Vec::new(),
+            metadata: crate::forge::PresetMetadata::from_factory(factory),
         };
         assert!(
             replacement.patch["route"]

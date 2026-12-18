@@ -91,9 +91,15 @@ impl Draft {
     }
 
     /// Live direct routes driven by `source`, in matrix-slot order. A source
-    /// used only as `via` remains visible on the destination row's `via` field.
+    /// used only as `via` remains visible on the destination row's `via` field
+    /// and through [`Self::routes_via`].
     pub fn routes_from(&self, source: &str) -> Vec<RouteFeedback<'_>> {
         self.sorted_feedback(|route| route["source"] == source)
+    }
+
+    /// Live routes scaled by `source` as their `via` signal, in matrix-slot order.
+    pub fn routes_via(&self, source: &str) -> Vec<RouteFeedback<'_>> {
+        self.sorted_feedback(|route| route["via"] == source)
     }
 }
 

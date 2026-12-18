@@ -8,6 +8,7 @@ fn factory_pattern_removal_survives_reexpansion() {
         name: "Bass · Orbit".into(),
         patch: json!({"version":1,"preset":"Orbit","set":{"lfo1.pattern":pattern,"lfo2.pattern":pattern,"lfo1.sync":"1/8"}}),
         mappings: vec![],
+        metadata: PresetMetadata::default(),
     };
     for rate in ["1/4", "1/8", "1/8T", "1/16"] {
         draft.select(&preset).unwrap();
@@ -27,6 +28,22 @@ fn factory_pattern_removal_survives_reexpansion() {
     let body = draft.request().unwrap().body;
     assert_eq!(body["set"].get("lfo2.pattern"), Some(&Value::Null));
     assert_eq!(body["set"]["lfo1.pattern"], pattern);
+}
+
+#[test]
+fn preset_query_matches_factory_metadata_tokens() {
+    let factory = rizz_dsp::forge::presets::find("Deep Diction").unwrap();
+    let preset = Preset {
+        name: factory.name.into(),
+        patch: serde_json::from_str(&factory.patch_json()).unwrap(),
+        mappings: vec![],
+        metadata: PresetMetadata::from_factory(factory),
+    };
+    assert!(preset.matches_query(""));
+    assert!(preset.matches_query("deep"));
+    assert!(preset.matches_query("dubstep vowel"));
+    assert!(preset.matches_query("WOBBLE"));
+    assert!(!preset.matches_query("neuro"));
 }
 
 #[test]
@@ -68,6 +85,7 @@ fn performance_ranges_are_distinct_from_registry_and_grit_is_explicit() {
         name: "Orbit".into(),
         patch,
         mappings: vec![],
+        metadata: PresetMetadata::default(),
     })
     .unwrap();
     assert_eq!(d.request().unwrap().grit, None);
@@ -282,6 +300,7 @@ fn simple_is_local_and_target_bound() {
             label: "Wobble Rate".into(),
             key: "lfo1.sync".into(),
         }],
+        metadata: PresetMetadata::default(),
     })
     .unwrap();
     let k = d.mappings(&[])[0].key.clone();
@@ -549,6 +568,11 @@ fn live_route_feedback_uses_current_patch_and_depth_override() {
     assert_eq!(driven.len(), 1);
     assert_eq!(driven[0].destination, "osc1.pos");
     assert!(d.routes_from("env2").is_empty());
+    assert!(d.routes_via("lfo1").is_empty());
+    let scaled = d.routes_via("wheel");
+    assert_eq!(scaled.len(), 1);
+    assert_eq!(scaled[0].source, "lfo1");
+    assert_eq!(scaled[0].destination, "osc1.pos");
 
     d.set_plain("matrix.1.depth", -0.75).unwrap();
     let rows = d.routes_to("osc1.pos");

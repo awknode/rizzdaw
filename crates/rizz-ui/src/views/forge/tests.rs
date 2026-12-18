@@ -324,6 +324,15 @@ fn bank(d: &Draft) -> Vec<Preset> {
                 name,
                 patch,
                 mappings: mappings(),
+                metadata: if n == 3 {
+                    crate::vm::forge::PresetMetadata {
+                        genre: "dubstep".into(),
+                        character: "vowel".into(),
+                        ..crate::vm::forge::PresetMetadata::default()
+                    }
+                } else {
+                    crate::vm::forge::PresetMetadata::default()
+                },
             }
         })
         .collect()
@@ -481,6 +490,40 @@ fn instrument_overview_shows_scalar_destination_feedback() {
     assert!(
         h.query_all_by_label_contains("filter1.cutoff ← lfo1 depth 0.27")
             .count()
+            > 0
+    );
+}
+
+#[test]
+fn instrument_page_shows_macro_routing_feedback() {
+    let mut draft = fixture();
+    draft
+        .route(
+            8,
+            Some(json!({"slot":8,"source":"macro8","dest":"osc2.pos","depth":0.2})),
+        )
+        .unwrap();
+    draft
+        .route(
+            9,
+            Some(json!({"slot":9,"source":"lfo1","via":"macro8","dest":"filter1.cutoff","depth":0.27})),
+        )
+        .unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(1120., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    assert!(
+        h.query_all_by_label_contains(
+            "macro8 → osc2.pos depth 0.20, filter1.cutoff scaling lfo1 depth 0.27"
+        )
+        .count()
             > 0
     );
 }
@@ -757,6 +800,38 @@ fn enter_previews_first_preset_match() {
     h.key_press(egui::Key::Enter);
     h.run_steps(3);
     assert_eq!(h.state().1.name(), "Study 002");
+}
+
+#[test]
+fn preset_search_matches_metadata_tokens() {
+    let draft = fixture();
+    let presets = bank(&draft);
+    let waveform = [0., 1., -1., 0.];
+    let mut h = Harness::builder()
+        .with_size(vec2(760., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        waveform: &waveform,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    h.get_by_label("Find preset").click();
+    h.run_steps(2);
+    h.event(egui::Event::Text("dubstep vowel".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state().1.name(), "Study 003");
 }
 
 #[test]

@@ -199,11 +199,11 @@ impl Editor {
                     "Find preset",
                     "Filter the preset list by name. Arrow Down/Up previews matches; Enter previews the current match.",
                 );
-                let query = self.query.trim().to_lowercase();
+                let query = self.query.trim();
                 let matches: Vec<_> = inputs
                     .presets
                     .iter()
-                    .filter(|p| p.name.to_lowercase().contains(&query))
+                    .filter(|p| p.matches_query(query))
                     .collect();
                 if matches.is_empty() {
                     ui.label(if inputs.presets.is_empty() {
@@ -276,6 +276,21 @@ impl Editor {
                     self.control(ui, draft, &format!("macro{i}"), &format!("Macro {i}"));
                 }
             });
+            let routed: Vec<String> = (1..=8)
+                .filter_map(|i| {
+                    let source = format!("macro{i}");
+                    let rows = source_rows(draft, &source);
+                    (!rows.is_empty()).then(|| format!("{source} → {}", rows.join(", ")))
+                })
+                .collect();
+            if !routed.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(theme::TEXT_DIM, "Macro routing");
+                    for row in routed {
+                        ui.colored_label(LILAC, row);
+                    }
+                });
+            }
         });
     }
 
@@ -507,12 +522,31 @@ fn destination_feedback(ui: &mut Ui, draft: &Draft, key: &str) {
     }
 }
 
+fn source_rows(draft: &Draft, source: &str) -> Vec<String> {
+    let direct = draft.routes_from(source).into_iter().map(|route| {
+        (
+            route.slot,
+            format!("{} depth {}", route.destination, feedback_depth(&route)),
+        )
+    });
+    let scaled = draft.routes_via(source).into_iter().map(|route| {
+        (
+            route.slot,
+            format!(
+                "{} scaling {} depth {}",
+                route.destination,
+                route.source,
+                feedback_depth(&route)
+            ),
+        )
+    });
+    let mut rows: Vec<_> = direct.chain(scaled).collect();
+    rows.sort_by_key(|(slot, _)| *slot);
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
 fn source_feedback(ui: &mut Ui, draft: &Draft, source: &str) {
-    let destinations: Vec<String> = draft
-        .routes_from(source)
-        .iter()
-        .map(|route| format!("{} depth {}", route.destination, feedback_depth(route)))
-        .collect();
+    let destinations = source_rows(draft, source);
     if !destinations.is_empty() {
         ui.colored_label(LILAC, format!("{source} → {}", destinations.join(", ")));
     }

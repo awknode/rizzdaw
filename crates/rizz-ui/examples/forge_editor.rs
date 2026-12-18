@@ -15,7 +15,9 @@ use rizz_dsp::forge::{presets, recipes};
 use rizz_ui::{
     theme,
     views::forge::Editor,
-    vm::forge::{Action, Inputs, Mapping, Preset, analysis::Frames, editor::SlotEditor},
+    vm::forge::{
+        Action, Inputs, Mapping, Preset, PresetMetadata, analysis::Frames, editor::SlotEditor,
+    },
 };
 use serde_json::Value;
 
@@ -52,6 +54,7 @@ fn preset(p: &presets::Preset) -> Result<Preset, String> {
         name: p.name.into(),
         patch: serde_json::from_str(&p.patch_json()).map_err(|e| e.to_string())?,
         mappings: mappings(p),
+        metadata: PresetMetadata::from_factory(p),
     })
 }
 
