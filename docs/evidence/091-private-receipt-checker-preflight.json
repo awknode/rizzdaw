@@ -9,7 +9,10 @@
       "scope substitution",
       "REJECTED verdict",
       "wrong approved route",
-      "wrong local digest"
+      "wrong local digest",
+      "correct mixed receiver/revision/tree/bytes/SHA pins accepted",
+      "wrong mixed tree pin rejected",
+      "wrong mixed receiver pin rejected"
     ],
     "mode": "--sender-log plus --expected-scope and --expected-mechanism",
     "real_r4_positive_control": {
@@ -18,7 +21,7 @@
       "sender_source": "459c0d22cc60a8197f99c2b5efbe66991731b4a8:docs/handoff/091-r4-sender.json"
     }
   },
-  "fixture_result": "18/18 passed",
+  "fixture_result": "21/21 passed",
   "generated_utc": "2026-12-18T12:59:51Z",
   "negative_controls": [
     "incomplete receipt",

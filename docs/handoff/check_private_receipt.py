@@ -79,7 +79,7 @@ def check(record, local=None, expected=None, require_complete=False):
             "verdict": verdict, "local_match": local_match, "event_count": len(events)}
 
 
-def check_acceptance(record, sender_log, expected_scope, expected_mechanism, local):
+def check_acceptance(record, sender_log, expected_scope, expected_mechanism, local, expected=None):
     """Bind an ACCEPTED receipt to the frozen sender events, declared scope and approved route."""
     require(local is not None, "local artifact required")
     require(check(sender_log)["stage"] == "TRANSFER_INITIATED", "expected frozen three-event sender log")
@@ -88,7 +88,7 @@ def check_acceptance(record, sender_log, expected_scope, expected_mechanism, loc
         require(record[key] == sender_log[key], f"changed {key}")
     require(record["events"][:3] == sender_log["events"], "changed sender events")
     require(text(record, "mechanism") == expected_mechanism, "unexpected delivery mechanism")
-    result = check(record, local, require_complete=True)
+    result = check(record, local, expected or {}, require_complete=True)
     require(text(record["events"][5], "scope") == expected_scope, "unexpected verification scope")
     return result
 
@@ -121,7 +121,7 @@ if __name__ == "__main__":
             if not all(acceptance_pins):
                 raise ValueError("provide --sender-log, --expected-scope and --expected-mechanism together")
             result = check_acceptance(record, json.loads(args.sender_log.read_bytes()),
-                                      args.expected_scope, args.expected_mechanism, args.local)
+                                      args.expected_scope, args.expected_mechanism, args.local, expected)
         else:
             result = check(record, args.local, expected, args.require_complete)
         print(json.dumps(result, indent=2))
