@@ -39,7 +39,7 @@ fn tint(track: &Track) -> Color {
     Color::srgb_u8(rgb.r, rgb.g, rgb.b)
 }
 
-fn short(name: &str, max: usize) -> String {
+pub(crate) fn short(name: &str, max: usize) -> String {
     if name.chars().count() <= max {
         return name.to_owned();
     }

@@ -343,7 +343,7 @@ fn dialog_directory(new: bool, session_parent: Option<&Path>) -> PathBuf {
 fn prepare_project_home(home: &Path) -> Result<(), String> {
     std::fs::create_dir_all(home).map_err(|e| {
         format!(
-            "New project: cannot create the project home {}: {e}",
+            "New project: cannot create the project home {}: {e} — free the path or fix its permissions, then try again",
             home.display()
         )
     })

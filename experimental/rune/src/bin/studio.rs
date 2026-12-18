@@ -181,12 +181,15 @@ pub struct Studio {
 /// projects default here — never beside the bundled demo inside the install
 /// tree, which is read-only in real deployments and is nobody's project home.
 pub(crate) fn projects_dir() -> PathBuf {
-    let docs = if cfg!(windows) {
-        documents_dir()
-    } else {
-        std::env::var_os("HOME").map(|p| PathBuf::from(p).join("Documents"))
-    };
-    docs.unwrap_or_else(|| link::AppPaths::local().local.clone())
+    // Tests must be hermetic: never create directories inside the real
+    // Documents folder, exactly as Studio::new never loads the real layout.
+    if cfg!(test) {
+        return std::env::temp_dir()
+            .join("rizzdaw-test-projects")
+            .join("RizzDAW Projects");
+    }
+    documents_dir()
+        .unwrap_or_else(|| link::AppPaths::local().local.clone())
         .join("RizzDAW Projects")
 }
 
@@ -196,11 +199,16 @@ pub(crate) fn projects_dir() -> PathBuf {
 /// simply wrong whenever the folder has been redirected, and projects would
 /// land in a phantom directory the musician never sees. When the platform has
 /// no Documents folder at all the caller falls back to the app-data directory.
-#[cfg(windows)]
 fn documents_dir() -> Option<PathBuf> {
-    directories::UserDirs::new()
-        .and_then(|dirs| dirs.document_dir().map(PathBuf::from))
-        .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Documents")))
+    // One always-compiled function, no platform split: `directories` resolves
+    // Documents through the platform's own mechanism everywhere — on Windows
+    // SHGetKnownFolderPath (following OneDrive redirection), on Linux the
+    // xdg-user-dirs configuration. There is deliberately no USERPROFILE or
+    // HOME fallback: those guesses construct a phantom Documents folder
+    // whenever the real one is redirected, silently splitting the musician's
+    // projects across two locations. An unresolvable Documents folder is an
+    // honest None, and the caller falls back to the app-data directory.
+    directories::UserDirs::new().and_then(|dirs| dirs.document_dir().map(PathBuf::from))
 }
 
 fn blank_project_path() -> PathBuf {
