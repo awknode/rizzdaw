@@ -166,9 +166,6 @@ impl IComponentTrait for Plugin {
     }
 
     unsafe fn setState(&self, stream: *mut IBStream) -> tresult {
-        if self.active.load(Relaxed) {
-            return kResultFalse;
-        }
         self.restore(unsafe { ComRef::from_raw(stream) })
     }
 

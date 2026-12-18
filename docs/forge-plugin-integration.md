@@ -271,7 +271,8 @@ Implemented and covered by the embedded host harness:
   reconfiguration of one instance;
 - multiple independent instances;
 - self-contained session patch/parameter save and reload, including renamed-or-
-  removed preset references, explicit whole-field/partial/malformed envelope
+  removed preset references, active/processing `IComponent::setState` restore
+  through prepared replacement, explicit whole-field/partial/malformed envelope
   classification, rejection of invalid/oversized state, preservation of the
   serialized state and bitwise active render after rejection, and bit-exact
   implicit-versus-explicit `Basic` defaults with both oscillators active;

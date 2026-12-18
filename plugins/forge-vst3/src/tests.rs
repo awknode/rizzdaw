@@ -2691,6 +2691,77 @@ fn session_state_is_self_contained_when_preset_reference_disappears() {
 }
 
 #[test]
+fn component_state_restore_is_allowed_while_active_and_processing() {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        let ctrl = c.cast::<IEditController>().unwrap();
+        prepare(&c, &p, 256);
+
+        let rain = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Rain Chain")
+            .unwrap();
+        let patch = presets::ALL[rain].patch_json();
+        let mut params = patch_parameters(&patch);
+        params[PROGRAM] = normalized_program(rain);
+        let state = encode_session_state(&patch, params, RecipeStateClass::Exact).unwrap();
+        let stream = ComWrapper::new(Stream::new());
+        stream
+            .bytes
+            .borrow_mut()
+            .extend_from_slice(state.as_bytes());
+        let ptr = stream.as_com_ref::<IBStream>().unwrap().as_ptr();
+
+        assert_eq!(c.setState(ptr), kResultOk);
+        assert_eq!(
+            ctrl.getParamNormalized(ID_PROGRAM_CHANGE).to_bits(),
+            normalized_program(rain).to_bits()
+        );
+        assert_eq!(
+            ctrl.getParamNormalized(ID_FILTER1_CUTOFF).to_bits(),
+            patch_parameters(&patch)[0].to_bits()
+        );
+
+        let reference = instance();
+        let reference_processor = reference.cast::<IAudioProcessor>().unwrap();
+        let reference_ctrl = reference.cast::<IEditController>().unwrap();
+        assert_eq!(
+            reference_ctrl.setParamNormalized(ID_PROGRAM_CHANGE, normalized_program(rain)),
+            kResultOk
+        );
+        prepare(&reference, &reference_processor, 256);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let restored = process(&p, on.as_ptr(), 256);
+        let expected = process(&reference_processor, on.as_ptr(), 256);
+        assert_eq!(
+            stereo_bits(&restored),
+            stereo_bits(&expected),
+            "active/processing state restore diverged from direct factory recall"
+        );
+
+        stream.bytes.borrow_mut().clear();
+        stream.bytes.borrow_mut().extend_from_slice(b"not json");
+        stream.position.set(0);
+        assert_eq!(c.setState(ptr), kResultFalse);
+        assert_eq!(
+            ctrl.getParamNormalized(ID_PROGRAM_CHANGE).to_bits(),
+            normalized_program(rain).to_bits(),
+            "invalid active/processing state replaced the current program"
+        );
+
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(reference_processor.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(reference.setActive(0), kResultOk);
+        assert_eq!(reference.terminate(), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn invalid_session_state_is_rejected_without_replacing_current_patch() {
     unsafe {
         let c = instance();
