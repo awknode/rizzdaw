@@ -96,6 +96,23 @@
       "path_effects": []
     },
     {
+      "id": "device-memory",
+      "role": "<input role/scope>",
+      "branch": "<branch-or-source>",
+      "revision": "36107ba33b7e951001ed7ed9beaadc98f4b5d6d3",
+      "tree": "b2fc5196e8254eb93bf22278658a84febe1ee598",
+      "include_decision": "included",
+      "evidence": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7852835127",
+      "inclusion_mode": "<ancestor-or-exact-path-delta>",
+      "inclusion_evidence": "<evidence that input content is present in final candidate>",
+      "changed_paths": [
+        "<path-affected-by-input; required for exact-path-delta>"
+      ],
+      "path_delta_evidence": "<exact per-path delta comparison; required for exact-path-delta>",
+      "required_tests": [],
+      "path_effects": []
+    },
+    {
       "id": "template-location",
       "role": "<input role/scope>",
       "branch": "<branch-or-source>",
@@ -130,6 +147,23 @@
       "path_delta_evidence": "<exact per-path delta comparison; required for exact-path-delta>",
       "required_tests": [],
       "path_effects": []
+    },
+    {
+      "id": "menu-hint-align",
+      "role": "<input role/scope>",
+      "branch": "<branch-or-source>",
+      "revision": "4c64746d148d4c53938509aa19226f5394ba756c",
+      "tree": "e442fe27362400b12a24d6fe49dea1a48f9453a9",
+      "include_decision": "included",
+      "evidence": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7849046463",
+      "inclusion_mode": "<ancestor-or-exact-path-delta>",
+      "inclusion_evidence": "<evidence that input content is present in final candidate>",
+      "changed_paths": [
+        "<path-affected-by-input; required for exact-path-delta>"
+      ],
+      "path_delta_evidence": "<exact per-path delta comparison; required for exact-path-delta>",
+      "required_tests": [],
+      "path_effects": []
     }
   ],
   "composition": {
@@ -138,8 +172,10 @@
       "rc4-notices",
       "usability-input",
       "audio-default",
+      "device-memory",
       "template-location",
-      "ui-zoom"
+      "ui-zoom",
+      "menu-hint-align"
     ],
     "lockfiles_changed": false,
     "dependency_manifests_changed": false,
@@ -191,10 +227,10 @@
       }
     ],
     "overlay_witness": {
-      "checker": "docs/handoff/check_091_overlay.py",
-      "checker_revision": "459c0d22cc60a8197f99c2b5efbe66991731b4a8",
+      "checker": "<successor-aware docs/handoff/check_091_overlay.py exact revision supplied by Linux>",
+      "checker_revision": "<exact-40-hex-successor-aware-overlay-checker-revision>",
       "profile": "r4-inputs",
-      "command": "python3 -B docs/handoff/check_091_overlay.py <exact-40-hex-final-candidate-revision> <exact-40-hex-final-candidate-tree> --r4-inputs --location-successor <exact-40-hex-template-location-successor-revision> <exact-40-hex-template-location-successor-tree>",
+      "command": "python3 -B <SUCCESSOR_AWARE_CHECK_091_OVERLAY_PY> <exact-40-hex-final-candidate-revision> <exact-40-hex-final-candidate-tree> --r4-inputs --location-successor <exact-40-hex-template-location-successor-revision> <exact-40-hex-template-location-successor-tree> --device-memory 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3 b2fc5196e8254eb93bf22278658a84febe1ee598 --menu-hints 4c64746d148d4c53938509aa19226f5394ba756c e442fe27362400b12a24d6fe49dea1a48f9453a9",
       "passed": true,
       "evidence": "<exact overlay witness output/log reference>"
     }
@@ -263,14 +299,20 @@
   ],
   "optional_successor_inputs": {
     "device-memory": {
-      "status": "not-currently-admissible",
-      "note": "Rejected diagnostic pin 8c81d2f61dd578a7e347b38b52664d3bb24aef40 must not be used as a final input. Add a real inputs row and integration_order entry only after a separate corrected successor is owner/RE accepted and the overlay witness supports it. When declared, pass exact --expected-device-memory-input/--expected-device-memory-tree to check_composition_manifest.py."
+      "status": "scoped-isolated-acceptance-passed-current-input",
+      "current_observed_revision": "36107ba33b7e951001ed7ed9beaadc98f4b5d6d3",
+      "current_observed_tree": "b2fc5196e8254eb93bf22278658a84febe1ee598",
+      "note": "This exact input is part of the current final scope unless the owner explicitly defers it. The final manifest must use a real inputs row and integration_order entry, pass exact --expected-device-memory-input/--expected-device-memory-tree to check_composition_manifest.py, and include --device-memory in a successor-aware overlay witness. Physical WASAPI endpoint rows remain final hardware evidence."
     },
     "menu-hint-align": {
-      "status": "scoped-isolated-acceptance-passed",
+      "status": "scoped-isolated-acceptance-passed-current-input",
       "current_observed_revision": "4c64746d148d4c53938509aa19226f5394ba756c",
       "current_observed_tree": "e442fe27362400b12a24d6fe49dea1a48f9453a9",
-      "note": "Add a real inputs row and integration_order entry if this accepted exact input (or a later accepted successor) is part of final scope. When declared, pass exact --expected-menu-hint-input/--expected-menu-hint-tree to check_composition_manifest.py and include --menu-hints in the overlay witness. Isolated acceptance does not authorize release inclusion or publication by itself."
+      "note": "This exact input is part of the current final scope when declared by the integrator. The final manifest must use a real inputs row and integration_order entry, pass exact --expected-menu-hint-input/--expected-menu-hint-tree to check_composition_manifest.py, and include --menu-hints in the overlay witness."
+    },
+    "welcome-manual-union-correction": {
+      "status": "required-final-composition-effect",
+      "note": "The final candidate must include a corrective simultaneous notice/recovery and compact-columns layout successor or equivalent final effect. Record the exact integration revision and physical viewport evidence; rejected staging 8acc39c5 must not be reused as final evidence."
     }
   }
 }
