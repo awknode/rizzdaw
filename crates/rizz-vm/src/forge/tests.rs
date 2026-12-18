@@ -459,6 +459,15 @@ fn rate_pattern_shape_exposes_canonical_structure_without_waveform_synthesis() {
     assert_eq!(pattern.steps[0].length, "1/2");
     assert_eq!(pattern.steps[0].length_ticks, 1920);
     assert_eq!(pattern.steps[1].rate, "hold");
+
+    let omitted_mode = Draft::new(
+        target(),
+        json!({"version":1,"set":{"lfo1.pattern":{"steps":[{"length":"1/2","rate":"1/4"}]}}}),
+    )
+    .unwrap();
+    let pattern = analysis::RatePatternShape::read(&omitted_mode, 1).unwrap();
+    assert!(!pattern.continuous);
+    assert_eq!(pattern.mode_label(), "reset");
 }
 
 #[test]

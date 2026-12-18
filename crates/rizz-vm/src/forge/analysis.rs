@@ -276,9 +276,9 @@ impl RatePatternShape {
         if pattern.is_null() {
             return None;
         }
-        let continuous = match pattern["mode"].as_str()? {
-            "reset" => false,
-            "continuous" => true,
+        let continuous = match pattern.get("mode").and_then(|mode| mode.as_str()) {
+            None | Some("reset") => false,
+            Some("continuous") => true,
             _ => return None,
         };
         let steps = pattern["steps"]
