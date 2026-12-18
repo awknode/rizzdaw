@@ -283,6 +283,17 @@ impl Editor {
         self.mapped_control(ui, draft, key, caption, None);
     }
 
+    fn control_sized(
+        &mut self,
+        ui: &mut Ui,
+        draft: &mut Draft,
+        key: &str,
+        caption: &str,
+        diameter: f32,
+    ) {
+        self.mapped_control_sized(ui, draft, key, caption, None, Some(diameter));
+    }
+
     fn mapped_control(
         &mut self,
         ui: &mut Ui,
@@ -291,6 +302,18 @@ impl Editor {
         caption: &str,
         mapping: Option<&Mapping>,
     ) {
+        self.mapped_control_sized(ui, draft, key, caption, mapping, None);
+    }
+
+    fn mapped_control_sized(
+        &mut self,
+        ui: &mut Ui,
+        draft: &mut Draft,
+        key: &str,
+        caption: &str,
+        mapping: Option<&Mapping>,
+        diameter_override: Option<f32>,
+    ) {
         let Some(d) = V1::get(key) else {
             ui.colored_label(theme::WARNING, format!("Unavailable: {key}"));
             return;
@@ -298,7 +321,7 @@ impl Editor {
         let label = format!("{caption} · {}", d.key);
         // push_id creates a child UI, so the wrapping parent can't anticipate
         // the width of its contents. Break before opening the control scope.
-        let diameter = if mapping.is_some() { 78. } else { 68. };
+        let diameter = diameter_override.unwrap_or(if mapping.is_some() { 78. } else { 68. });
         let needed = match d.taper {
             Taper::Linear | Taper::Log => diameter,
             Taper::Choice(_) if !d.is_boolean() => 134.,

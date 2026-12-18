@@ -80,6 +80,18 @@ impl Editor {
             section(ui, 0);
             section(ui, 1);
         }
+        if osc {
+            card(ui, "VOICE  /  ROUTING", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    self.control(ui, d, "mode", "Voice mode");
+                    self.control(ui, d, "polyphony", "Polyphony");
+                    self.control(ui, d, "routing", "Filter routing");
+                    self.control(ui, d, "glide.trigger", "Glide trigger");
+                    self.control(ui, d, "glide.type", "Glide type");
+                    self.control_sized(ui, d, "glide.time", "Glide time", 48.);
+                });
+            });
+        }
     }
 
     pub(super) fn filter_plot(
@@ -154,7 +166,7 @@ impl Editor {
         }
         if let Some(frames) = cache.as_ref().filter(|f| f.name == recipe.name) {
             describe(
-                plot(ui, &frames.samples(x), 124., color),
+                plot(ui, &frames.samples(x), 84., color),
                 &format!("Oscillator {} waveform preview", i + 1),
                 recipe.description,
             );
@@ -163,7 +175,7 @@ impl Editor {
                 *worker = Some(std::thread::spawn(move || Frames::build(recipe)));
             }
             ui.add_sized(
-                [ui.available_width(), 124.],
+                [ui.available_width(), 84.],
                 egui::Label::new("Preparing table…"),
             );
             ui.ctx()

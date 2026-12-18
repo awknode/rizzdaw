@@ -522,6 +522,36 @@ fn mod_page_shows_live_source_destinations() {
 }
 
 #[test]
+fn oscillators_page_exposes_voice_and_routing_controls() {
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 900.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Oscillators,
+                    ..Editor::default()
+                },
+                fixture(),
+            ),
+        );
+    h.run_steps(4);
+    for label in [
+        "Voice mode · mode",
+        "Polyphony · polyphony",
+        "Filter routing · routing",
+        "Glide trigger · glide.trigger",
+        "Glide type · glide.type",
+        "Glide time · glide.time",
+    ] {
+        assert_eq!(h.query_all_by_label(label).count(), 1, "{label}");
+    }
+}
+
+#[test]
 fn mod_page_keeps_gate_preview_when_rate_pattern_hides_waveform() {
     let mut draft = fixture();
     draft.set_plain("lfo1.delay", 0.5).unwrap();
