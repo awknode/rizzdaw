@@ -281,7 +281,7 @@ impl Editor {
                             ("blend", "Blend"),
                             ("random", "Random"),
                         ] {
-                            self.control(ui, d, &key(k), label);
+                            self.control_sized(ui, d, &key(k), label, 60.);
                         }
                     });
                 } else {

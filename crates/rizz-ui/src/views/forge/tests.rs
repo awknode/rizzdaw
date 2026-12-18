@@ -714,6 +714,34 @@ fn instrument_overview_modulation_card_is_visible_and_navigates() {
 }
 
 #[test]
+fn wide_oscillator_page_keeps_scalar_row_and_voice_routing_in_initial_viewport() {
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 720.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Oscillators,
+                    ..Editor::default()
+                },
+                fixture(),
+            ),
+        );
+    h.run_steps(4);
+    let position = h.get_by_label("Position · osc1.pos").rect();
+    let random = h.get_by_label("Random · osc1.random").rect();
+    assert!(
+        (position.top() - random.top()).abs() < 1.,
+        "oscillator scalar row: {position:?} / {random:?}"
+    );
+    let voice = h.get_by_label("Voice mode · mode").rect();
+    assert!(voice.bottom() <= 720., "voice routing clipped: {voice:?}");
+}
+
+#[test]
 fn wide_mod_page_places_matrix_in_initial_viewport() {
     let mut h = Harness::builder()
         .with_size(vec2(1280., 720.))
