@@ -261,19 +261,34 @@ impl Editor {
         });
         self.instrument_overview(ui, draft, inputs.waveform);
         let macros = draft.mappings(inputs.mappings).to_vec();
-        if !macros.is_empty() {
-            card(ui, "PERFORMANCE", |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for m in macros {
-                        self.mapped_control(ui, draft, &m.key, &m.label, Some(&m));
-                    }
-                });
+        if !macros.is_empty() && ui.available_width() >= 1100. {
+            ui.columns(2, |cols| {
+                self.performance_card(&mut cols[0], draft, &macros);
+                self.macro_matrix_card(&mut cols[1], draft);
             });
+        } else {
+            if !macros.is_empty() {
+                self.performance_card(ui, draft, &macros);
+            }
+            self.macro_matrix_card(ui, draft);
         }
+    }
+
+    fn performance_card(&mut self, ui: &mut Ui, draft: &mut Draft, macros: &[Mapping]) {
+        card(ui, "PERFORMANCE", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for m in macros {
+                    self.mapped_control(ui, draft, &m.key, &m.label, Some(m));
+                }
+            });
+        });
+    }
+
+    fn macro_matrix_card(&mut self, ui: &mut Ui, draft: &mut Draft) {
         card(ui, "MACROS  /  MATRIX SOURCES", |ui| {
             ui.horizontal_wrapped(|ui| {
                 for i in 1..=8 {
-                    self.control(ui, draft, &format!("macro{i}"), &format!("Macro {i}"));
+                    self.control_sized(ui, draft, &format!("macro{i}"), &format!("Macro {i}"), 54.);
                 }
             });
             let routed: Vec<String> = (1..=8)
