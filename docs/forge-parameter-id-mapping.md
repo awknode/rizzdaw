@@ -12,7 +12,10 @@ adapter's format-specific flags and event semantics are separately approved.
 - Dense adapter indices are implementation details and must never be exposed as
   host parameter IDs.
 - Existing VST3 IDs are append-only and immutable. Retired controls become
-  tombstones; their IDs are never reused.
+  tombstones; their IDs are never reused. The VST3 controller exposes
+  `IRemapParamID` same-class identity mappings for every current stable ID so
+  compatible host-side replacement can retain automation IDs; foreign class IDs
+  and unknown IDs have no mapping.
 - CLAP proposes to reuse the same numeric `u32` values only as a convenience.
   Numeric equality does not make flags, interpolation, note-expression or
   program semantics identical across formats.

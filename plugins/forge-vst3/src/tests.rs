@@ -1802,6 +1802,33 @@ fn factory_bus_mapping_and_parameter_contracts() {
             );
             assert_eq!(id, expected);
         }
+        let remap = c.cast::<IRemapParamID>().unwrap();
+        for expected in PARAM_IDS {
+            let mut remapped = 0;
+            assert_eq!(
+                remap.getCompatibleParamID((&CLASS_ID) as *const TUID, expected, &mut remapped),
+                kResultTrue
+            );
+            assert_eq!(remapped, expected);
+        }
+        let mut remapped = 0;
+        let foreign_uid: TUID = zeroed();
+        assert_eq!(
+            remap.getCompatibleParamID((&foreign_uid) as *const TUID, PARAM_IDS[0], &mut remapped),
+            kResultFalse
+        );
+        assert_eq!(
+            remap.getCompatibleParamID((&CLASS_ID) as *const TUID, u32::MAX, &mut remapped),
+            kResultFalse
+        );
+        assert_eq!(
+            remap.getCompatibleParamID(null_mut(), PARAM_IDS[0], &mut remapped),
+            kInvalidArgument
+        );
+        assert_eq!(
+            remap.getCompatibleParamID((&CLASS_ID) as *const TUID, PARAM_IDS[0], null_mut()),
+            kInvalidArgument
+        );
         for (id, text, expected) in [
             (ID_BEND, "+0.0%", 0.5),
             (ID_BEND, "+50.0%", 0.75),

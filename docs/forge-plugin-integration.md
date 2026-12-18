@@ -122,7 +122,11 @@ Host automation IDs are append-only and are never derived from dense plan-local
 
 There are no tombstones yet. Retiring or replacing any control requires an
 append-only entry here and a regression test proving old IDs keep their prior
-behavior. The first seven entries intentionally cover only destinations that
+behavior. `IRemapParamID` explicitly maps every currently stable Forge ID back
+to itself when a host replaces an earlier Forge instance with this class, so
+compatible upgrade automation can retain the same IDs; foreign class IDs and
+unknown parameter IDs reject without a mapping. The first seven entries
+intentionally cover only destinations that
 are live in the canonical Forge matrix today. The full 394-key registry is not
 yet exposed; exposing unimplemented keys would violate the rule that no host
 control may silently do nothing.
@@ -310,6 +314,8 @@ Implemented and covered by the embedded host harness:
   classification, rejection of invalid/oversized state, preservation of the
   serialized state and bitwise active render after rejection, and bit-exact
   implicit-versus-explicit `Basic` defaults with both oscillators active;
+- `IRemapParamID` same-class identity mappings for every stable parameter ID,
+  with foreign class IDs and unknown parameter IDs rejected;
 - immutable `IUnitInfo` factory program-list exposure and controller-thread
   program selection through prepared patch replacement. The program selector is
   stepped but not exposed as host-automatable; processor-queue program points

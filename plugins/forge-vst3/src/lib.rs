@@ -635,6 +635,7 @@ impl Class for Plugin {
         IAudioProcessor,
         IEditController,
         IMidiMapping,
+        IRemapParamID,
         IUnitInfo,
         IProcessContextRequirements,
         IPrefetchableSupport,
@@ -682,6 +683,25 @@ impl IMidiMappingTrait for Plugin {
         };
         unsafe { id.write(parameter) };
         kResultOk
+    }
+}
+
+impl IRemapParamIDTrait for Plugin {
+    unsafe fn getCompatibleParamID(
+        &self,
+        plugin_to_replace_uid: *const TUID,
+        old_param_id: ParamID,
+        new_param_id: *mut ParamID,
+    ) -> tresult {
+        if plugin_to_replace_uid.is_null() || new_param_id.is_null() {
+            return kInvalidArgument;
+        }
+        let plugin_to_replace_uid = unsafe { plugin_to_replace_uid.read_unaligned() };
+        if plugin_to_replace_uid != CLASS_ID || !PARAM_IDS.contains(&old_param_id) {
+            return kResultFalse;
+        }
+        unsafe { new_param_id.write(old_param_id) };
+        kResultTrue
     }
 }
 
