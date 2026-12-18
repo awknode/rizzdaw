@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 #[derive(Default)]
 pub(super) struct State {
-    group: usize,
+    pub(super) group: usize,
     // The roving keyboard stop is also the resize anchor, not the page start.
     anchor: usize,
 }
@@ -296,6 +296,7 @@ fn tile(
 pub(super) fn view(
     s: &Studio,
     draft: &Draft,
+    viz: &super::viz::Cache,
     t: Tokens,
     w: f32,
     h: f32,
@@ -309,7 +310,14 @@ pub(super) fn view(
         .filter(|d| group(d.key) == Some(section))
         .collect();
     let columns = ((w / 174.) as usize).clamp(2, 4);
-    let rows = if h >= 190. { 2 } else { 1 };
+    // Live canonical analysis for the group being edited — the oscillator
+    // shape, filter response, envelope or LFO the knobs below describe.
+    // Short layouts keep the knobs; the strip yields first.
+    let group_key = super::viz::viz_group(section).filter(|_| h >= 236.);
+    let viz_h = if group_key.is_some() { 76. } else { 0. };
+    let strip = group_key.and_then(|g| super::viz::strip(viz, draft, g, t, w, 56.));
+    let grid_h = h - viz_h;
+    let rows = if grid_h >= 190. { 2 } else { 1 };
     let count = rows * columns;
     let pages = items.len().div_ceil(count).max(1);
     let page = (state.anchor / count).min(pages - 1);
@@ -366,8 +374,11 @@ pub(super) fn view(
         .child(page_button(false))
         .child(page_button(true));
     let mut body = col().size(w, h).gap(6.).child(nav);
+    if let Some(strip) = strip {
+        body = body.child(strip);
+    }
     let width = (w - 6. * (columns - 1) as f32) / columns as f32;
-    let height = (h - 36. - 6. * (rows - 1) as f32) / rows as f32;
+    let height = (grid_h - 36. - 6. * (rows - 1) as f32) / rows as f32;
     let start = page * count;
     for (row_index, line) in items[start..(start + count).min(items.len())]
         .chunks(columns)

@@ -41,13 +41,14 @@ fn choose_page(s: &mut Studio, target: Target, page: Page, tx: &mut rune::Tx) {
 }
 
 pub(super) struct Editor {
-    draft: Draft,
+    pub(super) draft: Draft,
     original: Weak<Document>,
     path: PathBuf,
     page: Page,
     mappings: Vec<Mapping>,
     pub(super) submitted: bool,
     from_browser: bool,
+    pub(super) viz: super::viz::Cache,
 }
 
 fn mappings(p: &presets::Preset) -> Vec<Mapping> {
@@ -140,6 +141,7 @@ pub(super) fn open(s: &mut Studio, target: Target, cutoff: Option<f32>) {
         page: Page::Sound,
         submitted: false,
         from_browser: false,
+        viz: Default::default(),
     });
     if let Some(value) = cutoff {
         edit(s, target, |d| {
@@ -409,7 +411,7 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
     } else {
         match e.page {
             Page::Sound => {
-                controls::view(s, &e.draft, t, bw, bh, ready, &dock).key("forge-sound-page")
+                controls::view(s, &e.draft, &e.viz, t, bw, bh, ready, &dock).key("forge-sound-page")
             }
             Page::Matrix => {
                 matrix::view(s, &e.draft, t, bw, bh, ready, &dock).key("forge-matrix-page")
@@ -1350,6 +1352,75 @@ mod tests {
     /// Keyboard traversal: every editor control — group/page navigation, the
     /// paged knobs, and Apply/Cancel — must be reachable by Tab alone, knobs
     /// must step the draft from arrows, and Apply must submit from the keyboard.
+    #[test]
+    fn viz_strip_renders_for_filter_envelope_and_osc_groups() -> anyhow::Result<()> {
+        let folder = Folder(
+            std::env::temp_dir().join(format!("rune-editor-viz-{}", rizz_core::ProjectId::new())),
+        );
+        fs::create_dir(&folder.0)?;
+        let path = Controller::create(&folder.0.join("Song.rizz"))?;
+        let mut s = Studio::new(Score::load(&path, true)?);
+        let track = s.song.doc().tracks()[0].id();
+        let midi = folder.0.join("note.mid");
+        fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
+        s.song.ctl.import_midi(track, &midi)?;
+        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        assert_eq!(wait(&mut s)?, track);
+        s.song.reindex();
+        let mut rt = Runtime::new(
+            s,
+            |s, _: &mut Cx<Studio>| fx::view(s, 1100., 760.),
+            (1100., 760.),
+            Env::new(true, 1.),
+        );
+        rt.poll = Some(crate::poll);
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        assert!(rt.state.forge.editor.is_some(), "editor open");
+
+        // Filter 1: canonical response curve strip in the tree.
+        rt.update(|s, _| s.forge.controls.group = 3);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(rt.find("forge-sound-page").is_some(), "sound page renders");
+        assert!(
+            rt.find("forge-deep-next-group").is_some(),
+            "group navigation renders"
+        );
+        assert!(
+            rt.find("forge-viz-filter1").is_some(),
+            "filter response strip renders"
+        );
+
+        // Env 2: envelope preview strip.
+        rt.update(|s, _| s.forge.controls.group = 6);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(
+            rt.find("forge-viz-env2").is_some(),
+            "envelope strip renders"
+        );
+
+        // Osc 1: the table builds on a worker; the placeholder owns the strip
+        // key immediately, and the waveform lands after reap.
+        rt.update(|s, _| s.forge.controls.group = 1);
+        for _ in 0..40 {
+            rt.frame(0.016);
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        assert!(
+            rt.find("forge-viz-osc1").is_some(),
+            "oscillator waveform strip renders"
+        );
+
+        // Voice has no visualization and must not reserve one.
+        rt.update(|s, _| s.forge.controls.group = 0);
+        rt.frame(0.016);
+        assert!(rt.find("forge-viz-voice").is_none());
+        let _ = std::fs::remove_dir_all(&folder.0);
+        Ok(())
+    }
+
     #[test]
     fn editor_keyboard_traversal_reaches_apply_and_cancel() -> anyhow::Result<()> {
         let folder = Folder(

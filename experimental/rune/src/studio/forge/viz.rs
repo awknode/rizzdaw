@@ -1,0 +1,408 @@
+//! Live patch visualizations for the deep editor, rendered from the shared
+//! canonical analysis layer. Every curve is analysis only: nothing here owns
+//! or shares render-plan state, and frame tables build on workers.
+
+use std::thread::JoinHandle;
+
+use rizz_dsp::forge::recipes;
+use rizz_vm::forge::Draft;
+use rizz_vm::forge::analysis::{EnvelopeShape, Frames, LfoShape, Response};
+use rizzdaw_rune::design::{CAPTION, Tokens};
+use rune::{Color, El, Shape, canvas, col, el, text};
+
+/// Cached curves keyed by the settings that produced them. Frames are
+/// expensive enough to build on workers; the rest recompute in place when
+/// their descriptor-backed settings change, which only happens on edit.
+#[derive(Default)]
+pub(super) struct Cache {
+    frames: [Option<Frames>; 2],
+    workers: [Option<JoinHandle<Frames>>; 2],
+    filters: [Option<(Response, Vec<f32>)>; 2],
+    envelopes: [Option<(EnvelopeShape, Vec<f32>)>; 3],
+    lfos: [Option<(LfoKey, Vec<f32>, Option<Vec<f32>>)>; 4],
+}
+
+/// LfoShape carries no equality; the plotted output derives entirely from the
+/// shape plus the point count, so identity plus revision is the cache key.
+type LfoKey = (usize, u64);
+
+impl Cache {
+    /// A frames table is still building: the poll chain must keep waking so
+    /// the plot lands without a user gesture.
+    pub(super) fn waiting(&self) -> bool {
+        self.workers.iter().any(Option::is_some)
+    }
+
+    /// Content fingerprint for change detection. Cheap: presence flags and
+    /// curve endpoints, not full comparisons — any rebuild moves them.
+    fn stamp(&self) -> (u8, [f32; 8]) {
+        let mut flags = 0u8;
+        let mut ends = [0f32; 8];
+        for (i, slot) in self.filters.iter().enumerate() {
+            if let Some((_, curve)) = slot {
+                flags |= 1 << i;
+                ends[i] = curve.first().copied().unwrap_or(0.) + curve.len() as f32;
+            }
+        }
+        for (i, slot) in self.envelopes.iter().enumerate() {
+            if let Some((_, samples)) = slot {
+                flags |= 1 << (i + 2);
+                ends[i + 2] = samples.iter().sum::<f32>() / samples.len().max(1) as f32;
+            }
+        }
+        for (i, slot) in self.lfos.iter().enumerate() {
+            if let Some((key, wave, _)) = slot {
+                flags |= 1 << (i + 4);
+                ends[i + 4] = key.1 as f32 + wave.len() as f32;
+            }
+        }
+        (flags, ends)
+    }
+}
+
+/// Join finished frame workers. True means a table landed and the view must
+/// repaint; editors call this from the studio poll chain.
+pub(super) fn reap(cache: &mut Cache) -> bool {
+    let mut landed = false;
+    for i in 0..2 {
+        if cache.workers[i]
+            .as_ref()
+            .is_some_and(JoinHandle::is_finished)
+            && let Some(job) = cache.workers[i].take()
+        {
+            cache.frames[i] = job.join().ok();
+            landed = true;
+        }
+    }
+    landed
+}
+
+/// Sync the one visualization the current group displays. Recomputing curves
+/// is bounded to the visible group so a knob drag never pays for hidden pages.
+pub(super) fn maintain(cache: &mut Cache, draft: &Draft, group: &str) -> bool {
+    let before = cache.stamp();
+    reap(cache);
+    maintain_inner(cache, draft, group);
+    before != cache.stamp()
+}
+
+fn maintain_inner(cache: &mut Cache, draft: &Draft, group: &str) {
+    match group {
+        "osc1" | "osc2" => {
+            let i = if group == "osc1" { 0 } else { 1 };
+            let table = draft
+                .value(&format!("{group}.table"))
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_default();
+            let Some(recipe) = recipes::find(&table) else {
+                cache.frames[i] = None;
+                return;
+            };
+            let ready = cache.frames[i]
+                .as_ref()
+                .is_some_and(|f| f.name == recipe.name);
+            if !ready && cache.workers[i].is_none() {
+                cache.workers[i] = Some(std::thread::spawn(move || Frames::build(recipe)));
+            }
+        }
+        "filter1" | "filter2" => {
+            let n = if group == "filter1" { 1 } else { 2 };
+            let i = n - 1;
+            let settings = Response::read(draft, n);
+            let stale = cache.filters[i]
+                .as_ref()
+                .is_none_or(|(previous, _)| previous != &settings);
+            if stale {
+                let curve = settings.curve();
+                cache.filters[i] = Some((settings, curve));
+            }
+        }
+        "env1" | "env2" | "env3" => {
+            let n = group.trim_start_matches("env").parse().unwrap_or(1);
+            let i = n - 1;
+            let settings = EnvelopeShape::read(draft, n);
+            let stale = cache.envelopes[i]
+                .as_ref()
+                .is_none_or(|(previous, _)| previous != &settings);
+            if stale {
+                let samples = settings.samples(192);
+                cache.envelopes[i] = Some((settings, samples));
+            }
+        }
+        g if g.starts_with("lfo") => {
+            let Ok(n) = g.trim_start_matches("lfo").parse::<usize>() else {
+                return;
+            };
+            if !(1..=4).contains(&n) {
+                return;
+            }
+            let i = n - 1;
+            let revision = draft.edit_revision();
+            let stale = cache.lfos[i]
+                .as_ref()
+                .is_none_or(|(key, _, _)| *key != (n, revision));
+            if stale {
+                if let Some(shape) = LfoShape::read(draft, n) {
+                    let wave = shape.waveform(192).unwrap_or_default();
+                    // A motionless gate is a flat line at full depth: noise,
+                    // not information. Only delay/fade in motion earns ink.
+                    let gate = shape.has_gate_motion().then(|| shape.gate(192)).flatten();
+                    cache.lfos[i] = Some(((n, revision), wave, gate));
+                } else {
+                    cache.lfos[i] = None;
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Deep-editor group index to visualization family. Steps groups edit the
+/// same LFO as their parent group, so they share the modulation preview.
+pub(super) fn viz_group(section: usize) -> Option<&'static str> {
+    Some(match section {
+        1 => "osc1",
+        2 => "osc2",
+        3 => "filter1",
+        4 => "filter2",
+        5 => "env1",
+        6 => "env2",
+        7 => "env3",
+        8 | 12 => "lfo1",
+        9 | 13 => "lfo2",
+        10 | 14 => "lfo3",
+        11 | 15 => "lfo4",
+        _ => return None,
+    })
+}
+
+fn grid(width: f32, height: f32, color: Color) -> Shape {
+    let mut shape = Shape::new().rect([0., 0., width, height], color.alpha(0.16));
+    // Center line: zero for bipolar curves, the mid reference for responses.
+    shape = shape.rect([0., height * 0.5 - 0.5, width, 1.], color.alpha(0.4));
+    shape
+}
+
+fn series(samples: &[f32], width: f32, height: f32, bipolar: bool) -> Vec<[f32; 2]> {
+    if samples.len() < 2 {
+        return Vec::new();
+    }
+    let last = samples.len() - 1;
+    samples
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| {
+            let x = i as f32 / last as f32 * width;
+            let y = if bipolar {
+                height * 0.5 - v.clamp(-1., 1.) * height * 0.46
+            } else {
+                height - v.clamp(0., 1.) * (height - 4.) - 2.
+            };
+            [x, y]
+        })
+        .collect()
+}
+
+fn plot(samples: &[f32], width: f32, height: f32, bipolar: bool, color: Color, bg: Color) -> El {
+    plot_overlay(samples, None, width, height, bipolar, color, bg)
+}
+
+fn plot_overlay(
+    samples: &[f32],
+    overlay: Option<&[f32]>,
+    width: f32,
+    height: f32,
+    bipolar: bool,
+    color: Color,
+    bg: Color,
+) -> El {
+    let mut shape = grid(width, height, bg);
+    if let Some(gate) = overlay {
+        let points = series(gate, width, height, false);
+        if points.len() >= 2 {
+            shape = shape.stroke(points, 1., color.alpha(0.45));
+        }
+    }
+    let points = series(samples, width, height, bipolar);
+    if points.len() >= 2 {
+        shape = shape.stroke(points, 1.6, color);
+    }
+    canvas(shape.view_box(width, height)).size(width, height)
+}
+
+/// The visualization strip for one deep-control group, or nothing when the
+/// group has none. Height is owned by the caller's layout budget.
+pub(super) fn strip(
+    cache: &Cache,
+    draft: &Draft,
+    group: &str,
+    t: Tokens,
+    width: f32,
+    height: f32,
+) -> Option<El> {
+    let (plot_el, caption): (El, String) = match group {
+        "osc1" | "osc2" => {
+            let i = if group == "osc1" { 0 } else { 1 };
+            let Some(frames) = cache.frames[i].as_ref() else {
+                return Some(
+                    col()
+                        .key(format!("forge-viz-{group}"))
+                        .size(width, height)
+                        .center()
+                        .child(text("Preparing table…").font(CAPTION).color(t.secondary)),
+                );
+            };
+            let x = draft.plain(&format!("{group}.pos")).unwrap_or_default() as f32;
+            let samples = frames.samples(x);
+            (
+                plot(&samples, width, height, true, t.accent, t.text),
+                format!("{} — wavetable position {x:.2}", frames.name),
+            )
+        }
+        "filter1" | "filter2" => {
+            let i = if group == "filter1" { 0 } else { 1 };
+            let (_, curve) = cache.filters[i].as_ref()?;
+            // Response is normalized ±36 dB; render through the bipolar map.
+            (
+                plot(curve, width, height, true, t.accent, t.text),
+                "20 Hz – 20 kHz · ±36 dB · small signal at 48 kHz".to_string(),
+            )
+        }
+        "env1" | "env2" | "env3" => {
+            let n: usize = group.trim_start_matches("env").parse().ok()?;
+            let (_, samples) = cache.envelopes[n - 1].as_ref()?;
+            (
+                plot(samples, width, height, false, t.accent, t.text),
+                "Gate on · hold · release preview".to_string(),
+            )
+        }
+        g if g.starts_with("lfo") => {
+            let n: usize = g.trim_start_matches("lfo").parse().ok()?;
+            let (_, wave, gate) = cache.lfos.get(n - 1)?.as_ref()?;
+            if wave.len() < 2 {
+                return None;
+            }
+            // Bipolar LFOs span ±1, unipolar 0..1; the waveform samples carry
+            // the sign already, so always plot through the symmetric map. The
+            // faint overlay is the delay/fade gate when either is in motion.
+            (
+                plot_overlay(wave, gate.as_deref(), width, height, true, t.accent, t.text),
+                if gate.is_some() {
+                    "Two-bar preview at 120 BPM · faint line is delay/fade".to_string()
+                } else {
+                    "Two-bar preview at 120 BPM".to_string()
+                },
+            )
+        }
+        _ => return None,
+    };
+    let a11y = match group {
+        g if g.starts_with("osc") => format!("{} waveform preview", group),
+        g if g.starts_with("filter") => format!("{} frequency response", group),
+        g if g.starts_with("env") => format!("{} envelope preview", group),
+        _ => format!("{} modulation preview", group),
+    };
+    Some(
+        col()
+            .key(format!("forge-viz-{group}"))
+            .gap(2.)
+            .child(
+                el().size(width, height)
+                    .child(plot_el)
+                    .label(a11y)
+                    .help("Canonical analysis rendered from the draft settings; edits redraw it."),
+            )
+            .child(text(caption).font(CAPTION).color(t.secondary)),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rizz_core::{DeviceId, TrackId};
+    use rizz_vm::forge::Target;
+    use serde_json::json;
+
+    fn draft() -> Draft {
+        Draft::new(
+            Target {
+                track: TrackId::new(),
+                slot: DeviceId::new(),
+                revision: 1,
+            },
+            json!({"version": 1, "set": {
+                "filter1.mode": "low", "filter1.cutoff": 0.5,
+                "osc1.table": "Basic", "env1.attack": 0.01,
+                "lfo1.shape": "sine", "lfo1.sync": "free", "lfo1.origin": "free",
+                "lfo1.bipolar": true,
+            }}),
+        )
+        .expect("valid patch")
+    }
+
+    #[test]
+    fn group_mapping_covers_every_visual_family() {
+        assert_eq!(viz_group(1), Some("osc1"));
+        assert_eq!(viz_group(3), Some("filter1"));
+        assert_eq!(viz_group(7), Some("env3"));
+        assert_eq!(viz_group(8), Some("lfo1"));
+        assert_eq!(viz_group(12), Some("lfo1"), "steps edit the same LFO");
+        assert_eq!(viz_group(0), None, "voice has no visualization");
+        assert_eq!(viz_group(16), None, "macros have none either");
+    }
+
+    #[test]
+    fn filter_curve_rebuilds_only_when_settings_move() {
+        let mut cache = Cache::default();
+        let d = draft();
+        maintain(&mut cache, &d, "filter1");
+        let first = cache.filters[0].clone().expect("curve cached");
+        maintain(&mut cache, &d, "filter1");
+        let second = cache.filters[0].clone().expect("still cached");
+        assert_eq!(first.1, second.1, "unchanged settings keep the curve");
+
+        let mut edited = draft();
+        edited
+            .set("filter1.cutoff", json!(0.9))
+            .expect("valid wire value");
+        maintain(&mut cache, &edited, "filter1");
+        let moved = cache.filters[0].clone().expect("rebuilt");
+        assert_ne!(first.1, moved.1, "cutoff movement redraws the response");
+    }
+
+    #[test]
+    fn envelope_samples_follow_attack_time() {
+        let mut cache = Cache::default();
+        let d = draft();
+        maintain(&mut cache, &d, "env1");
+        let calm = cache.envelopes[0].clone().expect("envelope cached").1;
+        assert_eq!(calm.len(), 192);
+        assert!(calm.iter().any(|&v| v > 0.5), "the shape opens");
+
+        let mut edited = draft();
+        edited.set("env1.attack", json!(0.9)).expect("settable");
+        maintain(&mut cache, &edited, "env1");
+        let slow = cache.envelopes[0].clone().expect("rebuilt").1;
+        assert_ne!(calm, slow, "longer attack reshapes the preview");
+    }
+
+    #[test]
+    fn lfo_waveform_renders_through_the_canonical_modulator() {
+        let mut cache = Cache::default();
+        let d = draft();
+        maintain(&mut cache, &d, "lfo1");
+        let (_, wave, gate) = cache.lfos[0].clone().expect("lfo cached");
+        assert!(wave.len() >= 2, "waveform plotted");
+        assert!(gate.is_none(), "no delay or fade means no overlay");
+    }
+
+    #[test]
+    fn strip_is_absent_without_data_and_present_after_maintain() {
+        let mut cache = Cache::default();
+        let d = draft();
+        let t = rizzdaw_rune::design::Direction::Instrument.tokens();
+        assert!(strip(&cache, &d, "filter1", t, 400., 56.).is_none());
+        maintain(&mut cache, &d, "filter1");
+        assert!(strip(&cache, &d, "filter1", t, 400., 56.).is_some());
+    }
+}

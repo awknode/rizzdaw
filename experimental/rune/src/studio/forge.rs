@@ -9,6 +9,8 @@ mod dock;
 mod editor;
 #[path = "forge/matrix.rs"]
 mod matrix;
+#[path = "forge/viz.rs"]
+mod viz;
 use editor::edit;
 pub(super) use editor::select_for_editor;
 
@@ -674,7 +676,19 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
 }
 
 pub fn poll(s: &mut Studio, tx: &mut rune::Tx) -> bool {
-    match s.song.ctl.poll_forge_edit() {
+    // Visualization tables build off-thread; reap them here so the plot
+    // appears without a user gesture, and keep the frames worker-fed.
+    let mut viz_landed = false;
+    if let Some(e) = &mut s.forge.editor {
+        let group = viz::viz_group(s.forge.controls.group).unwrap_or("");
+        viz_landed = viz::maintain(&mut e.viz, &e.draft, group);
+        viz_landed |= viz::reap(&mut e.viz);
+    }
+    if s.forge.editor.as_ref().is_some_and(|e| e.viz.waiting()) {
+        tx.wake_after(std::time::Duration::from_millis(16));
+    }
+    let viz = viz_landed;
+    let printed = match s.song.ctl.poll_forge_edit() {
         ForgeEditPoll::None => false,
         ForgeEditPoll::Running => {
             tx.wake_after(std::time::Duration::from_millis(16));
@@ -711,5 +725,6 @@ pub fn poll(s: &mut Studio, tx: &mut rune::Tx) -> bool {
             s.pending = 6;
             true
         }
-    }
+    };
+    printed || viz
 }
