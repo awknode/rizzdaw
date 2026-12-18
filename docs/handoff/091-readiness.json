@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-18T01:02:22Z",
+    "generated_utc": "2026-12-18T01:07:26Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": "ade891149c697030cdfde09803f814e01df3aea9",
@@ -967,10 +967,20 @@
           "label": "machine-readable usability eval ZIP verification ingest",
           "type": "repository",
           "path": "docs/evidence/091-usability-eval-zip-verification.json"
+        },
+        {
+          "label": "Windows QA exact artifact assessment",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826478883"
+        },
+        {
+          "label": "Release Engineering artifact assessment acknowledgement",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826499950"
         }
       ],
       "verification": "Use exact artifact bytes and generated manifests to validate packaged SHA256SUMS completeness/hashes, executable hashes, independent-rebuild delta, and eventual RC4 artifact checksums; do not conflate artifact identities",
-      "notes": "Exact rc3 artifact SHA-256 transfer matched, manifests compare cleanly, and upgrade/rollback completed; rc3 strict audit still fails on unexpected READ-ME-FIRST.md and missing notice content. Eval ZIP audit/checksums passed but are non-final RC4-input evidence. Final RC4 evidence is pending."
+      "notes": "Exact rc3 artifact SHA-256 transfer matched, manifests compare cleanly, and upgrade/rollback completed; executable differences versus independent rebuild are classified as a reproducibility/provenance limitation, not a demonstrated defect. Strict audit still fails on the READ-ME-FIRST.md packaging policy/profile discrepancy and missing notice content. Eval ZIP audit/checksums passed but are non-final RC4-input evidence. Final RC4 evidence is pending."
     },
     {
       "id": "artifact-content-manifest-automation",
@@ -2107,7 +2117,7 @@
       "status": "in_progress",
       "owner": "Windows integrator",
       "impact": "Packaging script corrections are assembled but exact rc3 artifact verification confirms unresolved packaged output defects: unexpected integrator-added READ-ME-FIRST.md under strict audit and missing required Rune notice content; extracted-package and notice closure remain open",
-      "recommended_resolution": "Windows integrator applies only the Rune notice integration to scripts/package.ps1/package composition on top of RC3, folds the verified usability sprint, cuts RC4, and hands the exact artifact to Windows Verification; Release Engineering/QA re-audits with verify_release_candidate.py",
+      "recommended_resolution": "Windows integrator applies only the owner-approved Rune notice fix and obtains explicit owner/integrator disposition for integrator-added READ-ME-FIRST.md (encode intentionally in source/package/audit profile or omit it) before cutting RC4",
       "required_verification": "Exact RC4 extraction passes checksum/asset/smoke/compatibility audits and check_rune_notices.py, with payload manifest and executable hashes retained for the artifact selected for release",
       "evidence": [
         {
@@ -2214,6 +2224,16 @@
           "label": "native Windows rc3 reported ZIP verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272"
+        },
+        {
+          "label": "Windows QA exact artifact assessment",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826478883"
+        },
+        {
+          "label": "Release Engineering artifact assessment acknowledgement",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826499950"
         }
       ]
     },
@@ -2447,7 +2467,7 @@
       "status": "failed",
       "owner": "Windows integrator",
       "impact": "Exact rc3-reported-zip transfer hash matched and archive/tree manifests matched; assets, version, smoke-cli, compat, and 20/20 project-format upgrade/rollback passed, but strict verification still failed audit-archive/audit-tree because integrator-added READ-ME-FIRST.md is unexpected and failed rune-notices 22/25 because required BSL/Rune attribution is absent; final RC4 artifact is still missing",
-      "recommended_resolution": "Windows integrator decides/removes or explicitly legitimizes the private-evaluation README for final packaging, integrates correct Rune notices, produces the corrected exact RC4 artifact, and obtains a fresh full consolidated verification pass; use the exact one-file delta evidence to avoid conflating rebuild and reported artifacts",
+      "recommended_resolution": "Windows integrator/owner explicitly disposes of the READ-ME-FIRST.md packaging policy/profile discrepancy (encode as intentional package content or omit it), integrates correct Rune notices, produces the corrected exact RC4 artifact, and obtains a fresh full consolidated verification pass; EXE differences from the independent rebuild remain a reproducibility/provenance limitation, not a demonstrated defect",
       "required_verification": "Fresh exact RC4 ZIP transfer/hash, extraction, strict archive/tree audit without unexpected files, complete notices, assets, version, smoke, compatibility, upgrade/rollback with --upgrade-project, checksums/manifests, and artifact-identity comparison evidence",
       "evidence": [
         {
@@ -2534,6 +2554,16 @@
           "label": "supplemental rc3 upgrade-rollback and eval ZIP verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826387504"
+        },
+        {
+          "label": "Windows QA exact artifact assessment",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826478883"
+        },
+        {
+          "label": "Release Engineering artifact assessment acknowledgement",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826499950"
         }
       ]
     },

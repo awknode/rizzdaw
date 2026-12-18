@@ -25,6 +25,18 @@
     "no hardware-GPU visual review",
     "no interactive desktop flows"
   ],
+  "qa_artifact_assessment": {
+    "classifications": {
+      "exe-differences": "reproducibility/provenance limitation, not a demonstrated defect; version, CLI smoke, compatibility, assets, manifest comparison, and project-format upgrade/rollback passed",
+      "read-me-first-warning": "packaging policy/profile discrepancy requiring explicit owner/integrator disposition for RC4; not runtime evidence of a product defect; QA must not silently decide inclusion or omission",
+      "rune-notices-failure": "known pre-integration packaging-compliance blocker; not a new artifact defect; remains open until corrected extracted artifact passes check_rune_notices.py",
+      "usability-eval": "identity/content verification complete but remains RC4-input/non-final with unchanged blockers"
+    },
+    "ingested_utc": "2026-12-18T01:07:26Z",
+    "qa_execution_state": "no additional QA execution useful on these two exact artifacts; holding for corrected usability/RC4 pin",
+    "release_engineering_acknowledgement": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826499950",
+    "source": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826478883"
+  },
   "rebuild_delta": {
     "common_files_bit_identical": 511,
     "common_files_total": 515,
