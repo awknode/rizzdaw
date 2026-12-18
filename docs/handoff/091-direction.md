@@ -192,7 +192,14 @@ RE `30f45dd5b564bc6aaf573891b8cf91ce78ce8db6` tree
 `5e95e30d1ce148e91ef09ea3f9fa78a36191f3a6` passed archived R4 and rejected
 five substitutions in Linux cross-log replay. [Mixed-mode issue](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7841395519):
 when using the sender-log mode, additional expected receiver or tree flags are
-silently ignored. Require separate final manifest pins pending correction.
+silently ignored at that revision. [Independent closure](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7841440012)
+at `9920579b158a5f3b2650ed86dc156ccf7d509684` tree
+`dc67602df67635d4619755acc297256e000df737`: the archived positive passed;
+five substitutions and five wrong external pins each exited 2. Use the
+cross-log command plus `--require-complete --expected-receiver RECEIVER
+--expected-revision COMMIT --expected-tree TREE --expected-bytes BYTES
+--expected-sha256 SHA256` from the independent declaration. Preserve separate
+source composition and manifest checks.
 
 ## Capacity
 
