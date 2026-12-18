@@ -90,7 +90,20 @@ def main():
     expect("nameless-plain-default-rejected", not module.device_memory_semantics_shape(corrected_device_memory.replace('req.device_name.is_none() && ', '')))
     name_after_guard = corrected_device_memory.replace('        if self.sel_id.is_none() && let Some(name) = self.sel_name.clone()\n            && let Some(d) = self.devices.iter().find(|d| d.name == name)\n        {\n            self.sel_id = Some(d.id.clone());\n        }\n', '')
     expect("name-only-memory-early-return-rejected", not module.device_memory_semantics_shape(name_after_guard))
-    print("composition-source helper fixtures: 36 passed")
+    corrected_union_layout = """fn recovery_layout(count: usize, u: f32, notice: bool) -> (f32, f32) {
+        let notice_h = if notice { 37. * u } else { 0. };
+        let shift = notice_h + 1.;
+        (1., shift)
+    }
+    pub fn view() {
+        let region_bottom = strip_y - 18. * u - 8. * u;
+    }
+    """
+    expect("notice-aware-welcome-union-accepted", module.welcome_union_layout_shape(corrected_union_layout))
+    expect("notice-blind-welcome-union-rejected", not module.welcome_union_layout_shape(corrected_union_layout.replace('notice_h + 1.', '1.')))
+    forced_bottom = corrected_union_layout.replace('let region_bottom = strip_y - 18. * u - 8. * u;', 'let region_bottom = (strip_y - 18. * u - 8. * u).max(top + 120. * u);')
+    expect("forced-bottom-overlap-rejected", not module.welcome_union_layout_shape(forced_bottom))
+    print("composition-source helper fixtures: 39 passed")
     return 0
 
 

@@ -7,7 +7,7 @@
     "tree": "189a9124e654c52757c27e80cc8892e75e9b9cf4",
     "branch": "task/091-rc4-candidate"
   },
-  "scope": "combined-source staging/probe review only; not final RC4 acceptance because owner-required device-memory correction is excluded without owner deferral, no successor-aware overlay witness exists, and no artifact/private-transfer/final physical verification has been accepted",
+  "scope": "combined-source staging/probe review only; final-candidate admission is rejected because owner-required device-memory correction is excluded without owner deferral, QA found simultaneous Welcome notice/recovery and compact-column layout defects in the manual union, no successor-aware overlay witness exists, and no artifact/private-transfer/final physical verification has been accepted",
   "ok": true,
   "final_candidate_accepted": false,
   "composition_source": {
@@ -69,6 +69,8 @@
   },
   "input_set_blockers": [
     "device-memory correction excluded while 8c81d2f6 and c598ce86 are both rejected and no owner deferral exists",
+    "manual Welcome union in exact 8acc39c5 unconditionally overlaps simultaneous notice and recovery card by construction",
+    "compact-viewport forced minimum columns region can paint through EXPLORE DEMOS / LEARN after recovery/notice shifts",
     "successor-aware overlay witness not published",
     "composition manifest/artifact/provenance/private transfer not independently received or accepted",
     "final physical matrix on exact artifact not complete"
@@ -76,5 +78,12 @@
   "evidence_references": {
     "integrator_declaration": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7850973957",
     "re_disposition": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7851158591"
+  },
+  "final_candidate_rejected": true,
+  "post_review_defects": {
+    "windows_qa_staging_receipt": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7851424743",
+    "windows_qa_manual_union_addendum": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7851625957",
+    "re_independent_geometry_confirmation": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7851655617",
+    "updated_composition_source_result": "31 passed, 1 failed: welcome-manual-union-layout-effects"
   }
 }

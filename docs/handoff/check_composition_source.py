@@ -99,6 +99,32 @@ def bounded_welcome_notice_shape(welcome):
     return "fn wrap_notice" in welcome and 'key("welcome-notice")' in welcome
 
 
+def welcome_union_layout_shape(welcome):
+    layout = function_region(welcome, "fn recovery_layout")
+    view = function_region(welcome, "pub fn view")
+
+    def notice_affects_layout(text):
+        deps = {}
+        for match in re.finditer(r"let\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^;]+);", text):
+            deps[match.group(1)] = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", match.group(2)))
+
+        def reaches_notice(name, seen=None):
+            if name == "notice":
+                return True
+            seen = set() if seen is None else seen
+            if name in seen:
+                return False
+            seen.add(name)
+            return any(reaches_notice(dep, seen) for dep in deps.get(name, ()))
+
+        return any(reaches_notice(name) for name in ("shift", "y_card"))
+
+    notice_aware = bool(layout) and notice_affects_layout(layout)
+    compact_view = re.sub(r"\s+", " ", view)
+    forced_overlap = re.search(r"region_bottom\s*=.*\.max\(top\s*\+\s*120\.\s*\*\s*u\)", compact_view) is not None
+    return bool(view) and notice_aware and not forced_overlap
+
+
 def device_memory_semantics_shape(settings):
     retry = function_region(settings, "fn retry")
     explicit_default = ("AudioSettings::default" in retry or "Default::default" in retry
@@ -561,6 +587,10 @@ def main():
                       and "every_menu_label_fits_before_its_shortcut_column" in menus)
         ok &= add(checks, "menu-hint-source-effects", hint_shape,
                   "menu shortcut hint layout correction and label-budget regression test are present; physical spacing/activation evidence remains mandatory")
+    if expected_usability and expected_template and welcome is not None:
+        union_shape = welcome_union_layout_shape(welcome)
+        ok &= add(checks, "welcome-manual-union-layout-effects", union_shape,
+                  "simultaneous Welcome notice/recovery use a unified measured vertical layout and compact columns cannot be forced through the bottom strip; physical viewport evidence remains mandatory")
     if menus is not None:
         ok &= add(checks, "collect-save-menu-effect", "collect-save" in menus,
                   "Collect and save menu registration is present")
