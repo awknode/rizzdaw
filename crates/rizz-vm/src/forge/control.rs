@@ -71,10 +71,16 @@ impl DiscreteStepAccumulator {
         if !detents.is_finite() {
             return Err("Unsupported Forge gesture".into());
         }
+        let step = control.normalized_step();
+        let current = (control.normalized() / step).round();
+        let last = (1. / step).round();
         self.remainder += detents;
         if !self.remainder.is_finite() {
             self.reset();
             return Err("Unsupported Forge gesture".into());
+        }
+        if (current == last && self.remainder > 0.) || (current == 0. && self.remainder < 0.) {
+            self.remainder = 0.;
         }
         let whole = self.remainder.trunc();
         self.remainder -= whole;
@@ -82,13 +88,13 @@ impl DiscreteStepAccumulator {
             return Ok(0.);
         }
 
-        let step = control.normalized_step();
-        let current = (control.normalized() / step).round();
-        let last = (1. / step).round();
         let desired = current + whole;
         let target = desired.clamp(0., last);
         let emitted = target - current;
-        if target != desired {
+        if target != desired
+            || (target == last && self.remainder > 0.)
+            || (target == 0. && self.remainder < 0.)
+        {
             self.remainder = 0.;
         }
         Ok(emitted)

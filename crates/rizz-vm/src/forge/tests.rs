@@ -581,6 +581,29 @@ fn discrete_wheel_accumulator_discards_debt_at_control_bounds() {
 }
 
 #[test]
+fn discrete_wheel_accumulator_drops_outward_fractions_at_bounds() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{"osc1.unison":16}})).unwrap();
+    let mut accumulator = control::DiscreteStepAccumulator::default();
+    wheel_step(&mut d, &mut accumulator, 0.75);
+    assert_eq!(d.value("osc1.unison"), Some(json!(16)));
+    assert_eq!(accumulator.pending(), 0.);
+    wheel_step(&mut d, &mut accumulator, -1.);
+    assert_eq!(d.value("osc1.unison"), Some(json!(15)));
+}
+
+#[test]
+fn discrete_wheel_accumulator_drops_remainder_after_landing_on_a_bound() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{"osc1.unison":15}})).unwrap();
+    let mut accumulator = control::DiscreteStepAccumulator::default();
+    wheel_step(&mut d, &mut accumulator, 0.75);
+    wheel_step(&mut d, &mut accumulator, 0.5);
+    assert_eq!(d.value("osc1.unison"), Some(json!(16)));
+    assert_eq!(accumulator.pending(), 0.);
+    wheel_step(&mut d, &mut accumulator, -1.);
+    assert_eq!(d.value("osc1.unison"), Some(json!(15)));
+}
+
+#[test]
 fn discrete_wheel_accumulator_rejects_continuous_and_nonfinite_input() {
     let d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
     let continuous = control::ScalarControl::bind(&d, "osc1.pos").unwrap();
