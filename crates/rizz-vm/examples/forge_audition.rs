@@ -48,7 +48,6 @@ mod audition {
             .ok_or("Missing native instrument")?
             .patch_json
             .clone();
-
         let before_patch: Value =
             serde_json::from_str(&before_json).map_err(|e| format!("Decode factory patch: {e}"))?;
         let moving: Vec<String> = before_patch["route"]
@@ -68,65 +67,113 @@ mod audition {
             return Err("Deep Diction no longer modulates osc1.pos".into());
         }
 
-        let mut session = SlotEditor::open(&track, 1)?;
-        let draft = session.draft_mut();
-        draft.set_plain("osc1.pos", 0.62)?;
-        let request = session
-            .apply_request(&track, 1)?
-            .ok_or("Expected an audible Forge edit")?;
+        let before = render(&before_json)?;
+        validate_stereo("before", &before.0, &before.1)?;
+        let before_path = out.join("forge-before.wav");
+        write_wav(&before_path, &before.0, &before.1)?;
+        let before_stats = stats(&before.0, &before.1);
+        println!("before={} {}", before_path.display(), before_stats);
+        println!("osc1.pos_destinations={}", moving.join(", "));
 
-        let mut slot = track
+        for (name, key, input) in [
+            ("oscillator", "osc1.pos", "0,62"),
+            ("envelope", "env1.attack", "250 ms"),
+            ("lfo", "lfo1.sync", "1/8"),
+        ] {
+            let mut session = SlotEditor::open(&track, 1)?;
+            apply_type(&mut session, key, input)?;
+            let request = session
+                .apply_request(&track, 1)?
+                .ok_or(format!("Expected an audible Forge {name} edit"))?;
+
+            let mut slot = track
+                .native_instrument()
+                .ok_or("Missing native instrument")?
+                .clone();
+            slot.patch_json = serde_json::to_string(session.draft().patch())
+                .map_err(|e| format!("Encode edited patch: {e}"))?;
+            let after_json = slot.patch_json.clone();
+            let after_patch: Value = serde_json::from_str(&after_json)
+                .map_err(|e| format!("Decode edited patch: {e}"))?;
+            let before_set = before_patch["set"]
+                .as_object()
+                .ok_or("Missing factory set")?;
+            let after_set = after_patch["set"].as_object().ok_or("Missing edited set")?;
+            let mut changed: Vec<_> = before_set
+                .keys()
+                .chain(after_set.keys())
+                .filter(|key| before_set.get(*key) != after_set.get(*key))
+                .collect();
+            changed.sort();
+            changed.dedup();
+            if changed != [key] || before_patch["route"] != after_patch["route"] {
+                return Err(format!(
+                    "{name} audition is not isolated to {key}: {changed:?}"
+                ));
+            }
+            if request.body["set"][key] != after_patch["set"][key] {
+                return Err(format!(
+                    "Apply request does not carry the rendered {key} edit"
+                ));
+            }
+
+            let after = render(&after_json)?;
+            validate_stereo(name, &after.0, &after.1)?;
+            let after_path = out.join(format!("forge-{name}-after.wav"));
+            write_wav(&after_path, &after.0, &after.1)?;
+            let after_stats = stats(&after.0, &after.1);
+            let difference = mean_abs_difference(&before.0, &after.0);
+            println!(
+                "scenario={name} key={key} input={input:?} target={:?}",
+                request.target
+            );
+            println!("after={} {}", after_path.display(), after_stats);
+            println!("{name}.mean_abs_left_difference={difference:.6}");
+            if difference < 0.001 {
+                return Err(format!("Rendered {name} patches are not audibly distinct"));
+            }
+            rollback_exact(&track, key, input)?;
+            println!("{name}.transaction_rollback=exact");
+        }
+        Ok(())
+    }
+
+    fn apply_type(session: &mut SlotEditor, key: &'static str, input: &str) -> Result<(), String> {
+        use rizz_vm::forge::control::{Gesture, ScalarTransaction};
+        let mut transaction = ScalarTransaction::begin(session.draft(), key)
+            .ok_or(format!("Missing scalar control {key}"))?;
+        transaction
+            .change(session.draft_mut(), Gesture::Type(input.into()))
+            .map_err(|e| format!("Type {input:?} into {key}: {e}"))?;
+        transaction
+            .commit(session.draft_mut())
+            .map_err(|e| format!("Commit {key}: {e}"))?;
+        Ok(())
+    }
+
+    fn rollback_exact(track: &Track, key: &'static str, input: &str) -> Result<(), String> {
+        use rizz_vm::forge::control::{Gesture, ScalarTransaction};
+        let original = track
             .native_instrument()
             .ok_or("Missing native instrument")?
-            .clone();
-        slot.patch_json = serde_json::to_string(session.draft().patch())
-            .map_err(|e| format!("Encode edited patch: {e}"))?;
-        let edited = track.clone().with_native_instrument(Some(slot));
-        let after_json = edited
-            .native_instrument()
-            .ok_or("Missing edited native instrument")?
             .patch_json
             .clone();
-
-        let after_patch: Value =
-            serde_json::from_str(&after_json).map_err(|e| format!("Decode edited patch: {e}"))?;
-        let before_set = before_patch["set"]
-            .as_object()
-            .ok_or("Missing factory set")?;
-        let after_set = after_patch["set"].as_object().ok_or("Missing edited set")?;
-        let mut changed: Vec<_> = before_set
-            .keys()
-            .chain(after_set.keys())
-            .filter(|key| before_set.get(*key) != after_set.get(*key))
-            .collect();
-        changed.sort();
-        changed.dedup();
-        if changed != ["osc1.pos"] || before_patch["route"] != after_patch["route"] {
-            return Err(format!("Audition is not isolated to osc1.pos: {changed:?}"));
+        let mut session = SlotEditor::open(track, 1)?;
+        let mut transaction = ScalarTransaction::begin(session.draft(), key)
+            .ok_or(format!("Missing scalar control {key}"))?;
+        transaction
+            .change(session.draft_mut(), Gesture::Type(input.into()))
+            .map_err(|e| format!("Rollback probe type {input:?} into {key}: {e}"))?;
+        transaction
+            .cancel(session.draft_mut())
+            .map_err(|e| format!("Cancel {key}: {e}"))?;
+        let original: Value = serde_json::from_str(&original)
+            .map_err(|e| format!("Decode rollback opening patch: {e}"))?;
+        if session.draft().patch() != &original {
+            return Err(format!("Cancel did not restore the opening {key} patch"));
         }
-        if request.body["set"]["osc1.pos"] != after_patch["set"]["osc1.pos"] {
-            return Err("Apply request does not carry the rendered osc1.pos edit".into());
-        }
-
-        let before = render(&before_json)?;
-        let after = render(&after_json)?;
-        validate_stereo("before", &before.0, &before.1)?;
-        validate_stereo("after", &after.0, &after.1)?;
-        let before_path = out.join("forge-before.wav");
-        let after_path = out.join("forge-after.wav");
-        write_wav(&before_path, &before.0, &before.1)?;
-        write_wav(&after_path, &after.0, &after.1)?;
-
-        let before_stats = stats(&before.0, &before.1);
-        let after_stats = stats(&after.0, &after.1);
-        let difference = mean_abs_difference(&before.0, &after.0);
-        println!("target={:?}", request.target);
-        println!("osc1.pos_destinations={}", moving.join(", "));
-        println!("before={} {}", before_path.display(), before_stats);
-        println!("after={} {}", after_path.display(), after_stats);
-        println!("mean_abs_left_difference={difference:.6}");
-        if difference < 0.001 {
-            return Err("Rendered Forge patches are not audibly distinct".into());
+        if session.apply_request(track, 1)?.is_some() {
+            return Err(format!("Cancel left a spurious {key} Apply request"));
         }
         Ok(())
     }
