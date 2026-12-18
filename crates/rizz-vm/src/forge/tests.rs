@@ -50,7 +50,14 @@ fn preset_query_matches_factory_metadata_tokens() {
     assert!(preset.matches_query("GENRE:DUBSTEP"));
     assert!(preset.matches_query("genre:dubstep"));
     assert!(preset.matches_query("character:vowel"));
-    assert!(preset.matches_query("deep genre:dubstep"));
+    assert!(preset.matches_query("key:f#"));
+    assert!(preset.matches_query("key:F♯m"));
+    assert!(preset.matches_query("key:f#2"));
+    assert!(preset.matches_query("key:F♯2"));
+    assert!(preset.matches_query("deep genre:dubstep key:f#2"));
+    assert!(!preset.matches_query("key:f#3"));
+    assert!(!preset.matches_query("key:f#m2"));
+    assert!(!preset.matches_query("key:coffee"));
     assert!(!preset.matches_query("genre:ambient"));
     assert!(!preset.matches_query("character:airy"));
     assert!(!preset.matches_query("bank:pad"));
@@ -62,6 +69,7 @@ fn preset_query_matches_factory_metadata_tokens() {
         mappings: Vec::new(),
     };
     assert!(!custom.matches_query("genre:dubstep"));
+    assert!(!custom.matches_query("key:f#2"));
     assert!(custom.matches_query("custom"));
 }
 
