@@ -297,6 +297,20 @@ def main():
     )
     ok &= add(checks, "extra-files-accounted", extras_ok, "every extra file has source and reason")
 
+    overlay = composition.get("overlay_witness") if isinstance(composition.get("overlay_witness"), dict) else {}
+    overlay_command = overlay.get("command")
+    overlay_ok = (overlay.get("checker") == "docs/handoff/check_091_overlay.py"
+                  and overlay.get("checker_revision") == "c7baa239fa360b807dc373ed06c2337f4d397d56"
+                  and overlay.get("profile") == "r4-inputs"
+                  and overlay.get("passed") is True
+                  and isinstance(overlay_command, str)
+                  and isinstance(candidate_rev, str) and candidate_rev in overlay_command
+                  and isinstance(candidate_tree, str) and candidate_tree in overlay_command
+                  and "--r4-inputs" in overlay_command
+                  and substantive_evidence(overlay.get("evidence")))
+    ok &= add(checks, "overlay-witness", bool(overlay_ok),
+              "composition records a passing c7baa239 check_091_overlay.py --r4-inputs witness for the exact candidate commit/tree")
+
     artifact = data.get("artifact") if isinstance(data.get("artifact"), dict) else {}
     artifact_sha = artifact.get("sha256")
     artifact_shape = (nonblank(artifact.get("filename")) and isinstance(artifact.get("bytes"), int)

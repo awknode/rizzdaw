@@ -67,6 +67,14 @@ def valid_manifest():
             "product_code_changed": True,
             "conflict_resolutions": [],
             "extra_files": [],
+            "overlay_witness": {
+                "checker": "docs/handoff/check_091_overlay.py",
+                "checker_revision": "c7baa239fa360b807dc373ed06c2337f4d397d56",
+                "profile": "r4-inputs",
+                "command": f"python3 -B docs/handoff/check_091_overlay.py {ZERO40} {ONE40} --r4-inputs",
+                "passed": True,
+                "evidence": "exact overlay witness output/log reference",
+            },
         },
         "artifact": {
             "filename": "rizzdaw-0.9.1-rc4-final.zip",
@@ -231,6 +239,25 @@ def main():
         expect("missing-worker-evidence-rejected", result.returncode == 1 and "input-row-shape" in failed, result.stdout + result.stderr)
 
         invalid = valid_manifest()
+        invalid["composition"].pop("overlay_witness")
+        result, report = run(invalid, tmp, "missing-overlay")
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("missing-overlay-witness-rejected", result.returncode == 1 and "overlay-witness" in failed, result.stdout + result.stderr)
+
+        invalid = valid_manifest()
+        invalid["composition"]["overlay_witness"]["profile"] = "r3-inputs"
+        invalid["composition"]["overlay_witness"]["passed"] = False
+        result, report = run(invalid, tmp, "wrong-overlay-profile")
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("wrong-overlay-profile-or-failure-rejected", result.returncode == 1 and "overlay-witness" in failed, result.stdout + result.stderr)
+
+        invalid = valid_manifest()
+        invalid["composition"]["overlay_witness"]["command"] = "python3 -B docs/handoff/check_091_overlay.py 9999999999999999999999999999999999999999 8888888888888888888888888888888888888888 --r4-inputs"
+        result, report = run(invalid, tmp, "wrong-overlay-target")
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("wrong-overlay-candidate-target-rejected", result.returncode == 1 and "overlay-witness" in failed, result.stdout + result.stderr)
+
+        invalid = valid_manifest()
         invalid["inputs"][2].pop("include_decision")
         result, report = run(invalid, tmp, "missing-input-decision")
         failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
@@ -247,7 +274,7 @@ def main():
         expect("substituted-artifact-sha-rejected", result.returncode == 1 and "artifact-sha256-match" in failed, result.stdout + result.stderr)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("composition-manifest fixtures: 24 passed")
+    print("composition-manifest fixtures: 27 passed")
     return 0
 
 

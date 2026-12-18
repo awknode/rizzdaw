@@ -189,7 +189,15 @@
         "action": "<merge/cherry-pick/restoration>",
         "evidence": "<integration evidence>"
       }
-    ]
+    ],
+    "overlay_witness": {
+      "checker": "docs/handoff/check_091_overlay.py",
+      "checker_revision": "c7baa239fa360b807dc373ed06c2337f4d397d56",
+      "profile": "r4-inputs",
+      "command": "python3 -B docs/handoff/check_091_overlay.py <exact-40-hex-final-candidate-revision> <exact-40-hex-final-candidate-tree> --r4-inputs",
+      "passed": true,
+      "evidence": "<exact overlay witness output/log reference>"
+    }
   },
   "artifact": {
     "filename": "rizzdaw-0.9.1-rc4-final-windows-x64.zip",
