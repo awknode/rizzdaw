@@ -95,6 +95,49 @@ than the baked 3.45%. 2×/65 error here is 11.23%. Avoid switching techniques
 mid-note without matching delay, phase and DC. Check onset and release tails,
 multiframe source harmonics, real CPU and partition invariance before adoption.
 
+### Streaming fixture
+
+Use the same NEW_DIR that contains the coherent legacy waveforms. Prepare
+the FIRs once. Tap verification used NumPy 2.4.2 and SciPy 1.15.3.
+
+```sh
+python3 -B crates/rizz-dsp/examples/forge_pulse_stream.py NEW_DIR/stream --prepare
+CARGO_PROFILE_DEV_OPT_LEVEL=2 cargo run --offline --locked -p rizz-dsp --example forge_pulse_stream -- NEW_DIR/stream
+OPENBLAS_NUM_THREADS=1 python3 -B crates/rizz-dsp/examples/forge_pulse_stream.py NEW_DIR/stream
+```
+
+The example calls `Osc::next` with the canonical sine frame on each substep.
+Sine-specific mean removal is invalid for arbitrary frames. The worker supplies
+65 or 129 float32 taps. A single lane uses 258 floats of mirrored history
+(1,032 bytes) for contiguous reads. Only one symmetric dot product is required
+per host frame. The first three periods warm the filter; the fourth period is
+checked against the independent decimator, then against the 64× projection.
+
+The initial negative control advanced the carrier before it had both width
+knots. This shifted the width by one frame relative to the carrier and drove
+fast sweep errors to 2.258% (2×) and 2.198% (4×). The observed waveforms agreed
+with the corresponding deliberately skewed model within 1.6e-6 peak. The
+corrected experiment waits for the second knot before advancing the oscillator.
+Total delay is 17 samples (16 FIR + 1 interpolation), 0.354 ms at 48 kHz.
+
+The aligned Rust stream agreed with the finite model within 9.54e-7 peak.
+Both legacy periods matched the original probe exactly. For each mode and
+sweep speed, the warmed period was bit-identical across chunks of 32, 64,
+127, 256, 511, 1024 and 2048 frames. Example Clippy and rustfmt passed.
+
+| Single sine lane | Slow error | Fast error | Slow / fast median ns per sample |
+|---|---:|---:|---:|
+| Legacy | 3.129% | 2.966% | 53.51 / 49.02 |
+| 2×, 65 taps | 0.747% | 0.689% | 121.58 / 133.39 |
+| 4×, 129 taps | 0.474% | 0.469% | 269.59 / 331.97 |
+
+These are medians across seven chunk sizes in rotating order, including
+control interpolation and filtering. Shared VPS timing varied substantially
+(fast 4× range 259–567 ns). Retain 2× as the first cost-sensitive experiment;
+test 4× against it. Neither is ready for consumers. Quantify time on real
+unison chords and generalize the mean correction before deciding whether
+delaying the instrument, reporting latency and draining the FIR are worthwhile.
+
 ## Independent checkpoint recommendations
 
 - **Voice tail:** take `13571c6b9c706aad78ac80aa008b446c4233a173` alone first.
