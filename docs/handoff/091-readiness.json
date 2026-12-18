@@ -3384,19 +3384,19 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
           },
           {
-            "label": "independent automated Linux reproducible package preflight at fcefba49",
+            "label": "independent automated Linux reproducible package preflight at 920fa777",
             "type": "local",
-            "path": "docs/evidence/forge-preflight-automation-fcefba49.json"
+            "path": "docs/evidence/forge-preflight-automation-920fa777.json"
           },
           {
-            "label": "standalone Forge package/matrix validation of the exact sender artifact at fcefba49",
+            "label": "standalone Forge package/matrix validation of the exact sender artifact at 920fa777",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-fcefba49-automated.json"
+            "path": "docs/evidence/forge-package-check-920fa777-automated.json"
           },
           {
-            "label": "independent ELF ABI, negative-fixture and exact-report semantic validation at fcefba49; automatable-program contract not accepted",
+            "label": "independent ELF ABI, negative-fixture and exact-report semantic validation at 920fa777; automatable-program contract not accepted",
             "type": "local",
-            "path": "docs/evidence/forge-abi-validation-fcefba49.json"
+            "path": "docs/evidence/forge-abi-validation-920fa777.json"
           },
           {
             "label": "repeatable Forge reproducible package preflight automation",
@@ -3430,12 +3430,12 @@
         "gate_type": "recommendation",
         "status": "pending",
         "owner": "Kyle Durepos",
-        "notes": "Exact fcefba49 packaging/ABI evidence is recorded, but kCanAutomate exposure is not accepted as a contract because offline exports may render initial audio before the worker prepares the replacement.",
+        "notes": "Exact 920fa777 packaging/ABI evidence is recorded, but kCanAutomate exposure is not accepted as a contract because offline exports may render initial audio before the worker prepares the replacement.",
         "evidence": [
           {
             "label": "independent exact fcefba49 ABI evidence records contract acceptance as pending",
             "type": "local",
-            "path": "docs/evidence/forge-abi-validation-fcefba49.json"
+            "path": "docs/evidence/forge-abi-validation-920fa777.json"
           },
           {
             "label": "plugin implementation and coordination evidence requiring design decision",
@@ -3462,7 +3462,7 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "native Windows MSVC native-view pass at superseded pin 52c21a12; exact fcefba49 Windows validation remains pending",
+            "label": "native Windows MSVC native-view pass at superseded pin 52c21a12; exact 920fa777 Windows validation remains pending",
             "type": "reported",
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7831571220"
           }
@@ -3486,9 +3486,9 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "plugin Linux automatable stepped factory program lane implementation and deterministic packaging evidence at fcefba49; design acceptance pending Kyle",
+            "label": "plugin Linux Unicode-aware factory metadata implementation and deterministic packaging evidence at 920fa777; design acceptance pending Kyle",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7836949204"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7837626055"
           }
         ]
       },
@@ -3510,9 +3510,9 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/fb6638705d4abb16f6aa50668c73f6fef87a1f18/docs/forge-plugin-integration.md"
           },
           {
-            "label": "plugin Linux automatable stepped factory program lane implementation and deterministic packaging evidence at fcefba49; design acceptance pending Kyle",
+            "label": "plugin Linux Unicode-aware factory metadata implementation and deterministic packaging evidence at 920fa777; design acceptance pending Kyle",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7836949204"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7837626055"
           }
         ]
       },
@@ -3529,19 +3529,19 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
           },
           {
-            "label": "independent automated Linux reproducible package preflight at fcefba49",
+            "label": "independent automated Linux reproducible package preflight at 920fa777",
             "type": "local",
-            "path": "docs/evidence/forge-preflight-automation-fcefba49.json"
+            "path": "docs/evidence/forge-preflight-automation-920fa777.json"
           },
           {
-            "label": "standalone Forge package/matrix validation of the exact sender artifact at fcefba49",
+            "label": "standalone Forge package/matrix validation of the exact sender artifact at 920fa777",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-fcefba49-automated.json"
+            "path": "docs/evidence/forge-package-check-920fa777-automated.json"
           },
           {
-            "label": "independent ELF ABI, negative-fixture and exact-report semantic validation at fcefba49; automatable-program contract not accepted",
+            "label": "independent ELF ABI, negative-fixture and exact-report semantic validation at 920fa777; automatable-program contract not accepted",
             "type": "local",
-            "path": "docs/evidence/forge-abi-validation-fcefba49.json"
+            "path": "docs/evidence/forge-abi-validation-920fa777.json"
           }
         ]
       },
@@ -3568,9 +3568,9 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "plugin Linux automatable stepped factory program lane implementation and deterministic packaging evidence at fcefba49; design acceptance pending Kyle",
+            "label": "plugin Linux Unicode-aware factory metadata implementation and deterministic packaging evidence at 920fa777; design acceptance pending Kyle",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7836949204"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7837626055"
           }
         ]
       },
@@ -3582,19 +3582,19 @@
         "owner": "Windows integrator",
         "evidence": [
           {
-            "label": "independent automated Linux reproducible package preflight at fcefba49",
+            "label": "independent automated Linux reproducible package preflight at 920fa777",
             "type": "local",
-            "path": "docs/evidence/forge-preflight-automation-fcefba49.json"
+            "path": "docs/evidence/forge-preflight-automation-920fa777.json"
           },
           {
-            "label": "standalone Forge package/matrix validation of the exact sender artifact at fcefba49",
+            "label": "standalone Forge package/matrix validation of the exact sender artifact at 920fa777",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-fcefba49-automated.json"
+            "path": "docs/evidence/forge-package-check-920fa777-automated.json"
           },
           {
-            "label": "independent ELF ABI, negative-fixture and exact-report semantic validation at fcefba49; automatable-program contract not accepted",
+            "label": "independent ELF ABI, negative-fixture and exact-report semantic validation at 920fa777; automatable-program contract not accepted",
             "type": "local",
-            "path": "docs/evidence/forge-abi-validation-fcefba49.json"
+            "path": "docs/evidence/forge-abi-validation-920fa777.json"
           },
           {
             "label": "repeatable Forge reproducible package preflight automation",

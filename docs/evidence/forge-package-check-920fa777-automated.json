@@ -22,7 +22,7 @@
     },
     {
       "code": "forge-source-commit-binding",
-      "detail": "manifest source commit is fcefba490a86638879e070e526e2ac48f8c7d848",
+      "detail": "manifest source commit is 920fa777cf01451566afe8d11c9e391d80a5bbde",
       "status": "passed"
     },
     {
@@ -91,9 +91,9 @@
       "status": "passed"
     }
   ],
-  "expected_source_revision": "fcefba490a86638879e070e526e2ac48f8c7d848",
+  "expected_source_revision": "920fa777cf01451566afe8d11c9e391d80a5bbde",
   "failed_count": 0,
-  "generated_utc": "2026-12-18T09:59:29Z",
+  "generated_utc": "2026-12-18T10:31:32Z",
   "ok": true,
   "passed_count": 18,
   "schema_version": 1,
