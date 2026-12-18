@@ -154,6 +154,23 @@ impl EditorView {
         self.commit_scalar()
     }
 
+    fn step_osc1_pos(&self, units: f64, fine: bool) -> tresult {
+        if self.begin_osc1_pos() != kResultOk {
+            return kResultFalse;
+        }
+        let performed = if self.ui_thread_error() {
+            kResultFalse
+        } else {
+            self.scalar.lock().unwrap().step_with_fine(units, fine)
+        };
+        let committed = self.commit_osc1_pos();
+        if performed == kResultOk {
+            committed
+        } else {
+            performed
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn cancel_osc1_pos(&self) -> tresult {
         self.cancel_scalar()
@@ -285,28 +302,42 @@ impl IPlugViewTrait for EditorView {
         if self.ui_thread_error() || distance == 0. {
             return kResultFalse;
         }
-        if self.begin_osc1_pos() != kResultOk {
+        self.step_osc1_pos(f64::from(distance), false)
+    }
+
+    unsafe fn onKeyDown(&self, _: char16, key_code: int16, modifiers: int16) -> tresult {
+        if self.ui_thread_error() {
             return kResultFalse;
         }
-        let performed = if self.ui_thread_error() {
-            kResultFalse
+        let units = if key_code == VirtualKeyCodes_::KEY_UP as int16
+            || key_code == VirtualKeyCodes_::KEY_RIGHT as int16
+        {
+            1.
+        } else if key_code == VirtualKeyCodes_::KEY_DOWN as int16
+            || key_code == VirtualKeyCodes_::KEY_LEFT as int16
+        {
+            -1.
         } else {
-            self.scalar.lock().unwrap().step(f64::from(distance))
+            return kResultFalse;
         };
-        let committed = self.commit_osc1_pos();
-        if performed == kResultOk {
-            committed
+        let fine = modifiers & KeyModifier_::kShiftKey as int16 != 0;
+        self.step_osc1_pos(units, fine)
+    }
+
+    unsafe fn onKeyUp(&self, _: char16, key_code: int16, _: int16) -> tresult {
+        if self.on_ui_thread()
+            && matches!(
+                key_code,
+                code if code == VirtualKeyCodes_::KEY_UP as int16
+                    || code == VirtualKeyCodes_::KEY_RIGHT as int16
+                    || code == VirtualKeyCodes_::KEY_DOWN as int16
+                    || code == VirtualKeyCodes_::KEY_LEFT as int16
+            )
+        {
+            kResultOk
         } else {
-            performed
+            kResultFalse
         }
-    }
-
-    unsafe fn onKeyDown(&self, _: char16, _: int16, _: int16) -> tresult {
-        kResultFalse
-    }
-
-    unsafe fn onKeyUp(&self, _: char16, _: int16, _: int16) -> tresult {
-        kResultFalse
     }
 
     unsafe fn getSize(&self, size: *mut ViewRect) -> tresult {

@@ -263,7 +263,7 @@ impl HeadlessScalarAdapter {
         self.change(Gesture::SetPosition(value))
     }
 
-    pub(crate) fn step(&mut self, units: f64) -> tresult {
+    pub(crate) fn step_with_fine(&mut self, units: f64, fine: bool) -> tresult {
         if !units.is_finite() {
             return kResultFalse;
         }
@@ -271,9 +271,13 @@ impl HeadlessScalarAdapter {
             let Some(gesture) = self.gesture.as_ref() else {
                 return kResultFalse;
             };
-            gesture.transaction.control().step_gesture(units, false)
+            gesture.transaction.control().step_gesture(units, fine)
         };
         self.change(input)
+    }
+
+    pub(crate) fn step(&mut self, units: f64) -> tresult {
+        self.step_with_fine(units, false)
     }
 
     pub(crate) fn change_plain(&mut self, plain: f64) -> tresult {

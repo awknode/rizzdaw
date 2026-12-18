@@ -675,6 +675,74 @@ fn editor_wheel_uses_canonical_fractional_step_input() {
 }
 
 #[test]
+fn editor_arrows_use_canonical_keyboard_step_input() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let index = param_index(ID_OSC1_POS).unwrap();
+        assert_eq!(plugin.host_perform_edit(index, 0.25), kResultOk);
+        recorder.0.borrow_mut().clear();
+
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_UP as int16, 0),
+            kResultOk
+        );
+        assert!((plugin.value(index) - 0.26).abs() < 1e-12);
+        assert_eq!(
+            view_ptr.onKeyDown(
+                0,
+                VirtualKeyCodes_::KEY_DOWN as int16,
+                KeyModifier_::kShiftKey as int16,
+            ),
+            kResultOk
+        );
+        assert!((plugin.value(index) - 0.259).abs() < 1e-12);
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_LEFT as int16, 0),
+            kResultOk
+        );
+        assert!((plugin.value(index) - 0.249).abs() < 1e-12);
+        assert_eq!(
+            view_ptr.onKeyDown(
+                0,
+                VirtualKeyCodes_::KEY_RIGHT as int16,
+                KeyModifier_::kShiftKey as int16,
+            ),
+            kResultOk
+        );
+        assert!((plugin.value(index) - 0.25).abs() < 1e-12);
+        assert_eq!(
+            view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_RIGHT as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+            kResultFalse
+        );
+        assert_eq!(
+            view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+            kResultFalse
+        );
+        assert!((plugin.value(index) - 0.25).abs() < 1e-12);
+        assert_eq!(recorder.0.borrow().len(), 12);
+        assert!(
+            recorder
+                .0
+                .borrow()
+                .iter()
+                .enumerate()
+                .all(|(index, (kind, id, _))| { *id == ID_OSC1_POS && *kind == (index % 3) as u8 })
+        );
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn editor_teardown_closes_open_scalar_gesture_without_writeback() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());

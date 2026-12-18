@@ -254,8 +254,8 @@ production view creation, platform support reporting, real native child
 parenting, XEmbed registration, native resize geometry, detach destruction,
 re-open, UI-thread confinement, parent-first destruction robustness,
 independent scalar-gesture lifetime and non-unit scale negotiation for
-simultaneous overlapping views, and close-without-writeback for open scalar
-gestures. This is
+simultaneous overlapping views, canonical keyboard/wheel scalar stepping, and
+close-without-writeback for open scalar gestures. This is
 native attachment/lifecycle evidence only. The shell is not the shared visual
 editor: it has no final control layout, drawing, focus traversal, accessibility
 or DPI-aware visual content, and Interface still owns reusable visuals.
@@ -309,8 +309,9 @@ takes no lock and allocates nothing. Component teardown closes any open host
 gesture without cancellation writeback before dropping the component handler.
 
 The production native shell consumes this adapter in tests and through
-`createView`. The wheel path uses canonical `Gesture::Step` rather than a
-plugin-local step conversion. The shell currently exposes no final shared
+`createView`. Wheel input and arrow-key input use canonical `Gesture::Step`
+rather than plugin-local step conversion; Shift selects the canonical fine
+step. The shell currently exposes no final shared
 visual controls; it exists to validate host embedding and lifetime without
 duplicating Interface rendering work.
 
@@ -371,7 +372,10 @@ Required cases:
     falls back to scale `1.0` for missing/malformed host scale, preserves
     logical size across scale changes, notifies `IPlugFrame::resizeView` with
     the actual view pointer and scales native child geometry when no frame is
-    available.
+    available;
+20. arrow-key input consumes canonical coarse and Shift-fine steps through
+    balanced host begin/perform/end gestures, while unrelated keys remain
+    available to the host.
 
 Visual embedding acceptance remains separate: pointer/keyboard access, reverse
 and forward traversal, Enter activation, resize, clipping, focus and DPI in a
