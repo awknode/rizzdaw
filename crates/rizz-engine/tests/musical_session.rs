@@ -127,7 +127,11 @@ fn rhythm(rate: u32, bars: usize) -> (Document, TestMedia) {
     )
 }
 
-fn layer(mut doc: Document, rate: u32, n: u128) -> Document {
+fn layer(doc: Document, rate: u32, n: u128) -> Document {
+    layer_with_shaper(doc, rate, n, true)
+}
+
+fn layer_with_shaper(mut doc: Document, rate: u32, n: u128, shaper: bool) -> Document {
     let patch=json!({"version":1,"set":{"osc1.table":"Basic","osc1.pos":0.4,"osc1.unison":1,"osc1.level":0.35,"filter1.cutoff":0.75}}).to_string();
     let slot = NativeInstrumentSlot {
         id: DeviceId::from_u128(BASE + n),
@@ -176,12 +180,16 @@ fn layer(mut doc: Document, rate: u32, n: u128) -> Document {
             })
             .collect(),
     });
+    let mut devices = vec![gain];
+    if shaper {
+        devices.push(insert(n + 6, BuiltinKind::Shaper));
+    }
     let t = track(n + 5)
         .with_clip(Arc::new(print))
         .with_native_instrument(Some(slot))
         .with_volume_db(Db::new(-24.).unwrap())
         .unwrap()
-        .with_devices(vec![gain, insert(n + 6, BuiltinKind::Shaper)]);
+        .with_devices(devices);
     let fields = lanes.apply(&t).unwrap();
     doc.with_track(Arc::new(t.with_passthrough(fields)))
 }
@@ -369,7 +377,13 @@ fn live_chords_rhythm_send_and_automation_match_fresh_export() {
 
 // Compare like-for-like DSP histories: each player enters the held chord,
 // crosses a second attack, wraps repeatedly and jumps past both releases.
-fn chase_chords(doc: &Document, media: &TestMedia, rate: u32, block: usize) -> Vec<[f32; 2]> {
+fn chase_chords(
+    doc: &Document,
+    media: &TestMedia,
+    rate: u32,
+    block: usize,
+    shaper: bool,
+) -> Vec<[f32; 2]> {
     let cfg = EngineConfig::new(rate, block);
     let plan = compile(doc, media, &Synth, &NoPlugins, cfg).unwrap();
     assert!(plan.report().is_clean());
@@ -399,10 +413,28 @@ fn chase_chords(doc: &Document, media: &TestMedia, rate: u32, block: usize) -> V
                         .chunks_exact(1024)
                         .all(|part| part.iter().any(|v| v.abs() > 1e-5))
                 );
+            } else if shaper {
+                // Once the source is silent the Shaper's 10 Hz DC blocker
+                // keeps decaying. Check the whole trace, not just its peak.
+                let tail = &channel[3072..];
+                if block == 64 {
+                    println!(
+                        "post-seek {rate} Hz wet tail start={} end={}",
+                        tail[0], tail[1023]
+                    );
+                }
+                let pole = -std::f64::consts::TAU * 10. / f64::from(rate);
+                for (i, &sample) in tail.iter().enumerate() {
+                    let expected = f64::from(tail[0]) * (pole * i as f64).exp();
+                    assert!(
+                        (f64::from(sample) - expected).abs() < 1e-9 + expected.abs() * 1e-3,
+                        "{rate} Hz, block {block}, tail frame {i}: {sample} vs {expected}"
+                    );
+                }
             } else {
                 assert!(
-                    channel[3072..].iter().all(|v| v.abs() < 1e-7),
-                    "stuck voice after seek at {rate} Hz, block {block}"
+                    channel[3072..].iter().all(|&v| v == 0.),
+                    "residual dry signal after seek at {rate} Hz, block {block}"
                 );
             }
         }
@@ -414,11 +446,14 @@ fn chase_chords(doc: &Document, media: &TestMedia, rate: u32, block: usize) -> V
 #[test]
 fn repeated_loop_chases_held_chords_and_seek_clears_them() {
     for rate in [44100, 48000] {
-        let (doc, media) = rhythm(rate, 1);
-        let doc = layer(layer(doc, rate, 10), rate, 20);
-        let reference = chase_chords(&doc, &media, rate, 64);
-        for block in [511, 4096] {
-            exact(&reference, &chase_chords(&doc, &media, rate, block));
+        for shaper in [false, true] {
+            let (doc, media) = rhythm(rate, 1);
+            let doc = layer_with_shaper(doc, rate, 10, shaper);
+            let doc = layer_with_shaper(doc, rate, 20, shaper);
+            let reference = chase_chords(&doc, &media, rate, 64, shaper);
+            for block in [511, 4096] {
+                exact(&reference, &chase_chords(&doc, &media, rate, block, shaper));
+            }
         }
     }
 }
