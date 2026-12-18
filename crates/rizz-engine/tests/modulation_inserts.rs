@@ -49,16 +49,46 @@ fn registered_formant_tracks_synced_morph_across_host_block_sizes() {
 
 #[test]
 fn formant_square_tracks_both_sides_of_every_half_period() {
+    use rizz_persist::{Extensions, ParamCodec, decode_rizz, encode_rizz};
+
+    // Bind modeled numbers and enum tokens to the enabled registry as the
+    // project frontends do. NoCodec would preserve morph as an unknown field.
+    struct Registry;
+    impl ParamCodec for Registry {
+        fn models_number(&self, ty: &str, key: &str) -> bool {
+            BuiltinKind::from_type_str(ty)
+                .is_some_and(|kind| rizz_dsp::builtin_params(kind).iter().any(|d| d.key == key))
+        }
+        fn choices(&self, ty: &str, key: &str) -> Option<&'static [&'static str]> {
+            let kind = BuiltinKind::from_type_str(ty)?;
+            let d = rizz_dsp::builtin_params(kind)
+                .iter()
+                .find(|d| d.key == key)?;
+            d.is_discrete().then_some(d.choices)
+        }
+    }
+
     if rizz_dsp::builtin_params(BuiltinKind::Formant).is_empty() {
         assert!(!rizz_dsp::available_builtins().any(|k| k == BuiltinKind::Formant));
         return;
     }
     let mut p = Proj::new();
-    let media = p.mono(vec![0.25; 24000]);
+    let media = p.mono((0..24000).map(|i| (i % 127) as f32 / 160. - 0.4).collect());
     let vowel = builtin(BuiltinKind::Formant).with_params(ParamValues::new().with("morph", 0.5));
     let id = vowel.id();
     let owner = hard_left(track(vec![clip(media, 0, BEAT)])).with_devices(vec![vowel.into()]);
     p.add_track(modulated(owner, vec![slot(1, &[id], "morph", 0.5)]));
+    let mut original = OfflineRenderer::new(fresh(&p, 256), 256).unwrap();
+    let reference = guarded(&mut original, 24000);
+    assert!(reference.iter().any(|x| x.abs() > 0.001));
+    let bytes = encode_rizz(&p.doc, &Extensions::default(), &Registry).unwrap();
+    let loaded = decode_rizz(&bytes, &Registry).unwrap();
+    assert!(
+        !loaded.read_only && loaded.warnings.is_empty(),
+        "{:?}",
+        loaded.warnings
+    );
+    p.doc = Arc::unwrap_or_clone(loaded.document);
 
     // At 120 bpm and 48 kHz a quarter note lasts 24000 frames. The
     // transport-synced 1/64 square has 16 cycles, starting high. Probe
@@ -80,8 +110,7 @@ fn formant_square_tracks_both_sides_of_every_half_period() {
                 );
             }
         }
-        let mut uninterrupted = OfflineRenderer::new(fresh(&p, block), block).unwrap();
-        assert!(pcm == guarded(&mut uninterrupted, 24000), "block {block}");
+        assert!(pcm == reference, "reloaded morph differs at block {block}");
     }
 }
 
