@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 import re
 import sys
 import zipfile
+import zlib
 
 TOOL = "check_archive_integrity"
 SCHEMA_VERSION = 1
@@ -63,11 +64,15 @@ def main():
     actual_hash = sha256_file(args.zip)
     entries = []
     testzip_result = None
+    crc_error = None
     zip_error = None
     try:
         with zipfile.ZipFile(args.zip) as archive:
             entries = archive.infolist()
-            testzip_result = archive.testzip()
+            try:
+                testzip_result = archive.testzip()
+            except (zipfile.BadZipFile, zlib.error) as exc:
+                crc_error = str(exc)
     except (OSError, zipfile.BadZipFile, NotImplementedError, RuntimeError) as exc:
         zip_error = str(exc)
 
@@ -84,8 +89,8 @@ def main():
         name_counts = Counter(info.filename for info in entries)
         duplicates = sorted(name for name, count in name_counts.items() if count > 1)
         ok &= add(checks, "no-duplicate-exact-names", not duplicates, "no duplicate exact central-directory names" if not duplicates else "duplicate exact names: " + "; ".join(duplicates[:20]))
-        crc_ok = testzip_result is None
-        detail = "all compressed members pass CRC/decompression validation" if crc_ok else f"first corrupt member: {testzip_result}"
+        crc_ok = testzip_result is None and crc_error is None
+        detail = "all compressed members pass CRC/decompression validation" if crc_ok else (f"member decompression error: {crc_error}" if crc_error else f"first corrupt member: {testzip_result}")
         ok &= add(checks, "payload-crc", crc_ok, detail)
     if args.expected_sha256:
         expected = args.expected_sha256.lower()
