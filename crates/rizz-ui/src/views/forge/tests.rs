@@ -507,6 +507,44 @@ fn mod_page_shows_live_source_destinations() {
 }
 
 #[test]
+fn mod_page_keeps_gate_preview_when_rate_pattern_hides_waveform() {
+    let mut draft = fixture();
+    draft.set_plain("lfo1.delay", 0.5).unwrap();
+    let steps: Vec<_> = ["1/4", "1/8"]
+        .iter()
+        .map(|rate| json!({"length":"1/2","rate":rate}))
+        .collect();
+    draft
+        .pattern("lfo1.pattern", Some(json!({"mode":"reset","steps":steps})))
+        .unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(1120., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Mod,
+                    ..Editor::default()
+                },
+                draft,
+            ),
+        );
+    h.run_steps(4);
+    assert_eq!(
+        h.query_all_by_label("lfo1 delay and fade preview").count(),
+        1
+    );
+    assert!(
+        h.query_all_by_label("Rate pattern active — fixed musical preview hidden")
+            .count()
+            > 0
+    );
+}
+
+#[test]
 fn instrument_columns_keep_scalar_captions_visible_at_narrow_width() {
     let waveform = [0., 1., -1., 0.];
     let mut h = Harness::builder()

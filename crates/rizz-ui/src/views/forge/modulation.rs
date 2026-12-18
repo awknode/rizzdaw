@@ -51,19 +51,19 @@ impl Editor {
                         &format!("{prefix} waveform preview"),
                         "Canonical modulation waveform preview at 120 BPM, limited to eight cycles for fast rates.",
                     );
-                    if shape.has_gate_motion()
-                        && let Some(gate) = shape.gate(128)
-                    {
-                        describe(
-                            plot_positive(ui, &gate, 18., LILAC),
-                            &format!("{prefix} delay and fade preview"),
-                            "Canonical modulation activation depth, including delay and fade.",
-                        );
-                    }
                 } else {
                     ui.colored_label(
                         theme::TEXT_DIM,
                         "Rate pattern active — fixed musical preview hidden",
+                    );
+                }
+                if shape.has_gate_motion()
+                    && let Some(gate) = shape.gate(128)
+                {
+                    describe(
+                        plot_positive(ui, &gate, 18., LILAC),
+                        &format!("{prefix} delay and fade preview"),
+                        "Canonical modulation activation depth, including delay and fade.",
                     );
                 }
             }
