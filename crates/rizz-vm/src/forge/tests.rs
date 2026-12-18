@@ -539,6 +539,26 @@ fn wheel_step(
 }
 
 #[test]
+fn continuous_scalar_noop_preserves_integer_bound_representation() {
+    for (wire, position) in [(json!(0), 0.), (json!(1), 1.)] {
+        let opening = json!({"version":1,"set":{"osc1.pos":wire}});
+        let mut d = Draft::new(target(), opening.clone()).unwrap();
+        let revision = d.edit_revision();
+        let mut tx = control::ScalarTransaction::begin(&d, "osc1.pos").unwrap();
+        assert!(
+            !tx.change(&mut d, control::Gesture::SetPosition(position))
+                .unwrap()
+        );
+        assert_eq!(
+            tx.commit(&mut d).unwrap(),
+            control::ScalarGestureEnd::Commit { changed: false }
+        );
+        assert_eq!(d.patch(), &opening);
+        assert_eq!(d.edit_revision(), revision);
+    }
+}
+
+#[test]
 fn discrete_wheel_accumulator_spans_independent_transactions() {
     let mut d = Draft::new(target(), json!({"version":1,"set":{"osc1.unison":4}})).unwrap();
     let mut accumulator = control::DiscreteStepAccumulator::default();

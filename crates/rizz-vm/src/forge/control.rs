@@ -562,7 +562,9 @@ impl ScalarControl {
     /// whether the wire value changed.
     pub fn apply(&self, draft: &mut Draft, gesture: Gesture) -> Result<bool, String> {
         let next = self.change(gesture)?;
-        if next == self.value {
+        if next == self.value
+            || position(self.descriptor, &next) == position(self.descriptor, &self.value)
+        {
             return Ok(false);
         }
         draft.set(self.key(), next)?;
