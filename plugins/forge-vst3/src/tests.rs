@@ -494,6 +494,44 @@ fn editor_native_all_stable_scalar_ids_have_balanced_commit_and_cancel_gestures(
 }
 
 #[test]
+fn editor_views_have_independent_scalar_gesture_lifetimes() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view1 = recording_editor(&plugin);
+        let view2 = recording_editor(&plugin);
+        let view1_ptr = view1.to_com_ptr::<IPlugView>().unwrap();
+        let view2_ptr = view2.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        let parent_handle = parent.handle() as *mut c_void;
+        assert_eq!(
+            view1_ptr.attached(parent_handle, editor_platform()),
+            kResultOk
+        );
+        assert_eq!(
+            view2_ptr.attached(parent_handle, editor_platform()),
+            kResultOk
+        );
+
+        let osc = param_index(ID_OSC1_POS).unwrap();
+        let cutoff = param_index(ID_FILTER1_CUTOFF).unwrap();
+        assert_eq!(view1.begin_scalar("osc1.pos"), kResultOk);
+        assert_eq!(view2.begin_scalar("filter1.cutoff"), kResultOk);
+        assert_eq!(view1.change_scalar(0.62), kResultOk);
+        assert_eq!(view2.change_scalar(0.7), kResultOk);
+        assert_eq!(view2_ptr.removed(), kResultOk);
+        assert_eq!(view1.commit_scalar(), kResultOk);
+        assert!((plugin.value(osc) - 0.62).abs() < 1e-12);
+        assert!((plugin.value(cutoff) - 0.7).abs() < 1e-12);
+        assert_eq!(view1_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn editor_shared_plain_and_type_inputs_use_canonical_log_conversion() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());

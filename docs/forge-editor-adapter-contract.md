@@ -252,7 +252,8 @@ loading libX11 at runtime so headless or non-X11 installations can still load
 the audio plugin. The harness verifies
 production view creation, platform support reporting, real native child
 parenting, XEmbed registration, native resize geometry, detach destruction,
-re-open, UI-thread confinement, parent-first destruction robustness and
+re-open, UI-thread confinement, parent-first destruction robustness,
+independent scalar-gesture lifetime for simultaneous views and
 close-without-writeback for open scalar gestures. This is
 native attachment/lifecycle evidence only. The shell is not the shared visual
 editor: it has no final control layout, drawing, focus traversal, accessibility

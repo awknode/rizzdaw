@@ -16,7 +16,7 @@ use std::{
     ffi::c_void,
     ptr::null_mut,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         atomic::{
             AtomicBool, AtomicU32, AtomicU64,
             Ordering::{Acquire, Relaxed, Release, SeqCst},
@@ -122,9 +122,10 @@ struct Plugin {
     host_values: Arc<[AtomicU64; PARAM_COUNT]>,
     host_write_sequences: Arc<[AtomicU64; PARAM_COUNT]>,
     host_write_active: Arc<[AtomicU64; PARAM_COUNT]>,
-    // Consumer-owned headless scalar adapter state. It is control/UI-thread
-    // only and is closed during teardown before the component handler drops.
-    scalar_adapter: Arc<Mutex<scalar::HeadlessScalarAdapter>>,
+    // Consumer-owned headless scalar adapter state, one adapter per editor
+    // view. These adapters are control/UI-thread only and are closed during
+    // teardown before the component handler drops.
+    scalar_adapters: Mutex<Vec<Weak<Mutex<scalar::HeadlessScalarAdapter>>>>,
     // Host-neutral audio-owned generation exchange. VST3 host process calls
     // are serialized; control hands off fully prepared replacements only.
     exchange: Arc<GenerationExchange>,
@@ -414,16 +415,6 @@ impl Plugin {
         }));
         let host_write_sequences = Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
         let host_write_active = Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
-        let scalar_adapter = Arc::new(Mutex::new(scalar::HeadlessScalarAdapter::new(
-            HostGestureChannel {
-                control: control.clone(),
-                component_handler: component_handler.clone(),
-                param_revisions: param_revisions.clone(),
-                host_values: host_values.clone(),
-                host_write_sequences: host_write_sequences.clone(),
-                host_write_active: host_write_active.clone(),
-            },
-        )));
         let exchange = Arc::new(GenerationExchange::new(Generation::with_bank(bank)));
         let structural_sequence = Arc::new(AtomicU64::new(0));
         let structural_published = Arc::new(AtomicU64::new(0));
@@ -461,7 +452,7 @@ impl Plugin {
             host_values,
             host_write_sequences,
             host_write_active,
-            scalar_adapter,
+            scalar_adapters: Mutex::new(Vec::new()),
             exchange,
             structural,
             program_request,
@@ -482,7 +473,29 @@ impl Plugin {
     }
 
     fn editor_scalar_adapter(&self) -> Arc<Mutex<scalar::HeadlessScalarAdapter>> {
-        self.scalar_adapter.clone()
+        let adapter = Arc::new(Mutex::new(scalar::HeadlessScalarAdapter::new(
+            self.editor_channel(),
+        )));
+        let mut registered = self.scalar_adapters.lock().unwrap();
+        registered.retain(|adapter| adapter.strong_count() != 0);
+        registered.push(Arc::downgrade(&adapter));
+        adapter
+    }
+
+    fn close_editor_scalar_gestures(&self) {
+        let adapters = {
+            let mut registered = self.scalar_adapters.lock().unwrap();
+            registered.retain(|adapter| adapter.strong_count() != 0);
+            registered
+                .iter()
+                .filter_map(Weak::upgrade)
+                .collect::<Vec<_>>()
+        };
+        for adapter in adapters {
+            if let Ok(mut scalar) = adapter.lock() {
+                let _ = scalar.close_without_writeback();
+            }
+        }
     }
 
     fn editor_channel(&self) -> HostGestureChannel {
@@ -612,6 +625,7 @@ impl Plugin {
 impl Drop for Plugin {
     fn drop(&mut self) {
         self.stop_program_worker();
+        self.close_editor_scalar_gestures();
     }
 }
 
@@ -636,9 +650,7 @@ impl IPluginBaseTrait for Plugin {
     }
     unsafe fn terminate(&self) -> tresult {
         self.stop_program_worker();
-        if let Ok(mut scalar) = self.scalar_adapter.lock() {
-            let _ = scalar.close_without_writeback();
-        }
+        self.close_editor_scalar_gestures();
         *self.component_handler.lock().unwrap() = None;
         let _control = self.control.lock();
         self.reclaim_retired();
