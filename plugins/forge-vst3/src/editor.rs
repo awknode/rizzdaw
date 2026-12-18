@@ -291,10 +291,7 @@ impl IPlugViewTrait for EditorView {
         let performed = if self.ui_thread_error() {
             kResultFalse
         } else {
-            self.scalar
-                .lock()
-                .unwrap()
-                .step(f64::from(distance.signum()))
+            self.scalar.lock().unwrap().step(f64::from(distance))
         };
         let committed = self.commit_osc1_pos();
         if performed == kResultOk {

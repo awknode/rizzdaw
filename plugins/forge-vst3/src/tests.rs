@@ -545,6 +545,31 @@ fn editor_shared_plain_and_type_inputs_use_canonical_log_conversion() {
 }
 
 #[test]
+fn editor_wheel_uses_canonical_fractional_step_input() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let index = param_index(ID_OSC1_POS).unwrap();
+        assert_eq!(plugin.host_perform_edit(index, 0.25), kResultOk);
+        recorder.0.borrow_mut().clear();
+
+        assert_eq!(view_ptr.onWheel(0.5), kResultOk);
+        assert!((plugin.value(index) - 0.255).abs() < 1e-12);
+        assert_eq!(view_ptr.onWheel(-0.25), kResultOk);
+        assert!((plugin.value(index) - 0.2525).abs() < 1e-12);
+        assert_eq!(view_ptr.onWheel(0.), kResultFalse);
+        assert_eq!(view_ptr.onWheel(f32::NAN), kResultFalse);
+        assert!((plugin.value(index) - 0.2525).abs() < 1e-12);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn editor_teardown_closes_open_scalar_gesture_without_writeback() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
