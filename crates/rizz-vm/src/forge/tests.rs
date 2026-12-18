@@ -970,6 +970,12 @@ fn accessibility_vectors_cover_fallback_labels_focus_order_and_typed_entries() {
         report.focus_contract.section_order,
         "ControlSection::ALL ascending"
     );
+    assert!(
+        report
+            .action_contract
+            .range_value
+            .contains("normalized wire position")
+    );
 
     let position = report
         .controls

@@ -752,6 +752,16 @@ pub struct AccessibilityFocusContract {
     pub host_owned: &'static [&'static str],
 }
 
+/// Canonical assistive-technology action semantics. Platform bridge exposure
+/// remains host-owned, but the value domain and mutation behavior are shared.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AccessibilityActionContract {
+    pub range_value: &'static str,
+    pub increment_decrement: &'static str,
+    pub exact_entry: &'static str,
+    pub reset: &'static str,
+}
+
 /// Machine-readable accessibility evidence shared by consumer probes.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct AccessibilityVectorReport {
@@ -759,6 +769,7 @@ pub struct AccessibilityVectorReport {
     pub controls: Vec<AccessibilityControlVector>,
     pub typed_entry_vectors: Vec<&'static str>,
     pub focus_contract: AccessibilityFocusContract,
+    pub action_contract: AccessibilityActionContract,
     pub patch_fixture: &'static str,
 }
 
@@ -891,6 +902,24 @@ pub fn validate_accessibility_vectors(target: Target) -> Result<AccessibilityVec
                 "screen-reader/braille bridge implementation",
                 "responsive visual layout and hit testing",
             ],
+        },
+        action_contract: AccessibilityActionContract {
+            range_value: concat!(
+                "programmatic SetValue uses normalized wire position 0..=1; ",
+                "readout carries the physical or exact discrete value"
+            ),
+            increment_decrement: concat!(
+                "Increment/Decrement move by normalized_step; continuous fine input uses ",
+                "FINE_STEP_RATIO while discrete controls move one item"
+            ),
+            exact_entry: concat!(
+                "typed entry uses canonical physical units or exact discrete labels; ",
+                "malformed input is non-mutating and retryable"
+            ),
+            reset: concat!(
+                "reset uses the descriptor default through the same scalar ",
+                "transaction semantics"
+            ),
         },
         patch_fixture: concat!(
             "canonical empty scalar patch plus occupied slot 1 ",
