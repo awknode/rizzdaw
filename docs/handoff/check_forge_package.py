@@ -120,7 +120,7 @@ def validate_zip(zip_path, expected_revision, checks):
             size = row.get("bytes")
             architecture = row.get("architecture")
             expected_bundle = None
-            if platform in MODULE_NAMES and architecture in ARCHITECTURES.get(platform, set()):
+            if platform in MODULE_NAMES and isinstance(architecture, str) and architecture in ARCHITECTURES.get(platform, set()):
                 expected_bundle = f"Contents/{architecture}-{OS_SUFFIXES[platform]}/{MODULE_NAMES[platform]}"
             if (platform not in MODULE_NAMES or not isinstance(bundle_path, str)
                     or bundle_path.startswith("/") or ".." in Path(bundle_path).parts

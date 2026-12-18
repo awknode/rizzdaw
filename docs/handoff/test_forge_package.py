@@ -34,13 +34,16 @@ def status(checks, code):
 def make_zip(path, mutate=None):
     module_bytes = b"synthetic module payload"
     bundle = "Contents/x86_64-linux/Forge.so"
+    architecture = "x86_64"
     if mutate == "wrong-platform-row":
         bundle = "Contents/x86_64-win/Forge.vst3"
+    if mutate == "invalid-architecture-type":
+        architecture = ["x86_64"]
     manifest = {
         "source_commit": REV,
         "vst3_class_id": module.CLASS_ID,
         "modules": {"linux": {
-            "architecture": "x86_64",
+            "architecture": architecture,
             "bundle_path": bundle,
             "sha256": sha(module_bytes),
             "bytes": len(module_bytes),
@@ -133,6 +136,10 @@ def main():
         make_zip(notice, "missing-exact-vst3-notice")
         expect("suffixed-vst3-notice-rejected", status(validate_zip(notice), "forge-required-notices") == "failed")
 
+        bad_arch = tmp / "bad-architecture.zip"
+        make_zip(bad_arch, "invalid-architecture-type")
+        expect("invalid-architecture-type-rejected", status(validate_zip(bad_arch), "forge-module-manifest-rows") == "failed")
+
         corrupt = tmp / "corrupt.zip"
         make_zip(corrupt)
         raw = bytearray(corrupt.read_bytes())
@@ -176,7 +183,7 @@ def main():
             capture_output=True,
         )
         expect("json-input-overwrite-refused", result.returncode == 2 and good_zip.read_bytes() == before)
-    print("forge-package fixtures: 10 passed")
+    print("forge-package fixtures: 11 passed")
     return 0
 
 
