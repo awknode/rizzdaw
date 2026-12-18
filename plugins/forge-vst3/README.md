@@ -106,10 +106,14 @@ execution from the environment variables. The Steinberg validator path is the
 two Carla variables are set, the report also records third-party host discovery
 metadata and a five-second Carla single-plugin dummy-engine activation smoke;
 Carla evidence is host smoke coverage, not full DAW session validation. Setting
-`FORGE_CARLA_EDITOR_INPUT=1` in an interactive X11 session additionally runs
+`FORGE_CARLA_EDITOR_INPUT=1` additionally runs
 `scripts/carla-editor-input.py`, which verifies exact host-mediated wheel
 movement in Carla-saved VST3 state and records the current keyboard-delivery
 negative/positive result without treating keyboard nondelivery as coverage.
+The Linux harness isolates Carla on a private Xvfb display and keeps a live
+atom-priming client for standard window-manager atoms that Carla/JUCE expects;
+the input events remain synthetic XTEST injections into the real host/editor,
+not user interaction.
 When
 `FORGE_REAPER` points at a locally authorized REAPER Linux installation or
 evaluation executable, `scripts/reaper-smoke.sh` additionally instantiates the

@@ -259,6 +259,140 @@ fn native_window_test_guard() -> std::sync::MutexGuard<'static, ()> {
     SERIAL.lock().unwrap_or_else(|error| error.into_inner())
 }
 
+#[cfg(target_os = "linux")]
+struct PrivateXvfb {
+    server: std::process::Child,
+    atom_primer: std::process::Child,
+    display: String,
+}
+
+#[cfg(target_os = "linux")]
+impl PrivateXvfb {
+    fn start() -> Option<Self> {
+        for server_number in 120..200 {
+            let display = format!(":{server_number}");
+            let lock = std::path::PathBuf::from(format!("/tmp/.X{server_number}-lock"));
+            let socket = std::path::PathBuf::from(format!("/tmp/.X11-unix/X{server_number}"));
+            if lock.exists() || socket.exists() {
+                continue;
+            }
+            let mut server = match std::process::Command::new("Xvfb")
+                .arg(&display)
+                .args(["-screen", "0", "1280x1024x24", "-nolisten", "tcp"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+            {
+                Ok(child) => child,
+                Err(_) => return None,
+            };
+            let mut ready = false;
+            for _ in 0..200 {
+                if socket.exists()
+                    && std::process::Command::new("xset")
+                        .arg("q")
+                        .env("DISPLAY", &display)
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status()
+                        .is_ok_and(|status| status.success())
+                {
+                    ready = true;
+                    break;
+                }
+                match server.try_wait() {
+                    Ok(Some(_)) | Err(_) => break,
+                    Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+                }
+            }
+            if ready && let Some(atom_primer) = Self::spawn_atom_primer(&display, server_number) {
+                return Some(Self {
+                    server,
+                    atom_primer,
+                    display,
+                });
+            }
+            let _ = server.kill();
+            let _ = server.wait();
+        }
+        None
+    }
+
+    fn spawn_atom_primer(display: &str, server_number: i32) -> Option<std::process::Child> {
+        const SCRIPT: &str = r#"
+import ctypes
+import pathlib
+import sys
+import time
+
+lib = ctypes.CDLL('libX11.so')
+lib.XOpenDisplay.argtypes = [ctypes.c_char_p]
+lib.XOpenDisplay.restype = ctypes.c_void_p
+lib.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+lib.XInternAtom.restype = ctypes.c_ulong
+lib.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+display = lib.XOpenDisplay(sys.argv[1].encode())
+if not display:
+    raise SystemExit(2)
+atoms = [
+    'WM_STATE', 'WM_PROTOCOLS', 'WM_TAKE_FOCUS', 'WM_DELETE_WINDOW',
+    '_NET_WM_PING', '_NET_WM_WINDOW_TYPE', '_NET_WM_WINDOW_TYPE_NORMAL',
+    '_NET_WM_WINDOW_TYPE_DIALOG', '_NET_WM_WINDOW_TYPE_UTILITY',
+    '_NET_WM_WINDOW_TYPE_COMBO', '_NET_WM_WINDOW_TYPE_TOOLTIP',
+    '_NET_WM_STATE', '_NET_WM_STATE_HIDDEN', '_NET_WM_STATE_FULLSCREEN',
+    '_NET_WM_STATE_MAXIMIZED_HORZ', '_NET_WM_STATE_MAXIMIZED_VERT',
+    '_NET_WM_ALLOWED_ACTIONS', '_NET_WM_MOVERESIZE', '_NET_FRAME_EXTENTS',
+    '_NET_WORKAREA', '_MOTIF_WM_HINTS', '_WIN_HINTS', 'KWM_WIN_DECORATION',
+    '_KDE_NET_WM_WINDOW_TYPE_OVERRIDE',
+]
+for atom in atoms:
+    lib.XInternAtom(display, atom.encode(), 0)
+lib.XSync(display, 0)
+pathlib.Path(sys.argv[2]).write_text('ready')
+while True:
+    time.sleep(3600)
+"#;
+        let ready_file = std::env::temp_dir().join(format!(
+            "forge-xvfb-atom-primer-{}-{server_number}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&ready_file);
+        let mut primer = std::process::Command::new("python3")
+            .arg("-c")
+            .arg(SCRIPT)
+            .arg(display)
+            .arg(&ready_file)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .ok()?;
+        for _ in 0..200 {
+            if ready_file.exists() {
+                let _ = std::fs::remove_file(&ready_file);
+                return Some(primer);
+            }
+            match primer.try_wait() {
+                Ok(Some(_)) | Err(_) => break,
+                Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            }
+        }
+        let _ = primer.kill();
+        let _ = primer.wait();
+        let _ = std::fs::remove_file(&ready_file);
+        None
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for PrivateXvfb {
+    fn drop(&mut self) {
+        let _ = self.atom_primer.kill();
+        let _ = self.atom_primer.wait();
+        let _ = self.server.kill();
+        let _ = self.server.wait();
+    }
+}
+
 #[test]
 fn editor_content_scale_uses_shared_logical_geometry_before_frame() {
     unsafe {
@@ -4331,11 +4465,14 @@ fn run_carla_discovery_validation() -> (serde_json::Value, bool, String) {
     let output_dir = nested_cargo_target_dir().join("carla");
     std::fs::create_dir_all(&output_dir).unwrap();
     let output_file = output_dir.join("forge-carla-discovery.log");
-    let output = std::process::Command::new(&exe)
-        .args(["vst3"])
-        .arg(&bundle)
-        .output()
-        .expect("run Carla discovery");
+    let xvfb = PrivateXvfb::start();
+    let xvfb_display = xvfb.as_ref().map(|server| server.display.clone());
+    let mut command = std::process::Command::new(&exe);
+    command.args(["vst3"]).arg(&bundle);
+    if let Some(display) = &xvfb_display {
+        command.env("DISPLAY", display);
+    }
+    let output = command.output().expect("run Carla discovery");
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     std::fs::write(&output_file, format!("{stdout}\n{stderr}")).unwrap();
@@ -4402,15 +4539,20 @@ fn run_carla_single_smoke() -> (serde_json::Value, bool, String) {
     std::fs::create_dir_all(&output_dir).unwrap();
     let output_file = output_dir.join("forge-carla-single-smoke.log");
     let client_name = format!("forge-smoke-{}", std::process::id());
-    let mut child = std::process::Command::new(&exe)
+    let xvfb = PrivateXvfb::start();
+    let xvfb_display = xvfb.as_ref().map(|server| server.display.clone());
+    let mut command = std::process::Command::new(&exe);
+    command
         .args(["vst3"])
         .arg(&bundle)
         .env("CARLA_BRIDGE_DUMMY", "1")
         .env("CARLA_CLIENT_NAME", &client_name)
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("spawn Carla single-plugin host");
+        .stderr(std::process::Stdio::piped());
+    if let Some(display) = &xvfb_display {
+        command.env("DISPLAY", display);
+    }
+    let mut child = command.spawn().expect("spawn Carla single-plugin host");
     std::thread::sleep(Duration::from_secs(5));
     let terminated_after_smoke = match child.try_wait() {
         Ok(None) => {
@@ -4456,6 +4598,7 @@ fn run_carla_single_smoke() -> (serde_json::Value, bool, String) {
         "validated_binary": binary.to_string_lossy(),
         "validated_binary_len": binary_bytes.len(),
         "validated_binary_fnv1a64": byte_fingerprint(&binary_bytes),
+        "private_xvfb_display": xvfb_display,
         "log_file": output_file.to_string_lossy()
     });
     (
@@ -4608,14 +4751,21 @@ fn run_carla_editor_input_validation() -> (serde_json::Value, bool, String) {
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("scripts")
         .join("carla-editor-input.py");
-    let output = std::process::Command::new("python3")
+    let xvfb = PrivateXvfb::start();
+    let xvfb_display = xvfb.as_ref().map(|server| server.display.clone());
+    let mut command = std::process::Command::new("python3");
+    command
         .arg(script)
         .arg("--carla")
         .arg(&exe)
         .arg("--bundle")
         .arg(&bundle)
         .arg("--output")
-        .arg(&output_file)
+        .arg(&output_file);
+    if let Some(display) = &xvfb_display {
+        command.env("DISPLAY", display);
+    }
+    let output = command
         .output()
         .expect("run Carla interactive editor-input harness");
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -4673,6 +4823,12 @@ fn run_carla_editor_input_validation() -> (serde_json::Value, bool, String) {
             serde_json::Value::String(output_file.to_string_lossy().into_owned()),
         );
         object.insert("host_saved_state_restore".into(), host_state_restore);
+        object.insert(
+            "private_xvfb_display".into(),
+            xvfb_display
+                .map(serde_json::Value::String)
+                .unwrap_or(serde_json::Value::Null),
+        );
     }
     if let Ok(serialized) = serde_json::to_vec_pretty(&evidence) {
         let _ = std::fs::write(&output_file, serialized);

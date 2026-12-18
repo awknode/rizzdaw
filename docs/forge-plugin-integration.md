@@ -616,10 +616,14 @@ parity report executes each configured validator/host probe and records the
 observed exit status, markers, bundle path and binary fingerprint. Without that
 configuration entries are explicitly `filtered/not_run`. Compiled harness
 entries are marked as compiled coverage rather than independent host evidence.
-When `FORGE_CARLA_EDITOR_INPUT=1` is also set in an interactive X11 session,
-`scripts/carla-editor-input.py` opens the visible Carla single-plugin VST3 host,
-sends synthetic X11 XTEST wheel events to the real plugin editor window and
-uses Carla's own SIGUSR1 `.carxs` state save to verify host-observed state. The
+When `FORGE_CARLA_EDITOR_INPUT=1` is also set, the Linux test harness opens
+the visible Carla single-plugin VST3 host on a private Xvfb display. Because a
+bare Xvfb server has no window-manager-created atoms, the harness keeps a live
+atom-priming client for the standard window-manager atoms Carla/JUCE queries;
+this emulates only display-server baseline state and does not synthesize host
+plug-in callbacks. `scripts/carla-editor-input.py` then sends synthetic X11
+XTEST wheel events to the real plugin editor window and uses Carla's own
+SIGUSR1 `.carxs` state save to verify host-observed state. The
 required positive evidence is exact canonical `osc1.pos` movement by two Carla
 wheel deltas followed by exact partial reversal, with every non-target parameter
 unchanged and matching component/controller state. The harness also writes the

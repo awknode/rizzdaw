@@ -193,7 +193,7 @@ closed:
   XEmbed `XEMBED_REQUEST_FOCUS` client message also produced no parameter
   movement. Carla Linux does deliver host-mediated wheel input: the interactive
   harness observes exact canonical `osc1.pos` movement in Carla-saved VST3
-  state after synthetic X11 wheel events. Carla/JUCE still does not deliver the
+  state after synthetic X11 wheel events on a private atom-primed Xvfb display. Carla/JUCE still does not deliver the
   probed Up arrow as a host `IPlugView` keyboard callback, so real-host
   interactive keyboard input, simultaneous visual gestures and editor-gesture
   versus host-automation cancellation remain unevidenced even though the
