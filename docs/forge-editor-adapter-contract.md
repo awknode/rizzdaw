@@ -214,7 +214,15 @@ self-contained patch JSON plus the exact stable host parameter values.
 The plugin owns `IPlugView` implementation and host window integration. The
 shared editor supplies content size/preferences and drawing/input behavior;
 the plugin adapter owns parenting, platform window handles, resize negotiation
-and DPI scale. Initial target embedding surfaces:
+and DPI scale. The canonical host-neutral embedding preference is
+`rizz-vm::forge::embedding::EMBEDDING_PREFERENCE`: preferred logical size
+`1280x720`, minimum logical size `420x280`, resizable and no fixed aspect
+ratio. `effective_scale_factor` is the canonical host-advisory scale rule,
+with fallback `1.0` when scale negotiation is missing or malformed. The VST3
+adapter translates those logical extents to final integer physical `ViewRect`
+values, owns constraint clamping/native resize and exposes
+`IPlugViewContentScaleSupport`; scale changes are published to the host through
+`IPlugFrame::resizeView` when a frame is present. Initial target embedding surfaces:
 
 - Windows: `HWND`
 - Linux: X11 window parent where supported by the host
@@ -236,7 +244,7 @@ re-open, UI-thread confinement, parent-first destruction robustness and
 close-without-writeback for open scalar gestures. This is
 native attachment/lifecycle evidence only. The shell is not the shared visual
 editor: it has no final control layout, drawing, focus traversal, accessibility
-or DPI behavior, and Interface still owns reusable visuals.
+or DPI-aware visual content, and Interface still owns reusable visuals.
 
 ## Threading and real-time rules
 
@@ -344,7 +352,12 @@ Required cases:
 18. distinct host values injected at every mirror-repair probe (`.4/.5/.6/.7`)
     exhaust the bounded retry without storing the fourth old mirror over the
     newest value; final bank, next transaction snapshot and rendered audio use
-    `.7`.
+    `.7`;
+19. content-scale negotiation uses the shared logical embedding preference,
+    falls back to scale `1.0` for missing/malformed host scale, preserves
+    logical size across scale changes, notifies `IPlugFrame::resizeView` with
+    the actual view pointer and scales native child geometry when no frame is
+    available.
 
 Visual embedding acceptance remains separate: pointer/keyboard access, reverse
 and forward traversal, Enter activation, resize, clipping, focus and DPI in a
@@ -353,8 +366,9 @@ named host on each supported OS.
 ## Current gaps
 
 - Production `IPlugView` exposure now provides the minimal native shell
-  described above. Wayland, macOS `NSView`, host focus/keyboard traversal,
-  clipping, DPI scaling and visual content remain open.
+  described above, including VST3 content-scale negotiation against the shared
+  logical embedding contract. Wayland, macOS `NSView`, host focus/keyboard
+  traversal, clipping and final visual content remain open.
 - The production headless adapter consumes `rizz-vm` `ScalarTransaction`
   directly from the pinned Interface VM tree. Its normal dependency chain
   introduces no GUI framework, Rune, egui or desktop application dependency.
@@ -364,5 +378,5 @@ named host on each supported OS.
   host-backed scalars and covered by the native shell/scalar harness, but no
   final shared visual control is wired to it yet.
 - Preset browser UI, structural patch editing UX, visual modulation telemetry,
-  accessibility and DPI behavior belong to the shared editor milestone. Structural
-  editing also requires the explicit baseline/overlay publication decision above.
+  accessibility and DPI-aware visual content belong to the shared editor milestone.
+  Structural editing also requires the explicit baseline/overlay publication decision above.

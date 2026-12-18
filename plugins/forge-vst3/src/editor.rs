@@ -1,20 +1,33 @@
 use super::*;
 use crate::{controller::same_c_string, native_view::NativeWindow, scalar::HeadlessScalarAdapter};
+use rizz_vm::forge::embedding::{
+    EMBEDDING_PREFERENCE, FALLBACK_SCALE_FACTOR, effective_scale_factor,
+};
 use std::thread::ThreadId;
 
-const DEFAULT_WIDTH: i32 = 640;
-const DEFAULT_HEIGHT: i32 = 360;
-const MIN_WIDTH: i32 = 320;
-const MIN_HEIGHT: i32 = 180;
 const MAX_WIDTH: i32 = 4096;
 const MAX_HEIGHT: i32 = 4096;
 
+fn scaled_extent(logical: f32, scale: f32, maximum: i32) -> i32 {
+    (logical * scale).round().clamp(1., maximum as f32) as i32
+}
+
+fn minimum_scaled_extent(logical_minimum: f32, scale: f32, maximum: i32) -> i32 {
+    let scaled = logical_minimum * scale;
+    if scaled >= maximum as f32 {
+        maximum
+    } else {
+        scaled.ceil().max(1.) as i32
+    }
+}
+
 fn default_rect() -> ViewRect {
+    let preferred = EMBEDDING_PREFERENCE.preferred_logical_size;
     ViewRect {
         left: 0,
         top: 0,
-        right: DEFAULT_WIDTH,
-        bottom: DEFAULT_HEIGHT,
+        right: scaled_extent(preferred.width, FALLBACK_SCALE_FACTOR, MAX_WIDTH),
+        bottom: scaled_extent(preferred.height, FALLBACK_SCALE_FACTOR, MAX_HEIGHT),
     }
 }
 
@@ -24,6 +37,8 @@ struct EditorViewState {
     native: Option<NativeWindow>,
     frame: Option<ComPtr<IPlugFrame>>,
     size: ViewRect,
+    scale_factor: f32,
+    view: usize,
 }
 
 /// Minimal native editor shell. It owns platform attachment, lifetime,
@@ -46,8 +61,14 @@ impl EditorView {
                 native: None,
                 frame: None,
                 size: default_rect(),
+                scale_factor: FALLBACK_SCALE_FACTOR,
+                view: 0,
             }),
         }
+    }
+
+    pub(crate) fn set_view_ptr(&self, view: *mut IPlugView) {
+        self.state.lock().unwrap().view = view as usize;
     }
 
     fn on_ui_thread(&self) -> bool {
@@ -172,7 +193,43 @@ impl EditorView {
 }
 
 impl Class for EditorView {
-    type Interfaces = (IPlugView,);
+    type Interfaces = (IPlugView, IPlugViewContentScaleSupport);
+}
+
+impl IPlugViewContentScaleSupportTrait for EditorView {
+    unsafe fn setContentScaleFactor(&self, factor: f32) -> tresult {
+        if self.ui_thread_error() {
+            return kResultFalse;
+        }
+        let scale = effective_scale_factor(Some(factor));
+        let (frame, view, mut rect) = {
+            let mut state = self.state.lock().unwrap();
+            if state.scale_factor == scale {
+                return kResultOk;
+            }
+            let old_scale = state.scale_factor;
+            let logical_width = (state.size.right - state.size.left) as f32 / old_scale;
+            let logical_height = (state.size.bottom - state.size.top) as f32 / old_scale;
+            let width = scaled_extent(logical_width, scale, MAX_WIDTH);
+            let height = scaled_extent(logical_height, scale, MAX_HEIGHT);
+            state.scale_factor = scale;
+            state.size.right = state.size.left + width;
+            state.size.bottom = state.size.top + height;
+            let rect = state.size;
+            if state.frame.is_none()
+                && let Some(native) = state.native.as_ref()
+            {
+                native.resize(width as u32, height as u32);
+            }
+            (state.frame.clone(), state.view, rect)
+        };
+        if let Some(frame) = frame
+            && view != 0
+        {
+            let _ = unsafe { frame.resizeView(view as *mut IPlugView, &mut rect) };
+        }
+        kResultOk
+    }
 }
 
 impl IPlugViewTrait for EditorView {
@@ -301,7 +358,7 @@ impl IPlugViewTrait for EditorView {
     }
 
     unsafe fn canResize(&self) -> tresult {
-        if self.on_ui_thread() {
+        if self.on_ui_thread() && EMBEDDING_PREFERENCE.resizable {
             kResultOk
         } else {
             kResultFalse
@@ -313,8 +370,12 @@ impl IPlugViewTrait for EditorView {
             return kResultFalse;
         }
         let rect = unsafe { &mut *rect };
-        let width = (rect.right - rect.left).clamp(MIN_WIDTH, MAX_WIDTH);
-        let height = (rect.bottom - rect.top).clamp(MIN_HEIGHT, MAX_HEIGHT);
+        let scale = self.state.lock().unwrap().scale_factor;
+        let minimum = EMBEDDING_PREFERENCE.minimum_logical_size;
+        let min_width = minimum_scaled_extent(minimum.width, scale, MAX_WIDTH);
+        let min_height = minimum_scaled_extent(minimum.height, scale, MAX_HEIGHT);
+        let width = (rect.right - rect.left).clamp(min_width, MAX_WIDTH);
+        let height = (rect.bottom - rect.top).clamp(min_height, MAX_HEIGHT);
         rect.right = rect.left + width;
         rect.bottom = rect.top + height;
         kResultOk

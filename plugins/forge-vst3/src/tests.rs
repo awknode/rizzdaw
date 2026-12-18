@@ -137,6 +137,41 @@ impl IComponentHandlerTrait for RecordingComponentHandler {
     }
 }
 
+type ResizeRequest = (usize, i32, i32, i32, i32);
+
+#[derive(Default)]
+struct RecordingPlugFrame {
+    requests: RefCell<Vec<ResizeRequest>>,
+    acknowledge: Cell<bool>,
+}
+
+impl Class for RecordingPlugFrame {
+    type Interfaces = (IPlugFrame,);
+}
+
+impl IPlugFrameTrait for RecordingPlugFrame {
+    unsafe fn resizeView(&self, view: *mut IPlugView, new_size: *mut ViewRect) -> tresult {
+        if view.is_null() || new_size.is_null() {
+            return kInvalidArgument;
+        }
+        let rect = unsafe { *new_size };
+        self.requests.borrow_mut().push((
+            view as usize,
+            rect.left,
+            rect.top,
+            rect.right,
+            rect.bottom,
+        ));
+        if !self.acknowledge.get() {
+            return kResultOk;
+        }
+        let Some(view) = (unsafe { ComRef::from_raw(view) }) else {
+            return kResultFalse;
+        };
+        unsafe { view.onSize(new_size) }
+    }
+}
+
 #[test]
 fn editor_binding_forwards_osc1_pos_gestures_to_host_handler() {
     unsafe {
@@ -180,7 +215,11 @@ fn editor_binding_forwards_osc1_pos_gestures_to_host_handler() {
 }
 
 fn recording_editor(plugin: &ComWrapper<Plugin>) -> ComWrapper<editor::EditorView> {
-    ComWrapper::new(editor::EditorView::new(plugin.editor_scalar_adapter()))
+    let view = ComWrapper::new(editor::EditorView::new(plugin.editor_scalar_adapter()));
+    if let Some(ptr) = view.to_com_ptr::<IPlugView>() {
+        view.set_view_ptr(ptr.as_ptr());
+    }
+    view
 }
 
 fn editor_platform() -> FIDString {
@@ -201,6 +240,91 @@ fn editor_platform() -> FIDString {
 fn native_test_parent() -> native_view::NativeWindow {
     native_view::NativeWindow::create_test_parent(640, 360)
         .expect("native editor lifecycle tests require a display/window system")
+}
+
+#[test]
+fn editor_content_scale_uses_shared_logical_geometry_before_frame() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let scale = view_ptr
+            .cast::<IPlugViewContentScaleSupport>()
+            .expect("editor must expose VST3 content scale support");
+        let mut size: ViewRect = zeroed();
+
+        assert_eq!(view_ptr.getSize(&mut size), kResultOk);
+        assert_eq!(
+            (size.left, size.top, size.right, size.bottom),
+            (0, 0, 1280, 720)
+        );
+        assert_eq!(scale.setContentScaleFactor(1.5), kResultOk);
+        assert_eq!(view_ptr.getSize(&mut size), kResultOk);
+        assert_eq!((size.right, size.bottom), (1920, 1080));
+
+        let mut constrained = ViewRect {
+            left: 3,
+            top: 4,
+            right: 20,
+            bottom: 9000,
+        };
+        assert_eq!(view_ptr.checkSizeConstraint(&mut constrained), kResultOk);
+        assert_eq!((constrained.right, constrained.bottom), (633, 4100));
+
+        assert_eq!(scale.setContentScaleFactor(0.), kResultOk);
+        assert_eq!(view_ptr.getSize(&mut size), kResultOk);
+        assert_eq!((size.right, size.bottom), (1280, 720));
+        assert_eq!(scale.setContentScaleFactor(f32::NAN), kResultOk);
+        assert_eq!(view_ptr.getSize(&mut size), kResultOk);
+        assert_eq!((size.right, size.bottom), (1280, 720));
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn editor_content_scale_notifies_frame_and_preserves_logical_size() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let scale = view_ptr
+            .cast::<IPlugViewContentScaleSupport>()
+            .expect("editor must expose VST3 content scale support");
+        let frame = ComWrapper::new(RecordingPlugFrame::default());
+        frame.acknowledge.set(true);
+        let frame_ptr = frame.to_com_ptr::<IPlugFrame>().unwrap();
+        assert_eq!(view_ptr.setFrame(frame_ptr.as_ptr()), kResultOk);
+
+        assert_eq!(scale.setContentScaleFactor(2.), kResultOk);
+        assert_eq!(
+            frame.requests.borrow().as_slice(),
+            [(view_ptr.as_ptr() as usize, 0, 0, 2560, 1440),]
+        );
+        let mut size: ViewRect = zeroed();
+        assert_eq!(view_ptr.getSize(&mut size), kResultOk);
+        assert_eq!((size.right, size.bottom), (2560, 1440));
+
+        let mut host_size = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1000,
+            bottom: 600,
+        };
+        assert_eq!(view_ptr.onSize(&mut host_size), kResultOk);
+        assert_eq!(scale.setContentScaleFactor(1.5), kResultOk);
+        assert_eq!(frame.requests.borrow().len(), 2);
+        assert_eq!(
+            frame.requests.borrow()[1],
+            (view_ptr.as_ptr() as usize, 0, 0, 750, 450)
+        );
+
+        assert_eq!(view_ptr.setFrame(null_mut()), kResultOk);
+        assert_eq!(scale.setContentScaleFactor(1.), kResultOk);
+        assert_eq!(frame.requests.borrow().len(), 2);
+        assert_eq!(view_ptr.getSize(&mut size), kResultOk);
+        assert_eq!((size.right, size.bottom), (500, 300));
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
 }
 
 #[test]
@@ -442,7 +566,7 @@ fn editor_native_parent_resize_detach_reopen_and_ui_thread_confinement() {
         let first_native = view.native_handle();
         assert_ne!(first_native, 0);
         assert!(parent.has_child(first_native));
-        assert_eq!(parent.child_size(first_native), Some((640, 360)));
+        assert_eq!(parent.child_size(first_native), Some((1280, 720)));
         #[cfg(all(unix, not(target_os = "macos")))]
         assert_eq!(parent.child_xembed_info(first_native), Some((0, 1)));
 
@@ -450,8 +574,15 @@ fn editor_native_parent_resize_detach_reopen_and_ui_thread_confinement() {
         assert_eq!(view_ptr.getSize(&mut size), kResultOk);
         assert_eq!(
             (size.left, size.top, size.right, size.bottom),
-            (0, 0, 640, 360)
+            (0, 0, 1280, 720)
         );
+        let scale = view_ptr
+            .cast::<IPlugViewContentScaleSupport>()
+            .expect("editor must expose VST3 content scale support");
+        assert_eq!(scale.setContentScaleFactor(1.5), kResultOk);
+        assert_eq!(parent.child_size(first_native), Some((1920, 1080)));
+        assert_eq!(scale.setContentScaleFactor(0.), kResultOk);
+        assert_eq!(parent.child_size(first_native), Some((1280, 720)));
         let mut resized = ViewRect {
             left: 10,
             top: 20,
@@ -479,7 +610,7 @@ fn editor_native_parent_resize_detach_reopen_and_ui_thread_confinement() {
             bottom: 9000,
         };
         assert_eq!(view_ptr.checkSizeConstraint(&mut constrained), kResultOk);
-        assert_eq!((constrained.right, constrained.bottom), (323, 4100));
+        assert_eq!((constrained.right, constrained.bottom), (423, 4100));
         assert_eq!(view_ptr.canResize(), kResultOk);
         assert_eq!(view_ptr.setFrame(null_mut()), kResultOk);
         assert_eq!(view_ptr.removed(), kResultOk);

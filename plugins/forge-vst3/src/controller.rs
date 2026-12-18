@@ -396,9 +396,12 @@ impl IEditControllerTrait for Plugin {
         if name.is_null() || !unsafe { same_c_string(name, ViewType::kEditor) } {
             return null_mut();
         }
-        ComWrapper::new(crate::editor::EditorView::new(self.editor_scalar_adapter()))
-            .to_com_ptr::<IPlugView>()
-            .map_or(null_mut(), ComPtr::into_raw)
+        let view = ComWrapper::new(crate::editor::EditorView::new(self.editor_scalar_adapter()));
+        let Some(ptr) = view.to_com_ptr::<IPlugView>() else {
+            return null_mut();
+        };
+        view.set_view_ptr(ptr.as_ptr());
+        ptr.into_raw()
     }
 }
 
