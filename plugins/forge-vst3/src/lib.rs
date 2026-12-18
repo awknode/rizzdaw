@@ -17,12 +17,14 @@ use std::{
     ptr::null_mut,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed},
     },
 };
 use vst3::{Class, ComPtr, ComRef, ComWrapper, Steinberg::Vst::*, Steinberg::*, uid};
 
 mod controller;
+#[cfg(test)]
+mod editor;
 mod processor;
 
 const AUDIO: i32 = MediaTypes_::kAudio as i32;
@@ -93,9 +95,13 @@ struct Plugin {
     // Control data is mutable only off the audio callback. The mutex is never
     // taken by `process`. It serializes patch preparation with host-visible
     // writes to the newest parameter bank.
-    control: Mutex<ControlState>,
+    control: Arc<Mutex<ControlState>>,
     // Host edit handler is used only by control/UI threads, never by audio.
-    component_handler: Mutex<Option<ComPtr<IComponentHandler>>>,
+    component_handler: Arc<Mutex<Option<ComPtr<IComponentHandler>>>>,
+    // Host-originated replacement/automation revisions. UI-owned gesture
+    // cancellation compares these atomics and never overwrites a superseding
+    // host value; the audio callback only performs atomic increments.
+    param_revisions: Arc<[AtomicU64; PARAM_COUNT]>,
     // Host-neutral audio-owned generation exchange. VST3 host process calls
     // are serialized; control hands off fully prepared replacements only.
     exchange: GenerationExchange,
@@ -104,6 +110,67 @@ struct Plugin {
     active: AtomicBool,
     processing: AtomicBool,
     tail: AtomicU32,
+}
+
+#[derive(Clone)]
+struct HostGestureChannel {
+    control: Arc<Mutex<ControlState>>,
+    component_handler: Arc<Mutex<Option<ComPtr<IComponentHandler>>>>,
+    #[cfg(test)]
+    param_revisions: Arc<[AtomicU64; PARAM_COUNT]>,
+}
+
+impl HostGestureChannel {
+    fn begin_edit(&self, index: usize) -> tresult {
+        if index >= PARAM_COUNT {
+            return kInvalidArgument;
+        }
+        let handler = self.component_handler.lock().unwrap().clone();
+        handler.as_ref().map_or(kResultFalse, |handler| unsafe {
+            handler.beginEdit(PARAM_IDS[index])
+        })
+    }
+
+    fn perform_edit(&self, index: usize, value: f64) -> tresult {
+        if index >= PARAM_COUNT || !(0.0..=1.0).contains(&value) {
+            return kInvalidArgument;
+        }
+        if index == PROGRAM {
+            return kInvalidArgument;
+        }
+        {
+            let Ok(control) = self.control.lock() else {
+                return kResultFalse;
+            };
+            control.current_params.values[index].store(value.to_bits(), Relaxed);
+        }
+        let handler = self.component_handler.lock().unwrap().clone();
+        handler.as_ref().map_or(kResultFalse, |handler| unsafe {
+            handler.performEdit(PARAM_IDS[index], value)
+        })
+    }
+
+    fn end_edit(&self, index: usize) -> tresult {
+        if index >= PARAM_COUNT {
+            return kInvalidArgument;
+        }
+        let handler = self.component_handler.lock().unwrap().clone();
+        handler.as_ref().map_or(kResultFalse, |handler| unsafe {
+            handler.endEdit(PARAM_IDS[index])
+        })
+    }
+
+    fn value(&self, index: usize) -> f64 {
+        self.control
+            .lock()
+            .map(|control| f64::from_bits(control.current_params.values[index].load(Relaxed)))
+            .unwrap_or(0.)
+    }
+
+    #[cfg(test)]
+    fn revision(&self, index: usize) -> u64 {
+        self.param_revisions[index].load(Relaxed)
+    }
 }
 
 // The host serializes audio processing for one component. Control-thread code
@@ -117,11 +184,12 @@ impl Plugin {
         let values = patch_parameters(&patch);
         let bank = Arc::new(ParameterBank::new(values));
         Self {
-            control: Mutex::new(ControlState {
+            control: Arc::new(Mutex::new(ControlState {
                 patch_json: patch,
                 ..ControlState::new(bank.clone())
-            }),
-            component_handler: Mutex::new(None),
+            })),
+            component_handler: Arc::new(Mutex::new(None)),
+            param_revisions: Arc::new(std::array::from_fn(|_| AtomicU64::new(0))),
             exchange: GenerationExchange::new(Generation::with_bank(bank)),
             events_in: AtomicBool::new(true),
             audio_out: AtomicBool::new(true),
@@ -132,10 +200,34 @@ impl Plugin {
     }
 
     fn value(&self, index: usize) -> f64 {
-        self.control
-            .lock()
-            .map(|control| f64::from_bits(control.current_params.values[index].load(Relaxed)))
-            .unwrap_or(0.)
+        self.editor_channel().value(index)
+    }
+
+    fn editor_channel(&self) -> HostGestureChannel {
+        HostGestureChannel {
+            control: self.control.clone(),
+            component_handler: self.component_handler.clone(),
+            #[cfg(test)]
+            param_revisions: self.param_revisions.clone(),
+        }
+    }
+
+    fn invalidate_parameter(&self, index: usize) {
+        self.param_revisions[index].fetch_add(1, Relaxed);
+    }
+
+    fn invalidate_parameters(&self) {
+        for revision in self.param_revisions.iter() {
+            revision.fetch_add(1, Relaxed);
+        }
+    }
+
+    fn note_host_automation(&self, automation: &AutomationBlock) {
+        for (index, count) in automation.count.iter().enumerate() {
+            if *count > 0 {
+                self.invalidate_parameter(index);
+            }
+        }
     }
 
     /// Publish a fully prepared generation. Runs off the audio thread with
@@ -163,13 +255,7 @@ impl Plugin {
     /// Control/UI threads only; the audio callback never uses this path.
     #[allow(dead_code)] // Used by the editor harness now and IPlugView binding next.
     fn host_begin_edit(&self, index: usize) -> tresult {
-        if index >= PARAM_COUNT {
-            return kInvalidArgument;
-        }
-        let handler = self.component_handler.lock().unwrap().clone();
-        handler.as_ref().map_or(kResultFalse, |handler| unsafe {
-            handler.beginEdit(PARAM_IDS[index])
-        })
+        self.editor_channel().begin_edit(index)
     }
 
     /// Perform a host automation gesture and update the controller-visible
@@ -178,25 +264,7 @@ impl Plugin {
     /// notification instead of silently claiming it.
     #[allow(dead_code)] // Used by the editor harness now and IPlugView binding next.
     fn host_perform_edit(&self, index: usize, value: f64) -> tresult {
-        if index >= PARAM_COUNT || !(0.0..=1.0).contains(&value) {
-            return kInvalidArgument;
-        }
-        if index == PROGRAM {
-            // Program selection is structural, not a continuous gesture. Use
-            // host_select_factory_preset so the host receives one grouped
-            // parameter-values-changed restart rather than misleading automation.
-            return kInvalidArgument;
-        }
-        {
-            let Ok(control) = self.control.lock() else {
-                return kResultFalse;
-            };
-            control.current_params.values[index].store(value.to_bits(), Relaxed);
-        }
-        let handler = self.component_handler.lock().unwrap().clone();
-        handler.as_ref().map_or(kResultFalse, |handler| unsafe {
-            handler.performEdit(PARAM_IDS[index], value)
-        })
+        self.editor_channel().perform_edit(index, value)
     }
 
     /// Select a factory preset from the plugin editor. The patch swap itself is
@@ -217,13 +285,7 @@ impl Plugin {
 
     #[allow(dead_code)] // Used by the editor harness now and IPlugView binding next.
     fn host_end_edit(&self, index: usize) -> tresult {
-        if index >= PARAM_COUNT {
-            return kInvalidArgument;
-        }
-        let handler = self.component_handler.lock().unwrap().clone();
-        handler.as_ref().map_or(kResultFalse, |handler| unsafe {
-            handler.endEdit(PARAM_IDS[index])
-        })
+        self.editor_channel().end_edit(index)
     }
 
     fn request_live_reset(&self) {

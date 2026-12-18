@@ -28,6 +28,7 @@ impl Plugin {
                 // audio reaches the next block boundary it keeps writing automation
                 // only to the outgoing bank captured with the outgoing render.
                 self.publish_generation(&mut control, prepared);
+                self.invalidate_parameters();
                 true
             }
             Err(_) => false,
@@ -409,6 +410,8 @@ impl IEditControllerTrait for Plugin {
             return kResultFalse;
         };
         control.current_params.values[index].store(value.to_bits(), Relaxed);
+        drop(control);
+        self.invalidate_parameter(index);
         kResultOk
     }
 
@@ -427,7 +430,7 @@ impl IEditControllerTrait for Plugin {
     }
 }
 
-unsafe fn same_c_string(
+pub(crate) unsafe fn same_c_string(
     left: vst3::Steinberg::Vst::CString,
     right: vst3::Steinberg::Vst::CString,
 ) -> bool {

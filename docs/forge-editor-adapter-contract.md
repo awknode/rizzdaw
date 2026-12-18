@@ -1,7 +1,8 @@
 # Forge editor adapter contract
 
 Status: plugin-owned proposed contract against Shared Interface pin
-`3144e821cd957fe74904a8cf11170801de3a6208`; awaiting Interface acknowledgment.
+`94ce82a0bcf1f5ab391db36b9c6fdd016d8b2013` (tree
+`d6a44cc74714548a806847a61dfa7ac74c321618`); awaiting Interface acknowledgment.
 This document defines the plugin-owned boundary only; it does not assign the
 shared visual implementation to the plugin agent.
 
@@ -34,7 +35,7 @@ host IDs are never dense display indices.
 
 ## Scalar contract pin and stable host IDs
 
-Interface pin `3144e821` provides `ScalarControl`, `Gesture`,
+Interface pin `94ce82a0` provides `ScalarControl`, `Gesture`,
 `ScalarTransaction` and `ScalarGestureEnd` in `rizz-vm::forge::control`. For
 Forge linear/log continuous controls, `ScalarControl::normalized()` is already
 the canonical normalized wire position. The VST3 adapter must consume that
@@ -213,6 +214,15 @@ Harness results must be labeled separately from embedded-host results. If a
 harness is headless, it verifies semantic binding and parameter synchronization
 only; it is not evidence of visual embedding, focus, scaling or window parenting.
 
+Current plugin harness status: a test-only recording host/editor shim exercises
+the consumer-owned transaction and platform-view state machine for `osc1.pos`.
+It verifies balanced `beginEdit`/`performEdit`/`endEdit`, cancellation baseline
+restoration, direct and queued host supersession, close-without-writeback,
+session round trip, parent attach/resize/detach/reopen and UI-thread
+confinement. The shim is deliberately not returned by `createView` and draws no
+content while the Interface rendering/type boundary remains unsettled. It is
+not a duplicate shared editor and it is not visual embedding evidence.
+
 ## Threading and real-time rules
 
 - UI/control threads may prepare patch data, serialize JSON and allocate.
@@ -244,7 +254,14 @@ Required cases:
    automation exist according to the documented precedence;
 5. preset replacement uses prepared handoff and preserves session restore;
 6. missing component handler is reported distinctly rather than mistaken for
-   recorded host automation.
+   recorded host automation;
+7. cancellation restores the pre-gesture baseline only while the transaction is
+   fresh; direct host writes, queued host automation, session restore and patch
+   replacement supersede stale transactions;
+8. closing/detaching the view ends an open host gesture without writing either
+   baseline or current value back over host automation;
+9. parent attach/resize/detach/reopen and UI-thread confinement are exercised
+   by the recording platform-view shim.
 
 Visual embedding acceptance remains separate: pointer/keyboard access, reverse
 and forward traversal, Enter activation, resize, clipping, focus and DPI in a
@@ -252,12 +269,15 @@ named host on each supported OS.
 
 ## Current gaps
 
-- `IPlugView` is not implemented; `createView` currently returns null.
-- The plugin does not yet expose a concrete editor binding object; the mapping
-  above is proposed against Interface pin `3144e821` and still requires
+- Production `IPlugView` exposure is intentionally withheld; `createView`
+  currently returns null while Interface rendering/type ownership is settled.
+  Only the test-only recording shim exists.
+- The plugin does not yet consume `rizz-vm` `ScalarTransaction` directly; the
+  mapping above is proposed against Interface pin `94ce82a0` and still requires
   Interface acknowledgment plus a dependency/integration decision after #8 lands.
-- Host component-handler gesture storage/forwarding is plugin-side work and
-  must be covered before an embedded editor lands.
+- Host component-handler gesture storage/forwarding is implemented for
+  host-backed scalars and covered by the recording shim, but no visual control
+  is wired to it yet.
 - Preset browser UI, structural patch editing UX, visual modulation telemetry,
   accessibility and DPI behavior belong to the shared editor milestone. Structural
   editing also requires the explicit baseline/overlay publication decision above.

@@ -248,6 +248,7 @@ impl IAudioProcessorTrait for Plugin {
             // process call. Consume that queue without requiring audio buses.
             render.automation.reset(params);
             unsafe { parse_automation(data.inputParameterChanges, &mut render.automation, 0) };
+            self.note_host_automation(&render.automation);
             flush_automation_params(params, &render.automation, 0);
             // Momentary MIDI actions are commands even when their conventionally
             // zero value equals the prior parameter value. Convert them as a
@@ -271,6 +272,7 @@ impl IAudioProcessorTrait for Plugin {
         };
         render.automation.reset(params);
         unsafe { parse_automation(data.inputParameterChanges, &mut render.automation, frames) };
+        self.note_host_automation(&render.automation);
         if frames as usize > render.positions.len() {
             return kInvalidArgument;
         }

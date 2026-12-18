@@ -179,6 +179,272 @@ fn editor_binding_forwards_osc1_pos_gestures_to_host_handler() {
     }
 }
 
+fn recording_editor(plugin: &ComWrapper<Plugin>) -> ComWrapper<editor::EditorView> {
+    ComWrapper::new(editor::EditorView::new(plugin.editor_channel()))
+}
+
+fn editor_platform() -> FIDString {
+    #[cfg(target_os = "windows")]
+    {
+        kPlatformTypeHWND
+    }
+    #[cfg(target_os = "macos")]
+    {
+        kPlatformTypeNSView
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        kPlatformTypeX11EmbedWindowID
+    }
+}
+
+#[test]
+fn editor_shim_commit_cancel_supersession_and_close_preserve_host_values() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let index = param_index(ID_OSC1_POS).unwrap();
+        assert_eq!(plugin.host_perform_edit(index, 0.25), kResultOk);
+        recorder.0.borrow_mut().clear();
+
+        let view = recording_editor(&plugin);
+        assert_eq!(view.begin_osc1_pos(), kResultOk);
+        assert_eq!(view.change_osc1_pos(0.62), kResultOk);
+        assert_eq!(view.commit_osc1_pos(), kResultOk);
+        assert_eq!(plugin.value(index), 0.62);
+        assert_eq!(
+            recorder.0.borrow().as_slice(),
+            &[
+                (0, ID_OSC1_POS, 0.),
+                (1, ID_OSC1_POS, 0.62),
+                (2, ID_OSC1_POS, 0.)
+            ]
+        );
+
+        recorder.0.borrow_mut().clear();
+        assert_eq!(view.begin_osc1_pos(), kResultOk);
+        assert_eq!(view.change_osc1_pos(0.75), kResultOk);
+        assert_eq!(view.cancel_osc1_pos(), kResultOk);
+        assert_eq!(plugin.value(index), 0.62);
+        assert_eq!(
+            recorder.0.borrow().as_slice(),
+            &[
+                (0, ID_OSC1_POS, 0.),
+                (1, ID_OSC1_POS, 0.75),
+                (1, ID_OSC1_POS, 0.62),
+                (2, ID_OSC1_POS, 0.)
+            ]
+        );
+
+        recorder.0.borrow_mut().clear();
+        assert_eq!(view.begin_osc1_pos(), kResultOk);
+        assert_eq!(view.change_osc1_pos(0.3), kResultOk);
+        assert_eq!(
+            edit.setParamNormalized(ID_OSC1_POS, 0.9),
+            kResultOk,
+            "host write should supersede the editor gesture"
+        );
+        assert_eq!(view.cancel_osc1_pos(), kResultFalse);
+        assert_eq!(plugin.value(index), 0.9);
+        assert_eq!(
+            recorder.0.borrow().as_slice(),
+            &[
+                (0, ID_OSC1_POS, 0.),
+                (1, ID_OSC1_POS, 0.3),
+                (2, ID_OSC1_POS, 0.)
+            ],
+            "stale cancellation must end the host gesture without restoring its baseline"
+        );
+
+        recorder.0.borrow_mut().clear();
+        assert_eq!(view.begin_osc1_pos(), kResultOk);
+        assert_eq!(view.change_osc1_pos(0.68), kResultOk);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        assert_eq!(
+            view_ptr.attached(std::ptr::dangling_mut::<c_void>(), editor_platform()),
+            kResultOk
+        );
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.value(index), 0.68);
+        assert_eq!(
+            recorder.0.borrow().as_slice(),
+            &[
+                (0, ID_OSC1_POS, 0.),
+                (1, ID_OSC1_POS, 0.68),
+                (2, ID_OSC1_POS, 0.)
+            ],
+            "closing the editor must end the host gesture without writeback"
+        );
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn editor_shim_parent_resize_detach_reopen_and_ui_thread_confinement() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        assert_eq!(
+            view_ptr.isPlatformTypeSupported(editor_platform()),
+            kResultOk
+        );
+        let unsupported = c"UnsupportedPlatform".as_ptr().cast();
+        assert_eq!(view_ptr.isPlatformTypeSupported(unsupported), kResultFalse);
+        assert_eq!(
+            view_ptr.attached(std::ptr::null_mut(), editor_platform()),
+            kResultFalse
+        );
+        assert_eq!(
+            view_ptr.attached(std::ptr::dangling_mut::<c_void>(), editor_platform()),
+            kResultOk
+        );
+        assert_eq!(
+            view_ptr.attached(std::ptr::dangling_mut::<c_void>(), editor_platform()),
+            kResultFalse
+        );
+
+        let mut size: ViewRect = zeroed();
+        assert_eq!(view_ptr.getSize(&mut size), kResultOk);
+        assert_eq!(
+            (size.left, size.top, size.right, size.bottom),
+            (0, 0, 640, 360)
+        );
+        let mut resized = ViewRect {
+            left: 10,
+            top: 20,
+            right: 810,
+            bottom: 520,
+        };
+        assert_eq!(view_ptr.onSize(&mut resized), kResultOk);
+        assert_eq!(view_ptr.getSize(&mut size), kResultOk);
+        assert_eq!(
+            (size.left, size.top, size.right, size.bottom),
+            (10, 20, 810, 520)
+        );
+        let mut invalid = ViewRect {
+            left: 5,
+            top: 5,
+            right: 5,
+            bottom: 20,
+        };
+        assert_eq!(view_ptr.onSize(&mut invalid), kInvalidArgument);
+        let mut constrained = ViewRect {
+            left: 3,
+            top: 4,
+            right: 20,
+            bottom: 9000,
+        };
+        assert_eq!(view_ptr.checkSizeConstraint(&mut constrained), kResultOk);
+        assert_eq!((constrained.right, constrained.bottom), (323, 4100));
+        assert_eq!(view_ptr.canResize(), kResultOk);
+        assert_eq!(view_ptr.setFrame(null_mut()), kResultOk);
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(view_ptr.removed(), kResultFalse);
+        assert_eq!(
+            view_ptr.attached(std::ptr::dangling_mut::<c_void>(), editor_platform()),
+            kResultOk
+        );
+
+        let cross_thread = {
+            let view_ptr = view_ptr.clone();
+            std::thread::spawn(move || {
+                let mut rect = ViewRect {
+                    left: 0,
+                    top: 0,
+                    right: 700,
+                    bottom: 400,
+                };
+                view_ptr.onSize(&mut rect)
+            })
+            .join()
+            .unwrap()
+        };
+        assert_eq!(cross_thread, kResultFalse);
+        assert_eq!(view_ptr.getSize(&mut size), kResultOk);
+        assert_eq!((size.right, size.bottom), (810, 520));
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn editor_shim_queued_host_automation_supersedes_stale_cancel() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        prepare(&component, &processor, 256);
+        let index = param_index(ID_OSC1_POS).unwrap();
+        assert_eq!(plugin.host_perform_edit(index, 0.25), kResultOk);
+        recorder.0.borrow_mut().clear();
+
+        let view = recording_editor(&plugin);
+        assert_eq!(view.begin_osc1_pos(), kResultOk);
+        assert_eq!(view.change_osc1_pos(0.3), kResultOk);
+        let automation = changes(ID_OSC1_POS, &[(0, 0.9)]);
+        let mut data = ProcessData {
+            numSamples: 0,
+            numOutputs: 0,
+            outputs: null_mut(),
+            inputParameterChanges: automation.as_ptr(),
+            symbolicSampleSize: FLOAT,
+            ..zeroed()
+        };
+        assert_eq!(processor.process(&mut data), kResultOk);
+        assert_eq!(plugin.value(index), 0.9);
+        assert_eq!(view.cancel_osc1_pos(), kResultFalse);
+        assert_eq!(plugin.value(index), 0.9);
+        assert_eq!(
+            recorder.0.borrow().as_slice(),
+            &[
+                (0, ID_OSC1_POS, 0.),
+                (1, ID_OSC1_POS, 0.3),
+                (2, ID_OSC1_POS, 0.)
+            ],
+            "queued host automation superseded the gesture; cancel must not restore its baseline"
+        );
+        assert_eq!(processor.setProcessing(0), kResultOk);
+        assert_eq!(component.setActive(0), kResultOk);
+        assert_eq!(component.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn editor_shim_committed_osc1_pos_survives_session_round_trip() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let index = param_index(ID_OSC1_POS).unwrap();
+        let view = recording_editor(&plugin);
+        assert_eq!(view.begin_osc1_pos(), kResultOk);
+        assert_eq!(view.change_osc1_pos(0.62), kResultOk);
+        assert_eq!(view.commit_osc1_pos(), kResultOk);
+        let saved = save_state_bytes(&component);
+        assert_eq!(
+            edit.setParamNormalized(ID_OSC1_POS, 0.2),
+            kResultOk,
+            "host write before restore"
+        );
+        assert_eq!(restore_state_bytes(&component, &saved), kResultOk);
+        assert_eq!(plugin.value(index), 0.62);
+        terminate_instance(&component);
+    }
+}
+
 fn note_on(offset: i32, pitch: i16, velocity: f32) -> Event {
     note_on_id(offset, pitch, 1, velocity)
 }
@@ -2653,12 +2919,12 @@ fn editor_gesture_drives_rendered_osc1_pos_bit_exactly() {
         assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
         prepare(&component, &processor, 512);
         let index = param_index(ID_OSC1_POS).unwrap();
-        assert_eq!(plugin.host_perform_edit(index, 0.8), kResultOk);
+        assert_eq!(plugin.host_perform_edit(index, 0.62), kResultOk);
         let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
             .to_com_ptr::<IEventList>()
             .unwrap();
         let rendered = process(&processor, on.as_ptr(), 512);
-        let direct = direct_forge_automated_control(512, index, 0.8, &[]);
+        let direct = direct_forge_automated_control(512, index, 0.62, &[]);
         assert_eq!(stereo_bits(&rendered), stereo_bits(&direct));
         assert_eq!(processor.setProcessing(0), kResultOk);
         assert_eq!(component.setActive(0), kResultOk);
