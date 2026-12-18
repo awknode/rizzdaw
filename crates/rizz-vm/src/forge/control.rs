@@ -366,12 +366,19 @@ pub fn parse(d: &Descriptor, text: &str) -> Result<Value, String> {
     let text = text.trim();
     match d.taper {
         Taper::Linear | Taper::Log => {
-            let mut body = text;
+            let normalized = text
+                .replace('−', "-")
+                .replace(',', ".")
+                .to_ascii_lowercase();
+            let mut body = normalized.as_str();
             let mut factor = 1.;
-            let lower = text.to_ascii_lowercase();
+            let lower = normalized.as_str();
             if d.unit == "Hz" && lower.ends_with("khz") {
                 factor = 1000.;
                 body = body[..body.len() - 3].trim();
+            } else if d.unit == "Hz" && lower.ends_with('k') {
+                factor = 1000.;
+                body = body[..body.len() - 1].trim();
             } else if d.unit == "s" && lower.ends_with("ms") {
                 factor = 0.001;
                 body = body[..body.len() - 2].trim();

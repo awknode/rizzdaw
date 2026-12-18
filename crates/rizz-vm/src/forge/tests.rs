@@ -628,6 +628,11 @@ fn scalar_control_text_entry_accepts_displayed_units() {
     let glide = V1::get("glide.time").unwrap();
     let ms = control::parse(glide, "250 ms").unwrap();
     assert_eq!(glide.denormalize(ms.as_f64().unwrap()), Some(0.25));
+    let comma = control::parse(glide, "0,25").unwrap();
+    assert_eq!(glide.denormalize(comma.as_f64().unwrap()), Some(0.25));
+    let free_rate = V1::get("lfo1.rate").unwrap();
+    let short_k = control::parse(free_rate, "0.02k").unwrap();
+    assert!((free_rate.denormalize(short_k.as_f64().unwrap()).unwrap() - 20.).abs() < 1e-9);
     let decay = V1::get("env1.decay").unwrap();
     assert_eq!(control::parse(decay, "1 ms").unwrap(), json!(0.));
     assert!(control::parse(cutoff, "21 kHz").is_err());
