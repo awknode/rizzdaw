@@ -2118,14 +2118,24 @@
           "label": "machine-readable 8acc39c5 QA staging ingest",
           "path": "docs/evidence/091-candidate-8acc-qa-staging-ingest.json",
           "type": "local"
+        },
+        {
+          "label": "RE 36107ba3 device-memory scoped acceptance",
+          "type": "local",
+          "path": "docs/evidence/091-device-memory-36107ba3-re-acceptance.json"
+        },
+        {
+          "label": "RE 36107ba3 merge-union compile/test probe",
+          "type": "local",
+          "path": "docs/evidence/091-device-memory-36107ba3-merge-union-probe.json"
         }
       ],
       "gate_type": "existing_gate",
       "id": "candidate-not-selected",
-      "impact": "RC3 ade89114, notices 5d9d135c, accepted R4 f92979da/f49b1438, audio 443e20fd, scoped-accepted template-location successor 8cd1af70, UI zoom cd13478d and scoped-accepted menu-hint successor 4c64746d are available inputs. Device-memory remains required but rejected pending a corrected successor. Combined staging source 8acc39c5b30aedb247f7c077610bc3b63123347e / tree 189a9124e654c52757c27e80cc8892e75e9b9cf4 exists and initially passed the prior 31/31 source preflight plus compile/fmt/clippy/focused tests, but it is now a rejected final-candidate staging probe: it omits device memory and exact-artifact QA exposed real simultaneous Welcome notice/recovery occlusion plus compact-column bottom-strip collision. Updated composition-source admission is 31/32 with welcome-manual-union-layout-effects failing. No final composition, artifact acceptance or private-transfer closure exists.",
+      "impact": "RC3 ade89114, notices 5d9d135c, accepted R4 f92979da/f49b1438, audio 443e20fd, scoped-accepted template-location successor 8cd1af70, UI zoom cd13478d and scoped-accepted menu-hint successor 4c64746d are available inputs. Scoped-accepted device-memory successor 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3 / tree b2fc5196e8254eb93bf22278658a84febe1ee598 is now available, with physical WASAPI endpoint rows still delegated to final hardware verification. Combined staging source 8acc39c5b30aedb247f7c077610bc3b63123347e / tree 189a9124e654c52757c27e80cc8892e75e9b9cf4 exists and initially passed the prior 31/31 source preflight plus compile/fmt/clippy/focused tests, but it is now a rejected final-candidate staging probe: it omits device memory and exact-artifact QA exposed real simultaneous Welcome notice/recovery occlusion plus compact-column bottom-strip collision. Updated composition-source admission is 31/32 with welcome-manual-union-layout-effects failing. No final composition, artifact acceptance or private-transfer closure exists.",
       "owner": "Windows integrator",
       "recommended_resolution": "Windows integrator declares the final combined line using the accepted input set with exact commit/tree, composition manifest, successor-aware overlay witness, POSIX artifact provenance and deterministic repack.",
-      "required_verification": "Final verifier invocation uses --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a unless owner accepts a later usability successor, plus --expected-template-location-input 8cd1af7040e671a802582be50a733aaf2be85d4e/tree 8cd9f861c55ae9e2667fac20f4e3eba49dfaa607 unless owner accepts a later successor; exact final commit/tree plus ZIP SHA-256; composition manifest with inclusion/path-delta evidence, required template test gate, integration-event ancestry accounting and passing successor-aware --r4-inputs --location-successor overlay witness (plus --menu-hints when declared, and --device-memory only after a corrected successor is accepted in a newer overlay); fresh consolidated verification; evidence reuse/invalidation matrix.",
+      "required_verification": "Final verifier invocation uses --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a unless owner accepts a later usability successor, plus --expected-template-location-input 8cd1af7040e671a802582be50a733aaf2be85d4e/tree 8cd9f861c55ae9e2667fac20f4e3eba49dfaa607 unless owner accepts a later successor; exact final commit/tree plus ZIP SHA-256; composition manifest with inclusion/path-delta evidence, required template test gate, integration-event ancestry accounting and passing successor-aware --r4-inputs --location-successor overlay witness (plus --menu-hints when declared, and --device-memory 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3 b2fc5196e8254eb93bf22278658a84febe1ee598 in a newer successor-aware overlay); fresh consolidated verification; evidence reuse/invalidation matrix.",
       "status": "in_progress",
       "title": "Final combined RC4 revision/tree/ZIP is held pending formal assembly",
       "current_evidence": "",
@@ -3492,7 +3502,7 @@
       "title": "Exact usability R4 recovery/recents correction input \u2014 isolated acceptance passed, combined integration pending"
     },
     {
-      "branch_revision": "task/091x-audio-default \u00b7 443e20fd214403cba4f31fed530755ca6edb4dae",
+      "branch_revision": "task/091x-audio-device-memory \u00b7 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3",
       "evidence": [
         {
           "label": "corrected post-R2 input effect reconciliation",
@@ -3548,12 +3558,32 @@
           "label": "Release Engineering independent c598ce86 rejection",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7850825995"
+        },
+        {
+          "label": "Windows QA 36107ba3 scoped isolated acceptance",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7852325480"
+        },
+        {
+          "label": "RE independent 36107ba3 scoped acceptance evidence",
+          "type": "local",
+          "path": "docs/evidence/091-device-memory-36107ba3-re-acceptance.json"
+        },
+        {
+          "label": "RE 36107ba3 composition-source scoped report",
+          "type": "local",
+          "path": "docs/evidence/091-device-memory-36107ba3-composition-source.json"
+        },
+        {
+          "label": "RE 36107ba3 merge-union compile/test probe",
+          "type": "local",
+          "path": "docs/evidence/091-device-memory-36107ba3-merge-union-probe.json"
         }
       ],
       "id": "post-r2-audio-default-input",
-      "include_decision": "Required owner-directed post-R2 input at corrected pin 443e20fd; supersedes 3e601ccd after fallback warning spacing correction. Device-memory pins 8c81d2f61dd578a7e347b38b52664d3bb24aef40 and c598ce86f9adbb37b211a4e8975e649f689f72a3 are both rejected and non-admissible. The c598ce86 respin improved the remembered-intent/pending-edit separation at source level but is rejected because no-memory Retry passes None and therefore selects the silent driver instead of Some(AudioSettings::default()) system-default hardware; name-only memory is misclassified/mishandled; and portable all-target clippy fails with six test-code field_reassign_with_default errors. A corrected descendant must preserve explicit silence without confusing automatic null fallback, keep live/unflushed memory across New/Open, re-anchor stable id then valid name with missing choices visible, make Retry target memory/default hardware non-destructively, and pass the complete Windows physical matrix before isolated acceptance. Exact conflict resolution, composition manifest and evidence reuse/invalidation remain pending.",
+      "include_decision": "Scoped isolated acceptance PASS: successor 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3 / tree b2fc5196e8254eb93bf22278658a84febe1ee598 over retained audio base 443e20fd214403cba4f31fed530755ca6edb4dae corrects the rejected 8c81d2f/c598ce86 device-memory defects. Windows QA independently passed native fmt, all-target clippy, lib/bin tests, release build, fresh no-memory honest Retry, missing/name-only memory visibility, non-destructive failed Retry, explicit silence precedence and compact bounded offline guidance. Linux RE independently passed source admission, metadata/compile/fmt/all-target clippy, 11/11 settings tests and both project-transition memory tests. Physical WASAPI endpoint rows remain delegated/producer-reported and are carried into final hardware verification; they do not invalidate this scoped input acceptance. Exact conflict resolution, composition manifest, successor-aware overlay and evidence reuse/invalidation remain pending.",
       "owner": "Windows integrator / owner",
-      "status": "in_progress",
+      "status": "passed",
       "title": "Post-R2 silent-boot audio default correction"
     },
     {
@@ -3932,6 +3962,16 @@
           "label": "manual checks retained by Windows integrator",
           "type": "repository",
           "url": "https://github.com/mojomast/rizzdaw/blob/task/091-team-handoff/docs/handoff/091-ownership.md"
+        },
+        {
+          "label": "36107ba3 cloud QA physical-endpoint limitation",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7852325480"
+        },
+        {
+          "label": "36107ba3 integrator physical-hardware producer claims",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7852073263"
         }
       ],
       "gate_type": "existing_gate",

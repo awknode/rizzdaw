@@ -44,8 +44,8 @@ python3 -B docs/handoff/check_composition_manifest.py \
   --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a \
   --expected-template-location-input <TEMPLATE_LOCATION_INPUT> \
   --expected-template-location-tree <TEMPLATE_LOCATION_TREE> \
-  [--expected-device-memory-input <DEVICE_MEMORY_INPUT> \
-   --expected-device-memory-tree <DEVICE_MEMORY_TREE>] \
+  --expected-device-memory-input 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3 \
+  --expected-device-memory-tree b2fc5196e8254eb93bf22278658a84febe1ee598 \
   [--expected-menu-hint-input <MENU_HINT_INPUT> \
    --expected-menu-hint-tree <MENU_HINT_TREE>] \
   --json <OUT>/composition-manifest.json
@@ -55,19 +55,19 @@ python3 -B docs/handoff/check_composition_source.py \
   --candidate-revision <FINAL_COMMIT> \
   --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a \
   --expected-template-location-input <TEMPLATE_LOCATION_INPUT> \
-  [--expected-device-memory-input <DEVICE_MEMORY_INPUT>] \
+  --expected-device-memory-input 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3 \
   [--expected-menu-hint-input <MENU_HINT_INPUT>] \
   --json <OUT>/composition-source.json
 
 python3 -B <CHECK_091_OVERLAY_PY> \
   <FINAL_COMMIT> <FINAL_TREE> --r4-inputs \
   --location-successor <TEMPLATE_LOCATION_INPUT> <TEMPLATE_LOCATION_TREE> \
-  [--device-memory <DEVICE_MEMORY_INPUT> <DEVICE_MEMORY_TREE>] \
+  --device-memory 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3 b2fc5196e8254eb93bf22278658a84febe1ee598 \
   [--menu-hints <MENU_HINT_INPUT> <MENU_HINT_TREE>] \
   > <OUT>/overlay-witness.json
 ```
 
-`<CHECK_091_OVERLAY_PY>` currently starts from exact `23ca8cd44ab9edddb1097e459dcffd70b8cd0532` / tree `475f8840e48f8d8b784b0d962c97d470b912bee7`, but that revision predates accepted successor `8cd1af70` and rejects its narrow extra `art.rs`/`session.rs` deltas. Linux must publish a successor-aware overlay revision that explicitly admits the reviewed `a7659e78 -> 8cd1af70` four-file delta while retaining all prior input/ancestor controls; the final invocation must pin that newer exact revision/tree once published. Historical `c7baa239` does not cover the location-successor effect, `459c0d22` does not bind both afternoon respin surfaces, and `6e0dcf74` does not bind menu-hints. Include `--menu-hints` only when the final composition explicitly declares menu-hint input `4c64746d148d4c53938509aa19226f5394ba756c` / tree `e442fe27362400b12a24d6fe49dea1a48f9453a9` (or an owner-accepted successor reflected in a newer overlay). Do not use rejected device-memory `8c81d2f6` as a final input: in exact `23ca8cd4` it is diagnostic-only and always fails admission; include `--device-memory` only after a separate corrected successor is accepted and reflected in a newer overlay. `check_composition_source.py` additionally rejects the known `c598ce86` defect shape by requiring no-memory Retry to request the system-default output, plain-default classification to consider `device_name`, and name-only memory to be capable of re-anchoring before any ID-only early return. When usability R4 and the template successor are combined, it also requires notice-aware recovery-layout geometry and rejects the hard compact-column lower bound that exact-artifact QA showed colliding with the bottom strip in `8acc39c5`. The witness must report all required input ancestors true and zero mismatches.
+`<CHECK_091_OVERLAY_PY>` currently starts from exact `23ca8cd44ab9edddb1097e459dcffd70b8cd0532` / tree `475f8840e48f8d8b784b0d962c97d470b912bee7`, but that revision predates accepted successor `8cd1af70` and rejects its narrow extra `art.rs`/`session.rs` deltas. Linux must publish a successor-aware overlay revision that explicitly admits the reviewed `a7659e78 -> 8cd1af70` four-file delta while retaining all prior input/ancestor controls; the final invocation must pin that newer exact revision/tree once published. Historical `c7baa239` does not cover the location-successor effect, `459c0d22` does not bind both afternoon respin surfaces, and `6e0dcf74` does not bind menu-hints. Include `--menu-hints` only when the final composition explicitly declares menu-hint input `4c64746d148d4c53938509aa19226f5394ba756c` / tree `e442fe27362400b12a24d6fe49dea1a48f9453a9` (or an owner-accepted successor reflected in a newer overlay). Do not use rejected device-memory `8c81d2f6` or `c598ce86` as a final input: in exact `23ca8cd4` `8c81d2f6` is diagnostic-only and always fails admission, and `c598ce86` is non-admissible for the confirmed no-memory/name-only/clippy defects. The scoped-accepted device-memory input is `36107ba33b7e951001ed7ed9beaadc98f4b5d6d3` / tree `b2fc5196e8254eb93bf22278658a84febe1ee598`, but the overlay must still be refreshed to model its explicit manual `session.rs`/`settings.rs` union before final use. `check_composition_source.py` rejects the known `c598ce86` defect shapes without mandating one exact implementation shape: no-memory Retry must not fall through to silent `None` semantics, plain-default classification must not omit `device_name`, and name-only memory must not hit an ID-only early return before valid-name re-anchoring. When usability R4 and the template successor are combined, it also requires notice-aware recovery-layout geometry and rejects the hard compact-column lower bound that exact-artifact QA showed colliding with the bottom strip in `8acc39c5`. The witness must report all required input ancestors true and zero mismatches.
 
 ## 3. Raw archive and deterministic repack
 
@@ -140,8 +140,8 @@ python3 -B docs/handoff/verify_release_candidate.py \
   --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a \
   --expected-template-location-input <TEMPLATE_LOCATION_INPUT> \
   --expected-template-location-tree <TEMPLATE_LOCATION_TREE> \
-  [--expected-device-memory-input <DEVICE_MEMORY_INPUT> \
-   --expected-device-memory-tree <DEVICE_MEMORY_TREE>] \
+  --expected-device-memory-input 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3 \
+  --expected-device-memory-tree b2fc5196e8254eb93bf22278658a84febe1ee598 \
   [--expected-menu-hint-input <MENU_HINT_INPUT> \
    --expected-menu-hint-tree <MENU_HINT_TREE>] \
   --require-complete
