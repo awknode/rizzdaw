@@ -19,6 +19,8 @@ TOOL = "check_archive_integrity"
 SCHEMA_VERSION = 1
 HEX64 = re.compile(r"^[0-9a-fA-F]{64}$")
 DRIVE = re.compile(r"^[A-Za-z]:")
+WINDOWS_FORBIDDEN = set('<>:"|?*')
+WINDOWS_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 
 
 def sha256_file(path):
@@ -42,6 +44,14 @@ def unsafe_path(name):
     parts = PurePosixPath(name).parts
     if ".." in parts:
         return "parent traversal"
+    for part in parts:
+        if any(char in WINDOWS_FORBIDDEN or ord(char) < 32 for char in part):
+            return "Windows-forbidden character"
+        if part.endswith((" ", ".")):
+            return "trailing space or dot"
+        stem = part.split(".", 1)[0].lower()
+        if stem in WINDOWS_RESERVED:
+            return "Windows reserved device name"
     return None
 
 
