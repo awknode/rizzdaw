@@ -391,16 +391,28 @@ fn age_label(modified: std::time::SystemTime) -> String {
 /// unchanged in the common case. The anchor is a parameter because the
 /// card must move below the notice band when one is active: anchoring it
 /// independently of the band painted the two over each other.
-fn recovery_layout(count: usize, y_card: f32, u: f32) -> (f32, f32) {
+///
+/// The card height is capped against the bottom strip: at compact heights
+/// and high zoom the natural height for several offers would cross
+/// `strip_y = h - 250u` and paint EXPLORE DEMOS / LEARN over the rows and
+/// their Recover actions. The card keeps whatever genuinely remains above
+/// the strip with the standard gap instead — even a sliver — and its
+/// interior scrolls, so every offer and action stays reachable while the
+/// strip below is never painted over. The zoomed viewport divides the
+/// window height, so this bound is what protects exactly QA's compact
+/// high-zoom cases.
+fn recovery_layout(count: usize, y_card: f32, u: f32, h: f32) -> (f32, f32) {
     if count == 0 {
         return (0., 0.);
     }
-    let card = if count == 1 {
+    let natural = if count == 1 {
         56. * u
     } else {
         // Title row, up to four visible rows (the rest scroll), breathing room.
         30. * u + (count.min(4) as f32) * 30. * u + 10. * u
     };
+    let cap = (h - 250. * u - 18. * u - 8. * u - y_card).max(0.);
+    let card = natural.min(cap);
     let shift = (y_card + card + 14. * u - 128. * u).max(0.);
     (card, shift)
 }
@@ -470,7 +482,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
     // shift clear of both — no pair may ever paint over another.
     let notice_active = !s.notice.is_empty();
     let y_card = recovery_anchor(notice_active, u);
-    let (recovery_card_h, recovery_shift) = recovery_layout(rows_data.len(), y_card, u);
+    let (recovery_card_h, recovery_shift) = recovery_layout(rows_data.len(), y_card, u, h);
 
     let mut root = el()
         .key("welcome-screen")
@@ -611,9 +623,19 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
             .fill(p.panel)
             .radius(6. * u)
             .border(1., p.accent);
+        // Everything the card shows lives inside one scroll viewport clipped
+        // to the capped height: at natural size nothing scrolls and the
+        // layout is pixel-identical, and when the strip cap constrains the
+        // card every row and action stays reachable by scrolling instead of
+        // painting into the strip below. The dismiss action stays fixed
+        // outside the viewport so it never scrolls away.
+        let mut interior = el()
+            .key("welcome-recovery-interior")
+            .size(card_w, recovery_card_h)
+            .scroll(ScrollSpec::default());
         if single {
             let row = &rows_data[0];
-            card = card
+            interior = interior
                 .child(
                     p.label(
                         format!("Unsaved work found in {} — your changes are safe", row.name),
@@ -636,7 +658,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                     .absolute(16. * u, 30. * u),
                 );
         } else {
-            card = card.child(
+            interior = interior.child(
                 p.label(
                     format!(
                         "Unsaved work in {} projects — choose what to recover",
@@ -701,12 +723,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                         ),
                 );
             }
-            card = card.child(list.absolute(12. * u, rows_top));
+            interior = interior.child(list.absolute(12. * u, rows_top));
         }
         // The single-offer Recover action sits inside the compact card.
         if single {
             let checkpoint = rows_data[0].checkpoint.clone();
-            card = card.child(
+            interior = interior.child(
                 el().key("welcome-recover-open")
                     .role("button")
                     .label(format!("Recover unsaved work in {}", rows_data[0].name))
@@ -723,6 +745,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                     .absolute(card_w - 128. * u, 15. * u),
             );
         }
+        card = card.child(interior.absolute(0., 0.));
         // Dismiss: session-scoped — checkpoints stay exactly where they are.
         card = card.child(
             el().key("welcome-recovery-dismiss")
@@ -1552,7 +1575,7 @@ mod tests {
             for count in 0..9 {
                 for notice in [false, true] {
                     let y_card = recovery_anchor(notice, u);
-                    let (card, shift) = recovery_layout(count, y_card, u);
+                    let (card, shift) = recovery_layout(count, y_card, u, 800.);
                     if count == 0 {
                         assert_eq!(shift, 0., "no offers means no shift");
                         continue;
@@ -1564,6 +1587,54 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn recovery_card_never_crosses_the_strip_at_any_zoom() {
+        // QA's W4/W7/W8 respin matrix: the zoomed viewport divides the window
+        // height, so 1024x640 logical lays out at h=512 under 125% zoom and
+        // h=426.7 under 150% — leaving the natural multi-row card no room
+        // above the strip. The card must cap into what genuinely remains and
+        // scroll its interior, never crossing strip_y - 26u. u stays at its
+        // 1.0 floor at these widths; the zoom enters through h.
+        for (h, u) in [(640., 1.0_f32), (512., 1.0), (426.6667, 1.0)] {
+            for count in 1..=4usize {
+                for notice in [false, true] {
+                    let y_card = recovery_anchor(notice, u);
+                    let (card, _) = recovery_layout(count, y_card, u, h);
+                    let strip_bound = h - 250. * u - 18. * u - 8. * u;
+                    assert!(
+                        y_card + card <= strip_bound + 0.01,
+                        "card bottom crosses the strip: h={h} count={count} notice={notice} bottom={} bound={strip_bound}",
+                        y_card + card
+                    );
+                }
+            }
+        }
+        // QA's literal requested sweep: h=640 across zoom scales 1.0/1.25/1.5
+        // with an active notice — a conservative superset of what the
+        // framework produces at that height, covering any future scale curve.
+        for u in [1.0_f32, 1.25, 1.5] {
+            for count in 1..=4usize {
+                let y_card = recovery_anchor(true, u);
+                let (card, _) = recovery_layout(count, y_card, u, 640.);
+                let strip_bound = 640. - 250. * u - 18. * u - 8. * u;
+                assert!(
+                    y_card + card <= strip_bound + 0.01,
+                    "h640 sweep: card bottom crosses the strip: u={u} count={count} bottom={} bound={strip_bound}",
+                    y_card + card
+                );
+            }
+        }
+        // Comfortable sizes keep the natural heights — the cap must not
+        // shrink the card where room genuinely exists (W1/W3/W5/W6 no regression).
+        for (count, natural) in [(1usize, 56.0_f32), (2, 100.0), (3, 130.0), (4, 160.0)] {
+            let (card, _) = recovery_layout(count, recovery_anchor(true, 1.0), 1.0, 800.);
+            assert!(
+                (card - natural).abs() < 0.01,
+                "comfortable height must keep the natural card: count={count} card={card} natural={natural}"
+            );
         }
     }
 
@@ -1621,6 +1692,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn zz_zoom_probe_throwaway() {
+        struct P {
+            zoom: f32,
+            seen: std::rc::Rc<std::cell::RefCell<Vec<(f32, f32, f32)>>>,
+        }
+        fn pv(s: &P, cx: &mut rune::Cx<P>) -> rune::El {
+            cx.zoom(s.zoom);
+            let (w, h) = cx.window_size();
+            let sc = cx.env().scale;
+            s.seen.borrow_mut().push((s.zoom, w, h));
+            let _ = sc;
+            rune::el().size(w, h)
+        }
+        for zoom in [1.0f32, 1.25, 1.5, 2.0] {
+            let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let mut rt = Runtime::new(
+                P {
+                    zoom,
+                    seen: seen.clone(),
+                },
+                pv,
+                (1024., 640.),
+                Env::new(true, 1.25),
+            );
+            rt.frame(0.);
+            rt.frame(0.016);
+            eprintln!("PROBE zoom-input={zoom} seen={:?}", seen.borrow());
+        }
+    }
     #[test]
     fn template_flow_creates_configured_project() -> anyhow::Result<()> {
         let root = iso_root("template");
