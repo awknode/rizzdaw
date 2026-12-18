@@ -176,17 +176,23 @@ pub struct Studio {
 /// timestamped name so nothing ever collides or needs overwriting. The file
 /// is created by the ordinary `Controller::create` path, which means Ctrl+S
 /// and autosave work from the first second — no untitled-project limbo.
-fn blank_project_path() -> PathBuf {
+/// The musician's project home: Documents\RizzDAW Projects where the
+/// platform has a Documents folder, the app-data directory otherwise. New
+/// projects default here — never beside the bundled demo inside the install
+/// tree, which is read-only in real deployments and is nobody's project home.
+pub(crate) fn projects_dir() -> PathBuf {
     let docs = if cfg!(windows) {
         std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Documents"))
     } else {
         std::env::var_os("HOME").map(|p| PathBuf::from(p).join("Documents"))
     };
-    let base = docs
-        .unwrap_or_else(|| link::AppPaths::local().local.clone())
-        .join("RizzDAW Projects");
+    docs.unwrap_or_else(|| link::AppPaths::local().local.clone())
+        .join("RizzDAW Projects")
+}
+
+fn blank_project_path() -> PathBuf {
     let stamp = rizz_persist::autosave::format_utc_compact(std::time::SystemTime::now());
-    base.join(format!("New Project {stamp}.rizz"))
+    projects_dir().join(format!("New Project {stamp}.rizz"))
 }
 
 /// Apply the pending template (if any) through the public edit API and save
