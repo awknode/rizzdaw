@@ -140,7 +140,13 @@ and [RE delta](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-784074371
 [Plugin keyboard target](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7841222695)
 `67381c4808baad413fa69b03334074af3b3b0023` tree
 `67c8bed3027a89ed97ce5ea44ea8ef9829a80c1f` supersedes `94a6db78` for
-overlapping arrow ownership and focus loss. Option A is a subsequent delta.
+overlapping arrow ownership and focus loss. [Windows 88/88 passed](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7841299594).
+Option A is a subsequent delta at `d2aab2a2deb4a05607d12884716befa756ab36fc`
+tree `82ca3d6f0a41ab565746f42a5780fde4c36ac96d`. Linux confirmed the
+controller flag change is program-only, VM `80d499bb` matches Rune, and
+`bash -n` passed on `plugins/forge-vst3/scripts/reaper-smoke.sh` from that pin.
+[Compatibility request](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7841317109):
+verify legacy automation-lane survival through a save-copy and manual recovery.
 
 [Windows Rune](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7841213143)
 `7336051e0a9ec8ea336675f841c773e2e9dce5b5` tree
@@ -156,6 +162,37 @@ separate archives and targets for that Rune commit and Interface
 `00dc9770ca4b36f46d5a3d3543ed351b9063ef13`. All 12 scalar and 4 direct
 reports equal. Five topology vectors at the latter pin include the expected
 missing-control rejection; stale Apply fixture passed. No native GUI claim.
+
+## V6/V7 and CLI intent review · partial
+
+`task/091x-intents-review` `76ab60d00be8266a401f3ed672a7e944bbd47854`
+tree `d3693daf9d8f18fb25d29389868f9060f39468bb` adds only the ten CLI paths
+from A8 `95f6477afe7358d2a62b54913bd164331e031259` over the sequencer review.
+`agent.rs`, `agent/batch.rs` and `main.rs` matched in both merge orders.
+Full source witness: 2,332 entries. Both modes reject the other's exact pin;
+the historical source report is unchanged. V6 `13331634` and V7 `66415946`
+are already ancestors. The oscillator extras blob is unchanged; the post-voice
+chain differs only by the fallible factory adaptation and supported fixture unwrap.
+
+```sh
+python3 -B docs/handoff/nl2_source_review.py --intents 76ab60d00be8266a401f3ed672a7e944bbd47854 d3693daf9d8f18fb25d29389868f9060f39468bb
+cargo test --locked -p rizz-dsp --features nl2-effects --lib -- forge::fx:: forge::osc_extras:: --test-threads=1
+cargo test --locked -p rizzdaw-cli --features rizz-dsp/nl2-effects --test intents -- --test-threads=1
+cargo test --locked -p rizzdaw-cli --features rizz-dsp/nl2-effects --bin rizzdaw-cli intents:: -- --test-threads=1
+```
+
+Linux passed 17 DSP, 3 CLI integration and 7 binder tests; one ignored.
+Next heavy slot: `cargo test --locked --release -p rizzdaw-cli --features rizz-dsp/nl2-effects --test intents published_copies_rebind_as_no_ops_without_creating_more_files -- --exact --ignored --test-threads=1`.
+The original A8 release result does not verify the combined tree. No default
+DSP enablement, audible host verification or CLI publication claim.
+
+## Private verifier follow-up
+
+RE `30f45dd5b564bc6aaf573891b8cf91ce78ce8db6` tree
+`5e95e30d1ce148e91ef09ea3f9fa78a36191f3a6` passed archived R4 and rejected
+five substitutions in Linux cross-log replay. [Mixed-mode issue](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7841395519):
+when using the sender-log mode, additional expected receiver or tree flags are
+silently ignored. Require separate final manifest pins pending correction.
 
 ## Capacity
 
