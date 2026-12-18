@@ -175,7 +175,11 @@ impl LfoShape {
                 bipolar: d.value(&key("bipolar"))?.as_bool()?,
                 width: plain("width") as f32,
                 steps,
-                count: plain("count").round().clamp(2., 32.) as u8,
+                count: d
+                    .value(&key("count"))
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(2)
+                    .clamp(2, 32) as u8,
             },
             pattern_active: !d.patch()["set"][key("pattern")].is_null(),
         })

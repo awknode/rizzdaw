@@ -438,6 +438,24 @@ fn lfo_preview_uses_canonical_modulator_and_hides_rate_patterns() {
 }
 
 #[test]
+fn lfo_preview_preserves_integer_step_count() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    d.set("lfo1.shape", json!("steps")).unwrap();
+    d.set("lfo1.count", json!(3)).unwrap();
+    d.set_plain("lfo1.step.1.value", 1.).unwrap();
+    d.set_plain("lfo1.step.2.value", -1.).unwrap();
+    d.set_plain("lfo1.step.3.value", 0.5).unwrap();
+
+    let samples = analysis::LfoShape::read(&d, 1)
+        .unwrap()
+        .samples(25)
+        .unwrap();
+    assert_eq!(samples[0], 1.);
+    assert_eq!(samples[1], -1.);
+    assert_eq!(samples[2], 0.5);
+}
+
+#[test]
 fn live_route_feedback_uses_current_patch_and_depth_override() {
     let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
     d.route(
