@@ -850,8 +850,10 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
     };
     let scalar = rizz_vm::forge::vectors::scalar_vectors();
     let direct = rizz_vm::forge::vectors::direct_vectors();
+    let topology = rizz_vm::forge::vectors::topology_vectors();
     assert_eq!(scalar.len(), 12);
     assert_eq!(direct.len(), 4);
+    assert_eq!(topology.len(), 5);
 
     for vector in scalar {
         let report = rizz_vm::forge::vectors::validate_scalar_vector(vector, target)
@@ -863,6 +865,14 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
             .unwrap_or_else(|error| panic!("{}: {error}", vector.id));
         assert_eq!(report.vector_id, vector.id);
     }
+    for vector in topology {
+        let report = rizz_vm::forge::vectors::validate_topology_vector(vector, target)
+            .unwrap_or_else(|error| panic!("{}: {error}", vector.id));
+        assert_eq!(report.vector_id, vector.id);
+    }
+    let stale = rizz_vm::forge::vectors::validate_stale_apply_fixture(target)
+        .unwrap_or_else(|error| panic!("stale Apply fixture: {error}"));
+    assert!(stale.dirty_preserved);
 }
 
 #[test]

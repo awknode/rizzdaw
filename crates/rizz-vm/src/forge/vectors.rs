@@ -1,10 +1,11 @@
-//! Paired scalar interaction vectors shared by Forge host adapters.
+//! Paired interaction vectors shared by Forge host adapters.
 //!
-//! These are deterministic, host-neutral input scenarios. Plugin and Rune can
-//! replay the same vectors against their native input plumbing and compare the
-//! canonical result instead of duplicating expectations. The replay harness in
-//! this module uses only editor drafts: focus routing, native event delivery,
-//! document ownership, undo and publication remain host responsibilities.
+//! These are deterministic, host-neutral scalar, direct-visual and structural
+//! input scenarios. Plugin and Rune can replay the same vectors against their
+//! native input plumbing and compare the canonical result instead of
+//! duplicating expectations. The replay harness in this module uses only
+//! editor drafts: focus routing, native event delivery, document ownership,
+//! undo and publication remain host responsibilities.
 
 use super::control::{
     Gesture, ScalarControl, ScalarGestureEnd, ScalarTransaction, knob_position_delta,
@@ -1055,3 +1056,12 @@ pub fn validate_direct_vector(
     }
     Ok(report)
 }
+
+mod topology;
+
+pub use topology::{
+    StaleApplyFixtureReport, TopologyInteractionVector, TopologyRouteWitness, TopologyStageReport,
+    TopologyVectorInput, TopologyVectorKind, TopologyVectorOpening, TopologyVectorReport,
+    replay_topology_vector, topology_vectors, validate_stale_apply_fixture,
+    validate_topology_vector,
+};
