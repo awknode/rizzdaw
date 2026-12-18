@@ -1630,6 +1630,24 @@ fn preset_browser_keyboard_preview_and_explicit_choice_use_canonical_selection()
 }
 
 #[test]
+fn preset_browser_submit_establishes_cursor_for_the_next_keyboard_step() {
+    let presets = ["Wobble 1/8T", "Deep Diction", "Cloud Map"]
+        .into_iter()
+        .map(|name| Preset::from_factory(rizz_dsp::forge::presets::find(name).unwrap()).unwrap())
+        .collect::<Vec<_>>();
+    let mut draft = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let mut browser = browser::PresetBrowser::new();
+
+    browser
+        .preview_key(&mut draft, &presets, browser::PresetBrowseKey::Submit)
+        .unwrap();
+    assert_eq!(browser.cursor(), Some(0));
+    browser.preview_move(&mut draft, &presets, 1).unwrap();
+    assert_eq!(draft.name(), "Deep Diction");
+    assert_eq!(browser.cursor(), Some(1));
+}
+
+#[test]
 fn failed_preset_choice_preserves_browser_query_and_cursor() {
     let mut draft = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
     let mut browser = browser::PresetBrowser::new();

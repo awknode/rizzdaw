@@ -156,6 +156,7 @@ impl PresetBrowser {
                 };
                 let preset = &presets[matches[index]];
                 draft.select(preset)?;
+                self.cursor = Some(index);
                 Ok(Some(preset))
             }
         }
