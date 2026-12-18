@@ -164,6 +164,14 @@ def main():
         expect("integration-events-required", result.returncode == 1 and "integration-events-ancestry-distinct" in failed, result.stdout + result.stderr)
 
         invalid = valid_manifest()
+        invalid["composition"]["integration_events"] = [
+            {"input_id": "audio-default", "revision": "8888888888888888888888888888888888888888", "action": "audio correction cherry-pick", "evidence": "integrator evidence"}
+        ]
+        result, report = run(invalid, tmp, "missing-template-integration-event")
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("template-integration-event-required", result.returncode == 1 and "integration-events-ancestry-distinct" in failed, result.stdout + result.stderr)
+
+        invalid = valid_manifest()
         invalid["inputs"][1]["path_effects"] = []
         result, report = run(invalid, tmp, "missing-notice-path-effects")
         failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
@@ -239,7 +247,7 @@ def main():
         expect("substituted-artifact-sha-rejected", result.returncode == 1 and "artifact-sha256-match" in failed, result.stdout + result.stderr)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("composition-manifest fixtures: 23 passed")
+    print("composition-manifest fixtures: 24 passed")
     return 0
 
 

@@ -276,8 +276,12 @@ def main():
                     or HEX40.match(row["revision"]) is None or not nonblank(row.get("action"))
                     or not substantive_evidence(row.get("evidence"))):
                 events_ok = False
+    if isinstance(events, list) and not any(
+        isinstance(row, dict) and row.get("input_id") == "template-location" for row in events
+    ):
+        events_ok = False
     ok &= add(checks, "integration-events-ancestry-distinct", events_ok,
-              "integration events record exact merge/cherry-pick/restoration revisions separately from declared input order and upstream input pins")
+              "integration events record exact merge/cherry-pick/restoration revisions separately from declared input order and include template-location correction integration evidence")
     for flag in ("lockfiles_changed", "dependency_manifests_changed", "product_code_changed"):
         ok &= add(checks, flag.replace("_", "-"), isinstance(composition.get(flag), bool), f"composition declares {flag} as boolean")
     conflicts = composition.get("conflict_resolutions")
