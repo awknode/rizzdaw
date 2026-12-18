@@ -1361,6 +1361,17 @@ fn factory_bus_mapping_and_parameter_contracts() {
             );
             assert_eq!(value, expected, "parse {text}");
         }
+        let prefetch = c.cast::<IPrefetchableSupport>().unwrap();
+        let mut support = 0;
+        assert_eq!(prefetch.getPrefetchableSupport(&mut support), kResultOk);
+        assert_eq!(
+            support,
+            ePrefetchableSupport_::kIsYetPrefetchable as PrefetchableSupport
+        );
+        assert_eq!(
+            prefetch.getPrefetchableSupport(null_mut()),
+            kInvalidArgument
+        );
         assert_eq!(c.terminate(), kResultOk);
     }
 }

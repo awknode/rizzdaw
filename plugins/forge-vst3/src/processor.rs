@@ -138,6 +138,18 @@ fn process_context_flags_to_ffi(flags: IProcessContextRequirements_::Flags) -> u
     }
 }
 
+impl IPrefetchableSupportTrait for Plugin {
+    unsafe fn getPrefetchableSupport(&self, prefetchable: *mut PrefetchableSupport) -> tresult {
+        if prefetchable.is_null() {
+            return kInvalidArgument;
+        }
+        unsafe {
+            prefetchable.write(ePrefetchableSupport_::kIsYetPrefetchable as PrefetchableSupport)
+        };
+        kResultOk
+    }
+}
+
 impl IProcessContextRequirementsTrait for Plugin {
     unsafe fn getProcessContextRequirements(&self) -> u32 {
         process_context_flags_to_ffi(

@@ -252,7 +252,8 @@ Implemented and covered by the embedded host harness:
   irregular changing block sizes;
 - pitch bend through the shared voice path;
 - tempo-sensitive host transport feeding and bitwise host project-position parity;
-- realtime, prefetch and offline processing smoke coverage;
+- realtime, prefetch and offline processing smoke coverage, with explicit
+  `IPrefetchableSupport` advertisement for hosts that negotiate prefetch;
 - 44.1, 48, 88.2, 96 and 192 kHz smoke coverage, including repeated
   reconfiguration of one instance;
 - multiple independent instances;

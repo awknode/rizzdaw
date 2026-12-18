@@ -623,6 +623,7 @@ impl Class for Plugin {
         IMidiMapping,
         IUnitInfo,
         IProcessContextRequirements,
+        IPrefetchableSupport,
     );
 }
 
