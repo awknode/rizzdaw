@@ -171,7 +171,6 @@ mod x11 {
         unsafe extern "C" fn(Display, Xid, c_int, c_int, u32, u32, u32, c_ulong, c_ulong) -> Xid;
     type XMapWindow = unsafe extern "C" fn(Display, Xid) -> c_int;
     type XResizeWindow = unsafe extern "C" fn(Display, Xid, u32, u32) -> c_int;
-    type XDestroyWindow = unsafe extern "C" fn(Display, Xid) -> c_int;
     type XFlush = unsafe extern "C" fn(Display) -> c_int;
     type XSync = unsafe extern "C" fn(Display, c_int) -> c_int;
     #[cfg(test)]
@@ -210,7 +209,6 @@ mod x11 {
         create_simple_window: XCreateSimpleWindow,
         map_window: XMapWindow,
         resize_window: XResizeWindow,
-        destroy_window: XDestroyWindow,
         flush: XFlush,
         sync: XSync,
     }
@@ -231,7 +229,6 @@ mod x11 {
                     .ok()?,
                 map_window: *library.get::<XMapWindow>(b"XMapWindow\0").ok()?,
                 resize_window: *library.get::<XResizeWindow>(b"XResizeWindow\0").ok()?,
-                destroy_window: *library.get::<XDestroyWindow>(b"XDestroyWindow\0").ok()?,
                 flush: *library.get::<XFlush>(b"XFlush\0").ok()?,
                 sync: *library.get::<XSync>(b"XSync\0").ok()?,
                 #[cfg(test)]
@@ -294,7 +291,6 @@ mod x11 {
                     return None;
                 }
                 if (x.map_window)(display, window) == 0 {
-                    (x.destroy_window)(display, window);
                     (x.close_display)(display);
                     return None;
                 }
@@ -339,7 +335,6 @@ mod x11 {
                     return None;
                 }
                 if (x.map_window)(display, parent) == 0 {
-                    (x.destroy_window)(display, parent);
                     (x.close_display)(display);
                     return None;
                 }
@@ -430,7 +425,11 @@ mod x11 {
             let Some(x) = xlib() else { return };
             let _serial = x11_serial();
             unsafe {
-                (x.destroy_window)(self.display, self.window);
+                // Closing the display makes the server destroy windows owned by
+                // this connection. Do not issue XDestroyWindow explicitly: if a
+                // host incorrectly destroys the parent first, the child may
+                // already be gone and Xlib's default BadWindow handler exits the
+                // whole host process.
                 (x.close_display)(self.display);
             }
         }

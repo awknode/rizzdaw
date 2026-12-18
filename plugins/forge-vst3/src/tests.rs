@@ -515,6 +515,27 @@ fn editor_native_parent_resize_detach_reopen_and_ui_thread_confinement() {
 }
 
 #[test]
+fn editor_native_parent_destroyed_before_view_drop_does_not_crash_host() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        {
+            let parent = native_test_parent();
+            assert_eq!(
+                view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+                kResultOk
+            );
+            assert_ne!(view.native_handle(), 0);
+            drop(parent);
+        }
+        drop(view_ptr);
+        drop(view);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn editor_native_queued_host_automation_supersedes_stale_cancel() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
