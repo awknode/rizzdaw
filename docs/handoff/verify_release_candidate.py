@@ -260,6 +260,8 @@ def verify(args):
         raise ValueError(f"--composition-manifest is not a file: {args.composition_manifest}")
     if args.expected_usability_r3 and not REVISION_RE.fullmatch(args.expected_usability_r3):
         raise ValueError("--expected-usability-r3 must be a full 40-character hexadecimal commit")
+    if args.expected_usability_r3 and not args.composition_manifest:
+        raise ValueError("--expected-usability-r3 requires --composition-manifest")
     if args.require_complete:
         missing = []
         if not args.zip:

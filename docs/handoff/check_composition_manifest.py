@@ -182,7 +182,8 @@ def main():
     composition = data.get("composition") if isinstance(data.get("composition"), dict) else {}
     order = composition.get("integration_order")
     included_ids = {ident for ident, item in by_id.items() if item.get("include_decision") == "included"}
-    order_ok = (isinstance(order, list) and bool(order) and len(order) == len(set(order))
+    order_shape_ok = isinstance(order, list) and bool(order) and all(isinstance(item, str) for item in order)
+    order_ok = (order_shape_ok and len(order) == len(set(order))
                 and set(order) == included_ids)
     ok &= add(checks, "integration-order", order_ok, "composition integration order exactly covers each included input once and no excluded input")
     for flag in ("lockfiles_changed", "dependency_manifests_changed", "product_code_changed"):
