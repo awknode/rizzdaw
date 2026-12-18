@@ -89,10 +89,28 @@ fn newest_edit(mut found: Vec<(u128, PathBuf)>, original: &Document) -> Option<(
     None
 }
 
-/// Welcome fallback for the bounded list of recent project paths. Run on a
-/// worker, never in the view or audio callback. Return an offer only; open it
-/// through the normal guarded recovery transition. Do not promote its origin.
+/// A verified offer, not a save target. Display the original path so projects
+/// with the same name in different folders remain distinguishable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentOffer {
+    pub source: PathBuf,
+    pub checkpoint: PathBuf,
+    pub modified: SystemTime,
+}
+
+/// Default choice for consumers that cannot display the full list.
 pub fn recent_candidate(sources: &[PathBuf]) -> Option<PathBuf> {
+    recent_offers(sources)
+        .into_iter()
+        .next()
+        .map(|x| x.checkpoint)
+}
+
+/// Call on a worker. One verified edit per recent project. Within a project
+/// the writer's monotonic generation orders checkpoints (as for `discover`);
+/// across projects use actual file mtime, generation and a stable path tie.
+/// Open the selected checkpoint through the normal guarded transition.
+pub fn recent_offers(sources: &[PathBuf]) -> Vec<RecentOffer> {
     use std::collections::{BTreeMap, BTreeSet};
 
     let before = timestamp();
@@ -131,7 +149,7 @@ pub fn recent_candidate(sources: &[PathBuf]) -> Option<PathBuf> {
             }
         }
     }
-    projects
+    let mut ranked: Vec<_> = projects
         .into_iter()
         .filter_map(|(source, (_, found))| {
             if found.is_empty() {
@@ -142,10 +160,28 @@ pub fn recent_candidate(sources: &[PathBuf]) -> Option<PathBuf> {
                 .into_iter()
                 .filter_map(|(id, time, path)| (id == original.meta().id).then_some((time, path)))
                 .collect();
-            newest_edit(matching, &original)
+            let (generation, checkpoint) = newest_edit(matching, &original)?;
+            let meta = fs::symlink_metadata(&checkpoint).ok()?;
+            if !meta.is_file() {
+                return None;
+            }
+            Some((
+                generation,
+                RecentOffer {
+                    source: source.clone(),
+                    checkpoint,
+                    modified: meta.modified().ok()?,
+                },
+            ))
         })
-        .max()
-        .map(|(_, path)| path)
+        .collect();
+    ranked.sort_unstable_by(|(ta, a), (tb, b)| {
+        b.modified
+            .cmp(&a.modified)
+            .then_with(|| tb.cmp(ta))
+            .then_with(|| a.source.cmp(&b.source))
+    });
+    ranked.into_iter().map(|(_, offer)| offer).collect()
 }
 
 type Scan = JoinHandle<Result<Option<PathBuf>>>;
@@ -344,6 +380,56 @@ mod tests {
         settle(&mut reopened, &ctl)?;
         assert!(reopened.candidate().is_none());
         assert!(offer.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn newest_file_wins_across_projects_even_with_reversed_names_and_generations() -> Result<()> {
+        let folder = Folder::new()?;
+        let mut pairs = Vec::new();
+        for (name, bpm) in [("Alpha.rizz", 91.), ("Zeta.rizz", 177.)] {
+            let source = Controller::create(&folder.0.join(name))?;
+            let mut ctl = Controller::open(&source, true)?;
+            let mut state = Recovery::default();
+            settle(&mut state, &ctl)?;
+            ctl.set_tempo(bpm)?;
+            assert!(state.snapshot(&ctl)?);
+            settle(&mut state, &ctl)?;
+            let offer = recent_offers(std::slice::from_ref(&source)).pop().unwrap();
+            pairs.push((source, offer.checkpoint, bpm));
+        }
+        let now = SystemTime::now();
+        let hour = Duration::from_secs(3600);
+        let set_time = |path: &Path, time| {
+            fs::OpenOptions::new()
+                .write(true)
+                .open(path)?
+                .set_modified(time)
+        };
+        for (source, _, _) in &pairs {
+            set_time(source, now - hour * 3)?;
+        }
+        for newest in [0, 1] {
+            set_time(&pairs[1 - newest].1, now - hour * 2)?;
+            set_time(&pairs[newest].1, now)?;
+            for first in [0, 1] {
+                let entries = [
+                    pairs[first].0.clone(),
+                    pairs[1 - first].0.clone(),
+                    pairs[first].0.clone(),
+                ];
+                let offers = recent_offers(&entries);
+                assert_eq!(offers.len(), 2);
+                for (offer, i) in offers.iter().zip([newest, 1 - newest]) {
+                    assert_eq!(offer.source, pairs[i].0);
+                    assert_eq!(offer.checkpoint, pairs[i].1);
+                    assert_eq!(
+                        project::load(&offer.checkpoint)?.document.tempo().get(),
+                        pairs[i].2
+                    );
+                }
+            }
+        }
         Ok(())
     }
 
