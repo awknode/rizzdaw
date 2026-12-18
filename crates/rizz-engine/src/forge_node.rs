@@ -458,8 +458,8 @@ struct Slot {
 struct State {
     cutoff_bases: [LogBase; 2],
     last_targets: [Option<f64>; CONTROLS],
-    // Include every slot gated since the last chase, even after release:
-    // a steal residual may still be audible.
+    // Prefix containing all occupied slots and unfinished steal fades.
+    // Grows on gates and contracts after the last residual sample.
     used: usize,
     slots: Box<[Slot]>,
     voices: Voices,
@@ -1302,6 +1302,15 @@ impl ForgeNode {
                 *out += value;
             }
         }
+        // A burst of polyphony must not keep both slot scans at their peak
+        // extent forever. Only retire a finished suffix; apply_gate expands
+        // it on reuse. Never skip a silent fade, insert or transport update.
+        while let Some(slot) = state.slots[..state.used].last() {
+            if slot.id.is_some() || slot.fade.is_active() || slot.last != [0.; 2] {
+                break;
+            }
+            state.used -= 1;
+        }
         let inserted = clean(
             hooks.inserts(at, clean(sum, &mut state.invalid)),
             &mut state.invalid,
@@ -1952,10 +1961,51 @@ mod tests {
             node.sample(148, &mut (), ALL_TARGETS);
             assert!(node.state.slots[0].id.is_some());
             assert_eq!(node.state.slots[31].last, [46. / 48., -23. / 48.]);
-            for at in 149..195 {
+            for at in 149..194 {
                 node.sample(at, &mut (), ALL_TARGETS);
+                assert_eq!(node.state.used, 32);
             }
+            node.sample(194, &mut (), ALL_TARGETS);
             assert_eq!(node.state.slots[31].last, [0.; 2]);
+            assert_eq!(node.state.used, 1);
+        });
+    }
+
+    #[test]
+    fn silent_fade_and_reuse_match_full_slot_scan() {
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let make = || {
+            let mut patch = Patch::wobble();
+            patch.envelopes[0].release_s = 0.001;
+            ForgeNode::prepare(map, patch, &[]).unwrap()
+        };
+        let (mut node, mut reference) = (make(), make());
+        let on = LiveGate::NoteOn {
+            lane: 0,
+            key: 60,
+            velocity: 1.,
+        };
+        crate::alloc_guard::assert_no_alloc(|| {
+            for at in 0..640 {
+                for n in [&mut node, &mut reference] {
+                    match at {
+                        0 | 170 | 400 => n.live_gate(on, at, &mut ()),
+                        100 | 240 => n.live_gate(LiveGate::NoteOff { lane: 0 }, at, &mut ()),
+                        147 => n.state.slots[0].fade.replace([0.; 2], 48000),
+                        520 => n.live_gate(LiveGate::Panic, at, &mut ()),
+                        _ => (),
+                    }
+                }
+                reference.state.used = reference.state.slots.len();
+                let expected = reference.sample(at, &mut (), ALL_TARGETS);
+                let actual = node.sample(at, &mut (), ALL_TARGETS);
+                assert_eq!(expected.map(f32::to_bits), actual.map(f32::to_bits));
+                match at {
+                    160 | 401 => assert_eq!(node.state.used, 1),
+                    300 | 521 => assert_eq!(node.state.used, 0),
+                    _ => (),
+                }
+            }
         });
     }
 

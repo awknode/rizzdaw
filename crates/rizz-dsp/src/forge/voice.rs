@@ -282,6 +282,13 @@ pub struct Fade {
     remaining: u32,
     duration: u32,
 }
+impl Fade {
+    /// Even a silent residual can still attenuate a newly assigned voice.
+    #[inline]
+    pub fn is_active(&self) -> bool {
+        self.remaining != 0
+    }
+}
 impl StealFade for Fade {
     fn replace(&mut self, last_mixed: [f32; 2], sample_rate: u32) {
         self.from = last_mixed;
