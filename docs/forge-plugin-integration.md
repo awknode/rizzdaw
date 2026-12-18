@@ -209,7 +209,18 @@ repeat wall times, realtime-speed factors and output fingerprints. File writing,
 host project management and target-machine realtime guarantees are outside the
 measurement; fingerprints are evidence about initial-generation/post-reset
 render state, not a replacement for the bitwise parity matrix or real REAPER
-repeat-bounce checks.
+repeat-bounce checks. In the current Linux measurements the cold-versus-warm
+output difference is confined to the first 47 samples, consistent with the
+canonical bounded one-millisecond reset transition; the rows report first/count
+fields rather than hiding that distinction.
+
+`factory_program_preparation_measurements` separately records complete forward
+cold and reverse warm factory-catalog selection passes through the actual VST3
+controller path. The rows include per-program and total wall time plus gross
+process RSS before/after each pass. They quantify the current adapter's
+independent per-instance recipe-bank warming cost; they do not claim
+process-shared artifacts, deterministic program automation or target-machine
+latency guarantees.
 
 ## Parity contract
 

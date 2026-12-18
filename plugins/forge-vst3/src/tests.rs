@@ -4782,6 +4782,11 @@ fn measure_repeated_offline_export(preset_index: usize, preset_name: &str) -> se
         let mut fingerprints = Vec::new();
         let mut left = vec![0.; EXPORT_FRAMES as usize];
         let mut right = vec![0.; EXPORT_FRAMES as usize];
+        let mut cold_left = None;
+        let mut cold_right = None;
+        let mut cold_warm_first_difference_sample = None;
+        let mut cold_warm_different_sample_count = 0usize;
+        let mut cold_warm_different_samples_after_64 = 0usize;
         for repetition in 0..REPETITIONS {
             left.fill(0.);
             right.fill(0.);
@@ -4803,6 +4808,26 @@ fn measure_repeated_offline_export(preset_index: usize, preset_name: &str) -> se
             }
             export_ns.push(start.elapsed().as_nanos() as u64);
             fingerprints.push(stereo_fingerprint(&left, &right));
+            if repetition == 0 {
+                cold_left = Some(left.clone());
+                cold_right = Some(right.clone());
+            } else if repetition == 1
+                && let (Some(cold_left), Some(cold_right)) = (&cold_left, &cold_right)
+            {
+                for sample in 0..EXPORT_FRAMES as usize {
+                    if left[sample].to_bits() != cold_left[sample].to_bits()
+                        || right[sample].to_bits() != cold_right[sample].to_bits()
+                    {
+                        if cold_warm_first_difference_sample.is_none() {
+                            cold_warm_first_difference_sample = Some(sample);
+                        }
+                        cold_warm_different_sample_count += 1;
+                        if sample >= 64 {
+                            cold_warm_different_samples_after_64 += 1;
+                        }
+                    }
+                }
+            }
             assert_eq!(
                 p.setProcessing(0),
                 kResultOk,
@@ -4849,7 +4874,10 @@ fn measure_repeated_offline_export(preset_index: usize, preset_name: &str) -> se
             "output_fingerprints_fnv1a64": fingerprints,
             "all_outputs_identical": all_outputs_identical,
             "warm_repeat_outputs_identical": warm_outputs_identical,
-            "interpretation": "local lower-bound wall-time measurement of repeated one-second offline renders through the actual VST3 ABI using one instance with processing-state reset between repeats; file writing, host project management and target-machine real-time guarantees are outside this measurement. Fingerprints distinguish initial-generation and post-reset output but are evidence rows rather than a replacement for bitwise parity tests"
+            "cold_warm_first_difference_sample": cold_warm_first_difference_sample,
+            "cold_warm_different_sample_count": cold_warm_different_sample_count,
+            "cold_warm_different_samples_after_64": cold_warm_different_samples_after_64,
+            "interpretation": "local lower-bound wall-time measurement of repeated one-second offline renders through the actual VST3 ABI using one instance with processing-state reset between repeats; file writing, host project management and target-machine real-time guarantees are outside this measurement. Fingerprints and cold/warm difference counters expose the canonical bounded reset transition rather than hiding it, but are evidence rows rather than a replacement for bitwise parity tests"
         })
     }
 }
@@ -4864,6 +4892,103 @@ fn factory_preset_repeated_offline_export_measurements() -> Vec<serde_json::Valu
             measure_repeated_offline_export(preset_index, preset_name)
         })
         .collect()
+}
+
+fn measure_factory_program_selection_pass(
+    ctrl: &ComPtr<IEditController>,
+    order: &[usize],
+) -> (Vec<u64>, u64) {
+    let total_start = Instant::now();
+    let per_program_ns = order
+        .iter()
+        .map(|&program| {
+            let start = Instant::now();
+            unsafe {
+                assert_eq!(
+                    ctrl.setParamNormalized(ID_PROGRAM_CHANGE, normalized_program(program)),
+                    kResultOk
+                );
+            }
+            start.elapsed().as_nanos() as u64
+        })
+        .collect::<Vec<_>>();
+    (per_program_ns, total_start.elapsed().as_nanos() as u64)
+}
+
+fn factory_program_preparation_pass_json(
+    name: &str,
+    order_name: &str,
+    per_program_ns: Vec<u64>,
+    total_ns: u64,
+    rss_before: Option<u64>,
+    rss_after: Option<u64>,
+) -> serde_json::Value {
+    let min_ns = per_program_ns.iter().copied().min().unwrap();
+    let max_ns = per_program_ns.iter().copied().max().unwrap();
+    serde_json::json!({
+        "name": name,
+        "program_count": per_program_ns.len(),
+        "order": order_name,
+        "sample_rate": 48000,
+        "max_frames": 256,
+        "build_profile": "release test harness",
+        "per_program_ns": per_program_ns,
+        "total_ns": total_ns,
+        "min_program_ns": min_ns,
+        "max_program_ns": max_ns,
+        "mean_program_ns": total_ns as f64 / program_count() as f64,
+        "vm_rss_before_bytes": rss_before,
+        "vm_rss_after_bytes": rss_after,
+        "vm_rss_delta_bytes": rss_before
+            .zip(rss_after)
+            .map(|(before, after)| after as i64 - before as i64),
+        "interpretation": "control-thread wall-time and gross process RSS evidence for synchronous factory-program selection through the actual VST3 controller path; audio rendering, host project management and target-machine latency guarantees are outside the measurement. Recipe banks are independent per instance in the current adapter"
+    })
+}
+
+fn factory_program_preparation_measurements() -> Vec<serde_json::Value> {
+    if build_profile() != "release" {
+        return Vec::new();
+    }
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        let ctrl = c.cast::<IEditController>().unwrap();
+        prepare(&c, &p, 256);
+        let forward = (0..program_count()).collect::<Vec<_>>();
+        let reverse = (0..program_count()).rev().collect::<Vec<_>>();
+
+        let cold_rss_before = vm_rss_bytes();
+        let (cold_per_program, cold_total) =
+            measure_factory_program_selection_pass(&ctrl, &forward);
+        let cold_rss_after = vm_rss_bytes();
+        let warm_rss_before = vm_rss_bytes();
+        let (warm_per_program, warm_total) =
+            measure_factory_program_selection_pass(&ctrl, &reverse);
+        let warm_rss_after = vm_rss_bytes();
+
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+        vec![
+            factory_program_preparation_pass_json(
+                "factory_program_cold_catalog_preparation",
+                "forward",
+                cold_per_program,
+                cold_total,
+                cold_rss_before,
+                cold_rss_after,
+            ),
+            factory_program_preparation_pass_json(
+                "factory_program_warm_catalog_preparation",
+                "reverse",
+                warm_per_program,
+                warm_total,
+                warm_rss_before,
+                warm_rss_after,
+            ),
+        ]
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -5038,6 +5163,7 @@ fn timed_direct_render(frames: i32) -> Duration {
 fn machine_readable_parity_report_covers_registry_presets_and_audio() {
     let startup_measurements = instance_startup_measurements();
     let callback_allocation_measurements = callback_allocation_measurements();
+    let factory_program_preparation_measurements = factory_program_preparation_measurements();
     unsafe {
         let c = instance();
         let p = c.cast::<IAudioProcessor>().unwrap();
@@ -5589,6 +5715,7 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         "performance_measurements": performance_measurements,
         "startup_memory_measurements": startup_measurements,
         "callback_allocation_measurements": callback_allocation_measurements,
+        "factory_program_preparation_measurements": factory_program_preparation_measurements,
         "performance_polyphony_matrix": {
             "status": if build_profile() == "release" { "measured" } else { "not_run_in_debug" },
             "preset_selection": "deterministic catalog spread including first/middle/last entries",

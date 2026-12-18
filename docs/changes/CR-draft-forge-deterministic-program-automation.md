@@ -102,6 +102,19 @@ current adapter; they do not evidence the future shell-reset or deterministic
 program-transition paths, which must gain comparable repeated-export rows if
 Option B is implemented.
 
+`factory_program_preparation_measurements` now records cold and warm complete
+factory-catalog control-thread selection passes through the actual VST3
+controller path. In the first Linux implementation run, the forward cold pass
+over all 128 programs cost 197.594 ms total (mean 1.544 ms/program) and
+coincided with a gross +145.66 MiB process RSS delta; the reverse warm pass in
+the same instance cost 10.504 ms total (mean 0.082 ms/program) with no observed
+gross RSS delta. These are one-VM measurements including allocator and process
+noise, not accepted budgets or latency guarantees. They independently reproduce
+the design constraint above: recipe-bank warming dominates current preparation
+cost and memory, while warm per-instance generation preparation is already
+substantially cheaper. They do not evidence process-shared artifacts, audio
+thread safety of any future transition, or deterministic program automation.
+
 ## Selected design direction
 
 Use immutable shared factory artifacts plus reusable preallocated mutable voice
