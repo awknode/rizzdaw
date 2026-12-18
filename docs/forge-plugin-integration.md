@@ -610,16 +610,20 @@ sends synthetic X11 XTEST wheel events to the real plugin editor window and
 uses Carla's own SIGUSR1 `.carxs` state save to verify host-observed state. The
 required positive evidence is exact canonical `osc1.pos` movement by two Carla
 wheel deltas followed by exact partial reversal, with every non-target parameter
-unchanged and matching component/controller state. The same probe sends one Up
+unchanged and matching component/controller state. The harness also writes the
+exact decoded `IComponent` bytes Carla/JUCE saved after the wheel change,
+restores them through a fresh compiled VST3 instance and requires a byte-exact
+resave; this is host-container state-portability evidence, not cross-platform
+or legacy-version migration evidence. The same probe sends one Up
 arrow and records whether the host delivered it; current Carla/JUCE evidence is
 keyboard nondelivery, so that negative result documents host capability rather
 than passing keyboard coverage. Carla wheel coverage is real host-mediated
 editor input evidence, but it is still not full visual editing, keyboard,
-multi-control gesture, session or audible render validation. Carla smoke
-coverage is not full DAW session validation or audible render validation. The
-REAPER smoke is full session/render evidence for that one host on Linux, but it
-is not a substitute for manual validation in additional shipping DAWs,
-Windows/macOS hosts, or long interactive editing sessions.
+multi-control gesture, complete host session or audible render validation.
+Carla smoke coverage is not full DAW session validation or audible render
+validation. The REAPER smoke is full session/render evidence for that one host
+on Linux, but it is not a substitute for manual validation in additional
+shipping DAWs, Windows/macOS hosts, or long interactive editing sessions.
 
 The official validator may additionally log rejected positive probe rates
 outside 44.1-192 kHz or fractional rates. Those rejections are intentional at

@@ -68,7 +68,7 @@ def decode_juce_memory_block(text):
     return bytes(output)
 
 
-def read_carla_state(path):
+def read_carla_state_with_raw(path):
     text = path.read_text(encoding="utf-8")
     chunk_match = re.search(r"<Chunk>\s*(.*?)\s*</Chunk>", text, re.S)
     if not chunk_match:
@@ -79,13 +79,26 @@ def read_carla_state(path):
     xml_start = outer.index("<?xml")
     xml = outer[xml_start:].rstrip("\x00")
     states = {}
+    raw_states = {}
     for tag in ("IComponent", "IEditController"):
         match = re.search(rf"<{tag}>(.*?)</{tag}>", xml, re.S)
         if not match:
             raise ValueError(f"{path} has no {tag} state")
         raw = decode_juce_memory_block(match.group(1))
+        raw_states[tag] = raw
         states[tag] = json.loads(raw.decode("utf-8"))
-    return states
+    return states, raw_states
+
+
+def read_carla_state(path):
+    return read_carla_state_with_raw(path)[0]
+
+
+def write_component_state_artifact(carla_state_path, output_path):
+    _, raw_states = read_carla_state_with_raw(carla_state_path)
+    raw = raw_states["IComponent"]
+    output_path.write_bytes(raw)
+    return hashlib.sha256(raw).hexdigest()
 
 
 def wait_for_saved_state(proc, state_path, previous_stat, timeout=4.0):
@@ -313,6 +326,20 @@ def main():
             keyboard_file = workdir / "after-up-key.carxs"
             shutil.copyfile(state_path, keyboard_file)
 
+            component_artifacts = {}
+            component_hashes = {}
+            for label, source in (
+                ("initial", initial_file),
+                ("after_two_wheel_up", positive_file),
+                ("after_one_wheel_down", negative_file),
+                ("after_up_key", keyboard_file),
+            ):
+                artifact = workdir / f"{label}-icomponent-state.bin"
+                component_hashes[f"{label}_icomponent_state_sha256"] = (
+                    write_component_state_artifact(source, artifact)
+                )
+                component_artifacts[f"{label}_icomponent_state_bytes"] = str(artifact)
+
             initial = initial_states["IComponent"]["params"]
             positive = positive_states["IComponent"]["params"]
             negative = negative_states["IComponent"]["params"]
@@ -379,6 +406,7 @@ def main():
                         "after_two_wheel_up_sha256": positive_hash,
                         "after_one_wheel_down_sha256": negative_hash,
                         "after_up_key_sha256": keyboard_hash,
+                        **component_hashes,
                         "initial_params": initial,
                         "after_two_wheel_up_params": positive,
                         "after_one_wheel_down_params": negative,
@@ -399,6 +427,7 @@ def main():
                         "after_two_wheel_up_state": str(positive_file),
                         "after_one_wheel_down_state": str(negative_file),
                         "after_up_key_state": str(keyboard_file),
+                        **component_artifacts,
                     },
                 }
             )

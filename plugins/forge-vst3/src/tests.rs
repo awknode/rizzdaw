@@ -4158,6 +4158,111 @@ fn carla_single_smoke() -> &'static (serde_json::Value, bool, String) {
 }
 
 #[cfg(target_os = "linux")]
+fn validate_carla_host_saved_component_state(
+    evidence: &serde_json::Value,
+) -> (serde_json::Value, bool) {
+    let Some(path) = evidence
+        .pointer("/artifacts/after_two_wheel_up_icomponent_state_bytes")
+        .and_then(serde_json::Value::as_str)
+    else {
+        return (
+            serde_json::json!({
+                "status": "failed",
+                "failure": "Carla report has no after_two_wheel_up IComponent state artifact"
+            }),
+            false,
+        );
+    };
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            return (
+                serde_json::json!({
+                    "status": "failed",
+                    "artifact": path,
+                    "failure": format!("could not read host-saved IComponent state: {error}")
+                }),
+                false,
+            );
+        }
+    };
+    let parsed: serde_json::Value = match serde_json::from_slice(&bytes) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            return (
+                serde_json::json!({
+                    "status": "failed",
+                    "artifact": path,
+                    "artifact_len": bytes.len(),
+                    "artifact_sha256": sha256_hex(&bytes),
+                    "failure": format!("host-saved IComponent state is not valid JSON: {error}")
+                }),
+                false,
+            );
+        }
+    };
+    let expected_osc1_pos = parsed
+        .pointer("/params/2")
+        .and_then(serde_json::Value::as_f64);
+    let (restore_result, observed_osc1_pos, save_result, resaved, terminate_result) = unsafe {
+        let input = ComWrapper::new(Stream::new());
+        input.bytes.borrow_mut().extend_from_slice(&bytes);
+        let input_ptr = input.as_com_ref::<IBStream>().unwrap().as_ptr();
+        let component = instance();
+        let restore_result = component.setState(input_ptr);
+        let controller = component.cast::<IEditController>().unwrap();
+        let observed_osc1_pos = controller.getParamNormalized(ID_OSC1_POS);
+        let output = ComWrapper::new(Stream::new());
+        let output_ptr = output.as_com_ref::<IBStream>().unwrap().as_ptr();
+        let save_result = component.getState(output_ptr);
+        let resaved = output.bytes.borrow().clone();
+        let terminate_result = component.terminate();
+        (
+            restore_result,
+            observed_osc1_pos,
+            save_result,
+            resaved,
+            terminate_result,
+        )
+    };
+    let artifact_sha256 = sha256_hex(&bytes);
+    let reported_sha256 = evidence
+        .pointer("/states/after_two_wheel_up_icomponent_state_sha256")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let osc1_pos_exact =
+        expected_osc1_pos.is_some_and(|expected| expected.to_bits() == observed_osc1_pos.to_bits());
+    let resaved_byte_exact = resaved == bytes;
+    let passed = restore_result == kResultOk
+        && save_result == kResultOk
+        && terminate_result == kResultOk
+        && osc1_pos_exact
+        && resaved_byte_exact
+        && reported_sha256 == artifact_sha256;
+    (
+        serde_json::json!({
+            "status": if passed { "passed" } else { "failed" },
+            "classification": "actual_host_saved_state_restored_through_compiled_vst3_abi",
+            "artifact": path,
+            "artifact_len": bytes.len(),
+            "artifact_sha256": artifact_sha256,
+            "reported_sha256": reported_sha256,
+            "restore_result": restore_result,
+            "save_result": save_result,
+            "terminate_result": terminate_result,
+            "osc1_pos_expected": expected_osc1_pos,
+            "osc1_pos_observed": observed_osc1_pos,
+            "osc1_pos_exact": osc1_pos_exact,
+            "resaved_len": resaved.len(),
+            "resaved_sha256": sha256_hex(&resaved),
+            "resaved_byte_exact": resaved_byte_exact,
+            "interpretation": "the exact IComponent bytes Carla/JUCE saved after host-mediated wheel input restore through a fresh compiled VST3 instance and resave byte-exactly; this validates host-container state portability, not cross-platform or legacy-version migration"
+        }),
+        passed,
+    )
+}
+
+#[cfg(target_os = "linux")]
 fn run_carla_editor_input_validation() -> (serde_json::Value, bool, String) {
     let Some(exe) = std::env::var_os("FORGE_CARLA_SINGLE") else {
         return (
@@ -4221,6 +4326,20 @@ fn run_carla_editor_input_validation() -> (serde_json::Value, bool, String) {
         .unwrap_or(0);
     let exact_binary_bound =
         reported_sha256 == expected_sha256 && reported_len == binary_bytes.len() as u64;
+    let host_passed = output.status.success()
+        && evidence.get("status").and_then(serde_json::Value::as_str) == Some("passed")
+        && exact_binary_bound;
+    let (host_state_restore, host_state_passed) = if host_passed {
+        validate_carla_host_saved_component_state(&evidence)
+    } else {
+        (
+            serde_json::json!({
+                "status": "not_run",
+                "reason": "Carla host-mediated input or exact binary binding did not pass"
+            }),
+            false,
+        )
+    };
     if let Some(object) = evidence.as_object_mut() {
         object.insert(
             "cargo_selected_binary_sha256".into(),
@@ -4238,10 +4357,15 @@ fn run_carla_editor_input_validation() -> (serde_json::Value, bool, String) {
             "report_file".into(),
             serde_json::Value::String(output_file.to_string_lossy().into_owned()),
         );
+        object.insert("host_saved_state_restore".into(), host_state_restore);
+    }
+    if let Ok(serialized) = serde_json::to_vec_pretty(&evidence) {
+        let _ = std::fs::write(&output_file, serialized);
     }
     let passed = output.status.success()
         && evidence.get("status").and_then(serde_json::Value::as_str) == Some("passed")
-        && exact_binary_bound;
+        && exact_binary_bound
+        && host_state_passed;
     (
         evidence,
         passed,
