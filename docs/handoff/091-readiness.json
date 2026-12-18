@@ -3169,7 +3169,7 @@
       "owner": "Release Engineering Agent / Windows integrator",
       "impact": "Notices/POSIX evidence is reusable only for bit-for-bit unchanged payload inputs; dependency inventories and git-source review are reusable only if final lockfiles/manifests/dependency graph remain unchanged; interactive and runtime evidence is pin/artifact-specific",
       "recommended_resolution": "Windows integrator publishes composition manifest using docs/handoff/091-composition-manifest.template.json with exact source inputs, conflict resolutions, extra files and lock/manifest changes; Release Engineering validates it with docs/handoff/check_composition_manifest.py and maps every prior evidence item to reused or invalidated before final verification",
-      "required_verification": "check_composition_manifest.py passes against the integrator manifest, and the consolidated final artifact verifier includes the composition-manifest step with zero skipped checks",
+      "required_verification": "check_composition_manifest.py passes against the integrator manifest using the externally accepted exact R3 pin, and the consolidated final artifact verifier includes the composition-manifest step with zero skipped checks",
       "evidence": [
         {
           "label": "Linux composition review",
