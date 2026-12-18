@@ -205,16 +205,35 @@ def main():
                 if parity_report:
                     package_report_input = primary / "plugins" / "forge-vst3" / "target" / "forge-parity-report.json"
                     package_report_input.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(parity_report, package_report_input)
             package_results = []
             package_dirs = [tmp_path / "package-a", tmp_path / "package-b"]
-            for output_dir in package_dirs:
-                result = package_once(primary / "plugins" / "forge-vst3", package_module, package_report_input, output_dir)
-                package_results.append(result)
-                commands.append(result)
-                if result["exit_code"] != 0:
-                    errors.append(f"package assembly failed for {output_dir}")
-            if all(result["exit_code"] == 0 for result in package_results):
+            staged_report_restore = None
+            try:
+                if args.sender_provenance_inputs and parity_report and package_report_input != parity_report:
+                    if package_report_input.is_symlink():
+                        raise ValueError(f"refusing to replace symlink parity report: {package_report_input}")
+                    backup = None
+                    if package_report_input.exists():
+                        backup = tmp_path / "original-staged-parity-report.json"
+                        shutil.copy2(package_report_input, backup)
+                    staged_report_restore = (package_report_input, backup)
+                    shutil.copy2(parity_report, package_report_input)
+                for output_dir in package_dirs:
+                    result = package_once(primary / "plugins" / "forge-vst3", package_module, package_report_input, output_dir)
+                    package_results.append(result)
+                    commands.append(result)
+                    if result["exit_code"] != 0:
+                        errors.append(f"package assembly failed for {output_dir}")
+            except (OSError, ValueError) as error:
+                errors.append(f"cannot stage sender parity report: {error}")
+            finally:
+                if staged_report_restore:
+                    staged_report, backup = staged_report_restore
+                    if backup:
+                        shutil.copy2(backup, staged_report)
+                    else:
+                        staged_report.unlink(missing_ok=True)
+            if package_results and all(result["exit_code"] == 0 for result in package_results):
                 names = ["Forge-vst3.zip", "Forge-vst3.tar.gz", "staging/manifest.json", "validation-evidence.json"]
                 artifacts = {}
                 for name in names:
