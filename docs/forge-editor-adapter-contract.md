@@ -1,6 +1,7 @@
 # Forge editor adapter contract
 
-Status: draft coordination contract for the Shared Forge Interface Agent.
+Status: plugin-owned proposed contract against Shared Interface pin
+`3144e821cd957fe74904a8cf11170801de3a6208`; awaiting Interface acknowledgment.
 This document defines the plugin-owned boundary only; it does not assign the
 shared visual implementation to the plugin agent.
 
@@ -31,27 +32,129 @@ The reusable control displays and edits semantic plain values using
 ID. The plugin adapter maps the stable canonical key to the stable host ID;
 host IDs are never dense display indices.
 
+## Scalar contract pin and stable host IDs
+
+Interface pin `3144e821` provides `ScalarControl`, `Gesture`,
+`ScalarTransaction` and `ScalarGestureEnd` in `rizz-vm::forge::control`. For
+Forge linear/log continuous controls, `ScalarControl::normalized()` is already
+the canonical normalized wire position. The VST3 adapter must consume that
+value directly and must not reapply taper math, invent a second conversion or
+expose dense descriptor indices.
+
+The first plugin editor phase may expose only these host-backed scalar keys:
+
+| Canonical key | VST3 host ID | Descriptor behavior |
+|---|---:|---|
+| `filter1.cutoff` | `0x46470001` | log frequency |
+| `filter2.cutoff` | `0x46470002` | log frequency; audible when the patch enables filter 2 |
+| `osc1.pos` | `0x46470003` | linear ratio |
+| `osc2.pos` | `0x46470004` | linear ratio |
+| `osc1.level` | `0x46470005` | linear ratio |
+| `osc2.level` | `0x46470006` | linear ratio |
+| `glide.time` | `0x46470007` | linear seconds |
+
+`programs.factory` (`0x46470107`) is structural preset selection, not a scalar
+gesture. Performance inputs (`performance.wheel`, `performance.pressure`,
+`performance.bend`, sustain and voice actions) are adapter inputs rather than
+patch scalar controls; they must not be represented as `ScalarTransaction`
+patch edits merely to reuse the control implementation.
+
+## `ScalarTransaction` to VST3 gesture mapping
+
+For one host-backed scalar key, the plugin adapter performs this mapping:
+
+```text
+UI gesture start:
+    tx = ScalarTransaction::begin(preview_draft, key)
+    baseline = tx.control().normalized()
+    host_begin_edit(key) -> beginEdit(host_id)
+
+each accepted canonical change:
+    changed = tx.change(preview_draft, Gesture)?
+    if changed:
+        value = tx.control().normalized()
+        update controller parameter bank to value
+        host_perform_edit(key, value) -> performEdit(host_id, value)
+
+commit:
+    host_end_edit(key) -> endEdit(host_id)
+
+cancel:
+    restore preview draft through tx.cancel(...)
+    if the gesture had changed the host value:
+        update controller parameter bank to baseline
+        performEdit(host_id, baseline)
+    endEdit(host_id)
+```
+
+VST3 has no cancellation callback. Cancellation is therefore represented as an
+explicit restoration `performEdit` before `endEdit`. `commit` and `cancel` do
+not create a second parameter gesture. If no `IComponentHandler` exists, the
+local controller value may still change but the binding returns/reports that
+host notification was unavailable; it must not treat the edit as recorded host
+automation.
+
+`Gesture::SetPosition`, `SetPlain`, `Step`, `Reset` and `Type` are canonical
+input forms, not separate host parameter IDs. The shared control owns their
+wire conversion, clamping, text parsing, discrete behavior and accessibility
+step size. The plugin adapter sees only the resulting normalized scalar and the
+stable canonical key.
+
+## Preview and publication separation
+
+The editor `Draft` used for host-backed scalar interaction is an editor-local
+preview model. For the seven host-backed keys above, a scalar edit is not a
+structural patch rewrite and must not be serialized back into `patch_json` just
+because the preview draft changed. VST3 session state remains self-contained
+patch JSON plus the stable host parameter array; the parameter array is the
+authoritative current value for those keys.
+
+Preset selection is different: it is a structural replacement of the complete
+canonical patch and matching parameter bank. It prepares off the audio callback,
+publishes atomically at the next render boundary and emits one
+`restartComponent(kParamValuesChanged)` rather than per-parameter edits.
+
+Structural patch editing (for example oscillator table selection, envelope or
+routing fields) is deliberately outside the first embedding phase. Before it is
+implemented, Plugin, Interface and the owner must decide how visual draft
+values, host parameter overlays, grouping/Apply semantics and preservation of
+existing automation interact. Until then structural controls may be read-only
+or preset-driven; no partial mutation of `patch_json` is permitted.
+
+Waveform/scalar preview must be derived from canonical patch JSON, canonical
+descriptors and the current host-parameter overlay. Interface owns the visual
+rendering. Neither side may copy DSP, generate a parallel wavetable renderer or
+read audio-thread mutable state directly.
+
 ## Framework-free interaction model
 
 The reusable control should depend only on a small host-provided binding surface:
 
 ```text
-snapshot() -> revision, preset name, patch values, measured values
-begin_edit(key)
-perform_edit_plain(key, plain)
-end_edit(key)
+snapshot() -> patch revision, parameter revision, preset name,
+              canonical patch values, host-parameter overlay, measured values
+begin_scalar(key)
+perform_scalar_normalized(key, normalized)
+end_scalar(key)
+cancel_scalar(key, baseline_normalized)
 select_preset(name)
-replace_patch(patch_json)
+replace_patch(patch_json)  // structural editing phase only
 ```
 
-`begin_edit`/`perform_edit`/`end_edit` are semantic gestures. The VST3 adapter
-translates live host-backed controls to `IComponentHandler::beginEdit`,
-`performEdit` and `endEdit` and updates the controller parameter atomics. The
+The scalar calls are semantic gestures after `ScalarControl` has performed all
+canonical conversion. The VST3 adapter translates them to
+`IComponentHandler::beginEdit`, `performEdit` and `endEdit` and updates the
+controller parameter atomics before the corresponding host notification. The
 native adapter instead records draft/Apply/Undo semantics. A control must not
 assume that every semantic patch field is host-automatable.
 
-The first implementation may be synchronous and polling-based. Notifications
-must be revisioned so UI does not depend on audio-thread locks or allocation.
+The first implementation may be synchronous and polling-based. Snapshots and
+transactions must be revisioned so UI does not depend on audio-thread locks or
+allocation. If host automation, session restore or preset replacement changes
+the effective value during an editor transaction, the plugin adapter must
+invalidate or end that transaction before applying further UI input; host
+automation and newer patch publication win, and cancellation must not overwrite
+either with a stale baseline.
 
 ## Host automation and gestures
 
@@ -150,9 +253,11 @@ named host on each supported OS.
 ## Current gaps
 
 - `IPlugView` is not implemented; `createView` currently returns null.
-- The plugin does not yet expose a concrete editor binding object because the
-  shared control path is being agreed.
+- The plugin does not yet expose a concrete editor binding object; the mapping
+  above is proposed against Interface pin `3144e821` and still requires
+  Interface acknowledgment plus a dependency/integration decision after #8 lands.
 - Host component-handler gesture storage/forwarding is plugin-side work and
   must be covered before an embedded editor lands.
 - Preset browser UI, structural patch editing UX, visual modulation telemetry,
-  accessibility and DPI behavior belong to the shared editor milestone.
+  accessibility and DPI behavior belong to the shared editor milestone. Structural
+  editing also requires the explicit baseline/overlay publication decision above.
