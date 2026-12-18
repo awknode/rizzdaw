@@ -115,6 +115,14 @@ unsafe fn stereo_output(data: &mut ProcessData) -> Option<(*mut f32, *mut f32)> 
     (!pair[0].is_null() && !pair[1].is_null() && pair[0] != pair[1]).then_some((pair[0], pair[1]))
 }
 
+impl IProcessContextRequirementsTrait for Plugin {
+    unsafe fn getProcessContextRequirements(&self) -> u32 {
+        IProcessContextRequirements_::Flags_::kNeedProjectTimeMusic
+            | IProcessContextRequirements_::Flags_::kNeedTempo
+            | IProcessContextRequirements_::Flags_::kNeedTransportState
+    }
+}
+
 impl IAudioProcessorTrait for Plugin {
     unsafe fn setBusArrangements(
         &self,

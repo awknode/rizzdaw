@@ -343,6 +343,25 @@ fn factory_bus_mapping_and_parameter_contracts() {
             );
             assert_eq!(id, expected);
         }
+        for (id, text, expected) in [
+            (ID_BEND, "+0.0%", 0.5),
+            (ID_BEND, "+50.0%", 0.75),
+            (ID_BEND, "-50.0%", 0.25),
+            (ID_SUSTAIN, "Off", 0.),
+            (ID_SUSTAIN, "On", 1.),
+            (ID_ALL_NOTES_OFF, "Off", 0.),
+            (ID_PANIC, "On", 1.),
+            (ID_SUSTAIN, "1", 1.),
+        ] {
+            let mut input = wide(text);
+            let mut value = 0.;
+            assert_eq!(
+                ctrl.getParamValueByString(id, input.as_mut_ptr(), &mut value),
+                kResultOk,
+                "parse {text}"
+            );
+            assert_eq!(value, expected, "parse {text}");
+        }
         assert_eq!(c.terminate(), kResultOk);
     }
 }
@@ -2105,10 +2124,293 @@ fn run_pluginval_validation() -> (serde_json::Value, bool, String) {
 }
 
 #[cfg(target_os = "linux")]
+fn run_steinberg_validator_validation() -> (serde_json::Value, bool, String) {
+    let Some(exe) = std::env::var_os("FORGE_VST3_VALIDATOR") else {
+        return (
+            serde_json::json!({
+                "status": "not_run",
+                "classification": "filtered/not_run",
+                "reason": "FORGE_VST3_VALIDATOR is not set"
+            }),
+            false,
+            "FORGE_VST3_VALIDATOR is not set".into(),
+        );
+    };
+    let binary = stage_linux_bundle();
+    let binary_bytes = std::fs::read(&binary).expect("read staged Forge.so");
+    let bundle = binary
+        .ancestors()
+        .find(|path| path.extension().is_some_and(|x| x == "vst3"))
+        .unwrap()
+        .to_path_buf();
+    let output_dir = nested_cargo_target_dir().join("steinberg-validator");
+    std::fs::create_dir_all(&output_dir).unwrap();
+    let output_file = output_dir.join("forge-validator.log");
+    let output = std::process::Command::new(&exe)
+        .arg(&bundle)
+        .output()
+        .expect("run Steinberg VST3 validator");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    std::fs::write(&output_file, format!("{stdout}\n{stderr}")).unwrap();
+    let zero_failures = stdout.contains("0 tests failed");
+    let passed = output.status.success() && zero_failures;
+    let evidence = serde_json::json!({
+        "status": if passed { "passed" } else { "failed" },
+        "classification": if passed {
+            "independently_observed_pass"
+        } else {
+            "independently_observed_failure"
+        },
+        "executable": exe.to_string_lossy(),
+        "exit_code": output.status.code(),
+        "zero_failures_marker": zero_failures,
+        "validated_bundle": bundle.to_string_lossy(),
+        "validated_binary": binary.to_string_lossy(),
+        "validated_binary_len": binary_bytes.len(),
+        "validated_binary_fnv1a64": byte_fingerprint(&binary_bytes),
+        "log_file": output_file.to_string_lossy()
+    });
+    (
+        evidence,
+        passed,
+        format!("stdout:\n{stdout}\nstderr:\n{stderr}"),
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn steinberg_validator_validation() -> &'static (serde_json::Value, bool, String) {
+    static EVIDENCE: std::sync::OnceLock<(serde_json::Value, bool, String)> =
+        std::sync::OnceLock::new();
+    EVIDENCE.get_or_init(run_steinberg_validator_validation)
+}
+
+#[cfg(target_os = "linux")]
+fn carla_bundle() -> (std::path::PathBuf, std::path::PathBuf, Vec<u8>) {
+    let binary = stage_linux_bundle();
+    let binary_bytes = std::fs::read(&binary).expect("read staged Forge.so");
+    let bundle = binary
+        .ancestors()
+        .find(|path| path.extension().is_some_and(|x| x == "vst3"))
+        .unwrap()
+        .to_path_buf();
+    (bundle, binary, binary_bytes)
+}
+
+#[cfg(target_os = "linux")]
+fn run_carla_discovery_validation() -> (serde_json::Value, bool, String) {
+    let Some(exe) = std::env::var_os("FORGE_CARLA_DISCOVERY") else {
+        return (
+            serde_json::json!({
+                "status": "not_run",
+                "classification": "filtered/not_run",
+                "reason": "FORGE_CARLA_DISCOVERY is not set"
+            }),
+            false,
+            "FORGE_CARLA_DISCOVERY is not set".into(),
+        );
+    };
+    let (bundle, binary, binary_bytes) = carla_bundle();
+    let output_dir = nested_cargo_target_dir().join("carla");
+    std::fs::create_dir_all(&output_dir).unwrap();
+    let output_file = output_dir.join("forge-carla-discovery.log");
+    let output = std::process::Command::new(&exe)
+        .args(["vst3"])
+        .arg(&bundle)
+        .output()
+        .expect("run Carla discovery");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    std::fs::write(&output_file, format!("{stdout}\n{stderr}")).unwrap();
+    let expected = [
+        "carla-discovery::category::synth",
+        "carla-discovery::name::Forge",
+        "carla-discovery::maker::RizzDAW",
+        "carla-discovery::audio.ins::0",
+        "carla-discovery::audio.outs::2",
+        "carla-discovery::midi.ins::1",
+        "carla-discovery::parameters.ins::14",
+    ];
+    let missing = expected
+        .iter()
+        .filter(|marker| !stdout.contains(**marker))
+        .copied()
+        .collect::<Vec<_>>();
+    let passed = output.status.success() && missing.is_empty();
+    let evidence = serde_json::json!({
+        "status": if passed { "passed" } else { "failed" },
+        "classification": if passed {
+            "independently_observed_pass"
+        } else {
+            "independently_observed_failure"
+        },
+        "executable": exe.to_string_lossy(),
+        "exit_code": output.status.code(),
+        "missing_markers": missing,
+        "validated_bundle": bundle.to_string_lossy(),
+        "validated_binary": binary.to_string_lossy(),
+        "validated_binary_len": binary_bytes.len(),
+        "validated_binary_fnv1a64": byte_fingerprint(&binary_bytes),
+        "log_file": output_file.to_string_lossy()
+    });
+    (
+        evidence,
+        passed,
+        format!("stdout:\n{stdout}\nstderr:\n{stderr}"),
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn carla_discovery_validation() -> &'static (serde_json::Value, bool, String) {
+    static EVIDENCE: std::sync::OnceLock<(serde_json::Value, bool, String)> =
+        std::sync::OnceLock::new();
+    EVIDENCE.get_or_init(run_carla_discovery_validation)
+}
+
+#[cfg(target_os = "linux")]
+fn run_carla_single_smoke() -> (serde_json::Value, bool, String) {
+    let Some(exe) = std::env::var_os("FORGE_CARLA_SINGLE") else {
+        return (
+            serde_json::json!({
+                "status": "not_run",
+                "classification": "filtered/not_run",
+                "reason": "FORGE_CARLA_SINGLE is not set"
+            }),
+            false,
+            "FORGE_CARLA_SINGLE is not set".into(),
+        );
+    };
+    let (bundle, binary, binary_bytes) = carla_bundle();
+    let output_dir = nested_cargo_target_dir().join("carla");
+    std::fs::create_dir_all(&output_dir).unwrap();
+    let output_file = output_dir.join("forge-carla-single-smoke.log");
+    let client_name = format!("forge-smoke-{}", std::process::id());
+    let mut child = std::process::Command::new(&exe)
+        .args(["vst3"])
+        .arg(&bundle)
+        .env("CARLA_BRIDGE_DUMMY", "1")
+        .env("CARLA_CLIENT_NAME", &client_name)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn Carla single-plugin host");
+    std::thread::sleep(Duration::from_secs(5));
+    let terminated_after_smoke = match child.try_wait() {
+        Ok(None) => {
+            let status = std::process::Command::new("kill")
+                .arg("-TERM")
+                .arg(child.id().to_string())
+                .status()
+                .expect("terminate Carla single-plugin host");
+            assert!(status.success());
+            true
+        }
+        Ok(Some(_)) => false,
+        Err(error) => panic!("poll Carla single-plugin host: {error}"),
+    };
+    let output = child
+        .wait_with_output()
+        .expect("collect Carla single-plugin host output");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    std::fs::write(&output_file, format!("{stdout}\n{stderr}")).unwrap();
+    let combined = format!("{stdout}\n{stderr}");
+    let engine_started = combined.contains("CarlaEngineDummy audio thread started");
+    let plugin_action_done = combined.contains("ScopedPluginAction(0) - blocking DONE");
+    let fatal_engine_failure = combined.contains("Failed to init engine")
+        || combined.contains("Plugin bridge error")
+        || combined.contains("Failed to load plugin");
+    let passed =
+        terminated_after_smoke && engine_started && plugin_action_done && !fatal_engine_failure;
+    let evidence = serde_json::json!({
+        "status": if passed { "passed" } else { "failed" },
+        "classification": if passed {
+            "independently_observed_pass"
+        } else {
+            "independently_observed_failure"
+        },
+        "executable": exe.to_string_lossy(),
+        "exit_code": output.status.code(),
+        "terminated_after_smoke": terminated_after_smoke,
+        "engine_started_marker": engine_started,
+        "plugin_action_done_marker": plugin_action_done,
+        "fatal_engine_failure_marker": fatal_engine_failure,
+        "validated_bundle": bundle.to_string_lossy(),
+        "validated_binary": binary.to_string_lossy(),
+        "validated_binary_len": binary_bytes.len(),
+        "validated_binary_fnv1a64": byte_fingerprint(&binary_bytes),
+        "log_file": output_file.to_string_lossy()
+    });
+    (
+        evidence,
+        passed,
+        format!("stdout:\n{stdout}\nstderr:\n{stderr}"),
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn carla_single_smoke() -> &'static (serde_json::Value, bool, String) {
+    static EVIDENCE: std::sync::OnceLock<(serde_json::Value, bool, String)> =
+        std::sync::OnceLock::new();
+    EVIDENCE.get_or_init(run_carla_single_smoke)
+}
+
+#[cfg(target_os = "linux")]
 fn pluginval_validation() -> &'static (serde_json::Value, bool, String) {
     static EVIDENCE: std::sync::OnceLock<(serde_json::Value, bool, String)> =
         std::sync::OnceLock::new();
     EVIDENCE.get_or_init(run_pluginval_validation)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn external_steinberg_validator_when_configured() {
+    let (evidence, passed, output) = steinberg_validator_validation();
+    if evidence["status"] == "not_run" {
+        eprintln!("skipping Steinberg validator: FORGE_VST3_VALIDATOR is not set");
+        return;
+    }
+    assert!(
+        passed,
+        "Steinberg VST3 validator failed
+evidence:
+{evidence:#}
+{output}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn external_carla_discovery_when_configured() {
+    let (evidence, passed, output) = carla_discovery_validation();
+    if evidence["status"] == "not_run" {
+        eprintln!("skipping Carla discovery: FORGE_CARLA_DISCOVERY is not set");
+        return;
+    }
+    assert!(
+        passed,
+        "Carla discovery failed
+evidence:
+{evidence:#}
+{output}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn external_carla_single_smoke_when_configured() {
+    let (evidence, passed, output) = carla_single_smoke();
+    if evidence["status"] == "not_run" {
+        eprintln!("skipping Carla single smoke: FORGE_CARLA_SINGLE is not set");
+        return;
+    }
+    assert!(
+        passed,
+        "Carla single-plugin smoke failed
+evidence:
+{evidence:#}
+{output}"
+    );
 }
 
 #[cfg(target_os = "linux")]
@@ -2509,7 +2811,9 @@ fn measure_plugin_polyphony_block(preset_index: usize, voices: usize, frames: i3
                 event
             })
             .collect();
-        let on = ComWrapper::new(Events(chord)).to_com_ptr::<IEventList>().unwrap();
+        let on = ComWrapper::new(Events(chord))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
         let warmup_frames = 64;
         let mut warm_left = vec![0.; warmup_frames as usize];
         let mut warm_right = vec![0.; warmup_frames as usize];
@@ -2971,6 +3275,30 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         "reason": "external pluginval harness is currently implemented for Linux only"
     });
     #[cfg(target_os = "linux")]
+    let steinberg_validator = steinberg_validator_validation().0.clone();
+    #[cfg(target_os = "linux")]
+    let carla_discovery = carla_discovery_validation().0.clone();
+    #[cfg(target_os = "linux")]
+    let carla_single = carla_single_smoke().0.clone();
+    #[cfg(not(target_os = "linux"))]
+    let steinberg_validator = serde_json::json!({
+        "status": "not_run",
+        "classification": "filtered/not_run",
+        "reason": "external Steinberg validator harness is currently implemented for Linux only"
+    });
+    #[cfg(not(target_os = "linux"))]
+    let carla_discovery = serde_json::json!({
+        "status": "not_run",
+        "classification": "filtered/not_run",
+        "reason": "external Carla harness is currently implemented for Linux only"
+    });
+    #[cfg(not(target_os = "linux"))]
+    let carla_single = serde_json::json!({
+        "status": "not_run",
+        "classification": "filtered/not_run",
+        "reason": "external Carla harness is currently implemented for Linux only"
+    });
+    #[cfg(target_os = "linux")]
     let linux_compiled_coverage = serde_json::json!({
         "status": "compiled_coverage_present",
         "classification": "compiled_coverage",
@@ -3094,7 +3422,10 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "actual_dynamic_shared_object": linux_compiled_coverage.clone(),
             "rizzdaw_native_vst3_host": linux_compiled_coverage,
             "independent_external_host": pluginval.clone(),
-            "pluginval": pluginval
+            "pluginval": pluginval,
+            "steinberg_vst3_validator": steinberg_validator,
+            "carla_discovery": carla_discovery,
+            "carla_single_smoke": carla_single
         },
         "performance_measurements": performance_measurements,
         "performance_polyphony_matrix": {

@@ -409,19 +409,36 @@ no audio inputs and one stereo output. The plugin unit suite additionally
 stages the same bundle and renders a note through `rizz-plugin-clap`'s native
 VST3 instrument host.
 
-Independent pluginval validation is integrated as an opt-in Linux test because
-the validator is an external binary rather than a Cargo dependency:
+Independent pluginval and Steinberg VST3 SDK validator runs are integrated as
+opt-in Linux tests because those validators are external binaries rather than
+Cargo dependencies:
 
 ```sh
-FORGE_PLUGINVAL=/path/to/pluginval cargo test --locked   external_pluginval_validation_when_configured -- --nocapture
+FORGE_PLUGINVAL=/path/to/pluginval   cargo test --locked external_pluginval_validation_when_configured -- --nocapture
+FORGE_VST3_VALIDATOR=/path/to/validator   cargo test --locked external_steinberg_validator_when_configured -- --nocapture
+FORGE_CARLA_DISCOVERY=/path/to/carla-discovery-native   cargo test --locked external_carla_discovery_when_configured -- --nocapture
+FORGE_CARLA_SINGLE=/path/to/carla-single   cargo test --locked external_carla_single_smoke_when_configured -- --nocapture
 ```
 
 With pluginval 1.0.4 this validated the current staged `Forge.vst3` bundle at
 strictness level 5 with GUI tests skipped and completed with `SUCCESS`. The
-machine-readable parity report executes the same validation when
-`FORGE_PLUGINVAL` is set and records the observed exit status, success marker,
-strictness, skipped-GUI mode, bundle path and binary fingerprint. Without that
-configuration the entry is explicitly `filtered/not_run`. Compiled harness
+official Steinberg validator exercises the same staged bundle and must report
+zero failed tests. Carla discovery must classify Forge as a synth with no audio
+inputs, stereo output, one MIDI input and 14 parameters; the Carla
+single-plugin smoke must instantiate it under the dummy engine and complete the
+initial plugin action without a fatal engine failure. The machine-readable
+parity report executes each configured validator/host probe and records the
+observed exit status, markers, bundle path and binary fingerprint. Without that
+configuration entries are explicitly `filtered/not_run`. Compiled harness
 entries are marked as compiled coverage rather than independent host evidence.
-This is independent host-harness evidence, not a substitute for manual
-validation in shipping DAWs.
+Carla smoke coverage is still not full DAW session validation or audible render
+validation. This independent host-harness evidence is not a substitute for
+manual validation in shipping DAWs.
+
+The official validator may additionally log rejected positive probe rates
+outside 44.1-192 kHz or fractional rates. Those rejections are intentional at
+this contract stage: canonical `ForgeNode` accepts only integer 44.1-192 kHz
+sample rates, and broadening them is a shared-engine contract decision rather
+than VST3-local host compatibility work. They are informational validator
+messages when zero tests fail, not evidence of a passing extended-rate
+implementation.

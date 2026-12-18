@@ -331,6 +331,17 @@ impl IEditControllerTrait for Plugin {
             unsafe { out.write(normalized_program(program)) };
             return kResultOk;
         }
+        if matches!(index, SUSTAIN | ALL_NOTES_OFF | PANIC) {
+            let toggle = match text.trim().to_ascii_lowercase().as_str() {
+                "on" => Some(1.),
+                "off" => Some(0.),
+                _ => None,
+            };
+            if let Some(value) = toggle {
+                unsafe { out.write(value) };
+                return kResultOk;
+            }
+        }
         let cleaned = text.trim().trim_end_matches('%');
         let Ok(value) = cleaned.parse::<f64>() else {
             return kResultFalse;
@@ -339,6 +350,8 @@ impl IEditControllerTrait for Plugin {
             DESCRIPTORS[index]
                 .normalize(value)
                 .or(Some(value).filter(|v| (0.0..=1.0).contains(v)))
+        } else if index == BEND && text.contains('%') {
+            Some(value / 200. + 0.5)
         } else if text.contains('%') {
             Some(value / 100.)
         } else {

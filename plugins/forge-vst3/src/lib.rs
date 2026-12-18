@@ -238,6 +238,7 @@ impl Class for Plugin {
         IEditController,
         IMidiMapping,
         IUnitInfo,
+        IProcessContextRequirements,
     );
 }
 

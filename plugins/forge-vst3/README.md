@@ -48,7 +48,7 @@ Validation:
 ```sh
 cargo test --locked
 # Optional independent validator integration on Linux:
-FORGE_PLUGINVAL=/path/to/pluginval cargo test --locked
+FORGE_PLUGINVAL=/path/to/pluginval FORGE_VST3_VALIDATOR=/path/to/validator FORGE_CARLA_DISCOVERY=/path/to/carla-discovery-native FORGE_CARLA_SINGLE=/path/to/carla-single   cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 
 # Release-profile parity evidence and validator coverage:
@@ -76,9 +76,14 @@ actual VST3 ABI: three repetitions at 48 kHz after a 64-frame note-on warmup,
 reporting minimum ns/sample and estimated one-core realtime CPU percentage.
 These are local lower-bound baselines for regression comparison, not
 target-machine real-time guarantees. Compatibility entries distinguish compiled harness coverage
-from filtered/not-run coverage; when `FORGE_PLUGINVAL` is set the report
-executes pluginval itself and records independently observed pass/fail
-evidence rather than inferring execution from the environment variable.
+from filtered/not-run coverage; when `FORGE_PLUGINVAL` and/or
+`FORGE_VST3_VALIDATOR` are set the report executes those external validators
+and records independently observed pass/fail evidence rather than inferring
+execution from the environment variables. The Steinberg validator path is the
+`validator` binary built from the official VST3 SDK validator sample. When the
+two Carla variables are set, the report also records third-party host discovery
+metadata and a five-second Carla single-plugin dummy-engine activation smoke;
+Carla evidence is host smoke coverage, not yet full DAW session validation.
 
 Portable session exchange fixtures live in `fixtures/portable-state/`:
 byte-exact positive exact/legacy sessions for all 128 factory presets and 48
