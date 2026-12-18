@@ -1407,6 +1407,49 @@ fn live_route_feedback_uses_current_patch_and_depth_override() {
 }
 
 #[test]
+fn modulation_travel_uses_source_polarity_via_and_clamped_route_sum() {
+    let opening = json!({
+        "version":1,
+        "set":{"filter1.cutoff":0.5,"lfo1.bipolar":false},
+        "route":[
+            {"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":-0.4},
+            {"slot":2,"source":"constant","dest":"filter1.cutoff","depth":0.1}
+        ]
+    });
+    let d = Draft::new(target(), opening).unwrap();
+    let travel = d.modulation_travel("filter1.cutoff").unwrap();
+    assert_eq!(travel.base, 0.5);
+    assert!((travel.low - 0.2).abs() < 1e-12);
+    assert!((travel.high - 0.6).abs() < 1e-12);
+
+    let opening = json!({
+        "version":1,
+        "set":{"filter1.cutoff":0.5},
+        "route":[{"slot":1,"source":"env1","via":"bend","dest":"filter1.cutoff","depth":0.3}]
+    });
+    let d = Draft::new(target(), opening).unwrap();
+    let travel = d.modulation_travel("filter1.cutoff").unwrap();
+    assert!((travel.low - 0.2).abs() < 1e-12);
+    assert!((travel.high - 0.8).abs() < 1e-12);
+}
+
+#[test]
+fn modulation_travel_honors_depth_override_and_clamps_to_normalized_bounds() {
+    let opening = json!({
+        "version":1,
+        "set":{"filter1.cutoff":0.5,"matrix.1.depth":0.9},
+        "route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.2}]
+    });
+    let d = Draft::new(target(), opening).unwrap();
+    let travel = d.modulation_travel("filter1.cutoff").unwrap();
+    assert_eq!(travel.base, 0.5);
+    assert_eq!(travel.low, 0.);
+    assert_eq!(travel.high, 1.);
+    assert!(d.modulation_travel("filter1.mode").is_none());
+    assert!(d.modulation_travel("osc1.pos").is_none());
+}
+
+#[test]
 fn draft_preview_tracks_scalar_structural_and_cancel_revisions() {
     let t = target();
     let opening = json!({"version":1,"set":{}});
