@@ -86,8 +86,7 @@ pub struct EnvelopeHandleLayout {
 
 /// Compute the three draggable junction positions for an envelope preview.
 pub fn handle_layout(shape: &EnvelopeShape) -> [EnvelopeHandleLayout; 3] {
-    let total = (shape.attack_s + shape.decay_s + EnvelopeShape::PREVIEW_HOLD_S + shape.release_s)
-        .max(f32::EPSILON);
+    let total = shape.preview_total_seconds();
     let x = |seconds: f32| (seconds / total).clamp(0., 1.);
     let sustain = shape.sustain.clamp(0., 1.);
     [

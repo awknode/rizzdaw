@@ -929,6 +929,7 @@ fn envelope_handle_layout_uses_canonical_preview_time_and_keys() {
     let shape = analysis::EnvelopeShape::read(&d, 1);
     let layout = envelope::handle_layout(&shape);
     let total = 0.1 + 0.2 + analysis::EnvelopeShape::PREVIEW_HOLD_S + 0.4;
+    assert!((shape.preview_total_seconds() - total).abs() < 1e-5);
     let close = |a: f32, b: f32| (a - b).abs() < 1e-5;
     assert_eq!(layout.len(), 3);
     assert_eq!(layout[0].handle, envelope::EnvelopeHandle::AttackEnd);

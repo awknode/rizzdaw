@@ -54,6 +54,13 @@ impl EnvelopeShape {
     pub const PREVIEW_HOLD_S: f32 = 0.25;
     const PREVIEW_RATE: u32 = 1200;
 
+    /// Total continuous seconds spanned by the canonical preview. Direct
+    /// manipulation uses this scale to convert horizontal travel into time
+    /// deltas; it is display geometry, not render-plan state.
+    pub fn preview_total_seconds(&self) -> f32 {
+        (self.attack_s + self.decay_s + Self::PREVIEW_HOLD_S + self.release_s).max(f32::EPSILON)
+    }
+
     pub fn read(d: &Draft, n: usize) -> Self {
         let plain = |key: &str| d.plain(&format!("env{n}.{key}")).unwrap_or_default() as f32;
         Self {
