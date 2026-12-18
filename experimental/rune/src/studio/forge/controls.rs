@@ -3,16 +3,25 @@
 use super::super::{Studio, fx};
 use super::dock::{self, Dock, Gesture};
 use rizz_dsp::forge::params::{DESCRIPTORS, Descriptor, Taper};
+use rizz_vm::forge::control::{parse, position, readout, wire};
 use rizz_vm::forge::{Draft, Target};
 use rizzdaw_rune::design::{CAPTION, LABEL, NUMBER, Tokens};
-use rune::{El, Phase, col, el, row, text};
-use serde_json::{Value, json};
+use rune::{El, Phase, TextEdit, col, el, row, text, text_input};
+
+/// Escape-in-entry for the root key chain: an open exact-entry box is the
+/// innermost transient, so Escape cancels it rather than the page or draft.
+pub(crate) fn cancel_entry(s: &mut Studio) -> bool {
+    s.forge.controls.entry.take().is_some()
+}
 
 #[derive(Default)]
 pub(super) struct State {
     pub(super) group: usize,
     // The roving keyboard stop is also the resize anchor, not the page start.
     anchor: usize,
+    /// Exact numeric entry for one descriptor, typed straight at the knob.
+    /// The descriptor key is stable across paging, unlike the tile index.
+    pub(crate) entry: Option<(&'static str, rune::TextEdit)>,
 }
 
 #[derive(Clone, Copy)]
@@ -65,49 +74,6 @@ fn group(key: &str) -> Option<usize> {
         k if k.starts_with("macro") => 16,
         _ => 0,
     })
-}
-
-// A unit interval for the knob only. Integer and choice wire values must
-// never pass through the continuous taper conversion.
-fn position(d: &Descriptor, value: &Value) -> Option<f64> {
-    let index = match d.taper {
-        Taper::Linear | Taper::Log => return value.as_f64(),
-        Taper::Integer => value.as_u64()? as f64,
-        Taper::Choice(_) if d.is_boolean() => return Some(if value.as_bool()? { 1. } else { 0. }),
-        Taper::Choice(items) => {
-            let name = value.as_str()?;
-            items.iter().position(|&item| item == name)? as f64
-        }
-    };
-    Some((index - f64::from(d.min)) / f64::from(d.max - d.min))
-}
-
-fn wire(d: &Descriptor, x: f64) -> Value {
-    let x = x.clamp(0., 1.);
-    let index = (f64::from(d.min) + x * f64::from(d.max - d.min)).round();
-    match d.taper {
-        Taper::Linear | Taper::Log => json!(x),
-        Taper::Integer => json!(index as u64),
-        Taper::Choice(_) if d.is_boolean() => json!(x >= 0.5),
-        Taper::Choice(items) => json!(items[index as usize]),
-    }
-}
-
-fn readout(d: &Descriptor, value: &Value) -> String {
-    if let Some(plain) = value.as_f64().and_then(|x| d.denormalize(x)) {
-        return match d.unit {
-            "r" => format!("{plain:.3}"),
-            "s" if plain < 1. => format!("{:.1} ms", plain * 1000.),
-            "Hz" if plain >= 1000. => format!("{:.3} kHz", plain / 1000.),
-            unit => format!("{plain:.2} {unit}"),
-        };
-    }
-    match value {
-        Value::Bool(true) => "On".into(),
-        Value::Bool(false) => "Off".into(),
-        Value::String(name) => name.clone(),
-        _ => value.to_string(),
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -190,6 +156,27 @@ fn knob(
                 rune::Key::PageUp => cursor.move_by(s, tx, -1),
                 rune::Key::PageDown => cursor.move_by(s, tx, 1),
                 rune::Key::Delete => update(s, Change::Reset),
+                rune::Key::Enter => {
+                    // Enter opens exact entry empty: the readout above the box
+                    // already shows the current value, and an empty field makes
+                    // typing unambiguous — no append-onto-seed accidents.
+                    if s.forge.controls.entry.is_some() {
+                        return false;
+                    }
+                    s.forge.controls.entry = Some((d.key, TextEdit::default()));
+                    tx.instant();
+                }
+                rune::Key::Text(ref typed) if typed.chars().count() == 1 => {
+                    // A printable character typed at a knob seeds exact entry
+                    // with it, so typing "800" lands "800" in the box.
+                    if s.forge.controls.entry.is_some() {
+                        return false;
+                    }
+                    let mut edit = TextEdit::default();
+                    edit.replace_text(typed.as_str());
+                    s.forge.controls.entry = Some((d.key, edit));
+                    tx.instant();
+                }
                 _ => return false,
             }
             true
@@ -267,8 +254,10 @@ fn tile(
     w: f32,
     h: f32,
     cursor: Option<Cursor>,
+    entry: Option<&TextEdit>,
     dock: &Dock,
 ) -> El {
+    let target = draft.target();
     let value = draft.value(d.key).unwrap_or_default();
     let x = position(d, &value);
     let label = readout(d, &value);
@@ -283,14 +272,76 @@ fn tile(
         .child(text(d.key).font(CAPTION).color(t.secondary).max_lines(1))
         .child(knob(
             t,
-            draft.target(),
+            target,
             d,
             (x.unwrap_or_default(), &label),
             size,
             cursor.filter(|_| x.is_some()),
             dock,
         ))
-        .child(text(label).font(NUMBER).color(t.text).max_lines(1))
+        .child(if let Some(edit) = entry {
+            text_input(edit, rune::TextStyle::new(11., 500.))
+                .key(format!("forge-entry-{}", d.key))
+                .on_mount(|_: &mut Studio, tx| {
+                    // The element only exists from this frame on; focusing it
+                    // here is the production idiom (arrangement does the same).
+                    tx.focus(format!("forge-entry-{}", d.key), false);
+                })
+                .label(format!("Exact value for {}", d.key))
+                .help("Type a value with units, Enter commits, Escape cancels.")
+                .single_line()
+                .size((w - 12.).max(48.), 20.)
+                .padding(2.)
+                .color(t.text)
+                .fill(t.background)
+                .radius(3.)
+                .focus_ring(1., 1., t.accent)
+                .on_edit(move |s: &mut Studio| {
+                    let entry = s
+                        .forge
+                        .controls
+                        .entry
+                        .as_mut()
+                        .expect("entry open while editing");
+                    &mut entry.1
+                })
+                .on_key_preview(move |s: &mut Studio, ev, tx| {
+                    if ev.key == rune::Key::Escape {
+                        s.forge.controls.entry = None;
+                        tx.instant();
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .on_submit(move |s: &mut Studio, tx| {
+                    let Some((_, edit)) = s.forge.controls.entry.take() else {
+                        return;
+                    };
+                    let typed = edit.text.clone();
+                    let retry = typed.clone();
+                    super::edit(s, target, move |draft| {
+                        let value = parse(d, &typed)?;
+                        draft.set(d.key, value)
+                    });
+                    if s.notice.is_empty() {
+                        dock::focus(s, tx, format!("forge-deep-{}", d.key));
+                    } else {
+                        // Keep the entry open on a rejected parse so the
+                        // musician can correct it rather than retype.
+                        let mut again = TextEdit::default();
+                        again.replace_text(&retry);
+                        s.forge.controls.entry = Some((d.key, again));
+                        tx.instant();
+                    }
+                })
+        } else {
+            text(label)
+                .font(NUMBER)
+                .color(t.text)
+                .max_lines(1)
+                .key(format!("forge-readout-{}", d.key))
+        })
 }
 
 pub(super) fn view(
@@ -392,8 +443,14 @@ pub(super) fn view(
                 index,
                 selected: index == state.anchor,
             });
+            let entry = state
+                .entry
+                .as_ref()
+                .filter(|(key, _)| *key == d.key)
+                .map(|(_, edit)| edit);
             strip = strip.child(
-                tile(draft, d, t, width, height, cursor, dock).key(format!("forge-tile-{}", d.key)),
+                tile(draft, d, t, width, height, cursor, entry, dock)
+                    .key(format!("forge-tile-{}", d.key)),
             );
         }
         body = body.child(strip);
@@ -406,6 +463,7 @@ mod tests {
     use super::*;
     use rizz_core::{DeviceId, TrackId};
     use rizz_dsp::forge::params::V1;
+    use serde_json::json;
 
     #[test]
     fn deep_groups_cover_every_scalar_except_matrix_depths() {

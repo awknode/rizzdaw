@@ -3,6 +3,8 @@
 
 #[path = "forge/controls.rs"]
 mod controls;
+
+pub(crate) use controls::cancel_entry;
 #[path = "forge/dock.rs"]
 mod dock;
 #[path = "forge/editor.rs"]

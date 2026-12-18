@@ -1353,6 +1353,135 @@ mod tests {
     /// paged knobs, and Apply/Cancel — must be reachable by Tab alone, knobs
     /// must step the draft from arrows, and Apply must submit from the keyboard.
     #[test]
+    fn exact_entry_commits_cancels_and_retries() -> anyhow::Result<()> {
+        let folder = Folder(
+            std::env::temp_dir().join(format!("rune-editor-entry-{}", rizz_core::ProjectId::new())),
+        );
+        fs::create_dir(&folder.0)?;
+        let path = Controller::create(&folder.0.join("Song.rizz"))?;
+        let mut s = Studio::new(Score::load(&path, true)?);
+        let track = s.song.doc().tracks()[0].id();
+        let midi = folder.0.join("note.mid");
+        fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
+        s.song.ctl.import_midi(track, &midi)?;
+        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        assert_eq!(wait(&mut s)?, track);
+        s.song.reindex();
+        let mut rt = Runtime::new(
+            s,
+            |s, _: &mut Cx<Studio>| fx::view(s, 1100., 760.),
+            (1100., 760.),
+            Env::new(true, 1.),
+        );
+        rt.poll = Some(crate::poll);
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        rt.update(|s, _| s.forge.controls.group = 3);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        let key = |rt: &mut Runtime<Studio>, k: rune::Key| {
+            let event = rune::KeyEvent::from(k);
+            rt.key(event.clone());
+            rt.key_up(event);
+            rt.frame(0.016);
+        };
+
+        // Focus the cutoff knob; Enter opens exact entry seeded with the
+        // current physical readout.
+        let before = rt
+            .state
+            .forge
+            .editor
+            .as_ref()
+            .and_then(|e| e.draft.value("filter1.cutoff"));
+        rt.click("forge-deep-filter1.cutoff");
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        assert!(
+            rt.find("forge-entry-filter1.cutoff").is_some(),
+            "exact entry input opens"
+        );
+
+        // Type a physical value and commit: the draft carries the canonical
+        // normalized wire value for 1234 Hz.
+        key(&mut rt, rune::Key::Text("1234".into()));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        assert!(
+            rt.find("forge-entry-filter1.cutoff").is_none(),
+            "entry closes after commit"
+        );
+        let after = rt
+            .state
+            .forge
+            .editor
+            .as_ref()
+            .and_then(|e| e.draft.value("filter1.cutoff"));
+        assert_ne!(before, after, "commit changed the draft value");
+        let d = rizz_dsp::forge::params::DESCRIPTORS
+            .iter()
+            .find(|d| d.key == "filter1.cutoff")
+            .unwrap();
+        let plain = after
+            .clone()
+            .and_then(|v| v.as_f64().and_then(|x| d.denormalize(x)));
+        assert!(
+            plain.is_some_and(|hz| (hz - 1234.).abs() < 1.5),
+            "committed value is physically 1234 Hz, got {plain:?}"
+        );
+
+        // Escape cancels without touching the draft. (A knob click itself is
+        // a value gesture, so the reference is the post-click state.)
+        rt.click("forge-deep-filter1.cutoff");
+        rt.frame(0.016);
+        let pre_cancel = rt
+            .state
+            .forge
+            .editor
+            .as_ref()
+            .and_then(|e| e.draft.value("filter1.cutoff"));
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("9999".into()));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Escape);
+        rt.frame(0.016);
+        assert!(
+            rt.find("forge-entry-filter1.cutoff").is_none(),
+            "escape closes the entry"
+        );
+        let kept = rt
+            .state
+            .forge
+            .editor
+            .as_ref()
+            .and_then(|e| e.draft.value("filter1.cutoff"));
+        assert_eq!(kept, pre_cancel, "cancel left the draft untouched");
+
+        // A rejected parse keeps the entry open and names the problem.
+        rt.click("forge-deep-filter1.cutoff");
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("loud noises".into()));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        assert!(
+            rt.find("forge-entry-filter1.cutoff").is_some(),
+            "rejected parse keeps the entry open"
+        );
+        assert!(
+            !rt.state.notice.is_empty(),
+            "rejection is announced in the notice"
+        );
+        key(&mut rt, rune::Key::Escape);
+        rt.frame(0.016);
+        Ok(())
+    }
+
     fn viz_strip_renders_for_filter_envelope_and_osc_groups() -> anyhow::Result<()> {
         let folder = Folder(
             std::env::temp_dir().join(format!("rune-editor-viz-{}", rizz_core::ProjectId::new())),
