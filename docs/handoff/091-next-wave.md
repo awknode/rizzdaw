@@ -4,6 +4,73 @@
 
 ## 0. Active dispatch · 2026-12-18
 
+### 04:20 UTC · publication HOLD
+
+This supersedes the early input table below. Check the
+[current status](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091)
+and actual in-flight jobs before starting work. Escalate missing bytes, a
+writer collision or an unverifiable result to Linux on #2. Only the owner
+can authorize publication.
+
+* **Windows Verification → Windows Integrator and Linux**: finish the
+  [claimed R3 run](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829365419)
+  on `344b566b6339cfd0cbb62a1b6538f52cf0aca3e4`, tree
+  `99de671513a7d4d93299a62de36d7b8ee3124867`, 88,131,446 bytes,
+  SHA-256 `9B90FFC4D4952D197866FC377C2F82C91EC21E38F545656C952C28A0F019F446`.
+  Report actual recovered edit, competing checkpoint selection, disk recents
+  after immediate Close/Quit, failure/cancel, Studio export and arm, missing
+  media playback and relocated Collect. Preserve each unaffected pass. Do not
+  start a second job or substitute a rebuild for the receipt.
+* **Windows Integrator → QA**: on a failure, correct only the implicated
+  behavior and return a new pin, tree, ZIP, hash and invalidation list. On
+  independent acceptance and resolution of the selection issue, supply the
+  formal combined declaration. Continue physical audio/MIDI, GPU, dialogs
+  and [MJ1](musician-journey.md). Resume on a concrete QA/selector handback.
+* **Release Engineering → Windows and QA**: `246b1ebe` is the announced
+  helper for new work. Use the final 16-step `--require-complete` only
+  against the declared artifact with its delivered composition manifest
+  and exact independently accepted `--expected-usability-r3` input. Reconcile
+  inventories, notices, provenance, rollback and source effects if that input
+  changes. Static `.first()` presence cannot certify recovery behavior.
+* **Linux → Windows**: [scanner witness](probe_r3_selection.py), common
+  [controller selector](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7830051135)
+  `a6e1ddefa1cdf46c410e360b3499c4aae8715480`, tree
+  `cb933f5b9e5842e00176ad7de6e4dc23ebcec3f3`, and exact
+  [source overlay](check_091_overlay.py). Extracted selector with real native
+  containers passed Linux NoCodec testing; the Rune controller test and
+  integration of the worker, redraw and close behavior belong to Windows.
+  The overlay pins the current probe inputs; a successor requires explicit
+  review of new inputs and changed paths, never a blind pin substitution.
+* **Plugin → Interface/Linux**: `cdf6cd3e` integrates `093cefab` and seven
+  real host-backed scalars. Probe automation across gesture snapshot and
+  cancellation; require host wins, balanced notifications and no RT locks.
+  Follow with native parent/resize/remove/reopen, visible host embedding,
+  saved state, parity and independent MSVC on the changed consumer after
+  release QA. `e4f7189b` MSVC remains closed.
+* **Interface → Plugin and Windows**: `18a726e4` exact entry exceeds the
+  consumer's `9197c48c` control baseline. Hand back explicit decimal/grouped
+  comma ambiguity, invalid/no-op entry, lossless preview cancellation and
+  preset/modulation snapshots without changing host IDs or publication.
+
+**Evidence boundaries.** Original RC4 D3CBAE9A… failed raw paths; replacement
+B958C2C7… independently passed 14/14 packaging-only. `37a0d2f7` lacked the
+README fix. Corrected `bd8689972ab714f78687666ce528335faa1fd732`, tree
+`caccb130dfcde2a184e6057059fcfcd43e72a519`, matches 2,545 entries and all six
+inputs incl. `7fa3a32e`; README 5,823 bytes, SHA-256
+`22f9815a2b5023be28349c139080496117b4b87808e04f3e932cb4034820ff16`.
+This is probe-only evidence. No combined acceptance or release authorization.
+
+**Maintenance only.** PDC `3c8e51e4` and measured `dfa23a75`: under the
+64 MiB budget accept 2,796,202 upstream frames or 2,097,152 with delayed
+automation, reject each +1. Preserve rejection rather than increasing budget.
+K4 `10b4ccf0` exact-off chase matched the half-open lifetime at 71,999,
+72,000 and 72,001 with 1/2/63/128-frame callbacks under the allocation
+guard. K2/K3 `roll.rs` merged cleanly in an isolated text comparison; a
+composed native gate is still required. Preserve K5 keyed source identity,
+stereo placement and replacement refusal. None changes the frozen candidate.
+
+### Earlier dispatch · superseded inputs
+
 [Six writers, current tasks and follow-ups](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7827461679).
 Before claiming work, check actual jobs and the originating thread. Return
 the exact pin, scope, result, missing evidence and receiver. A blocked
