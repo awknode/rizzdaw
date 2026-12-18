@@ -508,6 +508,53 @@ fn instrument_columns_keep_scalar_captions_visible_at_narrow_width() {
 }
 
 #[test]
+fn preset_search_and_keyboard_step_work_at_high_dpi() {
+    for pixels_per_point in [1., 2.] {
+        let draft = fixture();
+        let presets = bank(&draft);
+        let waveform = [0., 1., -1., 0.];
+        let mut h = Harness::builder()
+            .with_size(vec2(760., 1100.))
+            .with_pixels_per_point(pixels_per_point)
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                move |ui, (e, d): &mut (Editor, Draft)| {
+                    e.show(
+                        ui,
+                        d,
+                        Inputs {
+                            presets: &presets,
+                            waveform: &waveform,
+                            ..Inputs::default()
+                        },
+                    );
+                },
+                (Editor::default(), draft),
+            );
+        h.run_steps(4);
+        h.get_by_label("Find preset").click();
+        h.run_steps(2);
+        h.event(egui::Event::Text("study 128".into()));
+        h.run_steps(2);
+        h.get_by_label("Choose preset").click();
+        h.run_steps(3);
+        h.get_by_label("Study 128").click();
+        h.run_steps(3);
+        assert_eq!(h.state().1.name(), "Study 128");
+
+        h.get_by_label("Position · osc1.pos").focus();
+        h.run_steps(2);
+        h.key_press(egui::Key::ArrowRight);
+        h.run_steps(3);
+        assert_eq!(
+            h.state().1.patch()["set"]["osc1.pos"],
+            json!(0.51),
+            "pixels_per_point={pixels_per_point}"
+        );
+    }
+}
+
+#[test]
 fn instrument_overview_keyboard_step_is_width_independent() {
     for width in [440., 1120.] {
         let waveform = [0., 1., -1., 0.];
