@@ -49,6 +49,10 @@ pub(super) struct Editor {
     pub(super) submitted: bool,
     from_browser: bool,
     pub(super) viz: super::viz::Cache,
+    /// Gesture scratch for envelope direct manipulation: the physical values
+    /// at pointer-down, so drags apply travel-relative changes and cancel can
+    /// restore them. One drag is live at a time.
+    pub(super) viz_grab: [f32; 2],
 }
 
 fn mappings(p: &presets::Preset) -> Vec<Mapping> {
@@ -142,6 +146,7 @@ pub(super) fn open(s: &mut Studio, target: Target, cutoff: Option<f32>) {
         submitted: false,
         from_browser: false,
         viz: Default::default(),
+        viz_grab: [0.; 2],
     });
     if let Some(value) = cutoff {
         edit(s, target, |d| {
@@ -1543,6 +1548,95 @@ mod tests {
             rt.find("forge-mod-filter1.drive").is_none()
                 && rt.find("forge-mod-filter1.resonance").is_none(),
             "unrouted controls stay unmarked"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn envelope_points_drag_to_new_times_and_cancel_restores() -> anyhow::Result<()> {
+        let folder = Folder(std::env::temp_dir().join(format!(
+            "rune-editor-envdrag-{}",
+            rizz_core::ProjectId::new()
+        )));
+        fs::create_dir(&folder.0)?;
+        let path = Controller::create(&folder.0.join("Song.rizz"))?;
+        let mut s = Studio::new(Score::load(&path, true)?);
+        let track = s.song.doc().tracks()[0].id();
+        let midi = folder.0.join("note.mid");
+        fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
+        s.song.ctl.import_midi(track, &midi)?;
+        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        assert_eq!(wait(&mut s)?, track);
+        s.song.reindex();
+        let mut rt = Runtime::new(
+            s,
+            |s, _: &mut Cx<Studio>| fx::view(s, 1100., 760.),
+            (1100., 760.),
+            Env::new(true, 1.),
+        );
+        rt.poll = Some(crate::poll);
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        // env2 group: the strip renders with drag handles.
+        rt.update(|s, _| s.forge.controls.group = 6);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(
+            rt.find("forge-viz-env2").is_some(),
+            "envelope strip renders"
+        );
+        let plain = |rt: &Runtime<Studio>, key: &str| {
+            rt.state
+                .forge
+                .editor
+                .as_ref()
+                .and_then(|e| e.draft.plain(key))
+                .unwrap_or_default()
+        };
+        let attack0 = plain(&rt, "env2.attack");
+
+        // Drag the attack peak right: attack time grows.
+        let (x, y) = rt
+            .find("forge-env-edit-attack-time")
+            .expect("attack handle present");
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 60., y);
+        rt.frame(0.016);
+        rt.pointer_up(x + 60., y);
+        rt.frame(0.016);
+        let attack1 = plain(&rt, "env2.attack");
+        assert!(
+            attack1 > attack0,
+            "dragging right grew the attack: {attack0} -> {attack1}"
+        );
+
+        // Cancel mid-drag restores the pre-gesture value exactly.
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        rt.pointer_move(x - 40., y);
+        rt.frame(0.016);
+        rt.cancel_pointer();
+        rt.frame(0.016);
+        let restored = plain(&rt, "env2.attack");
+        assert!(
+            (restored - attack1).abs() < 1e-6,
+            "cancel restored the pre-drag attack: {attack1} vs {restored}"
+        );
+
+        // The decay/sustain handle writes level on the vertical axis.
+        let sustain0 = plain(&rt, "env2.sustain");
+        let (dx_, dy_) = rt
+            .find("forge-env-edit-decay-time-and-sustain-level")
+            .expect("sustain handle present");
+        rt.pointer_down(dx_, dy_);
+        rt.pointer_move(dx_, dy_ - 20.);
+        rt.frame(0.016);
+        rt.pointer_up(dx_, dy_ - 20.);
+        rt.frame(0.016);
+        let sustain1 = plain(&rt, "env2.sustain");
+        assert!(
+            sustain1 > sustain0,
+            "dragging up raised the sustain: {sustain0} -> {sustain1}"
         );
         Ok(())
     }

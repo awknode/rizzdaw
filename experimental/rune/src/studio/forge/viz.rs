@@ -4,9 +4,12 @@
 
 use std::thread::JoinHandle;
 
+use super::super::Studio;
+
 use rizz_dsp::forge::recipes;
 use rizz_vm::forge::Draft;
 use rizz_vm::forge::analysis::{EnvelopeShape, Frames, LfoShape, Response};
+use rizz_vm::forge::control::{Gesture, ScalarControl};
 use rizzdaw_rune::design::{CAPTION, Tokens};
 use rune::{Color, El, Shape, canvas, col, el, text};
 
@@ -203,6 +206,179 @@ fn series(samples: &[f32], width: f32, height: f32, bipolar: bool) -> Vec<[f32; 
         .collect()
 }
 
+/// One draggable envelope junction. `xtime`/`ylevel` select which physical
+/// parameters the two drag axes write; the horizontal scale is seconds across
+/// the full preview width, recomputed from the live draft each move so the
+/// mapping stays honest as the shape itself stretches.
+fn env_handle(
+    target: rizz_vm::forge::Target,
+    key_time: Option<&'static str>,
+    key_level: Option<&'static str>,
+    caption: &'static str,
+    cx: f32,
+    cy: f32,
+    width: f32,
+    total_s: f32,
+    t: Tokens,
+) -> El {
+    let dot = el().size(7., 7.).radius(3.5).fill(t.text).child(
+        el().size(5., 5.)
+            .radius(2.5)
+            .fill(t.accent)
+            .absolute(1., 1.),
+    );
+    el().key(format!("forge-env-edit-{}", caption.replace(' ', "-")))
+        .role("slider")
+        .label(caption)
+        .help(
+            "Drag horizontally for time, vertically for level where the shape has one.              Arrows adjust; Escape cancels the drag.",
+        )
+        .focusable(true)
+        .focus_ring(1., 1., t.accent)
+        .size(18., 18.)
+        .absolute(cx - 9., cy - 9.)
+        .center()
+        .cursor(rune::Cursor::Grab)
+        .child(dot.a11y_hidden())
+        .on_drag(move |s: &mut Studio, d, tx| {
+            let total = total_s.max(0.05);
+            let Some(editor) = s.forge.editor.as_mut() else {
+                return;
+            };
+            if d.phase == rune::Phase::Down {
+                let time0 = key_time.and_then(|k| editor.draft.plain(k)).unwrap_or(0.) as f32;
+                let level0 = key_level.and_then(|k| editor.draft.plain(k)).unwrap_or(0.) as f32;
+                editor.viz_grab = [time0, level0];
+                return;
+            }
+            let [time0, level0] = editor.viz_grab;
+            if d.cancelled() {
+                super::edit(s, target, move |draft| {
+                    if let Some(k) = key_time {
+                        set_plain(draft, k, time0)?;
+                    }
+                    if let Some(k) = key_level {
+                        set_plain(draft, k, level0)?;
+                    }
+                    Ok(())
+                });
+                tx.instant();
+                return;
+            }
+            let seconds = d.dx / width.max(1.) * total;
+            let level = -d.dy / 40.;
+            super::edit(s, target, move |draft| {
+                if let Some(k) = key_time {
+                    set_plain(draft, k, time0 + seconds)?;
+                }
+                if let Some(k) = key_level {
+                    set_plain(draft, k, level0 + level)?;
+                }
+                Ok(())
+            });
+            tx.instant();
+        })
+        .on_step(move |s: &mut Studio, delta, _| {
+            let Some(k) = key_time else { return };
+            step_plain(s, target, k, delta as f32 * 0.02);
+        })
+}
+
+fn set_plain(draft: &mut Draft, key: &str, plain: f32) -> Result<(), String> {
+    let control = ScalarControl::bind(draft, key).ok_or("No such envelope control")?;
+    // The shared contract rejects out-of-range writes rather than clamping;
+    // direct manipulation expects the control to saturate at its ends instead.
+    let d = control.descriptor();
+    let plain = plain.clamp(d.min, d.max);
+    control
+        .apply(draft, Gesture::SetPlain(f64::from(plain)))
+        .map(|_| ())
+}
+
+fn step_plain(s: &mut Studio, target: rizz_vm::forge::Target, key: &'static str, delta: f32) {
+    let current = s
+        .forge
+        .editor
+        .as_ref()
+        .and_then(|e| e.draft.plain(key))
+        .unwrap_or_default() as f32;
+    super::edit(s, target, move |draft| {
+        set_plain(draft, key, current + delta)
+    });
+}
+
+/// Direct-manipulation overlay for an envelope preview: attack peak, decay
+/// end (also the sustain level) and the release slope start. Returns the
+/// overlayed plot element.
+fn env_editable(plot_el: El, draft: &Draft, n: usize, width: f32, height: f32, t: Tokens) -> El {
+    let shape = EnvelopeShape::read(draft, n);
+    let total = (shape.attack_s + shape.decay_s + EnvelopeShape::PREVIEW_HOLD_S + shape.release_s)
+        .max(0.05);
+    let fx = |seconds: f32| seconds / total * width;
+    let x_attack = fx(shape.attack_s);
+    let x_decay = fx(shape.attack_s + shape.decay_s);
+    let x_release = fx(shape.attack_s + shape.decay_s + EnvelopeShape::PREVIEW_HOLD_S);
+    // Same unipolar mapping as series(): peak sits at y=2, levels scale into
+    // the inner height, so the handles sit exactly on the drawn line.
+    let y_peak = 2.;
+    let y_sustain = height - shape.sustain.clamp(0., 1.) * (height - 4.) - 2.;
+    let target = draft.target();
+    // Fixed descriptor keys — leaking formatted strings per frame would grow
+    // memory unboundedly, so the small static table it is.
+    let key = |name: &str| -> &'static str {
+        match (n, name) {
+            (1, "attack") => "env1.attack",
+            (1, "decay") => "env1.decay",
+            (1, "sustain") => "env1.sustain",
+            (1, "release") => "env1.release",
+            (2, "attack") => "env2.attack",
+            (2, "decay") => "env2.decay",
+            (2, "sustain") => "env2.sustain",
+            (2, "release") => "env2.release",
+            (3, "attack") => "env3.attack",
+            (3, "decay") => "env3.decay",
+            (3, "sustain") => "env3.sustain",
+            (3, "release") => "env3.release",
+            _ => unreachable!("envelope groups are env1..=env3"),
+        }
+    };
+    el().size(width, height)
+        .child(plot_el)
+        .child(env_handle(
+            target,
+            Some(key("attack")),
+            None,
+            "attack time",
+            x_attack,
+            y_peak,
+            width,
+            total,
+            t,
+        ))
+        .child(env_handle(
+            target,
+            Some(key("decay")),
+            Some(key("sustain")),
+            "decay time and sustain level",
+            x_decay,
+            y_sustain,
+            width,
+            total,
+            t,
+        ))
+        .child(env_handle(
+            target,
+            Some(key("release")),
+            None,
+            "release time",
+            x_release,
+            y_sustain,
+            width,
+            total,
+            t,
+        ))
+}
+
 fn plot(samples: &[f32], width: f32, height: f32, bipolar: bool, color: Color, bg: Color) -> El {
     plot_overlay(samples, None, width, height, bipolar, color, bg)
 }
@@ -271,9 +447,10 @@ pub(super) fn strip(
         "env1" | "env2" | "env3" => {
             let n: usize = group.trim_start_matches("env").parse().ok()?;
             let (_, samples) = cache.envelopes[n - 1].as_ref()?;
+            let base = plot(samples, width, height, false, t.accent, t.text);
             (
-                plot(samples, width, height, false, t.accent, t.text),
-                "Gate on · hold · release preview".to_string(),
+                env_editable(base, draft, n, width, height, t),
+                "Gate on · hold · release preview · drag the points".to_string(),
             )
         }
         g if g.starts_with("lfo") => {
