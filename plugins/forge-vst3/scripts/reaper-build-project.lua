@@ -8,6 +8,8 @@ local program_automation = tonumber(os.getenv('FORGE_PROGRAM_AUTOMATION') or '')
 local pitchbend_direct = tonumber(os.getenv('FORGE_PITCHBEND_DIRECT') or '')
 local midi_pitchbend = tonumber(os.getenv('FORGE_MIDI_PITCHBEND') or '')
 local midi_performance = os.getenv('FORGE_MIDI_PERFORMANCE') or ''
+local midi_lifecycle = os.getenv('FORGE_MIDI_LIFECYCLE') or ''
+local note_length_ppq = tonumber(os.getenv('FORGE_NOTE_LENGTH_PPQ') or '') or 960
 local function performance_requested(name)
   if midi_performance == 'all' then
     return true
@@ -129,8 +131,12 @@ if idx >= 0 then
   -- offline renderer can use large blocks. Keep the track active with an empty
   -- primer item and start the compared note after that initial preparation block.
   reaper.CreateNewMIDIItemInProj(tr, 0, 0.25, false)
-  if midi_pitchbend or midi_performance ~= '' then
-    local midi_item = reaper.CreateNewMIDIItemInProj(tr, 1.0, 1.25, false)
+  if midi_pitchbend or midi_performance ~= '' or midi_lifecycle ~= '' then
+    local control_end = 1.25
+    if midi_lifecycle ~= '' then
+      control_end = 2.25
+    end
+    local midi_item = reaper.CreateNewMIDIItemInProj(tr, 1.0, control_end, false)
     local midi_take = reaper.GetActiveTake(midi_item)
     if midi_pitchbend then
       local bend_value = math.max(0, math.min(16383, math.floor(midi_pitchbend)))
@@ -153,11 +159,20 @@ if idx >= 0 then
       log('insertsustain=' .. tostring(
         reaper.MIDI_InsertCC(midi_take, false, false, 0, 0xB0, 0, 64, 127)))
     end
+    if midi_lifecycle == 'allnotes' then
+      log('insertallnotesoff=' .. tostring(
+        reaper.MIDI_InsertCC(midi_take, false, false, 960, 0xB0, 0, 123, 0)))
+    end
+    if midi_lifecycle == 'allsound' then
+      log('insertallsoundoff=' .. tostring(
+        reaper.MIDI_InsertCC(midi_take, false, false, 960, 0xB0, 0, 120, 0)))
+    end
   end
   local item = reaper.CreateNewMIDIItemInProj(tr, 1.25, 2.25, false)
   local take = reaper.GetActiveTake(item)
   log('insertnote=' .. tostring(
-    reaper.MIDI_InsertNote(take, false, false, 0, 960, 0, 60, 100, false)))
+    reaper.MIDI_InsertNote(take, false, false, 0, note_length_ppq, 0, 60, 100, false)) ..
+    ' lengthppq=' .. tostring(note_length_ppq))
 end
 
 reaper.GetSetProjectInfo(0, 'RENDER_SETTINGS', 0, true)

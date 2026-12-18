@@ -102,6 +102,8 @@ build_project() {
   local pitchbend_direct=$7
   local midi_pitchbend=$8
   local midi_performance=$9
+  local note_length=${10:-}
+  local midi_lifecycle=${11:-}
   local project=$PROJECT_DIR/$name.RPP
   local buildlog=$LOG_DIR/$name-build.lua.log
   rm -f "$buildlog" "$project"
@@ -120,6 +122,8 @@ build_project() {
     FORGE_PITCHBEND_DIRECT="$pitchbend_direct" \
     FORGE_MIDI_PITCHBEND="$midi_pitchbend" \
     FORGE_MIDI_PERFORMANCE="$midi_performance" \
+    FORGE_NOTE_LENGTH_PPQ="$note_length" \
+    FORGE_MIDI_LIFECYCLE="$midi_lifecycle" \
     "$REAPER_BIN" -nosplash -ignoreerrors -new "$LUA_SCRIPT" \
     >"$LOG_DIR/$name-build.stdout.log" 2>&1
   grep -q '^saved$' "$buildlog"
@@ -152,6 +156,15 @@ build_project() {
   fi
   if performance_requested "$midi_performance" sustain; then
     grep -q '^insertsustain=true$' "$buildlog"
+  fi
+  if [ "$midi_lifecycle" = allnotes ]; then
+    grep -q '^insertallnotesoff=true$' "$buildlog"
+  fi
+  if [ "$midi_lifecycle" = allsound ]; then
+    grep -q '^insertallsoundoff=true$' "$buildlog"
+  fi
+  if [ -n "$note_length" ]; then
+    grep -q "^insertnote=true lengthppq=${note_length}$" "$buildlog"
   fi
 }
 
@@ -234,6 +247,9 @@ build_project midi-performance-base '' '' '' '' '' '' '' 'all'
 build_project midi-wheel-base '' '' '' '' '' '' '' 'wheel'
 build_project midi-pressure-base '' '' '' '' '' '' '' 'pressure'
 build_project midi-sustain-base '' '' '' '' '' '' '' 'sustain'
+build_project allnotes-reference '' '' '' '' '' '' '' '' '480' ''
+build_project midi-allnotes '' '' '' '' '' '' '' '' '' 'allnotes'
+build_project midi-allsound '' '' '' '' '' '' '' '' '' 'allsound'
 
 python3 - "$PROJECT_DIR/default.RPP" \
   "$SCRIPT_DIR/../fixtures/portable-state/states/presets/exact/001-flood-lock.json" \
@@ -448,7 +464,9 @@ rm -f "$RENDER_DIR/default.wav" "$RENDER_DIR/altered.wav" "$RENDER_DIR/altered-f
   "$RENDER_DIR/performance-direct.wav" "$RENDER_DIR/midi-performance.wav" \
   "$RENDER_DIR/wheel-direct.wav" "$RENDER_DIR/midi-wheel.wav" \
   "$RENDER_DIR/pressure-direct.wav" "$RENDER_DIR/midi-pressure.wav" \
-  "$RENDER_DIR/sustain-direct.wav" "$RENDER_DIR/midi-sustain.wav"
+  "$RENDER_DIR/sustain-direct.wav" "$RENDER_DIR/midi-sustain.wav" \
+  "$RENDER_DIR/allnotes-reference.wav" "$RENDER_DIR/midi-allnotes.wav" \
+  "$RENDER_DIR/midi-allsound.wav"
 run_reaper default-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/default.RPP"
 run_reaper altered-render-1.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/altered.RPP"
 cp "$RENDER_DIR/altered.wav" "$RENDER_DIR/altered-first.wav"
@@ -471,6 +489,9 @@ run_reaper pressure-direct-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerro
 run_reaper midi-pressure-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/midi-pressure.RPP"
 run_reaper sustain-direct-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/sustain-direct.RPP"
 run_reaper midi-sustain-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/midi-sustain.RPP"
+run_reaper allnotes-reference-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/allnotes-reference.RPP"
+run_reaper midi-allnotes-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/midi-allnotes.RPP"
+run_reaper midi-allsound-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/midi-allsound.RPP"
 run_reaper exact-rain-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/exact-rain-state.RPP"
 run_reaper exact-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/exact-state.RPP"
 run_reaper legacy-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/legacy-state.RPP"
@@ -555,6 +576,10 @@ def pcm24_stats(data):
         'peak_dbfs': 20.0 * math.log10(max(peak, 1) / float(1 << 23)),
         'nonzero_fraction': nonzero / total if total else 0.0,
     }
+
+
+def pcm_frame_slice(data, start_frame, end_frame):
+    return data[start_frame * 6:end_frame * 6]
 
 
 def state_summary(path):
@@ -648,6 +673,9 @@ try:
     midi_pressure_params, midi_pressure_pcm = pcm(render / 'midi-pressure.wav')
     sustain_direct_params, sustain_direct_pcm = pcm(render / 'sustain-direct.wav')
     midi_sustain_params, midi_sustain_pcm = pcm(render / 'midi-sustain.wav')
+    allnotes_reference_params, allnotes_reference_pcm = pcm(render / 'allnotes-reference.wav')
+    midi_allnotes_params, midi_allnotes_pcm = pcm(render / 'midi-allnotes.wav')
+    midi_allsound_params, midi_allsound_pcm = pcm(render / 'midi-allsound.wav')
     exact_rain_params, exact_rain_pcm = pcm(render / 'exact-rain-state.wav')
     exact_params, exact_pcm = pcm(render / 'exact-state.wav')
     legacy_params, legacy_pcm = pcm(render / 'legacy-state.wav')
@@ -678,6 +706,9 @@ if (
     or tuple(midi_pressure_params[:4]) != expected
     or tuple(sustain_direct_params[:4]) != expected
     or tuple(midi_sustain_params[:4]) != expected
+    or tuple(allnotes_reference_params[:4]) != expected
+    or tuple(midi_allnotes_params[:4]) != expected
+    or tuple(midi_allsound_params[:4]) != expected
     or tuple(exact_rain_params[:4]) != expected
     or tuple(exact_params[:4]) != expected
     or tuple(legacy_params[:4]) != expected
@@ -711,6 +742,8 @@ midi_performance_project_text = (projects / 'midi-performance.RPP').read_text()
 midi_wheel_project_text = (projects / 'midi-wheel.RPP').read_text()
 midi_pressure_project_text = (projects / 'midi-pressure.RPP').read_text()
 midi_sustain_project_text = (projects / 'midi-sustain.RPP').read_text()
+midi_allnotes_project_text = (projects / 'midi-allnotes.RPP').read_text()
+midi_allsound_project_text = (projects / 'midi-allsound.RPP').read_text()
 expected_scalars = [0.9, 0.75, 0.62, 0.58, 0.77, 0.66, 0.44]
 cutoff_automation_envelopes = [
     parameter_envelope_summary(projects / 'cutoff-automation.RPP', parameter, expected)
@@ -748,6 +781,18 @@ pressure_direct_diff_count = sum(a != b for a, b in zip(midi_pressure_pcm, press
 pressure_default_diff_count = sum(a != b for a, b in zip(midi_pressure_pcm, default_pcm))
 sustain_direct_diff_count = sum(a != b for a, b in zip(midi_sustain_pcm, sustain_direct_pcm))
 sustain_default_diff_count = sum(a != b for a, b in zip(midi_sustain_pcm, default_pcm))
+allnotes_reference_diff_count = sum(a != b for a, b in zip(midi_allnotes_pcm, allnotes_reference_pcm))
+allnotes_default_diff_count = sum(a != b for a, b in zip(midi_allnotes_pcm, default_pcm))
+allsound_prefix_diff_count = sum(
+    a != b
+    for a, b in zip(
+        pcm_frame_slice(midi_allsound_pcm, 0, 71520),
+        pcm_frame_slice(default_pcm, 0, 71520),
+    )
+)
+allsound_default_diff_count = sum(a != b for a, b in zip(midi_allsound_pcm, default_pcm))
+allsound_pretrigger_stats = pcm24_stats(pcm_frame_slice(midi_allsound_pcm, 60000, 71520))
+allsound_tail_stats = pcm24_stats(pcm_frame_slice(midi_allsound_pcm, 76800, 144000))
 recalled_scalars = alt_state['stable_scalar_values']
 stable_scalar_recall = len(recalled_scalars) == len(expected_scalars) and all(
     abs(actual - expected) < 0.000001
@@ -801,6 +846,9 @@ checks = {
     'midi_pressure_nonzero': pcm24_stats(midi_pressure_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(midi_pressure_pcm)['peak_fs'] > 0.001,
     'sustain_direct_nonzero': pcm24_stats(sustain_direct_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(sustain_direct_pcm)['peak_fs'] > 0.001,
     'midi_sustain_nonzero': pcm24_stats(midi_sustain_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(midi_sustain_pcm)['peak_fs'] > 0.001,
+    'allnotes_reference_nonzero': pcm24_stats(allnotes_reference_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(allnotes_reference_pcm)['peak_fs'] > 0.001,
+    'midi_allnotes_nonzero': pcm24_stats(midi_allnotes_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(midi_allnotes_pcm)['peak_fs'] > 0.001,
+    'midi_allsound_pretrigger_nonzero': allsound_pretrigger_stats['nonzero_fraction'] > 0.05 and allsound_pretrigger_stats['peak_fs'] > 0.001,
     'repeat_pcm_identical': altered_pcm == repeat_pcm and diff_count == 0,
     'restored_states_differ_in_render': default_pcm != altered_pcm and changed_pcm_bytes > 1000,
     'exact_legacy_pcm_identical': exact_pcm == legacy_pcm and exact_legacy_diff_count == 0,
@@ -847,6 +895,13 @@ checks = {
     'midi_pressure_differs_from_center_default': midi_pressure_pcm != default_pcm and pressure_default_diff_count > 1000,
     'midi_sustain_matches_direct_render': midi_sustain_pcm == sustain_direct_pcm and sustain_direct_diff_count == 0,
     'midi_sustain_differs_from_center_default': midi_sustain_pcm != default_pcm and sustain_default_diff_count > 1000,
+    'midi_allnotes_event_recorded': midi_allnotes_project_text.count('\n        E 960 b0 7b 00') >= 2 and '\n        E 960 b0 78 00' not in midi_allnotes_project_text,
+    'midi_allnotes_matches_early_noteoff_render': midi_allnotes_pcm == allnotes_reference_pcm and allnotes_reference_diff_count == 0,
+    'midi_allnotes_differs_from_full_note_default': midi_allnotes_pcm != default_pcm and allnotes_default_diff_count > 1000,
+    'midi_allsound_event_recorded': midi_allsound_project_text.count('\n        E 960 b0 78 00') == 1 and midi_allsound_project_text.count('\n        E 960 b0 7b 00') == 1,
+    'midi_allsound_pretrigger_matches_full_note': allsound_prefix_diff_count == 0,
+    'midi_allsound_tail_silent': allsound_tail_stats['peak_fs'] < 0.0001,
+    'midi_allsound_differs_from_full_note_default': midi_allsound_pcm != default_pcm and allsound_default_diff_count > 1000,
     'real_host_scale_1x_editor_geometry': scale_1x['editor_open_ready'] and scale_1x['plugin_child_width'] == 1280 and scale_1x['plugin_child_height'] == 720,
     'real_host_scale_125x_editor_geometry': scale_125x['editor_open_ready'] and scale_125x['plugin_child_width'] == 1600 and scale_125x['plugin_child_height'] == 900,
     'real_host_nonunit_scale_width_ratio': abs(scale_width_ratio - 1.25) < 0.000001,
@@ -883,7 +938,7 @@ legacy_expectation_observations = {
 result = {
     'status': 'passed' if all(checks.values()) else 'failed',
     'host': 'REAPER Linux evaluation/installation, external unmodified executable',
-    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct host program selection, verify withdrawn factory-program automation exposure, archived legacy-lane reopen/save-copy/inert-render behavior and manual recovery, exercise simultaneous automation of all seven exposed scalar controls, compare MIDI pitch-bend plus simultaneous and separately isolated wheel/pressure/sustain input with direct host parameter state, restore exact and legacy serialized state, repeat offline bounces, offline-render MIDI note, and measure real host editor geometry at 1.0x and 1.25x UI scale',
+    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct host program selection, verify withdrawn factory-program automation exposure, archived legacy-lane reopen/save-copy/inert-render behavior and manual recovery, exercise simultaneous automation of all seven exposed scalar controls, compare MIDI pitch-bend plus simultaneous and separately isolated wheel/pressure/sustain input with direct host parameter state, verify MIDI all-notes-off against an early note-off reference and all-sound-off panic tail silence, restore exact and legacy serialized state, repeat offline bounces, offline-render MIDI note, and measure real host editor geometry at 1.0x and 1.25x UI scale',
     'factory_program_automation_contract': {
         'exposure': 'factory program kCanAutomate withdrawn; stable parameter ID, manual selection, program list, preset exchange and state recall retained',
         'reaper_new_lane_observation': 'REAPER did not create a new factory-program automation envelope for the nonautomatable parameter',
@@ -900,6 +955,11 @@ result = {
             'wheel': 'E 0 b0 01 7f',
             'pressure': 'E 0 d0 7f 00',
             'sustain': 'E 0 b0 40 7f',
+        },
+        'lifecycle_controls': 'all-notes-off CC123 and all-sound-off CC120 are placed at PPQ 960 in a control item starting at 1.0s (1.5s project time); all-notes-off is compared byte-exactly with a reference note ending at the same project time, while all-sound-off must match the full-note render before the trigger and become silent after it; automatic note-end CC123 events are accounted for in the event-count checks',
+        'lifecycle_midi_events': {
+            'all_notes_off': 'E 960 b0 7b 00',
+            'all_sound_off': 'E 960 b0 78 00',
         },
     },
     'scale_probe': {
@@ -1007,6 +1067,20 @@ result = {
         'pcm_sha256': hashlib.sha256(midi_sustain_pcm).hexdigest(),
         **pcm24_stats(midi_sustain_pcm),
     },
+    'allnotes_reference': {
+        'pcm_sha256': hashlib.sha256(allnotes_reference_pcm).hexdigest(),
+        **pcm24_stats(allnotes_reference_pcm),
+    },
+    'midi_allnotes': {
+        'pcm_sha256': hashlib.sha256(midi_allnotes_pcm).hexdigest(),
+        **pcm24_stats(midi_allnotes_pcm),
+    },
+    'midi_allsound': {
+        'pcm_sha256': hashlib.sha256(midi_allsound_pcm).hexdigest(),
+        **pcm24_stats(midi_allsound_pcm),
+        'pretrigger_window': allsound_pretrigger_stats,
+        'posttrigger_window': allsound_tail_stats,
+    },
     'exact_rain_state': {
         'pcm_sha256': hashlib.sha256(exact_rain_pcm).hexdigest(),
         **pcm24_stats(exact_rain_pcm),
@@ -1051,6 +1125,10 @@ result = {
     'midi_pressure_vs_center_default_pcm_byte_differences': pressure_default_diff_count,
     'midi_sustain_vs_direct_pcm_byte_differences': sustain_direct_diff_count,
     'midi_sustain_vs_center_default_pcm_byte_differences': sustain_default_diff_count,
+    'midi_allnotes_vs_early_noteoff_pcm_byte_differences': allnotes_reference_diff_count,
+    'midi_allnotes_vs_full_note_default_pcm_byte_differences': allnotes_default_diff_count,
+    'midi_allsound_pretrigger_vs_full_note_pcm_byte_differences': allsound_prefix_diff_count,
+    'midi_allsound_vs_full_note_default_pcm_byte_differences': allsound_default_diff_count,
     'cutoff_automation_repeat': {
         'pcm_sha256': hashlib.sha256(cutoff_repeat_pcm).hexdigest(),
     },
@@ -1074,6 +1152,9 @@ result = {
         'midi_pressure_project': str(projects / 'midi-pressure.RPP'),
         'sustain_direct_project': str(projects / 'sustain-direct.RPP'),
         'midi_sustain_project': str(projects / 'midi-sustain.RPP'),
+        'allnotes_reference_project': str(projects / 'allnotes-reference.RPP'),
+        'midi_allnotes_project': str(projects / 'midi-allnotes.RPP'),
+        'midi_allsound_project': str(projects / 'midi-allsound.RPP'),
         'exact_rain_state_project': str(projects / 'exact-rain-state.RPP'),
         'exact_state_project': str(projects / 'exact-state.RPP'),
         'legacy_state_project': str(projects / 'legacy-state.RPP'),
@@ -1096,6 +1177,9 @@ result = {
         'midi_pressure_render': str(render / 'midi-pressure.wav'),
         'sustain_direct_render': str(render / 'sustain-direct.wav'),
         'midi_sustain_render': str(render / 'midi-sustain.wav'),
+        'allnotes_reference_render': str(render / 'allnotes-reference.wav'),
+        'midi_allnotes_render': str(render / 'midi-allnotes.wav'),
+        'midi_allsound_render': str(render / 'midi-allsound.wav'),
         'exact_rain_state_render': str(render / 'exact-rain-state.wav'),
         'exact_state_render': str(render / 'exact-state.wav'),
         'legacy_state_render': str(render / 'legacy-state.wav'),
