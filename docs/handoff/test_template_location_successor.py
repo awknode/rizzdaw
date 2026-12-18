@@ -87,6 +87,8 @@ def commit_variant(worktree, name, insertion):
             "missing-early-return": valid.replace("            return;\n", ""),
             "unguarded-save-as": valid.replace("if new {\n        ", "", 1).replace("\n    }", "", 1),
             "variable-project-home": valid.replace("std::fs::create_dir_all(crate::projects_dir())", "std::fs::create_dir_all(&project_home)").replace("if new {", "let project_home = crate::projects_dir();\n    if new {", 1),
+            "compound-new-predicate": valid.replace("if new {", "if new && crate::projects_dir().exists() {", 1),
+            "parent-home-binding": valid.replace("std::fs::create_dir_all(crate::projects_dir())", "std::fs::create_dir_all(&home)").replace("if new {", "let home = crate::projects_dir().parent().unwrap().to_owned();\n    if new {", 1),
         }
         if marker not in source:
             raise AssertionError("save_dialog marker missing")
@@ -167,15 +169,17 @@ def main():
             failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
             expect(f"{variant}-rejected", result.returncode == 1 and "new-project-home-precreation-source-effect" in failed, result.stdout + result.stderr)
 
-        vrev, vtree = commit_variant(worktree, "variable-project-home", "variable-project-home")
-        result, report = run(evidence(vrev, vtree), tmp, "variable-project-home")
-        expect("variable-project-home-accepted", result.returncode == 0 and report.get("ok"), result.stdout + result.stderr)
+        for variant in ("variable-project-home", "compound-new-predicate", "parent-home-binding"):
+            vrev, vtree = commit_variant(worktree, variant, variant)
+            result, report = run(evidence(vrev, vtree), tmp, variant)
+            failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+            expect(f"{variant}-rejected", result.returncode == 1 and "new-project-home-precreation-source-effect" in failed, result.stdout + result.stderr)
     finally:
         if worktree is not None:
             subprocess.run(["git", "worktree", "remove", "--force", str(worktree)], cwd=REPO,
                            capture_output=True, text=True)
         shutil.rmtree(tmp, ignore_errors=True)
-    print("template-location-successor fixtures: 14 passed")
+    print("template-location-successor fixtures: 16 passed")
     return 0
 
 

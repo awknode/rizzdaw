@@ -159,11 +159,9 @@ def brace_span(masked, open_pos):
 
 
 def containing_if_new(masked, position, region_start, region_end):
-    for match in re.finditer(r"\bif\s+new\b", masked[region_start:region_end]):
+    for match in re.finditer(r"\bif\s+new\s*\{", masked[region_start:region_end]):
         start = region_start + match.start()
-        open_pos = masked.find("{", region_start + match.end(), region_end)
-        if open_pos < 0:
-            continue
+        open_pos = region_start + match.end() - 1
         span = brace_span(masked, open_pos)
         if span and span[0] < position < span[1]:
             return span
@@ -184,19 +182,12 @@ def nested_function_position(masked, position, region_start):
 
 
 def destination_is_project_home(masked, source, argument, before):
+    # Deliberately restrict the static gate to the reviewed literal correction.
+    # Binding/indirection is left to physical evidence review because parent or
+    # otherwise wrong destinations otherwise produce realistic false positives.
+    del masked, source, before
     arg = " ".join(argument.strip().lstrip("&").split())
-    direct_forms = ("crate::projects_dir()", "projects_dir()")
-    if arg in direct_forms or re.fullmatch(r"dialog_directory\s*\(\s*new\s*,.+\)", arg, re.DOTALL):
-        return True
-    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:\.as_path\(\))?", arg):
-        name = arg.split(".", 1)[0]
-        pattern = re.compile(r"\blet\s+(?:mut\s+)?" + re.escape(name) + r"\s*=\s*([^;]+);", re.DOTALL)
-        for match in pattern.finditer(masked[:before]):
-            expression = " ".join(match.group(1).split())
-            if "dialog_directory(new" in expression.replace(" ", "") or "crate::projects_dir()" in expression or "projects_dir()" in expression:
-                return True
-    _ = source
-    return False
+    return arg == "crate::projects_dir()"
 
 
 def analyze_new_home_precreation(session):
@@ -239,7 +230,7 @@ def analyze_new_home_precreation(session):
         absolute_close = region_start + close_paren
         argument = session[absolute_open + 1:absolute_close]
         if not destination_is_project_home(masked_all, session, argument, absolute):
-            reasons.append("creation destination is not the New-project home/dialog directory")
+            reasons.append("creation destination is not the exact reviewed crate::projects_dir() expression")
             continue
         if not containing_if_new(masked, local, 0, len(masked)):
             reasons.append("creation is not guarded by the New-only execution path")
@@ -276,7 +267,7 @@ def analyze_new_home_precreation(session):
                      and re.search(r"\bif\s+new\b", dialog_masked) is not None)
     if not save_as_shape:
         return False, "dialog_directory no longer preserves the New/Save As destination split"
-    return True, "New-only project-home creation occurs before chooser options, handles Err visibly and returns early while Save As destination rules remain separate"
+    return True, "Exact-literal New-only project-home creation occurs before chooser options, handles Err visibly and returns early while Save As destination rules remain separate"
 
 
 def substantive(value):
