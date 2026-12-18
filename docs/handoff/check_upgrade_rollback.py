@@ -151,6 +151,10 @@ def validate_inputs(args):
     workdir.mkdir(parents=True, exist_ok=True)
     if any(workdir.iterdir()):
         raise ValueError(f"WORKDIR must be empty: {workdir}")
+    if args.json:
+        report = args.json.resolve()
+        if report in {old_cli, new_cli, project} or inside(report, project.parent):
+            raise ValueError("--json must not overwrite the input project, its source directory, or either CLI")
     if args.timeout <= 0:
         raise ValueError("--timeout must be positive")
     return old_cli, new_cli, project, workdir
