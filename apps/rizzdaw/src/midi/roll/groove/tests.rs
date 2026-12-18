@@ -29,8 +29,7 @@ fn painting_interpolates_fast_reverse_sweep_and_leaves_next_page_alone() {
         lane: Rect::from_min_size(pos2(0., 110.), vec2(400., 127.)),
         start: 0,
         ticks: BAR,
-        low: 60,
-        rows: 12,
+        pitches: (60..72).collect(),
     };
     roll.view.paint_velocity = true;
     roll.begin(&grid, pos2(400., 110.));

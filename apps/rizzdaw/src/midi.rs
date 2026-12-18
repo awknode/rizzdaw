@@ -8,14 +8,17 @@ use rizz_engine::music::{
 };
 use serde_json::Value;
 
+mod chords;
 mod consolidate;
 mod generate;
 mod input;
 mod roll;
 mod smf;
+mod steps;
 pub(crate) mod synth;
 #[cfg(test)]
 mod tests;
+mod variations;
 
 const BAR: u32 = rizz_core::time::TICKS_PER_BAR as u32;
 
@@ -29,6 +32,7 @@ pub struct MidiStudio {
     triggers: Vec<(u8, u8)>,
     input: input::Input,
     generator: Option<generate::Generator>,
+    step_draft: Option<steps::Sequence>,
     groove: Option<roll::groove::Edit>,
     view: roll::View,
     editor_inactive: bool,

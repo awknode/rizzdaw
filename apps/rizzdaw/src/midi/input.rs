@@ -130,7 +130,7 @@ struct Take {
     epoch: Instant,
     ticks: f64,
     bpm: f64,
-    held: BTreeMap<(u8, u8), (u64, u8)>,
+    held: BTreeMap<(u8, u8), (u64, u8, u8)>, // tick, velocity, pitch at attack
 }
 
 impl Take {
@@ -152,7 +152,7 @@ pub(super) struct Input {
     plugin_keys: Option<BTreeMap<(u8, u8), u8>>,
     wheels: [Wheels; 17],
     pedal: [bool; 17],
-    sounding: BTreeMap<(u8, u8), bool>, // true while physically down
+    sounding: BTreeMap<(u8, u8), (bool, u8)>, // raw identity -> (down, monitored pitch)
     pub(super) keyboard: bool,
     computer_keys: [Option<u8>; 13],
     last_ui: Option<Instant>,
@@ -393,7 +393,7 @@ impl MidiStudio {
             .input
             .sounding
             .range((channel, 0)..=(channel, 127))
-            .filter_map(|(&(_, key), &down)| (!down || !matches!(cc, 64 | 121)).then_some(key))
+            .filter_map(|(&(_, key), &(down, _))| (!down || !matches!(cc, 64 | 121)).then_some(key))
             .collect();
         for key in keys {
             if cc == 120 {
@@ -448,27 +448,36 @@ impl MidiStudio {
         let id = (e.channel, e.key);
         if e.velocity == 0
             && self.input.pedal[e.channel as usize]
-            && let Some(down) = self.input.sounding.get_mut(&id)
+            && let Some((down, _)) = self.input.sounding.get_mut(&id)
         {
             *down = false;
             return;
         }
-        if self.input.sounding.remove(&id).is_some() {
-            self.send(Message::Off(e.channel, e.key));
+        // Two physical keys may share one monitor pitch. Only the final release
+        // silences it; capture still keeps each raw gate independent.
+        if let Some((_, pitch)) = self.input.sounding.remove(&id)
+            && !self
+                .input
+                .sounding
+                .range((e.channel, 0)..=(e.channel, 127))
+                .any(|(_, &(_, other))| other == pitch)
+        {
+            self.send(Message::Off(e.channel, pitch));
         }
+        let key = self.input_pitch(e.key);
         if e.velocity > 0 {
-            self.input.sounding.insert(id, true);
+            self.input.sounding.insert(id, (true, key));
             if self.monitoring() {
                 self.send(Message::on(
                     e.channel,
-                    e.key,
+                    key,
                     e.velocity,
                     self.pattern.tone,
                     self.input.tempo(),
                     self.input.monitor.as_ref(),
                 ));
             } else if self.input.linear.is_none() {
-                self.trigger(e.key, e.velocity);
+                self.trigger(key, e.velocity);
             }
         }
         let Some(take) = &mut self.input.take else {
@@ -477,10 +486,10 @@ impl MidiStudio {
         let tick = take.position(e.time).round() as u64;
         let previous = take.held.remove(&id);
         if e.velocity > 0 {
-            take.held.insert(id, (tick, e.velocity));
+            take.held.insert(id, (tick, e.velocity, key));
         }
-        if let Some((on, velocity)) = previous {
-            self.gate(e.key, velocity, on, tick);
+        if let Some((on, velocity, pitch)) = previous {
+            self.gate(pitch, velocity, on, tick);
         }
     }
 
@@ -537,7 +546,7 @@ impl MidiStudio {
     fn finish(&mut self, now: Instant) {
         if let Some(take) = self.input.take.take() {
             let off = take.position(now).round() as u64;
-            for ((_, key), (on, velocity)) in take.held {
+            for (on, velocity, key) in take.held.into_values() {
                 self.gate(key, velocity, on, off);
             }
             if let Some(pattern) = &mut self.input.linear {
@@ -916,6 +925,39 @@ mod tests {
         studio.advance(t + Duration::from_millis(500), 60.);
         studio.stop(t + Duration::from_secs(1));
         assert_eq!(studio.notes(), [(960, 1440, 64, 90)]);
+    }
+
+    #[test]
+    fn locked_overdub_keeps_raw_releases_and_snapped_monitor_across_wrap() {
+        let mut s = MidiStudio::default();
+        s.pattern.scale = crate::midi::Scale::Major;
+        s.view.lock = true;
+        let t = Instant::now();
+        s.start(t, 120., 7440);
+        s.input.plugin_keys = Some(Default::default());
+        let event = |key, velocity, ms| Event {
+            channel: 2,
+            key,
+            velocity,
+            time: t + Duration::from_millis(ms),
+        };
+        s.event(event(61, 91, 0));
+        s.event(event(60, 80, 125));
+        s.control(2, 64, 127, t + Duration::from_millis(130));
+        s.event(event(61, 0, 150));
+        assert!(s.notes().is_empty());
+        s.control(2, 64, 0, t + Duration::from_millis(250));
+        assert_eq!(s.input.plugin_keys.as_ref().unwrap().len(), 1);
+        assert!(s.input.plugin_keys.as_ref().unwrap().contains_key(&(2, 60)));
+        s.event(event(60, 0, 375));
+        assert!(s.input.plugin_keys.as_ref().unwrap().is_empty());
+        s.stop(t + Duration::from_millis(500));
+        assert_eq!(
+            s.notes(),
+            [(0, 240, 60, 91), (0, 480, 60, 80), (7440, 240, 60, 91)]
+        );
+        s.history(false);
+        assert!(s.notes().is_empty());
     }
 
     #[test]

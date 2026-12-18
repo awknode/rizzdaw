@@ -7,6 +7,7 @@ use rizz_ui::theme::tokens::*;
 
 pub(super) mod groove;
 mod note_menu;
+mod scale;
 #[cfg(test)]
 mod tests;
 
@@ -44,6 +45,8 @@ enum Gesture {
 }
 
 pub(super) struct View {
+    pub(super) lock: bool,
+    fold: bool,
     low: u8,
     rows: u8,
     bar: u32,
@@ -60,6 +63,8 @@ impl Default for View {
     fn default() -> Self {
         Self {
             low: 57,
+            lock: false,
+            fold: false,
             rows: ROWS,
             bar: 0,
             zoom: false,
@@ -78,8 +83,7 @@ struct Grid {
     lane: Rect,
     start: u32,
     ticks: u32,
-    low: u8,
-    rows: u8,
+    pitches: Vec<u8>,
 }
 
 impl Grid {
@@ -91,14 +95,18 @@ impl Grid {
             .clamp(0., (MAX_BARS * BAR) as f32) as u32
     }
     fn height(&self) -> f32 {
-        self.rect.height() / self.rows as f32
+        self.rect.height() / self.pitches.len() as f32
     }
     fn y(&self, key: u8) -> f32 {
-        self.rect.bottom() - (key as f32 - self.low as f32 + 1.) * self.height()
+        let row = self
+            .pitches
+            .binary_search(&key)
+            .unwrap_or(self.pitches.len() + 1);
+        self.rect.bottom() - (row as f32 + 1.) * self.height()
     }
     fn key(&self, y: f32) -> u8 {
-        self.low
-            + ((self.rect.bottom() - y) / self.height()).clamp(0., (self.rows - 1) as f32) as u8
+        self.pitches
+            [(((self.rect.bottom() - y) / self.height()) as usize).min(self.pitches.len() - 1)]
     }
     fn bounds(&self, note: Note) -> Rect {
         let left = self.x(note.start);
@@ -111,7 +119,9 @@ impl Grid {
         )
     }
     fn hit(&self, p: Pos2, notes: &[Note]) -> Option<usize> {
-        notes.iter().rposition(|&n| self.bounds(n).contains(p))
+        notes
+            .iter()
+            .rposition(|&n| n.key == self.key(p.y) && self.bounds(n).contains(p))
     }
     fn resize(&self, p: Pos2, note: Note) -> bool {
         let r = self.bounds(note);
@@ -149,6 +159,10 @@ impl Grid {
 }
 
 impl MidiStudio {
+    pub(super) fn input_pitch(&self, key: u8) -> u8 {
+        scale::place(&self.pattern, key, self.view.lock)
+    }
+
     pub(super) fn keys_ready(&self) -> bool {
         self.generator.is_none() && self.groove.is_none() && self.view.drag.is_none()
     }
@@ -233,22 +247,30 @@ impl MidiStudio {
                     // Keep the short dock's single toolbar and the narrow
                     // dock's velocity lane visible. Edit carries the tools there.
                     let inline_groove = width >= 720. && ui.available_height() >= 245.;
+                    // A tall dock can wrap generation tools onto a second row.
+                    let inline_generate =
+                        width >= 1100. || (width >= 800. && ui.available_height() >= 380.);
                     ui.horizontal_wrapped(|ui| {
                         self.input_bar(ui, bpm, playhead);
                         ui.menu_button("MIDI", |ui| {
+                            if !inline_generate {
+                                self.generate_button(ui);
+                            }
                             ui.horizontal(|ui| self.devices(ui));
                             ui.horizontal(|ui| self.voice_and_files(ui, bpm));
                         })
                         .response
-                        .on_hover_text("Device, synth voice, import and export");
-                        self.generate_button(ui);
+                        .on_hover_text("Generation, steps, device, synth voice, import and export");
+                        if inline_generate {
+                            self.generate_button(ui);
+                        }
                         if width < 560. {
                             ui.end_row();
                         } else {
                             ui.separator();
                         }
                         ui.add_enabled_ui(!self.recording(), |ui| {
-                            self.tools(ui, true, inline_groove)
+                            self.tools(ui, true, inline_groove, bpm)
                         });
                         if width < 940. {
                             ui.end_row();
@@ -268,7 +290,7 @@ impl MidiStudio {
                         self.voice_and_files(ui, bpm);
                     });
                     ui.horizontal(|ui| {
-                        ui.add_enabled_ui(!self.recording(), |ui| self.tools(ui, false, true));
+                        ui.add_enabled_ui(!self.recording(), |ui| self.tools(ui, false, true, bpm));
                     });
                     ui.horizontal(|ui| self.navigation(ui, false, true));
                 }
@@ -292,6 +314,9 @@ impl MidiStudio {
         {
             self.generator = Some(super::generate::Generator::new(&self.pattern));
         }
+        ui.add_enabled_ui(!self.recording() && self.view.drag.is_none(), |ui| {
+            self.steps_menu(ui);
+        });
     }
 
     fn voice_and_files(&mut self, ui: &mut Ui, bpm: f64) {
@@ -368,7 +393,7 @@ impl MidiStudio {
         }
     }
 
-    fn tools(&mut self, ui: &mut Ui, compact: bool, inline_groove: bool) {
+    fn tools(&mut self, ui: &mut Ui, compact: bool, inline_groove: bool, bpm: f64) {
         if !compact {
             ui.colored_label(MINT, "Edit");
         }
@@ -406,6 +431,7 @@ impl MidiStudio {
         if compact {
             ui.menu_button("Edit", |ui| {
                 ui.set_width(300.);
+                ui.add_enabled_ui(self.view.drag.is_none(), |ui| self.chord_menu(ui, bpm));
                 if !inline_groove {
                     ui.horizontal(|ui| {
                         self.groove_button(ui);
@@ -424,11 +450,15 @@ impl MidiStudio {
                 "Groove, velocity painting, quantize, scale, transpose and clear"
             });
         } else {
+            ui.add_enabled_ui(self.view.drag.is_none(), |ui| self.chord_menu(ui, bpm));
             self.pitch_tools(ui, false);
         }
     }
 
     fn pitch_tools(&mut self, ui: &mut Ui, compact: bool) {
+        if self.recording() && ui.is_enabled() {
+            return;
+        }
         let before = self.pattern.clone();
         let p = &mut self.pattern;
         if ui
@@ -486,9 +516,35 @@ impl MidiStudio {
             ui.separator();
             ui.colored_label(MINT, "Transpose");
         }
+        ui.menu_button(if self.view.lock { "Locked" } else { "Scale" }, |ui| {
+            ui.checkbox(&mut self.view.lock, "Lock to scale");
+            ui.checkbox(&mut self.view.fold, "Fold to scale");
+            let outside = p.notes.iter().filter(|n| !p.in_scale(n.key)).count();
+            if outside > 0 {
+                ui.colored_label(
+                    scale::OUTSIDE,
+                    format!("{outside} outside key · Fit to include"),
+                );
+            }
+            for delta in [-1, 1] {
+                if ui.button(format!("{delta:+} degree")).clicked()
+                    && let Err(e) = scale::transpose(p, delta)
+                {
+                    self.message = e.into();
+                }
+            }
+        });
         for semitones in [-12, -1, 1, 12] {
             if ui
-                .button(format!("{semitones:+}"))
+                .add_enabled(
+                    !self.view.lock
+                        || p.notes.iter().all(|n| {
+                            n.key
+                                .checked_add_signed(semitones)
+                                .is_some_and(|k| k < 128 && p.in_scale(k))
+                        }),
+                    Button::new(format!("{semitones:+}")),
+                )
                 .on_hover_text("Transpose all notes by semitones")
                 .clicked()
             {
@@ -664,8 +720,12 @@ impl MidiStudio {
                 } else {
                     2
                 },
-            low: self.view.low,
-            rows,
+            pitches: scale::rows(
+                &self.pattern,
+                self.view.low,
+                rows,
+                self.view.fold && self.groove.is_none(),
+            ),
         };
         if self.groove.is_some() {
             self.paint(&ui.painter_at(area), area, &grid, head);
@@ -769,7 +829,7 @@ impl MidiStudio {
             "VEL"
         };
         text(pos2(area.left() + 8., g.lane.center().y), lane_label, MINT);
-        for key in g.low..g.low + g.rows {
+        for &key in &g.pitches {
             let y = g.y(key);
             let black = matches!(key % 12, 1 | 3 | 6 | 8 | 10);
             let row = Rect::from_min_size(pos2(g.rect.left(), y), vec2(g.rect.width(), g.height()));
@@ -848,7 +908,9 @@ impl MidiStudio {
                 continue;
             }
             let selected = self.groove.is_none() && self.view.selected == Some(i);
-            let color = if selected {
+            let color = if !pattern.in_scale(n.key) {
+                scale::OUTSIDE
+            } else if selected {
                 MINT
             } else if head.is_some_and(|t| (n.start..n.start + n.duration).contains(&t)) {
                 WARNING
@@ -894,7 +956,7 @@ impl MidiStudio {
     }
 
     fn begin(&mut self, grid: &Grid, p: Pos2) {
-        let key = grid.key(p.y);
+        let key = scale::place(&self.pattern, grid.key(p.y), self.view.lock);
         if p.x < grid.rect.left() && grid.rect.y_range().contains(p.y) {
             self.trigger(key, self.view.velocity);
             return;
@@ -971,6 +1033,9 @@ impl MidiStudio {
     }
 
     fn update_drag(&mut self, grid: &Grid, p: Pos2) {
+        if self.recording() {
+            return;
+        }
         let len = self.length_ticks();
         let Some(d) = &mut self.view.drag else {
             return;
@@ -1010,7 +1075,7 @@ impl MidiStudio {
             Action::Move => {
                 let x = grid.x(n.start) + p.x - origin.x;
                 n.start = nearest(grid.tick(x) + 1, step).min(len - n.duration);
-                n.key = grid.key(p.y);
+                n.key = scale::place(&self.pattern, grid.key(p.y), self.view.lock);
             }
         }
         if let Some(old) = self.pattern.notes.get_mut(index)
