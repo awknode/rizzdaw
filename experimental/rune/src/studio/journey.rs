@@ -139,6 +139,69 @@ fn overview_pans_without_moving_selection_or_playhead() -> anyhow::Result<()> {
 }
 
 #[test]
+fn save_as_records_the_new_project_in_recents() -> anyhow::Result<()> {
+    // QA journey C finding: Save As wrote a valid project but the new path
+    // never entered recent-project memory, so the musician's own project was
+    // invisible at the next launch.
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let source = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+    // Not the system temp dir: recent-project memory deliberately excludes
+    // temp-tree paths as test fixtures.
+    let root = manifest
+        .join("target")
+        .join(format!("saveas-recents-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    fs::create_dir_all(&root)?;
+    // Save-as targets must be siblings of the source (the relative-media
+    // integrity constraint), so the session starts from a scratch copy with
+    // the whole demo folder alongside — its media resolves relatively.
+    let session = root.join("Session.rizz.json");
+    fs::copy(&source, &session)?;
+    for entry in fs::read_dir(source.parent().unwrap())? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let target = root.join(&name);
+        if entry.file_type()?.is_file() && !target.exists() {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    let saved = root.join("My Own Mix.rizz");
+    let mut rt = Runtime::new(
+        Studio::new(Score::load(&session, true)?),
+        view,
+        (1280., 720.),
+        Env::new(true, 1.),
+    );
+    rt.frame(0.);
+    file_menu(&mut rt, "save-as");
+    rt.resolve_file_dialog(Some(saved.clone())).unwrap();
+    rt.frame(0.016);
+    assert!(
+        saved.exists(),
+        "save-as wrote the project: {}",
+        rt.state.notice
+    );
+    assert!(
+        rt.state
+            .layout
+            .recents
+            .entries
+            .iter()
+            .any(|e| e.path == saved || e.path.ends_with("My Own Mix.rizz")),
+        "the saved-as path must enter recent-project memory: {:?}",
+        rt.state
+            .layout
+            .recents
+            .entries
+            .iter()
+            .map(|e| &e.path)
+            .collect::<Vec<_>>()
+    );
+    let _ = std::fs::remove_dir_all(root);
+    Ok(())
+}
+
+#[test]
 fn new_import_save_and_reopen_through_rune_dialogs() -> anyhow::Result<()> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/afterglow/Afterglow-Mix.rizz.json");

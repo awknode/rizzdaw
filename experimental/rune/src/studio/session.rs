@@ -368,6 +368,10 @@ pub fn save_dialog(s: &mut Studio, tx: &mut Tx, new: bool) {
                 s.notice = match s.song.ctl.save_as_verified(&path) {
                     Ok(target) => {
                         s.target = target;
+                        // A Save As makes the new path the musician's project:
+                        // it belongs in recent-project memory like any open.
+                        s.layout.recents.record(&path);
+                        s.layout.mark();
                         format!("Saved {}", path.display())
                     }
                     Err(e) => format!("Save: {e:#}"),
@@ -419,6 +423,8 @@ fn save_as_for_transition(s: &mut Studio, tx: &mut Tx) {
                 match s.song.ctl.save_as_verified(&path) {
                     Ok(target) => {
                         s.target = target;
+                        s.layout.recents.record(&path);
+                        s.layout.mark();
                         s.notice = format!("Saved {}", path.display());
                         // The save completed: continue the close/open/quit the
                         // musician already confirmed. If anything is still
