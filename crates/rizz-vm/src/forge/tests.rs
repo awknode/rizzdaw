@@ -1644,4 +1644,17 @@ fn failed_preset_choice_preserves_browser_query_and_cursor() {
     assert_eq!(browser.query(), "broken");
     assert_eq!(browser.cursor(), Some(0));
     assert_eq!(draft.patch(), &json!({"version":1,"set":{}}));
+
+    let valid = Preset {
+        name: "Broken".into(),
+        patch: json!({"version":1,"set":{}}),
+        mappings: Vec::new(),
+    };
+    assert!(
+        browser
+            .choose_match(&mut draft, std::slice::from_ref(&valid), 1)
+            .is_err()
+    );
+    assert_eq!(browser.query(), "broken");
+    assert_eq!(draft.patch(), &json!({"version":1,"set":{}}));
 }

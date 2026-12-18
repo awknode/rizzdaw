@@ -235,12 +235,15 @@ impl Editor {
                         .height(240.)
                         .selected_text(title)
                         .show_ui(ui, |ui| {
-                            for preset in &matches {
+                            for (row, preset) in matches.iter().enumerate() {
                                 if ui
                                     .selectable_label(preset.name == draft.name(), &preset.name)
                                     .clicked()
                                 {
-                                    self.error = self.browser.choose(draft, preset).err();
+                                    self.error = self
+                                        .browser
+                                        .choose_match(draft, inputs.presets, row)
+                                        .err();
                                 }
                             }
                         })

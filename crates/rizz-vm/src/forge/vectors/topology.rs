@@ -470,10 +470,16 @@ fn apply_input(
             )
             .map(|_| ()),
         T::SelectFactoryPreset(name) => {
-            let factory = rizz_dsp::forge::presets::find(name)
+            rizz_dsp::forge::presets::find(name)
                 .ok_or_else(|| format!("Unknown factory preset {name}"))?;
-            let preset = Preset::from_factory(factory)?;
-            preset_browser.choose(draft, &preset).map(|_| ())
+            let match_index = preset_browser
+                .matching_indices(factory_presets)
+                .into_iter()
+                .position(|index| factory_presets[index].name == name)
+                .ok_or_else(|| format!("Factory preset {name} is not a visible browser row"))?;
+            preset_browser
+                .choose_match(draft, factory_presets, match_index)
+                .map(|_| ())
         }
         T::PerformanceFactoryMacro {
             preset,

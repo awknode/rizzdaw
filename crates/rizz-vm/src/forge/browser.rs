@@ -161,9 +161,11 @@ impl PresetBrowser {
         }
     }
 
-    /// Explicitly choose a preset, such as a pointer click on a row. A
-    /// successful selection clears the query and cursor; failure preserves
-    /// them for correction or cancellation.
+    /// Explicitly choose a preset known to the host, such as a row activated
+    /// outside the filtered browser. A successful selection clears the query
+    /// and cursor; failure preserves them for correction or cancellation.
+    /// Rows inside the filtered browser should normally use `choose_match` so
+    /// stale row indices cannot select a hidden preset.
     pub fn choose<'a>(
         &mut self,
         draft: &mut Draft,
@@ -172,5 +174,21 @@ impl PresetBrowser {
         draft.select(preset)?;
         self.clear();
         Ok(preset)
+    }
+
+    /// Explicitly choose a row in the currently filtered match list. The row
+    /// index is validated before any draft mutation, so a stale click after
+    /// the query or library changed cannot select the wrong preset.
+    pub fn choose_match<'a>(
+        &mut self,
+        draft: &mut Draft,
+        presets: &'a [Preset],
+        match_index: usize,
+    ) -> Result<&'a Preset, String> {
+        let matches = self.matching_indices(presets);
+        let preset_index = *matches
+            .get(match_index)
+            .ok_or("Stale Forge preset browser row")?;
+        self.choose(draft, &presets[preset_index])
     }
 }
