@@ -80,6 +80,18 @@ run_reaper() {
     "$@" >"$LOG_DIR/$logname" 2>&1
 }
 
+performance_requested() {
+  local value=$1
+  local token=$2
+  if [ "$value" = all ]; then
+    return 0
+  fi
+  case ",$value," in
+    *",$token,"*) return 0 ;;
+  esac
+  return 1
+}
+
 build_project() {
   local name=$1
   local cutoff=$2
@@ -132,9 +144,13 @@ build_project() {
   if [ -n "$midi_pitchbend" ]; then
     grep -q '^insertpitchbend=true value=16383 lsb=127 msb=127$' "$buildlog"
   fi
-  if [ -n "$midi_performance" ]; then
+  if performance_requested "$midi_performance" wheel; then
     grep -q '^insertmodwheel=true$' "$buildlog"
+  fi
+  if performance_requested "$midi_performance" pressure; then
     grep -q '^insertpressure=true$' "$buildlog"
+  fi
+  if performance_requested "$midi_performance" sustain; then
     grep -q '^insertsustain=true$' "$buildlog"
   fi
 }
@@ -214,7 +230,10 @@ build_project cutoff-automation '' '' '' '' "$SCALAR_MATRIX_VALUES" '' '' ''
 build_project pitchbend-direct '' '' '' '' '' '1.0' '' ''
 build_project midi-pitchbend '' '' '' '' '' '' '16383' ''
 build_project performance-direct-base '' '' '' '' '' '' '' ''
-build_project midi-performance-base '' '' '' '' '' '' '' '1'
+build_project midi-performance-base '' '' '' '' '' '' '' 'all'
+build_project midi-wheel-base '' '' '' '' '' '' '' 'wheel'
+build_project midi-pressure-base '' '' '' '' '' '' '' 'pressure'
+build_project midi-sustain-base '' '' '' '' '' '' '' 'sustain'
 
 python3 - "$PROJECT_DIR/default.RPP" \
   "$SCRIPT_DIR/../fixtures/portable-state/states/presets/exact/001-flood-lock.json" \
@@ -370,19 +389,26 @@ performance_patch["route"].extend([
 performance_state["patch"] = compact_json(performance_patch)
 
 
-def performance_state_bytes(direct):
+def performance_state_bytes(direct_indexes=()):
     state = json.loads(compact_json(performance_state))
-    if direct:
-        state["params"][7] = 1.0
-        state["params"][8] = 1.0
-        state["params"][10] = 1.0
+    for index in direct_indexes:
+        state["params"][index] = 1.0
     return compact_json(state).encode()
 
 
 performance_direct_lines = (project_dir / "performance-direct-base.RPP").read_text().splitlines()
 midi_performance_lines = (project_dir / "midi-performance-base.RPP").read_text().splitlines()
-write_state_project(performance_state_bytes(True), "performance-direct", performance_direct_lines)
-write_state_project(performance_state_bytes(False), "midi-performance", midi_performance_lines)
+midi_wheel_lines = (project_dir / "midi-wheel-base.RPP").read_text().splitlines()
+midi_pressure_lines = (project_dir / "midi-pressure-base.RPP").read_text().splitlines()
+midi_sustain_lines = (project_dir / "midi-sustain-base.RPP").read_text().splitlines()
+write_state_project(performance_state_bytes([7, 8, 10]), "performance-direct", performance_direct_lines)
+write_state_project(performance_state_bytes(), "midi-performance", midi_performance_lines)
+write_state_project(performance_state_bytes([7]), "wheel-direct", performance_direct_lines)
+write_state_project(performance_state_bytes(), "midi-wheel", midi_wheel_lines)
+write_state_project(performance_state_bytes([8]), "pressure-direct", performance_direct_lines)
+write_state_project(performance_state_bytes(), "midi-pressure", midi_pressure_lines)
+write_state_project(performance_state_bytes([10]), "sustain-direct", performance_direct_lines)
+write_state_project(performance_state_bytes(), "midi-sustain", midi_sustain_lines)
 
 
 def write_legacy_program_automation_project():
@@ -419,7 +445,10 @@ rm -f "$RENDER_DIR/default.wav" "$RENDER_DIR/altered.wav" "$RENDER_DIR/altered-f
   "$RENDER_DIR/cutoff-direct.wav" "$RENDER_DIR/cutoff-automation.wav" \
   "$RENDER_DIR/cutoff-automation-first.wav" "$RENDER_DIR/exact-rain-state.wav" \
   "$RENDER_DIR/pitchbend-direct.wav" "$RENDER_DIR/midi-pitchbend.wav" \
-  "$RENDER_DIR/performance-direct.wav" "$RENDER_DIR/midi-performance.wav"
+  "$RENDER_DIR/performance-direct.wav" "$RENDER_DIR/midi-performance.wav" \
+  "$RENDER_DIR/wheel-direct.wav" "$RENDER_DIR/midi-wheel.wav" \
+  "$RENDER_DIR/pressure-direct.wav" "$RENDER_DIR/midi-pressure.wav" \
+  "$RENDER_DIR/sustain-direct.wav" "$RENDER_DIR/midi-sustain.wav"
 run_reaper default-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/default.RPP"
 run_reaper altered-render-1.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/altered.RPP"
 cp "$RENDER_DIR/altered.wav" "$RENDER_DIR/altered-first.wav"
@@ -436,6 +465,12 @@ run_reaper pitchbend-direct-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerr
 run_reaper midi-pitchbend-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/midi-pitchbend.RPP"
 run_reaper performance-direct-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/performance-direct.RPP"
 run_reaper midi-performance-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/midi-performance.RPP"
+run_reaper wheel-direct-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/wheel-direct.RPP"
+run_reaper midi-wheel-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/midi-wheel.RPP"
+run_reaper pressure-direct-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/pressure-direct.RPP"
+run_reaper midi-pressure-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/midi-pressure.RPP"
+run_reaper sustain-direct-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/sustain-direct.RPP"
+run_reaper midi-sustain-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/midi-sustain.RPP"
 run_reaper exact-rain-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/exact-rain-state.RPP"
 run_reaper exact-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/exact-state.RPP"
 run_reaper legacy-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/legacy-state.RPP"
@@ -607,6 +642,12 @@ try:
     midi_pitchbend_params, midi_pitchbend_pcm = pcm(render / 'midi-pitchbend.wav')
     performance_direct_params, performance_direct_pcm = pcm(render / 'performance-direct.wav')
     midi_performance_params, midi_performance_pcm = pcm(render / 'midi-performance.wav')
+    wheel_direct_params, wheel_direct_pcm = pcm(render / 'wheel-direct.wav')
+    midi_wheel_params, midi_wheel_pcm = pcm(render / 'midi-wheel.wav')
+    pressure_direct_params, pressure_direct_pcm = pcm(render / 'pressure-direct.wav')
+    midi_pressure_params, midi_pressure_pcm = pcm(render / 'midi-pressure.wav')
+    sustain_direct_params, sustain_direct_pcm = pcm(render / 'sustain-direct.wav')
+    midi_sustain_params, midi_sustain_pcm = pcm(render / 'midi-sustain.wav')
     exact_rain_params, exact_rain_pcm = pcm(render / 'exact-rain-state.wav')
     exact_params, exact_pcm = pcm(render / 'exact-state.wav')
     legacy_params, legacy_pcm = pcm(render / 'legacy-state.wav')
@@ -631,6 +672,12 @@ if (
     or tuple(midi_pitchbend_params[:4]) != expected
     or tuple(performance_direct_params[:4]) != expected
     or tuple(midi_performance_params[:4]) != expected
+    or tuple(wheel_direct_params[:4]) != expected
+    or tuple(midi_wheel_params[:4]) != expected
+    or tuple(pressure_direct_params[:4]) != expected
+    or tuple(midi_pressure_params[:4]) != expected
+    or tuple(sustain_direct_params[:4]) != expected
+    or tuple(midi_sustain_params[:4]) != expected
     or tuple(exact_rain_params[:4]) != expected
     or tuple(exact_params[:4]) != expected
     or tuple(legacy_params[:4]) != expected
@@ -656,8 +703,14 @@ manual_recovery_log = (logs / 'legacy-program-manual-recovery-open-save.lua.log'
 cutoff_direct_state = state_summary(projects / 'cutoff-direct.RPP')
 pitchbend_direct_state = state_summary(projects / 'pitchbend-direct.RPP')
 performance_direct_state = state_summary(projects / 'performance-direct.RPP')
+wheel_direct_state = state_summary(projects / 'wheel-direct.RPP')
+pressure_direct_state = state_summary(projects / 'pressure-direct.RPP')
+sustain_direct_state = state_summary(projects / 'sustain-direct.RPP')
 midi_pitchbend_project_text = (projects / 'midi-pitchbend.RPP').read_text()
 midi_performance_project_text = (projects / 'midi-performance.RPP').read_text()
+midi_wheel_project_text = (projects / 'midi-wheel.RPP').read_text()
+midi_pressure_project_text = (projects / 'midi-pressure.RPP').read_text()
+midi_sustain_project_text = (projects / 'midi-sustain.RPP').read_text()
 expected_scalars = [0.9, 0.75, 0.62, 0.58, 0.77, 0.66, 0.44]
 cutoff_automation_envelopes = [
     parameter_envelope_summary(projects / 'cutoff-automation.RPP', parameter, expected)
@@ -689,6 +742,12 @@ pitchbend_direct_diff_count = sum(a != b for a, b in zip(midi_pitchbend_pcm, pit
 pitchbend_default_diff_count = sum(a != b for a, b in zip(midi_pitchbend_pcm, default_pcm))
 performance_direct_diff_count = sum(a != b for a, b in zip(midi_performance_pcm, performance_direct_pcm))
 performance_default_diff_count = sum(a != b for a, b in zip(midi_performance_pcm, default_pcm))
+wheel_direct_diff_count = sum(a != b for a, b in zip(midi_wheel_pcm, wheel_direct_pcm))
+wheel_default_diff_count = sum(a != b for a, b in zip(midi_wheel_pcm, default_pcm))
+pressure_direct_diff_count = sum(a != b for a, b in zip(midi_pressure_pcm, pressure_direct_pcm))
+pressure_default_diff_count = sum(a != b for a, b in zip(midi_pressure_pcm, default_pcm))
+sustain_direct_diff_count = sum(a != b for a, b in zip(midi_sustain_pcm, sustain_direct_pcm))
+sustain_default_diff_count = sum(a != b for a, b in zip(midi_sustain_pcm, default_pcm))
 recalled_scalars = alt_state['stable_scalar_values']
 stable_scalar_recall = len(recalled_scalars) == len(expected_scalars) and all(
     abs(actual - expected) < 0.000001
@@ -736,6 +795,12 @@ checks = {
     'midi_pitchbend_nonzero': pcm24_stats(midi_pitchbend_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(midi_pitchbend_pcm)['peak_fs'] > 0.001,
     'performance_direct_nonzero': pcm24_stats(performance_direct_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(performance_direct_pcm)['peak_fs'] > 0.001,
     'midi_performance_nonzero': pcm24_stats(midi_performance_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(midi_performance_pcm)['peak_fs'] > 0.001,
+    'wheel_direct_nonzero': pcm24_stats(wheel_direct_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(wheel_direct_pcm)['peak_fs'] > 0.001,
+    'midi_wheel_nonzero': pcm24_stats(midi_wheel_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(midi_wheel_pcm)['peak_fs'] > 0.001,
+    'pressure_direct_nonzero': pcm24_stats(pressure_direct_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(pressure_direct_pcm)['peak_fs'] > 0.001,
+    'midi_pressure_nonzero': pcm24_stats(midi_pressure_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(midi_pressure_pcm)['peak_fs'] > 0.001,
+    'sustain_direct_nonzero': pcm24_stats(sustain_direct_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(sustain_direct_pcm)['peak_fs'] > 0.001,
+    'midi_sustain_nonzero': pcm24_stats(midi_sustain_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(midi_sustain_pcm)['peak_fs'] > 0.001,
     'repeat_pcm_identical': altered_pcm == repeat_pcm and diff_count == 0,
     'restored_states_differ_in_render': default_pcm != altered_pcm and changed_pcm_bytes > 1000,
     'exact_legacy_pcm_identical': exact_pcm == legacy_pcm and exact_legacy_diff_count == 0,
@@ -773,6 +838,15 @@ checks = {
     ),
     'midi_performance_matches_direct_render': midi_performance_pcm == performance_direct_pcm and performance_direct_diff_count == 0,
     'midi_performance_differs_from_center_default': midi_performance_pcm != default_pcm and performance_default_diff_count > 1000,
+    'midi_wheel_event_recorded': '\n        E 0 b0 01 7f' in midi_wheel_project_text and '\n        E 0 d0 7f 00' not in midi_wheel_project_text and '\n        E 0 b0 40 7f' not in midi_wheel_project_text,
+    'midi_pressure_event_recorded': '\n        E 0 d0 7f 00' in midi_pressure_project_text and '\n        E 0 b0 01 7f' not in midi_pressure_project_text and '\n        E 0 b0 40 7f' not in midi_pressure_project_text,
+    'midi_sustain_event_recorded': '\n        E 0 b0 40 7f' in midi_sustain_project_text and '\n        E 0 b0 01 7f' not in midi_sustain_project_text and '\n        E 0 d0 7f 00' not in midi_sustain_project_text,
+    'midi_wheel_matches_direct_render': midi_wheel_pcm == wheel_direct_pcm and wheel_direct_diff_count == 0,
+    'midi_wheel_differs_from_center_default': midi_wheel_pcm != default_pcm and wheel_default_diff_count > 1000,
+    'midi_pressure_matches_direct_render': midi_pressure_pcm == pressure_direct_pcm and pressure_direct_diff_count == 0,
+    'midi_pressure_differs_from_center_default': midi_pressure_pcm != default_pcm and pressure_default_diff_count > 1000,
+    'midi_sustain_matches_direct_render': midi_sustain_pcm == sustain_direct_pcm and sustain_direct_diff_count == 0,
+    'midi_sustain_differs_from_center_default': midi_sustain_pcm != default_pcm and sustain_default_diff_count > 1000,
     'real_host_scale_1x_editor_geometry': scale_1x['editor_open_ready'] and scale_1x['plugin_child_width'] == 1280 and scale_1x['plugin_child_height'] == 720,
     'real_host_scale_125x_editor_geometry': scale_125x['editor_open_ready'] and scale_125x['plugin_child_width'] == 1600 and scale_125x['plugin_child_height'] == 900,
     'real_host_nonunit_scale_width_ratio': abs(scale_width_ratio - 1.25) < 0.000001,
@@ -783,6 +857,9 @@ checks = {
         abs(performance_direct_state['all_param_values'][index] - 1.0) < 0.000001
         for index in [7, 8, 10]
     ),
+    'wheel_direct_state_value': len(wheel_direct_state['all_param_values']) > 7 and abs(wheel_direct_state['all_param_values'][7] - 1.0) < 0.000001,
+    'pressure_direct_state_value': len(pressure_direct_state['all_param_values']) > 8 and abs(pressure_direct_state['all_param_values'][8] - 1.0) < 0.000001,
+    'sustain_direct_state_value': len(sustain_direct_state['all_param_values']) > 10 and abs(sustain_direct_state['all_param_values'][10] - 1.0) < 0.000001,
     'default_state_param': def_state['first_param'] is not None and abs(def_state['first_param'] - 0.534) < 0.0001,
     'altered_state_param': alt_state['first_param'] is not None and abs(alt_state['first_param'] - 0.8999999761581421) < 0.0001,
     'recipe_identity_serialized': def_state['contains_recipe_identity'] and alt_state['contains_recipe_identity'],
@@ -806,7 +883,7 @@ legacy_expectation_observations = {
 result = {
     'status': 'passed' if all(checks.values()) else 'failed',
     'host': 'REAPER Linux evaluation/installation, external unmodified executable',
-    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct host program selection, verify withdrawn factory-program automation exposure, archived legacy-lane reopen/save-copy/inert-render behavior and manual recovery, exercise simultaneous automation of all seven exposed scalar controls, compare MIDI pitch-bend and simultaneous wheel/pressure/sustain input with direct host parameter state, restore exact and legacy serialized state, repeat offline bounces, offline-render MIDI note, and measure real host editor geometry at 1.0x and 1.25x UI scale',
+    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct host program selection, verify withdrawn factory-program automation exposure, archived legacy-lane reopen/save-copy/inert-render behavior and manual recovery, exercise simultaneous automation of all seven exposed scalar controls, compare MIDI pitch-bend plus simultaneous and separately isolated wheel/pressure/sustain input with direct host parameter state, restore exact and legacy serialized state, repeat offline bounces, offline-render MIDI note, and measure real host editor geometry at 1.0x and 1.25x UI scale',
     'factory_program_automation_contract': {
         'exposure': 'factory program kCanAutomate withdrawn; stable parameter ID, manual selection, program list, preset exchange and state recall retained',
         'reaper_new_lane_observation': 'REAPER did not create a new factory-program automation envelope for the nonautomatable parameter',
@@ -817,8 +894,13 @@ result = {
         'mechanism': 'one maximum positive MIDI pitch-bend channel message is placed before the note; the direct comparison sets host parameter index 9 (Pitch Bend) to normalized 1.0',
         'midi_event': 'E 0 e0 7f 7f (14-bit value 16383 at channel 0 before note onset)',
         'direct_normalized_value': 1.0,
-        'performance_controls': 'mod wheel CC1, channel pressure and sustain CC64 are placed at maximum before note onset; the direct comparison is the same custom patch state with host parameter indexes 7, 8 and 10 stored at normalized 1.0',
-        'performance_midi_events': ['E 0 b0 01 7f', 'E 0 d0 7f 00', 'E 0 b0 40 7f'],
+        'performance_controls': 'mod wheel CC1, channel pressure and sustain CC64 are placed at maximum before note onset in simultaneous and separately isolated projects; each direct comparison is the same custom patch state with only the corresponding host parameter index 7, 8 or 10 stored at normalized 1.0 (all three for the simultaneous comparison)',
+        'performance_midi_events': {
+            'simultaneous': ['E 0 b0 01 7f', 'E 0 d0 7f 00', 'E 0 b0 40 7f'],
+            'wheel': 'E 0 b0 01 7f',
+            'pressure': 'E 0 d0 7f 00',
+            'sustain': 'E 0 b0 40 7f',
+        },
     },
     'scale_probe': {
         'mechanism': 'REAPER portable ui_scale setting, floating editor window geometry observed through X11/xdotool in a 1920x1200 Xvfb display',
@@ -898,6 +980,33 @@ result = {
         'pcm_sha256': hashlib.sha256(midi_performance_pcm).hexdigest(),
         **pcm24_stats(midi_performance_pcm),
     },
+    'wheel_direct': {
+        'pcm_sha256': hashlib.sha256(wheel_direct_pcm).hexdigest(),
+        **pcm24_stats(wheel_direct_pcm),
+        'project_state': wheel_direct_state,
+    },
+    'midi_wheel': {
+        'pcm_sha256': hashlib.sha256(midi_wheel_pcm).hexdigest(),
+        **pcm24_stats(midi_wheel_pcm),
+    },
+    'pressure_direct': {
+        'pcm_sha256': hashlib.sha256(pressure_direct_pcm).hexdigest(),
+        **pcm24_stats(pressure_direct_pcm),
+        'project_state': pressure_direct_state,
+    },
+    'midi_pressure': {
+        'pcm_sha256': hashlib.sha256(midi_pressure_pcm).hexdigest(),
+        **pcm24_stats(midi_pressure_pcm),
+    },
+    'sustain_direct': {
+        'pcm_sha256': hashlib.sha256(sustain_direct_pcm).hexdigest(),
+        **pcm24_stats(sustain_direct_pcm),
+        'project_state': sustain_direct_state,
+    },
+    'midi_sustain': {
+        'pcm_sha256': hashlib.sha256(midi_sustain_pcm).hexdigest(),
+        **pcm24_stats(midi_sustain_pcm),
+    },
     'exact_rain_state': {
         'pcm_sha256': hashlib.sha256(exact_rain_pcm).hexdigest(),
         **pcm24_stats(exact_rain_pcm),
@@ -936,6 +1045,12 @@ result = {
     'midi_pitchbend_vs_center_default_pcm_byte_differences': pitchbend_default_diff_count,
     'midi_performance_vs_direct_pcm_byte_differences': performance_direct_diff_count,
     'midi_performance_vs_center_default_pcm_byte_differences': performance_default_diff_count,
+    'midi_wheel_vs_direct_pcm_byte_differences': wheel_direct_diff_count,
+    'midi_wheel_vs_center_default_pcm_byte_differences': wheel_default_diff_count,
+    'midi_pressure_vs_direct_pcm_byte_differences': pressure_direct_diff_count,
+    'midi_pressure_vs_center_default_pcm_byte_differences': pressure_default_diff_count,
+    'midi_sustain_vs_direct_pcm_byte_differences': sustain_direct_diff_count,
+    'midi_sustain_vs_center_default_pcm_byte_differences': sustain_default_diff_count,
     'cutoff_automation_repeat': {
         'pcm_sha256': hashlib.sha256(cutoff_repeat_pcm).hexdigest(),
     },
@@ -953,6 +1068,12 @@ result = {
         'midi_pitchbend_project': str(projects / 'midi-pitchbend.RPP'),
         'performance_direct_project': str(projects / 'performance-direct.RPP'),
         'midi_performance_project': str(projects / 'midi-performance.RPP'),
+        'wheel_direct_project': str(projects / 'wheel-direct.RPP'),
+        'midi_wheel_project': str(projects / 'midi-wheel.RPP'),
+        'pressure_direct_project': str(projects / 'pressure-direct.RPP'),
+        'midi_pressure_project': str(projects / 'midi-pressure.RPP'),
+        'sustain_direct_project': str(projects / 'sustain-direct.RPP'),
+        'midi_sustain_project': str(projects / 'midi-sustain.RPP'),
         'exact_rain_state_project': str(projects / 'exact-rain-state.RPP'),
         'exact_state_project': str(projects / 'exact-state.RPP'),
         'legacy_state_project': str(projects / 'legacy-state.RPP'),
@@ -969,6 +1090,12 @@ result = {
         'midi_pitchbend_render': str(render / 'midi-pitchbend.wav'),
         'performance_direct_render': str(render / 'performance-direct.wav'),
         'midi_performance_render': str(render / 'midi-performance.wav'),
+        'wheel_direct_render': str(render / 'wheel-direct.wav'),
+        'midi_wheel_render': str(render / 'midi-wheel.wav'),
+        'pressure_direct_render': str(render / 'pressure-direct.wav'),
+        'midi_pressure_render': str(render / 'midi-pressure.wav'),
+        'sustain_direct_render': str(render / 'sustain-direct.wav'),
+        'midi_sustain_render': str(render / 'midi-sustain.wav'),
         'exact_rain_state_render': str(render / 'exact-rain-state.wav'),
         'exact_state_render': str(render / 'exact-state.wav'),
         'legacy_state_render': str(render / 'legacy-state.wav'),

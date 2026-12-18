@@ -533,12 +533,13 @@ render. A MIDI pitch-bend project places one maximum positive channel pitch-bend
 message before note onset; the harness requires its offline render to be
 PCM-identical to an otherwise identical project whose host-visible Pitch Bend
 parameter is set directly to normalized 1.0, and materially different from the
-center/default render. A custom performance-state project pair routes mod wheel
-to filter cutoff and channel pressure to oscillator position; one maximum
-mod-wheel CC1, channel-pressure message and sustain CC64 before note onset must
-render PCM-identically to the same patch state with host parameter indexes 7,
-8 and 10 stored as normalized 1.0, while materially differing from the
-center/default render. It also opens the floating editor
+center/default render. Custom performance-state project pairs route mod wheel
+to filter cutoff and channel pressure to oscillator position; maximum
+mod-wheel CC1, channel-pressure messages and sustain CC64 before note onset must
+render PCM-identically to the same patch state with the corresponding host
+parameter indexes 7, 8 and 10 stored as normalized 1.0, both simultaneously
+and in separately isolated per-controller pairs, while materially differing
+from the center/default render. It also opens the floating editor
 in the real host at portable `ui_scale` 1.0 and 1.25 and uses X11 window-tree
 geometry to require the plugin's native child surface to scale exactly from
 1280x720 to 1600x900; this is real non-unit host scale-negotiation evidence,
@@ -556,10 +557,11 @@ dropped by save-copy, inert and PCM-identical to the unautomated offline
 render, that direct manual recovery selects `Rain Chain` exactly without
 resurrecting the lane, that actual MIDI pitch-bend input is PCM-identical to
 direct host Pitch Bend control and materially different from center/default,
-that simultaneous maximum MIDI mod-wheel, channel-pressure and sustain input is
-PCM-identical to the corresponding direct host performance state and materially
-different from center/default, that the real-host editor child surface scales exactly
-with non-unit host scale, that exact and legacy fixture restoration are
+that simultaneous and separately isolated maximum MIDI mod-wheel,
+channel-pressure and sustain input is PCM-identical to the corresponding direct
+host performance state and materially different from center/default, that the
+real-host editor child surface scales exactly with non-unit host scale, that
+exact and legacy fixture restoration are
 PCM-identical to each other while materially differing from the default render,
 and that the serialized project state recalls all seven scalar positions plus
 the selected program within host float precision and portable

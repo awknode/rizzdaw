@@ -7,7 +7,13 @@ local program = tonumber(os.getenv('FORGE_PROGRAM') or '')
 local program_automation = tonumber(os.getenv('FORGE_PROGRAM_AUTOMATION') or '')
 local pitchbend_direct = tonumber(os.getenv('FORGE_PITCHBEND_DIRECT') or '')
 local midi_pitchbend = tonumber(os.getenv('FORGE_MIDI_PITCHBEND') or '')
-local midi_performance = tonumber(os.getenv('FORGE_MIDI_PERFORMANCE') or '')
+local midi_performance = os.getenv('FORGE_MIDI_PERFORMANCE') or ''
+local function performance_requested(name)
+  if midi_performance == 'all' then
+    return true
+  end
+  return string.find(',' .. midi_performance .. ',', ',' .. name .. ',', 1, true) ~= nil
+end
 local function numeric_list(value)
   local out = {}
   for token in string.gmatch(value or '', '[^,]+') do
@@ -123,7 +129,7 @@ if idx >= 0 then
   -- offline renderer can use large blocks. Keep the track active with an empty
   -- primer item and start the compared note after that initial preparation block.
   reaper.CreateNewMIDIItemInProj(tr, 0, 0.25, false)
-  if midi_pitchbend or midi_performance then
+  if midi_pitchbend or midi_performance ~= '' then
     local midi_item = reaper.CreateNewMIDIItemInProj(tr, 1.0, 1.25, false)
     local midi_take = reaper.GetActiveTake(midi_item)
     if midi_pitchbend then
@@ -135,11 +141,15 @@ if idx >= 0 then
         ' value=' .. tostring(bend_value) .. ' lsb=' .. tostring(lsb) ..
         ' msb=' .. tostring(msb))
     end
-    if midi_performance then
+    if performance_requested('wheel') then
       log('insertmodwheel=' .. tostring(
         reaper.MIDI_InsertCC(midi_take, false, false, 0, 0xB0, 0, 1, 127)))
+    end
+    if performance_requested('pressure') then
       log('insertpressure=' .. tostring(
         reaper.MIDI_InsertCC(midi_take, false, false, 0, 0xD0, 0, 127, 0)))
+    end
+    if performance_requested('sustain') then
       log('insertsustain=' .. tostring(
         reaper.MIDI_InsertCC(midi_take, false, false, 0, 0xB0, 0, 64, 127)))
     end

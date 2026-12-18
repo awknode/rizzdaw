@@ -126,7 +126,8 @@ control at normalized 1.0 while materially differing from center/default.
 Maximum mod-wheel CC1, channel-pressure and sustain CC64 messages before note
 onset must likewise render PCM-identically to a custom patch state whose stored
 host wheel, pressure and sustain controls are normalized 1.0 while materially
-differing from center/default. The same real host is run at portable
+differing from center/default, both simultaneously and in separately isolated
+per-controller project pairs. The same real host is run at portable
 `ui_scale` 1.0 and 1.25 with a floating
 editor; the plugin's native child geometry must scale exactly from 1280x720 to
 1600x900. Exact/legacy restoration must be
