@@ -115,7 +115,9 @@ that an archived pre-upgrade legacy lane is unavailable on reopen, dropped by
 save-copy and inert in offline render, and that direct manual selection
 recovers `Rain Chain` exactly without resurrecting the lane. It restores
 injected exact and legacy `Flood Lock` session fixtures plus an injected exact
-`Rain Chain` fixture, and offline-renders non-silent 48 kHz stereo audio;
+`Rain Chain` fixture, injects malformed/future-version/duplicate-key/recipe-
+mismatched negative state payloads that must reject without partial restore,
+and offline-renders non-silent 48 kHz stereo audio;
 repeat renders must be PCM-identical, direct `Rain Chain` program recall must
 be PCM-identical to the canonical exact fixture render, and simultaneous
 automation-lane rendering of all seven exposed scalar controls must be

@@ -550,7 +550,11 @@ geometry to require the plugin's native child surface to scale exactly from
 not only the in-process fallback tests. It additionally writes projects whose
 VST3 state chunks contain the shared exact and legacy `Flood Lock`
 portable-session fixtures, reopens those projects in fresh render processes,
-and renders them.
+and renders them. Additional negative projects replace the duplicated state
+payload with malformed JSON, a future envelope version, duplicate-key JSON or a
+recipe-revision mismatch. Each negative project must render PCM-identically to
+the fresh default state and materially different from the exact fixture,
+showing that rejection does not partially mutate the active generation.
 It then verifies that all renders are non-silent, that repeated
 altered-project and scalar-automation renders are PCM-identical, that the
 default and altered renders materially differ, that direct host-driven
@@ -570,14 +574,16 @@ the trigger, that the real-host editor child surface scales exactly with
 non-unit host scale, that
 exact and legacy fixture restoration are
 PCM-identical to each other while materially differing from the default render,
-and that the serialized project state recalls all seven scalar positions plus
+that malformed, future-version, duplicate-key and recipe-mismatched state are
+rejected without partial restoration, and that the serialized project state
+recalls all seven scalar positions plus
 the selected program within host float precision and portable
 `Basic`/revision-1 recipe identities where those identities are present. This
 exercises actual third-party DAW instantiation, direct host program selection,
 Option A automation-withdrawal compatibility, MIDI pitch-bend,
 wheel/pressure/sustain and all-notes-off/all-sound-off host mapping,
-exact/legacy session-state restoration and offline audio rendering rather than
-merely plugin scanning.
+exact/legacy session-state restoration, invalid-state rejection and offline
+audio rendering rather than merely plugin scanning.
 
 With pluginval 1.0.4 this validated the current staged `Forge.vst3` bundle at
 strictness level 5 including its editor/open-editor/editor-automation tests and

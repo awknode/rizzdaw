@@ -396,6 +396,20 @@ def compact_json(value):
     return json.dumps(value, separators=(",", ":"))
 
 
+exact_state_bytes = exact_fixture.read_bytes()
+exact_state_json = json.loads(exact_state_bytes)
+future_state = json.loads(compact_json(exact_state_json))
+future_state["version"] = 2
+mismatched_recipe_state = json.loads(compact_json(exact_state_json))
+mismatched_recipe_state["recipes"]["osc1"]["revision"] = 2
+write_state_project(b'{"version":', "invalid-malformed-state")
+write_state_project(compact_json(future_state).encode(), "invalid-future-state")
+write_state_project(
+    exact_state_bytes.replace(b"{", b'{"version":1,', 1),
+    "invalid-duplicate-key-state",
+)
+write_state_project(compact_json(mismatched_recipe_state).encode(), "invalid-recipe-mismatch-state")
+
 performance_state = json.loads(exact_fixture.read_text())
 performance_patch = json.loads(performance_state["patch"])
 performance_patch["route"].extend([
@@ -466,7 +480,9 @@ rm -f "$RENDER_DIR/default.wav" "$RENDER_DIR/altered.wav" "$RENDER_DIR/altered-f
   "$RENDER_DIR/pressure-direct.wav" "$RENDER_DIR/midi-pressure.wav" \
   "$RENDER_DIR/sustain-direct.wav" "$RENDER_DIR/midi-sustain.wav" \
   "$RENDER_DIR/allnotes-reference.wav" "$RENDER_DIR/midi-allnotes.wav" \
-  "$RENDER_DIR/midi-allsound.wav"
+  "$RENDER_DIR/midi-allsound.wav" \
+  "$RENDER_DIR/invalid-malformed-state.wav" "$RENDER_DIR/invalid-future-state.wav" \
+  "$RENDER_DIR/invalid-duplicate-key-state.wav" "$RENDER_DIR/invalid-recipe-mismatch-state.wav"
 run_reaper default-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/default.RPP"
 run_reaper altered-render-1.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/altered.RPP"
 cp "$RENDER_DIR/altered.wav" "$RENDER_DIR/altered-first.wav"
@@ -495,6 +511,10 @@ run_reaper midi-allsound-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors
 run_reaper exact-rain-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/exact-rain-state.RPP"
 run_reaper exact-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/exact-state.RPP"
 run_reaper legacy-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/legacy-state.RPP"
+run_reaper invalid-malformed-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/invalid-malformed-state.RPP"
+run_reaper invalid-future-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/invalid-future-state.RPP"
+run_reaper invalid-duplicate-key-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/invalid-duplicate-key-state.RPP"
+run_reaper invalid-recipe-mismatch-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/invalid-recipe-mismatch-state.RPP"
 
 scale_probe 1x '1.0'
 scale_probe 125x '1.25'
@@ -679,6 +699,10 @@ try:
     exact_rain_params, exact_rain_pcm = pcm(render / 'exact-rain-state.wav')
     exact_params, exact_pcm = pcm(render / 'exact-state.wav')
     legacy_params, legacy_pcm = pcm(render / 'legacy-state.wav')
+    invalid_malformed_params, invalid_malformed_pcm = pcm(render / 'invalid-malformed-state.wav')
+    invalid_future_params, invalid_future_pcm = pcm(render / 'invalid-future-state.wav')
+    invalid_duplicate_params, invalid_duplicate_pcm = pcm(render / 'invalid-duplicate-key-state.wav')
+    invalid_recipe_params, invalid_recipe_pcm = pcm(render / 'invalid-recipe-mismatch-state.wav')
 except Exception as exc:
     print(f'missing or invalid render output: {exc}', file=sys.stderr)
     sys.exit(1)
@@ -712,6 +736,10 @@ if (
     or tuple(exact_rain_params[:4]) != expected
     or tuple(exact_params[:4]) != expected
     or tuple(legacy_params[:4]) != expected
+    or tuple(invalid_malformed_params[:4]) != expected
+    or tuple(invalid_future_params[:4]) != expected
+    or tuple(invalid_duplicate_params[:4]) != expected
+    or tuple(invalid_recipe_params[:4]) != expected
 ):
     print(f'unexpected WAV shape: {actual}, expected {expected}', file=sys.stderr)
     sys.exit(1)
@@ -757,6 +785,19 @@ diff_count = sum(a != b for a, b in zip(altered_pcm, repeat_pcm))
 changed_pcm_bytes = sum(a != b for a, b in zip(default_pcm, altered_pcm))
 exact_legacy_diff_count = sum(a != b for a, b in zip(exact_pcm, legacy_pcm))
 exact_default_changed = sum(a != b for a, b in zip(exact_pcm, default_pcm))
+invalid_state_pcm_map = {
+    'malformed': invalid_malformed_pcm,
+    'future_version': invalid_future_pcm,
+    'duplicate_key': invalid_duplicate_pcm,
+    'recipe_mismatch': invalid_recipe_pcm,
+}
+invalid_state_diffs = {
+    name: {
+        'default': sum(a != b for a, b in zip(data, default_pcm)),
+        'exact_fixture': sum(a != b for a, b in zip(data, exact_pcm)),
+    }
+    for name, data in invalid_state_pcm_map.items()
+}
 host_exact_rain_diff_count = sum(a != b for a, b in zip(host_program_pcm, exact_rain_pcm))
 host_default_changed = sum(a != b for a, b in zip(host_program_pcm, default_pcm))
 automation_exact_rain_diff_count = sum(a != b for a, b in zip(automation_pcm, exact_rain_pcm))
@@ -853,6 +894,10 @@ checks = {
     'restored_states_differ_in_render': default_pcm != altered_pcm and changed_pcm_bytes > 1000,
     'exact_legacy_pcm_identical': exact_pcm == legacy_pcm and exact_legacy_diff_count == 0,
     'legacy_restore_differs_from_default': exact_pcm != default_pcm and exact_default_changed > 1000,
+    'invalid_malformed_state_rejected_without_partial_restore': invalid_malformed_pcm == default_pcm and invalid_state_diffs['malformed']['default'] == 0 and invalid_state_diffs['malformed']['exact_fixture'] > 1000,
+    'invalid_future_state_rejected_without_partial_restore': invalid_future_pcm == default_pcm and invalid_state_diffs['future_version']['default'] == 0 and invalid_state_diffs['future_version']['exact_fixture'] > 1000,
+    'invalid_duplicate_key_state_rejected_without_partial_restore': invalid_duplicate_pcm == default_pcm and invalid_state_diffs['duplicate_key']['default'] == 0 and invalid_state_diffs['duplicate_key']['exact_fixture'] > 1000,
+    'invalid_recipe_mismatch_state_rejected_without_partial_restore': invalid_recipe_pcm == default_pcm and invalid_state_diffs['recipe_mismatch']['default'] == 0 and invalid_state_diffs['recipe_mismatch']['exact_fixture'] > 1000,
     'host_program_matches_exact_rain_render': host_program_pcm == exact_rain_pcm and host_exact_rain_diff_count == 0,
     'host_program_differs_from_default': host_program_pcm != default_pcm and host_default_changed > 1000,
     'program_automation_not_exposed': not automation_envelope['present'],
@@ -938,12 +983,16 @@ legacy_expectation_observations = {
 result = {
     'status': 'passed' if all(checks.values()) else 'failed',
     'host': 'REAPER Linux evaluation/installation, external unmodified executable',
-    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct host program selection, verify withdrawn factory-program automation exposure, archived legacy-lane reopen/save-copy/inert-render behavior and manual recovery, exercise simultaneous automation of all seven exposed scalar controls, compare MIDI pitch-bend plus simultaneous and separately isolated wheel/pressure/sustain input with direct host parameter state, verify MIDI all-notes-off against an early note-off reference and all-sound-off panic tail silence, restore exact and legacy serialized state, repeat offline bounces, offline-render MIDI note, and measure real host editor geometry at 1.0x and 1.25x UI scale',
+    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct host program selection, verify withdrawn factory-program automation exposure, archived legacy-lane reopen/save-copy/inert-render behavior and manual recovery, exercise simultaneous automation of all seven exposed scalar controls, compare MIDI pitch-bend plus simultaneous and separately isolated wheel/pressure/sustain input with direct host parameter state, verify MIDI all-notes-off against an early note-off reference and all-sound-off panic tail silence, restore exact and legacy serialized state, verify malformed/future/duplicate-key/recipe-mismatched state rejection without partial restore, repeat offline bounces, offline-render MIDI note, and measure real host editor geometry at 1.0x and 1.25x UI scale',
     'factory_program_automation_contract': {
         'exposure': 'factory program kCanAutomate withdrawn; stable parameter ID, manual selection, program list, preset exchange and state recall retained',
         'reaper_new_lane_observation': 'REAPER did not create a new factory-program automation envelope for the nonautomatable parameter',
         'reaper_legacy_lane_observation': 'an archived real pre-upgrade project lane offline-rendered PCM-identically to the unautomated project; reopening did not expose the lane to ReaScript and save-copy dropped it; direct manual program selection recovered Rain Chain exactly',
         'fallback_input_semantics': 'if a host nevertheless emits the stable program ID in processor input, the adapter treats it as a queue-only eventual structural request; this is compatibility tolerance, not a deterministic sample-accurate or offline-render timing promise',
+    },
+    'invalid_state_rejection_probe': {
+        'mechanism': 'each negative project replaces the duplicated component/controller state payload with malformed JSON, a future envelope version, duplicate-key JSON, or a recipe revision mismatch; rejection must leave the freshly instantiated default render intact rather than partially applying the exact Flood Lock fixture',
+        'byte_differences': invalid_state_diffs,
     },
     'midi_mapping_probe': {
         'mechanism': 'one maximum positive MIDI pitch-bend channel message is placed before the note; the direct comparison sets host parameter index 9 (Pitch Bend) to normalized 1.0',
@@ -1158,6 +1207,10 @@ result = {
         'exact_rain_state_project': str(projects / 'exact-rain-state.RPP'),
         'exact_state_project': str(projects / 'exact-state.RPP'),
         'legacy_state_project': str(projects / 'legacy-state.RPP'),
+        'invalid_malformed_state_project': str(projects / 'invalid-malformed-state.RPP'),
+        'invalid_future_state_project': str(projects / 'invalid-future-state.RPP'),
+        'invalid_duplicate_key_state_project': str(projects / 'invalid-duplicate-key-state.RPP'),
+        'invalid_recipe_mismatch_state_project': str(projects / 'invalid-recipe-mismatch-state.RPP'),
         'default_render': str(render / 'default.wav'),
         'altered_render': str(render / 'altered.wav'),
         'host_program_render': str(render / 'host-program.wav'),
@@ -1183,6 +1236,10 @@ result = {
         'exact_rain_state_render': str(render / 'exact-rain-state.wav'),
         'exact_state_render': str(render / 'exact-state.wav'),
         'legacy_state_render': str(render / 'legacy-state.wav'),
+        'invalid_malformed_state_render': str(render / 'invalid-malformed-state.wav'),
+        'invalid_future_state_render': str(render / 'invalid-future-state.wav'),
+        'invalid_duplicate_key_state_render': str(render / 'invalid-duplicate-key-state.wav'),
+        'invalid_recipe_mismatch_state_render': str(render / 'invalid-recipe-mismatch-state.wav'),
     },
 }
 
