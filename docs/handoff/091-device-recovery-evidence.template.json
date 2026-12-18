@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "profile": "device-recovery",
+  "correction": {
+    "revision": "<exact-40-hex-isolated-correction-revision>",
+    "tree": "<exact-40-hex-isolated-correction-tree>",
+    "base_revision": "<exact-40-hex-isolated-base-revision>",
+    "base_tree": "<exact-40-hex-isolated-base-tree>",
+    "evidence": "<Windows integrator correction evidence reference>"
+  },
+  "source_effects": {
+    "apply_persists_device_identity": "<how Apply persists device id/name in the layout or approved profile store>",
+    "boot_remembered_default_null_order": "<how startup resolves remembered output, then system default, then null>",
+    "fallback_warning_retry": "<how missing output produces visible null/offline warning and Settings retry>",
+    "no_audio_thread_io": "<why persistence/fallback performs no I/O, locks, allocation or panic path on the audio thread>"
+  },
+  "tests": [
+    {"name": "<exact regression/unit test name>", "status": "passed", "evidence": "<command/result evidence>"}
+  ],
+  "physical_matrix": {
+    "fresh_profile_boot_default": {"status": "passed", "evidence": "<fresh profile boot evidence>", "observed_output": "<actual Windows default endpoint>"},
+    "remember_named_output_restart": {"status": "passed", "evidence": "<restart witness evidence>", "observed_output": "<actual remembered endpoint after restart>"},
+    "missing_remembered_output_restart_default_fallback": {"status": "passed", "evidence": "<restart with remembered endpoint absent evidence>", "observed_output": "<actual fallback endpoint>", "warning_visible": true},
+    "no_output_null_warning_retry": {"status": "passed", "evidence": "<no usable endpoint/null driver evidence>", "warning_visible": true, "retry_visible": true},
+    "unplug_during_playback_visible_loss": {"status": "passed", "evidence": "<physical unplug during playback evidence>", "witness": "<loss banner/status/capture/log witness>"},
+    "replug_recovery_or_retry": {"status": "passed", "evidence": "<physical replug evidence>", "witness": "<reconnect/retry witness>"},
+    "settings_retry_restores_without_restart": {"status": "passed", "evidence": "<Settings retry evidence>", "observed_output": "<actual restored endpoint>"}
+  }
+}

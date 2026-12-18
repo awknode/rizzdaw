@@ -1,6 +1,24 @@
 {
   "checker": "docs/handoff/check_private_receipt.py",
-  "fixture_result": "9/9 passed",
+  "cross_log_acceptance": {
+    "controls": [
+      "artifact profile substitution",
+      "artifact platform substitution",
+      "delivery-owner substitution",
+      "sender-event substitution",
+      "scope substitution",
+      "REJECTED verdict",
+      "wrong approved route",
+      "wrong local digest"
+    ],
+    "mode": "--sender-log plus --expected-scope and --expected-mechanism",
+    "real_r4_positive_control": {
+      "receiver_source": "459c0d22cc60a8197f99c2b5efbe66991731b4a8:docs/handoff/091-r4-receiver.json",
+      "result": "ACCEPTED, local_match true, event_count 8",
+      "sender_source": "459c0d22cc60a8197f99c2b5efbe66991731b4a8:docs/handoff/091-r4-sender.json"
+    }
+  },
+  "fixture_result": "18/18 passed",
   "generated_utc": "2026-12-18T12:59:51Z",
   "negative_controls": [
     "incomplete receipt",

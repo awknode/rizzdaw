@@ -79,6 +79,20 @@ def check(record, local=None, expected=None, require_complete=False):
             "verdict": verdict, "local_match": local_match, "event_count": len(events)}
 
 
+def check_acceptance(record, sender_log, expected_scope, expected_mechanism, local):
+    """Bind an ACCEPTED receipt to the frozen sender events, declared scope and approved route."""
+    require(local is not None, "local artifact required")
+    require(check(sender_log)["stage"] == "TRANSFER_INITIATED", "expected frozen three-event sender log")
+    require(len(sender_log.get("events", [])) == 3, "sender log must contain exactly the first three events")
+    for key in ("sender", "delivery_owner", "receiver", "artifact"):
+        require(record[key] == sender_log[key], f"changed {key}")
+    require(record["events"][:3] == sender_log["events"], "changed sender events")
+    require(text(record, "mechanism") == expected_mechanism, "unexpected delivery mechanism")
+    result = check(record, local, require_complete=True)
+    require(text(record["events"][5], "scope") == expected_scope, "unexpected verification scope")
+    return result
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("record", type=Path)
@@ -89,6 +103,9 @@ if __name__ == "__main__":
     parser.add_argument("--expected-sha256")
     parser.add_argument("--expected-bytes", type=int)
     parser.add_argument("--require-complete", action="store_true")
+    parser.add_argument("--sender-log", type=Path)
+    parser.add_argument("--expected-scope")
+    parser.add_argument("--expected-mechanism")
     args = parser.parse_args()
     expected = {
         "receiver": args.expected_receiver,
@@ -98,6 +115,15 @@ if __name__ == "__main__":
         "bytes": args.expected_bytes,
     }
     try:
-        print(json.dumps(check(json.loads(args.record.read_bytes()), args.local, expected, args.require_complete), indent=2))
+        record = json.loads(args.record.read_bytes())
+        acceptance_pins = (args.sender_log, args.expected_scope, args.expected_mechanism)
+        if any(pin is not None for pin in acceptance_pins):
+            if not all(acceptance_pins):
+                raise ValueError("provide --sender-log, --expected-scope and --expected-mechanism together")
+            result = check_acceptance(record, json.loads(args.sender_log.read_bytes()),
+                                      args.expected_scope, args.expected_mechanism, args.local)
+        else:
+            result = check(record, args.local, expected, args.require_complete)
+        print(json.dumps(result, indent=2))
     except (ValueError, KeyError, AttributeError, TypeError, OSError, json.JSONDecodeError) as error:
         parser.error(str(error))

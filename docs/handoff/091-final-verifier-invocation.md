@@ -10,6 +10,7 @@ Publication remains on HOLD. This file is the Release Engineering invocation con
 - exact extracted trusted package root: `<EXTRACTED_ROOT>`
 - matching source checkout at `<FINAL_COMMIT>`: `<SOURCE_ROOT>`
 - Windows integrator composition manifest: `<COMPOSITION_MANIFEST>`
+- frozen three-event sender log: `<PRIVATE_SENDER_LOG>`; receiver log: `<PRIVATE_RECEIPT_JSON>`; independently declared verification scope: `<DECLARED_VERIFICATION_SCOPE>`; approved private route: `<APPROVED_PRIVATE_ROUTE>`
 - accepted usability input: `f92979da49343cd9c739439d4b2fa7e89d178b4a` unless owner explicitly accepts a later successor
 - explicitly accepted template-location input/tree: `<TEMPLATE_LOCATION_INPUT>` / `<TEMPLATE_LOCATION_TREE>`; retain `dbef78e2648715077db70e86d5e25525b2e9f67b` until owner disposition
 - revision-scoped inventories: `<ROOT_INVENTORY>`, `<RUNE_INVENTORY>`, `<GIT_SOURCE_REVIEW>`
@@ -94,12 +95,9 @@ Also require the complete ordered receiver log against the actual local final ZI
 ```bash
 python3 -B docs/handoff/check_private_receipt.py <PRIVATE_RECEIPT_JSON> \
   --local <FINAL_ZIP> \
-  --expected-receiver '<RECEIVER_IDENTITY>' \
-  --expected-revision <FINAL_COMMIT> \
-  --expected-tree <FINAL_TREE> \
-  --expected-sha256 <FINAL_ZIP_SHA256> \
-  --expected-bytes <FINAL_ZIP_BYTES> \
-  --require-complete
+  --sender-log <PRIVATE_SENDER_LOG> \
+  --expected-scope '<DECLARED_VERIFICATION_SCOPE>' \
+  --expected-mechanism '<APPROVED_PRIVATE_ROUTE>'
 ```
 
 ## 5. Consolidated final artifact verification

@@ -8,7 +8,7 @@ import sys
 import tempfile
 
 SCRIPT = Path(__file__).resolve().parent / "check_private_receipt.py"
-SHA = "a" * 64
+SHA = "84d89877f0d4041efb6bf91a16f0248f2fd573e6af05c19f96bedb9f882f7882"
 REV = "1" * 40
 TREE = "2" * 40
 
@@ -41,6 +41,21 @@ def run(data, *args):
         path = Path(td) / "record.json"
         path.write_text(json.dumps(data), encoding="utf-8")
         return subprocess.run([sys.executable, "-B", str(SCRIPT), str(path), *args], capture_output=True, text=True)
+
+def write_payload(tmp, name="final.zip"):
+    path = tmp / name
+    path.write_bytes(b"0123456789")
+    return path
+
+
+def run_with_files(data, sender, local, tmp, name, scope="final verification scope", mechanism="Private Devin attachment"):
+    src = tmp / f"{name}.json"
+    sender_path = tmp / f"{name}-sender.json"
+    src.write_text(json.dumps(data), encoding="utf-8")
+    sender_path.write_text(json.dumps(sender), encoding="utf-8")
+    return subprocess.run([sys.executable, "-B", str(SCRIPT), str(src), "--local", str(local),
+                           "--sender-log", str(sender_path), "--expected-scope", scope,
+                           "--expected-mechanism", mechanism], capture_output=True, text=True)
 
 
 def expect(name, condition, detail):
@@ -93,7 +108,35 @@ def main():
     result = run(invalid)
     expect("changed-scope-rejected", result.returncode == 2 and "verification scope changed" in result.stderr, result.stdout + result.stderr)
 
-    print("private-receipt fixtures: 9 passed")
+    with tempfile.TemporaryDirectory(prefix="private-receipt-acceptance-") as td:
+        acceptance_tmp = Path(td)
+        local = write_payload(acceptance_tmp)
+        sender = copy.deepcopy(valid)
+        sender["events"] = sender["events"][:3]
+        result = run_with_files(valid, sender, local, acceptance_tmp, "valid-acceptance")
+        expect("valid-cross-log-acceptance", result.returncode == 0 and '"event_count": 8' in result.stdout, result.stdout + result.stderr)
+
+        substitutions = []
+        bad = copy.deepcopy(valid); bad["artifact"]["profile"] = "different"; substitutions.append(("profile", bad))
+        bad = copy.deepcopy(valid); bad["artifact"]["platform"] = "different"; substitutions.append(("platform", bad))
+        bad = copy.deepcopy(valid); bad["delivery_owner"] = "different"; bad["events"][2]["actor"] = "different"; substitutions.append(("delivery-owner", bad))
+        bad = copy.deepcopy(valid); bad["events"][2]["evidence"] = "substituted transfer"; substitutions.append(("sender-event", bad))
+        bad = copy.deepcopy(valid)
+        for row in bad["events"][5:]: row["scope"] = "smoke only"
+        substitutions.append(("scope", bad))
+        bad = copy.deepcopy(valid); bad["events"][-1]["stage"] = "REJECTED"; substitutions.append(("rejected", bad))
+        for key, bad_record in substitutions:
+            consistent = run(bad_record)
+            result = run_with_files(bad_record, sender, local, acceptance_tmp, f"bad-{key}")
+            expect(f"cross-log-{key}-rejected", consistent.returncode == 0 and result.returncode == 2, (consistent.stdout + consistent.stderr) + (result.stdout + result.stderr))
+
+        result = run_with_files(valid, sender, local, acceptance_tmp, "wrong-route", mechanism="wrong route")
+        expect("wrong-route-rejected", result.returncode == 2 and "unexpected delivery mechanism" in result.stderr, result.stdout + result.stderr)
+        local.write_bytes(b"9876543210")
+        result = run_with_files(valid, sender, local, acceptance_tmp, "wrong-local")
+        expect("wrong-local-digest-rejected", result.returncode == 2 and "wrong local digest" in result.stderr, result.stdout + result.stderr)
+
+    print("private-receipt fixtures: 18 passed")
     return 0
 
 
