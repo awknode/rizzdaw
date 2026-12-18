@@ -267,10 +267,10 @@
       "note": "Rejected diagnostic pin 8c81d2f61dd578a7e347b38b52664d3bb24aef40 must not be used as a final input. Add a real inputs row and integration_order entry only after a separate corrected successor is owner/RE accepted and the overlay witness supports it. When declared, pass exact --expected-device-memory-input/--expected-device-memory-tree to check_composition_manifest.py."
     },
     "menu-hint-align": {
-      "status": "candidate-under-evidence-review",
+      "status": "scoped-isolated-acceptance-passed",
       "current_observed_revision": "4c64746d148d4c53938509aa19226f5394ba756c",
       "current_observed_tree": "e442fe27362400b12a24d6fe49dea1a48f9453a9",
-      "note": "Add a real inputs row and integration_order entry only if this exact input or an accepted successor is part of final scope. When declared, pass exact --expected-menu-hint-input/--expected-menu-hint-tree to check_composition_manifest.py and include --menu-hints in the overlay witness."
+      "note": "Add a real inputs row and integration_order entry if this accepted exact input (or a later accepted successor) is part of final scope. When declared, pass exact --expected-menu-hint-input/--expected-menu-hint-tree to check_composition_manifest.py and include --menu-hints in the overlay witness. Isolated acceptance does not authorize release inclusion or publication by itself."
     }
   }
 }

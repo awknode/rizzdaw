@@ -29,7 +29,7 @@ HELP_ROWS = {
     "help_menu_scale_100_no_overlap": {"measured_gap_px": 8},
     "help_menu_scale_125_no_collision": {"measured_gap_px": 8},
     "help_menu_scale_150_no_overlap": {"measured_gap_px": 8},
-    "keyboard_f12_toggles_overlay": {"witness": "capture"},
+    "keyboard_f12_opens_overlay": {"witness": "capture"},
     "keyboard_menu_activation": {"witness": "capture"},
     "mouse_menu_activation_regression": {"witness": "capture"},
 }

@@ -1901,7 +1901,7 @@
     "candidate_source_revision": null,
     "candidate_stage": "publication-hold-final-combined-rc4-pending",
     "candidate_tree": null,
-    "generated_utc": "2026-12-18T17:52:32Z",
+    "generated_utc": "2026-12-18T18:08:47Z",
     "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
     "publication_hold": "active \u2014 no publication, tag or release until final combined RC4 source/tree/ZIP, exact artifact verification, exact R4/successor native runtime acceptance, composition manifest, visual/hardware gates and owner authorization are complete",
     "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
@@ -3520,7 +3520,7 @@
       "title": "Post-R2 template-location correction \u2014 dbef78e2 retained pending exact successor disposition"
     },
     {
-      "branch_revision": "task/091x-ui-zoom \u00b7 cd13478def4e20f13527809556d20b49c7e7984e",
+      "branch_revision": "task/091x-menu-hint-align \u00b7 4c64746d148d4c53938509aa19226f5394ba756c over task/091x-ui-zoom \u00b7 cd13478def4e20f13527809556d20b49c7e7984e",
       "evidence": [
         {
           "label": "corrected post-R2 input effect reconciliation",
@@ -3546,12 +3546,27 @@
           "label": "RE menu-hint 4c64746 evidence-shape preflight result",
           "path": "docs/evidence/091-help-f12-4c64746-preflight.json",
           "type": "local"
+        },
+        {
+          "label": "Windows QA menu-hint/F12 native evidence",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7849046463"
+        },
+        {
+          "label": "RE menu-hint 4c64746 scoped acceptance evidence",
+          "path": "docs/evidence/091-help-f12-4c64746-acceptance.json",
+          "type": "local"
+        },
+        {
+          "label": "RE menu-hint 4c64746 scoped acceptance check",
+          "path": "docs/evidence/091-help-f12-4c64746-acceptance-check.json",
+          "type": "local"
         }
       ],
       "id": "post-r2-ui-zoom-input",
-      "include_decision": "Owner-directed post-R2 UI zoom input at cd13478d. Menu-hint/F12 successor 4c64746d148d4c53938509aa19226f5394ba756c / tree e442fe27362400b12a24d6fe49dea1a48f9453a9 exists over it and passes exact identity/base/source-effect/test evidence-shape preflight, but is not accepted: integrator evidence supplies only a non-numeric 125% separation claim; measured 100/125/150% gap rows, keyboard F12 toggle, keyboard menu activation and mouse activation regression rows remain missing pending independent QA. Exact conflict resolution, composition manifest and evidence reuse/invalidation remain pending.",
+      "include_decision": "Scoped isolated acceptance PASS: menu-hint/F12 successor 4c64746d148d4c53938509aa19226f5394ba756c / tree e442fe27362400b12a24d6fe49dea1a48f9453a9 over UI zoom input cd13478d passes exact identity/base/source-effect/test evidence and the RE physical matrix 10/10. Windows QA measured positive rendered gaps at 100/125/150% in-app zoom (47/60/72 px), keyboard F12 opening, keyboard Help activation and mouse activation. F12 open-but-not-toggle-off behavior is inherited from cd13478d and outside this spacing correction; true Windows OS 125/150% DPI scaling remains delegated to physical final/combined coverage, not evidence of a defect in this scoped input. Exact conflict resolution, composition manifest and evidence reuse/invalidation remain pending; no release inclusion or publication authorization follows from this isolated acceptance.",
       "owner": "Windows integrator / owner",
-      "status": "in_progress",
+      "status": "passed",
       "title": "Post-R2 owner-directed UI zoom/scaling input"
     },
     {

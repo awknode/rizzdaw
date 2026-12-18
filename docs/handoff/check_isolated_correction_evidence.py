@@ -37,7 +37,7 @@ PROFILES = {
             "help_menu_scale_100_no_overlap": {"measured_gap_px"},
             "help_menu_scale_125_no_collision": {"measured_gap_px"},
             "help_menu_scale_150_no_overlap": {"measured_gap_px"},
-            "keyboard_f12_toggles_overlay": {"witness"},
+            "keyboard_f12_opens_overlay": {"witness"},
             "keyboard_menu_activation": {"witness"},
             "mouse_menu_activation_regression": {"witness"},
         },

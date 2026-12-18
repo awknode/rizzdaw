@@ -47,12 +47,12 @@
     },
     {
       "code": "physical-matrix-complete",
-      "detail": "missing physical rows: help_menu_scale_100_no_overlap, help_menu_scale_150_no_overlap, keyboard_f12_toggles_overlay, keyboard_menu_activation, mouse_menu_activation_regression",
+      "detail": "missing physical rows: help_menu_scale_100_no_overlap, help_menu_scale_150_no_overlap, keyboard_f12_opens_overlay, keyboard_menu_activation, mouse_menu_activation_regression",
       "status": "failed"
     }
   ],
   "failed_count": 1,
-  "generated_utc": "2026-12-18T17:49:13Z",
+  "generated_utc": "2026-12-18T18:08:30Z",
   "ok": false,
   "passed_count": 9,
   "profile": "help-f12",
