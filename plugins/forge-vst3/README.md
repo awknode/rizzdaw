@@ -81,8 +81,9 @@ The unit suite includes a host-ABI harness that rebuilds and `dlopen`s the
 actual shared object, renders canonical Forge audio through the exported VST3
 factory, checks bitwise parity with `ForgeNode` (including host project
 position and sample-offset cutoff automation), exercises self-contained
-session restore and invalid-state rejection, immutable factory program-list
-selection plus queue-only program preparation on the bounded control worker,
+session restore and invalid-state rejection, immutable nonautomatable factory
+program-list selection plus compatibility-tolerant queue-only program
+preparation on the bounded control worker,
 uniform and irregular block sizes, note IDs and event ordering,
 sustain, all-notes-off/all-sound-off behavior, pitch bend, host tempo,
 sample-rate changes, offline mode, multiple instances, an allocation guard
@@ -108,13 +109,13 @@ evaluation executable, `scripts/reaper-smoke.sh` additionally instantiates the
 VST3i in that unmodified third-party DAW, saves/reopens default and altered-state
 projects, verifies portable recipe/session state plus recall of all seven first-
 phase stable scalar IDs (including `osc1.pos` at 0.62), selects `Rain Chain`
-both directly through the host-visible factory-program parameter and through an
-actual REAPER FX automation envelope, restores injected exact and legacy
-`Flood Lock` session fixtures plus an injected exact `Rain Chain` fixture, and
-offline-renders non-silent 48 kHz stereo audio; repeat renders must be
-PCM-identical, direct and automation-lane `Rain Chain` program recall must be
-PCM-identical to the canonical exact fixture render, with the compared note
-started after the initial block-boundary preparation block, and scalar cutoff
+directly through the host-visible factory-program parameter, verifies that the
+nonautomatable factory-program parameter exposes no new REAPER automation lane
+and that a preserved legacy lane is inert in offline render, restores injected
+exact and legacy `Flood Lock` session fixtures plus an injected exact
+`Rain Chain` fixture, and offline-renders non-silent 48 kHz stereo audio;
+repeat renders must be PCM-identical, direct `Rain Chain` program recall must
+be PCM-identical to the canonical exact fixture render, and scalar cutoff
 automation-lane rendering must be PCM-identical to direct host control and
 repeatable across offline bounces while materially differing from default.
 Exact/legacy restoration must be

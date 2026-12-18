@@ -8,12 +8,14 @@ lifecycle coverage and host-driven factory-program recall. CLAP implementation
 has not started. This document is a work breakdown and contract-decision list,
 not compatibility evidence.
 
-Current external constraint: VST3 factory-program automation is under an owner
-design review because structural replacement is prepared asynchronously and
-applied at audio-block boundaries. CLAP must not inherit or freeze an
-automatable preset contract until that decision is resolved. Direct preset
-load/selection through a nonautomatable control or preset-discovery load does
-not have the same offline-render timing requirement as host automation.
+Current external constraint: VST3 factory-program automation exposure is
+withdrawn under the owner's interim Option A contract because structural
+replacement is prepared asynchronously and applied at audio-block boundaries.
+CLAP must not expose an automatable structural preset replacement control under
+this contract. Direct/manual preset load or selection through a nonautomatable
+control or preset-discovery load does not have the same offline-render timing
+requirement as host automation; deterministic advance preparation remains
+separate future Option B design work.
 
 ## Feasibility decision
 

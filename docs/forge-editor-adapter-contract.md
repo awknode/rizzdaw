@@ -308,6 +308,14 @@ audio callback participates only through atomic loads/stores and counters; it
 takes no lock and allocates nothing. Component teardown closes any open host
 gesture without cancellation writeback before dropping the component handler.
 
+`rizz_vm::forge::vectors` is the shared host-neutral conformance catalog. The
+plugin harness validates the pinned twelve scalar and four direct interaction
+vectors against a plugin conformance target, while production behavior still
+uses the underlying `ScalarControl`, transaction, embedding and direct-drag
+primitives rather than embedding vector replay or the example binary. The
+catalog is framework-free test evidence, not a widget, render boundary,
+desktop dependency or transfer of Interface-owned visual/focus ownership.
+
 The production native shell consumes this adapter in tests and through
 `createView`. Wheel input and arrow-key input use canonical `Gesture::Step`
 rather than plugin-local step conversion; Shift selects the canonical fine

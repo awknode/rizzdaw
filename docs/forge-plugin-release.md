@@ -184,9 +184,13 @@ closed:
 - The professional shared Forge editor/preset browser is not embedded yet;
   interactive non-1.0 display-scale, Wayland and macOS native-view evidence is
   incomplete.
-- Factory-program automation is unresolved: direct program selection is
-  validated, but host automation lanes cannot currently guarantee deterministic
-  offline-render timing for asynchronous structural replacement.
+- Factory-program automation exposure is withdrawn: direct/manual program
+  selection, stable IDs, program-list exchange and state recall remain
+  validated, but the factory-program parameter is not host-automatable. Old
+  saved host lanes are compatibility input at best; if a host still emits them,
+  replacement remains queue-only/eventual and no deterministic offline-render
+  timing is promised. REAPER Linux evidence is documented in the integration
+  contract.
 - The complete multidimensional parity matrix is still expanding; note
   expression, MPE/per-note controllers, structural continuous patch automation
   and broader modulation/transport combinations are not release-complete.

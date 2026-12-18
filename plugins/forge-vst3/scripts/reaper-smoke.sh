@@ -93,8 +93,11 @@ build_project() {
   grep -q '^saved$' "$buildlog"
   grep -q '^fxname=VST3i: Forge (RizzDAW)' "$buildlog"
   if [ -n "$program_automation" ]; then
-    grep -q '^programenvelope=true$' "$buildlog"
-    grep -q '^insertenv13=true$' "$buildlog"
+    grep -q '^programenvelope=false$' "$buildlog"
+    if grep -q '^insertenv13=true$' "$buildlog"; then
+      echo "factory-program automation envelope unexpectedly exposed" >&2
+      exit 1
+    fi
   fi
   if [ -n "$scalar_automation" ]; then
     grep -q '^scalarenvelope=true$' "$buildlog"
@@ -245,11 +248,45 @@ def write_state_project(fixture, name):
 write_state_project(exact_fixture, "exact-state")
 write_state_project(legacy_fixture, "legacy-state")
 write_state_project(rain_exact_fixture, "exact-rain-state")
+
+
+def write_legacy_program_automation_project():
+    source = project_dir / "host-program-automation.RPP"
+    lines = source.read_text().splitlines()
+    block = [
+        '      <PARMENV 13:1179058439 0 1 0.5 "Factory Program / Forge"',
+        "        EGUID {11111111-2222-3333-4444-555555555555}",
+        "        ACT 1 -1",
+        "        VIS 1 1 1",
+        "        LANEHEIGHT 0 0",
+        "        ARM 1",
+        "        DEFSHAPE 0 -1 -1",
+        "        PT -1 0.62992126 1",
+        "        PT 0 0.62992126 1",
+        "      >",
+    ]
+    output = []
+    inserted = False
+    for line in lines:
+        output.append(line)
+        if not inserted and line.strip().startswith("FXID "):
+            output.extend(block)
+            inserted = True
+    if not inserted:
+        raise SystemExit("Forge FXID insertion point not found")
+    text = "\n".join(output) + "\n"
+    render_file = (render_dir / "legacy-program-automation.wav").as_posix()
+    text = re.sub(r'RENDER_FILE "[^"]*"', f'RENDER_FILE "{render_file}"', text, count=1)
+    (project_dir / "legacy-program-automation.RPP").write_text(text)
+
+
+write_legacy_program_automation_project()
 PY
 
 rm -f "$RENDER_DIR/default.wav" "$RENDER_DIR/altered.wav" "$RENDER_DIR/altered-first.wav" \
   "$RENDER_DIR/exact-state.wav" "$RENDER_DIR/legacy-state.wav" \
   "$RENDER_DIR/host-program.wav" "$RENDER_DIR/host-program-automation.wav" \
+  "$RENDER_DIR/legacy-program-automation.wav" \
   "$RENDER_DIR/cutoff-direct.wav" "$RENDER_DIR/cutoff-automation.wav" \
   "$RENDER_DIR/cutoff-automation-first.wav" "$RENDER_DIR/exact-rain-state.wav"
 run_reaper default-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/default.RPP"
@@ -258,6 +295,7 @@ cp "$RENDER_DIR/altered.wav" "$RENDER_DIR/altered-first.wav"
 run_reaper altered-render-2.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/altered.RPP"
 run_reaper host-program-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/host-program.RPP"
 run_reaper host-program-automation-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/host-program-automation.RPP"
+run_reaper legacy-program-automation-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/legacy-program-automation.RPP"
 run_reaper cutoff-direct-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/cutoff-direct.RPP"
 run_reaper cutoff-automation-render-1.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/cutoff-automation.RPP"
 cp "$RENDER_DIR/cutoff-automation.wav" "$RENDER_DIR/cutoff-automation-first.wav"
@@ -381,6 +419,7 @@ try:
     repeat_params, repeat_pcm = pcm(render / 'altered-first.wav')
     host_program_params, host_program_pcm = pcm(render / 'host-program.wav')
     automation_params, automation_pcm = pcm(render / 'host-program-automation.wav')
+    legacy_automation_params, legacy_automation_pcm = pcm(render / 'legacy-program-automation.wav')
     cutoff_direct_params, cutoff_direct_pcm = pcm(render / 'cutoff-direct.wav')
     cutoff_automation_params, cutoff_automation_pcm = pcm(render / 'cutoff-automation.wav')
     cutoff_repeat_params, cutoff_repeat_pcm = pcm(render / 'cutoff-automation-first.wav')
@@ -399,6 +438,7 @@ if (
     or tuple(repeat_params[:4]) != expected
     or tuple(host_program_params[:4]) != expected
     or tuple(automation_params[:4]) != expected
+    or tuple(legacy_automation_params[:4]) != expected
     or tuple(cutoff_direct_params[:4]) != expected
     or tuple(cutoff_automation_params[:4]) != expected
     or tuple(cutoff_repeat_params[:4]) != expected
@@ -414,6 +454,8 @@ alt_state = state_summary(projects / 'altered.RPP')
 host_program_state = state_summary(projects / 'host-program.RPP')
 automation_state = state_summary(projects / 'host-program-automation.RPP')
 automation_envelope = program_envelope_summary(projects / 'host-program-automation.RPP')
+legacy_automation_state = state_summary(projects / 'legacy-program-automation.RPP')
+legacy_automation_envelope = program_envelope_summary(projects / 'legacy-program-automation.RPP')
 cutoff_direct_state = state_summary(projects / 'cutoff-direct.RPP')
 cutoff_automation_envelope = parameter_envelope_summary(projects / 'cutoff-automation.RPP', 0, 0.9)
 exact_rain_state = state_summary(projects / 'exact-rain-state.RPP')
@@ -426,11 +468,14 @@ exact_default_changed = sum(a != b for a, b in zip(exact_pcm, default_pcm))
 host_exact_rain_diff_count = sum(a != b for a, b in zip(host_program_pcm, exact_rain_pcm))
 host_default_changed = sum(a != b for a, b in zip(host_program_pcm, default_pcm))
 automation_exact_rain_diff_count = sum(a != b for a, b in zip(automation_pcm, exact_rain_pcm))
-automation_default_changed = sum(a != b for a, b in zip(automation_pcm, default_pcm))
+automation_default_diff_count = sum(a != b for a, b in zip(automation_pcm, default_pcm))
+legacy_automation_default_diff_count = sum(a != b for a, b in zip(legacy_automation_pcm, default_pcm))
+legacy_automation_unautomated_diff_count = sum(a != b for a, b in zip(legacy_automation_pcm, automation_pcm))
+legacy_automation_exact_rain_diff_count = sum(a != b for a, b in zip(legacy_automation_pcm, exact_rain_pcm))
 cutoff_automation_direct_diff_count = sum(
     a != b for a, b in zip(cutoff_automation_pcm, cutoff_direct_pcm)
 )
-cutoff_automation_default_changed = sum(a != b for a, b in zip(cutoff_automation_pcm, default_pcm))
+cutoff_automation_default_diff_count = sum(a != b for a, b in zip(cutoff_automation_pcm, default_pcm))
 cutoff_automation_repeat_diff_count = sum(a != b for a, b in zip(cutoff_automation_pcm, cutoff_repeat_pcm))
 expected_scalars = [0.9, 0.75, 0.62, 0.58, 0.77, 0.66, 0.44]
 recalled_scalars = alt_state['stable_scalar_values']
@@ -472,6 +517,7 @@ checks = {
     'host_program_nonzero': pcm24_stats(host_program_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(host_program_pcm)['peak_fs'] > 0.001,
     'exact_rain_state_nonzero': pcm24_stats(exact_rain_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(exact_rain_pcm)['peak_fs'] > 0.001,
     'program_automation_nonzero': pcm24_stats(automation_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(automation_pcm)['peak_fs'] > 0.001,
+    'legacy_program_automation_nonzero': pcm24_stats(legacy_automation_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(legacy_automation_pcm)['peak_fs'] > 0.001,
     'cutoff_direct_nonzero': pcm24_stats(cutoff_direct_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(cutoff_direct_pcm)['peak_fs'] > 0.001,
     'cutoff_automation_nonzero': pcm24_stats(cutoff_automation_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(cutoff_automation_pcm)['peak_fs'] > 0.001,
     'repeat_pcm_identical': altered_pcm == repeat_pcm and diff_count == 0,
@@ -480,11 +526,14 @@ checks = {
     'legacy_restore_differs_from_default': exact_pcm != default_pcm and exact_default_changed > 1000,
     'host_program_matches_exact_rain_render': host_program_pcm == exact_rain_pcm and host_exact_rain_diff_count == 0,
     'host_program_differs_from_default': host_program_pcm != default_pcm and host_default_changed > 1000,
-    'program_automation_matches_exact_rain_render': automation_pcm == exact_rain_pcm and automation_exact_rain_diff_count == 0,
-    'program_automation_differs_from_default': automation_pcm != default_pcm and automation_default_changed > 1000,
-    'program_automation_envelope_persisted': automation_envelope['present'] and automation_envelope['initial_selects_rain_chain'],
+    'program_automation_not_exposed': not automation_envelope['present'],
+    'program_automation_render_matches_unautomated_default': automation_pcm == default_pcm and automation_default_diff_count == 0,
+    'program_automation_not_applied_as_exact_rain': automation_pcm != exact_rain_pcm and automation_exact_rain_diff_count > 1000,
+    'legacy_program_automation_project_fixture_present': legacy_automation_envelope['present'] and legacy_automation_envelope['initial_selects_rain_chain'],
+    'legacy_program_automation_ignored_in_offline_render': legacy_automation_pcm == automation_pcm and legacy_automation_unautomated_diff_count == 0,
+    'legacy_program_automation_not_applied_as_exact_rain': legacy_automation_pcm != exact_rain_pcm and legacy_automation_exact_rain_diff_count > 1000,
     'scalar_automation_matches_direct_render': cutoff_automation_pcm == cutoff_direct_pcm and cutoff_automation_direct_diff_count == 0,
-    'scalar_automation_differs_from_default': cutoff_automation_pcm != default_pcm and cutoff_automation_default_changed > 1000,
+    'scalar_automation_differs_from_default': cutoff_automation_pcm != default_pcm and cutoff_automation_default_diff_count > 1000,
     'scalar_automation_envelope_persisted': cutoff_automation_envelope['present'] and cutoff_automation_envelope['initial_matches_expected'],
     'scalar_automation_repeat_pcm_identical': cutoff_automation_pcm == cutoff_repeat_pcm and cutoff_automation_repeat_diff_count == 0,
     'cutoff_direct_state_param': cutoff_direct_state['first_param'] is not None and abs(cutoff_direct_state['first_param'] - 0.8999999761581421) < 0.0001,
@@ -502,11 +551,24 @@ checks = {
     'legacy_state_omits_recipe_identity': not legacy_state['contains_recipe_identity'],
 }
 
+legacy_expectation_observations = {
+    'program_automation_matches_exact_rain_render': automation_pcm == exact_rain_pcm and automation_exact_rain_diff_count == 0,
+    'program_automation_differs_from_default': automation_pcm != default_pcm and automation_default_diff_count > 1000,
+    'program_automation_envelope_persisted': automation_envelope['present'] and automation_envelope['initial_selects_rain_chain'],
+}
+
 result = {
     'status': 'passed' if all(checks.values()) else 'failed',
     'host': 'REAPER Linux evaluation/installation, external unmodified executable',
-    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct and automation-lane host program selection plus scalar cutoff automation, restore exact and legacy serialized state, repeat offline bounces, offline-render MIDI note',
+    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct host program selection, verify withdrawn factory-program automation exposure and legacy-lane offline-render behavior, exercise scalar cutoff automation, restore exact and legacy serialized state, repeat offline bounces, offline-render MIDI note',
+    'factory_program_automation_contract': {
+        'exposure': 'factory program kCanAutomate withdrawn; stable parameter ID, manual selection, program list, preset exchange and state recall retained',
+        'reaper_new_lane_observation': 'REAPER did not create a new factory-program automation envelope for the nonautomatable parameter',
+        'reaper_legacy_lane_observation': 'a project fixture retaining the old factory-program lane offline-rendered PCM-identically to the same project without an applied lane in this REAPER Linux harness',
+        'fallback_input_semantics': 'if a host nevertheless emits the stable program ID in processor input, the adapter treats it as a queue-only eventual structural request; this is compatibility tolerance, not a deterministic sample-accurate or offline-render timing promise',
+    },
     'checks': checks,
+    'legacy_expectation_observations': legacy_expectation_observations,
     'default': {
         'pcm_sha256': hashlib.sha256(default_pcm).hexdigest(),
         **pcm24_stats(default_pcm),
@@ -527,6 +589,12 @@ result = {
         **pcm24_stats(automation_pcm),
         'project_state': automation_state,
         'program_envelope': automation_envelope,
+    },
+    'legacy_program_automation': {
+        'pcm_sha256': hashlib.sha256(legacy_automation_pcm).hexdigest(),
+        **pcm24_stats(legacy_automation_pcm),
+        'project_state': legacy_automation_state,
+        'program_envelope': legacy_automation_envelope,
     },
     'cutoff_direct': {
         'pcm_sha256': hashlib.sha256(cutoff_direct_pcm).hexdigest(),
@@ -563,9 +631,12 @@ result = {
     'host_program_vs_exact_rain_pcm_byte_differences': host_exact_rain_diff_count,
     'host_program_vs_default_pcm_byte_differences': host_default_changed,
     'program_automation_vs_exact_rain_pcm_byte_differences': automation_exact_rain_diff_count,
-    'program_automation_vs_default_pcm_byte_differences': automation_default_changed,
+    'program_automation_vs_default_pcm_byte_differences': automation_default_diff_count,
+    'legacy_program_automation_vs_exact_rain_pcm_byte_differences': legacy_automation_exact_rain_diff_count,
+    'legacy_program_automation_vs_default_pcm_byte_differences': legacy_automation_default_diff_count,
+    'legacy_program_automation_vs_unautomated_pcm_byte_differences': legacy_automation_unautomated_diff_count,
     'cutoff_automation_vs_direct_pcm_byte_differences': cutoff_automation_direct_diff_count,
-    'cutoff_automation_vs_default_pcm_byte_differences': cutoff_automation_default_changed,
+    'cutoff_automation_vs_default_pcm_byte_differences': cutoff_automation_default_diff_count,
     'cutoff_automation_repeat_pcm_byte_differences': cutoff_automation_repeat_diff_count,
     'cutoff_automation_repeat': {
         'pcm_sha256': hashlib.sha256(cutoff_repeat_pcm).hexdigest(),
@@ -575,6 +646,7 @@ result = {
         'altered_project': str(projects / 'altered.RPP'),
         'host_program_project': str(projects / 'host-program.RPP'),
         'host_program_automation_project': str(projects / 'host-program-automation.RPP'),
+        'legacy_program_automation_project': str(projects / 'legacy-program-automation.RPP'),
         'cutoff_direct_project': str(projects / 'cutoff-direct.RPP'),
         'cutoff_automation_project': str(projects / 'cutoff-automation.RPP'),
         'exact_rain_state_project': str(projects / 'exact-rain-state.RPP'),
@@ -584,6 +656,7 @@ result = {
         'altered_render': str(render / 'altered.wav'),
         'host_program_render': str(render / 'host-program.wav'),
         'host_program_automation_render': str(render / 'host-program-automation.wav'),
+        'legacy_program_automation_render': str(render / 'legacy-program-automation.wav'),
         'cutoff_direct_render': str(render / 'cutoff-direct.wav'),
         'cutoff_automation_render': str(render / 'cutoff-automation.wav'),
         'cutoff_automation_repeat_render': str(render / 'cutoff-automation-first.wav'),

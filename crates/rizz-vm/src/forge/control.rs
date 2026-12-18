@@ -5,6 +5,7 @@
 //! publication.
 use super::{Draft, Target, json};
 use rizz_dsp::forge::params::{DESCRIPTORS, Descriptor, Taper, V1};
+use serde::Serialize;
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -245,7 +246,7 @@ impl ScalarSnapshot {
 /// Terminal result of one host scalar gesture. Hosts use this to decide
 /// whether the gesture produced a canonical wire edit; undo, publication and
 /// automation notification remain host responsibilities.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum ScalarGestureEnd {
     Commit { changed: bool },
     Cancel { restored: bool },

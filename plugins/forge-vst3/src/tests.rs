@@ -1,5 +1,5 @@
 use super::*;
-use rizz_core::{ConstantTempoMap, TempoBpm};
+use rizz_core::{ConstantTempoMap, DeviceId, TempoBpm, TrackId};
 use rizz_dsp::forge::recipes;
 use rizz_engine::{
     forge_live::ControlHook,
@@ -838,6 +838,30 @@ fn editor_arrow_keyup_requires_consumed_matching_keydown() {
             "a failed key-down must not make its key-up consumable"
         );
         assert_eq!(without_handler.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
+    let target = rizz_vm::forge::Target {
+        track: TrackId::new(),
+        slot: DeviceId::new(),
+        revision: 1,
+    };
+    let scalar = rizz_vm::forge::vectors::scalar_vectors();
+    let direct = rizz_vm::forge::vectors::direct_vectors();
+    assert_eq!(scalar.len(), 12);
+    assert_eq!(direct.len(), 4);
+
+    for vector in scalar {
+        let report = rizz_vm::forge::vectors::validate_scalar_vector(vector, target)
+            .unwrap_or_else(|error| panic!("{}: {error}", vector.id));
+        assert_eq!(report.vector_id, vector.id);
+    }
+    for vector in direct {
+        let report = rizz_vm::forge::vectors::validate_direct_vector(vector, target)
+            .unwrap_or_else(|error| panic!("{}: {error}", vector.id));
+        assert_eq!(report.vector_id, vector.id);
     }
 }
 
@@ -1769,10 +1793,20 @@ fn factory_program_parameter_and_unit_info_expose_canonical_presets() {
             0
         );
         assert_ne!(info.flags & ParameterInfo_::ParameterFlags_::kIsList, 0);
-        assert_ne!(
+        assert_eq!(
             info.flags & ParameterInfo_::ParameterFlags_::kCanAutomate,
-            0
+            0,
+            "factory program selection is manual/stepped but not host-automatable in Option A"
         );
+        for index in (0..=6).chain([WHEEL, PRESSURE, BEND]) {
+            assert_eq!(ctrl.getParameterInfo(index as i32, &mut info), kResultOk);
+            assert_ne!(
+                info.flags & ParameterInfo_::ParameterFlags_::kCanAutomate,
+                0,
+                "continuous control index {index} lost automation exposure"
+            );
+        }
+        assert_eq!(ctrl.getParameterInfo(PROGRAM as i32, &mut info), kResultOk);
         assert_eq!(
             ctrl.normalizedParamToPlain(ID_PROGRAM_CHANGE, rain_normalized),
             rain as f64
@@ -5072,7 +5106,7 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 "interface": "IUnitInfo",
                 "immutable": true,
                 "parameter_host_id": format!("0x{ID_PROGRAM_CHANGE:08x}"),
-                "selection_model": "control-thread prepared patch replacement; queue-only processor requests are prepared by the bounded control worker"
+                "selection_model": "control-thread prepared patch replacement; kCanAutomate withdrawn; queue-only processor requests are compatibility-tolerant input prepared by the bounded control worker"
             }
         },
         "parity_matrix": {
