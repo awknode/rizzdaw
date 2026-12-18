@@ -800,7 +800,7 @@ fn bounded_preview_json_covers_canonical_patch_and_rejects_overflow() {
             .strip_prefix("matrix.")
             .and_then(|key| key.strip_suffix(".depth"))
             .and_then(|slot| slot.parse::<u64>().ok());
-        if matrix_slot.is_some_and(|slot| slot > 8) {
+        if matrix_slot.is_some_and(|slot| slot > 16) {
             continue;
         }
         set.insert(descriptor.key.into(), initial(descriptor));
@@ -812,7 +812,7 @@ fn bounded_preview_json_covers_canonical_patch_and_rejects_overflow() {
             json!({"mode":"continuous","steps":vec![step.clone();modulation::RatePatternEdit::MAX_STEPS]}),
         );
     }
-    let routes: Vec<_> = (1..=8)
+    let routes: Vec<_> = (1..=16)
         .map(|slot| {
             json!({"slot":slot,"source":"lfo1","via":"velocity","dest":"osc1.pos","depth":-1.})
         })
