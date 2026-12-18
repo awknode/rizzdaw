@@ -4,7 +4,7 @@ Generated from `docs/handoff/091-readiness.json` by `docs/handoff/check_release_
 
 ## Readiness verdict
 
-**Not ready for publication** as of 2026-12-18T04:31:48Z. 9 of 12 tracked blockers remain open (0 blocked, 7 in progress, 2 failed, 0 pending).
+**Not ready for publication** as of 2026-12-18T04:40:19Z. 9 of 12 tracked blockers remain open (0 blocked, 7 in progress, 2 failed, 0 pending).
 
 Next actions in ownership order:
 
@@ -24,7 +24,7 @@ Next actions in ownership order:
 | --- | --- |
 | Release version | 0.9.1 |
 | Overall state | in_progress |
-| Generated UTC | 2026-12-18T04:31:48Z |
+| Generated UTC | 2026-12-18T04:40:19Z |
 | Baseline | 0.9.0 · `745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8` |
 | Candidate stage | publication-hold-final-combined-rc4-pending |
 | Verified RC3 base revision | ade891149c697030cdfde09803f814e01df3aea9 |
@@ -188,11 +188,11 @@ Next actions in ownership order:
 | ID | Requirement | Gate | Status | Owner | Evidence |
 | --- | --- | --- | --- | --- | --- |
 | forge-independent-versioning | Independent Forge product/version metadata and upgrade semantics are defined | recommendation | pending | Forge Plugin Agent | — |
-| forge-vst3-bundle-layout | Windows and Linux .vst3 bundle layout, identifiers and installation/uninstall behavior are specified | recommendation | in_progress | Forge Plugin Agent | [staged bundle and integration contract](https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md) |
+| forge-vst3-bundle-layout | Windows and Linux .vst3 bundle layout, identifiers and installation/uninstall behavior are specified | recommendation | in_progress | Forge Plugin Agent | [staged bundle and integration contract](https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md)<br>`docs/evidence/forge-package-preflight-92f1b631.json` |
 | forge-stable-ids | Stable class and host parameter IDs remain append-only with regression coverage | existing_gate | in_progress | Forge Plugin Agent | [stable host parameter contract](https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md)<br>[current stable ID and automation contract](https://github.com/mojomast/rizzdaw/blob/fb6638705d4abb16f6aa50668c73f6fef87a1f18/docs/forge-plugin-integration.md) |
 | forge-native-windows-execution | Native Windows MSVC build, scan, notes, automation and state reload pass in a named host | existing_gate | in_progress | Windows Verification Agent | [Windows Verification Forge claim](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7816605423) |
 | forge-parity-matrix | Complete native-versus-plugin parity matrix and release-performance evidence exist | existing_gate | pending | Forge Plugin Agent | [parity contract marks complete M3 matrix future work](https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md) |
 | forge-presets-resources | Factory presets, wavetable recipe versioning and resource distribution restore sessions exactly | recommendation | in_progress | Forge Plugin Agent | [integration contract notes recipe fingerprinting gap](https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md)<br>[immutable factory program-list implementation](https://github.com/mojomast/rizzdaw/blob/fb6638705d4abb16f6aa50668c73f6fef87a1f18/docs/forge-plugin-integration.md) |
-| forge-licensing-notices | Forge dependency licenses, Steinberg trademark rules and third-party notices are inventoried for distribution | recommendation | in_progress | Release Engineering Agent | [dependency decision in integration contract](https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md) |
+| forge-licensing-notices | Forge dependency licenses, Steinberg trademark rules and third-party notices are inventoried for distribution | recommendation | in_progress | Release Engineering Agent | [dependency decision in integration contract](https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md)<br>`docs/evidence/forge-package-preflight-92f1b631.json` |
 | forge-plugin-validation | pluginval plus at least one full external DAW workflow validate the distributed artifact | recommendation | in_progress | Forge Plugin Agent | [integration contract says external DAW validation has not run](https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md)<br>[pluginval strictness-5 evidence](https://github.com/mojomast/rizzdaw/blob/fb6638705d4abb16f6aa50668c73f6fef87a1f18/docs/forge-plugin-integration.md) |
-| forge-signing-packaging | Signing, packaging, upgrade, uninstall and platform-specific distribution requirements are decided | recommendation | pending | Windows integrator | — |
+| forge-signing-packaging | Signing, packaging, upgrade, uninstall and platform-specific distribution requirements are decided | recommendation | in_progress | Windows integrator | `docs/evidence/forge-package-preflight-92f1b631.json` |

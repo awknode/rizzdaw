@@ -114,17 +114,17 @@
     },
     {
       "code": "usability-cross-project-recovery-scan",
-      "detail": "welcome startup scan discovers .rune_<id>.rizz checkpoints beside recent projects",
+      "detail": "cross-project recovery discovery is present either through the integrated controller selector or a welcome-side scan",
       "status": "passed"
     },
     {
       "code": "usability-cross-project-recovery-selection",
-      "detail": "welcome recovery surface consumes scanned cross-project checkpoints",
+      "detail": "the recovery surface uses the integrated selected-path flow or consumes scanned cross-project checkpoints",
       "status": "passed"
     },
     {
       "code": "usability-checkpoint-recency-ordering-mechanism",
-      "detail": "checkpoint scan uses file modification time with an ordering/selection mechanism rather than relying only on directory enumeration; runtime QA remains authoritative for newest/intended selection",
+      "detail": "checkpoint discovery uses verified parsing plus generation/mtime ordering in the integrated controller flow, or explicit recency ordering in a welcome-side implementation, rather than directory enumeration; runtime QA remains authoritative for newest/intended selection",
       "status": "failed"
     },
     {
@@ -144,7 +144,7 @@
     }
   ],
   "failed_count": 1,
-  "generated_utc": "2026-12-18T04:31:00Z",
+  "generated_utc": "2026-12-18T04:41:22Z",
   "ok": false,
   "passed_count": 27,
   "schema_version": 1,

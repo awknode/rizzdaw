@@ -39,6 +39,13 @@ def valid_manifest():
             "path_effects": ([{"path": "scripts/package.ps1", "evidence": "exact README reproducibility comparison"},
                               {"path": "scripts/package-readme.md", "evidence": "exact README reproducibility comparison"}]
                              if ident == "rc4-notices" else []),
+            "acceptance_evidence": ({
+                "checkpoint_ordering": "independent two-pass newest-first verification",
+                "recovery_selection": "independent intended-project selection verification",
+                "real_restore": "real autosave edited-content restore verification",
+                "layout_nonoverlap": "standard and scaled capture nonoverlap evidence",
+                "focused_regression": "focused usability regression evidence",
+            } if ident == "usability-input" else {}),
         })
     return {
         "schema_version": 1,
@@ -77,11 +84,11 @@ def valid_manifest():
     }
 
 
-def run(manifest, tmp, name):
+def run(manifest, tmp, name, extra_args=()):
     src = tmp / f"{name}.json"
     out = tmp / f"{name}-result.json"
     src.write_text(json.dumps(manifest), encoding="utf-8")
-    result = subprocess.run([sys.executable, "-B", str(SCRIPT), str(src), "--json", str(out)], capture_output=True, text=True)
+    result = subprocess.run([sys.executable, "-B", str(SCRIPT), str(src), "--json", str(out), *extra_args], capture_output=True, text=True)
     report = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
     return result, report
 
@@ -198,9 +205,31 @@ def main():
         valid["inputs"][3]["path_delta_evidence"] = "checkpoint filename pattern .rune_<id>.rizz verified in recovery evidence"
         result, report = run(valid, tmp, "rune-id-pattern-evidence")
         expect("rune-id-pattern-evidence-accepted", result.returncode == 0 and report.get("ok"), result.stdout + result.stderr)
+
+        invalid = valid_manifest()
+        invalid["inputs"][2]["acceptance_evidence"].pop("layout_nonoverlap")
+        result, report = run(invalid, tmp, "missing-layout-evidence")
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("missing-layout-evidence-rejected", result.returncode == 1 and "input-row-shape" in failed, result.stdout + result.stderr)
+
+        invalid = valid_manifest()
+        invalid["inputs"][2].pop("include_decision")
+        result, report = run(invalid, tmp, "missing-input-decision")
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("missing-input-decision-rejected", result.returncode == 1 and "input-decisions-valid" in failed and "integration-order" in failed, result.stdout + result.stderr)
+
+        valid = valid_manifest()
+        result, report = run(valid, tmp, "stale-usability-pin", ["--expected-usability-input", "3333333333333333333333333333333333333333"])
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("stale-usability-pin-rejected", result.returncode == 1 and "input-pins-match-verified-evidence" in failed, result.stdout + result.stderr)
+
+        valid = valid_manifest()
+        result, report = run(valid, tmp, "substituted-artifact-sha", ["--expect-artifact-sha256", "b" * 64])
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("substituted-artifact-sha-rejected", result.returncode == 1 and "artifact-sha256-match" in failed, result.stdout + result.stderr)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("composition-manifest fixtures: 18 passed")
+    print("composition-manifest fixtures: 22 passed")
     return 0
 
 

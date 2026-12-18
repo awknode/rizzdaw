@@ -66,7 +66,14 @@
       ],
       "path_delta_evidence": "<exact per-path delta comparison; required for exact-path-delta>",
       "required_tests": [],
-      "path_effects": []
+      "path_effects": [],
+      "acceptance_evidence": {
+        "checkpoint_ordering": "<independent two-pass ordering/recency evidence>",
+        "recovery_selection": "<independent intended-project chooser-or-selection-design evidence>",
+        "real_restore": "<real autosave edited-content restoration evidence>",
+        "layout_nonoverlap": "<standard/scaled capture nonoverlap evidence>",
+        "focused_regression": "<focused regression evidence or exact delta reuse justification>"
+      }
     },
     {
       "id": "audio-default",

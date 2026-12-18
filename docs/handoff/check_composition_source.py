@@ -53,6 +53,14 @@ def git_file(repo, revision, path):
         return None
 
 
+def method_region(source, marker):
+    start = source.find(marker)
+    if start < 0:
+        return ""
+    end = source.find("\n    }\n", start)
+    return source[start:] if end < 0 else source[start:end + len("\n    }\n")]
+
+
 def is_ancestor(repo, ancestor, descendant):
     return git(repo, ["merge-base", "--is-ancestor", ancestor, descendant]).returncode == 0
 
@@ -114,6 +122,7 @@ def main():
     menus = git_file(args.repo_root, candidate, "experimental/rune/src/studio/menus.rs")
     mixer = git_file(args.repo_root, candidate, "experimental/rune/src/bin/mixer.rs")
     welcome = git_file(args.repo_root, candidate, "experimental/rune/src/studio/welcome.rs")
+    controller_recovery = git_file(args.repo_root, candidate, "experimental/rune/src/controller/recovery.rs")
     for name, content in (("session", session), ("studio", studio), ("audio", audio), ("score", score), ("layout", layout), ("menus", menus), ("mixer", mixer), ("welcome", welcome)):
         ok &= add(checks, f"source-file-{name}", content is not None, f"{name} source file is readable at candidate")
 
@@ -138,19 +147,32 @@ def main():
         ok &= add(checks, "usability-recovery-invalidation-effect", 'invalidate_memos_by_prefix("welcome-screen")' in studio,
                   "Usability recovery scan invalidates the memoized welcome screen")
     if welcome is not None:
-        scan_start = welcome.find("pub fn scan_recovery")
-        scan_region = welcome[scan_start:scan_start + 4000] if scan_start >= 0 else ""
-        scan_effect = ('.contains(".rune_")' in scan_region and '.ends_with(".rizz")' in scan_region
-                       and scan_start >= 0)
-        selection_effect = ".or(scanned)" in welcome or ("w.recovery" in welcome and "welcome-recover" in welcome)
+        scan_region = method_region(welcome, "pub fn scan_recovery")
+        legacy_scan = '.contains(".rune_")' in scan_region and '.ends_with(".rizz")' in scan_region
+        legacy_selection = ".or(scanned)" in welcome or ("w.recovery" in welcome and "welcome-recover" in welcome)
         recency_metadata = "modified()" in scan_region or "mtime" in scan_region.lower()
-        recency_ordering = any(token in scan_region for token in ("sort_by", "sort_unstable", "max_by"))
+        lowered_scan = scan_region.lower()
+        direct_newest = recency_metadata and ">" in scan_region and any(
+            token in lowered_scan for token in ("newest", "latest", "best")
+        )
+        legacy_ordering = direct_newest or any(token in scan_region for token in ("sort_by", "sort_unstable", "max_by"))
+        controller_parser = (controller_recovery is not None
+                             and all(token in controller_recovery for token in (
+                                 "fn checkpoint_parts", "pub fn recent_offers", "newest_edit",
+                                 "sort_unstable_by", "read_preserving", "modified", "generation")))
+        integrated_flow = controller_parser and any(
+            content is not None and ("recent_offers" in content or "recent_candidate" in content)
+            for content in (welcome, studio)
+        )
+        scan_effect = legacy_scan or integrated_flow
+        ordering_effect = (integrated_flow or (legacy_scan and recency_metadata and legacy_ordering))
+        selection_effect = integrated_flow or legacy_selection
         ok &= add(checks, "usability-cross-project-recovery-scan", scan_effect,
-                  "welcome startup scan discovers .rune_<id>.rizz checkpoints beside recent projects")
+                  "cross-project recovery discovery is present either through the integrated controller selector or a welcome-side scan")
         ok &= add(checks, "usability-cross-project-recovery-selection", selection_effect,
-                  "welcome recovery surface consumes scanned cross-project checkpoints")
-        ok &= add(checks, "usability-checkpoint-recency-ordering-mechanism", scan_effect and recency_metadata and recency_ordering,
-                  "checkpoint scan uses file modification time with an ordering/selection mechanism rather than relying only on directory enumeration; runtime QA remains authoritative for newest/intended selection")
+                  "the recovery surface uses the integrated selected-path flow or consumes scanned cross-project checkpoints")
+        ok &= add(checks, "usability-checkpoint-recency-ordering-mechanism", scan_effect and ordering_effect,
+                  "checkpoint discovery uses verified parsing plus generation/mtime ordering in the integrated controller flow, or explicit recency ordering in a welcome-side implementation, rather than directory enumeration; runtime QA remains authoritative for newest/intended selection")
     if audio is not None and score is not None and mixer is not None:
         audio_effect = "fn start_recovering" in audio and "Audio::start_recovering" in audio
         null_guard = all('RIZZ_AUDIO' in content and 'cfg!(test)' in content for content in (score, mixer))

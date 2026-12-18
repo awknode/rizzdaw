@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-18T04:31:48Z",
+    "generated_utc": "2026-12-18T04:40:19Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": null,
@@ -3352,6 +3352,11 @@
             "label": "staged bundle and integration contract",
             "type": "repository",
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
+          },
+          {
+            "label": "independent Linux package preflight",
+            "type": "local",
+            "path": "docs/evidence/forge-package-preflight-92f1b631.json"
           }
         ]
       },
@@ -3432,6 +3437,11 @@
             "label": "dependency decision in integration contract",
             "type": "repository",
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
+          },
+          {
+            "label": "independent Linux package preflight",
+            "type": "local",
+            "path": "docs/evidence/forge-package-preflight-92f1b631.json"
           }
         ]
       },
@@ -3458,9 +3468,15 @@
         "id": "forge-signing-packaging",
         "title": "Signing, packaging, upgrade, uninstall and platform-specific distribution requirements are decided",
         "gate_type": "recommendation",
-        "status": "pending",
+        "status": "in_progress",
         "owner": "Windows integrator",
-        "evidence": []
+        "evidence": [
+          {
+            "label": "independent Linux package preflight",
+            "type": "local",
+            "path": "docs/evidence/forge-package-preflight-92f1b631.json"
+          }
+        ]
       }
     ]
   }

@@ -192,6 +192,18 @@ def main():
                     isinstance(effect, dict) and nonblank(effect.get("path")) and substantive_evidence(effect.get("evidence"))
                     for effect in effects)):
                 shape_ok = False
+            if item.get("id") == "usability-input":
+                acceptance = item.get("acceptance_evidence")
+                required_acceptance = (
+                    "checkpoint_ordering",
+                    "recovery_selection",
+                    "real_restore",
+                    "layout_nonoverlap",
+                    "focused_regression",
+                )
+                if (not isinstance(acceptance, dict)
+                        or not all(substantive_evidence(acceptance.get(key)) for key in required_acceptance)):
+                    shape_ok = False
     ok &= add(checks, "input-row-shape", shape_ok, "input rows are unique and carry role, exact revision/tree, and inclusion evidence distinct from tree identity")
     missing = sorted(set(EXPECTED_INPUTS) - set(by_id))
     ok &= add(checks, "expected-inputs-accounted", not missing,
