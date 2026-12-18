@@ -323,22 +323,25 @@ mod x11 {
                     (x.close_display)(display);
                     return None;
                 }
-                let xembed_data = [1 as c_ulong, 1];
-                if (x.change_property)(
-                    display,
-                    window,
-                    xembed_info,
-                    xembed_info,
-                    32,
-                    0,
-                    xembed_data.as_ptr().cast(),
-                    2,
-                ) == 0
+                let set_xembed_info = |flags: c_ulong| {
+                    let xembed_data = [0 as c_ulong, flags];
+                    (x.change_property)(
+                        display,
+                        window,
+                        xembed_info,
+                        xembed_info,
+                        32,
+                        0,
+                        xembed_data.as_ptr().cast(),
+                        2,
+                    ) != 0
+                };
+                // XEmbed protocol version 0 starts unmapped; publish the
+                // mapped flag only after the child is actually mapped.
+                if !set_xembed_info(0)
+                    || (x.map_window)(display, window) == 0
+                    || !set_xembed_info(1)
                 {
-                    (x.close_display)(display);
-                    return None;
-                }
-                if (x.map_window)(display, window) == 0 {
                     (x.close_display)(display);
                     return None;
                 }

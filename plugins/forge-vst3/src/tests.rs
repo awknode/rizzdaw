@@ -444,7 +444,7 @@ fn editor_native_parent_resize_detach_reopen_and_ui_thread_confinement() {
         assert!(parent.has_child(first_native));
         assert_eq!(parent.child_size(first_native), Some((640, 360)));
         #[cfg(all(unix, not(target_os = "macos")))]
-        assert_eq!(parent.child_xembed_info(first_native), Some((1, 1)));
+        assert_eq!(parent.child_xembed_info(first_native), Some((0, 1)));
 
         let mut size: ViewRect = zeroed();
         assert_eq!(view_ptr.getSize(&mut size), kResultOk);

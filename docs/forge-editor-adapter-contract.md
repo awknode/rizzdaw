@@ -218,7 +218,7 @@ only; it is not evidence of visual embedding, focus, scaling or window parenting
 Current plugin harness status: production `createView` returns a minimal
 native editor shell for `ViewType::kEditor`. On Windows it creates a child
 `HWND` with native placeholder identification text; on Linux it creates a
-mapped X11 child window carrying `_XEMBED_INFO` version/flags `(1, 1)`, dynamically
+mapped X11 child window carrying `_XEMBED_INFO` version/flags `(0, 1)` after mapping, dynamically
 loading libX11 at runtime so headless or non-X11 installations can still load
 the audio plugin. The harness verifies
 production view creation, platform support reporting, real native child
