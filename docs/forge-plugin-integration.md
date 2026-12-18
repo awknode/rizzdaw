@@ -55,8 +55,10 @@ References checked:
 <https://github.com/coupler-rs/vst3-rs>, <https://github.com/robbert-vdh/nih-plug>,
 and <https://github.com/Tracktion/pluginval>.
 
-`libloading = "=0.8.9"` (ISC) is a dev-only dependency used to load the actual built
-Linux shared object in the host-ABI test.
+`libloading = "=0.8.9"` (ISC) is used in tests to load the actual built Linux
+shared object and on Unix in production to resolve libX11 only when a host
+attaches an X11 editor view. This keeps the audio plugin loadable on headless
+or non-X11 installations; it is not a GUI framework dependency.
 
 ## Single-source Forge architecture
 
@@ -441,9 +443,10 @@ This exercises actual third-party DAW instantiation, session-state restoration
 and offline audio rendering rather than merely plugin scanning.
 
 With pluginval 1.0.4 this validated the current staged `Forge.vst3` bundle at
-strictness level 5 with GUI tests skipped and completed with `SUCCESS`. The
-official Steinberg validator exercises the same staged bundle and must report
-zero failed tests. Carla discovery must classify Forge as a synth with no audio
+strictness level 5 including its editor/open-editor/editor-automation tests and
+completed with `SUCCESS`. The official Steinberg validator exercises the same
+staged bundle and must report zero failed tests. Carla discovery must classify
+Forge as a synth with no audio
 inputs, stereo output, one MIDI input and 14 parameters; the Carla
 single-plugin smoke must instantiate it under the dummy engine and complete the
 initial plugin action without a fatal engine failure. The machine-readable

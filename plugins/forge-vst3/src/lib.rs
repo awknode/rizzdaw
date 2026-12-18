@@ -26,8 +26,8 @@ use std::{
 use vst3::{Class, ComPtr, ComRef, ComWrapper, Steinberg::Vst::*, Steinberg::*, uid};
 
 mod controller;
-#[cfg(test)]
 mod editor;
+mod native_view;
 mod processor;
 mod scalar;
 
@@ -276,7 +276,6 @@ impl Plugin {
         self.editor_channel().value(index)
     }
 
-    #[cfg(test)]
     fn editor_scalar_adapter(&self) -> Arc<Mutex<scalar::HeadlessScalarAdapter>> {
         self.scalar_adapter.clone()
     }

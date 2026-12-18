@@ -215,16 +215,17 @@ Harness results must be labeled separately from embedded-host results. If a
 harness is headless, it verifies semantic binding and parameter synchronization
 only; it is not evidence of visual embedding, focus, scaling or window parenting.
 
-Current plugin harness status: a test-only recording host/editor shim exercises
-the consumer-owned transaction and platform-view state machine for all seven
-first-phase host-backed scalar keys, including `osc1.pos` at 0.62. It verifies
-balanced `beginEdit`/`performEdit`/`endEdit`, cancellation baseline
-restoration, direct and queued host supersession, close-without-writeback,
-session round trip, parent attach/resize/detach/reopen and UI-thread
-confinement. The shim is deliberately not returned by `createView` and draws no
-content while the plugin lacks a consumer-integration pin for
-`rizz-vm::forge::control`. It is not a duplicate shared editor and it is not
-visual embedding evidence.
+Current plugin harness status: production `createView` returns a minimal
+native editor shell for `ViewType::kEditor`. On Windows it creates a child
+`HWND` with native placeholder identification text; on Linux it creates a
+mapped X11 child window, dynamically loading libX11 at runtime so headless or
+non-X11 installations can still load the audio plugin. The harness verifies
+production view creation, platform support reporting, real native child
+parenting, native resize geometry, detach destruction, re-open, UI-thread
+confinement and close-without-writeback for open scalar gestures. This is
+native attachment/lifecycle evidence only. The shell is not the shared visual
+editor: it has no final control layout, drawing, focus traversal, accessibility
+or DPI behavior, and Interface still owns reusable visuals.
 
 ## Threading and real-time rules
 
@@ -274,10 +275,11 @@ audio callback participates only through atomic loads/stores and counters; it
 takes no lock and allocates nothing. Component teardown closes any open host
 gesture without cancellation writeback before dropping the component handler.
 
-The recording platform-view shim consumes this production adapter in tests.
-The wheel path uses canonical `Gesture::Step` rather than a plugin-local step
-conversion. Production `createView` still returns null; no visual control is
-exposed yet.
+The production native shell consumes this adapter in tests and through
+`createView`. The wheel path uses canonical `Gesture::Step` rather than a
+plugin-local step conversion. The shell currently exposes no final shared
+visual controls; it exists to validate host embedding and lifetime without
+duplicating Interface rendering work.
 
 ## Harness plan
 
@@ -303,8 +305,8 @@ Required cases:
    replacement supersede stale transactions;
 8. closing/detaching the view ends an open host gesture without writing either
    baseline or current value back over host automation;
-9. parent attach/resize/detach/reopen and UI-thread confinement are exercised
-   by the recording platform-view shim;
+9. production view creation, real native parent attach/resize geometry/detach
+   destruction/reopen and UI-thread confinement are exercised;
 10. plain/text/reset input uses canonical descriptor conversion (including log
     cutoff conversion) without plugin-local taper math;
 11. component teardown closes an open scalar host gesture without cancellation
@@ -339,17 +341,17 @@ named host on each supported OS.
 
 ## Current gaps
 
-- Production `IPlugView` exposure is intentionally withheld; `createView`
-  currently returns null even though Interface has confirmed shape (a)
-  (host-neutral interaction logic/state; consumer-rendered native elements).
-  Only the test-only recording shim exists.
+- Production `IPlugView` exposure now provides the minimal native shell
+  described above. Wayland, macOS `NSView`, host focus/keyboard traversal,
+  clipping, DPI scaling and visual content remain open.
 - The production headless adapter consumes `rizz-vm` `ScalarTransaction`
-  directly from the isolated bridge pin. Its normal dependency chain is limited
-  to core/DSP/serde/serde_json for `rizz-vm`; no GUI, Rune, egui or desktop
-  application dependency is introduced.
+  directly from the isolated bridge pin. Its normal dependency chain introduces
+  no GUI framework, Rune, egui or desktop application dependency. Windows uses
+  OS windowing APIs through `windows-sys`; X11 is loaded dynamically at runtime
+  only when a host attaches an X11 editor view.
 - Host component-handler gesture storage/forwarding is implemented for
-  host-backed scalars and covered by the recording shim, but no visual control
-  is wired to it yet.
+  host-backed scalars and covered by the native shell/scalar harness, but no
+  final shared visual control is wired to it yet.
 - Preset browser UI, structural patch editing UX, visual modulation telemetry,
   accessibility and DPI behavior belong to the shared editor milestone. Structural
   editing also requires the explicit baseline/overlay publication decision above.

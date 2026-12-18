@@ -198,8 +198,13 @@ fn editor_platform() -> FIDString {
     }
 }
 
+fn native_test_parent() -> native_view::NativeWindow {
+    native_view::NativeWindow::create_test_parent(640, 360)
+        .expect("native editor lifecycle tests require a display/window system")
+}
+
 #[test]
-fn editor_shim_commit_cancel_supersession_and_close_preserve_host_values() {
+fn editor_native_commit_cancel_supersession_and_close_preserve_host_values() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
         let edit = plugin.to_com_ptr::<IEditController>().unwrap();
@@ -263,8 +268,9 @@ fn editor_shim_commit_cancel_supersession_and_close_preserve_host_values() {
         assert_eq!(view.begin_osc1_pos(), kResultOk);
         assert_eq!(view.change_osc1_pos(0.68), kResultOk);
         let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
         assert_eq!(
-            view_ptr.attached(std::ptr::dangling_mut::<c_void>(), editor_platform()),
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
             kResultOk
         );
         assert_eq!(view_ptr.removed(), kResultOk);
@@ -283,7 +289,7 @@ fn editor_shim_commit_cancel_supersession_and_close_preserve_host_values() {
 }
 
 #[test]
-fn editor_shim_all_stable_scalar_ids_have_balanced_commit_and_cancel_gestures() {
+fn editor_native_all_stable_scalar_ids_have_balanced_commit_and_cancel_gestures() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
         let edit = plugin.to_com_ptr::<IEditController>().unwrap();
@@ -398,11 +404,23 @@ fn editor_teardown_closes_open_scalar_gesture_without_writeback() {
 }
 
 #[test]
-fn editor_shim_parent_resize_detach_reopen_and_ui_thread_confinement() {
+fn editor_native_parent_resize_detach_reopen_and_ui_thread_confinement() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        assert!(edit.createView(c"not-editor".as_ptr()).is_null());
+        let raw_view = edit.createView(ViewType::kEditor);
+        assert!(!raw_view.is_null());
+        let production_view = ComPtr::<IPlugView>::from_raw(raw_view).unwrap();
+        assert_eq!(
+            production_view.isPlatformTypeSupported(editor_platform()),
+            kResultOk
+        );
+        drop(production_view);
         let view = recording_editor(&plugin);
         let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        let parent_handle = parent.handle() as *mut c_void;
         assert_eq!(
             view_ptr.isPlatformTypeSupported(editor_platform()),
             kResultOk
@@ -414,13 +432,17 @@ fn editor_shim_parent_resize_detach_reopen_and_ui_thread_confinement() {
             kResultFalse
         );
         assert_eq!(
-            view_ptr.attached(std::ptr::dangling_mut::<c_void>(), editor_platform()),
+            view_ptr.attached(parent_handle, editor_platform()),
             kResultOk
         );
         assert_eq!(
-            view_ptr.attached(std::ptr::dangling_mut::<c_void>(), editor_platform()),
+            view_ptr.attached(parent_handle, editor_platform()),
             kResultFalse
         );
+        let first_native = view.native_handle();
+        assert_ne!(first_native, 0);
+        assert!(parent.has_child(first_native));
+        assert_eq!(parent.child_size(first_native), Some((640, 360)));
 
         let mut size: ViewRect = zeroed();
         assert_eq!(view_ptr.getSize(&mut size), kResultOk);
@@ -440,6 +462,7 @@ fn editor_shim_parent_resize_detach_reopen_and_ui_thread_confinement() {
             (size.left, size.top, size.right, size.bottom),
             (10, 20, 810, 520)
         );
+        assert_eq!(parent.child_size(first_native), Some((800, 500)));
         let mut invalid = ViewRect {
             left: 5,
             top: 5,
@@ -458,11 +481,15 @@ fn editor_shim_parent_resize_detach_reopen_and_ui_thread_confinement() {
         assert_eq!(view_ptr.canResize(), kResultOk);
         assert_eq!(view_ptr.setFrame(null_mut()), kResultOk);
         assert_eq!(view_ptr.removed(), kResultOk);
+        assert!(!parent.has_child(first_native));
         assert_eq!(view_ptr.removed(), kResultFalse);
         assert_eq!(
-            view_ptr.attached(std::ptr::dangling_mut::<c_void>(), editor_platform()),
+            view_ptr.attached(parent_handle, editor_platform()),
             kResultOk
         );
+        let second_native = view.native_handle();
+        assert_ne!(second_native, 0);
+        assert!(parent.has_child(second_native));
 
         let cross_thread = {
             let view_ptr = view_ptr.clone();
@@ -482,12 +509,13 @@ fn editor_shim_parent_resize_detach_reopen_and_ui_thread_confinement() {
         assert_eq!(view_ptr.getSize(&mut size), kResultOk);
         assert_eq!((size.right, size.bottom), (810, 520));
         assert_eq!(view_ptr.removed(), kResultOk);
+        assert!(!parent.has_child(second_native));
         assert_eq!(plugin.terminate(), kResultOk);
     }
 }
 
 #[test]
-fn editor_shim_queued_host_automation_supersedes_stale_cancel() {
+fn editor_native_queued_host_automation_supersedes_stale_cancel() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
         let component = plugin.to_com_ptr::<IComponent>().unwrap();
@@ -903,7 +931,7 @@ fn overlapping_host_writes_stay_active_when_write_sequence_is_even() {
 }
 
 #[test]
-fn editor_shim_committed_osc1_pos_survives_session_round_trip() {
+fn editor_native_committed_osc1_pos_survives_session_round_trip() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
         let component = plugin.to_com_ptr::<IComponent>().unwrap();
@@ -2852,12 +2880,7 @@ fn run_pluginval_validation() -> (serde_json::Value, bool, String) {
     std::fs::create_dir_all(&output_dir).unwrap();
     let output_file = output_dir.join("forge-pluginval.log");
     let output = std::process::Command::new(&exe)
-        .args([
-            "--strictness-level",
-            "5",
-            "--skip-gui-tests",
-            "--output-dir",
-        ])
+        .args(["--strictness-level", "5", "--output-dir"])
         .arg(&output_dir)
         .args(["--output-filename", "forge-pluginval.log", "--validate"])
         .arg(&bundle)
@@ -2866,7 +2889,16 @@ fn run_pluginval_validation() -> (serde_json::Value, bool, String) {
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     let success_marker = stdout.contains("SUCCESS");
-    let passed = output.status.success() && success_marker;
+    let editor_marker = stdout.contains("Starting tests in: pluginval / Editor");
+    let open_editor_marker =
+        stdout.contains("Starting tests in: pluginval / Open editor whilst processing");
+    let editor_automation_marker =
+        stdout.contains("Starting tests in: pluginval / Editor Automation");
+    let passed = output.status.success()
+        && success_marker
+        && editor_marker
+        && open_editor_marker
+        && editor_automation_marker;
     let evidence = serde_json::json!({
         "status": if passed { "passed" } else { "failed" },
         "classification": if passed {
@@ -2876,9 +2908,12 @@ fn run_pluginval_validation() -> (serde_json::Value, bool, String) {
         },
         "executable": exe.to_string_lossy(),
         "strictness_level": 5,
-        "skip_gui_tests": true,
+        "skip_gui_tests": false,
         "exit_code": output.status.code(),
         "success_marker": success_marker,
+        "editor_marker": editor_marker,
+        "open_editor_marker": open_editor_marker,
+        "editor_automation_marker": editor_automation_marker,
         "validated_bundle": bundle.to_string_lossy(),
         "validated_binary": binary.to_string_lossy(),
         "validated_binary_len": binary_bytes.len(),

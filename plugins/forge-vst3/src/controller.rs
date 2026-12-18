@@ -427,8 +427,13 @@ impl IEditControllerTrait for Plugin {
         kResultOk
     }
 
-    unsafe fn createView(&self, _: FIDString) -> *mut IPlugView {
-        null_mut()
+    unsafe fn createView(&self, name: FIDString) -> *mut IPlugView {
+        if name.is_null() || !unsafe { same_c_string(name, ViewType::kEditor) } {
+            return null_mut();
+        }
+        ComWrapper::new(crate::editor::EditorView::new(self.editor_scalar_adapter()))
+            .to_com_ptr::<IPlugView>()
+            .map_or(null_mut(), ComPtr::into_raw)
     }
 }
 

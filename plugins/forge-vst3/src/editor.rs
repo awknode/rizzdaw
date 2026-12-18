@@ -1,5 +1,5 @@
 use super::*;
-use crate::{controller::same_c_string, scalar::HeadlessScalarAdapter};
+use crate::{controller::same_c_string, native_view::NativeWindow, scalar::HeadlessScalarAdapter};
 use std::thread::ThreadId;
 
 const DEFAULT_WIDTH: i32 = 640;
@@ -21,13 +21,14 @@ fn default_rect() -> ViewRect {
 struct EditorViewState {
     attached: bool,
     parent: usize,
+    native: Option<NativeWindow>,
     frame: Option<ComPtr<IPlugFrame>>,
     size: ViewRect,
 }
 
-/// Recording host/editor embedding shim. This is deliberately not exposed
-/// through `createView` before native view integration; tests drive it as the
-/// consumer side of the shared `rizz-vm` scalar contract.
+/// Minimal native editor shell. It owns platform attachment, lifetime,
+/// resizing and the first scalar input path while the shared visual editor
+/// remains Interface-owned.
 pub(crate) struct EditorView {
     scalar: Arc<Mutex<HeadlessScalarAdapter>>,
     ui_thread: ThreadId,
@@ -42,6 +43,7 @@ impl EditorView {
             state: Mutex::new(EditorViewState {
                 attached: false,
                 parent: 0,
+                native: None,
                 frame: None,
                 size: default_rect(),
             }),
@@ -67,6 +69,7 @@ impl EditorView {
         self.begin_scalar("osc1.pos")
     }
 
+    #[cfg(test)]
     pub(crate) fn change_scalar(&self, value: f64) -> tresult {
         if self.ui_thread_error() {
             return kResultFalse;
@@ -88,6 +91,7 @@ impl EditorView {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn change_plain_scalar(&self, plain: f64) -> tresult {
         if self.ui_thread_error() {
             return kResultFalse;
@@ -95,6 +99,7 @@ impl EditorView {
         self.scalar.lock().unwrap().change_plain(plain)
     }
 
+    #[cfg(test)]
     pub(crate) fn type_scalar(&self, text: &str) -> tresult {
         if self.ui_thread_error() {
             return kResultFalse;
@@ -102,6 +107,7 @@ impl EditorView {
         self.scalar.lock().unwrap().type_text(text)
     }
 
+    #[cfg(test)]
     pub(crate) fn reset_scalar(&self) -> tresult {
         if self.ui_thread_error() {
             return kResultFalse;
@@ -109,6 +115,7 @@ impl EditorView {
         self.scalar.lock().unwrap().reset()
     }
 
+    #[cfg(test)]
     pub(crate) fn change_osc1_pos(&self, value: f64) -> tresult {
         self.change_scalar(value)
     }
@@ -117,6 +124,7 @@ impl EditorView {
         self.finish_gesture(false, false)
     }
 
+    #[cfg(test)]
     pub(crate) fn cancel_scalar(&self) -> tresult {
         self.finish_gesture(true, false)
     }
@@ -125,6 +133,7 @@ impl EditorView {
         self.commit_scalar()
     }
 
+    #[cfg(test)]
     pub(crate) fn cancel_osc1_pos(&self) -> tresult {
         self.cancel_scalar()
     }
@@ -133,19 +142,31 @@ impl EditorView {
         let _ = self.finish_gesture(false, true);
     }
 
+    #[cfg(test)]
+    pub(crate) fn native_handle(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap()
+            .native
+            .as_ref()
+            .map_or(0, NativeWindow::handle)
+    }
+
     unsafe fn platform_supported(&self, platform: FIDString) -> bool {
         #[cfg(target_os = "windows")]
         {
-            unsafe { same_c_string(platform, kPlatformTypeHWND) }
+            (unsafe { same_c_string(platform, kPlatformTypeHWND) })
+                && NativeWindow::runtime_available()
         }
         #[cfg(target_os = "macos")]
         {
-            unsafe { same_c_string(platform, kPlatformTypeNSView) }
+            let _ = platform;
+            false
         }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
             (unsafe { same_c_string(platform, kPlatformTypeX11EmbedWindowID) })
-                || (unsafe { same_c_string(platform, kPlatformTypeWaylandSurfaceID) })
+                && NativeWindow::runtime_available()
         }
     }
 }
@@ -174,6 +195,12 @@ impl IPlugViewTrait for EditorView {
         if state.attached {
             return kResultFalse;
         }
+        let width = u32::try_from(state.size.right - state.size.left).unwrap_or(0);
+        let height = u32::try_from(state.size.bottom - state.size.top).unwrap_or(0);
+        let Some(native) = NativeWindow::create_child(parent, width, height) else {
+            return kResultFalse;
+        };
+        state.native = Some(native);
         state.attached = true;
         state.parent = parent as usize;
         kResultOk
@@ -190,6 +217,7 @@ impl IPlugViewTrait for EditorView {
         }
         state.attached = false;
         state.parent = 0;
+        state.native = None;
         state.frame = None;
         kResultOk
     }
@@ -241,7 +269,13 @@ impl IPlugViewTrait for EditorView {
         if new_size.right <= new_size.left || new_size.bottom <= new_size.top {
             return kInvalidArgument;
         }
-        self.state.lock().unwrap().size = new_size;
+        let mut state = self.state.lock().unwrap();
+        state.size = new_size;
+        if let Some(native) = state.native.as_ref() {
+            let width = u32::try_from(new_size.right - new_size.left).unwrap_or(0);
+            let height = u32::try_from(new_size.bottom - new_size.top).unwrap_or(0);
+            native.resize(width, height);
+        }
         kResultOk
     }
 

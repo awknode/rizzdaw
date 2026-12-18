@@ -1,0 +1,475 @@
+//! Minimal native editor shell used to validate VST3 attachment and lifetime.
+//! The shared visual editor remains Interface-owned; this shell is only a
+//! native child surface with minimal platform-specific placeholder identification.
+
+#[cfg(target_os = "macos")]
+pub(crate) use macos::NativeWindow;
+#[cfg(windows)]
+pub(crate) use windows::NativeWindow;
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) use x11::NativeWindow;
+
+#[cfg(windows)]
+mod windows {
+    use windows_sys::Win32::Foundation::HWND;
+    #[cfg(test)]
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, IsWindow, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
+        SetWindowPos, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE,
+    };
+    #[cfg(test)]
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetParent, GetWindowRect, WS_OVERLAPPEDWINDOW,
+    };
+
+    const SS_CENTER: u32 = 1;
+    const SS_CENTERIMAGE: u32 = 512;
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    pub(crate) struct NativeWindow {
+        hwnd: HWND,
+    }
+
+    impl NativeWindow {
+        fn create(parent: HWND, width: u32, height: u32, style: u32) -> Option<Self> {
+            // Use the system STATIC class rather than registering a custom class
+            // whose window procedure would become invalid if the plugin module
+            // were unloaded while the class remained registered.
+            let static_class = wide("STATIC");
+            let text = wide("Forge");
+            let instance = unsafe { GetModuleHandleW(std::ptr::null()) };
+            let hwnd = unsafe {
+                CreateWindowExW(
+                    0,
+                    static_class.as_ptr(),
+                    text.as_ptr(),
+                    style,
+                    0,
+                    0,
+                    i32::try_from(width).ok()?,
+                    i32::try_from(height).ok()?,
+                    parent,
+                    std::ptr::null_mut(),
+                    instance,
+                    std::ptr::null(),
+                )
+            };
+            (!hwnd.is_null()).then_some(Self { hwnd })
+        }
+
+        pub(crate) fn runtime_available() -> bool {
+            true
+        }
+
+        pub(crate) fn create_child(
+            parent: *mut std::ffi::c_void,
+            width: u32,
+            height: u32,
+        ) -> Option<Self> {
+            if parent.is_null() || width == 0 || height == 0 {
+                return None;
+            }
+            Self::create(
+                parent as HWND,
+                width,
+                height,
+                WS_CHILD
+                    | WS_VISIBLE
+                    | WS_CLIPSIBLINGS
+                    | WS_CLIPCHILDREN
+                    | SS_CENTER
+                    | SS_CENTERIMAGE,
+            )
+        }
+
+        #[cfg(test)]
+        pub(crate) fn create_test_parent(width: u32, height: u32) -> Option<Self> {
+            Self::create(
+                std::ptr::null_mut(),
+                width,
+                height,
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN,
+            )
+        }
+
+        #[cfg(test)]
+        pub(crate) fn handle(&self) -> usize {
+            self.hwnd as usize
+        }
+
+        #[cfg(test)]
+        pub(crate) fn child_size(&self, child: usize) -> Option<(u32, u32)> {
+            let mut rect = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            unsafe {
+                (GetWindowRect(child as HWND, &mut rect) != 0).then_some((
+                    u32::try_from(rect.right - rect.left).ok()?,
+                    u32::try_from(rect.bottom - rect.top).ok()?,
+                ))
+            }
+        }
+
+        #[cfg(test)]
+        pub(crate) fn has_child(&self, child: usize) -> bool {
+            unsafe { IsWindow(child as HWND) != 0 && GetParent(child as HWND) == self.hwnd }
+        }
+
+        pub(crate) fn resize(&self, width: u32, height: u32) {
+            let Ok(width) = i32::try_from(width) else {
+                return;
+            };
+            let Ok(height) = i32::try_from(height) else {
+                return;
+            };
+            unsafe {
+                SetWindowPos(
+                    self.hwnd,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    width,
+                    height,
+                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+
+    impl Drop for NativeWindow {
+        fn drop(&mut self) {
+            unsafe {
+                if IsWindow(self.hwnd) != 0 {
+                    DestroyWindow(self.hwnd);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+#[allow(unsafe_code)]
+mod x11 {
+    use libloading::Library;
+    use std::ffi::{c_char, c_int, c_ulong, c_void};
+    use std::sync::{Mutex, MutexGuard, OnceLock};
+
+    type Display = *mut c_void;
+    type Xid = c_ulong;
+    type XOpenDisplay = unsafe extern "C" fn(*const c_char) -> Display;
+    type XCloseDisplay = unsafe extern "C" fn(Display) -> c_int;
+    type XDefaultRootWindow = unsafe extern "C" fn(Display) -> Xid;
+    type XCreateSimpleWindow =
+        unsafe extern "C" fn(Display, Xid, c_int, c_int, u32, u32, u32, c_ulong, c_ulong) -> Xid;
+    type XMapWindow = unsafe extern "C" fn(Display, Xid) -> c_int;
+    type XResizeWindow = unsafe extern "C" fn(Display, Xid, u32, u32) -> c_int;
+    type XDestroyWindow = unsafe extern "C" fn(Display, Xid) -> c_int;
+    type XFlush = unsafe extern "C" fn(Display) -> c_int;
+    type XSync = unsafe extern "C" fn(Display, c_int) -> c_int;
+    #[cfg(test)]
+    type XQueryTree =
+        unsafe extern "C" fn(Display, Xid, *mut Xid, *mut Xid, *mut *mut Xid, *mut u32) -> c_int;
+    #[cfg(test)]
+    type XFree = unsafe extern "C" fn(*mut c_void) -> c_int;
+    #[cfg(test)]
+    type XGetGeometry = unsafe extern "C" fn(
+        Display,
+        Xid,
+        *mut Xid,
+        *mut c_int,
+        *mut c_int,
+        *mut u32,
+        *mut u32,
+        *mut u32,
+        *mut u32,
+    ) -> c_int;
+
+    struct Xlib {
+        // Keep the library loaded for the process lifetime; the copied symbols
+        // remain owned by this handle.
+        _library: Library,
+        #[cfg(test)]
+        query_tree: XQueryTree,
+        #[cfg(test)]
+        free: XFree,
+        #[cfg(test)]
+        get_geometry: XGetGeometry,
+        open_display: XOpenDisplay,
+        close_display: XCloseDisplay,
+        #[allow(dead_code)]
+        // Test-parent creation uses this; production embedding receives a parent.
+        default_root_window: XDefaultRootWindow,
+        create_simple_window: XCreateSimpleWindow,
+        map_window: XMapWindow,
+        resize_window: XResizeWindow,
+        destroy_window: XDestroyWindow,
+        flush: XFlush,
+        sync: XSync,
+    }
+
+    unsafe fn load_xlib() -> Option<Xlib> {
+        let library = unsafe { Library::new("libX11.so.6") }
+            .or_else(|_| unsafe { Library::new("libX11.so") })
+            .ok()?;
+        unsafe {
+            Some(Xlib {
+                open_display: *library.get::<XOpenDisplay>(b"XOpenDisplay\0").ok()?,
+                close_display: *library.get::<XCloseDisplay>(b"XCloseDisplay\0").ok()?,
+                default_root_window: *library
+                    .get::<XDefaultRootWindow>(b"XDefaultRootWindow\0")
+                    .ok()?,
+                create_simple_window: *library
+                    .get::<XCreateSimpleWindow>(b"XCreateSimpleWindow\0")
+                    .ok()?,
+                map_window: *library.get::<XMapWindow>(b"XMapWindow\0").ok()?,
+                resize_window: *library.get::<XResizeWindow>(b"XResizeWindow\0").ok()?,
+                destroy_window: *library.get::<XDestroyWindow>(b"XDestroyWindow\0").ok()?,
+                flush: *library.get::<XFlush>(b"XFlush\0").ok()?,
+                sync: *library.get::<XSync>(b"XSync\0").ok()?,
+                #[cfg(test)]
+                query_tree: *library.get::<XQueryTree>(b"XQueryTree\0").ok()?,
+                #[cfg(test)]
+                free: *library.get::<XFree>(b"XFree\0").ok()?,
+                #[cfg(test)]
+                get_geometry: *library.get::<XGetGeometry>(b"XGetGeometry\0").ok()?,
+                _library: library,
+            })
+        }
+    }
+
+    fn xlib() -> Option<&'static Xlib> {
+        static XLIB: OnceLock<Option<Xlib>> = OnceLock::new();
+        XLIB.get_or_init(|| unsafe { load_xlib() }).as_ref()
+    }
+
+    fn x11_serial() -> MutexGuard<'static, ()> {
+        static X11_SERIAL: Mutex<()> = Mutex::new(());
+        X11_SERIAL.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    fn valid_size(width: u32, height: u32) -> bool {
+        [width, height]
+            .into_iter()
+            .all(|value| (1..=65535).contains(&value))
+    }
+
+    pub(crate) struct NativeWindow {
+        display: Display,
+        window: Xid,
+    }
+
+    impl NativeWindow {
+        fn create(parent: Xid, width: u32, height: u32) -> Option<Self> {
+            if parent == 0 || !valid_size(width, height) {
+                return None;
+            }
+            let x = xlib()?;
+            let _serial = x11_serial();
+            unsafe {
+                let display = (x.open_display)(std::ptr::null());
+                if display.is_null() {
+                    return None;
+                }
+                let window = (x.create_simple_window)(
+                    display,
+                    parent,
+                    0,
+                    0,
+                    width,
+                    height,
+                    0,
+                    0,
+                    0x0018_2028,
+                );
+                if window == 0 {
+                    (x.close_display)(display);
+                    return None;
+                }
+                if (x.map_window)(display, window) == 0 {
+                    (x.destroy_window)(display, window);
+                    (x.close_display)(display);
+                    return None;
+                }
+                (x.sync)(display, 0);
+                Some(Self { display, window })
+            }
+        }
+
+        pub(crate) fn runtime_available() -> bool {
+            xlib().is_some()
+        }
+
+        pub(crate) fn create_child(parent: *mut c_void, width: u32, height: u32) -> Option<Self> {
+            Self::create(parent as Xid, width, height)
+        }
+
+        #[cfg(test)]
+        pub(crate) fn create_test_parent(width: u32, height: u32) -> Option<Self> {
+            if std::env::var_os("DISPLAY").is_none() || !valid_size(width, height) {
+                return None;
+            }
+            let x = xlib()?;
+            let _serial = x11_serial();
+            unsafe {
+                let display = (x.open_display)(std::ptr::null());
+                if display.is_null() {
+                    return None;
+                }
+                let parent = (x.create_simple_window)(
+                    display,
+                    (x.default_root_window)(display),
+                    16,
+                    16,
+                    width,
+                    height,
+                    0,
+                    0,
+                    0x0000_0000,
+                );
+                if parent == 0 {
+                    (x.close_display)(display);
+                    return None;
+                }
+                if (x.map_window)(display, parent) == 0 {
+                    (x.destroy_window)(display, parent);
+                    (x.close_display)(display);
+                    return None;
+                }
+                (x.sync)(display, 0);
+                Some(Self {
+                    display,
+                    window: parent,
+                })
+            }
+        }
+
+        #[cfg(test)]
+        pub(crate) fn handle(&self) -> usize {
+            self.window as usize
+        }
+
+        #[cfg(test)]
+        pub(crate) fn child_size(&self, child: usize) -> Option<(u32, u32)> {
+            let x = xlib()?;
+            let _serial = x11_serial();
+            unsafe {
+                let mut root = 0;
+                let mut x_position = 0;
+                let mut y_position = 0;
+                let mut width = 0;
+                let mut height = 0;
+                let mut border = 0;
+                let mut depth = 0;
+                ((x.get_geometry)(
+                    self.display,
+                    child as Xid,
+                    &mut root,
+                    &mut x_position,
+                    &mut y_position,
+                    &mut width,
+                    &mut height,
+                    &mut border,
+                    &mut depth,
+                ) != 0)
+                    .then_some((width, height))
+            }
+        }
+
+        #[cfg(test)]
+        pub(crate) fn has_child(&self, child: usize) -> bool {
+            let Some(x) = xlib() else { return false };
+            let _serial = x11_serial();
+            unsafe {
+                let mut root = 0;
+                let mut parent = 0;
+                let mut children = std::ptr::null_mut();
+                let mut count = 0;
+                if (x.query_tree)(
+                    self.display,
+                    self.window,
+                    &mut root,
+                    &mut parent,
+                    &mut children,
+                    &mut count,
+                ) == 0
+                {
+                    return false;
+                }
+                let found = !children.is_null()
+                    && std::slice::from_raw_parts(children, count as usize)
+                        .contains(&(child as Xid));
+                if !children.is_null() {
+                    (x.free)(children.cast());
+                }
+                found
+            }
+        }
+
+        pub(crate) fn resize(&self, width: u32, height: u32) {
+            let Some(x) = xlib() else { return };
+            let _serial = x11_serial();
+            if valid_size(width, height) {
+                unsafe {
+                    (x.resize_window)(self.display, self.window, width, height);
+                    (x.flush)(self.display);
+                }
+            }
+        }
+    }
+
+    impl Drop for NativeWindow {
+        fn drop(&mut self) {
+            let Some(x) = xlib() else { return };
+            let _serial = x11_serial();
+            unsafe {
+                (x.destroy_window)(self.display, self.window);
+                (x.close_display)(self.display);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    pub(crate) struct NativeWindow;
+
+    impl NativeWindow {
+        pub(crate) fn runtime_available() -> bool {
+            false
+        }
+
+        pub(crate) fn create_child(_: *mut std::ffi::c_void, _: u32, _: u32) -> Option<Self> {
+            None
+        }
+
+        #[cfg(test)]
+        pub(crate) fn create_test_parent(_: u32, _: u32) -> Option<Self> {
+            None
+        }
+
+        #[cfg(test)]
+        pub(crate) fn handle(&self) -> usize {
+            0
+        }
+
+        #[cfg(test)]
+        pub(crate) fn child_size(&self, _: usize) -> Option<(u32, u32)> {
+            None
+        }
+
+        #[cfg(test)]
+        pub(crate) fn has_child(&self, _: usize) -> bool {
+            false
+        }
+
+        pub(crate) fn resize(&self, _: u32, _: u32) {}
+    }
+}
