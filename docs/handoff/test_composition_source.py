@@ -45,7 +45,30 @@ def main():
     ]
     for name, source, expected in cases:
         expect(name, module.opens_selected_checkpoint(source) is expected)
-    print("composition-source helper fixtures: 24 passed")
+
+    portable = 'fn documents_dir() -> Option<PathBuf> { directories::UserDirs::new().and_then(|dirs| dirs.document_dir().map(PathBuf::from)) }'
+    phantom = 'fn documents_dir() -> Option<PathBuf> { directories::UserDirs::new().and_then(|dirs| dirs.document_dir().map(PathBuf::from)).or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Documents"))) }'
+    expect("portable-documents-shape-accepted", module.portable_documents_shape(portable))
+    expect("phantom-userprofile-fallback-rejected", not module.portable_documents_shape(phantom))
+    expect("missing-platform-documents-rejected", not module.portable_documents_shape('fn documents_dir() -> Option<PathBuf> { None }'))
+
+    preparation = """fn prepare_project_home(home: &Path) -> Result<(), String> {
+        std::fs::create_dir_all(home).map_err(|e| format!("New project: cannot create the project home {}: {e} — free the path or fix its permissions, then try again", home.display()))
+    }
+    pub fn save_dialog(s: &mut Studio, tx: &mut Tx, new: bool) {
+        if new && let Err(msg) = prepare_project_home(&crate::projects_dir()) {
+            s.notice = msg;
+            return;
+        }
+    }
+    #[cfg(test)]
+    mod tests {}
+    """
+    expect("successor-preparation-shape-accepted", module.successor_preparation_shape(preparation))
+    expect("successor-missing-retry-guidance-rejected", not module.successor_preparation_shape(preparation.replace(" — free the path or fix its permissions, then try again", "")))
+    expect("bounded-welcome-notice-shape", module.bounded_welcome_notice_shape('fn wrap_notice(){} el().key("welcome-notice")'))
+    expect("unbounded-welcome-notice-rejected", not module.bounded_welcome_notice_shape('el().key("welcome-notice")'))
+    print("composition-source helper fixtures: 32 passed")
     return 0
 
 

@@ -61,6 +61,44 @@ def method_region(source, marker):
     return source[start:] if end < 0 else source[start:end + len("\n    }\n")]
 
 
+def function_region(source, marker):
+    start = source.find(marker)
+    if start < 0:
+        return ""
+    brace = source.find("{", start)
+    if brace < 0:
+        return ""
+    depth = 0
+    for pos in range(brace, len(source)):
+        if source[pos] == "{":
+            depth += 1
+        elif source[pos] == "}":
+            depth -= 1
+            if depth == 0:
+                return source[start:pos + 1]
+    return source[start:]
+
+
+def portable_documents_shape(studio):
+    region = function_region(studio, "fn documents_dir()")
+    return bool(region) and "directories::UserDirs::new()" in region and "document_dir()" in region \
+        and 'std::env::var_os("USERPROFILE")' not in region and 'std::env::var_os("HOME")' not in region \
+        and ".or_else" not in region
+
+
+def successor_preparation_shape(session):
+    helper = function_region(session, "fn prepare_project_home")
+    if not helper or "create_dir_all" not in helper or "cannot create the project home" not in helper \
+            or "free the path or fix its permissions, then try again" not in helper:
+        return False
+    production = session.split("#[cfg(test)]", 1)[0]
+    return "prepare_project_home(&crate::projects_dir())" in production and "s.notice = msg;" in production
+
+
+def bounded_welcome_notice_shape(welcome):
+    return "fn wrap_notice" in welcome and 'key("welcome-notice")' in welcome
+
+
 def opens_selected_checkpoint(content):
     if content is None:
         return False
@@ -419,6 +457,8 @@ def main():
     mixer = git_file(args.repo_root, candidate, "experimental/rune/src/bin/mixer.rs")
     welcome = git_file(args.repo_root, candidate, "experimental/rune/src/studio/welcome.rs")
     controller_recovery = git_file(args.repo_root, candidate, "experimental/rune/src/controller/recovery.rs")
+    rune_manifest = git_file(args.repo_root, candidate, "experimental/rune/Cargo.toml")
+    rune_lock = git_file(args.repo_root, candidate, "experimental/rune/Cargo.lock")
     for name, content in (("session", session), ("studio", studio), ("audio", audio), ("score", score), ("layout", layout), ("menus", menus), ("mixer", mixer), ("welcome", welcome)):
         ok &= add(checks, f"source-file-{name}", content is not None, f"{name} source file is readable at candidate")
 
@@ -439,6 +479,16 @@ def main():
                   f"session records recents in {recents_sites} verified Save As success paths")
         ok &= add(checks, "template-location-dialog-effect", "fn dialog_directory(new: bool" in session,
                   "template-location dialog directory correction is present")
+    if expected_template and expected_template != EXPECTED_INPUTS["template-location"]:
+        successor_effects = (studio is not None and session is not None and welcome is not None
+                             and rune_manifest is not None and rune_lock is not None
+                             and portable_documents_shape(studio)
+                             and successor_preparation_shape(session)
+                             and bounded_welcome_notice_shape(welcome)
+                             and 'directories = "=6.0.0"' in rune_manifest
+                             and 'name = "directories"' in rune_lock)
+        ok &= add(checks, "template-location-successor-effects", successor_effects,
+                  "portable platform Documents resolution without phantom USERPROFILE/HOME fallback, owner-required visible retry guidance/precreation, bounded Welcome notice wrap, and exact directories dependency/lock effects are present")
     if studio is not None:
         ok &= add(checks, "usability-recovery-invalidation-effect", 'invalidate_memos_by_prefix("welcome-screen")' in studio,
                   "Usability recovery scan invalidates the memoized welcome screen")

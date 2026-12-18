@@ -65,7 +65,7 @@ def valid_manifest():
             "lockfiles_changed": False,
             "dependency_manifests_changed": False,
             "product_code_changed": True,
-            "conflict_resolutions": [],
+            "conflict_resolutions": [{"path": "experimental/rune/src/studio/welcome.rs", "resolution": "manual union retaining R4 recovery helpers and template wrap_notice", "evidence": "integrator exact conflict review"}],
             "extra_files": [],
             "overlay_witness": {
                 "checker": "docs/handoff/check_091_overlay.py",
@@ -385,6 +385,23 @@ def main():
         ])
         expect("accepted-menu-hint-pin-allowed", result.returncode == 0 and report.get("ok"), result.stdout + result.stderr)
 
+
+        invalid = valid_manifest()
+        invalid["inputs"][4]["revision"] = "3333333333333333333333333333333333333333"
+        invalid["inputs"][4]["tree"] = "4444444444444444444444444444444444444444"
+        invalid["composition"]["overlay_witness"]["checker_revision"] = "23ca8cd44ab9edddb1097e459dcffd70b8cd0532"
+        invalid["composition"]["overlay_witness"]["command"] = (
+            f"python3 -B docs/handoff/check_091_overlay.py {ZERO40} {ONE40} --r4-inputs "
+            "--location-successor 3333333333333333333333333333333333333333 4444444444444444444444444444444444444444"
+        )
+        invalid["composition"]["conflict_resolutions"] = []
+        result, report = run(invalid, tmp, "missing-welcome-conflict", [
+            "--expected-template-location-input", "3333333333333333333333333333333333333333",
+            "--expected-template-location-tree", "4444444444444444444444444444444444444444",
+        ])
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("missing-welcome-conflict-rejected", result.returncode == 1 and "welcome-manual-conflict-resolution" in failed, result.stdout + result.stderr)
+
         valid = valid_manifest()
         result, report = run(valid, tmp, "stale-usability-pin", ["--expected-usability-input", "3333333333333333333333333333333333333333"])
         failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
@@ -396,7 +413,7 @@ def main():
         expect("substituted-artifact-sha-rejected", result.returncode == 1 and "artifact-sha256-match" in failed, result.stdout + result.stderr)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("composition-manifest fixtures: 35 passed")
+    print("composition-manifest fixtures: 36 passed")
     return 0
 
 
