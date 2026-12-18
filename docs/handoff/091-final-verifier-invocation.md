@@ -89,6 +89,19 @@ python3 -B docs/handoff/check_artifact_transfer.py <TRANSFER_EVIDENCE_JSON> \
   --json <OUT>/artifact-transfer-check.json
 ```
 
+Also require the complete ordered receiver log against the actual local final ZIP bytes. This binds receiver, actual content, expected source tree and all eight receipt stages through ACCEPTED:
+
+```bash
+python3 -B docs/handoff/check_private_receipt.py <PRIVATE_RECEIPT_JSON> \
+  --local <FINAL_ZIP> \
+  --expected-receiver '<RECEIVER_IDENTITY>' \
+  --expected-revision <FINAL_COMMIT> \
+  --expected-tree <FINAL_TREE> \
+  --expected-sha256 <FINAL_ZIP_SHA256> \
+  --expected-bytes <FINAL_ZIP_BYTES> \
+  --require-complete
+```
+
 ## 5. Consolidated final artifact verification
 
 Use Python 3.12+ because smoke/compatibility execute packaged CLIs:
