@@ -113,8 +113,9 @@ impl<'a> Knob<'a> {
     }
     /// Applied normalized low, base and high, independent of a pending edit.
     pub fn travel(mut self, range: Option<[f32; 3]>) -> Self {
-        self.travel =
-            range.filter(|&[lo, base, hi]| 0. <= lo && lo <= base && base <= hi && hi <= 1.);
+        self.travel = range.filter(|&[lo, base, hi]| {
+            0. <= lo && lo <= hi && hi <= 1. && (0. ..=1.).contains(&base)
+        });
         self
     }
     /// Default value (reset target).
@@ -175,8 +176,12 @@ impl<'a> Knob<'a> {
 const START: f32 = std::f32::consts::PI * 0.75;
 const SWEEP: f32 = std::f32::consts::PI * 1.5;
 
+pub(crate) fn fixed_travel_position(lo: f64, base: f64, hi: f64) -> Option<f64> {
+    ((hi - lo).abs() <= f64::EPSILON && (lo - base).abs() > f64::EPSILON).then_some(lo)
+}
+
 /// A narrow outer travel arc; the dot is the exact pre-modulation base,
-/// even when automation moves it away from the manual knob's position.
+/// even when modulation travel does not straddle it.
 pub(crate) fn paint_range(ui: &Ui, center: Pos2, diameter: f32, [lo, base, hi]: [f32; 3]) {
     let point = |v| center + Vec2::angled(START + SWEEP * v) * (diameter * 0.5 + 1.5);
     if hi > lo {
@@ -187,6 +192,12 @@ pub(crate) fn paint_range(ui: &Ui, center: Pos2, diameter: f32, [lo, base, hi]: 
             points,
             Stroke::new(1.5, theme::signal::AQUA),
         ));
+    } else if let Some(fixed) = fixed_travel_position(lo.into(), base.into(), hi.into()) {
+        ui.painter().circle_stroke(
+            point(fixed as f32),
+            2.6,
+            Stroke::new(1.5, theme::signal::AQUA),
+        );
     }
     ui.painter().circle_filled(point(base), 1.8, TEXT);
 }
@@ -435,6 +446,23 @@ mod ergonomics {
     fn fine_drag_is_one_tenth() {
         assert_eq!(drag_step(-50., 2., false), 0.5);
         assert_eq!(drag_step(50., 2., true), -0.05);
+    }
+
+    #[test]
+    fn degenerate_travel_marks_fixed_position_only_when_it_differs_from_base() {
+        assert_eq!(fixed_travel_position(0.6, 0.5, 0.6), Some(0.6));
+        assert_eq!(fixed_travel_position(0.2, 0.5, 0.8), None);
+        assert_eq!(fixed_travel_position(0.5, 0.5, 0.5), None);
+    }
+
+    #[test]
+    fn travel_base_need_not_sit_inside_the_modulation_span() {
+        let mut value = 0.5;
+        let knob = Knob::new(&mut value, 0. ..=1., "Cutoff").travel(Some([0.6, 0.5, 0.6]));
+        assert_eq!(knob.travel, Some([0.6, 0.5, 0.6]));
+        let mut value = 0.5;
+        let knob = Knob::new(&mut value, 0. ..=1., "Cutoff").travel(Some([0.2, 0.5, 0.1]));
+        assert_eq!(knob.travel, None);
     }
     #[test]
     fn double_click_resets_to_declared_default() {

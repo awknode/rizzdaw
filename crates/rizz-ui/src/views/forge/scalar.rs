@@ -5,6 +5,7 @@ use crate::vm::forge::{
     control::{self, Gesture, Role, ScalarControl},
     modulation::ModulationTravel,
 };
+use crate::widgets::knob::fixed_travel_position;
 use egui::{DragValue, Event, EventFilter, Key, PointerButton, Response, Slider, Ui, pos2};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -208,6 +209,12 @@ pub fn scalar_slider_with_travel(
             painter.line_segment(
                 [pos2(x(travel.low), y), pos2(x(travel.high), y)],
                 egui::Stroke::new(3., crate::theme::signal::LILAC.gamma_multiply(0.62)),
+            );
+        } else if let Some(fixed) = fixed_travel_position(travel.low, travel.base, travel.high) {
+            painter.circle_stroke(
+                pos2(x(fixed), y),
+                3.2,
+                egui::Stroke::new(1.5, crate::theme::signal::LILAC.gamma_multiply(0.82)),
             );
         }
         painter.circle_filled(pos2(x(travel.base), y), 2.2, egui::Color32::WHITE);
