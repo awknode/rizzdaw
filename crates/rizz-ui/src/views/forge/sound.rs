@@ -284,6 +284,20 @@ impl Editor {
                             self.control_sized(ui, d, &key(k), label, 60.);
                         }
                     });
+                    ui.horizontal_wrapped(|ui| {
+                        for suffix in [
+                            "pos",
+                            "warp.amount",
+                            "level",
+                            "detune",
+                            "curve",
+                            "spread",
+                            "blend",
+                            "random",
+                        ] {
+                            destination_feedback(ui, d, &key(suffix));
+                        }
+                    });
                 } else {
                     ui.horizontal_wrapped(|ui| {
                         self.control(ui, d, &key("mode"), "Response");
@@ -303,6 +317,11 @@ impl Editor {
                             ("vowel", "Vowel"),
                         ] {
                             self.control(ui, d, &key(k), label);
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        for suffix in ["cutoff", "resonance", "drive", "vowel"] {
+                            destination_feedback(ui, d, &key(suffix));
                         }
                     });
                 }

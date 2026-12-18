@@ -714,6 +714,49 @@ fn instrument_overview_modulation_card_is_visible_and_navigates() {
 }
 
 #[test]
+fn detailed_sound_pages_show_contextual_destination_feedback() {
+    let factory = rizz_dsp::forge::presets::find("Deep Diction").unwrap();
+    for (page, feedback) in [
+        (Page::Oscillators, "osc1.pos ← lfo1 depth 0.24"),
+        (Page::Filter, "filter1.cutoff ← lfo1 depth 0.27"),
+    ] {
+        let draft = Draft::new(
+            Target {
+                track: TrackId::new(),
+                slot: DeviceId::new(),
+                revision: 1,
+            },
+            serde_json::from_str(&factory.patch_json()).unwrap(),
+        )
+        .unwrap();
+        let mut h = Harness::builder()
+            .with_size(vec2(1280., 720.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, (e, d): &mut (Editor, Draft)| {
+                    e.show(ui, d, Inputs::default());
+                },
+                (
+                    Editor {
+                        page,
+                        ..Editor::default()
+                    },
+                    draft,
+                ),
+            );
+        h.run_steps(4);
+        assert!(
+            h.query_all_by_label_contains(feedback).count() > 0,
+            "missing {feedback}"
+        );
+        if page == Page::Oscillators {
+            let voice = h.get_by_label("Voice mode · mode").rect();
+            assert!(voice.bottom() <= 720., "voice routing clipped: {voice:?}");
+        }
+    }
+}
+
+#[test]
 fn wide_oscillator_page_keeps_scalar_row_and_voice_routing_in_initial_viewport() {
     let mut h = Harness::builder()
         .with_size(vec2(1280., 720.))
