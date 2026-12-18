@@ -186,14 +186,18 @@ closed:
   native-view evidence is incomplete. REAPER Linux floating-editor geometry is
   validated at 1.0x and 1.25x, but that is not visual editing evidence. The X11
   shell intentionally does not capture platform keyboard/button input or assign
-  itself focus because VST3 editor input must remain host-mediated; physical
+  itself focus because VST3 editor input must remain host-mediated. Physical
   REAPER input did not reach the minimal shell through host `IPlugView`
   callbacks. Supplemental REAPER 7.86 Linux probes that enabled the documented
   `want_all_kb` keyboard-routing setting and separately sent an explicit
   XEmbed `XEMBED_REQUEST_FOCUS` client message also produced no parameter
-  movement, so real-host interactive editor input, simultaneous visual
-  gestures and editor-gesture versus host-automation cancellation remain
-  unevidenced even though the adapter-level race probes are covered in-process.
+  movement. Carla Linux does deliver host-mediated wheel input: the interactive
+  harness observes exact canonical `osc1.pos` movement in Carla-saved VST3
+  state after synthetic X11 wheel events. Carla/JUCE still does not deliver the
+  probed Up arrow as a host `IPlugView` keyboard callback, so real-host
+  interactive keyboard input, simultaneous visual gestures and editor-gesture
+  versus host-automation cancellation remain unevidenced even though the
+  adapter-level race probes are covered in-process.
 - Factory-program automation exposure is withdrawn: direct/manual program
   selection, stable IDs, program-list exchange and state recall remain
   validated, but the factory-program parameter is not host-automatable. Old

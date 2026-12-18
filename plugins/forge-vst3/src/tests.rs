@@ -4148,6 +4148,112 @@ fn carla_single_smoke() -> &'static (serde_json::Value, bool, String) {
 }
 
 #[cfg(target_os = "linux")]
+fn run_carla_editor_input_validation() -> (serde_json::Value, bool, String) {
+    let Some(exe) = std::env::var_os("FORGE_CARLA_SINGLE") else {
+        return (
+            serde_json::json!({
+                "status": "not_run",
+                "classification": "filtered/not_run",
+                "reason": "FORGE_CARLA_SINGLE is not set"
+            }),
+            false,
+            "FORGE_CARLA_SINGLE is not set".into(),
+        );
+    };
+    if std::env::var_os("FORGE_CARLA_EDITOR_INPUT").is_none() {
+        return (
+            serde_json::json!({
+                "status": "not_run",
+                "classification": "filtered/not_run",
+                "reason": "FORGE_CARLA_EDITOR_INPUT is not set"
+            }),
+            false,
+            "FORGE_CARLA_EDITOR_INPUT is not set".into(),
+        );
+    }
+    let (bundle, _binary, binary_bytes) = carla_bundle();
+    let output_dir = nested_cargo_target_dir().join("carla");
+    std::fs::create_dir_all(&output_dir).unwrap();
+    let output_file = output_dir.join("forge-carla-editor-input.json");
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("scripts")
+        .join("carla-editor-input.py");
+    let output = std::process::Command::new("python3")
+        .arg(script)
+        .arg("--carla")
+        .arg(&exe)
+        .arg("--bundle")
+        .arg(&bundle)
+        .arg("--output")
+        .arg(&output_file)
+        .output()
+        .expect("run Carla interactive editor-input harness");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let report_bytes = std::fs::read(&output_file).unwrap_or_default();
+    let report_text = String::from_utf8_lossy(&report_bytes).into_owned();
+    let mut evidence: serde_json::Value =
+        serde_json::from_slice(&report_bytes).unwrap_or_else(|_| {
+            serde_json::json!({
+                "status": "failed",
+                "classification": "independently_observed_failure",
+                "failure": "Carla editor-input harness did not produce valid JSON"
+            })
+        });
+    let expected_sha256 = sha256_hex(&binary_bytes);
+    let reported_sha256 = evidence
+        .get("validated_binary_sha256")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let reported_len = evidence
+        .get("validated_binary_len")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    let exact_binary_bound =
+        reported_sha256 == expected_sha256 && reported_len == binary_bytes.len() as u64;
+    if let Some(object) = evidence.as_object_mut() {
+        object.insert(
+            "cargo_selected_binary_sha256".into(),
+            serde_json::Value::String(expected_sha256),
+        );
+        object.insert(
+            "cargo_selected_binary_fnv1a64".into(),
+            serde_json::Value::String(byte_fingerprint(&binary_bytes)),
+        );
+        object.insert(
+            "exact_binary_bound".into(),
+            serde_json::Value::Bool(exact_binary_bound),
+        );
+        object.insert(
+            "report_file".into(),
+            serde_json::Value::String(output_file.to_string_lossy().into_owned()),
+        );
+    }
+    let passed = output.status.success()
+        && evidence.get("status").and_then(serde_json::Value::as_str) == Some("passed")
+        && exact_binary_bound;
+    (
+        evidence,
+        passed,
+        format!(
+            "stdout:
+{stdout}
+stderr:
+{stderr}
+report:
+{report_text}"
+        ),
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn carla_editor_input_validation() -> &'static (serde_json::Value, bool, String) {
+    static EVIDENCE: std::sync::OnceLock<(serde_json::Value, bool, String)> =
+        std::sync::OnceLock::new();
+    EVIDENCE.get_or_init(run_carla_editor_input_validation)
+}
+
+#[cfg(target_os = "linux")]
 fn run_reaper_daw_smoke() -> (serde_json::Value, bool, String) {
     let Some(exe) = std::env::var_os("FORGE_REAPER") else {
         return (
@@ -4267,6 +4373,25 @@ fn external_carla_single_smoke_when_configured() {
     assert!(
         passed,
         "Carla single-plugin smoke failed
+evidence:
+{evidence:#}
+{output}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn external_carla_editor_input_when_configured() {
+    let (evidence, passed, output) = carla_editor_input_validation();
+    if evidence["status"] == "not_run" {
+        eprintln!(
+            "skipping Carla editor input: FORGE_CARLA_SINGLE or FORGE_CARLA_EDITOR_INPUT is not set"
+        );
+        return;
+    }
+    assert!(
+        passed,
+        "Carla interactive editor-input validation failed
 evidence:
 {evidence:#}
 {output}"
@@ -5703,6 +5828,8 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
     #[cfg(target_os = "linux")]
     let carla_single = carla_single_smoke().0.clone();
     #[cfg(target_os = "linux")]
+    let carla_editor_input = carla_editor_input_validation().0.clone();
+    #[cfg(target_os = "linux")]
     let reaper_daw = reaper_daw_smoke().0.clone();
     #[cfg(not(target_os = "linux"))]
     let steinberg_validator = serde_json::json!({
@@ -5721,6 +5848,12 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         "status": "not_run",
         "classification": "filtered/not_run",
         "reason": "external Carla harness is currently implemented for Linux only"
+    });
+    #[cfg(not(target_os = "linux"))]
+    let carla_editor_input = serde_json::json!({
+        "status": "not_run",
+        "classification": "filtered/not_run",
+        "reason": "interactive Carla X11 harness is currently implemented for Linux only"
     });
     #[cfg(not(target_os = "linux"))]
     let reaper_daw = serde_json::json!({
@@ -5863,6 +5996,7 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "steinberg_vst3_validator": steinberg_validator,
             "carla_discovery": carla_discovery,
             "carla_single_smoke": carla_single,
+            "carla_editor_input": carla_editor_input,
             "reaper_daw_smoke": reaper_daw
         },
         "performance_measurements": performance_measurements,

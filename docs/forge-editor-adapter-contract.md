@@ -410,8 +410,9 @@ named host on each supported OS.
 
 - Production `IPlugView` exposure now provides the minimal native shell
   described above, including VST3 content-scale negotiation against the shared
-  logical embedding contract. Wayland, macOS `NSView`, host focus/keyboard
-  traversal, clipping and final visual content remain open.
+  logical embedding contract. Carla Linux host-mediated wheel input is covered
+  by the interactive `.carxs` state harness. Wayland, macOS `NSView`, host
+  keyboard delivery/traversal, clipping and final visual content remain open.
 - The production headless adapter consumes `rizz-vm` `ScalarTransaction`
   directly from the pinned Interface VM tree. Its normal dependency chain
   introduces no GUI framework, Rune, egui or desktop application dependency.
