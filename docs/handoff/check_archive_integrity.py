@@ -39,7 +39,7 @@ def add(checks, code, passed, detail):
 
 
 def raw_central_entries(path):
-    """Return raw central-directory names before zipfile platform normalization."""
+    """Return raw central/local names before zipfile platform normalization."""
     with zipfile.ZipFile(path) as archive:
         expected = len(archive.infolist())
         start_dir = archive.start_dir
@@ -52,6 +52,7 @@ def raw_central_entries(path):
                 raise ValueError("central directory does not match ZIP entry metadata")
             flags = struct.unpack_from("<H", header, 8)[0]
             name_len, extra_len, comment_len = struct.unpack_from("<HHH", header, 28)
+            local_offset = struct.unpack_from("<I", header, 42)[0]
             raw_name = handle.read(name_len)
             if len(raw_name) != name_len:
                 raise ValueError("truncated central-directory file name")
@@ -64,12 +65,27 @@ def raw_central_entries(path):
                 "raw_name": raw_name,
                 "name": raw_name.decode(encoding, errors="replace"),
                 "extra": extra,
+                "local_offset": local_offset,
             })
+        for entry in entries:
+            handle.seek(entry["local_offset"])
+            local = handle.read(30)
+            if len(local) != 30 or local[:4] != b"PK\x03\x04":
+                raise ValueError("local header does not match central-directory metadata")
+            local_flags = struct.unpack_from("<H", local, 6)[0]
+            local_name_len, local_extra_len = struct.unpack_from("<HH", local, 26)
+            local_raw_name = handle.read(local_name_len)
+            local_extra = handle.read(local_extra_len)
+            if len(local_raw_name) != local_name_len or len(local_extra) != local_extra_len:
+                raise ValueError("truncated local header name or extra field")
+            local_encoding = "utf-8" if local_flags & 0x800 else "cp437"
+            entry["local_raw_name"] = local_raw_name
+            entry["local_name"] = local_raw_name.decode(local_encoding, errors="replace")
+            entry["local_extra"] = local_extra
     return entries
 
 
-def unicode_path_metadata(entry):
-    extra = entry["extra"]
+def unicode_path_metadata(raw_name, extra):
     position = 0
     result = {"name": None, "error": None}
     while position + 4 <= len(extra):
@@ -89,8 +105,8 @@ def unicode_path_metadata(entry):
             result["error"] = "malformed Unicode path extra field"
             continue
         expected_crc = struct.unpack_from("<I", data, 1)[0]
-        if expected_crc != zlib.crc32(entry["raw_name"]) & 0xffffffff:
-            result["error"] = "Unicode path extra-field CRC does not match the central-directory name"
+        if expected_crc != (zlib.crc32(raw_name) & 0xffffffff):
+            result["error"] = "Unicode path extra-field CRC does not match the corresponding header name"
             continue
         try:
             result["name"] = data[5:].decode("utf-8")
@@ -164,22 +180,34 @@ def main():
         nonempty = bool(entries)
         ok &= add(checks, "central-directory-nonempty", nonempty, f"{len(entries)} central-directory entries" if nonempty else "ZIP has no entries")
         unicode_errors = []
+        header_name_mismatches = []
         extraction_names = []
         unsafe = []
         for entry in raw_entries:
-            unicode_meta = unicode_path_metadata(entry)
-            entry["unicode_name"] = unicode_meta["name"]
-            entry["unicode_error"] = unicode_meta["error"]
-            if unicode_meta["error"]:
-                unicode_errors.append(f"{entry['name']} ({unicode_meta['error']})")
-            reason = unsafe_path(entry["name"])
-            if reason:
-                unsafe.append(f"{entry['name']} ({reason})")
-            if unicode_meta["name"] is not None:
-                unicode_reason = unsafe_path(unicode_meta["name"])
-                if unicode_reason:
-                    unsafe.append(f"{unicode_meta['name']} [Unicode path extra] ({unicode_reason})")
-            extraction_names.append(unicode_meta["name"] or entry["name"])
+            central_unicode = unicode_path_metadata(entry["raw_name"], entry["extra"])
+            local_unicode = unicode_path_metadata(entry["local_raw_name"], entry["local_extra"])
+            entry["unicode_name"] = central_unicode["name"]
+            entry["local_unicode_name"] = local_unicode["name"]
+            for label, meta in (("central", central_unicode), ("local", local_unicode)):
+                if meta["error"]:
+                    unicode_errors.append(f"{entry['name']} [{label}] ({meta['error']})")
+            if entry["raw_name"] != entry["local_raw_name"]:
+                header_name_mismatches.append(entry["name"])
+            if (central_unicode["name"] is not None and local_unicode["name"] is not None
+                    and central_unicode["name"] != local_unicode["name"]):
+                unicode_errors.append(f"{entry['name']} (central/local Unicode path mismatch)")
+            for label, candidate in (("central", entry["name"]), ("local", entry["local_name"]),
+                                     ("central Unicode path extra", central_unicode["name"]),
+                                     ("local Unicode path extra", local_unicode["name"])):
+                if candidate is None:
+                    continue
+                reason = unsafe_path(candidate)
+                if reason:
+                    suffix = "" if label in {"central", "local"} else f" [{label}]"
+                    unsafe.append(f"{candidate}{suffix} ({reason})")
+            extraction_names.append(central_unicode["name"] or local_unicode["name"] or entry["name"])
+        names_ok = not header_name_mismatches
+        ok &= add(checks, "local-central-name-consistency", names_ok, "local and central raw member names match" if names_ok else "local/central member-name mismatches: " + "; ".join(header_name_mismatches[:20]))
         unicode_ok = not unicode_errors
         ok &= add(checks, "unicode-path-metadata", unicode_ok, "Unicode path metadata is absent or valid UTF-8 with matching name CRCs" if unicode_ok else "invalid Unicode path metadata: " + "; ".join(unicode_errors[:20]))
         ok &= add(checks, "portable-safe-entry-paths", not unsafe, "all raw and Unicode-extra entry paths are portable relative paths" if not unsafe else "unsafe/non-portable raw entries: " + "; ".join(unsafe[:20]))
