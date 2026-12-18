@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
   "tool": "release-engineering-forge-abi-validation",
-  "generated_utc": "2026-12-18T09:33:18Z",
-  "source_revision": "47f0ad148c5bf0a6ca52f5c8991fbd3f6324ea4a",
-  "source_tree": "b2663604998018262a083372029105c6b6d88907",
-  "scope": "independent Linux ELF ABI, ABI negative-fixture and transferred-report semantic validation only; not Windows runtime, interactive host, display-scale, signing or RizzDAW release-gate evidence",
+  "generated_utc": "2026-12-18T10:00:28Z",
+  "source_revision": "fcefba490a86638879e070e526e2ac48f8c7d848",
+  "source_tree": "7d301357b078e5e47ae7503e896ed54a74ced048",
+  "scope": "independent Linux ELF ABI, ABI negative-fixture, stepped program-parameter regression and transferred-report semantic validation only; not acceptance of the automatable-program contract, Windows runtime, interactive host, display-scale, signing or RizzDAW release-gate evidence",
   "module": {
-    "bytes": 2925752,
-    "sha256": "96d113fa3e9a6aeb16fab3e2ca05e2ca9be98e46d40900fd57960e93724f49cf"
+    "bytes": 2925776,
+    "sha256": "f02f4fe117beb57a60a33fe0056d9a184bddd5fcc53c069873791e51b4185a3e"
   },
   "readelf": {
     "exports": [
@@ -30,23 +30,31 @@
     "exit_code": 0,
     "result": "1 passed; 0 failed; 90 filtered out"
   },
-  "delta_over_b33a077f": {
+  "program_parameter_fixture": {
+    "command": "cargo test --locked factory_program_parameter_and_unit_info_expose_canonical_presets -- --nocapture",
+    "exit_code": 0,
+    "result": "1 passed; 0 failed; 90 filtered out"
+  },
+  "delta_over_47f0ad14": {
     "files": [
+      "docs/forge-parameter-id-mapping.md",
       "docs/forge-plugin-integration.md",
       "plugins/forge-vst3/README.md",
       "plugins/forge-vst3/scripts/reaper-build-project.lua",
-      "plugins/forge-vst3/scripts/reaper-smoke.sh"
+      "plugins/forge-vst3/scripts/reaper-smoke.sh",
+      "plugins/forge-vst3/src/controller.rs",
+      "plugins/forge-vst3/src/tests.rs"
     ],
-    "production_rust_runtime_editor_changed": false
+    "production_change_summary": "factory program parameter adds kCanAutomate while retaining kIsList and kIsProgramChange"
   },
   "parity_report": {
-    "bytes": 229304,
-    "sha256": "e0500ce3c4c5c29794aea15f81fcdfa33e303a384744c2391f7552dc0b6fd679",
-    "source_commit": "47f0ad148c5bf0a6ca52f5c8991fbd3f6324ea4a",
+    "bytes": 231290,
+    "sha256": "a76bc360c15de050308c2171de63617eb16248255ba98c12e5909d492f2891d4",
+    "source_commit": "fcefba490a86638879e070e526e2ac48f8c7d848",
     "working_tree_dirty": false,
     "audio_comparison_count": 196,
     "performance_measurement_count": 33,
-    "runtime_fingerprint": "1d2db56ef5f24ff2",
+    "runtime_fingerprint": "d8d26ee07a4db5e6",
     "compatibility_results": {
       "actual_dynamic_shared_object": {
         "status": "compiled_coverage_present",
@@ -55,14 +63,14 @@
       "carla_discovery": {
         "status": "passed",
         "classification": "independently_observed_pass",
-        "validated_binary_len": 2925752,
-        "validated_binary_fnv1a64": "4b53d869e263de7a"
+        "validated_binary_len": 2925776,
+        "validated_binary_fnv1a64": "2cb0c9bf2f1cedcb"
       },
       "carla_single_smoke": {
         "status": "passed",
         "classification": "independently_observed_pass",
-        "validated_binary_len": 2925752,
-        "validated_binary_fnv1a64": "4b53d869e263de7a"
+        "validated_binary_len": 2925776,
+        "validated_binary_fnv1a64": "2cb0c9bf2f1cedcb"
       },
       "embedded_vst3_host_harness": {
         "status": "compiled_coverage_present",
@@ -71,20 +79,20 @@
       "independent_external_host": {
         "status": "passed",
         "classification": "independently_observed_pass",
-        "validated_binary_len": 2925752,
-        "validated_binary_fnv1a64": "4b53d869e263de7a"
+        "validated_binary_len": 2925776,
+        "validated_binary_fnv1a64": "2cb0c9bf2f1cedcb"
       },
       "pluginval": {
         "status": "passed",
         "classification": "independently_observed_pass",
-        "validated_binary_len": 2925752,
-        "validated_binary_fnv1a64": "4b53d869e263de7a"
+        "validated_binary_len": 2925776,
+        "validated_binary_fnv1a64": "2cb0c9bf2f1cedcb"
       },
       "reaper_daw_smoke": {
         "status": "passed",
         "classification": "independently_observed_pass",
-        "validated_binary_len": 2925752,
-        "validated_binary_fnv1a64": "4b53d869e263de7a"
+        "validated_binary_len": 2925776,
+        "validated_binary_fnv1a64": "2cb0c9bf2f1cedcb"
       },
       "rizzdaw_native_vst3_host": {
         "status": "compiled_coverage_present",
@@ -93,8 +101,8 @@
       "steinberg_vst3_validator": {
         "status": "passed",
         "classification": "independently_observed_pass",
-        "validated_binary_len": 2925752,
-        "validated_binary_fnv1a64": "4b53d869e263de7a"
+        "validated_binary_len": 2925776,
+        "validated_binary_fnv1a64": "2cb0c9bf2f1cedcb"
       }
     },
     "independently_observed_exact_binary_hosts": [
@@ -107,12 +115,33 @@
     ],
     "exact_binary_host_execution_rows_present": true
   },
-  "reaper_restoration": {
+  "reaper_evidence": {
     "status": "passed",
     "exact_vs_legacy_pcm_byte_differences": 0,
-    "exact_vs_default_pcm_byte_differences": 190412,
+    "exact_vs_default_pcm_byte_differences": 191210,
     "host_program_vs_exact_rain_pcm_byte_differences": 0,
-    "host_program_vs_default_pcm_byte_differences": 186788,
+    "host_program_vs_default_pcm_byte_differences": 187458,
+    "program_automation_vs_exact_rain_pcm_byte_differences": 0,
+    "program_automation_vs_default_pcm_byte_differences": 187458,
+    "program_envelope": {
+      "initial_selects_rain_chain": true,
+      "initial_values": [
+        0.62992126,
+        0.62992126
+      ],
+      "point_count": 2,
+      "points": [
+        {
+          "time": -1.0,
+          "value": 0.62992126
+        },
+        {
+          "time": 0.0,
+          "value": 0.62992126
+        }
+      ],
+      "present": true
+    },
     "checks": {
       "altered_nonzero": true,
       "altered_state_param": true,
@@ -134,12 +163,25 @@
       "legacy_state_nonzero": true,
       "legacy_state_omits_recipe_identity": true,
       "legacy_state_scalars": true,
+      "program_automation_differs_from_default": true,
+      "program_automation_envelope_persisted": true,
+      "program_automation_matches_exact_rain_render": true,
+      "program_automation_nonzero": true,
       "recipe_identity_serialized": true,
       "repeat_pcm_identical": true,
       "restored_states_differ_in_render": true,
       "stable_scalar_recall": true
     }
   },
+  "standalone_reaper_report": {
+    "bytes": 9091,
+    "sha256": "ac31443c47a5f1c10de9285e432d9e7fbd5f7a9e24472d2b15870eba701c10c8"
+  },
   "ok": true,
-  "errors": []
+  "errors": [],
+  "contract_acceptance": {
+    "automatable_program_contract_accepted": false,
+    "decision_owner": "Kyle Durepos",
+    "reason": "kCanAutomate exposure while program replacement is eventual/block-boundary ordered is an unresolved design question; offline exports may render initial audio before a worker-prepared replacement. This file validates exact packaging/ABI and transferred evidence only."
+  }
 }
