@@ -199,8 +199,16 @@ mod audition {
                 .native_instrument()
                 .ok_or("Missing native instrument")?
                 .clone();
-            slot.patch_json = serde_json::to_string(session.draft().patch())
-                .map_err(|e| format!("Encode edited patch: {e}"))?;
+            let preview = session.draft().preview();
+            if preview.target() != request.target {
+                return Err(format!("Preview target diverged for {name}"));
+            }
+            let preview_bytes = preview
+                .to_bounded_json()
+                .map_err(|e| format!("Encode bounded {name} preview: {e}"))?;
+            let preview_len = preview_bytes.len();
+            slot.patch_json = String::from_utf8(preview_bytes)
+                .map_err(|e| format!("Decode bounded {name} preview bytes: {e}"))?;
             let after_json = slot.patch_json.clone();
             let after_patch: Value = serde_json::from_str(&after_json)
                 .map_err(|e| format!("Decode edited patch: {e}"))?;
@@ -256,6 +264,10 @@ mod audition {
             println!(
                 "scenario={name} key={key} input={input:?} target={:?}",
                 request.target
+            );
+            println!(
+                "{name}.preview_revision={} {name}.preview_bytes={preview_len}",
+                preview.edit_revision()
             );
             println!("after={} {}", after_path.display(), after_stats);
             println!("{name}.mean_abs_left_difference={difference:.6}");
