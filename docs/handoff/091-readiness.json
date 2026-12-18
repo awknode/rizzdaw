@@ -1482,6 +1482,11 @@
           "label": "Replacement 14/14 notices-input verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+        },
+        {
+          "label": "offline exact v0.9.0 archive inspection",
+          "type": "repository",
+          "path": "docs/evidence/090-historical-archive-offline.json"
         }
       ]
     },

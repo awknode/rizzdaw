@@ -75,11 +75,12 @@
     "source": "cargo_about_generate"
   },
   "package_fixture_validation": {
+    "checker_fixtures": "synthetic forge-package fixtures: 10 passed",
     "cross_version_pairs": 176,
     "negative_cases": 15,
     "positive_cases": 352,
     "report": "docs/evidence/forge-package-check-92f1b631.json",
-    "report_sha256": "e92b0e4ecf6af516404b074706014306a5aec77c6f9a4079aa2ca45057b68afa",
+    "report_sha256": "41761355d67997cee0f02bd3790d2d4c22321345f103609460e53aa5d4da4269",
     "result": "18 passed, 0 failed",
     "scope": "standalone package manifest/module/notices/archive plus portable-state matrix counts, fixture file hashes, cross-version pair consistency, recipe identities and preset references"
   },
