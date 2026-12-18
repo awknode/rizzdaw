@@ -3,11 +3,11 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-18T01:07:26Z",
+    "generated_utc": "2026-12-18T03:23:21Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
-    "candidate_source_revision": "ade891149c697030cdfde09803f814e01df3aea9",
-    "candidate_tree": "0791f229611c7080d7b42bb38e301d26bf5cb711",
+    "candidate_source_revision": null,
+    "candidate_tree": null,
     "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
     "supported_operating_systems": [
       "Windows 10/11 x64 \u2014 intended packaged target, verification pending",
@@ -20,7 +20,11 @@
       "Linux x86-64 GNU for platform-independent release-engineering checks",
       "Python 3.12+ for smoke/compatibility checks"
     ],
-    "candidate_stage": "rc3-verified-input-rc4-final-pending"
+    "candidate_stage": "publication-hold-final-combined-rc4-pending",
+    "verified_rc3_base_revision": "ade891149c697030cdfde09803f814e01df3aea9",
+    "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
+    "usability_r2_input_revision": "2b926ee5f8699d7d42e6daf141820161f1634162",
+    "publication_hold": "active \u2014 no publication, tag or release until final combined RC4 source/tree/ZIP, exact artifact verification, R3 interactive acceptance, composition manifest, visual/hardware gates and owner authorization are complete"
   },
   "ownership": [
     {
@@ -312,51 +316,21 @@
     },
     {
       "id": "integration-candidate-091",
-      "title": "Corrected 0.9.1 Rune joint assembly respin candidate",
-      "status": "in_progress",
-      "owner": "Windows integrator",
+      "title": "RC3 corrected Rune joint assembly input \u2014 verified baseline, not final RC4",
+      "status": "passed",
+      "owner": "Windows integrator / source assembly",
       "branch_revision": "task/091-integration \u00b7 ade891149c697030cdfde09803f814e01df3aea9",
-      "include_decision": "Active candidate pin; full Windows gate, capture, packaging evidence and acceptance remain open",
+      "include_decision": "Use as verified RC3 base input only; do not ship as final because RC4 notice, usability and post-R2 integration remain open",
       "evidence": [
         {
-          "label": "candidate respin declaration",
+          "label": "Exact rc3 artifact verification assessment",
           "type": "reported",
-          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819802003"
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826478883"
         },
         {
-          "label": "Linux composition review",
-          "type": "reported",
-          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819845207"
-        },
-        {
-          "label": "15b7 coordination",
-          "type": "reported",
-          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091"
-        },
-        {
-          "label": "corrected assembly agreement",
-          "type": "reported",
-          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7820641904"
-        },
-        {
-          "label": "candidate assembly handoff",
-          "type": "reported",
-          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821235106"
-        },
-        {
-          "label": "candidate pin coordination",
-          "type": "reported",
-          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7821332280"
-        },
-        {
-          "label": "candidate respin coordination",
-          "type": "reported",
-          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7821763081"
-        },
-        {
-          "label": "Linux static respin composition review",
-          "type": "repository",
-          "path": "docs/evidence/091-candidate-ade891-composition-review.md"
+          "label": "RC3 owner decision ingest",
+          "type": "local",
+          "path": "docs/evidence/091-owner-release-decisions.json"
         }
       ]
     },
@@ -454,6 +428,111 @@
           "path": "docs/evidence/091-candidate-ade891-composition-review.md"
         }
       ]
+    },
+    {
+      "id": "rc4-notice-input",
+      "title": "Corrected RC4 notice/README packaging input",
+      "status": "in_progress",
+      "owner": "Windows integrator",
+      "branch_revision": "task/091-rc4 \u00b7 5d9d135c8208e25f34d82620c402f4c2a929adff",
+      "include_decision": "Valid notices/README payload input after POSIX replacement verification, but still notices-only and not combined with accepted usability/post-R2 inputs",
+      "evidence": [
+        {
+          "label": "RC4 packaging inspection",
+          "type": "local",
+          "path": "docs/evidence/091-rc4-5d9d-packaging-inspection.json"
+        },
+        {
+          "label": "POSIX replacement verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+        }
+      ]
+    },
+    {
+      "id": "usability-r2-input",
+      "title": "Corrected usability R2 input and exact evaluation artifact",
+      "status": "failed",
+      "owner": "Windows Verification Agent / Windows integrator",
+      "branch_revision": "task/091x-usability-sprint \u00b7 2b926ee5f8699d7d42e6daf141820161f1634162",
+      "include_decision": "Do not fold into RC4: six original defects fixed but recovery-card and Save-As-recents acceptance defects fail; evaluation evidence only",
+      "evidence": [
+        {
+          "label": "R2 final verification ingest",
+          "type": "local",
+          "path": "docs/evidence/091-usability-r2-final-verification.json"
+        },
+        {
+          "label": "QA R2 acceptance assessment",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828415614"
+        }
+      ]
+    },
+    {
+      "id": "usability-r3-input",
+      "title": "Usability R3 recovery/recents correction input",
+      "status": "in_progress",
+      "owner": "Windows integrator / Windows Verification Agent",
+      "branch_revision": "task/091x-recovery-recents \u00b7 344b566b6339cfd0cbb62a1b6538f52cf0aca3e4",
+      "include_decision": "Current candidate correction input over R2; requires exact artifact interactive verification before any RC4 fold decision",
+      "evidence": [
+        {
+          "label": "R3 replacement reconciliation",
+          "type": "local",
+          "path": "docs/evidence/091-rc4-replacement-r3-reconciliation.json"
+        },
+        {
+          "label": "R3 source review",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828878023"
+        }
+      ]
+    },
+    {
+      "id": "post-r2-audio-default-input",
+      "title": "Post-R2 silent-boot audio default correction",
+      "status": "pending",
+      "owner": "Windows integrator / owner",
+      "branch_revision": "task/091x-audio-default \u00b7 3e601ccdd32655072dbadeec56d13bb061024ccd",
+      "include_decision": "Owner-directed post-R2 input identified for possible combined RC4 composition after R3 acceptance; exact conflict resolution, composition manifest and evidence reuse/invalidation remain pending",
+      "evidence": [
+        {
+          "label": "Linux composition review",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/blob/0c05892e/docs/handoff/091-release-review.md"
+        }
+      ]
+    },
+    {
+      "id": "post-r2-template-location-input",
+      "title": "Post-R2 template-location correction",
+      "status": "pending",
+      "owner": "Windows integrator / owner",
+      "branch_revision": "task/091x-template-location \u00b7 f575e12fe06ee34df38252339dd1d4b58cb2d3eb",
+      "include_decision": "Owner-directed post-R2 input identified for possible combined RC4 composition after R3 acceptance; exact conflict resolution, composition manifest and evidence reuse/invalidation remain pending",
+      "evidence": [
+        {
+          "label": "Linux composition review",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/blob/0c05892e/docs/handoff/091-release-review.md"
+        }
+      ]
+    },
+    {
+      "id": "post-r2-ui-zoom-input",
+      "title": "Post-R2 owner-directed UI zoom/scaling input",
+      "status": "pending",
+      "owner": "Windows integrator / owner",
+      "branch_revision": "task/091x-ui-zoom \u00b7 cd13478def4e20f13527809556d20b49c7e7984e",
+      "include_decision": "Owner-directed post-R2 input identified for possible combined RC4 composition after R3 acceptance; exact conflict resolution, composition manifest and evidence reuse/invalidation remain pending",
+      "evidence": [
+        {
+          "label": "Linux composition review",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/blob/0c05892e/docs/handoff/091-release-review.md"
+        }
+      ]
     }
   ],
   "artifacts": [
@@ -478,8 +557,8 @@
     },
     {
       "id": "artifact-091-windows-zip",
-      "title": "Candidate rizzdaw-0.9.1-windows-x64.zip",
-      "status": "in_progress",
+      "title": "Final combined rizzdaw-0.9.1 Windows x64 ZIP",
+      "status": "blocked",
       "owner": "Windows integrator",
       "sha256": null,
       "evidence": [
@@ -507,8 +586,14 @@
           "label": "tier-B cloud-verifiable closeout synthesis",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823841998"
+        },
+        {
+          "label": "R3/replacement reconciliation",
+          "type": "local",
+          "path": "docs/evidence/091-rc4-replacement-r3-reconciliation.json"
         }
-      ]
+      ],
+      "bytes": null
     },
     {
       "id": "artifact-091-sha256sums",
@@ -606,6 +691,86 @@
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823841998"
         }
       ]
+    },
+    {
+      "id": "artifact-rc3-reported-zip",
+      "title": "Exact transferred rc3-reported-zip",
+      "status": "failed",
+      "owner": "Windows Verification Agent",
+      "sha256": "a26624f1b8cce82bca3b6cc6e2d31abd1aaca3dcf042d1ea70dd942a6ac20ef3",
+      "bytes": 88096030,
+      "evidence": [
+        {
+          "label": "Exact rc3 verification assessment",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826478883"
+        }
+      ]
+    },
+    {
+      "id": "artifact-usability-r2-reported-zip",
+      "title": "Exact transferred usability-r2-reported-zip \u2014 rejected evaluation input",
+      "status": "failed",
+      "owner": "Windows Verification Agent",
+      "sha256": "9a4b79c72de93cd6808b96499664b1964755a53576a4ddaa150062218c755e85",
+      "bytes": 88107839,
+      "evidence": [
+        {
+          "label": "R2 final verification ingest",
+          "type": "local",
+          "path": "docs/evidence/091-usability-r2-final-verification.json"
+        }
+      ]
+    },
+    {
+      "id": "artifact-rc4-invalid-backslash-zip",
+      "title": "Exact transferred rc4-notices candidate ZIP with invalid raw backslash container",
+      "status": "failed",
+      "owner": "Windows Verification Agent / Windows integrator",
+      "sha256": "d3cbae9a7d0d9a3ccd8a201d7f95958d068f05f2937c3e3fd75d5a0394e94524",
+      "bytes": 88084723,
+      "evidence": [
+        {
+          "label": "Raw central-directory failure",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828710993"
+        }
+      ]
+    },
+    {
+      "id": "artifact-rc4-posix-notices-zip",
+      "title": "Verified POSIX replacement rc4-notices-only ZIP \u2014 not final combined RC4",
+      "status": "passed",
+      "owner": "Windows Verification Agent",
+      "sha256": "b958c2c7e125d96326f258a568d27aea2aa480d8d8a4f2afe63dab83642a3aa2",
+      "bytes": 88084487,
+      "evidence": [
+        {
+          "label": "Replacement 14/14 verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+        },
+        {
+          "label": "Replacement declaration",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828889956"
+        }
+      ]
+    },
+    {
+      "id": "artifact-final-rc4-combined-zip",
+      "title": "Final combined RC4 ZIP including verified packaging, accepted usability R3 and owner-directed post-R2 inputs",
+      "status": "pending",
+      "owner": "Windows integrator",
+      "sha256": null,
+      "bytes": null,
+      "evidence": [
+        {
+          "label": "Current dispatch",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828698376"
+        }
+      ]
     }
   ],
   "artifact_requirements": [
@@ -650,9 +815,9 @@
     },
     {
       "id": "artifact-licenses-notices",
-      "title": "LICENSE-MIT, LICENSE-APACHE and complete THIRD_PARTY_LICENSES.md are shipped",
+      "title": "LICENSE-MIT, LICENSE-APACHE, complete root notices and complete Rune notices are shipped in the final combined artifact",
       "gate_type": "existing_gate",
-      "status": "failed",
+      "status": "in_progress",
       "owner": "Windows integrator",
       "evidence": [
         {
@@ -694,6 +859,11 @@
           "label": "native Windows rc3 reported ZIP verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272"
+        },
+        {
+          "label": "Replacement 14/14 verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
         }
       ],
       "notes": "Exact rc3 artifact verification confirms this failure: legacy THIRD_PARTY_LICENSES.md is present, but required BSL-1.0 and 17 Anomaly MIT Rune crate rows are absent."
@@ -758,6 +928,11 @@
           "label": "native Windows rc3 reported ZIP verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272"
+        },
+        {
+          "label": "Replacement 14/14 verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
         }
       ],
       "notes": "Exact rc3 artifact assets check passed all 0.9.1 assets; final RC4 artifact still requires fresh verification."
@@ -783,6 +958,11 @@
           "label": "native Windows rc3 reported ZIP verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272"
+        },
+        {
+          "label": "Replacement 14/14 verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
         }
       ],
       "notes": "Exact rc3 artifact assets check passed all 0.9.1 assets including Forge/styles/schemas; final RC4 artifact still requires fresh verification."
@@ -872,13 +1052,18 @@
           "label": "native Windows rc3 reported ZIP verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272"
+        },
+        {
+          "label": "Replacement 14/14 verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
         }
       ],
       "notes": "Exact rc3 artifact version check passed 0.9.1 across workspace, desktop, CLI, rizzdaw-rune, and rizzdaw-cli --version; final RC4 artifact still requires fresh verification."
     },
     {
       "id": "artifact-checksums",
-      "title": "Exact rc3 ZIP SHA-256 transfer provenance is retained; packaged SHA256SUMS, executable hashes and verification manifests still require consolidated verification",
+      "title": "Exact artifact hashes, packaged SHA256SUMS, executable hashes and verification manifests are retained for the final combined artifact",
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Release Engineering Agent",
@@ -977,6 +1162,11 @@
           "label": "Release Engineering artifact assessment acknowledgement",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826499950"
+        },
+        {
+          "label": "Replacement 14/14 verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
         }
       ],
       "verification": "Use exact artifact bytes and generated manifests to validate packaged SHA256SUMS completeness/hashes, executable hashes, independent-rebuild delta, and eventual RC4 artifact checksums; do not conflate artifact identities",
@@ -1027,6 +1217,49 @@
           "label": "release tree auditor contamination checks",
           "type": "repository",
           "path": "docs/handoff/audit_release_tree.py"
+        },
+        {
+          "label": "Replacement 14/14 verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+        }
+      ]
+    },
+    {
+      "id": "artifact-archive-portability",
+      "title": "Final ZIP uses portable POSIX forward-slash raw member names with no unsafe, duplicate or colliding extraction paths",
+      "gate_type": "existing_gate",
+      "status": "in_progress",
+      "owner": "Windows integrator / Windows Verification Agent",
+      "evidence": [
+        {
+          "label": "Replacement raw-name verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+        },
+        {
+          "label": "Raw checker fixture parity",
+          "type": "reported",
+          "reference": "Windows Python 3.13.12 fixture command exited 0 with 4/4 PASS at helper pin e71eb051; superseding ZIP64/preamble fix is 16b9649f"
+        }
+      ]
+    },
+    {
+      "id": "artifact-producer-provenance",
+      "title": "Final ZIP producer command, source revision, byte digest and deterministic rebuild evidence are recorded",
+      "gate_type": "existing_gate",
+      "status": "in_progress",
+      "owner": "Windows integrator / Release Engineering Agent",
+      "evidence": [
+        {
+          "label": "Replacement declaration",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828889956"
+        },
+        {
+          "label": "Linux producer control",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828908665"
         }
       ]
     }
@@ -1099,13 +1332,18 @@
       "id": "verify-assets-extracted",
       "title": "check_091_assets.py passes against the exact extracted candidate ZIP",
       "gate_type": "recommendation",
-      "status": "pending",
+      "status": "in_progress",
       "owner": "Windows Verification Agent",
       "evidence": [
         {
           "label": "checker ready but release ZIP pending",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7812672292"
+        },
+        {
+          "label": "Replacement 14/14 notices-input verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
         }
       ]
     },
@@ -1113,13 +1351,18 @@
       "id": "verify-clean-install-smoke",
       "title": "smoke_091_cli.py passes from a fresh extraction outside the checkout with version 0.9.1",
       "gate_type": "recommendation",
-      "status": "pending",
+      "status": "in_progress",
       "owner": "Windows Verification Agent",
       "evidence": [
         {
           "label": "smoke checker handoff",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7813490841"
+        },
+        {
+          "label": "Replacement 14/14 notices-input verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
         }
       ]
     },
@@ -1127,7 +1370,7 @@
       "id": "verify-cross-version-compat",
       "title": "check_091_compat.py passes on native Windows using the released 0.9.0 CLI and independently rebuilt exact-candidate CLI payload",
       "gate_type": "recommendation",
-      "status": "passed",
+      "status": "in_progress",
       "owner": "Windows Verification Agent",
       "evidence": [
         {
@@ -1149,6 +1392,11 @@
           "label": "ingested Windows gate/rebuild accounting",
           "type": "repository",
           "path": "docs/evidence/091-candidate-ade891-windows-gate.json"
+        },
+        {
+          "label": "Replacement 14/14 notices-input verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
         }
       ]
     },
@@ -1281,7 +1529,7 @@
       "id": "verify-upgrade-rollback",
       "title": "Exact rc3 project-format upgrade/rollback passed 20/20 with documented scope boundary; final RC4 artifact still requires fresh verification",
       "gate_type": "recommendation",
-      "status": "passed",
+      "status": "in_progress",
       "owner": "Release Engineering Agent",
       "evidence": [
         {
@@ -1298,6 +1546,11 @@
           "label": "supplemental rc3 upgrade-rollback and eval ZIP verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826387504"
+        },
+        {
+          "label": "Replacement 14/14 notices-input verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
         }
       ],
       "verification": "Exact rc3 supplemental verifier run with --upgrade-project Night Market.rizz.json passed 20/20 project-format upgrade/rollback checks; boundary excludes installer/shell/GUI recovery, hardware and user-data migration. Final RC4 artifact must be rechecked."
@@ -1389,6 +1642,53 @@
           "path": "docs/evidence/091-candidate-ade891-windows-gate.json"
         }
       ]
+    },
+    {
+      "id": "verify-rc4-posix-replacement",
+      "title": "Replacement POSIX notices-only ZIP passed exact consolidated verification but remains scoped to 5d9d135c payload input",
+      "gate_type": "existing_gate",
+      "status": "passed",
+      "owner": "Windows Verification Agent",
+      "evidence": [
+        {
+          "label": "Replacement 14/14 verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+        }
+      ]
+    },
+    {
+      "id": "verify-usability-r3-interactive",
+      "title": "Exact usability R3 artifact passes recovery selection/restoration, Save-As recents persistence, negative controls and remaining interactive gaps",
+      "gate_type": "existing_gate",
+      "status": "in_progress",
+      "owner": "Windows Verification Agent",
+      "evidence": [
+        {
+          "label": "R3 replacement reconciliation",
+          "type": "local",
+          "path": "docs/evidence/091-rc4-replacement-r3-reconciliation.json"
+        },
+        {
+          "label": "R3 source review",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828878023"
+        }
+      ]
+    },
+    {
+      "id": "verify-final-composition-manifest",
+      "title": "Final combined source-to-result composition manifest identifies conflicts, extra files, lock/manifest changes and evidence reused versus invalidated",
+      "gate_type": "existing_gate",
+      "status": "pending",
+      "owner": "Windows integrator / Release Engineering Agent",
+      "evidence": [
+        {
+          "label": "Linux composition review",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/blob/0c05892e/docs/handoff/091-release-review.md"
+        }
+      ]
     }
   ],
   "dependencies": [
@@ -1472,7 +1772,7 @@
     },
     {
       "id": "dep-rune-git-source-review",
-      "title": "All 22 pinned anomalyco/rune git-source packages receive explicit release review before closeout",
+      "title": "Owner/integrator explicit approval remains required for the 22 technically reviewed pinned Rune git-source packages",
       "gate_type": "recommendation",
       "status": "in_progress",
       "owner": "Owner / Windows integrator",
@@ -1506,7 +1806,7 @@
     },
     {
       "id": "dep-rune-final-windows-notices",
-      "title": "Final exact-pin Windows target graph and generated packaged Studio/Rune notices are retained as release evidence for candidate ade89114 after owner BSL-1.0 approval",
+      "title": "Final exact combined artifact retains complete Windows-target root and Rune notices as release evidence",
       "gate_type": "recommendation",
       "status": "in_progress",
       "owner": "Release Engineering Agent / Windows Verification Agent / Windows integrator",
@@ -1595,6 +1895,11 @@
           "label": "native Windows Rune notice reproducibility verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7823946261"
+        },
+        {
+          "label": "Replacement notices verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
         }
       ]
     },
@@ -1619,7 +1924,7 @@
     },
     {
       "id": "dep-cargo-about",
-      "title": "cargo-about notices cover the shipping root graph and independent Rune Studio graph including owner-approved BSL-1.0 crates",
+      "title": "cargo-about notices cover the shipping root graph and independent Rune Studio graph in the final combined artifact",
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Release Engineering Agent / Windows integrator",
@@ -1708,6 +2013,11 @@
           "label": "native Windows Rune notice reproducibility verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7823946261"
+        },
+        {
+          "label": "Replacement notices verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
         }
       ]
     },
@@ -1759,7 +2069,7 @@
       "id": "defect-factory-generators-in-090-package",
       "title": "Released 0.9.0 ZIP includes examples/factory/generate.py, score.py and sound.py source generators",
       "gate_type": "recommendation",
-      "status": "failed",
+      "status": "passed",
       "owner": "Windows integrator",
       "impact": "Released 0.9.0 remains contaminated; candidate ade89114 statically excludes Python factory generators, but extracted-package closure remains pending",
       "evidence": [
@@ -1772,6 +2082,11 @@
           "label": "active-candidate static packaging inspection",
           "type": "local",
           "reference": "f539c377 and 15b7afc7 scripts/package.ps1 still copy entries from git ls-files -- examples/factory without filtering generate.py, score.py or sound.py"
+        },
+        {
+          "label": "Replacement 14/14 verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
         }
       ]
     },
@@ -1779,7 +2094,7 @@
       "id": "defect-package-missing-091-content",
       "title": "Current packaging script omits 0.9.1 Forge/routing/modulation/listen guides, six schemas, Prism Relay and style packs",
       "gate_type": "recommendation",
-      "status": "failed",
+      "status": "passed",
       "owner": "Windows integrator",
       "impact": "Offline help and documented CLI examples are incomplete in the proposed candidate content",
       "evidence": [
@@ -1787,6 +2102,11 @@
           "label": "draft packaging CR old/new behavior",
           "type": "repository",
           "path": "docs/changes/CR-draft-091-package.md"
+        },
+        {
+          "label": "Replacement 14/14 verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
         }
       ]
     },
@@ -1794,7 +2114,7 @@
       "id": "defect-version-not-bumped",
       "title": "Candidate input branches still report workspace version 0.9.0",
       "gate_type": "existing_gate",
-      "status": "failed",
+      "status": "passed",
       "owner": "Windows integrator",
       "impact": "The 0.9.1 smoke checker rejects the candidate CLI before a version bump",
       "evidence": [
@@ -1802,6 +2122,11 @@
           "label": "package handoff notes pre-bump version failure",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7813490841"
+        },
+        {
+          "label": "Replacement 14/14 verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
         }
       ]
     },
@@ -1839,9 +2164,9 @@
       "id": "defect-windows-gpu-diffs",
       "title": "Seven Windows GPU snapshot differences confined to the mixer toolbar strip need a fix or re-baseline decision",
       "gate_type": "existing_gate",
-      "status": "blocked",
+      "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "Blocks visual acceptance of the NL1 candidate unless fixed or explicitly accepted/re-baselined as intentional",
+      "impact": "WARP software-renderer differences are owner-accepted, but one real-GPU visual review remains open before publication",
       "evidence": [
         {
           "label": "ownership map open GPU differences",
@@ -1941,13 +2266,13 @@
   "release_blockers": [
     {
       "id": "candidate-not-selected",
-      "title": "Final RC4 candidate revision/tree is pending after owner-directed notice-only respin",
+      "title": "Final combined RC4 revision/tree/ZIP is pending after accepted usability R3 and post-R2 integration",
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "ade89114/tree 0791f229 is verified RC3 input evidence, but the owner directed an RC4 respin containing the Rune notice fix and the usability sprint once Windows Verification passes it; RC3 is not the final release pin",
-      "recommended_resolution": "Windows integrator applies only the Rune notice fix on top of RC3, folds the verified usability sprint, and declares the exact RC4 commit/tree before further release dispatch",
-      "required_verification": "Exact RC4 commit/tree declaration with composition evidence; do not treat RC3, a moving usability branch, or maintenance-wave pins as the final release candidate",
+      "impact": "RC3 ade89114 is verified baseline input; 5d9d135c is verified notices/README input; 2b926ee5 is rejected R2 input; 344b566b is unverified current R3 input; none is the final combined release candidate",
+      "recommended_resolution": "Windows integrator obtains R3 acceptance, composes verified packaging plus accepted R3, audio 3e601ccd, location f575e12f and zoom cd13478d as owner directs, publishes exact source-to-result composition manifest/conflict resolution/final commit/tree, and produces the final ZIP with the source-controlled POSIX producer",
+      "required_verification": "Exact final commit/tree plus ZIP SHA-256; composition manifest; fresh consolidated verification at current RE helper pin; evidence reuse/invalidation matrix; owner publication authorization",
       "evidence": [
         {
           "label": "candidate respin declaration",
@@ -2023,6 +2348,16 @@
           "label": "machine-readable owner decision ingest",
           "type": "repository",
           "path": "docs/evidence/091-owner-release-decisions.json"
+        },
+        {
+          "label": "R3 replacement reconciliation",
+          "type": "local",
+          "path": "docs/evidence/091-rc4-replacement-r3-reconciliation.json"
+        },
+        {
+          "label": "Linux composition review",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/blob/0c05892e/docs/handoff/091-release-review.md"
         }
       ]
     },
@@ -2112,13 +2447,13 @@
     },
     {
       "id": "package-script-not-updated",
-      "title": "Packaging script corrections are assembled but need extracted-package and notice closure",
+      "title": "Packaging path is corrected for notices/README/POSIX ZIP input but must land and be exercised in the final combined assembly",
       "gate_type": "recommendation",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "Packaging script corrections are assembled but exact rc3 artifact verification confirms unresolved packaged output defects: unexpected integrator-added READ-ME-FIRST.md under strict audit and missing required Rune notice content; extracted-package and notice closure remain open",
-      "recommended_resolution": "Windows integrator applies only the owner-approved Rune notice fix and obtains explicit owner/integrator disposition for integrator-added READ-ME-FIRST.md (encode intentionally in source/package/audit profile or omit it) before cutting RC4",
-      "required_verification": "Exact RC4 extraction passes checksum/asset/smoke/compatibility audits and check_rune_notices.py, with payload manifest and executable hashes retained for the artifact selected for release",
+      "impact": "5d9d135c corrects reproducible README/notices; scripts/zip_package.py at the recovery-recents line fixes the Compress-Archive separator defect; the replacement notices ZIP passes 14/14, but this is not integrated into a final combined RC4 packaging line",
+      "recommended_resolution": "Windows integrator carries scripts/package.ps1, package-readme template and the pinned zip_package.py producer into the final composition, records exact archiver provenance, and does not use manual Compress-Archive",
+      "required_verification": "Exact final artifact passes raw central-directory validation, deterministic repack comparison, package-readme validation, notices validation, manifest/checksum verification and full consolidated verification",
       "evidence": [
         {
           "label": "initial Rune asset packaging",
@@ -2234,6 +2569,16 @@
           "label": "Release Engineering artifact assessment acknowledgement",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826499950"
+        },
+        {
+          "label": "Replacement declaration",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828889956"
+        },
+        {
+          "label": "Replacement verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
         }
       ]
     },
@@ -2331,13 +2676,13 @@
     },
     {
       "id": "usability-sprint-rc4-pending",
-      "title": "Usability sprint currently fails RC4-input evaluation with six confirmed pre-fix blockers and must be corrected, verified, and folded into exact RC4",
+      "title": "Usability R2 is rejected; current R3 correction input requires exact interactive acceptance before folding",
       "gate_type": "existing_gate",
       "status": "failed",
       "owner": "Windows Verification Agent / Windows integrator",
-      "impact": "Phase 1/bounded triage at 0d6af6dc confirmed six pre-fix blockers; exact eval ZIP verification passed audit/assets/version/smoke but confirmed the packaged Rune attribution failure remains (7/25, byte-identical notice file), so this remains failing non-final RC4-input evidence only",
-      "recommended_resolution": "Windows integrator corrects the confirmed startup, tour, package-notice, dirty-close save/relocation/recents defects, declares a corrected exact usability/RC4-input pin, and obtains Windows Verification pass evidence before folding it into final RC4",
-      "required_verification": "Exact corrected pin/tree with startup matrix, capture/semantic layout, focused tests, interactive dirty-close Save As/relocation/recents verification, and extracted-package verification; distinguish owner eval ZIP, independent rebuilds, RC3 transfer, and final RC4 artifact identities",
+      "impact": "R2 fixed the six original defects but failed Journey E6 recovery-card restoration and Save-As recents acceptance; R3 branch advanced to 344b566b with recovery content-restore tests, but runtime acceptance and artifact evidence are not yet present",
+      "recommended_resolution": "Windows integrator supplies exact R3 commit/tree/diff/variant and artifact; Windows QA verifies bare-relaunch recovery selection/restoration with competing checkpoints, ordinary and dirty-close Save-As recents persisted on disk after immediate close/quit/relaunch, cancellation/failure negative controls, affected Journey C/E regression cluster, and remaining partial interactive scopes",
+      "required_verification": "Exact R3 artifact/pin interactive pass plus regression evidence; only then can the integrator fold R3 into the combined RC4 composition",
       "evidence": [
         {
           "label": "direct owner release decisions",
@@ -2378,6 +2723,16 @@
           "label": "machine-readable usability eval ZIP verification ingest",
           "type": "repository",
           "path": "docs/evidence/091-usability-eval-zip-verification.json"
+        },
+        {
+          "label": "R2 final verification ingest",
+          "type": "local",
+          "path": "docs/evidence/091-usability-r2-final-verification.json"
+        },
+        {
+          "label": "R3 replacement reconciliation",
+          "type": "local",
+          "path": "docs/evidence/091-rc4-replacement-r3-reconciliation.json"
         }
       ]
     },
@@ -2462,13 +2817,13 @@
     },
     {
       "id": "release-zip-missing",
-      "title": "Exact RC3 reported ZIP consolidated verification failed packaging/notice checks; corrected RC4 artifact remains pending",
+      "title": "No accepted final combined RC4 ZIP exists; replacement notices-only ZIP is verified but out of final scope",
       "gate_type": "existing_gate",
       "status": "failed",
       "owner": "Windows integrator",
-      "impact": "Exact rc3-reported-zip transfer hash matched and archive/tree manifests matched; assets, version, smoke-cli, compat, and 20/20 project-format upgrade/rollback passed, but strict verification still failed audit-archive/audit-tree because integrator-added READ-ME-FIRST.md is unexpected and failed rune-notices 22/25 because required BSL/Rune attribution is absent; final RC4 artifact is still missing",
-      "recommended_resolution": "Windows integrator/owner explicitly disposes of the READ-ME-FIRST.md packaging policy/profile discrepancy (encode as intentional package content or omit it), integrates correct Rune notices, produces the corrected exact RC4 artifact, and obtains a fresh full consolidated verification pass; EXE differences from the independent rebuild remain a reproducibility/provenance limitation, not a demonstrated defect",
-      "required_verification": "Fresh exact RC4 ZIP transfer/hash, extraction, strict archive/tree audit without unexpected files, complete notices, assets, version, smoke, compatibility, upgrade/rollback with --upgrade-project, checksums/manifests, and artifact-identity comparison evidence",
+      "impact": "The invalid backslash ZIP is rejected; the POSIX replacement B958C2C7 passes 14/14 for the 5d9d135c notices-only payload and is byte-reproducible, but it excludes usability R3/post-R2 composition and therefore cannot close the release artifact gate",
+      "recommended_resolution": "Produce a new final combined ZIP after R3 acceptance and integration; do not rerun D3CBAE9A or treat B958C2C7 as final evidence",
+      "required_verification": "Fresh exact final ZIP transfer/hash, raw archive integrity, strict archive/tree audit, manifest comparison, assets, notices, README, inventories, version, smoke, compatibility, upgrade/rollback, deterministic repack and archiver provenance",
       "evidence": [
         {
           "label": "candidate assembly handoff",
@@ -2564,6 +2919,11 @@
           "label": "Release Engineering artifact assessment acknowledgement",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826499950"
+        },
+        {
+          "label": "Replacement verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
         }
       ]
     },
@@ -2661,13 +3021,13 @@
     },
     {
       "id": "rune-license-policy-open",
-      "title": "Independent Rune BSL-1.0 notices integration and extracted verification are pending after owner approval",
+      "title": "Rune notice content passes in the verified notices-only input but must be preserved and reverified in the final combined artifact",
       "gate_type": "existing_gate",
-      "status": "failed",
+      "status": "in_progress",
       "owner": "Release Engineering Agent / Windows integrator",
-      "impact": "Owner approved BSL-1.0 and reproducible corrected notice generation exists, but exact rc3-reported-zip verification failed rune-notices 22/25 because the artifact still ships only legacy THIRD_PARTY_LICENSES.md without required BSL/Rune attribution; corrected RC4 integration/extracted verification remains mandatory",
-      "recommended_resolution": "Windows integrator applies only the generated or byte-reproduced Studio/Rune notice integration beside root notices in scripts/package.ps1/package composition for RC4; Release Engineering/QA verifies the extracted RC4 package with check_rune_notices.py",
-      "required_verification": "The extracted exact candidate package contains exact clipboard-win/error-code BSL rows, full BSL-1.0 terms, all 17 Rune MIT crate rows in an Anomaly-copyright MIT section, LICENSE-MIT/LICENSE-APACHE and root notices; reproducible generation evidence is retained separately",
+      "impact": "The POSIX replacement payload passes rune-notices 25/25 with required BSL/Rune attribution; this closes the rc3 notice defect for that input only, while final combined artifact evidence remains absent",
+      "recommended_resolution": "Carry the corrected notice generation unchanged into final composition and re-run extracted check_rune_notices.py on the exact final artifact",
+      "required_verification": "Final extracted artifact passes check_rune_notices.py 25/25 and retains root/Rune notice hashes; owner/integrator approval of pinned git sources remains separately tracked",
       "evidence": [
         {
           "label": "Rune licensing finding",
@@ -2783,6 +3143,28 @@
           "label": "native Windows rc3 reported ZIP verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272"
+        },
+        {
+          "label": "Replacement notices verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+        }
+      ]
+    },
+    {
+      "id": "final-evidence-reuse-unresolved",
+      "title": "Evidence reuse versus invalidation for the combined candidate is not yet reconciled",
+      "gate_type": "existing_gate",
+      "status": "pending",
+      "owner": "Release Engineering Agent / Windows integrator",
+      "impact": "Notices/POSIX evidence is reusable only for bit-for-bit unchanged payload inputs; dependency inventories and git-source review are reusable only if final lockfiles/manifests/dependency graph remain unchanged; interactive and runtime evidence is pin/artifact-specific",
+      "recommended_resolution": "Windows integrator publishes composition manifest with exact source inputs, conflict resolutions, extra files and lock/manifest changes; Release Engineering maps every prior evidence item to reused or invalidated before final verification",
+      "required_verification": "Accepted composition manifest plus explicit reused-versus-invalidated evidence matrix accompanying the final exact artifact",
+      "evidence": [
+        {
+          "label": "Linux composition review",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/blob/0c05892e/docs/handoff/091-release-review.md"
         }
       ]
     }
