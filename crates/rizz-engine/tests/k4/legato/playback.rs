@@ -290,6 +290,56 @@ fn expressive_release_ends_and_reused_slot_matches_fresh_a4() {
 }
 
 #[test]
+fn expressive_chase_respects_half_open_release_across_callback_splits() {
+    // Seeking into B one sample before its end must reconstruct its last
+    // expression and release exactly once. Starting at or after its off must
+    // not reconstruct a tail, even when the previous transport held B.
+    for start in [71999, 72000, 72001] {
+        for block in [1, 2, 63, 128] {
+            let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+            let mut node = ForgeNode::prepare(map, legato_patch(), &slide_notes()).unwrap();
+            let mut hook = probe(FIXTURE, Take::Both);
+            let times: Vec<i64> = std::iter::once(54000)
+                .chain([-1])
+                .chain(start..start + 127)
+                .collect();
+            let mut left = [f32::NAN; 129];
+            let mut right = [f32::NAN; 129];
+            assert_no_alloc(|| {
+                for ((at, l), r) in times
+                    .chunks(block)
+                    .zip(left.chunks_mut(block))
+                    .zip(right.chunks_mut(block))
+                {
+                    node.render_with(at, l, r, &mut hook);
+                }
+            });
+            assert_eq!(node.invalid_samples(), 0);
+            assert!(matches!(hook.gates[0], Gate::Start { note, .. } if note.lane == 1));
+            for channel in [&left, &right] {
+                assert!(channel.iter().all(|v| v.is_finite()));
+                assert_eq!(channel[1], 0.);
+            }
+            if start == 71999 {
+                assert_eq!(hook.count, 3);
+                let Gate::Start { id, note, .. } = hook.gates[1] else {
+                    panic!("missing chased B");
+                };
+                assert_eq!((note.lane, note.seed.key), (1, 31));
+                assert_eq!(hook.gates[2], Gate::Release(id));
+                assert_eq!(hook.pitch, Some(30.5));
+                assert_eq!(hook.sources.bend, -50. / 2400.);
+                assert!(hook.sources.pressure > 0. && hook.sources.pressure < 0.001);
+            } else {
+                assert_eq!(hook.count, 1);
+                assert!(!node.has_pending_tail());
+                assert!(left[2..].iter().chain(&right[2..]).all(|&x| x == 0.));
+            }
+        }
+    }
+}
+
+#[test]
 fn expressive_backward_seek_rebinds_same_voice_and_matches_fresh_chase() {
     // Observe the existing hook without clearing it. Check the Start itself:
     // controls would otherwise overwrite stale expression on the same sample.
