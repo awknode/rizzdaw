@@ -23,8 +23,7 @@
     "WARP software rendering",
     "no physical WASAPI/MIDI",
     "no hardware-GPU visual review",
-    "no interactive desktop flows",
-    "upgrade-rollback initially skipped pending supplemental --upgrade-project run"
+    "no interactive desktop flows"
   ],
   "rebuild_delta": {
     "common_files_bit_identical": 511,
@@ -66,6 +65,31 @@
   "schema_version": 1,
   "scope_boundary": "exact rc3 artifact verification evidence; rc3 is not the final release candidate after the owner-directed RC4 decision",
   "source": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272",
+  "supplemental_upgrade_rollback": {
+    "duration_seconds": 16.35,
+    "evidence_directory": "verifier-bb347864-upgrade-out",
+    "exit_code": 1,
+    "failed": 3,
+    "helper_revision": "bb347864c60e534aae0beaefc02c32cc81a20701",
+    "ingested_utc": "2026-12-18T01:02:22Z",
+    "passed": 8,
+    "project": "examples/night-market/Night Market.rizz.json",
+    "release_verification_sha256": "7a69d1fcf9b560fb5ac3e2151176a29f6f1360c404360f6ee6f8b01e3e0be7f4",
+    "skipped": 0,
+    "source": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826387504",
+    "unchanged_failures": [
+      "audit-archive strict warning on READ-ME-FIRST.md",
+      "audit-tree strict warning on READ-ME-FIRST.md",
+      "rune-notices 3/25"
+    ],
+    "upgrade_rollback": {
+      "boundary": "project-format upgrade/rollback evidence only; installer/shell/GUI recovery/hardware/user-data migration outside checker",
+      "failed": 0,
+      "passed": 20,
+      "report_sha256": "d423cc77fbe497a547fdd240d3334c3d98461c90ce299e90590fb90425ac33fd",
+      "status": "passed"
+    }
+  },
   "tool": "rc3_reported_zip_verification_ingest",
   "verification": {
     "candidate_revision": "ade891149c697030cdfde09803f814e01df3aea9",
