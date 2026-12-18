@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-18T00:54:47Z",
+    "generated_utc": "2026-12-18T01:00:47Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": "ade891149c697030cdfde09803f814e01df3aea9",
@@ -684,8 +684,19 @@
           "label": "exact candidate proposed Rune notices",
           "type": "repository",
           "path": "docs/evidence/091-candidate-ade891-rune-notices-proposed.md"
+        },
+        {
+          "label": "machine-readable rc3 reported ZIP verification ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-rc3-reported-zip-verification.json"
+        },
+        {
+          "label": "native Windows rc3 reported ZIP verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272"
         }
-      ]
+      ],
+      "notes": "Exact rc3 artifact verification confirms this failure: legacy THIRD_PARTY_LICENSES.md is present, but required BSL-1.0 and 17 Anomaly MIT Rune crate rows are absent."
     },
     {
       "id": "artifact-runtime-independence",
@@ -737,8 +748,19 @@
           "label": "package handoff reports 303 factory paths checked in a Git export",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7812672292"
+        },
+        {
+          "label": "machine-readable rc3 reported ZIP verification ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-rc3-reported-zip-verification.json"
+        },
+        {
+          "label": "native Windows rc3 reported ZIP verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272"
         }
-      ]
+      ],
+      "notes": "Exact rc3 artifact assets check passed all 0.9.1 assets; final RC4 artifact still requires fresh verification."
     },
     {
       "id": "artifact-forge-styles-schemas",
@@ -751,8 +773,19 @@
           "label": "draft packaging CR",
           "type": "repository",
           "path": "docs/changes/CR-draft-091-package.md"
+        },
+        {
+          "label": "machine-readable rc3 reported ZIP verification ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-rc3-reported-zip-verification.json"
+        },
+        {
+          "label": "native Windows rc3 reported ZIP verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272"
         }
-      ]
+      ],
+      "notes": "Exact rc3 artifact assets check passed all 0.9.1 assets including Forge/styles/schemas; final RC4 artifact still requires fresh verification."
     },
     {
       "id": "artifact-no-dev-content",
@@ -829,8 +862,19 @@
           "label": "rc3 corrective package report",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821837062"
+        },
+        {
+          "label": "machine-readable rc3 reported ZIP verification ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-rc3-reported-zip-verification.json"
+        },
+        {
+          "label": "native Windows rc3 reported ZIP verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272"
         }
-      ]
+      ],
+      "notes": "Exact rc3 artifact version check passed 0.9.1 across workspace, desktop, CLI, rizzdaw-rune, and rizzdaw-cli --version; final RC4 artifact still requires fresh verification."
     },
     {
       "id": "artifact-checksums",
@@ -903,9 +947,20 @@
           "label": "Release Engineering stable helper-pin coordination",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826256169"
+        },
+        {
+          "label": "machine-readable rc3 reported ZIP verification ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-rc3-reported-zip-verification.json"
+        },
+        {
+          "label": "native Windows rc3 reported ZIP verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272"
         }
       ],
-      "verification": "Use exact artifact bytes and generated manifests to validate packaged SHA256SUMS completeness/hashes, executable hashes, independent-rebuild delta, and eventual RC4 artifact checksums; do not conflate artifact identities"
+      "verification": "Use exact artifact bytes and generated manifests to validate packaged SHA256SUMS completeness/hashes, executable hashes, independent-rebuild delta, and eventual RC4 artifact checksums; do not conflate artifact identities",
+      "notes": "Exact rc3 artifact SHA-256 transfer matched and manifests compare cleanly; checksum/content verification still failed strict audit due unexpected READ-ME-FIRST.md and missing notice content, and final RC4 evidence is pending."
     },
     {
       "id": "artifact-content-manifest-automation",
@@ -2030,7 +2085,7 @@
       "gate_type": "recommendation",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "Independent RC3 rebuild evidence confirms the package layout/checksum/contamination mechanics but also confirms Rune notices are absent; the owner has now directed the Windows integrator to apply only the Rune notice fix on top of RC3 and cut RC4",
+      "impact": "Packaging script corrections are assembled but exact rc3 artifact verification confirms unresolved packaged output defects: unexpected integrator-added READ-ME-FIRST.md under strict audit and missing required Rune notice content; extracted-package and notice closure remain open",
       "recommended_resolution": "Windows integrator applies only the Rune notice integration to scripts/package.ps1/package composition on top of RC3, folds the verified usability sprint, cuts RC4, and hands the exact artifact to Windows Verification; Release Engineering/QA re-audits with verify_release_candidate.py",
       "required_verification": "Exact RC4 extraction passes checksum/asset/smoke/compatibility audits and check_rune_notices.py, with payload manifest and executable hashes retained for the artifact selected for release",
       "evidence": [
@@ -2128,6 +2183,16 @@
           "label": "machine-readable owner decision ingest",
           "type": "repository",
           "path": "docs/evidence/091-owner-release-decisions.json"
+        },
+        {
+          "label": "machine-readable rc3 reported ZIP verification ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-rc3-reported-zip-verification.json"
+        },
+        {
+          "label": "native Windows rc3 reported ZIP verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272"
         }
       ]
     },
@@ -2346,13 +2411,13 @@
     },
     {
       "id": "release-zip-missing",
-      "title": "Exact RC3 reported ZIP transfer is provenance-verified but consolidated content verification and required RC4 artifact remain pending",
+      "title": "Exact RC3 reported ZIP consolidated verification failed packaging/notice checks; corrected RC4 artifact remains pending",
       "gate_type": "existing_gate",
-      "status": "in_progress",
+      "status": "failed",
       "owner": "Windows integrator",
-      "impact": "Exact rc3-reported-zip was copied byte-for-byte with matching SHA-256 a26624f1...20ef3 (88,096,030 bytes; 516 file entries, 515 SHA256SUMS rows), but packaged-content verification, independent-rebuild delta analysis, corrected RC4 artifact creation, and final artifact verification are still open",
-      "recommended_resolution": "Windows Verification completes exact rc3-reported-zip consolidated verification at stable helper pin bb347864 and resolves the independent-rebuild delta; Windows integrator then produces the corrected exact RC4 artifact for fresh transfer and full verification",
-      "required_verification": "For each exact artifact, retain ZIP SHA-256, packaged SHA256SUMS hash, executable hashes and canonical payload manifest, and pass fresh-extraction audit, asset, smoke, notice and compatibility checks outside the checkout; label RC3-transfer, RC3-rebuild and RC4 artifact identities separately",
+      "impact": "Exact rc3-reported-zip transfer hash matched and archive/tree manifests matched, but strict verification failed audit-archive/audit-tree because integrator-added READ-ME-FIRST.md is unexpected and failed rune-notices 22/25 because required BSL/Rune attribution is absent; assets, version, smoke-cli, compat, and manifest comparison passed; final RC4 artifact is still missing",
+      "recommended_resolution": "Windows integrator decides/removes or explicitly legitimizes the private-evaluation README for final packaging, integrates correct Rune notices, produces the corrected exact RC4 artifact, and obtains a fresh full consolidated verification pass; use the exact one-file delta evidence to avoid conflating rebuild and reported artifacts",
+      "required_verification": "Fresh exact RC4 ZIP transfer/hash, extraction, strict archive/tree audit without unexpected files, complete notices, assets, version, smoke, compatibility, upgrade/rollback with --upgrade-project, checksums/manifests, and artifact-identity comparison evidence",
       "evidence": [
         {
           "label": "candidate assembly handoff",
@@ -2423,6 +2488,16 @@
           "label": "Release Engineering stable helper-pin coordination",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826256169"
+        },
+        {
+          "label": "machine-readable rc3 reported ZIP verification ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-rc3-reported-zip-verification.json"
+        },
+        {
+          "label": "native Windows rc3 reported ZIP verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272"
         }
       ]
     },
@@ -2524,7 +2599,7 @@
       "gate_type": "existing_gate",
       "status": "failed",
       "owner": "Release Engineering Agent / Windows integrator",
-      "impact": "The owner directly reconfirmed BSL-1.0 approval, and Release Engineering generated reproducible exact-candidate notices bit-for-bit on Linux and native Windows; however Windows QA independently confirmed the RC3 rebuild package omits the notices, and the 0d6af6dc usability evaluation package contains a notice file that passes BSL rows/full text but fails Anomaly attribution and all 17 exact Rune crate checks",
+      "impact": "Owner approved BSL-1.0 and reproducible corrected notice generation exists, but exact rc3-reported-zip verification failed rune-notices 22/25 because the artifact still ships only legacy THIRD_PARTY_LICENSES.md without required BSL/Rune attribution; corrected RC4 integration/extracted verification remains mandatory",
       "recommended_resolution": "Windows integrator applies only the generated or byte-reproduced Studio/Rune notice integration beside root notices in scripts/package.ps1/package composition for RC4; Release Engineering/QA verifies the extracted RC4 package with check_rune_notices.py",
       "required_verification": "The extracted exact candidate package contains exact clipboard-win/error-code BSL rows, full BSL-1.0 terms, all 17 Rune MIT crate rows in an Anomaly-copyright MIT section, LICENSE-MIT/LICENSE-APACHE and root notices; reproducible generation evidence is retained separately",
       "evidence": [
@@ -2632,6 +2707,16 @@
           "label": "machine-readable Phase 1 usability ingest",
           "type": "repository",
           "path": "docs/evidence/091-usability-0d6af6dc-phase1.json"
+        },
+        {
+          "label": "machine-readable rc3 reported ZIP verification ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-rc3-reported-zip-verification.json"
+        },
+        {
+          "label": "native Windows rc3 reported ZIP verification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272"
         }
       ]
     }
