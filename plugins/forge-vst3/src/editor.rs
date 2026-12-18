@@ -8,11 +8,22 @@ use std::thread::ThreadId;
 const MAX_WIDTH: i32 = 4096;
 const MAX_HEIGHT: i32 = 4096;
 
+fn arrow_key_index(key_code: int16) -> Option<usize> {
+    if key_code == VirtualKeyCodes_::KEY_UP as int16 {
+        Some(0)
+    } else if key_code == VirtualKeyCodes_::KEY_RIGHT as int16 {
+        Some(1)
+    } else if key_code == VirtualKeyCodes_::KEY_DOWN as int16 {
+        Some(2)
+    } else if key_code == VirtualKeyCodes_::KEY_LEFT as int16 {
+        Some(3)
+    } else {
+        None
+    }
+}
+
 fn is_arrow_key(key_code: int16) -> bool {
-    key_code == VirtualKeyCodes_::KEY_UP as int16
-        || key_code == VirtualKeyCodes_::KEY_RIGHT as int16
-        || key_code == VirtualKeyCodes_::KEY_DOWN as int16
-        || key_code == VirtualKeyCodes_::KEY_LEFT as int16
+    arrow_key_index(key_code).is_some()
 }
 
 fn keyboard_step_units(key_code: int16, modifiers: int16) -> Option<f64> {
@@ -64,7 +75,7 @@ struct ConsumedArrowKey {
 
 struct EditorViewState {
     attached: bool,
-    consumed_arrow_key: Option<ConsumedArrowKey>,
+    consumed_arrow_keys: [Option<ConsumedArrowKey>; 4],
     parent: usize,
     native: Option<NativeWindow>,
     frame: Option<ComPtr<IPlugFrame>>,
@@ -89,7 +100,7 @@ impl EditorView {
             ui_thread: std::thread::current().id(),
             state: Mutex::new(EditorViewState {
                 attached: false,
-                consumed_arrow_key: None,
+                consumed_arrow_keys: [None; 4],
                 parent: 0,
                 native: None,
                 frame: None,
@@ -347,8 +358,10 @@ impl IPlugViewTrait for EditorView {
         };
         let fine = modifiers & KeyModifier_::kShiftKey as int16 != 0;
         let result = self.step_osc1_pos(units, fine);
-        if result == kResultOk {
-            self.state.lock().unwrap().consumed_arrow_key = Some(ConsumedArrowKey {
+        if result == kResultOk
+            && let Some(index) = arrow_key_index(key_code)
+        {
+            self.state.lock().unwrap().consumed_arrow_keys[index] = Some(ConsumedArrowKey {
                 key_code,
                 modifiers,
             });
@@ -360,14 +373,10 @@ impl IPlugViewTrait for EditorView {
         if !self.on_ui_thread() || !is_arrow_key(key_code) {
             return kResultFalse;
         }
-        let consumed = {
-            let mut state = self.state.lock().unwrap();
-            let consumed = state.consumed_arrow_key;
-            if consumed.is_some_and(|key| key.key_code == key_code) {
-                state.consumed_arrow_key = None;
-            }
-            consumed
+        let Some(index) = arrow_key_index(key_code) else {
+            return kResultFalse;
         };
+        let consumed = self.state.lock().unwrap().consumed_arrow_keys[index].take();
         if consumed.is_some_and(|key| key.key_code == key_code && key.modifiers == modifiers) {
             kResultOk
         } else {
@@ -401,12 +410,14 @@ impl IPlugViewTrait for EditorView {
         kResultOk
     }
 
-    unsafe fn onFocus(&self, _: TBool) -> tresult {
-        if self.on_ui_thread() {
-            kResultOk
-        } else {
-            kResultFalse
+    unsafe fn onFocus(&self, focused: TBool) -> tresult {
+        if !self.on_ui_thread() {
+            return kResultFalse;
         }
+        if focused == 0 {
+            self.state.lock().unwrap().consumed_arrow_keys = [None; 4];
+        }
+        kResultOk
     }
 
     unsafe fn setFrame(&self, frame: *mut IPlugFrame) -> tresult {

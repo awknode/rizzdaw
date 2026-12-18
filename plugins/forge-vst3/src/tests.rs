@@ -842,6 +842,83 @@ fn editor_arrow_keyup_requires_consumed_matching_keydown() {
 }
 
 #[test]
+fn overlapping_arrows_and_focus_loss_keep_release_ownership() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let index = param_index(ID_OSC1_POS).unwrap();
+        assert_eq!(plugin.host_perform_edit(index, 0.25), kResultOk);
+
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RIGHT as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_LEFT as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_RIGHT as int16, 0),
+            kResultOk,
+            "the overlapping Left press must not steal the consumed Right release"
+        );
+        assert_eq!(
+            view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_LEFT as int16, 0),
+            kResultOk
+        );
+        assert!((plugin.value(index) - 0.25).abs() < 1e-12);
+
+        assert_eq!(
+            view_ptr.onKeyDown(
+                0,
+                VirtualKeyCodes_::KEY_RIGHT as int16,
+                KeyModifier_::kControlKey as int16,
+            ),
+            kResultFalse
+        );
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_LEFT as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_RIGHT as int16, 0),
+            kResultFalse,
+            "the host-reserved Right release remains host-available"
+        );
+        assert_eq!(
+            view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_LEFT as int16, 0),
+            kResultOk,
+            "an unrelated host-reserved release must not clear the consumed Left release"
+        );
+
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RIGHT as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_LEFT as int16, 0),
+            kResultOk
+        );
+        assert_eq!(view_ptr.onFocus(0), kResultOk);
+        assert_eq!(
+            view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_RIGHT as int16, 0),
+            kResultFalse,
+            "focus loss clears stale consumed key ownership"
+        );
+        assert_eq!(
+            view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_LEFT as int16, 0),
+            kResultFalse
+        );
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn editor_teardown_closes_open_scalar_gesture_without_writeback() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
