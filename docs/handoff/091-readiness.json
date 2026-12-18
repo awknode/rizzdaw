@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-18T04:40:19Z",
+    "generated_utc": "2026-12-18T05:25:00Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": null,
@@ -1749,7 +1749,7 @@
     },
     {
       "id": "verify-usability-successor-interactive",
-      "title": "Exact usability r4/successor artifact passes recovery ordering/selection, multi-project restoration where applicable, nonoverlap, Save-As recents persistence, negative controls and remaining interactive gaps",
+      "title": "Exact usability r4/successor artifact passes production restore, reversed competing-project ordering, generation-vs-mtime disambiguation, invalid/torn/stale controls, accessible non-overlapping chooser, guarded save continuity, worker correctness, negative controls and focused interactive regressions",
       "gate_type": "existing_gate",
       "status": "failed",
       "owner": "Windows Verification Agent",
@@ -1778,6 +1778,11 @@
           "label": "Minimum r4 acceptance scope",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7830107910"
+        },
+        {
+          "label": "Windows QA r4 acceptance matrix",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7831122737"
         }
       ]
     },
@@ -2826,7 +2831,7 @@
       "status": "failed",
       "owner": "Windows Verification Agent / Windows integrator",
       "impact": "R2 fixed the six original defects but failed recovery-card restoration and Save-As recents acceptance; R3 344b566b passed most regression scopes but is rejected because competing checkpoints can select stale work and the recovery card overlaps recents, so no acceptable usability input currently exists",
-      "recommended_resolution": "Windows integrator supplies exact r4/successor commit/tree/diff/variant and artifact integrating the controller selected-path flow; Windows QA verifies two-pass competing-checkpoint selection/restoration of the newer intended project, real autosave edited-content restore, nonoverlap at standard/scaled captures, ordinary and dirty-close Save-As recents persisted on disk after immediate close/quit/relaunch, cancellation/failure negative controls and focused regression reuse or exact delta justification",
+      "recommended_resolution": "Windows integrator supplies exact r4/successor commit/tree/diff/variant and artifact integrating the controller selected-path flow; Windows QA applies PR #2 comment 7831122737 on the exact artifact/source: production restore with distinguishing content and unchanged original bytes, reversed two-pass competing-project selection, explicit generation-vs-mtime ordering, malformed/torn/stale/wrong-project/future-generation/alias/equal-source controls, identifying keyboard-accessible non-overlapping chooser, guarded post-recovery Save/Save As/reopen continuity, nonblocking session-isolated worker refresh, cancellation/failure negative controls and focused regression reuse or exact delta justification",
       "required_verification": "Exact independently accepted r4/successor pin plus runtime evidence; only then can the integrator fold it into the combined RC4 composition. The final verifier must bind that pin through --expected-usability-input",
       "evidence": [
         {
@@ -2893,6 +2898,11 @@
           "label": "Windows QA minimum r4 scope",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7830107910"
+        },
+        {
+          "label": "Windows QA r4 acceptance matrix",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7831122737"
         }
       ]
     },
