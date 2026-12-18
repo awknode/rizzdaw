@@ -451,6 +451,15 @@ mod tests {
             osc1_position_view(logical, &snapshot, false, ScalarGestureVisualState::Idle).unwrap();
         assert_eq!(unit.layout, nonunit.layout);
         assert_eq!(OSC1_POSITION_PREFERRED_SIZE.width, 60.);
+        let minimum = rotary_control_layout(LogicalRect::new(
+            0.,
+            0.,
+            OSC1_POSITION_MINIMUM_SIZE.width,
+            OSC1_POSITION_MINIMUM_SIZE.height,
+        ))
+        .unwrap();
+        assert_eq!(minimum.diameter, 56.);
+        assert_eq!(minimum.hit_region.width, OSC1_POSITION_MINIMUM_SIZE.width);
     }
 
     #[test]

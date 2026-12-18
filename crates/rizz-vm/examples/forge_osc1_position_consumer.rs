@@ -128,6 +128,12 @@ fn main() -> Result<(), String> {
     let scaled_bounds =
         LogicalRect::new(0., 0., logical_width, OSC1_POSITION_PREFERRED_SIZE.height);
     assert_eq!(rotary_control_layout(scaled_bounds)?, layout);
+    let minimum_layout = rotary_control_layout(LogicalRect::new(
+        0.,
+        0.,
+        rizz_vm::forge::control::OSC1_POSITION_MINIMUM_SIZE.width,
+        rizz_vm::forge::control::OSC1_POSITION_MINIMUM_SIZE.height,
+    ))?;
 
     println!(
         "{}",
@@ -149,7 +155,12 @@ fn main() -> Result<(), String> {
                 "after_cancel": after_cancel,
             },
             "stale_focus_invalidation": stale_error,
-            "unit_and_nonunit_scale_layout_identical": true,
+            "responsive_geometry": {
+                "preferred_size": [OSC1_POSITION_PREFERRED_SIZE.width, OSC1_POSITION_PREFERRED_SIZE.height],
+                "minimum_size": [rizz_vm::forge::control::OSC1_POSITION_MINIMUM_SIZE.width, rizz_vm::forge::control::OSC1_POSITION_MINIMUM_SIZE.height],
+                "minimum_diameter": minimum_layout.diameter,
+                "unit_and_nonunit_scale_layout_identical": true,
+            },
         }))
         .map_err(|error| error.to_string())?
     );
