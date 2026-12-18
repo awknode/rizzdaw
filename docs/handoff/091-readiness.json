@@ -884,6 +884,36 @@
       ]
     },
     {
+      "id": "artifact-usability-r4-evaluation-zip",
+      "title": "Exact transferred usability-r4 evaluation ZIP \u2014 formal QA in progress",
+      "status": "in_progress",
+      "owner": "Windows integrator / Windows Verification Agent",
+      "sha256": "a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978",
+      "bytes": 88135434,
+      "evidence": [
+        {
+          "label": "exact R4 artifact transfer and hash verification",
+          "type": "local",
+          "path": "docs/evidence/091-usability-r4-artifact-transfer.json"
+        },
+        {
+          "label": "R4 evaluation input declaration",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7833102746"
+        },
+        {
+          "label": "R4 packaged physical evaluation with open adjudications",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7838243124"
+        },
+        {
+          "label": "Windows QA exact-artifact access blocker",
+          "type": "reported",
+          "reference": "Devin session 8586c001a9014d108028e349ae196b57 message event-01a288f7b4027064a5a9e2e0ee3ed253"
+        }
+      ]
+    },
+    {
       "id": "artifact-final-rc4-combined-zip",
       "title": "Final combined RC4 ZIP including verified packaging, independently accepted usability r4/successor and owner-directed post-R2 inputs",
       "status": "pending",
@@ -1796,6 +1826,16 @@
       "owner": "Windows Verification Agent",
       "evidence": [
         {
+          "label": "exact R4 artifact transfer and hash verification",
+          "type": "local",
+          "path": "docs/evidence/091-usability-r4-artifact-transfer.json"
+        },
+        {
+          "label": "Windows QA exact-artifact access blocker",
+          "type": "reported",
+          "reference": "Devin session 8586c001a9014d108028e349ae196b57 message event-01a288f7b4027064a5a9e2e0ee3ed253"
+        },
+        {
           "label": "R4 exact-pin static source review",
           "type": "local",
           "path": "docs/evidence/091-usability-r4-f929-source-review.json"
@@ -1841,7 +1881,7 @@
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7831122737"
         }
       ],
-      "notes": "Exact R4 pin f92979da/tree f49b1438 and evaluation artifact a66f8393 exist; Linux static/source review passes. Physical evaluation confirms crash-card presence and many journey rows but recovery-card click-through remains incomplete, and boot-audio/project-location/UIA/questions require composition-scope adjudication; production restored-content and formal native QA remain decisive and pending."
+      "notes": "Exact R4 pin f92979da/tree f49b1438 exists and exact artifact a66f8393 has been hash-verified/delivered to Windows QA; formal matrix execution is now in progress. Linux static/source review passes. Physical evaluation confirms crash-card presence but not click-through activation; production restored-content and formal native QA remain decisive and pending."
     },
     {
       "id": "verify-final-composition-manifest",
@@ -2887,10 +2927,20 @@
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows Verification Agent / Windows integrator",
-      "impact": "R2 and R3 remain rejected historical inputs. Exact R4 f92979da/tree f49b1438 and evaluation artifact a66f8393 exist; Linux static/source review passes selected-checkpoint/control shape. Physical evaluation confirms crash-card presence but not click-through activation, while boot-audio persistence, new-project placement, UIA exposure and cosmetic scaling findings require owner/integrator adjudication or composition-input verification before acceptance.",
+      "impact": "R2 and R3 remain rejected historical inputs. Exact R4 f92979da/tree f49b1438 exists and exact evaluation artifact a66f8393 has now been hash-verified and delivered to Windows QA for formal matrix execution. Linux static/source review passes selected-checkpoint/control shape. Physical evaluation confirms crash-card presence but not click-through activation, while boot-audio persistence, new-project placement, UIA exposure and cosmetic scaling findings require owner/integrator adjudication or composition-input verification before acceptance.",
       "recommended_resolution": "Windows QA applies PR #2 comment 7831122737 to exact R4 f92979da or successor artifact/source: production restore with distinguishing content and unchanged original bytes, reversed two-pass competing-project selection, explicit generation-vs-mtime ordering, malformed/torn/stale/wrong-project/future-generation/alias/equal-source controls, identifying keyboard-accessible non-overlapping chooser, guarded post-recovery Save/Save As/reopen continuity, nonblocking session-isolated worker refresh, cancellation/failure negative controls and focused regression reuse or exact delta justification",
       "required_verification": "Exact independently accepted R4/successor pin plus runtime evidence; only then can the integrator fold it into the combined RC4 composition. The final verifier must bind that pin through --expected-usability-input",
       "evidence": [
+        {
+          "label": "exact R4 artifact transfer and hash verification",
+          "type": "local",
+          "path": "docs/evidence/091-usability-r4-artifact-transfer.json"
+        },
+        {
+          "label": "Windows QA exact-artifact access blocker",
+          "type": "reported",
+          "reference": "Devin session 8586c001a9014d108028e349ae196b57 message event-01a288f7b4027064a5a9e2e0ee3ed253"
+        },
         {
           "label": "R4 exact-pin static source review",
           "type": "local",

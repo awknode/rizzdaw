@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "tool": "release-engineering-r4-artifact-transfer",
+  "generated_utc": "2026-12-18T11:51:35Z",
+  "artifact": {
+    "filename": "rizzdaw-0.9.1-eval-usability-r4.zip",
+    "bytes": 88135434,
+    "sha256": "a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978",
+    "declared_sha256": "a66f8393026a053ab5e6ffc5fe051f61c05c8b1ee43a51737d2626ddc7bbc978",
+    "source_revision": "f92979da49343cd9c739439d4b2fa7e89d178b4a",
+    "source_tree": "f49b14386ff4fc475e501f243b290cb473018eef"
+  },
+  "transfer": {
+    "origin": "owner-connected Windows machine artifact located after local access approval",
+    "origin_sha256_verified": true,
+    "vm_sha256_verified": true,
+    "delivered_to_session": "8586c001a9014d108028e349ae196b57",
+    "delivery_attachment": "https://app.devin.ai/attachments/01e62565-ee92-4b82-8f0c-695e0f0a716a/rizzdaw-0.9.1-eval-usability-r4.zip",
+    "receiver_instruction": "formal exact-artifact R4 acceptance matrix; no substitute/rebuild evidence"
+  },
+  "scope": "exact artifact transfer evidence only; not runtime acceptance or final-candidate evidence",
+  "ok": true
+}
