@@ -47,8 +47,14 @@ pub const PROGRAM: usize = 13;
 pub const PARAM_COUNT: usize = 14;
 pub const MAX_POINTS: usize = 128;
 pub const MAX_HOST_EVENTS: usize = 256;
-pub const MAX_CONTROL_EVENTS: usize = 128;
-pub const MAX_LIVE_EVENTS: usize = 512;
+// Sustain, all-notes-off and panic each have an independent point queue
+// and can each add one initial edge before their first explicit point.
+pub const MAX_CONTROL_EVENTS: usize = 3 * (MAX_POINTS + 1);
+// Each host note-on can produce one attack and at most one eventual
+// release (including retriggers and steals). Up to 32 carried lanes can
+// also release. Host panic consumes a host event; automation panic does
+// not, so reserve its whole queue separately. No growth on the callback.
+pub const MAX_LIVE_EVENTS: usize = 2 * MAX_HOST_EVENTS + 32 + MAX_POINTS + 1;
 
 pub fn normalized(index: usize, value: f64) -> f64 {
     if value.is_finite() {
