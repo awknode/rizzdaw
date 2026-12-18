@@ -971,6 +971,7 @@ fn detailed_filter_knob_uses_canonical_normalized_contract() {
 
     h.get_by_label(label)
         .click_modifiers(egui::Modifiers::COMMAND);
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
     h.run_steps(4);
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     h.run_steps(2);
@@ -2037,6 +2038,42 @@ fn osc1_position_control_focus_fine_reset_and_exact_entry() {
 
     h.get_by_label(label)
         .click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("0.62".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_eq!(h.state().1.patch()["set"]["osc1.pos"], json!(0.62));
+}
+
+#[test]
+fn osc1_position_control_command_click_with_pointer_noise_opens_exact_entry() {
+    let mut h = oscillator_detail_harness();
+    h.run_steps(4);
+    let rect = h.get_by_label("Position · osc1.pos").rect();
+    let start = pos2(rect.center().x, rect.top() + 44.);
+    let end = start + vec2(1., 0.);
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::COMMAND));
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(start),
+        egui::Event::PointerButton {
+            pos: start,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::COMMAND,
+        },
+    ]);
+    h.run_steps(1);
+    h.event(egui::Event::PointerMoved(end));
+    h.run_steps(1);
+    h.event(egui::Event::PointerButton {
+        pos: end,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::COMMAND,
+    });
     h.run_steps(4);
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     h.run_steps(2);

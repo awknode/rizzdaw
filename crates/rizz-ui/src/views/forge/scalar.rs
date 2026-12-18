@@ -474,11 +474,17 @@ pub fn osc1_position_control(
         let drag_cancelled = ui
             .data_mut(|data| data.get_persisted::<bool>(cancel_key))
             .unwrap_or(false);
-        if response.drag_started() && !drag_cancelled {
+        let host_pointer_modified = ui.input(|input| {
+            input.modifiers.alt
+                || input.modifiers.ctrl
+                || input.modifiers.command
+                || input.modifiers.mac_cmd
+        });
+        if response.drag_started() && !drag_cancelled && !host_pointer_modified {
             *active = osc1_position_begin(draft);
             ui.memory_mut(|memory| memory.request_focus(id));
         }
-        if response.dragged() && !drag_cancelled {
+        if response.dragged() && !drag_cancelled && !host_pointer_modified {
             if active.is_none() {
                 *active = osc1_position_begin(draft);
             }
