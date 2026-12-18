@@ -4624,6 +4624,61 @@ fn factory_preset_polyphony_measurements() -> Vec<serde_json::Value> {
     rows
 }
 
+#[cfg(target_os = "linux")]
+fn vm_rss_bytes() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|line| line.starts_with("VmRSS:"))?;
+    let kb = line.split_whitespace().nth(1)?.parse::<u64>().ok()?;
+    Some(kb * 1024)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn vm_rss_bytes() -> Option<u64> {
+    None
+}
+
+fn instance_startup_measurements() -> Vec<serde_json::Value> {
+    let mut held = Vec::new();
+    let mut rows = Vec::new();
+    for ordinal in 0..4usize {
+        let instance_ordinal = ordinal + 1;
+        let rss_before = vm_rss_bytes();
+        let create_start = Instant::now();
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        let create_ns = create_start.elapsed().as_nanos();
+        let setup_start = Instant::now();
+        prepare(&c, &p, 256);
+        let setup_ns = setup_start.elapsed().as_nanos();
+        let rss_after = vm_rss_bytes();
+        rows.push(serde_json::json!({
+            "name": format!("plugin_instance_startup_{instance_ordinal}"),
+            "instance_ordinal": instance_ordinal,
+            "sample_rate": 48000,
+            "max_frames": 256,
+            "build_profile": format!("{} test harness", build_profile()),
+            "create_ns": create_ns,
+            "setup_processing_activate_ns": setup_ns,
+            "total_create_setup_ns": create_ns + setup_ns,
+            "vm_rss_before_bytes": rss_before,
+            "vm_rss_after_bytes": rss_after,
+            "vm_rss_delta_bytes": rss_before
+                .zip(rss_after)
+                .map(|(before, after)| after as i64 - before as i64),
+            "interpretation": "gross process RSS/wall-time measurement around actual VST3 instance creation and realtime setup; it includes allocator, worker-thread and test-process noise. The current adapter uses independent per-instance recipe banks and has no process-shared factory artifact catalog, so additional-instance rows are not warm shared-catalog evidence"
+        }));
+        held.push((c, p));
+    }
+    unsafe {
+        for (c, p) in &held {
+            assert_eq!(p.setProcessing(0), kResultOk);
+            assert_eq!(c.setActive(0), kResultOk);
+            assert_eq!(c.terminate(), kResultOk);
+        }
+    }
+    rows
+}
+
 fn timed_direct_render(frames: i32) -> Duration {
     let mut banks = RecipeBanks::default();
     let patch = banks.bind(&factory_patch()).unwrap();
@@ -4647,6 +4702,7 @@ fn timed_direct_render(frames: i32) -> Duration {
 
 #[test]
 fn machine_readable_parity_report_covers_registry_presets_and_audio() {
+    let startup_measurements = instance_startup_measurements();
     unsafe {
         let c = instance();
         let p = c.cast::<IAudioProcessor>().unwrap();
@@ -5195,6 +5251,7 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "reaper_daw_smoke": reaper_daw
         },
         "performance_measurements": performance_measurements,
+        "startup_memory_measurements": startup_measurements,
         "performance_polyphony_matrix": {
             "status": if build_profile() == "release" { "measured" } else { "not_run_in_debug" },
             "preset_selection": "deterministic catalog spread including first/middle/last entries",

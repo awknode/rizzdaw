@@ -68,6 +68,18 @@ measured 32-voice row at 1.098x. This is one-VM lower-bound evidence, not a
 realtime guarantee, but it shows that the isolated +36% table-read cost does
 not translate linearly into total synthesizer cost.
 
+The release parity harness also records measurement-only startup rows for
+four actual VST3 instances at 48 kHz/256 frames. On this Linux VM run the first
+measured instance required 5.349827 ms create+setup and coincided with a gross
++5.805 MiB process RSS delta; the next three independent instances required
+5.029219 ms, 4.993355 ms and 5.093876 ms and coincided with gross deltas of
+about +4.31 MiB each. These rows include allocator, worker-thread and
+test-process noise and are not exact artifact sizes. They are still important
+baseline evidence: the current adapter has independent per-instance recipe
+banks and no process-shared factory artifact catalog, so the
+additional-instance rows are not warm shared-catalog evidence even though
+their setup latency is already near the proposed 5 ms target.
+
 ## Selected design direction
 
 Use immutable shared factory artifacts plus reusable preallocated mutable voice
