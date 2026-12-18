@@ -1386,31 +1386,41 @@
       {
         "evidence": [
           {
-            "label": "owner direction: Option A interim, Option B long term",
-            "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7840786707"
-          },
-          {
-            "label": "Linux source review identifies observed program-only controller change and saved-lane requirement",
-            "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7841317109"
-          },
-          {
-            "label": "RE Option A compatibility checker",
-            "path": "docs/handoff/check_forge_option_a.py",
+            "label": "RE independent exact 076b7215 Option A compatibility acceptance evidence",
+            "path": "docs/evidence/forge-option-a-acceptance-076b7215.json",
             "type": "local"
           },
           {
-            "label": "RE Option A compatibility evidence template",
-            "path": "docs/handoff/forge-option-a-compatibility.template.json",
+            "label": "RE exact reproducible package preflight evidence",
+            "path": "docs/evidence/forge-preflight-automation-076b7215.json",
             "type": "local"
+          },
+          {
+            "label": "RE exact package/moduleinfo/matrix validation evidence",
+            "path": "docs/evidence/forge-package-check-076b7215-automated.json",
+            "type": "local"
+          },
+          {
+            "label": "Plugin real pre-upgrade saved-lane evidence at 20f891a7",
+            "type": "reported",
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7841614752"
+          },
+          {
+            "label": "Plugin exact 076b7215 packaged-host lifecycle/legacy-lane coordination evidence",
+            "type": "reported",
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7846983350"
+          },
+          {
+            "label": "Interface boundary review of exact 076b7215 accepted",
+            "type": "reported",
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7847013999"
           }
         ],
         "gate_type": "recommendation",
         "id": "forge-option-a-compatibility-acceptance",
-        "notes": "Observed d2aab2a2deb4a05607d12884716befa756ab36fc / 82ca3d6f0a41ab565746f42a5780fde4c36ac96d contains the controller program-only kCanAutomate withdrawal, but must be bound to an eventual producer declaration and full exact evidence before acceptance. Continuous parameter IDs/automation, manual selection, preset exchange, state recall, real prior saved-lane migration/reopen/save-copy evidence and honest non-deterministic-bounce limits remain required.",
-        "owner": "Forge Plugin Agent / Windows QA / Release Engineering",
-        "status": "pending",
+        "notes": "Scoped interim Option A compatibility is accepted at exact 076b72158555e0d600aeb1f548f6b93e16d6d65b / tree 1d9591bef0a65951e790e711673bfbb1b6ff1615. The real archived pre-upgrade REAPER lane is unavailable after reopen, dropped from save-copy and inert in offline render, but direct manual program selection exactly recovers Rain Chain; that loss plus recovery path is documented compatibility evidence. Continuous scalar/performance automation, stable IDs, program selection/state and package/module evidence are preserved. This is not publication approval, RizzDAW inclusion, Option B acceptance or full commercial/interactive DAW validation.",
+        "owner": "Release Engineering",
+        "status": "passed",
         "title": "Option A program-automation withdrawal passes compatibility acceptance before adoption"
       },
       {
