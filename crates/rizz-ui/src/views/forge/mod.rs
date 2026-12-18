@@ -35,6 +35,12 @@ pub enum Page {
 }
 
 pub(super) enum DirectDrag {
+    Oscillator {
+        transaction: forge_control::ScalarTransaction,
+        number: usize,
+        origin: egui::Pos2,
+        width: f32,
+    },
     Envelope {
         drag: EnvelopeDrag,
         number: usize,
@@ -50,6 +56,21 @@ pub(super) enum DirectDrag {
         width: f32,
         height: f32,
     },
+}
+
+pub(super) fn oscillator_position_marker(ui: &Ui, rect: egui::Rect, position: f32, color: Color32) {
+    let x = rect.left() + rect.width() * position.clamp(0., 1.);
+    let painter = ui.painter_at(rect);
+    painter.line_segment(
+        [pos2(x, rect.top() + 4.), pos2(x, rect.bottom() - 4.)],
+        Stroke::new(1., color.gamma_multiply(0.72)),
+    );
+    painter.circle(
+        pos2(x, rect.center().y),
+        4.5,
+        theme::BG,
+        Stroke::new(1.5, color),
+    );
 }
 
 #[derive(Default)]
@@ -157,11 +178,18 @@ impl Editor {
         if waveform.is_empty() {
             ui.colored_label(theme::TEXT_DIM, "Preparing waveform preview…");
         } else {
-            describe(
-                plot(ui, waveform, 74., AQUA),
+            let response = describe(
+                plot_interactive(ui, waveform, 74., AQUA).on_hover_cursor(egui::CursorIcon::Grab),
                 "Oscillator 1 waveform preview",
-                "Interpolated wavetable frame at the current oscillator position.",
+                "Interpolated wavetable frame at the current oscillator position. Drag horizontally to sweep the canonical table position; Escape cancels the drag.",
             );
+            oscillator_position_marker(
+                ui,
+                response.rect,
+                draft.plain("osc1.pos").unwrap_or_default() as f32,
+                AQUA,
+            );
+            self.oscillator_direct(ui, draft, 1, &response);
         }
     }
 

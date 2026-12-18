@@ -1541,6 +1541,124 @@ fn shared_scalar_slider_modified_arrows_do_not_use_rail_geometry() {
     assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.5));
 }
 
+fn oscillator_overview_harness() -> Harness<'static, (Editor, Draft)> {
+    let waveform = [0., 0.8, 0.2, -0.7, -0.1];
+    Harness::builder()
+        .with_size(vec2(1280., 900.))
+        .with_step_dt(1. / 60.)
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        waveform: &waveform,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), fixture()),
+        )
+}
+
+#[test]
+fn oscillator_waveform_drag_edits_position() {
+    let mut h = oscillator_overview_harness();
+    h.run_steps(4);
+    let before = h.state().1.plain("osc1.pos").unwrap();
+    let rect = h.get_by_label("Oscillator 1 waveform preview").rect();
+    let start = pos2(rect.left() + rect.width() * 0.5, rect.center().y);
+    let end = start + vec2(rect.width() * 0.2, -12.);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(end);
+    h.run_steps(3);
+    h.drop_at(end);
+    h.run_steps(3);
+    let after = h.state().1.plain("osc1.pos").unwrap();
+    assert!(after > before, "{before} -> {after}");
+    assert!((after - 0.7).abs() < 1e-5, "after: {after}");
+    assert_eq!(h.state().1.last_touched(), Some("osc1.pos"));
+}
+
+#[test]
+fn detailed_oscillator_waveform_drag_edits_only_that_position() {
+    use crate::vm::forge::analysis::Frames;
+    use rizz_dsp::forge::recipes;
+
+    let mut editor = Editor {
+        page: Page::Oscillators,
+        ..Editor::default()
+    };
+    editor.sound.frames[0] = Some(Frames::build(recipes::find("Basic").unwrap()));
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 900.))
+        .with_step_dt(1. / 60.)
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (editor, fixture()),
+        );
+    h.run_steps(4);
+    let rect = h.get_by_label("Oscillator 1 waveform preview").rect();
+    let start = pos2(rect.left() + rect.width() * 0.5, rect.center().y);
+    let end = start + vec2(rect.width() * 0.15, 0.);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(end);
+    h.run_steps(3);
+    h.drop_at(end);
+    h.run_steps(3);
+    let after = h.state().1.plain("osc1.pos").unwrap();
+    assert!((after - 0.65).abs() < 1e-5, "after: {after}");
+    assert!(h.state().1.patch()["set"].get("osc2.pos").is_none());
+}
+
+#[test]
+fn oscillator_waveform_drag_escape_restores_exact_representation() {
+    let mut h = oscillator_overview_harness();
+    h.run_steps(4);
+    let before = h.state().1.patch().clone();
+    let rect = h.get_by_label("Oscillator 1 waveform preview").rect();
+    let start = pos2(rect.left() + rect.width() * 0.5, rect.center().y);
+    let end = start + vec2(rect.width() * 0.16, 8.);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(end);
+    h.run_steps(3);
+    assert_ne!(
+        h.state().1.patch()["set"]["osc1.pos"],
+        before["set"]["osc1.pos"]
+    );
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    h.drop_at(end);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch(), &before);
+}
+
+#[test]
+fn oscillator_waveform_drop_applies_release_position() {
+    let mut h = oscillator_overview_harness();
+    h.run_steps(4);
+    let rect = h.get_by_label("Oscillator 1 waveform preview").rect();
+    let start = pos2(rect.left() + rect.width() * 0.5, rect.center().y);
+    let mid = start + vec2(rect.width() * 0.08, 0.);
+    let end = start + vec2(rect.width() * 0.18, 0.);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(mid);
+    h.run_steps(3);
+    let mid_pos = h.state().1.plain("osc1.pos").unwrap();
+    h.drop_at(end);
+    h.run_steps(3);
+    let end_pos = h.state().1.plain("osc1.pos").unwrap();
+    assert!(end_pos > mid_pos, "{mid_pos} -> {end_pos}");
+}
+
 #[test]
 fn filter_response_drag_edits_cutoff_and_resonance() {
     let d = fixture();

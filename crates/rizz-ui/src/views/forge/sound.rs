@@ -33,11 +33,77 @@ impl Editor {
             return;
         };
         let result = match state {
+            DirectDrag::Oscillator { transaction, .. } => transaction.cancel(d),
             DirectDrag::Envelope { drag, .. } => drag.cancel(d),
             DirectDrag::Filter { drag, .. } => drag.cancel(d),
         };
         if let Err(error) = result {
             self.error = Some(error);
+        }
+    }
+
+    fn oscillator_drag_change_at(&mut self, d: &mut Draft, pos: egui::Pos2) {
+        if let Some(DirectDrag::Oscillator {
+            transaction,
+            origin,
+            width,
+            ..
+        }) = &mut self.direct_drag
+        {
+            let travel = f64::from((pos.x - origin.x) / *width);
+            let position = (transaction.baseline_normalized() + travel).clamp(0., 1.);
+            if let Err(error) =
+                transaction.change(d, crate::vm::forge::control::Gesture::SetPosition(position))
+            {
+                self.error = Some(error);
+            }
+        }
+    }
+
+    pub(super) fn oscillator_direct(
+        &mut self,
+        ui: &Ui,
+        d: &mut Draft,
+        number: usize,
+        response: &egui::Response,
+    ) {
+        if response.drag_started_by(egui::PointerButton::Primary) && self.direct_drag.is_none() {
+            let origin = ui.input(|input| input.pointer.press_origin());
+            let key = format!("osc{number}.pos");
+            if let (Some(origin), Some(transaction)) = (
+                origin,
+                crate::vm::forge::control::ScalarTransaction::begin(d, &key),
+            ) {
+                self.direct_drag = Some(DirectDrag::Oscillator {
+                    transaction,
+                    number,
+                    origin,
+                    width: response.rect.width().max(1.),
+                });
+            }
+        }
+        let active = matches!(
+            &self.direct_drag,
+            Some(DirectDrag::Oscillator { number: n, .. }) if *n == number
+        );
+        if !active {
+            return;
+        }
+        if response.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            if let Some(pos) = response.interact_pointer_pos() {
+                self.oscillator_drag_change_at(d, pos);
+            }
+        }
+        if response.drag_stopped() {
+            if let Some(pos) = primary_release_pos(ui).or_else(|| response.interact_pointer_pos()) {
+                self.oscillator_drag_change_at(d, pos);
+            }
+            if let Some(DirectDrag::Oscillator { transaction, .. }) = self.direct_drag.take()
+                && let Err(error) = transaction.commit(d)
+            {
+                self.error = Some(error);
+            }
         }
     }
 
@@ -200,7 +266,7 @@ impl Editor {
                     let table = d.value(&key("table")).unwrap_or_default();
                     if let Some(recipe) = table.as_str().and_then(recipes::find) {
                         let x = d.plain(&key("pos")).unwrap_or_default() as f32;
-                        self.frame(ui, i, recipe, x, color);
+                        self.frame(ui, d, i, recipe, x, color);
                         ui.colored_label(theme::TEXT_DIM, recipe.description);
                     }
                     self.control(ui, d, &key("unison"), "Unison");
@@ -369,6 +435,7 @@ impl Editor {
     fn frame(
         &mut self,
         ui: &mut Ui,
+        d: &mut Draft,
         i: usize,
         recipe: &'static recipes::Recipe,
         x: f32,
@@ -382,11 +449,14 @@ impl Editor {
             *cache = job.join().ok();
         }
         if let Some(frames) = cache.as_ref().filter(|f| f.name == recipe.name) {
-            describe(
-                plot(ui, &frames.samples(x), 84., color),
+            let response = describe(
+                plot_interactive(ui, &frames.samples(x), 84., color)
+                    .on_hover_cursor(egui::CursorIcon::Grab),
                 &format!("Oscillator {} waveform preview", i + 1),
-                recipe.description,
+                "Interpolated wavetable frame at the current oscillator position. Drag horizontally to sweep the canonical table position; Escape cancels the drag.",
             );
+            oscillator_position_marker(ui, response.rect, x, color);
+            self.oscillator_direct(ui, d, i + 1, &response);
         } else {
             if worker.is_none() {
                 *worker = Some(std::thread::spawn(move || Frames::build(recipe)));
