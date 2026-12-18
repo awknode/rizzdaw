@@ -223,6 +223,19 @@ impl Studio {
                     self.layout.startup,
                     self.layout.default_template.clone(),
                 );
+                // The remembered output and the deliberate-silence flag are
+                // live memory too: the debounced layout flush may lag a
+                // fresh Apply by seconds, and a rebuild that re-read the
+                // stale disk copy would reopen the previous device — or
+                // worse, break the explicit silence the musician asked for
+                // with a transient hardware open.
+                let audio_memory = (
+                    self.layout.audio_device_id.clone(),
+                    self.layout.audio_device_name.clone(),
+                    self.layout.audio_sample_rate,
+                    self.layout.audio_buffer_size,
+                );
+                let null_explicit = self.null_explicit;
                 let pending_template = self.pending_template.take();
                 let relocating = self.relocating.take();
                 *self = Studio::new(song);
@@ -230,6 +243,18 @@ impl Studio {
                 self.layout.tour_done = tour_done;
                 self.layout.startup = startup;
                 self.layout.default_template = default_template;
+                self.layout.audio_device_id = audio_memory.0;
+                self.layout.audio_device_name = audio_memory.1;
+                self.layout.audio_sample_rate = audio_memory.2;
+                self.layout.audio_buffer_size = audio_memory.3;
+                self.null_explicit = null_explicit;
+                // The constructor seeded the settings panel from the stale
+                // disk copy; reseed from the live memory just restored, then
+                // reapply the remembered output against it. With deliberate
+                // silence active the reapply is a no-op — no transient
+                // hardware open — because the silent driver was a choice.
+                self.settings.seed_request(&self.layout);
+                crate::reapply_remembered_output(self);
                 self.pending_template = pending_template;
                 self.settings.reduced = reduced;
                 self.settings.hide_overview = hide;
@@ -636,6 +661,85 @@ mod tests {
         assert!(matches!(rt.state.style, Style::Instrument));
         assert_eq!(rt.state.layout.theme, Direction::Instrument);
         assert_eq!(rt.state.layout.accent, Some(Accent::Rose));
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
+    /// The remembered output is live memory flushed debounced: opening or
+    /// creating a project seconds after an Apply must not revert the choice
+    /// to whatever layout.json last reached disk. The rebuild carries the
+    /// live copy, exactly like recents and startup preferences.
+    #[test]
+    fn remembered_output_survives_project_open_and_new() -> anyhow::Result<()> {
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let source = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+        let root = root();
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let open_path = root.join("open-target.rizz");
+        Controller::create(&open_path)?;
+
+        let mut studio = Studio::new(Score::load(&source, true)?);
+        studio.layout.audio_device_id = Some("{00000000-0000-0000-0000-000000000000}.bogus".into());
+        studio.layout.audio_device_name = Some("Ghost USB DAC ZZ9".into());
+        studio.layout.audio_sample_rate = Some(96000);
+        studio.layout.audio_buffer_size = Some(256);
+        let mut rt = Runtime::new(studio, transition_view, (200., 80.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.click("test-open-project");
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.layout.audio_device_name.as_deref(),
+            Some("Ghost USB DAC ZZ9"),
+            "the live memory must not revert to the stale disk copy on open"
+        );
+        assert_eq!(rt.state.layout.audio_sample_rate, Some(96000));
+        assert_eq!(rt.state.layout.audio_buffer_size, Some(256));
+
+        rt.click("test-new-project");
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.layout.audio_device_name.as_deref(),
+            Some("Ghost USB DAC ZZ9"),
+            "the live memory must not revert to the stale disk copy on new"
+        );
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
+    /// Deliberate silence is a choice that survives project transitions: the
+    /// rebuild must neither drop the flag nor probe hardware reapplying the
+    /// remembered output. Automatic null fallback is the opposite — an
+    /// accident to recover from — and never suppresses the retry.
+    #[test]
+    fn explicit_silence_survives_project_open_untouched() -> anyhow::Result<()> {
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let source = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+        let root = root();
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let open_path = root.join("open-target.rizz");
+        Controller::create(&open_path)?;
+
+        let mut studio = Studio::new(Score::load(&source, true)?);
+        studio.layout.audio_device_id = Some("{00000000-0000-0000-0000-000000000000}.bogus".into());
+        studio.layout.audio_device_name = Some("Ghost USB DAC ZZ9".into());
+        studio.null_explicit = true;
+        let mut rt = Runtime::new(studio, transition_view, (200., 80.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.click("test-open-project");
+        rt.frame(0.016);
+        assert!(
+            rt.state.null_explicit,
+            "deliberate silence must survive the session rebuild"
+        );
+        assert!(
+            !rt.state
+                .notice
+                .contains("Remembered audio output unavailable"),
+            "no hardware probe ran while explicitly silent: {}",
+            rt.state.notice
+        );
         let _ = std::fs::remove_dir_all(root);
         Ok(())
     }
