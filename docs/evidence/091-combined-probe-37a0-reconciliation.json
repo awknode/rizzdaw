@@ -10,6 +10,13 @@
     "tree": "182b937a200425c635b2d9dd70f521e1764f3684"
   },
   "corrected_combined_probe": {
+    "dependency_reuse_preflight": {
+      "all_changed_file_count": 74,
+      "comparison_base": "ade891149c697030cdfde09803f814e01df3aea9",
+      "dependency_manifest_or_lockfile_changed_count": 0,
+      "interpretation": "dependency inventory and Rune git-source review may be reused only if final composition preserves this zero-lockfile/zero-manifest state; product-code and interactive evidence remains pin/artifact-specific",
+      "product_changed_file_count": 14
+    },
     "independent_ancestry_verification": {
       "344b566b6339cfd0cbb62a1b6538f52cf0aca3e4": true,
       "3e601ccdd32655072dbadeec56d13bb061024ccd": true,
@@ -29,13 +36,19 @@
       "37a0d2f70e55d61ffa367ccd4aad1ee6070a7d53",
       "5d9d135c8208e25f34d82620c402f4c2a929adff"
     ],
+    "producer_preflight": {
+      "package_ps1_matches_verified_5d9d135c": true,
+      "package_readme_differs_from_5d9d135c": "onboarding content retained while branch-dependent provenance remains absent",
+      "zip_package_matches_r3_input": true,
+      "zip_package_sha256": "96dd958594b2ff098a4b321c75587dbfdabf5c8544d2d5295de82cc47c457efa"
+    },
     "remaining_boundary": "not a final candidate because R3 interactive acceptance, final declaration, composition manifest delivery, exact final ZIP and final artifact verification remain absent",
     "restored_test_present": "#[test] immediately precedes open_adopts_save_target_and_saves_in_place at probe tip; integrator reports exact test pass",
     "revision": "bd8689972ab714f78687666ce528335faa1fd732",
     "status": "corrected-probe-only-not-candidate-r3-acceptance-pending",
     "tree": "caccb130dfcde2a184e6057059fcfcd43e72a519"
   },
-  "generated_utc": "2026-12-18T03:56:50Z",
+  "generated_utc": "2026-12-18T04:20:16Z",
   "r3_input": {
     "artifact_bytes": 88131446,
     "artifact_filename": "rizzdaw-0.9.1-eval-usability-r3.zip",

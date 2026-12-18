@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-18T04:03:29Z",
+    "generated_utc": "2026-12-18T04:20:16Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": null,
@@ -3237,8 +3237,8 @@
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Release Engineering Agent / Windows integrator",
-      "impact": "Notices/POSIX evidence is reusable only for bit-for-bit unchanged payload inputs; dependency inventories and git-source review are reusable only if final lockfiles/manifests/dependency graph remain unchanged; interactive and runtime evidence is pin/artifact-specific",
-      "recommended_resolution": "Windows integrator publishes composition manifest using docs/handoff/091-composition-manifest.template.json with exact source inputs, conflict resolutions, extra files and lock/manifest changes; Release Engineering validates it with docs/handoff/check_composition_manifest.py and maps every prior evidence item to reused or invalidated before final verification",
+      "impact": "Corrected probe preflight shows zero dependency lockfile/manifest changes versus RC3, so dependency inventory/git-source evidence is potentially reusable if preserved; product-code, interactive and artifact evidence remains pin/artifact-specific and must be invalidated or regenerated where affected",
+      "recommended_resolution": "Windows integrator publishes composition manifest using docs/handoff/091-composition-manifest.template.json with exact source inputs, conflict resolutions, extra files and lock/manifest changes; Release Engineering validates it with check_composition_manifest.py plus independent composition-source path effects and maps every prior evidence item to reused or invalidated before final verification",
       "required_verification": "check_composition_manifest.py passes against the integrator manifest using the externally accepted exact R3 pin, validates inclusion evidence separately from input tree identity, check_composition_source.py independently confirms release-critical path effects, and the consolidated final artifact verifier includes both composition steps with zero skipped checks",
       "evidence": [
         {
