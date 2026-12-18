@@ -222,6 +222,7 @@ def verify(args):
         raise ValueError(f"extracted package root is not a directory: {root}")
     if not REVISION_RE.fullmatch(args.source_revision):
         raise ValueError("--source-revision must be a full 40-character hexadecimal commit")
+    args.source_revision = args.source_revision.lower()
     if args.timeout <= 0:
         raise ValueError("--timeout must be positive")
     if args.expected_zip_sha256 and not re.fullmatch(r"[0-9a-fA-F]{64}", args.expected_zip_sha256):
