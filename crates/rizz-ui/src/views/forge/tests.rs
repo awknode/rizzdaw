@@ -149,6 +149,43 @@ fn patterned_rate_retains_registry_help_and_warns_before_replacement() {
 }
 
 #[test]
+fn rate_pattern_start_uses_shared_defaults() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Mod,
+                    ..Editor::default()
+                },
+                d,
+            ),
+        );
+    h.run_steps(3);
+    h.get_by_label("lfo1.pattern · Rate pattern · 0 steps")
+        .click();
+    h.run_steps(4);
+    h.get_by_label("lfo1.pattern · Start pattern").click();
+    h.run_steps(3);
+    let pattern = &h.state().1.patch()["set"]["lfo1.pattern"];
+    assert!(pattern.get("mode").is_none());
+    assert_eq!(
+        pattern["steps"],
+        json!([
+            {"length":"1/2","rate":"1/4"},
+            {"length":"1/2","rate":"1/8"},
+            {"length":"1/2","rate":"1/8T"},
+            {"length":"1/2","rate":"1/16"}
+        ])
+    );
+}
+
+#[test]
 fn keyboard_distinguishes_pattern_steps_and_matrix_slots() {
     let mut d = fixture();
     d.pattern(

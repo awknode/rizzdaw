@@ -126,6 +126,164 @@ impl Draft {
     }
 }
 
+/// Validated host-neutral editor for one LFO rate-pattern object.
+///
+/// The patch wire shape remains the canonical JSON object validated by the
+/// draft; this type only centralizes the musical defaults, bounds and choice
+/// ordering so host UIs do not duplicate raw object manipulation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RatePatternEdit(Value);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RatePatternStep<'a> {
+    pub length: &'a str,
+    pub rate: &'a str,
+}
+
+impl RatePatternEdit {
+    pub const MAX_STEPS: usize = MAX_STEPS;
+
+    /// Musically useful four-step starting pattern used by the shared editor.
+    /// Reset mode is omitted because the playback parser already defaults it.
+    pub fn starter() -> Self {
+        let steps: Vec<_> = ["1/4", "1/8", "1/8T", "1/16"]
+            .iter()
+            .map(|rate| json!({"length":"1/2","rate":rate}))
+            .collect();
+        Self(json!({"steps": steps}))
+    }
+
+    pub fn from_value(value: Value) -> Result<Self, String> {
+        pattern_valid(&value)
+            .then_some(Self(value))
+            .ok_or_else(|| "Invalid rate pattern".into())
+    }
+
+    pub fn value(&self) -> &Value {
+        &self.0
+    }
+
+    pub fn into_value(self) -> Value {
+        self.0
+    }
+
+    pub fn mode(&self) -> &str {
+        self.0
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or("reset")
+    }
+
+    pub fn set_continuous(&mut self, continuous: bool) {
+        if continuous {
+            self.0["mode"] = json!("continuous");
+        } else if let Some(object) = self.0.as_object_mut() {
+            object.remove("mode");
+        }
+    }
+
+    pub fn rates() -> impl Iterator<Item = &'static str> {
+        divisions().iter().copied().chain(std::iter::once("hold"))
+    }
+
+    pub fn len(&self) -> usize {
+        self.0["steps"].as_array().map_or(0, Vec::len)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn step(&self, index: usize) -> Option<RatePatternStep<'_>> {
+        let step = self.0["steps"].as_array()?.get(index)?;
+        Some(RatePatternStep {
+            length: step["length"].as_str()?,
+            rate: step["rate"].as_str()?,
+        })
+    }
+
+    fn step_mut(&mut self, index: usize) -> Result<&mut Value, String> {
+        self.0
+            .get_mut("steps")
+            .and_then(Value::as_array_mut)
+            .and_then(|steps| steps.get_mut(index))
+            .ok_or_else(|| "Rate pattern step changed".into())
+    }
+
+    pub fn set_step_length(&mut self, index: usize, length: &str) -> Result<(), String> {
+        if !divisions().contains(&length) {
+            return Err("Choose a rate pattern length division".into());
+        }
+        Self::step_mut(self, index)?["length"] = json!(length);
+        Ok(())
+    }
+
+    pub fn set_step_rate(&mut self, index: usize, rate: &str) -> Result<(), String> {
+        if rate != "hold" && !divisions().contains(&rate) {
+            return Err("Choose a rate pattern rate division or hold".into());
+        }
+        Self::step_mut(self, index)?["rate"] = json!(rate);
+        Ok(())
+    }
+
+    pub fn cycle_step_length(&mut self, index: usize, backwards: bool) -> Result<(), String> {
+        let current = self.step(index).ok_or("Rate pattern step changed")?.length;
+        let next = cycle_choice(current, divisions(), backwards)?;
+        self.set_step_length(index, next)
+    }
+
+    pub fn cycle_step_rate(&mut self, index: usize, backwards: bool) -> Result<(), String> {
+        let current = self.step(index).ok_or("Rate pattern step changed")?.rate;
+        let rates: Vec<_> = Self::rates().collect();
+        let next = cycle_choice(current, &rates, backwards)?;
+        self.set_step_rate(index, next)
+    }
+
+    pub fn add_step(&mut self) -> Result<(), String> {
+        let steps = self
+            .0
+            .get_mut("steps")
+            .and_then(Value::as_array_mut)
+            .ok_or("Invalid rate pattern")?;
+        if steps.len() >= Self::MAX_STEPS {
+            return Err(format!(
+                "Rate patterns allow at most {} steps",
+                Self::MAX_STEPS
+            ));
+        }
+        steps.push(json!({"length":"1/4","rate":"1/8"}));
+        Ok(())
+    }
+
+    /// Remove one step. Returns true when the pattern became empty and the
+    /// caller should clear the patch key instead of storing an empty object.
+    pub fn remove_step(&mut self, index: usize) -> Result<bool, String> {
+        let steps = self
+            .0
+            .get_mut("steps")
+            .and_then(Value::as_array_mut)
+            .ok_or("Invalid rate pattern")?;
+        if index >= steps.len() {
+            return Err("Rate pattern step changed".into());
+        }
+        steps.remove(index);
+        Ok(steps.is_empty())
+    }
+}
+
+fn cycle_choice<'a>(
+    current: &str,
+    choices: &'a [&'a str],
+    backwards: bool,
+) -> Result<&'a str, String> {
+    let index = choices
+        .iter()
+        .position(|choice| *choice == current)
+        .ok_or("Unknown rate pattern value")?;
+    let step = if backwards { choices.len() - 1 } else { 1 };
+    Ok(choices[(index + step) % choices.len()])
+}
+
 pub(super) fn check(p: &Value) -> Result<(), String> {
     let set = &p["set"];
     for key in RATE_PATTERNS {
@@ -183,6 +341,13 @@ pub(super) fn check(p: &Value) -> Result<(), String> {
 }
 
 impl Draft {
+    pub fn rate_pattern(&self, key: &str) -> Option<RatePatternEdit> {
+        if !RATE_PATTERNS.contains(&key) {
+            return None;
+        }
+        RatePatternEdit::from_value(self.current["set"].get(key)?.clone()).ok()
+    }
+
     pub fn pattern(&mut self, key: &str, pattern: Option<Value>) -> Result<(), String> {
         if !RATE_PATTERNS.contains(&key) {
             return Err("Expected a rate pattern".into());

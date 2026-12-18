@@ -184,6 +184,55 @@ fn matrix_overrides_are_normalized_but_routes_are_signed() {
 }
 
 #[test]
+fn rate_pattern_editor_preserves_canonical_shape_and_bounds() {
+    use crate::forge::modulation::RatePatternEdit;
+
+    let mut pattern = RatePatternEdit::starter();
+    assert_eq!(pattern.len(), 4);
+    assert_eq!(pattern.mode(), "reset");
+    assert!(pattern.value().get("mode").is_none());
+    assert_eq!(pattern.step(0).unwrap().length, "1/2");
+    assert_eq!(pattern.step(0).unwrap().rate, "1/4");
+    assert!(RatePatternEdit::from_value(json!({"steps":[]})).is_err());
+
+    pattern.set_continuous(true);
+    assert_eq!(pattern.mode(), "continuous");
+    pattern.set_continuous(false);
+    assert_eq!(pattern.mode(), "reset");
+    assert!(pattern.value().get("mode").is_none());
+
+    pattern.cycle_step_length(0, false).unwrap();
+    assert_eq!(pattern.step(0).unwrap().length, "1/2D");
+    pattern.cycle_step_rate(0, true).unwrap();
+    assert_eq!(pattern.step(0).unwrap().rate, "1/2T");
+    assert!(pattern.set_step_length(0, "hold").is_err());
+    assert!(pattern.set_step_rate(0, "free").is_err());
+    pattern.set_step_rate(0, "hold").unwrap();
+    assert_eq!(pattern.step(0).unwrap().rate, "hold");
+
+    while pattern.len() < RatePatternEdit::MAX_STEPS {
+        pattern.add_step().unwrap();
+    }
+    assert!(pattern.add_step().is_err());
+    assert!(pattern.remove_step(32).is_err());
+    assert!(!pattern.remove_step(31).unwrap());
+    assert_eq!(pattern.len(), 31);
+
+    let mut d = Draft::new(target(), json!({"version":1,"set":{"lfo1.sync":"1/8"}})).unwrap();
+    d.pattern("lfo1.pattern", Some(pattern.value().clone()))
+        .unwrap();
+    assert_eq!(d.rate_pattern("lfo1.pattern"), Some(pattern.clone()));
+    assert!(d.rate_pattern("osc1.pos").is_none());
+    let mut empty = pattern;
+    while !empty.is_empty() {
+        empty.remove_step(0).unwrap();
+    }
+    assert!(empty.remove_step(0).is_err());
+    d.pattern("lfo1.pattern", None).unwrap();
+    assert!(d.rate_pattern("lfo1.pattern").is_none());
+}
+
+#[test]
 fn matrix_route_helpers_share_canonical_topology_edits() {
     use crate::forge::modulation::RouteField;
 
