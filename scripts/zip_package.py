@@ -24,6 +24,11 @@ def main() -> int:
     entries = []
     for root, dirs, files in os.walk(payload):
         dirs.sort()
+        # Empty directories carry no files; emit explicit directory entries or
+        # they vanish from the archive (some payload layouts depend on them).
+        if not files and not dirs and root != payload:
+            rel = os.path.relpath(root, payload).replace(os.sep, "/") + "/"
+            entries.append((None, rel))
         for name in sorted(files):
             full = os.path.join(root, name)
             rel = os.path.relpath(full, payload).replace(os.sep, "/")
@@ -37,9 +42,12 @@ def main() -> int:
         for full, rel in entries:
             info = zipfile.ZipInfo(rel, date_time=FIXED_DATE)
             info.compress_type = zipfile.ZIP_DEFLATED
-            info.external_attr = 0o644 << 16
-            with open(full, "rb") as fh:
-                zf.writestr(info, fh.read())
+            info.external_attr = (0o755 if full is None else 0o644) << 16
+            if full is None:
+                zf.writestr(info, b"")
+            else:
+                with open(full, "rb") as fh:
+                    zf.writestr(info, fh.read())
     backslashes = 0
     with zipfile.ZipFile(out) as zf:
         names = zf.namelist()

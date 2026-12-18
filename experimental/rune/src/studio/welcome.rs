@@ -685,10 +685,17 @@ mod tests {
         let crashed = root.join("RecoveryTest.rizz");
         Controller::create(&crashed)?;
         // The checkpoint naming the scan looks for: <project>.rune_<id>.rizz
-        // beside the crashed project.
+        // beside the crashed project. Its content carries the musician's last
+        // autosaved edit (tempo 177 vs the created 120), so the restore below
+        // proves edited content comes back, not just any copy of the file.
         let checkpoint =
             root.join("RecoveryTest.rizz.rune_3041cc55-aaaa-bbbb-cccc-dddddddddddd.rizz");
-        std::fs::copy(&crashed, &checkpoint)?;
+        let mut ctl = Controller::open(&crashed, true)?;
+        ctl.set_tempo(177.)?;
+        let staged = root.join("checkpoint-staging.rizz");
+        ctl.save_as(&staged)?;
+        std::fs::copy(&staged, &checkpoint)?;
+        std::fs::remove_file(&staged)?;
         let mut studio = demo_studio();
         studio.welcome = Some(crate::welcome::State::default());
         // The crashed project is what recent memory knows about.
@@ -720,6 +727,11 @@ mod tests {
                 .contains("rune_3041cc55"),
             "recover opens the checkpoint: {}",
             rt.state.song.ctl.source().display()
+        );
+        assert_eq!(
+            rt.state.song.doc().tempo().get(),
+            177.,
+            "the restored session carries the autosaved edit, not the original"
         );
         let _ = std::fs::remove_dir_all(root);
         Ok(())
