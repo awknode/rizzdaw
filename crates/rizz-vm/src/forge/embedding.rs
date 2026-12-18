@@ -54,7 +54,9 @@ pub fn effective_scale_factor(host_scale: Option<f32>) -> f32 {
 /// host-advisory scale fallback. Input and layout stay correct when scale
 /// negotiation is absent or malformed. Returns `None` for non-finite input.
 pub fn physical_to_logical_points(physical: f32, host_scale: Option<f32>) -> Option<f32> {
-    physical
-        .is_finite()
-        .then(|| physical / effective_scale_factor(host_scale))
+    if !physical.is_finite() {
+        return None;
+    }
+    let logical = physical / effective_scale_factor(host_scale);
+    logical.is_finite().then_some(logical)
 }

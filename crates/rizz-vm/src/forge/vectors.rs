@@ -91,6 +91,10 @@ pub struct ScalarVectorExpectation {
     /// Whether the canonical patch has an explicit `set` entry for the key.
     pub explicit: bool,
     pub terminal: ScalarTerminalExpectation,
+    /// Canonical input error expected before the terminal operation. Hosts
+    /// must reject malformed input without mutating the draft or poisoning
+    /// the still-fresh transaction.
+    pub input_error: Option<&'static str>,
 }
 
 /// One complete scalar vector. Every vector starts with the canonical empty
@@ -151,6 +155,12 @@ const POINTER_DPI_FALLBACK: &[ScalarVectorInput] = &[
         fine: false,
     },
 ];
+const POINTER_NONFINITE_OUTPUT: &[ScalarVectorInput] = &[I::PointerCumulative {
+    dx: 100.,
+    dy: 0.,
+    host_scale: Some(f32::MIN_POSITIVE),
+    fine: false,
+}];
 const KEYBOARD: &[ScalarVectorInput] = &[
     I::Key {
         steps: 1.,
@@ -229,6 +239,7 @@ pub fn scalar_vectors() -> &'static [ScalarInteractionVector] {
                 normalized: 0.5,
                 explicit: true,
                 terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: None,
             },
         },
         ScalarInteractionVector {
@@ -242,6 +253,7 @@ pub fn scalar_vectors() -> &'static [ScalarInteractionVector] {
                 normalized: 0.5,
                 explicit: true,
                 terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: None,
             },
         },
         ScalarInteractionVector {
@@ -255,6 +267,21 @@ pub fn scalar_vectors() -> &'static [ScalarInteractionVector] {
                 normalized: 0.5,
                 explicit: true,
                 terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: None,
+            },
+        },
+        ScalarInteractionVector {
+            id: "scalar-pointer-rejects-nonfinite-dpi-output",
+            title: "overflowing DPI conversion is rejected without editing or poisoning the transaction",
+            key: "osc1.pos",
+            opening: VectorOpening::Position(0.25),
+            inputs: POINTER_NONFINITE_OUTPUT,
+            end: ScalarVectorEnd::Commit,
+            expect: ScalarVectorExpectation {
+                normalized: 0.25,
+                explicit: true,
+                terminal: ScalarTerminalExpectation::Commit { changed: false },
+                input_error: Some("Non-finite vector pointer"),
             },
         },
         ScalarInteractionVector {
@@ -268,6 +295,7 @@ pub fn scalar_vectors() -> &'static [ScalarInteractionVector] {
                 normalized: 0.501,
                 explicit: true,
                 terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: None,
             },
         },
         ScalarInteractionVector {
@@ -281,6 +309,7 @@ pub fn scalar_vectors() -> &'static [ScalarInteractionVector] {
                 normalized: 0.2545,
                 explicit: true,
                 terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: None,
             },
         },
         ScalarInteractionVector {
@@ -294,6 +323,7 @@ pub fn scalar_vectors() -> &'static [ScalarInteractionVector] {
                 normalized: 0.625,
                 explicit: true,
                 terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: None,
             },
         },
         ScalarInteractionVector {
@@ -307,6 +337,7 @@ pub fn scalar_vectors() -> &'static [ScalarInteractionVector] {
                 normalized: 0.,
                 explicit: true,
                 terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: None,
             },
         },
         ScalarInteractionVector {
@@ -320,6 +351,7 @@ pub fn scalar_vectors() -> &'static [ScalarInteractionVector] {
                 normalized: 0.,
                 explicit: false,
                 terminal: ScalarTerminalExpectation::Cancel { restored: true },
+                input_error: None,
             },
         },
         ScalarInteractionVector {
@@ -333,6 +365,7 @@ pub fn scalar_vectors() -> &'static [ScalarInteractionVector] {
                 normalized: 0.625,
                 explicit: true,
                 terminal: ScalarTerminalExpectation::Cancel { restored: true },
+                input_error: None,
             },
         },
         ScalarInteractionVector {
@@ -346,6 +379,7 @@ pub fn scalar_vectors() -> &'static [ScalarInteractionVector] {
                 normalized: 0.7,
                 explicit: true,
                 terminal: ScalarTerminalExpectation::Superseded,
+                input_error: None,
             },
         },
         ScalarInteractionVector {
@@ -359,6 +393,7 @@ pub fn scalar_vectors() -> &'static [ScalarInteractionVector] {
                 normalized: 2. / 15.,
                 explicit: true,
                 terminal: ScalarTerminalExpectation::Commit { changed: true },
+                input_error: None,
             },
         },
     ]
@@ -525,12 +560,22 @@ pub fn validate_scalar_vector(
             vector.id, report.end, report.errors, vector.expect.terminal
         ));
     }
-    if vector.expect.terminal != ScalarTerminalExpectation::Superseded && !report.errors.is_empty()
-    {
-        return Err(format!(
-            "{} unexpected input errors: {:?}",
-            vector.id, report.errors
-        ));
+    match vector.expect.input_error {
+        Some(expected) if !report.errors.iter().any(|error| error.contains(expected)) => {
+            return Err(format!(
+                "{} missing expected input error {expected:?}: {:?}",
+                vector.id, report.errors
+            ));
+        }
+        None if vector.expect.terminal != ScalarTerminalExpectation::Superseded
+            && !report.errors.is_empty() =>
+        {
+            return Err(format!(
+                "{} unexpected input errors: {:?}",
+                vector.id, report.errors
+            ));
+        }
+        _ => {}
     }
     Ok(report)
 }
