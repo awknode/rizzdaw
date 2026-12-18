@@ -55,27 +55,10 @@ pub(super) struct Editor {
     pub(super) viz_grab: [f32; 2],
 }
 
-fn mappings(p: &presets::Preset) -> Vec<Mapping> {
-    if !p.has_macros() {
-        return Vec::new();
-    }
-    presets::MACROS
-        .into_iter()
-        .zip(["lfo1.sync", "matrix.1.depth", "filter1.drive", "osc1.pos"])
-        .map(|(label, key)| Mapping {
-            label: label.into(),
-            key: key.into(),
-        })
-        .collect()
-}
-
 fn preset(name: &str) -> Result<Preset, String> {
-    let p = presets::find(name).ok_or("Unknown Forge preset")?;
-    Ok(Preset {
-        name: p.name.into(),
-        patch: serde_json::from_str(&p.patch_json()).map_err(|e| e.to_string())?,
-        mappings: mappings(p),
-    })
+    // Canonical factory expansion lives in the shared layer: patch and the
+    // four performance mappings arrive together, never diverging.
+    Preset::from_factory(presets::find(name).ok_or("Unknown Forge preset")?)
 }
 
 fn bound(s: &Studio, target: Target) -> bool {
@@ -137,7 +120,8 @@ pub(super) fn open(s: &mut Studio, target: Target, cutoff: Option<f32>) {
     s.forge.dock_cursor = None;
     s.forge.editor = Some(Editor {
         mappings: presets::find(draft.name())
-            .map(mappings)
+            .and_then(|p| Preset::from_factory(p).ok())
+            .map(|p| p.mappings)
             .unwrap_or_default(),
         draft,
         original: Arc::downgrade(s.song.doc()),

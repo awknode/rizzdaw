@@ -1,11 +1,12 @@
 //! One slot per page. Only navigation lives here; the bound Draft owns every edit.
 use super::super::{Studio, fx};
 use super::dock::{self, Dock, Gesture};
-use rizz_dsp::forge::params::{DESCRIPTORS, DESTINATIONS, V1};
-use rizz_vm::forge::{Draft, Target, modulation::SOURCES};
+use rizz_dsp::forge::params::V1;
+use rizz_vm::forge::modulation::RouteField;
+use rizz_vm::forge::{Draft, Target};
 use rizzdaw_rune::design::{CAPTION, LABEL, NUMBER, Tokens};
 use rune::{El, Phase, col, el, row, text};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -22,45 +23,19 @@ fn route(draft: &Draft, slot: u64) -> Option<&Value> {
 }
 
 fn populate(draft: &mut Draft, slot: u64, add: bool) -> Result<(), String> {
-    if route(draft, slot).is_some() == add {
-        return Err(format!("Matrix slot {slot} changed"));
-    }
-    // Match the desktop's neutral new route. Deletion also clears its override.
-    draft.route(
-        slot,
-        add.then(|| {
-            json!({
-                "slot": slot, "source": SOURCES[0], "dest": DESCRIPTORS[0].key, "depth": 0.
-            })
-        }),
-    )
+    // Canonical topology: neutral route contents and the changed-slot guard
+    // live in the shared layer, never in a consumer copy.
+    draft.set_route_present(slot, add)
 }
 
 fn cycle(draft: &mut Draft, slot: u64, field: &str, backwards: bool) -> Result<(), String> {
-    // Read again at dispatch so a change to another column is never overwritten.
-    let mut row = route(draft, slot).cloned().ok_or("Matrix route removed")?;
-    let destinations = DESCRIPTORS[..DESTINATIONS].iter().map(|d| d.key);
-    let choices: Vec<_> = match field {
-        "source" => SOURCES.into_iter().map(Some).collect(),
-        "via" => std::iter::once(None)
-            .chain(SOURCES.into_iter().map(Some))
-            .collect(),
-        "dest" => destinations.map(Some).collect(),
+    let field = match field {
+        "source" => RouteField::Source,
+        "via" => RouteField::Via,
+        "dest" => RouteField::Destination,
         _ => return Err("Unknown matrix column".into()),
     };
-    let index = choices
-        .iter()
-        .position(|&v| v == row[field].as_str())
-        .ok_or("Unknown matrix value")?;
-    let step = if backwards { choices.len() - 1 } else { 1 };
-    if let Some(value) = choices[(index + step) % choices.len()] {
-        row[field] = json!(value);
-    } else {
-        row.as_object_mut()
-            .ok_or("Expected a matrix row")?
-            .remove(field);
-    }
-    draft.route(slot, Some(row))
+    draft.cycle_route(slot, field, backwards)
 }
 
 #[derive(Clone, Copy)]
@@ -377,6 +352,8 @@ pub(super) fn view(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
     use rizz_core::{DeviceId, TrackId};
 
