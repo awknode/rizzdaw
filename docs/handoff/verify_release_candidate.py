@@ -203,6 +203,12 @@ def build_steps(args, output_dir):
         if args.expected_template_location_input:
             composition_cmd.extend(["--expected-template-location-input", args.expected_template_location_input,
                                     "--expected-template-location-tree", args.expected_template_location_tree])
+        if args.expected_device_memory_input:
+            composition_cmd.extend(["--expected-device-memory-input", args.expected_device_memory_input,
+                                    "--expected-device-memory-tree", args.expected_device_memory_tree])
+        if args.expected_menu_hint_input:
+            composition_cmd.extend(["--expected-menu-hint-input", args.expected_menu_hint_input,
+                                    "--expected-menu-hint-tree", args.expected_menu_hint_tree])
         add("composition-manifest", composition_cmd)
         if args.source_root and args.expected_usability_input:
             source_cmd = [py, SCRIPT_DIR / "check_composition_source.py",
@@ -212,6 +218,10 @@ def build_steps(args, output_dir):
                           "--json", output_dir / "composition-source.json"]
             if args.expected_template_location_input:
                 source_cmd.extend(["--expected-template-location-input", args.expected_template_location_input])
+            if args.expected_device_memory_input:
+                source_cmd.extend(["--expected-device-memory-input", args.expected_device_memory_input])
+            if args.expected_menu_hint_input:
+                source_cmd.extend(["--expected-menu-hint-input", args.expected_menu_hint_input])
             add("composition-source", source_cmd)
     if args.source_root:
         add("version", [py, SCRIPT_DIR / "check_release_version.py", args.release_version,
@@ -288,6 +298,26 @@ def verify(args):
             raise ValueError("--expected-template-location-input requires --composition-manifest")
     elif args.expected_template_location_tree:
         raise ValueError("--expected-template-location-tree requires --expected-template-location-input")
+    for label, input_attr, tree_attr, requires_template in (
+            ("device-memory", "expected_device_memory_input", "expected_device_memory_tree", True),
+            ("menu-hint", "expected_menu_hint_input", "expected_menu_hint_tree", False)):
+        input_value = getattr(args, input_attr)
+        tree_value = getattr(args, tree_attr)
+        if input_value:
+            input_value = input_value.lower()
+            tree_value = (tree_value or "").lower()
+            setattr(args, input_attr, input_value)
+            setattr(args, tree_attr, tree_value)
+            if not REVISION_RE.fullmatch(input_value):
+                raise ValueError(f"--expected-{label}-input must be a full 40-character hexadecimal commit")
+            if not REVISION_RE.fullmatch(tree_value):
+                raise ValueError(f"--expected-{label}-tree must be a full 40-character hexadecimal tree")
+            if not args.composition_manifest:
+                raise ValueError(f"--expected-{label}-input requires --composition-manifest")
+            if requires_template and not args.expected_template_location_input:
+                raise ValueError(f"--expected-{label}-input requires --expected-template-location-input")
+        elif tree_value:
+            raise ValueError(f"--expected-{label}-tree requires --expected-{label}-input")
     if args.require_complete:
         missing = []
         if not args.zip:
@@ -460,6 +490,14 @@ def main():
                         help="externally accepted exact template-location successor input revision")
     parser.add_argument("--expected-template-location-tree",
                         help="externally accepted exact template-location successor input tree")
+    parser.add_argument("--expected-device-memory-input",
+                        help="externally accepted exact device-memory successor input revision")
+    parser.add_argument("--expected-device-memory-tree",
+                        help="externally accepted exact device-memory successor input tree")
+    parser.add_argument("--expected-menu-hint-input",
+                        help="externally accepted exact menu-hint successor input revision")
+    parser.add_argument("--expected-menu-hint-tree",
+                        help="externally accepted exact menu-hint successor input tree")
     parser.add_argument("--expected-usability-r3", help=argparse.SUPPRESS)
     parser.add_argument("--require-complete", action="store_true",
                         help="final acceptance mode: require every consolidated verification input and fail if any step is skipped")

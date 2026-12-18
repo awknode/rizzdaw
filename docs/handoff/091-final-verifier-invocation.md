@@ -140,6 +140,10 @@ python3 -B docs/handoff/verify_release_candidate.py \
   --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a \
   --expected-template-location-input <TEMPLATE_LOCATION_INPUT> \
   --expected-template-location-tree <TEMPLATE_LOCATION_TREE> \
+  [--expected-device-memory-input <DEVICE_MEMORY_INPUT> \
+   --expected-device-memory-tree <DEVICE_MEMORY_TREE>] \
+  [--expected-menu-hint-input <MENU_HINT_INPUT> \
+   --expected-menu-hint-tree <MENU_HINT_TREE>] \
   --require-complete
 ```
 
