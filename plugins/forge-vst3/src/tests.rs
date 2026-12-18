@@ -547,7 +547,7 @@ fn scalar_begin_probe_retries_a_queued_host_update_before_revision_capture() {
         recorder.0.borrow_mut().clear();
 
         let mut injected = false;
-        let mut probe = || {
+        let mut probe = |_stage: &'static str| {
             if injected {
                 return;
             }
@@ -603,7 +603,7 @@ fn scalar_cancel_probe_preserves_a_queued_host_update_after_freshness_check() {
         assert_eq!(scalar.begin("osc1.pos"), kResultOk);
         assert_eq!(scalar.change_position(0.3), kResultOk);
         let mut injected = false;
-        let mut probe = || {
+        let mut probe = |_stage: &'static str| {
             if injected {
                 return;
             }
@@ -632,6 +632,143 @@ fn scalar_cancel_probe_preserves_a_queued_host_update_after_freshness_check() {
             ]
         );
         drop(scalar);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn scalar_reconcile_probe_retries_a_newer_host_mirror_before_repair() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let index = param_index(ID_OSC1_POS).unwrap();
+        assert_eq!(edit.setParamNormalized(ID_OSC1_POS, 0.25), kResultOk);
+        recorder.0.borrow_mut().clear();
+
+        let adapter = plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.change_position(0.3), kResultOk);
+        let mut injected_a = false;
+        let mut injected_b = false;
+        let mut probe = |stage: &'static str| {
+            if stage == "perform_after_write_before_validate" && !injected_a {
+                injected_a = true;
+                flush_zero_frame_param(&processor, ID_OSC1_POS, &[(0, 0.8)]);
+            }
+            if stage == "reconcile_after_mirror_before_write" && injected_a && !injected_b {
+                injected_b = true;
+                flush_zero_frame_param(&processor, ID_OSC1_POS, &[(0, 0.9)]);
+            }
+        };
+        assert_eq!(scalar.cancel_with_probe(&mut probe), kResultFalse);
+        assert!(injected_a && injected_b);
+        assert_eq!(plugin.value(index), 0.9);
+        assert_eq!(
+            recorder.0.borrow().as_slice(),
+            [
+                (0, ID_OSC1_POS, 0.),
+                (1, ID_OSC1_POS, 0.3),
+                (2, ID_OSC1_POS, 0.),
+            ]
+        );
+
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.change_position(0.4), kResultOk);
+        assert_eq!(scalar.cancel(), kResultOk);
+        assert_eq!(plugin.value(index), 0.9);
+        assert_eq!(
+            recorder.0.borrow().as_slice(),
+            [
+                (0, ID_OSC1_POS, 0.),
+                (1, ID_OSC1_POS, 0.3),
+                (2, ID_OSC1_POS, 0.),
+                (0, ID_OSC1_POS, 0.),
+                (1, ID_OSC1_POS, 0.4),
+                (1, ID_OSC1_POS, 0.9),
+                (2, ID_OSC1_POS, 0.),
+            ]
+        );
+        drop(scalar);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn scalar_cancel_probe_repairs_but_cannot_unsend_late_perform_edit() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let index = param_index(ID_OSC1_POS).unwrap();
+        assert_eq!(edit.setParamNormalized(ID_OSC1_POS, 0.25), kResultOk);
+        recorder.0.borrow_mut().clear();
+
+        let adapter = plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.change_position(0.3), kResultOk);
+        let mut injected = false;
+        let mut probe = |stage: &'static str| {
+            if stage == "perform_after_validation_before_notify" && !injected {
+                injected = true;
+                flush_zero_frame_param(&processor, ID_OSC1_POS, &[(0, 0.9)]);
+            }
+        };
+        assert_eq!(scalar.cancel_with_probe(&mut probe), kResultFalse);
+        assert!(injected);
+        assert_eq!(plugin.value(index), 0.9);
+        assert_eq!(
+            recorder.0.borrow().as_slice(),
+            [
+                (0, ID_OSC1_POS, 0.),
+                (1, ID_OSC1_POS, 0.3),
+                (1, ID_OSC1_POS, 0.25),
+                (2, ID_OSC1_POS, 0.),
+            ]
+        );
+        drop(scalar);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn overlapping_host_writes_stay_active_when_write_sequence_is_even() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let index = param_index(ID_OSC1_POS).unwrap();
+        let channel = plugin.editor_channel();
+
+        plugin.begin_host_value_write(index, 0.8);
+        plugin.begin_host_value_write(index, 0.9);
+        assert_eq!(channel.host_write_sequence(index), 2);
+        assert!(channel.host_write_in_progress(index));
+        let adapter = plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        assert_eq!(scalar.begin("osc1.pos"), kResultFalse);
+        drop(scalar);
+
+        {
+            let control = plugin.control.lock().unwrap();
+            control.current_params.values[index].store(0.8f64.to_bits(), Relaxed);
+        }
+        plugin.end_host_value_write(index);
+        assert!(channel.host_write_in_progress(index));
+        {
+            let control = plugin.control.lock().unwrap();
+            control.current_params.values[index].store(0.9f64.to_bits(), Relaxed);
+        }
+        plugin.end_host_value_write(index);
+        assert_eq!(channel.host_write_sequence(index), 4);
+        assert!(!channel.host_write_in_progress(index));
+        assert_eq!(plugin.value(index), 0.9);
         assert_eq!(plugin.terminate(), kResultOk);
     }
 }
@@ -1766,6 +1903,25 @@ impl IParameterChangesTrait for Changes {
 fn changes(id: u32, points: &'static [(i32, f64)]) -> ComPtr<IParameterChanges> {
     let queue = ComWrapper::new(Queue(id, points)).to_com_ptr().unwrap();
     ComWrapper::new(Changes(queue)).to_com_ptr().unwrap()
+}
+
+unsafe fn flush_zero_frame_param(
+    processor: &ComPtr<IAudioProcessor>,
+    id: u32,
+    points: &'static [(i32, f64); 1],
+) {
+    unsafe {
+        let automation = changes(id, points);
+        let mut data = ProcessData {
+            numSamples: 0,
+            numOutputs: 0,
+            outputs: null_mut(),
+            inputParameterChanges: automation.as_ptr(),
+            symbolicSampleSize: FLOAT,
+            ..zeroed()
+        };
+        assert_eq!(processor.process(&mut data), kResultOk);
+    }
 }
 
 fn process_with(

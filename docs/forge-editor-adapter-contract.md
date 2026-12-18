@@ -253,13 +253,21 @@ revision supersession remains adapter-owned because host automation does not
 mutate the editor-local draft. Host writes publish through value-first atomics:
 an odd/even write sequence brackets the authoritative host-value mirror and
 parameter-bank write, and the visible revision increments only after the value.
-`begin` uses bounded sequence/revision validation so a host write cannot pair an
-old scalar baseline with a newer revision. Change/cancel paths revalidate before
-writeback and reconcile the authoritative host mirror if publication straddles
-the edit. The audio callback participates only through atomic loads/stores and
-counters; it takes no lock and allocates nothing. Component teardown closes any
-open host gesture without cancellation writeback before dropping the component
-handler.
+`begin` uses bounded sequence/revision validation plus an active-writer count so
+an even sequence during two overlapping host writes cannot be mistaken for an
+idle bank. Change/cancel paths write locally, revalidate before host
+notification and suppress stale `performEdit` when supersession is already
+visible. Repair is a bounded seqlock-style mirror write whose sequence and
+revision must both remain unchanged, with no active writer, before it is
+accepted; this prevents an older mirror from overwriting a newer host value.
+A host write that starts after the final validation remains outside any
+lock-free happens-before edge: if it completes in the validation/notification
+gap, the emitted `performEdit` cannot be unsent, so the adapter performs a
+post-notification reconciliation and reports the edit as superseded. That is a
+documented concurrent-ordering boundary, not silent loss of the host value. The
+audio callback participates only through atomic loads/stores and counters; it
+takes no lock and allocates nothing. Component teardown closes any open host
+gesture without cancellation writeback before dropping the component handler.
 
 The recording platform-view shim consumes this production adapter in tests.
 The wheel path uses canonical `Gesture::Step` rather than a plugin-local step
@@ -300,7 +308,18 @@ Required cases:
     capture causes begin to retry/reacquire the host baseline;
 13. a queued host update injected after the cancel freshness check is not
     overwritten by the stale baseline, keeps its authoritative value, and leaves
-    begin/perform/end notifications balanced.
+    begin/perform/end notifications balanced;
+14. a completed host automation injected between local cancel write and
+    freshness validation suppresses the stale `performEdit`, and a second host
+    automation injected after mirror capture but before mirror repair causes the
+    repair to retry and publish the newer mirror in the bank and next snapshot;
+15. host automation injected after final validation but before `performEdit`
+    proves the irreducible notification-ordering boundary: the emitted edit
+    cannot be unsent, the operation is reported superseded and post-notification
+    repair preserves the host bank value;
+16. two overlapping host writers keep the transaction closed even when the
+    odd/even write sequence is transiently even, because the active-writer count
+    is nonzero.
 
 Visual embedding acceptance remains separate: pointer/keyboard access, reverse
 and forward traversal, Enter activation, resize, clipping, focus and DPI in a

@@ -42,7 +42,7 @@ impl HeadlessScalarAdapter {
         &self,
         key: &str,
         index: usize,
-        probe: &mut dyn FnMut(),
+        probe: &mut dyn FnMut(&'static str),
     ) -> Option<SharedScalarGesture> {
         // Host value writes publish the value before their revision. Read the
         // revision on both sides of the bank snapshot and retry a bounded number
@@ -51,7 +51,7 @@ impl HeadlessScalarAdapter {
         // itself never waits.
         for _ in 0..4 {
             let sequence_before = self.channel.host_write_sequence(index);
-            if !sequence_before.is_multiple_of(2) {
+            if self.channel.host_write_in_progress(index) {
                 continue;
             }
             let revision_before = self.channel.revision(index);
@@ -66,10 +66,13 @@ impl HeadlessScalarAdapter {
                 set.insert(DESCRIPTORS[scalar].key.into(), serde_json::json!(value));
             }
             drop(control);
-            probe();
+            probe("begin_after_snapshot");
             let revision = self.channel.revision(index);
             let sequence_after = self.channel.host_write_sequence(index);
-            if revision != revision_before || sequence_after != sequence_before {
+            if revision != revision_before
+                || sequence_after != sequence_before
+                || self.channel.host_write_in_progress(index)
+            {
                 continue;
             }
 
@@ -94,10 +97,10 @@ impl HeadlessScalarAdapter {
     }
 
     fn begin_transaction(&self, key: &str, index: usize) -> Option<SharedScalarGesture> {
-        self.begin_transaction_with_probe(key, index, &mut || {})
+        self.begin_transaction_with_probe(key, index, &mut |_| {})
     }
 
-    fn begin_impl(&mut self, key: &str, probe: &mut dyn FnMut()) -> tresult {
+    fn begin_impl(&mut self, key: &str, probe: &mut dyn FnMut(&'static str)) -> tresult {
         let Some(index) = DESCRIPTORS[..7]
             .iter()
             .position(|descriptor| descriptor.key == key)
@@ -118,11 +121,15 @@ impl HeadlessScalarAdapter {
     }
 
     pub(crate) fn begin(&mut self, key: &str) -> tresult {
-        self.begin_impl(key, &mut || {})
+        self.begin_impl(key, &mut |_| {})
     }
 
     #[cfg(test)]
-    pub(crate) fn begin_with_probe(&mut self, key: &str, probe: &mut dyn FnMut()) -> tresult {
+    pub(crate) fn begin_with_probe(
+        &mut self,
+        key: &str,
+        probe: &mut dyn FnMut(&'static str),
+    ) -> tresult {
         self.begin_impl(key, probe)
     }
 
@@ -135,9 +142,70 @@ impl HeadlessScalarAdapter {
         channel.revision(index) != revision || channel.host_write_in_progress(index)
     }
 
-    fn reconcile_host_value(channel: &HostGestureChannel, index: usize) {
-        let host = channel.authoritative_host_value(index);
-        let _ = channel.write_value_only(index, host);
+    fn reconcile_host_value_with_probe(
+        channel: &HostGestureChannel,
+        index: usize,
+        probe: &mut dyn FnMut(&'static str),
+    ) -> bool {
+        // The mirror can advance between reading it and acquiring the control
+        // lock. Treat repair as a bounded seqlock-style transaction: write the
+        // mirror, then prove no host writer started or finished anywhere in
+        // that window and no writer remains active. Revision validation removes
+        // the even/odd sequence ABA case. If another write overlaps,
+        // retry with the newer mirror rather than unconditionally storing the
+        // older value. A host write that starts after the final validation
+        // writes the bank later and therefore wins without repair.
+        for _ in 0..4 {
+            let sequence_before = channel.host_write_sequence(index);
+            let revision_before = channel.revision(index);
+            let host = channel.authoritative_host_value(index);
+            probe("reconcile_after_mirror_before_write");
+            if !channel.write_value_only(index, host) {
+                return false;
+            }
+            let sequence_after = channel.host_write_sequence(index);
+            let revision_after = channel.revision(index);
+            if sequence_after == sequence_before
+                && revision_after == revision_before
+                && !channel.host_write_in_progress(index)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn reconcile_host_value(channel: &HostGestureChannel, index: usize) -> bool {
+        Self::reconcile_host_value_with_probe(channel, index, &mut |_| {})
+    }
+
+    fn perform_preserving_host_with_probe(
+        channel: &HostGestureChannel,
+        index: usize,
+        revision: u64,
+        value: f64,
+        probe: &mut dyn FnMut(&'static str),
+    ) -> tresult {
+        // Write locally first, then validate before notifying. A host write
+        // completed before this validation suppresses the stale performEdit
+        // instead of relying on a late repair that cannot unsend the callback.
+        // The validation/notify gap cannot be closed lock-free; a host write
+        // there is repaired after notification and reported as superseding.
+        if !channel.write_value_only(index, value) {
+            return kResultFalse;
+        }
+        probe("perform_after_write_before_validate");
+        if Self::host_superseded(index, revision, channel) {
+            let _ = Self::reconcile_host_value_with_probe(channel, index, probe);
+            return kResultFalse;
+        }
+        probe("perform_after_validation_before_notify");
+        let result = channel.notify_perform_edit(index, value);
+        if Self::host_superseded(index, revision, channel) {
+            let _ = Self::reconcile_host_value_with_probe(channel, index, probe);
+            return kResultFalse;
+        }
+        result
     }
 
     fn perform_preserving_host(
@@ -146,15 +214,7 @@ impl HeadlessScalarAdapter {
         revision: u64,
         value: f64,
     ) -> tresult {
-        let result = channel.perform_edit(index, value);
-        if Self::host_superseded(index, revision, channel) {
-            // A host write may already have reached the bank. The separate
-            // authoritative host mirror lets cancellation avoid erasing that
-            // write even when the write/revision publication straddled this edit.
-            Self::reconcile_host_value(channel, index);
-            return kResultFalse;
-        }
-        result
+        Self::perform_preserving_host_with_probe(channel, index, revision, value, &mut |_| {})
     }
 
     fn change(&mut self, input: Gesture) -> tresult {
@@ -212,12 +272,17 @@ impl HeadlessScalarAdapter {
         self.change(Gesture::Reset)
     }
 
-    fn finish_with_probe(&mut self, cancel: bool, close: bool, probe: &mut dyn FnMut()) -> tresult {
+    fn finish_with_probe(
+        &mut self,
+        cancel: bool,
+        close: bool,
+        probe: &mut dyn FnMut(&'static str),
+    ) -> tresult {
         let Some(mut gesture) = self.gesture.take() else {
             return kResultFalse;
         };
         let fresh = Self::fresh(&gesture, &self.channel);
-        probe();
+        probe("finish_after_freshness");
         let mut result = if fresh || close {
             kResultOk
         } else {
@@ -237,11 +302,12 @@ impl HeadlessScalarAdapter {
                         if Self::host_superseded(gesture.index, gesture.revision, &self.channel) {
                             result = kResultFalse;
                         } else {
-                            let restore = Self::perform_preserving_host(
+                            let restore = Self::perform_preserving_host_with_probe(
                                 &self.channel,
                                 gesture.index,
                                 gesture.revision,
                                 control.normalized(),
+                                probe,
                             );
                             if restore != kResultOk {
                                 result = restore;
@@ -263,7 +329,7 @@ impl HeadlessScalarAdapter {
     }
 
     fn finish(&mut self, cancel: bool, close: bool) -> tresult {
-        self.finish_with_probe(cancel, close, &mut || {})
+        self.finish_with_probe(cancel, close, &mut |_| {})
     }
 
     pub(crate) fn commit(&mut self) -> tresult {
@@ -275,7 +341,7 @@ impl HeadlessScalarAdapter {
     }
 
     #[cfg(test)]
-    pub(crate) fn cancel_with_probe(&mut self, probe: &mut dyn FnMut()) -> tresult {
+    pub(crate) fn cancel_with_probe(&mut self, probe: &mut dyn FnMut(&'static str)) -> tresult {
         self.finish_with_probe(true, false, probe)
     }
 

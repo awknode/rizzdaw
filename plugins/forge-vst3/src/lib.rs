@@ -106,11 +106,12 @@ struct Plugin {
     // cancellation compares these atomics and never overwrites a superseding
     // host value; the audio callback only performs atomic increments.
     param_revisions: Arc<[AtomicU64; PARAM_COUNT]>,
-    // Last authoritative host/structural values and odd/even write sequences.
-    // These atomics let control/UI cancellation reconcile a concurrent host
-    // write without taking locks or allocating in the audio callback.
+    // Last authoritative host/structural values, write sequences, and active
+    // writer counts. These atomics let control/UI cancellation reconcile a
+    // concurrent host write without taking locks or allocating in the audio callback.
     host_values: Arc<[AtomicU64; PARAM_COUNT]>,
     host_write_sequences: Arc<[AtomicU64; PARAM_COUNT]>,
+    host_write_active: Arc<[AtomicU64; PARAM_COUNT]>,
     // Consumer-owned headless scalar adapter state. It is control/UI-thread
     // only and is closed during teardown before the component handler drops.
     scalar_adapter: Arc<Mutex<scalar::HeadlessScalarAdapter>>,
@@ -131,6 +132,7 @@ struct HostGestureChannel {
     param_revisions: Arc<[AtomicU64; PARAM_COUNT]>,
     host_values: Arc<[AtomicU64; PARAM_COUNT]>,
     host_write_sequences: Arc<[AtomicU64; PARAM_COUNT]>,
+    host_write_active: Arc<[AtomicU64; PARAM_COUNT]>,
 }
 
 impl HostGestureChannel {
@@ -151,11 +153,15 @@ impl HostGestureChannel {
         if index == PROGRAM {
             return kInvalidArgument;
         }
-        {
-            let Ok(control) = self.control.lock() else {
-                return kResultFalse;
-            };
-            control.current_params.values[index].store(value.to_bits(), Relaxed);
+        if !self.write_value_only(index, value) {
+            return kResultFalse;
+        }
+        self.notify_perform_edit(index, value)
+    }
+
+    fn notify_perform_edit(&self, index: usize, value: f64) -> tresult {
+        if index >= PARAM_COUNT || !(0.0..=1.0).contains(&value) || index == PROGRAM {
+            return kInvalidArgument;
         }
         let handler = self.component_handler.lock().unwrap().clone();
         handler.as_ref().map_or(kResultFalse, |handler| unsafe {
@@ -188,8 +194,12 @@ impl HostGestureChannel {
         self.host_write_sequences[index].load(SeqCst)
     }
 
+    fn host_write_active(&self, index: usize) -> u64 {
+        self.host_write_active[index].load(SeqCst)
+    }
+
     fn host_write_in_progress(&self, index: usize) -> bool {
-        !self.host_write_sequence(index).is_multiple_of(2)
+        self.host_write_active(index) != 0
     }
 
     fn authoritative_host_value(&self, index: usize) -> f64 {
@@ -225,6 +235,7 @@ impl Plugin {
             AtomicU64::new(values[index].to_bits())
         }));
         let host_write_sequences = Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
+        let host_write_active = Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
         let scalar_adapter = Arc::new(Mutex::new(scalar::HeadlessScalarAdapter::new(
             HostGestureChannel {
                 control: control.clone(),
@@ -232,6 +243,7 @@ impl Plugin {
                 param_revisions: param_revisions.clone(),
                 host_values: host_values.clone(),
                 host_write_sequences: host_write_sequences.clone(),
+                host_write_active: host_write_active.clone(),
             },
         )));
         Self {
@@ -240,6 +252,7 @@ impl Plugin {
             param_revisions,
             host_values,
             host_write_sequences,
+            host_write_active,
             scalar_adapter,
             exchange: GenerationExchange::new(Generation::with_bank(bank)),
             events_in: AtomicBool::new(true),
@@ -266,10 +279,12 @@ impl Plugin {
             param_revisions: self.param_revisions.clone(),
             host_values: self.host_values.clone(),
             host_write_sequences: self.host_write_sequences.clone(),
+            host_write_active: self.host_write_active.clone(),
         }
     }
 
     fn begin_host_value_write(&self, index: usize, value: f64) {
+        self.host_write_active[index].fetch_add(1, SeqCst);
         self.host_write_sequences[index].fetch_add(1, SeqCst);
         self.host_values[index].store(value.to_bits(), SeqCst);
     }
@@ -277,10 +292,12 @@ impl Plugin {
     fn end_host_value_write(&self, index: usize) {
         self.param_revisions[index].fetch_add(1, SeqCst);
         self.host_write_sequences[index].fetch_add(1, SeqCst);
+        self.host_write_active[index].fetch_sub(1, SeqCst);
     }
 
     fn begin_host_replacement_write(&self, values: &[f64; PARAM_COUNT]) {
         for index in 0..PARAM_COUNT {
+            self.host_write_active[index].fetch_add(1, SeqCst);
             self.host_write_sequences[index].fetch_add(1, SeqCst);
             self.host_values[index].store(values[index].to_bits(), SeqCst);
         }
@@ -290,6 +307,7 @@ impl Plugin {
         for index in 0..PARAM_COUNT {
             self.param_revisions[index].fetch_add(1, SeqCst);
             self.host_write_sequences[index].fetch_add(1, SeqCst);
+            self.host_write_active[index].fetch_sub(1, SeqCst);
         }
     }
 
