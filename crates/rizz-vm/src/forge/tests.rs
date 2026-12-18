@@ -228,6 +228,20 @@ fn envelope_preview_uses_descriptor_units_and_canonical_curves() {
 }
 
 #[test]
+fn envelope_preview_preserves_short_attack_peak() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    d.set_plain("env1.attack", 0.005).unwrap();
+    d.set_plain("env1.decay", 0.002).unwrap();
+    d.set_plain("env1.release", 1.).unwrap();
+    let samples = analysis::EnvelopeShape::read(&d, 1).samples(192);
+    assert!(
+        samples.iter().any(|x| (*x - 1.).abs() < 0.01),
+        "peak missing: max={}",
+        samples.iter().fold(0f32, |a, b| a.max(*b))
+    );
+}
+
+#[test]
 fn filter_log_units_real_response_and_bypass() {
     let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
     d.set_plain("filter1.cutoff", 200.).unwrap();

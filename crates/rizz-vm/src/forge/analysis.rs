@@ -97,7 +97,19 @@ impl EnvelopeShape {
             raw.push(env.next(params, Self::PREVIEW_RATE));
         }
         let last = raw.len() - 1;
-        (0..points).map(|i| raw[i * last / (points - 1)]).collect()
+        (0..points)
+            .map(|i| {
+                if i == points - 1 {
+                    return raw[last];
+                }
+                let start = i * last / (points - 1);
+                let end = ((i + 1) * last / (points - 1)).max(start);
+                raw[start..=end]
+                    .iter()
+                    .copied()
+                    .fold(raw[start], f32::max)
+            })
+            .collect()
     }
 }
 
