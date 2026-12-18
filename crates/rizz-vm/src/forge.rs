@@ -131,6 +131,11 @@ pub enum Action {
     Cancel,
 }
 
+/// Maximum serialized canonical patch payload accepted for one preview copy.
+/// Serialization is a bounded control/UI-thread operation; preview bytes must
+/// never be read or allocated from the audio callback.
+pub const DRAFT_PREVIEW_SERIALIZED_LIMIT: usize = 64 * 1024;
+
 /// Borrowed canonical patch at one local draft mutation revision.
 ///
 /// This is the host-neutral unit for optional live audition: scalar,
@@ -156,6 +161,32 @@ pub struct DraftPreview<'a> {
     patch: &'a Value,
 }
 
+struct LimitedPatchWriter<'a> {
+    out: &'a mut Vec<u8>,
+    remaining: usize,
+}
+
+impl std::io::Write for LimitedPatchWriter<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if buf.len() > self.remaining {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                format!(
+                    "Forge preview patch exceeds {} bytes",
+                    DRAFT_PREVIEW_SERIALIZED_LIMIT
+                ),
+            ));
+        }
+        self.out.extend_from_slice(buf);
+        self.remaining -= buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 impl<'a> DraftPreview<'a> {
     pub fn target(&self) -> Target {
         self.target
@@ -167,6 +198,20 @@ impl<'a> DraftPreview<'a> {
 
     pub fn patch(&self) -> &'a Value {
         self.patch
+    }
+
+    /// Serialize the canonical patch with a hard 64 KiB output cap for a
+    /// control-thread preview worker. The returned bytes are owned immutable
+    /// snapshot data; they are not an audio-thread object or parameter stream.
+    pub fn to_bounded_json(&self) -> Result<Vec<u8>, String> {
+        let mut out = Vec::new();
+        let mut writer = LimitedPatchWriter {
+            out: &mut out,
+            remaining: DRAFT_PREVIEW_SERIALIZED_LIMIT,
+        };
+        serde_json::to_writer(&mut writer, self.patch)
+            .map_err(|e| format!("Serialize Forge preview patch: {e}"))?;
+        Ok(out)
     }
 }
 

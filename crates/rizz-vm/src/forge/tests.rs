@@ -770,6 +770,51 @@ fn exact_reversal_preview_restores_opening_patch_with_new_revision() {
 }
 
 #[test]
+fn bounded_preview_json_covers_canonical_patch_and_rejects_overflow() {
+    let mut set = serde_json::Map::new();
+    for descriptor in rizz_dsp::forge::params::DESCRIPTORS.iter() {
+        let matrix_slot = descriptor
+            .key
+            .strip_prefix("matrix.")
+            .and_then(|key| key.strip_suffix(".depth"))
+            .and_then(|slot| slot.parse::<u64>().ok());
+        if matrix_slot.is_some_and(|slot| slot > 8) {
+            continue;
+        }
+        set.insert(descriptor.key.into(), initial(descriptor));
+    }
+    let step = json!({"length":"1/32","rate":"1/32"});
+    for key in RATE_PATTERNS {
+        set.insert(
+            key.into(),
+            json!({"mode":"continuous","steps":vec![step.clone();modulation::RatePatternEdit::MAX_STEPS]}),
+        );
+    }
+    let routes: Vec<_> = (1..=8)
+        .map(|slot| {
+            json!({"slot":slot,"source":"lfo1","via":"velocity","dest":"osc1.pos","depth":-1.})
+        })
+        .collect();
+    let patch = json!({
+        "version":1,
+        "preset":"Canonical metadata preset name",
+        "set":set,
+        "route":routes,
+    });
+    let d = Draft::new(target(), patch.clone()).unwrap();
+    let bytes = d.preview().to_bounded_json().unwrap();
+    assert!(bytes.len() <= DRAFT_PREVIEW_SERIALIZED_LIMIT);
+    assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), patch);
+
+    let huge = Draft::new(
+        target(),
+        json!({"version":1,"preset":"x".repeat(DRAFT_PREVIEW_SERIALIZED_LIMIT),"set":{}}),
+    )
+    .unwrap();
+    assert!(huge.preview().to_bounded_json().is_err());
+}
+
+#[test]
 fn scalar_snapshot_is_scalar_scoped_and_revision_checked() {
     let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
     let revision = d.edit_revision();
