@@ -194,6 +194,10 @@ mod x11 {
     type XQueryTree =
         unsafe extern "C" fn(Display, Xid, *mut Xid, *mut Xid, *mut *mut Xid, *mut u32) -> c_int;
     #[cfg(test)]
+    type XErrorHandler = unsafe extern "C" fn(Display, *mut c_void) -> c_int;
+    #[cfg(test)]
+    type XSetErrorHandler = unsafe extern "C" fn(Option<XErrorHandler>) -> Option<XErrorHandler>;
+    #[cfg(test)]
     type XFree = unsafe extern "C" fn(*mut c_void) -> c_int;
     #[cfg(test)]
     type XGetGeometry = unsafe extern "C" fn(
@@ -214,6 +218,8 @@ mod x11 {
         _library: Library,
         #[cfg(test)]
         query_tree: XQueryTree,
+        #[cfg(test)]
+        set_error_handler: XSetErrorHandler,
         #[cfg(test)]
         free: XFree,
         #[cfg(test)]
@@ -259,6 +265,10 @@ mod x11 {
                 #[cfg(test)]
                 query_tree: *library.get::<XQueryTree>(b"XQueryTree\0").ok()?,
                 #[cfg(test)]
+                set_error_handler: *library
+                    .get::<XSetErrorHandler>(b"XSetErrorHandler\0")
+                    .ok()?,
+                #[cfg(test)]
                 free: *library.get::<XFree>(b"XFree\0").ok()?,
                 #[cfg(test)]
                 get_geometry: *library.get::<XGetGeometry>(b"XGetGeometry\0").ok()?,
@@ -281,6 +291,11 @@ mod x11 {
         [width, height]
             .into_iter()
             .all(|value| (1..=65535).contains(&value))
+    }
+
+    #[cfg(test)]
+    unsafe extern "C" fn ignore_x_error(_: Display, _: *mut c_void) -> c_int {
+        0
     }
 
     pub(crate) struct NativeWindow {
@@ -435,15 +450,21 @@ mod x11 {
                 let mut parent = 0;
                 let mut children = std::ptr::null_mut();
                 let mut count = 0;
-                if (x.query_tree)(
+                // Xlib reports protocol errors through a process-global hook
+                // whose default action exits the host process. Keep this
+                // test-only lifetime probe non-fatal; production embedding
+                // never issues XQueryTree.
+                let previous_handler = (x.set_error_handler)(Some(ignore_x_error));
+                let status = (x.query_tree)(
                     self.display,
                     self.window,
                     &mut root,
                     &mut parent,
                     &mut children,
                     &mut count,
-                ) == 0
-                {
+                );
+                let _ = (x.set_error_handler)(previous_handler);
+                if status == 0 {
                     return false;
                 }
                 let found = !children.is_null()
