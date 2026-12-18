@@ -8,6 +8,24 @@ use std::thread::ThreadId;
 const MAX_WIDTH: i32 = 4096;
 const MAX_HEIGHT: i32 = 4096;
 
+fn keyboard_step_units(key_code: int16, modifiers: int16) -> Option<f64> {
+    let host_reserved = KeyModifier_::kControlKey as int16 | KeyModifier_::kCommandKey as int16;
+    if modifiers & host_reserved != 0 {
+        return None;
+    }
+    if key_code == VirtualKeyCodes_::KEY_UP as int16
+        || key_code == VirtualKeyCodes_::KEY_RIGHT as int16
+    {
+        Some(1.)
+    } else if key_code == VirtualKeyCodes_::KEY_DOWN as int16
+        || key_code == VirtualKeyCodes_::KEY_LEFT as int16
+    {
+        Some(-1.)
+    } else {
+        None
+    }
+}
+
 fn scaled_extent(logical: f32, scale: f32, maximum: i32) -> i32 {
     (logical * scale).round().clamp(1., maximum as f32) as i32
 }
@@ -309,31 +327,15 @@ impl IPlugViewTrait for EditorView {
         if self.ui_thread_error() {
             return kResultFalse;
         }
-        let units = if key_code == VirtualKeyCodes_::KEY_UP as int16
-            || key_code == VirtualKeyCodes_::KEY_RIGHT as int16
-        {
-            1.
-        } else if key_code == VirtualKeyCodes_::KEY_DOWN as int16
-            || key_code == VirtualKeyCodes_::KEY_LEFT as int16
-        {
-            -1.
-        } else {
+        let Some(units) = keyboard_step_units(key_code, modifiers) else {
             return kResultFalse;
         };
         let fine = modifiers & KeyModifier_::kShiftKey as int16 != 0;
         self.step_osc1_pos(units, fine)
     }
 
-    unsafe fn onKeyUp(&self, _: char16, key_code: int16, _: int16) -> tresult {
-        if self.on_ui_thread()
-            && matches!(
-                key_code,
-                code if code == VirtualKeyCodes_::KEY_UP as int16
-                    || code == VirtualKeyCodes_::KEY_RIGHT as int16
-                    || code == VirtualKeyCodes_::KEY_DOWN as int16
-                    || code == VirtualKeyCodes_::KEY_LEFT as int16
-            )
-        {
+    unsafe fn onKeyUp(&self, _: char16, key_code: int16, modifiers: int16) -> tresult {
+        if self.on_ui_thread() && keyboard_step_units(key_code, modifiers).is_some() {
             kResultOk
         } else {
             kResultFalse

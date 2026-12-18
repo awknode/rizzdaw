@@ -728,6 +728,20 @@ fn editor_arrows_use_canonical_keyboard_step_input() {
             view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
             kResultFalse
         );
+        for modifier in [
+            KeyModifier_::kControlKey as int16,
+            KeyModifier_::kCommandKey as int16,
+            KeyModifier_::kShiftKey as int16 | KeyModifier_::kControlKey as int16,
+        ] {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RIGHT as int16, modifier),
+                kResultFalse
+            );
+            assert_eq!(
+                view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_RIGHT as int16, modifier),
+                kResultFalse
+            );
+        }
         assert!((plugin.value(index) - 0.25).abs() < 1e-12);
         assert_eq!(recorder.0.borrow().len(), 12);
         assert!(
