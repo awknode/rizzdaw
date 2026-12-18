@@ -367,6 +367,12 @@ impl Response {
         Self::frequency_x(f64::from(self.cutoff))
     }
 
+    /// Descriptor-backed resonance amount in its normalized `0..1` units.
+    /// This is handle state, not a decibel position on the response curve.
+    pub fn resonance(&self) -> f32 {
+        self.resonance
+    }
+
     /// Small-signal impulse response at 48 kHz. Plot +/- 36 dB on the
     /// canonical `MIN_HZ..MAX_HZ` log frequency axis at `RATE`, normalized to ±`RANGE_DB`.
     pub fn curve(&self) -> Vec<f32> {

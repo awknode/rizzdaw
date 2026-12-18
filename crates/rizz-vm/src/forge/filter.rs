@@ -7,6 +7,7 @@
 //! input routing and drawing; this contract owns canonical keys, conversion,
 //! atomic two-scalar mutation and exact cancellation.
 
+use super::analysis::Response;
 use super::control::ScalarGestureEnd;
 use super::direct::{
     DirectScalar, restore_representation as restore_scalar_representation, write_wires,
@@ -18,6 +19,25 @@ use super::{Draft, Target};
 pub struct FilterKeys {
     pub cutoff: &'static str,
     pub resonance: &'static str,
+}
+
+/// Normalized handle state for the canonical response preview.
+///
+/// `x` is horizontal position on the log-frequency axis. `resonance` is the
+/// normalized resonance amount; it is intentionally not a decibel y position
+/// because response gain depends on mode, cascade, drive and frequency. Hosts
+/// choose the visual y mapping while sharing the same canonical handle state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FilterHandleLayout {
+    pub x: f32,
+    pub resonance: f32,
+}
+
+pub fn handle_layout(response: &Response) -> FilterHandleLayout {
+    FilterHandleLayout {
+        x: response.cutoff_x(),
+        resonance: response.resonance().clamp(0., 1.),
+    }
 }
 
 impl FilterKeys {

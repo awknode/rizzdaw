@@ -1033,6 +1033,7 @@ fn stale_envelope_drag_fails_before_any_partial_mutation() {
 fn filter_response_axis_uses_canonical_log_frequency_and_keys() {
     let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
     d.set("filter1.cutoff", json!(0.44)).unwrap();
+    d.set("filter1.resonance", json!(0.63)).unwrap();
 
     let response = analysis::Response::read(&d, 1);
     assert_eq!(analysis::Response::POINTS, 128);
@@ -1047,6 +1048,9 @@ fn filter_response_axis_uses_canonical_log_frequency_and_keys() {
         assert!(matches!(descriptor.taper, Taper::Log));
     }
     assert!((response.cutoff_x() - 0.44).abs() < 1e-5);
+    let layout = filter::handle_layout(&response);
+    assert!((layout.x - 0.44).abs() < 1e-5);
+    assert!((layout.resonance - 0.63).abs() < 1e-6);
     assert!((analysis::Response::frequency_x(20.) - 0.).abs() < 1e-6);
     assert!((analysis::Response::frequency_x(20_000.) - 1.).abs() < 1e-6);
     assert!((analysis::Response::frequency_x(1.) - 0.).abs() < 1e-6);
