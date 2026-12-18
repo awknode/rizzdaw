@@ -193,9 +193,14 @@ def main():
         result, report = run(invalid, tmp, "incomplete-autolink")
         failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
         expect("incomplete-autolink-rejected", result.returncode == 1 and "input-row-shape" in failed, result.stdout + result.stderr)
+
+        valid = valid_manifest()
+        valid["inputs"][3]["path_delta_evidence"] = "checkpoint filename pattern .rune_<id>.rizz verified in recovery evidence"
+        result, report = run(valid, tmp, "rune-id-pattern-evidence")
+        expect("rune-id-pattern-evidence-accepted", result.returncode == 0 and report.get("ok"), result.stdout + result.stderr)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("composition-manifest fixtures: 17 passed")
+    print("composition-manifest fixtures: 18 passed")
     return 0
 
 

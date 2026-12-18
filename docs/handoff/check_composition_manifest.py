@@ -91,6 +91,8 @@ def substantive_evidence(value):
             scheme_end = lowered.find("://") + 3
             if len(lowered) > scheme_end and not any(char.isspace() for char in lowered):
                 continue
+        if inner == "id" and ".rune_<id>.rizz" in value:
+            continue
         return False
     return True
 
