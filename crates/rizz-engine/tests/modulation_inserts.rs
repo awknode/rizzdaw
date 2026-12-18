@@ -47,6 +47,44 @@ fn registered_formant_tracks_synced_morph_across_host_block_sizes() {
     }
 }
 
+#[test]
+fn formant_square_tracks_both_sides_of_every_half_period() {
+    if rizz_dsp::builtin_params(BuiltinKind::Formant).is_empty() {
+        assert!(!rizz_dsp::available_builtins().any(|k| k == BuiltinKind::Formant));
+        return;
+    }
+    let mut p = Proj::new();
+    let media = p.mono(vec![0.25; 24000]);
+    let vowel = builtin(BuiltinKind::Formant).with_params(ParamValues::new().with("morph", 0.5));
+    let id = vowel.id();
+    let owner = hard_left(track(vec![clip(media, 0, BEAT)])).with_devices(vec![vowel.into()]);
+    p.add_track(modulated(owner, vec![slot(1, &[id], "morph", 0.5)]));
+
+    // At 120 bpm and 48 kHz a quarter note lasts 24000 frames. The
+    // transport-synced 1/64 square has 16 cycles, starting high. Probe
+    // the target, not the smoothed response, on each side of every edge.
+    for block in [64, 480, 512, 4096] {
+        let plan = fresh(&p, block);
+        assert_eq!(plan.device_available(id), Some(true));
+        let mut driver = OfflineRenderer::new(plan.clone(), block).unwrap();
+        let mut pcm = Vec::with_capacity(24000);
+        for half in 0..32 {
+            let expected = if half % 2 == 0 { 1.0 } else { 0.0 };
+            for frames in [1, 749] {
+                pcm.extend(guarded(&mut driver, frames));
+                assert_eq!(
+                    plan.modulation_reading(id, "morph").unwrap().target_plain,
+                    Some(expected),
+                    "frame {}, block {block}",
+                    pcm.len() - 1
+                );
+            }
+        }
+        let mut uninterrupted = OfflineRenderer::new(fresh(&p, block), block).unwrap();
+        assert!(pcm == guarded(&mut uninterrupted, 24000), "block {block}");
+    }
+}
+
 fn moving_filter() -> Proj {
     let mut p = Proj::new();
     let media = p.mono((0..24000).map(|i| (i % 127) as f32 / 160. - 0.4).collect());
