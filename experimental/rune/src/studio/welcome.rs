@@ -1222,6 +1222,152 @@ mod tests {
     }
 
     #[test]
+    fn recovery_within_project_follows_generation_not_mtime() -> anyhow::Result<()> {
+        // QA control 3: within one project, writer generation order decides —
+        // even when file mtimes say otherwise. The older edit is stamped with
+        // the NEWER mtime: selection must still restore the newer generation.
+        let root = iso_root("gen-vs-mtime");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let project = root.join("GenMtime.rizz");
+        Controller::create(&project)?;
+        let older = genuine_checkpoint(&project, 150.)?;
+        let newer = genuine_checkpoint(&project, 177.)?;
+        assert!(embedded_time(&newer) > embedded_time(&older));
+        // Invert the mtimes with forward stamps: the stale generation looks
+        // newer to the filesystem while both stay newer than their owner.
+        let now = std::time::SystemTime::now();
+        let hour = std::time::Duration::from_secs(3600);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&newer)?
+            .set_modified(now + hour)?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&older)?
+            .set_modified(now + hour * 2)?;
+        let mut studio = demo_studio();
+        studio.welcome = Some(crate::welcome::State::default());
+        studio.layout.recents.record(&project);
+        let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        frames(&mut rt, 6);
+        assert!(rt.find("welcome-recovery").is_some());
+        rt.click("welcome-recover-open");
+        rt.frame(0.2);
+        assert_eq!(
+            rt.state.song.doc().tempo().get(),
+            177.,
+            "writer generation decides within a project, never file mtime"
+        );
+        assert_eq!(rt.state.song.ctl.source(), newer.as_path());
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_scan_gone_stale_fails_cleanly_without_touching_originals() -> anyhow::Result<()> {
+        // QA control 7: the scan is a startup snapshot. If the checkpoint
+        // vanishes before the musician clicks, the guarded open must fail
+        // with a notice — no panic, no half-opened session, originals intact.
+        let root = iso_root("stale-scan");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let project = root.join("Vanished.rizz");
+        Controller::create(&project)?;
+        let original_bytes = std::fs::read(&project)?;
+        let checkpoint = genuine_checkpoint(&project, 177.)?;
+        let mut studio = demo_studio();
+        studio.welcome = Some(crate::welcome::State::default());
+        studio.layout.recents.record(&project);
+        let boot_source = studio.song.ctl.source().to_path_buf();
+        let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        frames(&mut rt, 6);
+        assert!(rt.find("welcome-recover-open").is_some());
+        // The crash victim pulls the plug on the checkpoint itself.
+        std::fs::remove_file(&checkpoint)?;
+        rt.click("welcome-recover-open");
+        rt.frame(0.2);
+        assert_eq!(
+            rt.state.song.ctl.source(),
+            boot_source.as_path(),
+            "a vanished checkpoint never replaces the live session"
+        );
+        assert!(
+            rt.state.notice.contains("Open:"),
+            "the failure surfaces as a notice: {}",
+            rt.state.notice
+        );
+        assert_eq!(
+            std::fs::read(&project)?,
+            original_bytes,
+            "the original project is byte-identical throughout"
+        );
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
+    #[test]
+    fn recovered_session_saves_as_sibling_and_survives_rapid_close() -> anyhow::Result<()> {
+        // QA control 6: recover, then explicit guarded Save As beside the
+        // original — the save succeeds, recents persist through an immediate
+        // close, and a reopen carries the recovered content.
+        let root = iso_root("save-continuity");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let project = root.join("Continuity.rizz");
+        Controller::create(&project)?;
+        let original_bytes = std::fs::read(&project)?;
+        let _checkpoint = genuine_checkpoint(&project, 177.)?;
+        let mut studio = demo_studio();
+        studio.welcome = Some(crate::welcome::State::default());
+        studio.layout.recents.record(&project);
+        let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        frames(&mut rt, 6);
+        rt.click("welcome-recover-open");
+        rt.frame(0.2);
+        assert_eq!(rt.state.song.doc().tempo().get(), 177.);
+        assert!(rt.state.target.is_none(), "recovery never adopts the checkpoint");
+        // The session reset rebuilds paths; redirect layout writes to scratch
+        // only afterwards so nothing here can touch the real profile.
+        rt.state.paths.local = root.join("config");
+        // Explicit Save As to a sibling — the musician's explicit choice,
+        // driven through the production file-menu flow.
+        let saved = root.join("Continuity Recovered.rizz");
+        rt.click("menu-file");
+        rt.click("save-as");
+        rt.resolve_file_dialog(Some(saved.clone())).unwrap();
+        rt.frame(0.2);
+        assert!(saved.exists(), "guarded save-as wrote the sibling");
+        assert_eq!(
+            std::fs::read(&project)?,
+            original_bytes,
+            "the original project is never overwritten as a side effect"
+        );
+        // Rapid close straight after the save: the teardown flush must carry
+        // the recents entry to disk.
+        rt.update(|s, tx| {
+            let _ = crate::session::close_request(s, tx);
+        });
+        let on_disk = std::fs::read_to_string(root.join("config").join("layout.json"))?;
+        assert!(
+            on_disk.contains("Continuity Recovered.rizz"),
+            "the saved sibling persists in recents through rapid close: {on_disk}"
+        );
+        // Reopening the saved sibling carries the recovered content.
+        let reopen = crate::Score::load(&saved, true)?;
+        assert_eq!(
+            reopen.doc().tempo().get(),
+            177.,
+            "the saved project reopens with the recovered edit"
+        );
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
+    #[test]
     fn recovery_band_never_overlaps_columns_at_any_scale() {
         // The layout contract behind QA's overlap finding: whenever offers
         // exist the columns shift exactly far enough that the card clears the

@@ -248,8 +248,14 @@ fn positional_project_arg() -> Option<PathBuf> {
 fn adoptable_source(path: &std::path::Path) -> bool {
     // Recovery artifacts are never save targets: a musician recovering
     // unsaved work must not have Ctrl+S write back into the checkpoint —
-    // the first save chooses its real destination through Save As.
-    if recents::is_internal_path(path) {
+    // the first save chooses its real destination through Save As. This is
+    // deliberately narrower than the recents history filter: a project that
+    // genuinely lives in a temp directory is still a project.
+    if let Some(name) = path.file_name().and_then(|n| n.to_str())
+        && (name.contains(".rune_")
+            || name.starts_with("Rune Backup ")
+            || name.starts_with("Rune Copy "))
+    {
         return false;
     }
     let Ok(meta) = std::fs::symlink_metadata(path) else {
