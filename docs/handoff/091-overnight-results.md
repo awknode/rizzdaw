@@ -1,4 +1,4 @@
-# RizzDAW overnight engineering · 2026-12-18 04:59 UTC
+# RizzDAW overnight engineering · 2026-12-18 05:02 UTC
 
 **Decision: HOLD.** No combined candidate is declared. Windows QA rejected
 R3 `344b566b` after the SHA-256 matched. The older checkpoint could shadow
@@ -41,7 +41,8 @@ composition remain evidence for their original scopes only.
   opening the original or an unrelated selection could satisfy the helper.
   [Corrected `506978de`](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7830617169)
   passed 12/12 and the exact four-case replay. Latest nominated helper
-  `feb20c15236dd75465659e4f240f99250c3de10c` adds alias handling. Run against
+  `feb20c15236dd75465659e4f240f99250c3de10c` adds alias handling; Linux
+  independently confirmed 16/16 fixtures and the four-case replay. Run against
   actual R4 source and require independent edited-content evidence.
 
 ## Isolated Linux milestones
@@ -73,6 +74,16 @@ composition remain evidence for their original scopes only.
    releases, snapped accents, Undo/Redo and serialized v1 pattern reopen.
    Test log SHA-256 `1c1935b8f9e53d81a5d3c5333543eeed36dddb4e614fa1814643a13e941a4b32`.
    No GUI or K4 slide integration claim.
+5. `task/091x-midi-preview` `c25af0a077c43aa63b4f1d87abb117c097a25ade`,
+   tree `32b595122cff13221813aff4c3cf4dc33293382d`, combines the K2/K3/K6
+   delta and K9 `9af59bff` on published `405340f3`. Both affected Windows
+   callers use the shared handle probe here. 29/29 scoped headless tests
+   passed on the shared Pattern model. Octave comparison leaves the strum
+   unchanged until Apply; stale steps remain rejected after Undo and the
+   chosen alternate survives Redo and reopen. Test log SHA-256
+   `54c75cafc4b67d9b870696b08d9ac14e15056efe4dac3dcc55eb50f641ddd262`.
+   [Windows native delta request](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7830812699)
+   covers all-target Clippy, the full MIDI suite and the F1–F3 preview test.
 
 **Acceptance** · working `4c33a2df` 59/64 NL1 and 59/98 overall; published
 `405340f3` 58 accepted. Q4 isolated (cost and PCM mismatch); V13 experimental;
