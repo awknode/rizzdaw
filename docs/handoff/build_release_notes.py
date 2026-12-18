@@ -113,8 +113,12 @@ def validate_input(note, readiness, repo_root):
     revision = note.get("candidate_revision")
     if not isinstance(revision, str) or not HEX40_RE.fullmatch(revision):
         errors.append("candidate_revision must be a full 40-character hexadecimal commit")
-    elif revision.lower() != readiness.get("release", {}).get("candidate_source_revision", "").lower():
-        errors.append("candidate_revision does not match the readiness manifest candidate source revision")
+    else:
+        readiness_revision = readiness.get("release", {}).get("candidate_source_revision")
+        if not isinstance(readiness_revision, str) or not HEX40_RE.fullmatch(readiness_revision):
+            errors.append("readiness manifest candidate_source_revision must be a full 40-character hexadecimal commit")
+        elif revision.lower() != readiness_revision.lower():
+            errors.append("candidate_revision does not match the readiness manifest candidate source revision")
 
     sections = note.get("sections")
     if not isinstance(sections, list) or not sections:
