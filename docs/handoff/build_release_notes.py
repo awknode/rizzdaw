@@ -25,6 +25,7 @@ import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 HEX40_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 PLACEHOLDER_RE = re.compile(r"\b(?:TBD|TODO|FIXME)\b", re.I)
@@ -78,8 +79,16 @@ def validate_evidence_entry(entry, repo_root, errors, context):
             errors.append(f"{context}: repository evidence path does not exist: {raw}")
     elif kind == "reported":
         url = entry.get("url")
-        if not isinstance(url, str) or not url.startswith("https://"):
-            errors.append(f"{context}: reported evidence requires an https URL")
+        parsed = None
+        hostname = None
+        if isinstance(url, str):
+            try:
+                parsed = urlsplit(url)
+                hostname = parsed.hostname
+            except ValueError:
+                parsed = None
+        if not isinstance(url, str) or parsed is None or parsed.scheme != "https" or not hostname or any(ch.isspace() for ch in url):
+            errors.append(f"{context}: reported evidence requires a complete https URL")
     else:
         errors.append(f"{context}: evidence type must be repository or reported")
 
