@@ -59,6 +59,15 @@ x 2048 samples x 4 bytes for samples, and four coefficients per sample for
 rows). The polynomial memory is consistent with the measured +153 MiB warming
 cost once allocator/metadata overhead is included.
 
+A second scratch experiment forced every production `TableBank::build` call to
+use the sample representation and reran the release parity harness. All
+196/196 audio comparisons remained bit-exact. Across the 32 measured factory
+preset/polyphony rows, sample-representation process time was 1.001x-1.098x
+the current polynomial baseline; most rows were 1.04x-1.06x, with the worst
+measured 32-voice row at 1.098x. This is one-VM lower-bound evidence, not a
+realtime guarantee, but it shows that the isolated +36% table-read cost does
+not translate linearly into total synthesizer cost.
+
 ## Selected design direction
 
 Use immutable shared factory artifacts plus reusable preallocated mutable voice
@@ -278,4 +287,7 @@ marketed as retroactively repairing them.
 - confirmation that same-sample program-first ordering is the canonical
   contract;
 - whether custom self-contained patches remain control-worker eventual
-  replacements or need a separate deterministic design.
+  replacements or need a separate deterministic design;
+- whether the measured 1.001x-1.098x sample-representation process-time cost is
+  acceptable as the simpler always-sample design, or whether the adaptive
+  promotion cache is required to preserve the current performance envelope.
