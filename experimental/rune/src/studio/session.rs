@@ -333,16 +333,27 @@ fn dialog_directory(new: bool, session_parent: Option<&Path>) -> PathBuf {
     }
 }
 
+/// Prepare the project home for a new-project dialog. A first-launch
+/// musician has no project home yet, and Rune's Windows file dialog silently
+/// falls back to the last-used folder when its SetFolder target does not
+/// exist — which is how new projects ended up inside the install tree. The
+/// home must therefore exist before the dialog opens, and when it cannot be
+/// created the musician must see a visible refusal: never a silent fall back
+/// to the last-used folder.
+fn prepare_project_home(home: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(home).map_err(|e| {
+        format!(
+            "New project: cannot create the project home {}: {e}",
+            home.display()
+        )
+    })
+}
+
 pub fn save_dialog(s: &mut Studio, tx: &mut Tx, new: bool) {
     super::link::before_chooser(s);
-    if new {
-        // A first-launch musician has no project home yet, and Rune's Windows
-        // file dialog silently falls back to the last-used folder when its
-        // SetFolder target does not exist — which is how new projects ended
-        // up inside the install tree. The home must exist before the dialog
-        // opens. Failure is not fatal: the dialog degrades to the MRU folder,
-        // exactly as before this correction.
-        let _ = std::fs::create_dir_all(crate::projects_dir());
+    if new && let Err(msg) = prepare_project_home(&crate::projects_dir()) {
+        s.notice = msg;
+        return;
     }
     let options = FileDialogOptions {
         title: if new {
@@ -664,15 +675,57 @@ mod tests {
         Ok(())
     }
 
+    /// (a) A missing projects directory is created and then selected for
+    /// new=true — the exact fresh-profile sequence: the home did not exist,
+    /// preparation creates it, and the dialog targets it.
+    #[test]
+    fn missing_project_home_is_created_and_selected_for_new() -> anyhow::Result<()> {
+        let root = isolated_root("home-create");
+        let _ = std::fs::remove_dir_all(&root);
+        let home = root.join("nested").join("RizzDAW Projects");
+        assert!(!home.exists(), "precondition: no project home");
+        super::prepare_project_home(&home).map_err(anyhow::Error::msg)?;
+        assert!(home.is_dir(), "the missing project home is created");
+        // Selection: dialog_directory proves new projects target the project
+        // home; both sides resolve through the same projects_dir().
+        let dir = super::dialog_directory(true, None);
+        assert!(
+            dir.ends_with("RizzDAW Projects"),
+            "new projects select the project home: {dir:?}"
+        );
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
+    /// (b) When the project home cannot be created the musician sees a
+    /// visible refusal — the dialog never silently falls back to the
+    /// last-used folder.
+    #[test]
+    fn uncreateable_project_home_surfaces_a_visible_refusal() -> anyhow::Result<()> {
+        let root = isolated_root("home-refuse");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let home = root.join("RizzDAW Projects");
+        // A regular file squatting on the path makes directory creation fail.
+        std::fs::write(&home, b"not a directory")?;
+        let Err(msg) = super::prepare_project_home(&home) else {
+            panic!("creation over a squatting file must fail");
+        };
+        assert!(
+            msg.contains("cannot create the project home"),
+            "the refusal names the failure: {msg}"
+        );
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
     /// A musician starting a new project while the bundled demo is open
     /// must land in their own project home, never beside the install tree.
     #[test]
     fn new_project_dialog_starts_in_project_home_not_beside_the_demo() {
         // The welcome screen sits on top of the bundled demo inside the
         // install tree; a new project must never default there.
-        let demo_dir = std::path::Path::new(
-            r"C:\Program Files\RizzDAW\examples\night-market",
-        );
+        let demo_dir = std::path::Path::new(r"C:\Program Files\RizzDAW\examples\night-market");
         let dir = super::dialog_directory(true, Some(demo_dir));
         assert!(
             dir.ends_with("RizzDAW Projects"),

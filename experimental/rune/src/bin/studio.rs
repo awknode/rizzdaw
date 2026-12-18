@@ -182,12 +182,25 @@ pub struct Studio {
 /// tree, which is read-only in real deployments and is nobody's project home.
 pub(crate) fn projects_dir() -> PathBuf {
     let docs = if cfg!(windows) {
-        std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Documents"))
+        documents_dir()
     } else {
         std::env::var_os("HOME").map(|p| PathBuf::from(p).join("Documents"))
     };
     docs.unwrap_or_else(|| link::AppPaths::local().local.clone())
         .join("RizzDAW Projects")
+}
+
+/// The musician's real Documents folder on Windows. `directories`' user-dirs
+/// resolution goes through SHGetKnownFolderPath(FOLDERID_Documents), which
+/// follows OneDrive Known Folder Move redirection — USERPROFILE\Documents is
+/// simply wrong whenever the folder has been redirected, and projects would
+/// land in a phantom directory the musician never sees. When the platform has
+/// no Documents folder at all the caller falls back to the app-data directory.
+#[cfg(windows)]
+fn documents_dir() -> Option<PathBuf> {
+    directories::UserDirs::new()
+        .and_then(|dirs| dirs.document_dir().map(PathBuf::from))
+        .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Documents")))
 }
 
 fn blank_project_path() -> PathBuf {

@@ -547,8 +547,18 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
         root = root.child(card.absolute(learn_x, strip_y + 22. * u + 46. * u * i as f32));
     }
 
-    // Footer: startup behavior + audio status.
+    // A session notice — for example the new-project refusal when the
+    // project home cannot be created — must stay visible on the welcome
+    // screen too: the studio footer that ordinarily carries it is not
+    // rendered here, and an invisible refusal reads as a dead button.
     let foot_y = h - 84. * u;
+    if !s.notice.is_empty() {
+        root = root.child(
+            p.label(s.notice.clone(), 13., 600., p.accent)
+                .absolute(margin, foot_y - 26. * u),
+        );
+    }
+    // Footer: startup behavior + audio status.
     let behavior = s.layout.startup;
     root = root.child(
         p.label(
