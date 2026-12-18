@@ -465,9 +465,13 @@ through an actual REAPER FX automation envelope; because queue-only structural
 replacement is block-boundary ordered rather than sample accurate, the harness
 starts the compared note after the initial offline-render preparation block and
 requires the resulting render to be PCM-identical to the same canonical exact
-fixture render. It additionally writes projects whose VST3 state
-chunks contain the shared exact and legacy `Flood Lock` portable-session
-fixtures, reopens those projects in fresh render processes, and renders them.
+fixture render. A separate project pair drives `filter1.cutoff` directly and
+through an actual REAPER FX automation envelope at normalized 0.9, requiring
+the automation render to be PCM-identical to direct host control while
+materially differing from the default render. It additionally writes projects
+whose VST3 state chunks contain the shared exact and legacy `Flood Lock`
+portable-session fixtures, reopens those projects in fresh render processes,
+and renders them.
 It then verifies that all renders are non-silent, that a repeated
 altered-project render is PCM-identical, that the default and altered renders
 materially differ, that direct and automation-lane host-driven `Rain Chain`
