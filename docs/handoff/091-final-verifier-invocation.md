@@ -1,6 +1,6 @@
 # 0.9.1 final RC4 verifier invocation template
 
-Publication remains on HOLD. This file is the Release Engineering invocation contract for the **future exact final combined RC4 candidate**. Replace every `<...>` placeholder with the integrator's exact value. Do not reuse evaluation/probe evidence as final-candidate evidence.
+Publication remains on HOLD. This file is the Release Engineering invocation contract for the exact final combined RC4 candidate. Current observed source candidate is `7d8cb2f991aa178436334d2e64a0b902f4e5b7e7` / tree `3b6b4adfd8d4f8975baac1274cfccbfacc5f6531`, but artifact/manifest/overlay/native evidence are not yet accepted. Replace every remaining `<...>` placeholder with the integrator's exact artifact/transfer value. Do not reuse evaluation/probe evidence as final-candidate evidence.
 
 ## Required inputs
 
@@ -42,32 +42,32 @@ python3 -B docs/handoff/check_composition_manifest.py \
   --expect-artifact-sha256 <FINAL_ZIP_SHA256> \
   --expect-artifact-bytes <FINAL_ZIP_BYTES> \
   --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a \
-  --expected-template-location-input <TEMPLATE_LOCATION_INPUT> \
-  --expected-template-location-tree <TEMPLATE_LOCATION_TREE> \
+  --expected-template-location-input 8cd1af7040e671a802582be50a733aaf2be85d4e \
+  --expected-template-location-tree 8cd9f861c55ae9e2667fac20f4e3eba49dfaa607 \
   --expected-device-memory-input 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3 \
   --expected-device-memory-tree b2fc5196e8254eb93bf22278658a84febe1ee598 \
-  [--expected-menu-hint-input <MENU_HINT_INPUT> \
-   --expected-menu-hint-tree <MENU_HINT_TREE>] \
+  --expected-menu-hint-input 4c64746d148d4c53938509aa19226f5394ba756c \
+  --expected-menu-hint-tree e442fe27362400b12a24d6fe49dea1a48f9453a9 \
   --json <OUT>/composition-manifest.json
 
 python3 -B docs/handoff/check_composition_source.py \
   --repo-root <SOURCE_ROOT> \
   --candidate-revision <FINAL_COMMIT> \
   --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a \
-  --expected-template-location-input <TEMPLATE_LOCATION_INPUT> \
+  --expected-template-location-input 8cd1af7040e671a802582be50a733aaf2be85d4e \
   --expected-device-memory-input 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3 \
-  [--expected-menu-hint-input <MENU_HINT_INPUT>] \
+  --expected-menu-hint-input 4c64746d148d4c53938509aa19226f5394ba756c \
   --json <OUT>/composition-source.json
 
 python3 -B <CHECK_091_OVERLAY_PY> \
   <FINAL_COMMIT> <FINAL_TREE> --r4-inputs \
-  --location-successor <TEMPLATE_LOCATION_INPUT> <TEMPLATE_LOCATION_TREE> \
+  --location-successor 8cd1af7040e671a802582be50a733aaf2be85d4e 8cd9f861c55ae9e2667fac20f4e3eba49dfaa607 \
   --device-memory 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3 b2fc5196e8254eb93bf22278658a84febe1ee598 \
-  [--menu-hints <MENU_HINT_INPUT> <MENU_HINT_TREE>] \
+  --menu-hints 4c64746d148d4c53938509aa19226f5394ba756c e442fe27362400b12a24d6fe49dea1a48f9453a9 \
   > <OUT>/overlay-witness.json
 ```
 
-`<CHECK_091_OVERLAY_PY>` currently starts from exact `23ca8cd44ab9edddb1097e459dcffd70b8cd0532` / tree `475f8840e48f8d8b784b0d962c97d470b912bee7`, but that revision predates accepted successor `8cd1af70` and rejects its narrow extra `art.rs`/`session.rs` deltas. Linux must publish a successor-aware overlay revision that explicitly admits the reviewed `a7659e78 -> 8cd1af70` four-file delta while retaining all prior input/ancestor controls; the final invocation must pin that newer exact revision/tree once published. Historical `c7baa239` does not cover the location-successor effect, `459c0d22` does not bind both afternoon respin surfaces, and `6e0dcf74` does not bind menu-hints. Include `--menu-hints` only when the final composition explicitly declares menu-hint input `4c64746d148d4c53938509aa19226f5394ba756c` / tree `e442fe27362400b12a24d6fe49dea1a48f9453a9` (or an owner-accepted successor reflected in a newer overlay). Do not use rejected device-memory `8c81d2f6` or `c598ce86` as a final input: in exact `23ca8cd4` `8c81d2f6` is diagnostic-only and always fails admission, and `c598ce86` is non-admissible for the confirmed no-memory/name-only/clippy defects. The scoped-accepted device-memory input is `36107ba33b7e951001ed7ed9beaadc98f4b5d6d3` / tree `b2fc5196e8254eb93bf22278658a84febe1ee598`, but the overlay must still be refreshed to model its explicit manual `session.rs`/`settings.rs` union before final use. `check_composition_source.py` rejects the known `c598ce86` defect shapes without mandating one exact implementation shape: no-memory Retry must not fall through to silent `None` semantics, plain-default classification must not omit `device_name`, and name-only memory must not hit an ID-only early return before valid-name re-anchoring. When usability R4 and the template successor are combined, it also requires notice-aware recovery-layout geometry and rejects the hard compact-column lower bound that exact-artifact QA showed colliding with the bottom strip in `8acc39c5`. The witness must report all required input ancestors true and zero mismatches.
+`<CHECK_091_OVERLAY_PY>` currently starts from exact `23ca8cd44ab9edddb1097e459dcffd70b8cd0532` / tree `475f8840e48f8d8b784b0d962c97d470b912bee7`, but that revision predates accepted successor `8cd1af70` and rejects its narrow extra `art.rs`/`session.rs` deltas. Linux must publish a successor-aware overlay revision that explicitly admits the reviewed `a7659e78 -> 8cd1af70` four-file delta while retaining all prior input/ancestor controls; the final invocation must pin that newer exact revision/tree once published. Historical `c7baa239` does not cover the location-successor effect, `459c0d22` does not bind both afternoon respin surfaces, and `6e0dcf74` does not bind menu-hints. Current final scope binds menu-hint input `4c64746d148d4c53938509aa19226f5394ba756c` / tree `e442fe27362400b12a24d6fe49dea1a48f9453a9` unless the owner accepts a later successor reflected in a newer overlay. Do not use rejected device-memory `8c81d2f6` or `c598ce86` as a final input: in exact `23ca8cd4` `8c81d2f6` is diagnostic-only and always fails admission, and `c598ce86` is non-admissible for the confirmed no-memory/name-only/clippy defects. The scoped-accepted device-memory input is `36107ba33b7e951001ed7ed9beaadc98f4b5d6d3` / tree `b2fc5196e8254eb93bf22278658a84febe1ee598`, but the overlay must still be refreshed to model its explicit manual `session.rs`/`settings.rs` union before final use. `check_composition_source.py` rejects the known `c598ce86` defect shapes without mandating one exact implementation shape: no-memory Retry must not fall through to silent `None` semantics, plain-default classification must not omit `device_name`, and name-only memory must not hit an ID-only early return before valid-name re-anchoring. When usability R4 and the template successor are combined, it also requires notice-aware recovery-layout geometry and rejects the hard compact-column lower bound that exact-artifact QA showed colliding with the bottom strip in `8acc39c5`. The witness must report all required input ancestors true and zero mismatches.
 
 ## 3. Raw archive and deterministic repack
 
@@ -138,12 +138,12 @@ python3 -B docs/handoff/verify_release_candidate.py \
   --git-source-review <GIT_SOURCE_REVIEW> \
   --composition-manifest <COMPOSITION_MANIFEST> \
   --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a \
-  --expected-template-location-input <TEMPLATE_LOCATION_INPUT> \
-  --expected-template-location-tree <TEMPLATE_LOCATION_TREE> \
+  --expected-template-location-input 8cd1af7040e671a802582be50a733aaf2be85d4e \
+  --expected-template-location-tree 8cd9f861c55ae9e2667fac20f4e3eba49dfaa607 \
   --expected-device-memory-input 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3 \
   --expected-device-memory-tree b2fc5196e8254eb93bf22278658a84febe1ee598 \
-  [--expected-menu-hint-input <MENU_HINT_INPUT> \
-   --expected-menu-hint-tree <MENU_HINT_TREE>] \
+  --expected-menu-hint-input 4c64746d148d4c53938509aa19226f5394ba756c \
+  --expected-menu-hint-tree e442fe27362400b12a24d6fe49dea1a48f9453a9 \
   --require-complete
 ```
 
