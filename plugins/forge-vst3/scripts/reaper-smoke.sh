@@ -30,13 +30,20 @@ command -v python3 >/dev/null || { echo "python3 is required" >&2; exit 2; }
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 LUA_SCRIPT=$SCRIPT_DIR/reaper-build-project.lua
 OUTDIR=$(mkdir -p "$OUT_INPUT" && cd "$OUT_INPUT" && pwd)
-WORK=$OUTDIR/work
+RUNDIR=$OUTDIR/.forge-reaper-smoke
+if [ -e "$RUNDIR" ] && [ ! -f "$RUNDIR/.forge-reaper-smoke-owned" ]; then
+  echo "refusing to remove unowned workspace: $RUNDIR" >&2
+  exit 2
+fi
+rm -rf "$RUNDIR"
+mkdir -p "$RUNDIR"
+touch "$RUNDIR/.forge-reaper-smoke-owned"
+WORK=$RUNDIR/work
 HOME_DIR=$WORK/home
-RENDER_DIR=$OUTDIR/render
-PROJECT_DIR=$OUTDIR/projects
-LOG_DIR=$OUTDIR/logs
+RENDER_DIR=$RUNDIR/render
+PROJECT_DIR=$RUNDIR/projects
+LOG_DIR=$RUNDIR/logs
 
-rm -rf "$WORK" "$RENDER_DIR" "$PROJECT_DIR" "$LOG_DIR"
 mkdir -p "$HOME_DIR/.vst3" "$RENDER_DIR" "$PROJECT_DIR" "$LOG_DIR"
 cp -a "$BUNDLE_INPUT" "$HOME_DIR/.vst3/Forge.vst3"
 
@@ -88,7 +95,7 @@ run_reaper altered-render-1.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -re
 cp "$RENDER_DIR/altered.wav" "$RENDER_DIR/altered-first.wav"
 run_reaper altered-render-2.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/altered.RPP"
 
-python3 - "$OUTDIR" <<'PY'
+python3 - "$RUNDIR" <<'PY'
 import base64
 import hashlib
 import json
@@ -218,4 +225,5 @@ if result['status'] != 'passed':
     sys.exit(1)
 PY
 
+cp "$RUNDIR/reaper-smoke.json" "$OUTDIR/reaper-smoke.json"
 echo "REAPER smoke passed: $OUTDIR/reaper-smoke.json"
