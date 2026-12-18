@@ -71,11 +71,10 @@ def opens_selected_checkpoint(content):
         content,
         re.DOTALL,
     )
-    checkpoint_binding_indices = {
+    direct_checkpoint_indices = {
         index for index, (name, rhs) in enumerate(bindings)
         if "recent_candidate" in rhs or ".checkpoint" in rhs
     }
-    checkpoint_path_vars = {bindings[index][0] for index in checkpoint_binding_indices}
 
     def simple_checkpoint_alias(rhs, name):
         compact = re.sub(r"\s+", "", rhs).removesuffix("?")
@@ -87,21 +86,27 @@ def opens_selected_checkpoint(content):
             "Some(" + name + ")",
         }
 
+    trusted_checkpoint_indices = set(direct_checkpoint_indices)
     changed = True
     while changed:
         changed = False
         for index, (name, rhs) in enumerate(bindings):
-            if index not in checkpoint_binding_indices and any(
-                simple_checkpoint_alias(rhs, source) for source in checkpoint_path_vars
+            prior_sources = {
+                bindings[source_index][0]
+                for source_index in trusted_checkpoint_indices
+                if source_index < index
+            }
+            if index not in trusted_checkpoint_indices and any(
+                simple_checkpoint_alias(rhs, source) for source in prior_sources
             ):
-                checkpoint_binding_indices.add(index)
-                checkpoint_path_vars.add(name)
+                trusted_checkpoint_indices.add(index)
                 changed = True
-    trusted_checkpoint_vars = set()
-    for name in checkpoint_path_vars:
-        indices = [index for index, (bound_name, _) in enumerate(bindings) if bound_name == name]
-        if all(index in checkpoint_binding_indices for index in indices):
-            trusted_checkpoint_vars.add(name)
+    trusted_checkpoint_vars = {bindings[index][0] for index in trusted_checkpoint_indices}
+    untrusted_names = {
+        name for index, (name, _) in enumerate(bindings)
+        if index not in trusted_checkpoint_indices
+    }
+    trusted_checkpoint_vars -= untrusted_names
     return any(
         re.search(r"Transition::Open\s*\([^)]*\b" + re.escape(name) + r"\b", content, re.DOTALL)
         for name in trusted_checkpoint_vars
