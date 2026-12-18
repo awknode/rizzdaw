@@ -1052,7 +1052,7 @@ result = {
             'sustain': 'E 0 b0 40 7f',
         },
         'lifecycle_controls': 'all-notes-off CC123 and all-sound-off CC120 are placed at PPQ 960 in a control item starting at 1.0s (1.5s project time); all-notes-off is compared byte-exactly with a reference note ending at the same project time, while all-sound-off must match the full-note render before the trigger and become silent after it; automatic note-end CC123 events are accounted for in the event-count checks',
-        'sample_rate_probe': 'independent REAPER projects render the same default note at 44.1, 88.2, 96 and 192 kHz; exact WAV channel/rate/frame shape and materially nonzero output validate real host processing across the supported non-48 kHz rates',
+        'sample_rate_probe': 'independent REAPER projects render the same default note at 44.1, 88.2, 96 and 192 kHz; exact WAV channel/rate/frame shape and materially nonzero output validate real host processing across representative supported non-48 kHz rates',
         'lifecycle_midi_events': {
             'all_notes_off': 'E 960 b0 7b 00',
             'all_sound_off': 'E 960 b0 78 00',

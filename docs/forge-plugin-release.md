@@ -198,7 +198,9 @@ closed:
   remains queue-only/eventual and no deterministic offline-render timing is
   promised. REAPER Linux evidence is documented in the integration contract.
 - The complete multidimensional parity matrix is still expanding; note
-  expression, MPE/per-note controllers, structural continuous patch automation
-  and broader modulation/transport combinations are not release-complete.
+  expression, MPE/per-note controllers, MIDI reset-all-controllers CC121
+  (pending an appended host action parameter and owner-reviewed reset
+  semantics), structural continuous patch automation and broader
+  modulation/transport combinations are not release-complete.
 - CLAP is planned but not implemented; VST3 evidence must not be presented as
   CLAP evidence.

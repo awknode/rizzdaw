@@ -352,6 +352,11 @@ Not complete; these remain release blockers or later-milestone items:
   key-range combinations remain incomplete;
 - advanced host transport-loop edge cases, note expression, MPE and per-note
   controllers are not implemented;
+- MIDI reset-all-controllers CC121 is not implemented. Exposing it requires an
+  appended immutable host action parameter and owner-reviewed reset semantics:
+  VST3 `IMidiMapping` resolves one controller to one parameter ID, while the
+  lifecycle action must define exactly how wheel, pressure, bend and sustain
+  return to their canonical default levels;
 - structural patch controls are not continuous host automation yet; patch
   replacement uses prepared off-thread swaps, but structural control transitions
   still need a reviewed parameter contract;
