@@ -227,6 +227,41 @@ impl device::Source for Synth {
 }
 
 #[test]
+fn scale_collisions_do_not_steal_unrelated_held_monitor_voices() {
+    use rizz_engine::alloc_guard::{assert_no_alloc, is_installed};
+    assert!(is_installed());
+    let (_tx, rx) = RingBuffer::new(32);
+    let mut synth = Synth::new(rx, 48000, [Wheels::default(); 17]);
+    let on = |channel, key| Message::on(channel, key, 96, Tone::SILK, 120., None);
+    synth.apply(on(2, 67));
+    synth.apply(on(3, 60));
+    // C stays down while repeated C# attacks also snap to C major's C.
+    // The raw gates close independently, but the monitor gets one final Off.
+    let snapped = on(2, 60);
+    assert_no_alloc(|| {
+        for _ in 0..32 {
+            synth.apply(snapped);
+        }
+    });
+    let held = |s: &Synth, id| {
+        s.voices
+            .iter()
+            .filter(|v| v.serial != 0 && !v.released && v.id == id)
+            .count()
+    };
+    assert_eq!(held(&synth, (2, 67)), 1, "held G was stolen");
+    assert_eq!(held(&synth, (3, 60)), 1);
+    assert_eq!(held(&synth, (2, 60)), 1);
+    synth.apply(Message::Off(2, 60));
+    assert_eq!(held(&synth, (2, 60)), 0);
+    assert_eq!(held(&synth, (3, 60)), 1);
+    // Ordinary released tails must not be mistaken for a held collision.
+    synth.apply(snapped);
+    assert_eq!(held(&synth, (2, 60)), 1);
+    assert!(synth.voices.iter().any(|v| v.id == (2, 60) && v.released));
+}
+
+#[test]
 fn live_monitor_holds_chords_and_tracks_per_channel_wheels_without_allocation() {
     use rizz_engine::alloc_guard::{assert_no_alloc, is_installed};
     assert!(is_installed());
