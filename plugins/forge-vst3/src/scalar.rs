@@ -7,7 +7,10 @@ use super::*;
 use rizz_core::{DeviceId, TrackId};
 use rizz_vm::forge::{
     Draft, Target,
-    control::{Gesture, ScalarControl, ScalarGestureEnd, ScalarTransaction},
+    control::{
+        Gesture, ScalarControl, ScalarGestureEnd, ScalarSnapshot, ScalarTransaction,
+        osc1_position_drag,
+    },
 };
 
 struct SharedScalarGesture {
@@ -38,12 +41,22 @@ impl HeadlessScalarAdapter {
         }
     }
 
-    fn begin_transaction_with_probe(
+    fn mirror_target() -> Target {
+        // The VST3 adapter has no RizzDAW track/device identity. This draft is
+        // an interaction mirror only; publication remains the host parameter
+        // bank rather than a document Apply request.
+        Target {
+            track: TrackId::from_u128(0x0046_4f52_4745_504c_5547_494e_0000_0001),
+            slot: DeviceId::from_u128(0x0046_4f52_4745_504c_5547_494e_0000_0002),
+            revision: 0,
+        }
+    }
+
+    fn mirrored_draft_with_probe(
         &self,
-        key: &str,
         index: usize,
         probe: &mut dyn FnMut(&'static str),
-    ) -> Option<SharedScalarGesture> {
+    ) -> Option<(u64, Draft)> {
         // Host value writes publish the value before their revision. Read the
         // revision on both sides of the bank snapshot and retry a bounded number
         // of times so a concurrent host write cannot pair an old baseline with
@@ -75,25 +88,44 @@ impl HeadlessScalarAdapter {
             {
                 continue;
             }
-
-            // The VST3 adapter has no RizzDAW track/device identity. This draft is
-            // an interaction mirror only; publication remains the host parameter
-            // bank rather than a document Apply request.
-            let target = Target {
-                track: TrackId::from_u128(0x0046_4f52_4745_504c_5547_494e_0000_0001),
-                slot: DeviceId::from_u128(0x0046_4f52_4745_504c_5547_494e_0000_0002),
-                revision: 0,
-            };
-            let draft = Draft::new(target, patch).ok()?;
-            let transaction = ScalarTransaction::begin(&draft, key)?;
-            return Some(SharedScalarGesture {
-                index,
-                revision,
-                draft,
-                transaction,
-            });
+            let draft = Draft::new(Self::mirror_target(), patch).ok()?;
+            return Some((revision, draft));
         }
         None
+    }
+
+    pub(crate) fn osc1_position_snapshot(&self) -> Option<(ScalarSnapshot, u64)> {
+        let index = DESCRIPTORS[..7]
+            .iter()
+            .position(|descriptor| descriptor.key == "osc1.pos")?;
+        let (revision, draft) = self.mirrored_draft_with_probe(index, &mut |_| {})?;
+        let snapshot = ScalarSnapshot::bind(&draft, "osc1.pos")?;
+        snapshot.validate(&draft).ok()?;
+        Some((snapshot, revision))
+    }
+
+    pub(crate) fn host_visual_state(&self, index: usize) -> (u64, f64, bool) {
+        (
+            self.channel.revision(index),
+            self.channel.value(index),
+            self.channel.host_write_in_progress(index),
+        )
+    }
+
+    fn begin_transaction_with_probe(
+        &self,
+        key: &str,
+        index: usize,
+        probe: &mut dyn FnMut(&'static str),
+    ) -> Option<SharedScalarGesture> {
+        let (revision, draft) = self.mirrored_draft_with_probe(index, probe)?;
+        let transaction = ScalarTransaction::begin(&draft, key)?;
+        Some(SharedScalarGesture {
+            index,
+            revision,
+            draft,
+            transaction,
+        })
     }
 
     fn begin_transaction(&self, key: &str, index: usize) -> Option<SharedScalarGesture> {
@@ -261,6 +293,33 @@ impl HeadlessScalarAdapter {
             return kResultFalse;
         }
         self.change(Gesture::SetPosition(value))
+    }
+
+    pub(crate) fn drag_osc1_position(&mut self, dx: f32, dy: f32, fine: bool) -> tresult {
+        let Some(gesture) = self.gesture.as_mut() else {
+            return kResultFalse;
+        };
+        if gesture.transaction.control().key() != "osc1.pos" || !Self::fresh(gesture, &self.channel)
+        {
+            return kResultFalse;
+        }
+        match osc1_position_drag(&mut gesture.transaction, &mut gesture.draft, dx, dy, fine) {
+            Ok(true) => {
+                let normalized = gesture.transaction.control().normalized();
+                if Self::host_superseded(gesture.index, gesture.revision, &self.channel) {
+                    kResultFalse
+                } else {
+                    Self::perform_preserving_host(
+                        &self.channel,
+                        gesture.index,
+                        gesture.revision,
+                        normalized,
+                    )
+                }
+            }
+            Ok(false) => kResultOk,
+            Err(_) => kResultFalse,
+        }
     }
 
     pub(crate) fn step_with_fine(&mut self, units: f64, fine: bool) -> tresult {

@@ -8,6 +8,9 @@ use rizz_dsp::forge::params::{DESCRIPTORS, Descriptor, Taper, V1};
 use serde::Serialize;
 use serde_json::Value;
 
+mod rotary;
+pub use rotary::*;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Gesture {
     /// Set the host-independent normalized control position.
@@ -22,7 +25,7 @@ pub enum Gesture {
     Type(String),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Role {
     Slider,
     SpinButton,
@@ -367,6 +370,13 @@ impl ScalarTransaction {
 
     pub fn control(&self) -> &ScalarControl {
         &self.control
+    }
+
+    /// Validate that the draft still contains the exact scalar state captured
+    /// by this transaction. Hosts can use this when focus, host automation or
+    /// a UI refresh may invalidate an open gesture before the next mutation.
+    pub fn validate(&self, draft: &Draft) -> Result<(), String> {
+        self.validate_draft(draft)
     }
 
     /// Canonical wire value captured when the gesture began.

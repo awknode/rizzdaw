@@ -1,9 +1,20 @@
 use super::*;
-use crate::{controller::same_c_string, native_view::NativeWindow, scalar::HeadlessScalarAdapter};
-use rizz_vm::forge::embedding::{
-    EMBEDDING_PREFERENCE, FALLBACK_SCALE_FACTOR, effective_scale_factor,
+use crate::{
+    controller::same_c_string,
+    native_view::{NativeInputEvent, NativeWindow, PaintCommand},
+    scalar::HeadlessScalarAdapter,
 };
+use rizz_vm::forge::{
+    control::{
+        LogicalPoint, LogicalRect, OSC1_POSITION_PREFERRED_SIZE, RotaryControlLayout,
+        ScalarGestureVisualState, osc1_position_hit, osc1_position_view,
+    },
+    embedding::{EMBEDDING_PREFERENCE, FALLBACK_SCALE_FACTOR, effective_scale_factor},
+};
+use std::rc::Rc;
 use std::thread::ThreadId;
+use vst3::Steinberg::Linux;
+use vst3::Steinberg::Linux::IRunLoopTrait;
 
 const MAX_WIDTH: i32 = 4096;
 const MAX_HEIGHT: i32 = 4096;
@@ -73,12 +84,28 @@ struct ConsumedArrowKey {
     modifiers: int16,
 }
 
+#[derive(Clone, Copy)]
+struct PointerDrag {
+    start: LogicalPoint,
+}
+
 struct EditorViewState {
     attached: bool,
     consumed_arrow_keys: [Option<ConsumedArrowKey>; 4],
     parent: usize,
-    native: Option<NativeWindow>,
+    native: Option<Rc<NativeWindow>>,
     frame: Option<ComPtr<IPlugFrame>>,
+    run_loop: Option<ComPtr<Linux::IRunLoop>>,
+    event_handler: usize,
+    timer_handler: usize,
+    event_registered: bool,
+    timer_registered: bool,
+    focused: bool,
+    hit_region: Option<RotaryControlLayout>,
+    pointer_drag: Option<PointerDrag>,
+    pointer_grabbed: bool,
+    last_visual_revision: u64,
+    last_visual_value: f64,
     size: ViewRect,
     scale_factor: f32,
     view: usize,
@@ -104,6 +131,17 @@ impl EditorView {
                 parent: 0,
                 native: None,
                 frame: None,
+                run_loop: None,
+                event_handler: 0,
+                timer_handler: 0,
+                event_registered: false,
+                timer_registered: false,
+                focused: false,
+                hit_region: None,
+                pointer_drag: None,
+                pointer_grabbed: false,
+                last_visual_revision: 0,
+                last_visual_value: f64::NAN,
                 size: default_rect(),
                 scale_factor: FALLBACK_SCALE_FACTOR,
                 view: 0,
@@ -225,13 +263,420 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    pub(crate) fn visual_test_state(&self) -> (bool, u64, f64) {
+        let state = self.state.lock().unwrap();
+        (
+            state.hit_region.is_some(),
+            state.last_visual_revision,
+            state.last_visual_value,
+        )
+    }
+
+    #[cfg(test)]
     pub(crate) fn native_handle(&self) -> usize {
         self.state
             .lock()
             .unwrap()
             .native
             .as_ref()
-            .map_or(0, NativeWindow::handle)
+            .map_or(0, |native| native.handle())
+    }
+
+    pub(crate) fn set_runloop_handler_ptrs(
+        &self,
+        event_handler: *mut Linux::IEventHandler,
+        timer_handler: *mut Linux::ITimerHandler,
+    ) {
+        let mut state = self.state.lock().unwrap();
+        state.event_handler = event_handler as usize;
+        state.timer_handler = timer_handler as usize;
+    }
+
+    fn osc1_index() -> usize {
+        DESCRIPTORS[..7]
+            .iter()
+            .position(|descriptor| descriptor.key == "osc1.pos")
+            .unwrap_or(2)
+    }
+
+    fn scale_point(point: LogicalPoint, scale: f32) -> (i32, i32) {
+        (
+            (point.x * scale).round() as i32,
+            (point.y * scale).round() as i32,
+        )
+    }
+
+    fn scale_extent(value: f32, scale: f32) -> u32 {
+        (value * scale).round().max(1.) as u32
+    }
+
+    fn push_arc_commands(
+        commands: &mut Vec<PaintCommand>,
+        arc: &rizz_vm::forge::control::ArcGeometry,
+        color: u32,
+        scale: f32,
+    ) {
+        let width = Self::scale_extent(arc.line_width, scale);
+        for points in arc.points.windows(2) {
+            let (x1, y1) = Self::scale_point(points[0], scale);
+            let (x2, y2) = Self::scale_point(points[1], scale);
+            commands.push(PaintCommand::Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                width,
+                color,
+            });
+        }
+    }
+
+    fn push_circle(
+        commands: &mut Vec<PaintCommand>,
+        circle: rizz_vm::forge::control::CircleGeometry,
+        color: u32,
+        scale: f32,
+    ) {
+        let diameter = Self::scale_extent(circle.radius * 2., scale);
+        commands.push(PaintCommand::FillArc {
+            x: ((circle.center.x - circle.radius) * scale).round() as i32,
+            y: ((circle.center.y - circle.radius) * scale).round() as i32,
+            width: diameter,
+            height: diameter,
+            start: 0,
+            extent: 360 * 64,
+            color,
+        });
+    }
+
+    fn push_rect_outline(
+        commands: &mut Vec<PaintCommand>,
+        rect: LogicalRect,
+        color: u32,
+        scale: f32,
+    ) {
+        let (x1, y1) = Self::scale_point(LogicalPoint::new(rect.x, rect.y), scale);
+        let (x2, y2) = Self::scale_point(LogicalPoint::new(rect.right(), rect.bottom()), scale);
+        for (xa, ya, xb, yb) in [
+            (x1, y1, x2, y1),
+            (x2, y1, x2, y2),
+            (x2, y2, x1, y2),
+            (x1, y2, x1, y1),
+        ] {
+            commands.push(PaintCommand::Line {
+                x1: xa,
+                y1: ya,
+                x2: xb,
+                y2: yb,
+                width: 1,
+                color,
+            });
+        }
+    }
+
+    fn push_centered_text(
+        commands: &mut Vec<PaintCommand>,
+        text: &str,
+        center: LogicalPoint,
+        font_size: f32,
+        color: u32,
+        scale: f32,
+    ) {
+        // Core X11 fonts do not expose the exact width through the minimal GC
+        // backend. The shared view supplies center anchors; this host-owned
+        // approximation only positions those anchors for rasterization.
+        let estimated_width = text.len() as f32 * font_size * 0.55;
+        let point = LogicalPoint::new(
+            center.x - estimated_width * 0.5,
+            center.y + font_size * 0.35,
+        );
+        let (x, y) = Self::scale_point(point, scale);
+        commands.push(PaintCommand::Text {
+            x,
+            y,
+            text: text.to_owned(),
+            color,
+        });
+    }
+
+    fn visual_scene(
+        &self,
+        width: u32,
+        height: u32,
+        scale: f32,
+        focused: bool,
+        gesture: ScalarGestureVisualState,
+    ) -> Option<(Vec<PaintCommand>, RotaryControlLayout)> {
+        let (snapshot, _) = self.scalar.lock().unwrap().osc1_position_snapshot()?;
+        let logical_width = width as f32 / scale;
+        let logical_height = height as f32 / scale;
+        let preferred = OSC1_POSITION_PREFERRED_SIZE;
+        let bounds = LogicalRect::new(
+            ((logical_width - preferred.width) * 0.5).max(0.),
+            ((logical_height - preferred.height) * 0.5).max(0.),
+            preferred.width,
+            preferred.height,
+        );
+        let view = osc1_position_view(bounds, &snapshot, focused, gesture).ok()?;
+        let mut commands = vec![PaintCommand::FillRect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+            color: 0x0010_1418,
+        }];
+        Self::push_arc_commands(&mut commands, &view.paint.track_arc, 0x0039_434e, scale);
+        if let Some(value_arc) = view.paint.value_arc.as_ref() {
+            Self::push_arc_commands(&mut commands, value_arc, 0x0075_c7aa, scale);
+        }
+        Self::push_circle(&mut commands, view.paint.shadow, 0x0007_090b, scale);
+        let body_color = if gesture == ScalarGestureVisualState::Active {
+            0x0031_3d47
+        } else {
+            0x0027_313a
+        };
+        Self::push_circle(&mut commands, view.paint.body, body_color, scale);
+        let (x1, y1) = Self::scale_point(view.paint.indicator.start, scale);
+        let (x2, y2) = Self::scale_point(view.paint.indicator.end, scale);
+        commands.push(PaintCommand::Line {
+            x1,
+            y1,
+            x2,
+            y2,
+            width: Self::scale_extent(view.paint.indicator.width, scale),
+            color: 0x00e5_f0ea,
+        });
+        if let Some(focus_rect) = view.paint.focus_rect {
+            Self::push_rect_outline(&mut commands, focus_rect, 0x0075_c7aa, scale);
+        }
+        Self::push_centered_text(
+            &mut commands,
+            &view.text.caption,
+            view.text.caption_position,
+            view.text.caption_font_size,
+            0x009a_a8b2,
+            scale,
+        );
+        Self::push_centered_text(
+            &mut commands,
+            &view.text.value,
+            view.text.value_position,
+            view.text.value_font_size,
+            0x00f2_f6f4,
+            scale,
+        );
+        Some((commands, view.layout))
+    }
+
+    fn refresh_visual(&self) {
+        if self.ui_thread_error() {
+            return;
+        }
+        let (native, width, height, scale, focused, gesture) = {
+            let state = self.state.lock().unwrap();
+            let Some(native) = state.native.clone() else {
+                return;
+            };
+            (
+                native,
+                u32::try_from(state.size.right.saturating_sub(state.size.left)).unwrap_or(0),
+                u32::try_from(state.size.bottom.saturating_sub(state.size.top)).unwrap_or(0),
+                state.scale_factor,
+                state.focused,
+                if state.pointer_drag.is_some() {
+                    ScalarGestureVisualState::Active
+                } else {
+                    ScalarGestureVisualState::Idle
+                },
+            )
+        };
+        if width == 0 || height == 0 || !scale.is_finite() || scale <= 0. {
+            return;
+        }
+        let Some((commands, hit_region)) =
+            self.visual_scene(width, height, scale, focused, gesture)
+        else {
+            return;
+        };
+        native.paint(&commands);
+        let (revision, value, _) = self
+            .scalar
+            .lock()
+            .unwrap()
+            .host_visual_state(Self::osc1_index());
+        let mut state = self.state.lock().unwrap();
+        state.hit_region = Some(hit_region);
+        state.last_visual_revision = revision;
+        state.last_visual_value = value;
+    }
+
+    fn register_run_loop(&self) {
+        if self.ui_thread_error() {
+            return;
+        }
+        let (run_loop, fd, event_handler, timer_handler, event_registered, timer_registered) = {
+            let state = self.state.lock().unwrap();
+            if !state.attached {
+                return;
+            }
+            let Some(run_loop) = state.run_loop.clone() else {
+                return;
+            };
+            let fd = state
+                .native
+                .as_ref()
+                .and_then(|native| native.event_fd())
+                .unwrap_or(-1);
+            (
+                run_loop,
+                fd,
+                state.event_handler,
+                state.timer_handler,
+                state.event_registered,
+                state.timer_registered,
+            )
+        };
+        let mut registered_event = false;
+        let mut registered_timer = false;
+        unsafe {
+            if !event_registered && event_handler != 0 && fd >= 0 {
+                registered_event = run_loop
+                    .registerEventHandler(event_handler as *mut Linux::IEventHandler, fd)
+                    == kResultOk;
+            }
+            if !timer_registered && timer_handler != 0 {
+                registered_timer = run_loop
+                    .registerTimer(timer_handler as *mut Linux::ITimerHandler, 33)
+                    == kResultOk;
+            }
+        }
+        if registered_event || registered_timer {
+            let mut state = self.state.lock().unwrap();
+            state.event_registered |= registered_event;
+            state.timer_registered |= registered_timer;
+        }
+    }
+
+    fn unregister_run_loop(&self) {
+        if self.ui_thread_error() {
+            return;
+        }
+        let (run_loop, event_handler, timer_handler, event_registered, timer_registered) = {
+            let state = self.state.lock().unwrap();
+            let Some(run_loop) = state.run_loop.clone() else {
+                return;
+            };
+            (
+                run_loop,
+                state.event_handler,
+                state.timer_handler,
+                state.event_registered,
+                state.timer_registered,
+            )
+        };
+        unsafe {
+            if event_registered && event_handler != 0 {
+                let _ = run_loop.unregisterEventHandler(event_handler as *mut Linux::IEventHandler);
+            }
+            if timer_registered && timer_handler != 0 {
+                let _ = run_loop.unregisterTimer(timer_handler as *mut Linux::ITimerHandler);
+            }
+        }
+        let mut state = self.state.lock().unwrap();
+        state.event_registered = false;
+        state.timer_registered = false;
+    }
+
+    fn release_pointer_capture(&self) {
+        let native = {
+            let mut state = self.state.lock().unwrap();
+            if state.pointer_grabbed {
+                state.pointer_grabbed = false;
+                state.native.clone()
+            } else {
+                None
+            }
+        };
+        if let Some(native) = native {
+            native.ungrab_pointer();
+        }
+    }
+
+    fn logical_point(&self, x: i32, y: i32) -> LogicalPoint {
+        let scale = self.state.lock().unwrap().scale_factor.max(0.01);
+        LogicalPoint::new(x as f32 / scale, y as f32 / scale)
+    }
+
+    fn handle_native_event(&self, event: NativeInputEvent) {
+        const SHIFT_MASK: u32 = 1;
+        const LEFT_BUTTON: u32 = 1;
+        const WHEEL_UP: u32 = 4;
+        const WHEEL_DOWN: u32 = 5;
+        match event {
+            NativeInputEvent::Expose => self.refresh_visual(),
+            NativeInputEvent::ButtonPress {
+                button,
+                state: modifiers,
+                ..
+            } if button == WHEEL_UP || button == WHEEL_DOWN => {
+                let units = if button == WHEEL_UP { 1. } else { -1. };
+                let result = self.step_osc1_pos(units, modifiers & SHIFT_MASK != 0);
+                if result == kResultOk {
+                    self.refresh_visual();
+                }
+            }
+            NativeInputEvent::ButtonPress {
+                x,
+                y,
+                button: LEFT_BUTTON,
+                ..
+            } => {
+                let point = self.logical_point(x, y);
+                let hit = self
+                    .state
+                    .lock()
+                    .unwrap()
+                    .hit_region
+                    .as_ref()
+                    .is_some_and(|layout| osc1_position_hit(layout, point));
+                if hit && self.begin_osc1_pos() == kResultOk {
+                    let native = self.state.lock().unwrap().native.clone();
+                    if native.as_ref().is_some_and(|native| native.grab_pointer()) {
+                        let mut state = self.state.lock().unwrap();
+                        state.pointer_drag = Some(PointerDrag { start: point });
+                        state.pointer_grabbed = true;
+                        drop(state);
+                        self.refresh_visual();
+                    } else {
+                        let _ = self.finish_gesture(true, false);
+                    }
+                }
+            }
+            NativeInputEvent::Motion { x, y, state } => {
+                let Some(drag) = self.state.lock().unwrap().pointer_drag else {
+                    return;
+                };
+                let point = self.logical_point(x, y);
+                let result = self.scalar.lock().unwrap().drag_osc1_position(
+                    point.x - drag.start.x,
+                    point.y - drag.start.y,
+                    state & SHIFT_MASK != 0,
+                );
+                if result == kResultOk {
+                    self.refresh_visual();
+                }
+            }
+            NativeInputEvent::ButtonRelease {
+                button: LEFT_BUTTON,
+                ..
+            } if self.state.lock().unwrap().pointer_drag.is_some() => {
+                self.state.lock().unwrap().pointer_drag.take();
+                self.release_pointer_capture();
+                let _ = self.commit_osc1_pos();
+                self.refresh_visual();
+            }
+            _ => {}
+        }
     }
 
     unsafe fn platform_supported(&self, platform: FIDString) -> bool {
@@ -254,7 +699,50 @@ impl EditorView {
 }
 
 impl Class for EditorView {
-    type Interfaces = (IPlugView, IPlugViewContentScaleSupport);
+    type Interfaces = (
+        IPlugView,
+        IPlugViewContentScaleSupport,
+        Linux::IEventHandler,
+        Linux::ITimerHandler,
+    );
+}
+
+impl Linux::IEventHandlerTrait for EditorView {
+    unsafe fn onFDIsSet(&self, _: Linux::FileDescriptor) {
+        if self.ui_thread_error() {
+            return;
+        }
+        let native = self.state.lock().unwrap().native.clone();
+        let Some(native) = native else {
+            return;
+        };
+        for event in native.poll_events() {
+            self.handle_native_event(event);
+        }
+    }
+}
+
+impl Linux::ITimerHandlerTrait for EditorView {
+    unsafe fn onTimer(&self) {
+        if self.ui_thread_error() {
+            return;
+        }
+        let (revision, value, writing) = self
+            .scalar
+            .lock()
+            .unwrap()
+            .host_visual_state(Self::osc1_index());
+        let refresh = {
+            let state = self.state.lock().unwrap();
+            state.hit_region.is_none()
+                || state.last_visual_revision != revision
+                || state.last_visual_value.to_bits() != value.to_bits()
+                || writing
+        };
+        if refresh {
+            self.refresh_visual();
+        }
+    }
 }
 
 impl IPlugViewContentScaleSupportTrait for EditorView {
@@ -291,6 +779,7 @@ impl IPlugViewContentScaleSupportTrait for EditorView {
         {
             let _ = unsafe { frame.resizeView(view as *mut IPlugView, &mut rect) };
         }
+        self.refresh_visual();
         kResultOk
     }
 }
@@ -320,9 +809,12 @@ impl IPlugViewTrait for EditorView {
         let Some(native) = NativeWindow::create_child(parent, width, height) else {
             return kResultFalse;
         };
-        state.native = Some(native);
+        state.native = Some(Rc::new(native));
         state.attached = true;
         state.parent = parent as usize;
+        drop(state);
+        self.register_run_loop();
+        self.refresh_visual();
         kResultOk
     }
 
@@ -330,7 +822,9 @@ impl IPlugViewTrait for EditorView {
         if self.ui_thread_error() {
             return kResultFalse;
         }
+        self.release_pointer_capture();
         self.close_gesture_without_writeback();
+        self.unregister_run_loop();
         let mut state = self.state.lock().unwrap();
         if !state.attached {
             return kResultFalse;
@@ -339,6 +833,10 @@ impl IPlugViewTrait for EditorView {
         state.parent = 0;
         state.native = None;
         state.frame = None;
+        state.run_loop = None;
+        state.hit_region = None;
+        state.pointer_drag = None;
+        state.pointer_grabbed = false;
         kResultOk
     }
 
@@ -346,7 +844,11 @@ impl IPlugViewTrait for EditorView {
         if self.ui_thread_error() || distance == 0. {
             return kResultFalse;
         }
-        self.step_osc1_pos(f64::from(distance), false)
+        let result = self.step_osc1_pos(f64::from(distance), false);
+        if result == kResultOk {
+            self.refresh_visual();
+        }
+        result
     }
 
     unsafe fn onKeyDown(&self, _: char16, key_code: int16, modifiers: int16) -> tresult {
@@ -365,6 +867,9 @@ impl IPlugViewTrait for EditorView {
                 key_code,
                 modifiers,
             });
+        }
+        if result == kResultOk {
+            self.refresh_visual();
         }
         result
     }
@@ -407,6 +912,8 @@ impl IPlugViewTrait for EditorView {
             let height = u32::try_from(new_size.bottom.saturating_sub(new_size.top)).unwrap_or(0);
             native.resize(width, height);
         }
+        drop(state);
+        self.refresh_visual();
         kResultOk
     }
 
@@ -414,9 +921,21 @@ impl IPlugViewTrait for EditorView {
         if !self.on_ui_thread() {
             return kResultFalse;
         }
-        if focused == 0 {
-            self.state.lock().unwrap().consumed_arrow_keys = [None; 4];
+        let end_drag = {
+            let mut state = self.state.lock().unwrap();
+            state.focused = focused != 0;
+            if focused == 0 {
+                state.consumed_arrow_keys = [None; 4];
+                state.pointer_drag.take().is_some()
+            } else {
+                false
+            }
+        };
+        if end_drag {
+            self.release_pointer_capture();
+            self.close_gesture_without_writeback();
         }
+        self.refresh_visual();
         kResultOk
     }
 
@@ -429,7 +948,16 @@ impl IPlugViewTrait for EditorView {
         } else {
             unsafe { ComRef::from_raw(frame) }.map(|frame| frame.to_com_ptr())
         };
-        self.state.lock().unwrap().frame = frame;
+        let run_loop = frame
+            .as_ref()
+            .and_then(|frame| frame.cast::<Linux::IRunLoop>());
+        self.unregister_run_loop();
+        {
+            let mut state = self.state.lock().unwrap();
+            state.frame = frame;
+            state.run_loop = run_loop;
+        }
+        self.register_run_loop();
         kResultOk
     }
 

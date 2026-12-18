@@ -372,6 +372,9 @@ impl IEditControllerTrait for Plugin {
         let Ok(control) = self.control.lock() else {
             return kResultFalse;
         };
+        if control.current_params.values[index].load(Relaxed) == value.to_bits() {
+            return kResultOk;
+        }
         self.begin_host_value_write(index, value);
         control.current_params.values[index].store(value.to_bits(), Relaxed);
         drop(control);
@@ -397,7 +400,17 @@ impl IEditControllerTrait for Plugin {
         let Some(ptr) = view.to_com_ptr::<IPlugView>() else {
             return null_mut();
         };
+        let event_handler = view.to_com_ptr::<Linux::IEventHandler>();
+        let timer_handler = view.to_com_ptr::<Linux::ITimerHandler>();
         view.set_view_ptr(ptr.as_ptr());
+        view.set_runloop_handler_ptrs(
+            event_handler
+                .as_ref()
+                .map_or(null_mut(), |ptr| ptr.as_ptr()),
+            timer_handler
+                .as_ref()
+                .map_or(null_mut(), |ptr| ptr.as_ptr()),
+        );
         ptr.into_raw()
     }
 }

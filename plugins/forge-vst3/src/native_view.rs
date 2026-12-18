@@ -2,6 +2,67 @@
 //! The shared visual editor remains Interface-owned; this shell is only a
 //! native child surface with minimal platform-specific placeholder identification.
 
+/// Platform-native paint primitives in physical pixels. Logical-to-physical
+/// conversion and visual semantics remain above this backend; these commands
+/// only map shared geometry onto native windowing primitives.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum PaintCommand {
+    FillRect {
+        x: i32,
+        y: i32,
+        width: u32,
+        height: u32,
+        color: u32,
+    },
+    Line {
+        x1: i32,
+        y1: i32,
+        x2: i32,
+        y2: i32,
+        width: u32,
+        color: u32,
+    },
+    FillArc {
+        x: i32,
+        y: i32,
+        width: u32,
+        height: u32,
+        start: i32,
+        extent: i32,
+        color: u32,
+    },
+    Text {
+        x: i32,
+        y: i32,
+        text: String,
+        color: u32,
+    },
+}
+
+/// Native pointer/exposure events polled through the host-provided VST3 run
+/// loop. Keyboard input remains host-mediated through `IPlugView`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum NativeInputEvent {
+    Expose,
+    ButtonPress {
+        x: i32,
+        y: i32,
+        button: u32,
+        state: u32,
+    },
+    ButtonRelease {
+        x: i32,
+        y: i32,
+        button: u32,
+        state: u32,
+    },
+    Motion {
+        x: i32,
+        y: i32,
+        state: u32,
+    },
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) use macos::NativeWindow;
 #[cfg(windows)]
@@ -123,6 +184,27 @@ mod windows {
             unsafe { IsWindow(child as HWND) != 0 && GetParent(child as HWND) == self.hwnd }
         }
 
+        pub(crate) fn paint(&self, _: &[super::PaintCommand]) {
+            // The first visible-control checkpoint is validated in the available
+            // Linux host. Windows still receives a native child surface and
+            // placeholder identification; native Windows painting is a later
+            // platform backend task rather than a Linux evidence blocker.
+        }
+
+        pub(crate) fn grab_pointer(&self) -> bool {
+            false
+        }
+
+        pub(crate) fn ungrab_pointer(&self) {}
+
+        pub(crate) fn poll_events(&self) -> Vec<super::NativeInputEvent> {
+            Vec::new()
+        }
+
+        pub(crate) fn event_fd(&self) -> Option<i32> {
+            None
+        }
+
         pub(crate) fn resize(&self, width: u32, height: u32) {
             let Ok(width) = i32::try_from(width) else {
                 return;
@@ -159,7 +241,7 @@ mod windows {
 #[allow(unsafe_code)]
 mod x11 {
     use libloading::Library;
-    use std::ffi::{c_char, c_int, c_ulong, c_void};
+    use std::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
     use std::sync::{Mutex, MutexGuard, OnceLock};
 
     type Display = *mut c_void;
@@ -172,7 +254,28 @@ mod x11 {
     type XMapWindow = unsafe extern "C" fn(Display, Xid) -> c_int;
     type XResizeWindow = unsafe extern "C" fn(Display, Xid, u32, u32) -> c_int;
     type XSync = unsafe extern "C" fn(Display, c_int) -> c_int;
+    type XFlush = unsafe extern "C" fn(Display) -> c_int;
     type XInternAtom = unsafe extern "C" fn(Display, *const c_char, c_int) -> Xid;
+    type XConnectionNumber = unsafe extern "C" fn(Display) -> c_int;
+    type XSelectInput = unsafe extern "C" fn(Display, Xid, isize) -> c_int;
+    type XPending = unsafe extern "C" fn(Display) -> c_int;
+    type XNextEvent = unsafe extern "C" fn(Display, *mut XEvent) -> c_int;
+    type XGrabPointer =
+        unsafe extern "C" fn(Display, Xid, c_int, c_uint, c_int, c_int, Xid, Xid, c_ulong) -> c_int;
+    type XUngrabPointer = unsafe extern "C" fn(Display, c_ulong) -> c_int;
+    type GC = *mut c_void;
+    type XCreateGC = unsafe extern "C" fn(Display, Xid, c_ulong, *mut c_void) -> GC;
+    type XFreeGC = unsafe extern "C" fn(Display, GC) -> c_int;
+    type XSetForeground = unsafe extern "C" fn(Display, GC, c_ulong) -> c_int;
+    type XSetLineAttributes =
+        unsafe extern "C" fn(Display, GC, c_uint, c_int, c_int, c_int) -> c_int;
+    type XFillRectangle =
+        unsafe extern "C" fn(Display, Xid, GC, c_int, c_int, c_uint, c_uint) -> c_int;
+    type XDrawLine = unsafe extern "C" fn(Display, Xid, GC, c_int, c_int, c_int, c_int) -> c_int;
+    type XFillArc =
+        unsafe extern "C" fn(Display, Xid, GC, c_int, c_int, c_uint, c_uint, c_int, c_int) -> c_int;
+    type XDrawString =
+        unsafe extern "C" fn(Display, Xid, GC, c_int, c_int, *const c_char, c_int) -> c_int;
     type XChangeProperty =
         unsafe extern "C" fn(Display, Xid, Xid, Xid, c_int, c_int, *const u8, c_int) -> c_int;
     #[cfg(test)]
@@ -212,6 +315,70 @@ mod x11 {
         *mut u32,
     ) -> c_int;
 
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct XButtonEvent {
+        type_: c_int,
+        serial: c_ulong,
+        send_event: c_int,
+        display: Display,
+        window: Xid,
+        root: Xid,
+        subwindow: Xid,
+        time: c_ulong,
+        x: c_int,
+        y: c_int,
+        x_root: c_int,
+        y_root: c_int,
+        state: c_uint,
+        button: c_uint,
+        same_screen: c_int,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct XMotionEvent {
+        type_: c_int,
+        serial: c_ulong,
+        send_event: c_int,
+        display: Display,
+        window: Xid,
+        root: Xid,
+        subwindow: Xid,
+        time: c_ulong,
+        x: c_int,
+        y: c_int,
+        x_root: c_int,
+        y_root: c_int,
+        state: c_uint,
+        is_hint: c_char,
+        same_screen: c_int,
+    }
+
+    #[repr(C)]
+    union XEvent {
+        type_: c_int,
+        button: XButtonEvent,
+        motion: XMotionEvent,
+        pad: [c_ulong; 24],
+    }
+
+    const BUTTON_PRESS: c_int = 4;
+    const BUTTON_RELEASE: c_int = 5;
+    const MOTION_NOTIFY: c_int = 6;
+    const EXPOSE: c_int = 12;
+    const EXPOSURE_MASK: isize = 1 << 15;
+    const BUTTON_PRESS_MASK: isize = 1 << 2;
+    const BUTTON_RELEASE_MASK: isize = 1 << 3;
+    const POINTER_MOTION_MASK: isize = 1 << 6;
+    const BUTTON_MOTION_MASK: isize = 1 << 8;
+    const LINE_SOLID: c_int = 0;
+    const CAP_ROUND: c_int = 2;
+    const JOIN_ROUND: c_int = 0;
+    const GRAB_MODE_ASYNC: c_int = 1;
+    const GRAB_SUCCESS: c_int = 0;
+    const CURRENT_TIME: c_ulong = 0;
+
     struct Xlib {
         // Keep the library loaded for the process lifetime; the copied symbols
         // remain owned by this handle.
@@ -233,7 +400,22 @@ mod x11 {
         map_window: XMapWindow,
         resize_window: XResizeWindow,
         sync: XSync,
+        flush: XFlush,
         intern_atom: XInternAtom,
+        connection_number: XConnectionNumber,
+        select_input: XSelectInput,
+        pending: XPending,
+        next_event: XNextEvent,
+        grab_pointer: XGrabPointer,
+        ungrab_pointer: XUngrabPointer,
+        create_gc: XCreateGC,
+        free_gc: XFreeGC,
+        set_foreground: XSetForeground,
+        set_line_attributes: XSetLineAttributes,
+        fill_rectangle: XFillRectangle,
+        draw_line: XDrawLine,
+        fill_arc: XFillArc,
+        draw_string: XDrawString,
         change_property: XChangeProperty,
         #[cfg(test)]
         get_window_property: XGetWindowProperty,
@@ -256,7 +438,26 @@ mod x11 {
                 map_window: *library.get::<XMapWindow>(b"XMapWindow\0").ok()?,
                 resize_window: *library.get::<XResizeWindow>(b"XResizeWindow\0").ok()?,
                 sync: *library.get::<XSync>(b"XSync\0").ok()?,
+                flush: *library.get::<XFlush>(b"XFlush\0").ok()?,
                 intern_atom: *library.get::<XInternAtom>(b"XInternAtom\0").ok()?,
+                connection_number: *library
+                    .get::<XConnectionNumber>(b"XConnectionNumber\0")
+                    .ok()?,
+                select_input: *library.get::<XSelectInput>(b"XSelectInput\0").ok()?,
+                pending: *library.get::<XPending>(b"XPending\0").ok()?,
+                next_event: *library.get::<XNextEvent>(b"XNextEvent\0").ok()?,
+                grab_pointer: *library.get::<XGrabPointer>(b"XGrabPointer\0").ok()?,
+                ungrab_pointer: *library.get::<XUngrabPointer>(b"XUngrabPointer\0").ok()?,
+                create_gc: *library.get::<XCreateGC>(b"XCreateGC\0").ok()?,
+                free_gc: *library.get::<XFreeGC>(b"XFreeGC\0").ok()?,
+                set_foreground: *library.get::<XSetForeground>(b"XSetForeground\0").ok()?,
+                set_line_attributes: *library
+                    .get::<XSetLineAttributes>(b"XSetLineAttributes\0")
+                    .ok()?,
+                fill_rectangle: *library.get::<XFillRectangle>(b"XFillRectangle\0").ok()?,
+                draw_line: *library.get::<XDrawLine>(b"XDrawLine\0").ok()?,
+                fill_arc: *library.get::<XFillArc>(b"XFillArc\0").ok()?,
+                draw_string: *library.get::<XDrawString>(b"XDrawString\0").ok()?,
                 change_property: *library.get::<XChangeProperty>(b"XChangeProperty\0").ok()?,
                 #[cfg(test)]
                 get_window_property: *library
@@ -301,6 +502,7 @@ mod x11 {
     pub(crate) struct NativeWindow {
         display: Display,
         window: Xid,
+        gc: GC,
     }
 
     impl NativeWindow {
@@ -330,6 +532,23 @@ mod x11 {
                     (x.close_display)(display);
                     return None;
                 }
+                let gc = (x.create_gc)(display, window, 0, std::ptr::null_mut());
+                if gc.is_null() {
+                    (x.close_display)(display);
+                    return None;
+                }
+                // Pointer motion/buttons are native editor input. They are
+                // consumed only through the host-provided VST3 run loop;
+                // keyboard input and focus remain host-mediated.
+                let _ = (x.select_input)(
+                    display,
+                    window,
+                    EXPOSURE_MASK
+                        | BUTTON_PRESS_MASK
+                        | BUTTON_RELEASE_MASK
+                        | POINTER_MOTION_MASK
+                        | BUTTON_MOTION_MASK,
+                );
                 let xembed_info = (x.intern_atom)(display, c"_XEMBED_INFO".as_ptr(), 0);
                 if xembed_info == 0 {
                     (x.close_display)(display);
@@ -358,7 +577,11 @@ mod x11 {
                     return None;
                 }
                 (x.sync)(display, 0);
-                Some(Self { display, window })
+                Some(Self {
+                    display,
+                    window,
+                    gc,
+                })
             }
         }
 
@@ -405,6 +628,7 @@ mod x11 {
                 Some(Self {
                     display,
                     window: parent,
+                    gc: std::ptr::null_mut(),
                 })
             }
         }
@@ -524,6 +748,174 @@ mod x11 {
             }
         }
 
+        pub(crate) fn grab_pointer(&self) -> bool {
+            let Some(x) = xlib() else { return false };
+            let _serial = x11_serial();
+            let mask = (BUTTON_RELEASE_MASK | POINTER_MOTION_MASK | BUTTON_MOTION_MASK) as c_uint;
+            unsafe {
+                (x.grab_pointer)(
+                    self.display,
+                    self.window,
+                    0,
+                    mask,
+                    GRAB_MODE_ASYNC,
+                    GRAB_MODE_ASYNC,
+                    0,
+                    0,
+                    CURRENT_TIME,
+                ) == GRAB_SUCCESS
+            }
+        }
+
+        pub(crate) fn ungrab_pointer(&self) {
+            let Some(x) = xlib() else { return };
+            let _serial = x11_serial();
+            unsafe {
+                let _ = (x.ungrab_pointer)(self.display, CURRENT_TIME);
+                let _ = (x.flush)(self.display);
+            }
+        }
+
+        pub(crate) fn paint(&self, commands: &[super::PaintCommand]) {
+            if self.gc.is_null() {
+                return;
+            }
+            let Some(x) = xlib() else { return };
+            let _serial = x11_serial();
+            unsafe {
+                for command in commands {
+                    match command {
+                        super::PaintCommand::FillRect {
+                            x: x_position,
+                            y,
+                            width,
+                            height,
+                            color,
+                        } => {
+                            (x.set_foreground)(self.display, self.gc, c_ulong::from(*color));
+                            (x.fill_rectangle)(
+                                self.display,
+                                self.window,
+                                self.gc,
+                                *x_position,
+                                *y,
+                                (*width).min(u32::from(u16::MAX)),
+                                (*height).min(u32::from(u16::MAX)),
+                            );
+                        }
+                        super::PaintCommand::Line {
+                            x1,
+                            y1,
+                            x2,
+                            y2,
+                            width,
+                            color,
+                        } => {
+                            (x.set_foreground)(self.display, self.gc, c_ulong::from(*color));
+                            (x.set_line_attributes)(
+                                self.display,
+                                self.gc,
+                                (*width).max(1),
+                                LINE_SOLID,
+                                CAP_ROUND,
+                                JOIN_ROUND,
+                            );
+                            (x.draw_line)(self.display, self.window, self.gc, *x1, *y1, *x2, *y2);
+                        }
+                        super::PaintCommand::FillArc {
+                            x: x_position,
+                            y,
+                            width,
+                            height,
+                            start,
+                            extent,
+                            color,
+                        } => {
+                            (x.set_foreground)(self.display, self.gc, c_ulong::from(*color));
+                            (x.fill_arc)(
+                                self.display,
+                                self.window,
+                                self.gc,
+                                *x_position,
+                                *y,
+                                (*width).min(u32::from(u16::MAX)),
+                                (*height).min(u32::from(u16::MAX)),
+                                *start,
+                                *extent,
+                            );
+                        }
+                        super::PaintCommand::Text {
+                            x: x_position,
+                            y,
+                            text,
+                            color,
+                        } => {
+                            (x.set_foreground)(self.display, self.gc, c_ulong::from(*color));
+                            let bytes = text.as_bytes();
+                            let len = bytes.len().min(i32::MAX as usize) as c_int;
+                            (x.draw_string)(
+                                self.display,
+                                self.window,
+                                self.gc,
+                                *x_position,
+                                *y,
+                                bytes.as_ptr().cast(),
+                                len,
+                            );
+                        }
+                    }
+                }
+                (x.flush)(self.display);
+            }
+        }
+
+        pub(crate) fn poll_events(&self) -> Vec<super::NativeInputEvent> {
+            let Some(x) = xlib() else { return Vec::new() };
+            let _serial = x11_serial();
+            let mut events = Vec::new();
+            unsafe {
+                while (x.pending)(self.display) > 0 {
+                    let mut event = XEvent { pad: [0; 24] };
+                    let _ = (x.next_event)(self.display, &mut event);
+                    match event.type_ {
+                        EXPOSE => events.push(super::NativeInputEvent::Expose),
+                        BUTTON_PRESS => {
+                            let button = event.button;
+                            events.push(super::NativeInputEvent::ButtonPress {
+                                x: button.x,
+                                y: button.y,
+                                button: button.button,
+                                state: button.state,
+                            });
+                        }
+                        BUTTON_RELEASE => {
+                            let button = event.button;
+                            events.push(super::NativeInputEvent::ButtonRelease {
+                                x: button.x,
+                                y: button.y,
+                                button: button.button,
+                                state: button.state,
+                            });
+                        }
+                        MOTION_NOTIFY => {
+                            let motion = event.motion;
+                            events.push(super::NativeInputEvent::Motion {
+                                x: motion.x,
+                                y: motion.y,
+                                state: motion.state,
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            events
+        }
+
+        pub(crate) fn event_fd(&self) -> Option<i32> {
+            xlib().map(|x| unsafe { (x.connection_number)(self.display) })
+        }
+
         pub(crate) fn resize(&self, width: u32, height: u32) {
             let Some(x) = xlib() else { return };
             let _serial = x11_serial();
@@ -546,6 +938,9 @@ mod x11 {
                 // host incorrectly destroys the parent first, the child may
                 // already be gone and Xlib's default BadWindow handler exits the
                 // whole host process.
+                if !self.gc.is_null() {
+                    (x.free_gc)(self.display, self.gc);
+                }
                 (x.close_display)(self.display);
             }
         }

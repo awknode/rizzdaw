@@ -122,6 +122,10 @@ struct Plugin {
     host_values: Arc<[AtomicU64; PARAM_COUNT]>,
     host_write_sequences: Arc<[AtomicU64; PARAM_COUNT]>,
     host_write_active: Arc<[AtomicU64; PARAM_COUNT]>,
+    // Bitset of host automation lanes that were accepted as authoritative
+    // writes for the process call currently being annotated. Exact echoes of
+    // editor-published values do not enter the bitset or invalidate gestures.
+    automation_revision_mask: AtomicU32,
     // Consumer-owned headless scalar adapter state, one adapter per editor
     // view. These adapters are control/UI-thread only and are closed during
     // teardown before the component handler drops.
@@ -452,6 +456,7 @@ impl Plugin {
             host_values,
             host_write_sequences,
             host_write_active,
+            automation_revision_mask: AtomicU32::new(0),
             scalar_adapters: Mutex::new(Vec::new()),
             exchange,
             structural,
@@ -521,20 +526,33 @@ impl Plugin {
         self.host_write_active[index].fetch_sub(1, SeqCst);
     }
 
-    fn note_host_automation(&self, automation: &AutomationBlock, frames: i32) {
+    fn note_host_automation(
+        &self,
+        automation: &AutomationBlock,
+        frames: i32,
+        params: &[AtomicU64; PARAM_COUNT],
+    ) {
+        let mut mask = 0u32;
         for (index, count) in automation.count.iter().enumerate() {
             if *count > 0 {
-                self.begin_host_value_write(index, automation.final_value(index, frames));
+                let value = automation.final_value(index, frames);
+                if params[index].load(Relaxed) != value.to_bits() {
+                    mask |= 1 << index;
+                    self.begin_host_value_write(index, value);
+                }
             }
         }
+        self.automation_revision_mask.store(mask, SeqCst);
     }
 
     fn finish_host_automation(&self, automation: &AutomationBlock) {
+        let mask = self.automation_revision_mask.load(SeqCst);
         for (index, count) in automation.count.iter().enumerate() {
-            if *count > 0 {
+            if *count > 0 && mask & (1 << index) != 0 {
                 self.end_host_value_write(index);
             }
         }
+        self.automation_revision_mask.store(0, SeqCst);
     }
 
     /// Publish a fully prepared generation. Runs off the audio thread with

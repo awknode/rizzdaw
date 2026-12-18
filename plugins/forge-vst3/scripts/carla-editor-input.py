@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Validate host-mediated Forge editor wheel input through Carla's VST3 host.
+"""Validate visible native Forge editor input through Carla's VST3 host.
 
 This is an interactive X11 harness. It intentionally uses the visible Carla
-single-plugin host rather than calling plugin code directly.
+single-plugin host rather than calling plugin code directly. Pointer and wheel
+events exercise the plugin's native X11 input bridge through the host-provided
+VST3 Linux run loop; keyboard input remains host-mediated through IPlugView.
 """
 
 import argparse
@@ -20,9 +22,8 @@ import time
 
 JUCE_TABLE = ".ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+"
 OSC1_POS_INDEX = 2
-CARLA_WHEEL_DISTANCE = 0.1953125
 OSC_POS_NORMALIZED_STEP = 0.01
-WHEEL_DELTA = CARLA_WHEEL_DISTANCE * OSC_POS_NORMALIZED_STEP
+WHEEL_DELTA = OSC_POS_NORMALIZED_STEP
 KEYBOARD_COARSE_DELTA = OSC_POS_NORMALIZED_STEP
 TOLERANCE = 1e-9
 
@@ -196,6 +197,25 @@ def parse_window_target(window_id):
 
 
 
+
+
+def capture_window(window_id, output_path):
+    run(["import", "-window", hex(window_id), str(output_path)], timeout=5)
+    data = output_path.read_bytes()
+    return len(data), hashlib.sha256(data).hexdigest()
+
+
+def crop_center(input_path, output_path, width=180, height=180):
+    from PIL import Image
+
+    with Image.open(input_path) as image:
+        left = max(0, (image.width - width) // 2)
+        top = max(0, (image.height - height) // 2)
+        cropped = image.crop((left, top, left + width, top + height))
+        cropped.save(output_path)
+    data = output_path.read_bytes()
+    return len(data), hashlib.sha256(data).hexdigest()
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--carla", required=True, help="carla-single executable")
@@ -252,7 +272,7 @@ def main():
             "bridge_sha256": hashlib.sha256(bridge_bytes).hexdigest() if bridge_bytes else None,
             "inferred_install_prefix": str(prefix) if prefix else None,
         },
-        "input_method": "synthetic X11 XTEST pointer/wheel/key events delivered through the real Carla/JUCE VST3 host and host-mediated IPlugView callbacks",
+        "input_method": "synthetic X11 XTEST pointer/wheel/key events delivered through the real Carla/JUCE VST3 host, the VST3 Linux IRunLoop-native plugin input bridge, and host-mediated IPlugView keyboard callbacks",
         "validated_bundle": str(bundle),
         "validated_binary": str(binary),
         "validated_binary_len": len(binary_bytes),
@@ -293,6 +313,10 @@ def main():
             )
             initial_file = workdir / "initial.carxs"
             shutil.copyfile(state_path, initial_file)
+            initial_png = workdir / "initial-window.png"
+            initial_png_len, initial_png_sha = capture_window(window_id, initial_png)
+            initial_crop = workdir / "initial-control-crop.png"
+            initial_crop_len, initial_crop_sha = crop_center(initial_png, initial_crop)
 
             x = target["center_x"]
             y = target["center_y"]
@@ -326,6 +350,32 @@ def main():
             keyboard_file = workdir / "after-up-key.carxs"
             shutil.copyfile(state_path, keyboard_file)
 
+            drag_target_pixels = round(
+                (0.62 - keyboard_states["IComponent"]["params"][OSC1_POS_INDEX]) * 1800.0
+            )
+            xdotool("keydown", "Shift_L")
+            time.sleep(0.05)
+            xdotool("mousedown", 1)
+            time.sleep(0.1)
+            drag_steps = 20
+            for step in range(1, drag_steps + 1):
+                travel = round(drag_target_pixels * step / drag_steps)
+                xdotool("mousemove", x, y - travel)
+                time.sleep(0.025)
+            xdotool("mouseup", 1)
+            time.sleep(0.05)
+            xdotool("keyup", "Shift_L")
+            time.sleep(0.25)
+            previous_stat, drag_states, drag_hash = request_state_save(
+                proc, state_path, previous_stat
+            )
+            drag_file = workdir / "after-fine-drag-062.carxs"
+            shutil.copyfile(state_path, drag_file)
+            final_png = workdir / "after-fine-drag-062-window.png"
+            final_png_len, final_png_sha = capture_window(window_id, final_png)
+            final_crop = workdir / "after-fine-drag-062-control-crop.png"
+            final_crop_len, final_crop_sha = crop_center(final_png, final_crop)
+
             component_artifacts = {}
             component_hashes = {}
             for label, source in (
@@ -333,6 +383,7 @@ def main():
                 ("after_two_wheel_up", positive_file),
                 ("after_one_wheel_down", negative_file),
                 ("after_up_key", keyboard_file),
+                ("after_fine_drag_062", drag_file),
             ):
                 artifact = workdir / f"{label}-icomponent-state.bin"
                 component_hashes[f"{label}_icomponent_state_sha256"] = (
@@ -344,11 +395,13 @@ def main():
             positive = positive_states["IComponent"]["params"]
             negative = negative_states["IComponent"]["params"]
             keyboard = keyboard_states["IComponent"]["params"]
+            drag = drag_states["IComponent"]["params"]
             for label, states in (
                 ("initial", initial_states),
                 ("positive", positive_states),
                 ("negative", negative_states),
                 ("keyboard", keyboard_states),
+                ("drag", drag_states),
             ):
                 if states["IComponent"] != states["IEditController"]:
                     raise AssertionError(f"{label} component/controller states diverge")
@@ -356,6 +409,7 @@ def main():
             positive_delta = positive[OSC1_POS_INDEX] - initial[OSC1_POS_INDEX]
             negative_delta = negative[OSC1_POS_INDEX] - initial[OSC1_POS_INDEX]
             keyboard_delta = keyboard[OSC1_POS_INDEX] - negative[OSC1_POS_INDEX]
+            drag_delta = drag[OSC1_POS_INDEX] - keyboard[OSC1_POS_INDEX]
             untouched_initial = [
                 value for index, value in enumerate(initial) if index != OSC1_POS_INDEX
             ]
@@ -368,6 +422,9 @@ def main():
             untouched_keyboard = [
                 value for index, value in enumerate(keyboard) if index != OSC1_POS_INDEX
             ]
+            untouched_drag = [
+                value for index, value in enumerate(drag) if index != OSC1_POS_INDEX
+            ]
 
             assertions = {
                 "wheel_up_expected_delta": 2 * WHEEL_DELTA,
@@ -376,7 +433,20 @@ def main():
                 "wheel_down_actual_net_delta": negative_delta,
                 "keyboard_expected_positive_delta": KEYBOARD_COARSE_DELTA,
                 "keyboard_actual_delta": keyboard_delta,
-                "non_target_parameters_unchanged": untouched_initial == untouched_positive == untouched_negative == untouched_keyboard,
+                "non_target_parameters_unchanged": untouched_initial == untouched_positive == untouched_negative == untouched_keyboard == untouched_drag,
+                "fine_drag_target_pixels": drag_target_pixels,
+                "fine_drag_expected_delta": 0.62 - keyboard[OSC1_POS_INDEX],
+                "fine_drag_actual_delta": drag_delta,
+                "fine_drag_final_value": drag[OSC1_POS_INDEX],
+                "visual_capture_changed_after_input": initial_crop_sha != final_crop_sha,
+                "initial_window_png_sha256": initial_png_sha,
+                "initial_window_png_len": initial_png_len,
+                "initial_control_crop_sha256": initial_crop_sha,
+                "initial_control_crop_len": initial_crop_len,
+                "after_fine_drag_062_window_png_sha256": final_png_sha,
+                "after_fine_drag_062_window_png_len": final_png_len,
+                "after_fine_drag_062_control_crop_sha256": final_crop_sha,
+                "after_fine_drag_062_control_crop_len": final_crop_len,
             }
             if abs(positive_delta - 2 * WHEEL_DELTA) > TOLERANCE:
                 raise AssertionError(f"wheel-up delta {positive_delta!r} != {2 * WHEEL_DELTA!r}")
@@ -384,6 +454,14 @@ def main():
                 raise AssertionError(f"net wheel delta {negative_delta!r} != {WHEEL_DELTA!r}")
             if not assertions["non_target_parameters_unchanged"]:
                 raise AssertionError("wheel input changed non-target parameters")
+            if abs(drag_delta - assertions["fine_drag_expected_delta"]) > TOLERANCE:
+                raise AssertionError(
+                    f"fine-drag delta {drag_delta!r} != {assertions['fine_drag_expected_delta']!r}"
+                )
+            if abs(drag[OSC1_POS_INDEX] - 0.62) > TOLERANCE:
+                raise AssertionError(f"fine-drag final value {drag[OSC1_POS_INDEX]!r} != 0.62")
+            if not assertions["visual_capture_changed_after_input"]:
+                raise AssertionError("visible control crop did not change after input")
 
             if abs(keyboard_delta) <= TOLERANCE:
                 keyboard_status = "host_nondelivery_observed"
@@ -406,11 +484,13 @@ def main():
                         "after_two_wheel_up_sha256": positive_hash,
                         "after_one_wheel_down_sha256": negative_hash,
                         "after_up_key_sha256": keyboard_hash,
+                        "after_fine_drag_062_sha256": drag_hash,
                         **component_hashes,
                         "initial_params": initial,
                         "after_two_wheel_up_params": positive,
                         "after_one_wheel_down_params": negative,
                         "after_up_key_params": keyboard,
+                        "after_fine_drag_062_params": drag,
                     },
                     "assertions": assertions,
                     "keyboard": {
@@ -423,10 +503,15 @@ def main():
                     },
                     "artifacts": {
                         "log": str(log_path),
+                        "initial_window_png": str(initial_png),
+                        "initial_control_crop_png": str(initial_crop),
+                        "after_fine_drag_062_window_png": str(final_png),
+                        "after_fine_drag_062_control_crop_png": str(final_crop),
                         "initial_state": str(initial_file),
                         "after_two_wheel_up_state": str(positive_file),
                         "after_one_wheel_down_state": str(negative_file),
                         "after_up_key_state": str(keyboard_file),
+                        "after_fine_drag_062_state": str(drag_file),
                         **component_artifacts,
                     },
                 }

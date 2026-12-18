@@ -144,10 +144,14 @@ struct RecordingPlugFrame {
     requests: RefCell<Vec<ResizeRequest>>,
     acknowledge: Cell<bool>,
     skip_when_size_matches: Cell<bool>,
+    registered_events: RefCell<Vec<(usize, i32)>>,
+    unregistered_events: RefCell<Vec<usize>>,
+    registered_timers: RefCell<Vec<(usize, u64)>>,
+    unregistered_timers: RefCell<Vec<usize>>,
 }
 
 impl Class for RecordingPlugFrame {
-    type Interfaces = (IPlugFrame,);
+    type Interfaces = (IPlugFrame, Linux::IRunLoop);
 }
 
 impl IPlugFrameTrait for RecordingPlugFrame {
@@ -181,6 +185,52 @@ impl IPlugFrameTrait for RecordingPlugFrame {
             return kResultOk;
         }
         unsafe { view.onSize(new_size) }
+    }
+}
+
+impl Linux::IRunLoopTrait for RecordingPlugFrame {
+    unsafe fn registerEventHandler(
+        &self,
+        handler: *mut Linux::IEventHandler,
+        fd: Linux::FileDescriptor,
+    ) -> tresult {
+        if handler.is_null() || fd < 0 {
+            return kInvalidArgument;
+        }
+        self.registered_events
+            .borrow_mut()
+            .push((handler as usize, fd));
+        kResultOk
+    }
+
+    unsafe fn unregisterEventHandler(&self, handler: *mut Linux::IEventHandler) -> tresult {
+        if handler.is_null() {
+            return kInvalidArgument;
+        }
+        self.unregistered_events.borrow_mut().push(handler as usize);
+        kResultOk
+    }
+
+    unsafe fn registerTimer(
+        &self,
+        handler: *mut Linux::ITimerHandler,
+        milliseconds: Linux::TimerInterval,
+    ) -> tresult {
+        if handler.is_null() || milliseconds == 0 {
+            return kInvalidArgument;
+        }
+        self.registered_timers
+            .borrow_mut()
+            .push((handler as usize, milliseconds));
+        kResultOk
+    }
+
+    unsafe fn unregisterTimer(&self, handler: *mut Linux::ITimerHandler) -> tresult {
+        if handler.is_null() {
+            return kInvalidArgument;
+        }
+        self.unregistered_timers.borrow_mut().push(handler as usize);
+        kResultOk
     }
 }
 
@@ -231,6 +281,16 @@ fn recording_editor(plugin: &ComWrapper<Plugin>) -> ComWrapper<editor::EditorVie
     if let Some(ptr) = view.to_com_ptr::<IPlugView>() {
         view.set_view_ptr(ptr.as_ptr());
     }
+    let event_handler = view.to_com_ptr::<Linux::IEventHandler>();
+    let timer_handler = view.to_com_ptr::<Linux::ITimerHandler>();
+    view.set_runloop_handler_ptrs(
+        event_handler
+            .as_ref()
+            .map_or(null_mut(), |ptr| ptr.as_ptr()),
+        timer_handler
+            .as_ref()
+            .map_or(null_mut(), |ptr| ptr.as_ptr()),
+    );
     view
 }
 
@@ -504,6 +564,113 @@ fn private_xvfb_requires_authority() {
         authorized.success(),
         "private validation display rejected its generated authority file"
     );
+}
+
+#[test]
+fn editor_osc1_position_view_consumer_uses_shared_geometry_text_and_accessibility() {
+    use rizz_vm::forge::control::{
+        LogicalPoint, LogicalRect, OSC1_POSITION_KEY, OSC1_POSITION_PREFERRED_SIZE,
+        ScalarGestureVisualState, osc1_position_hit, osc1_position_view,
+    };
+
+    let plugin = ComWrapper::new(Plugin::new());
+    let adapter = plugin.editor_scalar_adapter();
+    let (snapshot, revision) = adapter
+        .lock()
+        .unwrap()
+        .osc1_position_snapshot()
+        .expect("osc1.pos snapshot");
+    assert_eq!(revision, 0);
+    let bounds = LogicalRect::new(
+        0.,
+        0.,
+        OSC1_POSITION_PREFERRED_SIZE.width,
+        OSC1_POSITION_PREFERRED_SIZE.height,
+    );
+    let view = osc1_position_view(bounds, &snapshot, true, ScalarGestureVisualState::Idle)
+        .expect("shared osc1 position view");
+    assert_eq!(view.key, OSC1_POSITION_KEY);
+    assert_eq!(view.normalized, 0.5);
+    assert_eq!(view.text.caption, "Position");
+    assert_eq!(view.text.value, "0.500");
+    assert_eq!(view.accessibility.label, "Position · osc1.pos");
+    assert_eq!(view.accessibility.numeric_minimum, 0.);
+    assert_eq!(view.accessibility.numeric_maximum, 1.);
+    assert!(osc1_position_hit(&view.layout, LogicalPoint::new(30., 47.)));
+    assert!(!osc1_position_hit(
+        &view.layout,
+        LogicalPoint::new(-1., -1.)
+    ));
+    assert!(view.paint.focus_rect.is_some());
+    assert!(view.paint.track_arc.points.len() > 2);
+    unsafe {
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_timer_invalidates_visual_state_after_host_write() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let timer = view.to_com_ptr::<Linux::ITimerHandler>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        assert_eq!(view.visual_test_state(), (true, 0, 0.5));
+
+        assert_eq!(edit.setParamNormalized(ID_OSC1_POS, 0.62), kResultOk);
+        Linux::ITimerHandlerTrait::onTimer(&timer);
+        let (hit, revision, value) = view.visual_test_state();
+        assert!(hit);
+        assert_eq!(revision, 1);
+        assert_eq!(value, 0.62);
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_registers_native_input_and_timer_with_host_run_loop() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let raw_view = edit.createView(ViewType::kEditor);
+        assert!(!raw_view.is_null());
+        let view_ptr = ComPtr::<IPlugView>::from_raw(raw_view).unwrap();
+        let frame = ComWrapper::new(RecordingPlugFrame::default());
+        let frame_ptr = frame.to_com_ptr::<IPlugFrame>().unwrap();
+        assert_eq!(view_ptr.setFrame(frame_ptr.as_ptr()), kResultOk);
+        assert!(frame.registered_events.borrow().is_empty());
+        assert!(frame.registered_timers.borrow().is_empty());
+
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        assert_eq!(frame.registered_events.borrow().len(), 1);
+        assert!(frame.registered_events.borrow()[0].1 >= 0);
+        assert_eq!(
+            frame.registered_timers.borrow().as_slice(),
+            &[(frame.registered_timers.borrow()[0].0, 33)]
+        );
+
+        assert_eq!(view_ptr.setFrame(null_mut()), kResultOk);
+        assert_eq!(frame.unregistered_events.borrow().len(), 1);
+        assert_eq!(frame.unregistered_timers.borrow().len(), 1);
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
 }
 
 #[test]
@@ -1477,6 +1644,77 @@ fn scalar_begin_probe_retries_a_queued_host_update_before_revision_capture() {
                 (2, ID_OSC1_POS, 0.),
             ]
         );
+        drop(scalar);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn scalar_exact_host_echo_does_not_invalidate_cumulative_drag() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let index = param_index(ID_OSC1_POS).unwrap();
+        recorder.0.borrow_mut().clear();
+
+        let adapter = plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.drag_osc1_position(0., -10., true), kResultOk);
+        assert_eq!(plugin.value(index), 0.5055555555555555);
+        let revision_before_echo = plugin.param_revisions[index].load(SeqCst);
+        flush_zero_frame_param(&processor, ID_OSC1_POS, &[(0, 0.5055555555555555)]);
+        assert_eq!(
+            plugin.param_revisions[index].load(SeqCst),
+            revision_before_echo,
+            "an exact host echo of the editor-published value must not supersede the open drag"
+        );
+        assert_eq!(scalar.drag_osc1_position(0., -20., true), kResultOk);
+        assert_eq!(plugin.value(index), 0.5111111111111111);
+        assert_eq!(scalar.commit(), kResultOk);
+        assert_eq!(
+            recorder.0.borrow().as_slice(),
+            [
+                (0, ID_OSC1_POS, 0.),
+                (1, ID_OSC1_POS, 0.5055555555555555),
+                (1, ID_OSC1_POS, 0.5111111111111111),
+                (2, ID_OSC1_POS, 0.),
+            ]
+        );
+        drop(scalar);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn scalar_different_host_automation_still_invalidates_cumulative_drag() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let index = param_index(ID_OSC1_POS).unwrap();
+        recorder.0.borrow_mut().clear();
+
+        let adapter = plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.drag_osc1_position(0., -10., true), kResultOk);
+        let revision_before_host = plugin.param_revisions[index].load(SeqCst);
+        flush_zero_frame_param(&processor, ID_OSC1_POS, &[(0, 0.9)]);
+        assert!(
+            plugin.param_revisions[index].load(SeqCst) > revision_before_host,
+            "a different host-originated value must remain authoritative"
+        );
+        assert_eq!(scalar.drag_osc1_position(0., -20., true), kResultFalse);
+        assert_eq!(scalar.commit(), kResultFalse);
+        assert_eq!(plugin.value(index), 0.9);
         drop(scalar);
         assert_eq!(plugin.terminate(), kResultOk);
     }
