@@ -117,6 +117,15 @@ def main():
         errors.append(f"parity report does not exist: {parity_report}")
 
     source_tree = None
+    tool_provenance = {}
+    try:
+        tool_provenance = {
+            "revision": git(RELEASE_REPO_ROOT, "rev-parse", "HEAD"),
+            "tree": git(RELEASE_REPO_ROOT, "rev-parse", "HEAD^{tree}"),
+            "script_dirty": bool(git(RELEASE_REPO_ROOT, "status", "--porcelain", "--", str(Path(__file__).resolve().relative_to(RELEASE_REPO_ROOT)))),
+        }
+    except (OSError, ValueError) as error:
+        tool_provenance = {"error": str(error)}
     for worktree in worktrees:
         try:
             head = git(worktree, "rev-parse", "HEAD")
@@ -289,6 +298,7 @@ def main():
             "generated_utc": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
             "source_revision": args.expected_source_revision,
             "source_tree": source_tree,
+            "tool_provenance": tool_provenance,
             "scope": "independent Linux reproducible Forge package preflight only; not host compatibility evidence",
             "forge_worktree": str(primary),
             "compare_worktree": str(secondary) if secondary else None,
