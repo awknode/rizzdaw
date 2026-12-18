@@ -18,13 +18,15 @@ use serde_json::Value;
 /// adapter.
 pub struct SlotEditor {
     draft: Draft,
+    target: Target,
+    original_patch: Value,
     original_patch_json: String,
 }
 
 impl std::fmt::Debug for SlotEditor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SlotEditor")
-            .field("target", &self.draft.target())
+            .field("target", &self.target)
             .field("dirty", &self.draft.dirty())
             .finish_non_exhaustive()
     }
@@ -37,16 +39,16 @@ impl SlotEditor {
         let slot = enabled_slot(track)?;
         let patch: Value = serde_json::from_str(&slot.patch_json)
             .map_err(|e| format!("Invalid Forge patch: {e}"))?;
-        let draft = Draft::new(
-            Target {
-                track: track.id(),
-                slot: slot.id,
-                revision,
-            },
-            patch,
-        )?;
+        let target = Target {
+            track: track.id(),
+            slot: slot.id,
+            revision,
+        };
+        let draft = Draft::new(target, patch.clone())?;
         Ok(Self {
             draft,
+            target,
+            original_patch: patch,
             original_patch_json: slot.patch_json.clone(),
         })
     }
@@ -63,8 +65,19 @@ impl SlotEditor {
     /// that opened this editor. The exact patch string check is deliberately
     /// conservative: any replacement of the slot must be accompanied by a new
     /// host revision and a reopened editor.
+    fn validate_draft_binding(&self) -> Result<(), String> {
+        if self.draft.target() != self.target {
+            return Err("Forge editor draft was replaced".into());
+        }
+        if self.draft.original() != &self.original_patch {
+            return Err("Forge editor draft original does not match the opened patch".into());
+        }
+        Ok(())
+    }
+
     pub fn validate(&self, track: &Track, revision: u64) -> Result<(), String> {
-        let target = self.draft.target();
+        self.validate_draft_binding()?;
+        let target = self.target;
         if track.id() != target.track {
             return Err("Forge editor target track mismatch".into());
         }
@@ -91,8 +104,10 @@ impl SlotEditor {
     }
 
     /// Discard local edits. Cancellation never retargets or publishes.
-    pub fn cancel(&mut self) {
+    pub fn cancel(&mut self) -> Result<(), String> {
+        self.validate_draft_binding()?;
         self.draft.cancel();
+        Ok(())
     }
 }
 
@@ -147,7 +162,7 @@ mod tests {
         assert!(request.body["set"].get("filter1.cutoff").is_some());
         assert!(request.body["set"].get("env1.attack").is_some());
 
-        editor.cancel();
+        editor.cancel().unwrap();
         assert!(!editor.draft().dirty());
         assert_eq!(
             editor.draft().patch(),
@@ -201,6 +216,62 @@ mod tests {
                 .contains("patch changed")
         );
         assert!(editor.draft().dirty());
+    }
+
+    #[test]
+    fn apply_and_cancel_reject_a_swapped_foreign_target_draft() {
+        let track_a = fixture();
+        let track_b = fixture();
+        let mut editor_a = SlotEditor::open(&track_a, 1).unwrap();
+        let mut editor_b = SlotEditor::open(&track_b, 2).unwrap();
+        editor_b.draft_mut().set_plain("osc1.pos", 0.875).unwrap();
+        std::mem::swap(editor_a.draft_mut(), editor_b.draft_mut());
+
+        assert!(
+            editor_a
+                .apply_request(&track_b, 2)
+                .unwrap_err()
+                .contains("draft was replaced")
+        );
+        assert!(
+            editor_a
+                .cancel()
+                .unwrap_err()
+                .contains("draft was replaced")
+        );
+        assert!(
+            editor_a.draft().dirty(),
+            "rejected cancel must not discard the foreign draft"
+        );
+
+        let reopened = SlotEditor::open(&track_a, 1).unwrap();
+        assert!(!reopened.draft().dirty());
+    }
+
+    #[test]
+    fn apply_and_cancel_reject_a_same_target_foreign_original() {
+        let track = fixture();
+        let mut editor = SlotEditor::open(&track, 9).unwrap();
+        let mut foreign = Draft::new(
+            editor.draft().target(),
+            json!({"version":1,"set":{"osc1.pos":0.25}}),
+        )
+        .unwrap();
+        std::mem::swap(editor.draft_mut(), &mut foreign);
+
+        assert!(
+            editor
+                .apply_request(&track, 9)
+                .unwrap_err()
+                .contains("original does not match")
+        );
+        assert!(
+            editor
+                .cancel()
+                .unwrap_err()
+                .contains("original does not match")
+        );
+        assert_eq!(editor.draft().patch()["set"]["osc1.pos"], json!(0.25));
     }
 
     #[test]

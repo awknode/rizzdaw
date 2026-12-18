@@ -130,6 +130,9 @@ impl Draft {
     pub fn target(&self) -> Target {
         self.target
     }
+    pub fn original(&self) -> &Value {
+        &self.original
+    }
     pub fn dirty(&self) -> bool {
         self.grit.is_some() || self.preset.is_some() || self.current != self.original
     }
