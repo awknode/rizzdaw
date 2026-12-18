@@ -5,7 +5,9 @@ use common::{TestMedia, assert_no_alloc};
 use rizz_core::{
     BuiltinKind, Clip, ClipId, Db, DeviceId, DeviceKind, DeviceSlot, Document, MediaId, MediaRef,
     NativeInstrumentSlot, Passthrough, ProjectId, ProjectMeta, Rgb, Ticks, Track, TrackId,
-    document::Blake3Hex, engine_api::EngineCommandSink, processor::Processor,
+    document::Blake3Hex,
+    engine_api::{EngineCommandSink, TransportCmd},
+    processor::Processor,
 };
 use rizz_engine::{
     DspProcessorFactory, Engine, EngineConfig, NoPlugins, OfflineRenderer, ProcessorFactory,
@@ -250,6 +252,65 @@ fn exact(a: &[[f32; 2]], b: &[[f32; 2]]) {
         .position(|(x, y)| x.map(f32::to_bits) != y.map(f32::to_bits))
     {
         panic!("first difference at {i}: {:?} vs {:?}", a[i], b[i]);
+    }
+}
+
+#[test]
+fn routed_seek_loop_and_stop_keep_the_beat_grid() {
+    // At 120 BPM the 960th tick is exactly half a second. Round each
+    // endpoint independently; never accumulate a fractional loop length.
+    for (rate, before, after) in [(44100, 161, 46), (48000, 175, 50), (96000, 350, 100)] {
+        let beat = rate as usize / 2;
+        let (doc, media) = rhythm(rate, 2);
+        for block in [64, 127, 511, 4096] {
+            let cfg = EngineConfig::new(rate, block);
+            let plan = compile(&doc, &media, &Synth, &NoPlugins, cfg).unwrap();
+            assert!(plan.report().is_clean());
+            let mut player = OfflineRenderer::new(Arc::new(plan), block).unwrap();
+            // Prime at another position, then move the playing transport.
+            let _ = player.render(13);
+            for base in [0, BAR] {
+                let seek = Ticks(base + 953);
+                player
+                    .handle_mut()
+                    .transport(TransportCmd::SetLoop(Some((seek, Ticks(base + 962))), true))
+                    .unwrap();
+                player
+                    .handle_mut()
+                    .transport(TransportCmd::Seek(seek))
+                    .unwrap();
+                let period = before + after;
+                let mut left = vec![0.; period * 65 + 1];
+                let mut right = vec![0.; left.len()];
+                assert_no_alloc(|| player.render_into(&mut left, &mut right));
+                let origin = if base == 0 {
+                    beat - before
+                } else {
+                    5 * beat - before
+                };
+                assert_eq!(player.engine_mut().position_samples(), (origin + 1) as i64);
+                for channel in [&left, &right] {
+                    for (i, &sample) in channel.iter().enumerate() {
+                        if i % period == before {
+                            // 0.125 pulse, centre pan and a -12 dB pre-fader send.
+                            assert!(
+                                (0.10..0.12).contains(&sample),
+                                "rate={rate} block={block} frame={i} peak={sample}"
+                            );
+                        } else {
+                            assert_eq!(sample, 0., "rate={rate} block={block} frame={i}");
+                        }
+                    }
+                }
+                player.handle_mut().transport(TransportCmd::Stop).unwrap();
+                assert_no_alloc(|| player.render_into(&mut left, &mut right));
+                assert_eq!(player.engine_mut().position_samples(), origin as i64);
+                assert_no_alloc(|| player.render_into(&mut left, &mut right));
+                assert!(left.iter().chain(&right).all(|&v| v == 0.));
+                assert!(!player.engine_mut().is_faulted());
+                player.engine_mut().start_without_fade();
+            }
+        }
     }
 }
 
