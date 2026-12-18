@@ -6,6 +6,14 @@ import check_091_overlay as overlay
 
 
 class LocationReview(unittest.TestCase):
+    def test_menu_hint_parent_and_identity(self):
+        checked = overlay.with_menu_hints(overlay.R4_INPUTS, overlay.MENU_HINTS, overlay.MENU_TREE)
+        self.assertEqual(checked['ui-zoom'], overlay.MENU_HINTS)
+        for pin, tree in [(overlay.DEVICE_MEMORY, overlay.DEVICE_TREE),
+                          (overlay.MENU_HINTS, overlay.DEVICE_TREE)]:
+            with self.assertRaises(ValueError):
+                overlay.with_menu_hints(overlay.R4_INPUTS, pin, tree)
+
     def test_actual_rejected_inputs_and_device_binding(self):
         for pin in (overlay.R4_INPUTS['template-location'], overlay.REJECTED_LOCATION):
             tree = overlay.git('rev-parse', pin + '^{tree}').decode().strip()

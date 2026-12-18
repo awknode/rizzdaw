@@ -35,6 +35,8 @@ R4_INPUTS = {
 REJECTED_LOCATION = 'a7659e787cf706374eff9dcd39f0be0d6216de79'
 DEVICE_MEMORY = '8c81d2f61dd578a7e347b38b52664d3bb24aef40'
 DEVICE_TREE = '41f681394f801e9611ebe3bd5e0b8f47f876b5d1'
+MENU_HINTS = '4c64746d148d4c53938509aa19226f5394ba756c'
+MENU_TREE = 'e442fe27362400b12a24d6fe49dea1a48f9453a9'
 
 
 def git(*args, data=None):
@@ -78,7 +80,7 @@ def expected(features=FEATURES):
         if path in (readme, producer):
             raise ValueError('unexpected packaging overlap')
         if len(sources) == 1:
-            result[path] = git('ls-tree', sources[0][1], '--', path).split(b'\t')[0]
+            result[path] = git('ls-tree', '--full-tree', sources[0][1], '--', path).split(b'\t')[0]
             if not result[path]:
                 raise ValueError(f'unexpected deletion: {path}')
     contributors[readme] = [('onboarding', ONBOARDING), ('notices', NOTICES)]
@@ -90,7 +92,7 @@ def expected(features=FEATURES):
         original = git('show', f'{ancestor}:{path}')
         versions = []
         for _, revision in sources:
-            if not git('ls-tree', revision, '--', path).startswith(b'100644 blob '):
+            if not git('ls-tree', '--full-tree', revision, '--', path).startswith(b'100644 blob '):
                 raise ValueError(f'unsupported mode for overlap: {path}')
             versions.append(git('show', f'{revision}:{path}'))
         outcomes = set()
@@ -142,6 +144,14 @@ def with_device_memory(features, commit, tree):
     return {**features, 'audio-default': commit}
 
 
+def with_menu_hints(features, commit, tree):
+    if (commit, tree) != (MENU_HINTS, MENU_TREE):
+        raise ValueError('unreviewed menu alignment identity')
+    if git('show', '-s', '--format=%T %P', commit).decode().split() != [tree, R4_INPUTS['ui-zoom']]:
+        raise ValueError('menu alignment must retain zoom as its sole parent')
+    return {**features, 'ui-zoom': commit}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('commit')
@@ -151,7 +161,9 @@ def main():
     parser.add_argument('--location-successor', nargs=2, metavar=('PIN', 'TREE'),
                         help='compare a separately reviewed New-dialog successor over dbef78e2')
     parser.add_argument('--device-memory', nargs=2, metavar=('PIN', 'TREE'),
-                        help='explicit source comparison only; requires location successor')
+                        help='historical comparison only; rejected device pin always fails admission')
+    parser.add_argument('--menu-hints', nargs=2, metavar=('PIN', 'TREE'),
+                        help='explicit source comparison of 4c64746d over zoom')
     args = parser.parse_args()
     if not all(re.fullmatch('[0-9a-f]{40}', x) for x in (args.commit, args.tree)):
         parser.error('full lowercase object IDs required')
@@ -161,6 +173,8 @@ def main():
     features = R4_INPUTS if args.r4_inputs else FEATURES
     if args.device_memory and not args.location_successor:
         parser.error('--device-memory requires --location-successor')
+    if args.menu_hints and not args.location_successor:
+        parser.error('--menu-hints requires --location-successor')
     if args.location_successor:
         if not args.r4_inputs:
             parser.error('--location-successor requires --r4-inputs')
@@ -168,6 +182,8 @@ def main():
             features = location_inputs(*args.location_successor)
             if args.device_memory:
                 features = with_device_memory(features, *args.device_memory)
+            if args.menu_hints:
+                features = with_menu_hints(features, *args.menu_hints)
         except ValueError as error:
             parser.error(str(error))
     inputs = {'rc3': RC3, 'notices': NOTICES, **features}
@@ -176,11 +192,13 @@ def main():
         ancestry[name] = git('merge-base', pin, args.commit).decode().strip() == pin
     reference, contributors = expected(features)
     delta = differences(reference, entries(args.commit))
-    ok = all(ancestry.values()) and not delta
+    rejected = [pin for pin in (REJECTED_LOCATION, DEVICE_MEMORY) if pin in features.values()]
+    ok = all(ancestry.values()) and not delta and not rejected
     print(json.dumps(dict(commit=args.commit, tree=args.tree, ancestors=ancestry, inputs=inputs,
                           scope='source-only', reference_entries=len(reference),
                           location_successor=args.location_successor,
                           device_memory=args.device_memory,
+                          menu_hints=args.menu_hints, rejected_inputs=rejected,
                           overlap_blobs={k: reference[k].decode() for k, v in contributors.items() if len(v) > 1},
                           contributors=contributors, mismatches=delta, passed=ok), indent=2))
     return 0 if ok else 1

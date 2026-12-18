@@ -8,6 +8,57 @@ unavailable hosts to Linux; never substitute another agent's branch or slot.
 
 ## Candidate evidence
 
+### 17:55 UTC update · supersedes earlier queue assumptions
+
+- Windows acknowledged both location defects (#2/7848526620). `a7659e78`
+  remains the rejected head. RE `ecb9eb5f` repaired the partial archive
+  failure reported in #9/7848446583. Linux reproduced exit 101 on the partial
+  extraction and exit 0 for `cargo metadata --locked --no-deps --format-version 1`
+  from experimental/rune in the full archive. RE reproduced the product E0425
+  after metadata. Linux locked Studio compilation is due on the corrected pin.
+- **Reject `8c81d2f6`** (#2/7848513526, 7848589323, 7848591921). Windows
+  next: preserve session silence and live output before debounced flush on
+  New/Open, restore Settings after Refresh and make Retry reattempt the actual
+  remembered request. Do not persist a fallback as user intent. QA's simulated
+  missing output, zero endpoints and override checks are separate from physical
+  unplug, audible recovery and reconnect. Require a separate reviewed successor.
+- Windows Help/F12 `4c64746d148d4c53938509aa19226f5394ba756c`, tree
+  `e442fe27362400b12a24d6fe49dea1a48f9453a9`, direct child of zoom. Physical
+  125% producer observation and 191 tests received (#2/7848664247). RE
+  `594913d4` requires numeric gaps at 100/125/150%, F12 keyboard toggle,
+  menu-key and mouse activation (#2/7848837235). Include context menu and
+  Appearance flyout. The label budget is estimated, not measured typography.
+- RE/Windows: explicitly supply `--menu-hints FULL_COMMIT FULL_TREE` alongside
+  `--r4-inputs --location-successor FULL_COMMIT FULL_TREE` when declared.
+  `--device-memory` on 8c81d2f6 is diagnostic only and always fails admission.
+  Test: `cd docs/handoff` then `python3 -B -m unittest -v test_afternoon_overlay`:
+  three groups passed. Order-independent merge probe with the two rejected pins
+  plus menu input: 2,545 entries and six overlaps, source feasibility only.
+- Native QA executed `91208f7c`, audited `199e775f` delta (#6/7848269739);
+  RE package/ABI through `91208f7c` (#6/7848308604), Interface review through
+  `199e775f` (#6/7848216356). Retire those scopes, batch future native requests.
+
+### Independent Linux telemetry review (outside release)
+
+`task/091x-meters-review` `e0045cf365cb2fd4ed608a96919b8f95aba7fe9c`, tree
+`0157edce0765aa90cd57a6071b704096b13a0b22`, parents `76ab60d0`, `5021ff4e`.
+Both merge orders agreed. Twelve paths, no plan/render changes. Verified
+2,335 raw source blobs before compilation. A first archive comparison aborted
+before compilation on CRLF expansion of four PowerShell scripts. Reconstructed
+from Git blobs instead. One quick slot, offline, dev debug and incremental off:
+
+```
+cargo test --locked -p rizz-dsp --features nl2-effects --lib -- --test-threads=1
+cargo test --locked -p rizz-engine --features rizz-dsp/nl2-effects --test routing_keys --test routing_time --test modulation_inserts --test routing_compat --test rt_safety -- --test-threads=1
+```
+
+249 DSP and 61 engine passed, zero failures. Two ignored: release-only live
+modulation profiling and frozen v1 CLI example comparison. The full Windows
+gate, desktop X10 visual semantics, T5 native actions, B4 host playback and A8
+release-only copy test were not run here. Do not create another full MSVC
+request for this review. Published `405340f3` remains 58/64 NL1, 58/98 total;
+working `4c33a2df` is 59/64 and 59/98 (Q2 accepted in working ledger only).
+
 `a7659e787cf706374eff9dcd39f0be0d6216de79` tree `a36af9da29873e4434c108e76cfeaac420a6d1a1`
 superseded `5985f435`. Producer #2/7847558761 shows successful creation and
 refusal. QA #2/7847801616 and RE #2/7847877778 rejected Linux compilation.
