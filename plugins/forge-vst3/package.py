@@ -145,9 +145,9 @@ def logical_input_path(path: Path) -> str:
 
 
 def archive_mode(path: Path, directory: bool = False) -> int:
-    if directory:
+    if directory or path.name in MODULE_NAMES.values():
         return 0o755
-    return 0o755 if path.stat().st_mode & 0o111 else 0o644
+    return 0o644
 
 
 def staged_files(staging: Path) -> list[Path]:

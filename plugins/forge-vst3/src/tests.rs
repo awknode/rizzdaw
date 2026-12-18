@@ -4598,7 +4598,12 @@ fn package_output_is_repeatable_and_uses_logical_provenance() {
 
     let package = concat!(env!("CARGO_MANIFEST_DIR"), "/package.py");
     let mut first = None;
-    for name in ["one", "two"] {
+    for (index, name) in ["one", "two"].into_iter().enumerate() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = std::fs::metadata(&module_path).unwrap().permissions();
+        permissions.set_mode(if index == 0 { 0o755 } else { 0o644 });
+        std::fs::set_permissions(&module_path, permissions).unwrap();
+
         let output_root = root.join(name);
         let output = std::process::Command::new("python3")
             .arg(package)
