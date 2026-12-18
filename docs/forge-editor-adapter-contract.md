@@ -218,11 +218,13 @@ only; it is not evidence of visual embedding, focus, scaling or window parenting
 Current plugin harness status: production `createView` returns a minimal
 native editor shell for `ViewType::kEditor`. On Windows it creates a child
 `HWND` with native placeholder identification text; on Linux it creates a
-mapped X11 child window, dynamically loading libX11 at runtime so headless or
-non-X11 installations can still load the audio plugin. The harness verifies
+mapped X11 child window carrying `_XEMBED_INFO` version/flags `(1, 1)`, dynamically
+loading libX11 at runtime so headless or non-X11 installations can still load
+the audio plugin. The harness verifies
 production view creation, platform support reporting, real native child
-parenting, native resize geometry, detach destruction, re-open, UI-thread
-confinement and close-without-writeback for open scalar gestures. This is
+parenting, XEmbed registration, native resize geometry, detach destruction,
+re-open, UI-thread confinement, parent-first destruction robustness and
+close-without-writeback for open scalar gestures. This is
 native attachment/lifecycle evidence only. The shell is not the shared visual
 editor: it has no final control layout, drawing, focus traversal, accessibility
 or DPI behavior, and Interface still owns reusable visuals.

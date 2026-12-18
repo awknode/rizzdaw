@@ -173,6 +173,24 @@ mod x11 {
     type XResizeWindow = unsafe extern "C" fn(Display, Xid, u32, u32) -> c_int;
     type XFlush = unsafe extern "C" fn(Display) -> c_int;
     type XSync = unsafe extern "C" fn(Display, c_int) -> c_int;
+    type XInternAtom = unsafe extern "C" fn(Display, *const c_char, c_int) -> Xid;
+    type XChangeProperty =
+        unsafe extern "C" fn(Display, Xid, Xid, Xid, c_int, c_int, *const u8, c_int) -> c_int;
+    #[cfg(test)]
+    type XGetWindowProperty = unsafe extern "C" fn(
+        Display,
+        Xid,
+        Xid,
+        isize,
+        isize,
+        c_int,
+        Xid,
+        *mut Xid,
+        *mut c_int,
+        *mut c_ulong,
+        *mut c_ulong,
+        *mut *mut u8,
+    ) -> c_int;
     #[cfg(test)]
     type XQueryTree =
         unsafe extern "C" fn(Display, Xid, *mut Xid, *mut Xid, *mut *mut Xid, *mut u32) -> c_int;
@@ -211,6 +229,10 @@ mod x11 {
         resize_window: XResizeWindow,
         flush: XFlush,
         sync: XSync,
+        intern_atom: XInternAtom,
+        change_property: XChangeProperty,
+        #[cfg(test)]
+        get_window_property: XGetWindowProperty,
     }
 
     unsafe fn load_xlib() -> Option<Xlib> {
@@ -231,6 +253,12 @@ mod x11 {
                 resize_window: *library.get::<XResizeWindow>(b"XResizeWindow\0").ok()?,
                 flush: *library.get::<XFlush>(b"XFlush\0").ok()?,
                 sync: *library.get::<XSync>(b"XSync\0").ok()?,
+                intern_atom: *library.get::<XInternAtom>(b"XInternAtom\0").ok()?,
+                change_property: *library.get::<XChangeProperty>(b"XChangeProperty\0").ok()?,
+                #[cfg(test)]
+                get_window_property: *library
+                    .get::<XGetWindowProperty>(b"XGetWindowProperty\0")
+                    .ok()?,
                 #[cfg(test)]
                 query_tree: *library.get::<XQueryTree>(b"XQueryTree\0").ok()?,
                 #[cfg(test)]
@@ -287,6 +315,26 @@ mod x11 {
                     0x0018_2028,
                 );
                 if window == 0 {
+                    (x.close_display)(display);
+                    return None;
+                }
+                let xembed_info = (x.intern_atom)(display, c"_XEMBED_INFO".as_ptr(), 0);
+                if xembed_info == 0 {
+                    (x.close_display)(display);
+                    return None;
+                }
+                let xembed_data = [1 as c_ulong, 1];
+                if (x.change_property)(
+                    display,
+                    window,
+                    xembed_info,
+                    xembed_info,
+                    32,
+                    0,
+                    xembed_data.as_ptr().cast(),
+                    2,
+                ) == 0
+                {
                     (x.close_display)(display);
                     return None;
                 }
@@ -405,6 +453,53 @@ mod x11 {
                     (x.free)(children.cast());
                 }
                 found
+            }
+        }
+
+        #[cfg(test)]
+        pub(crate) fn child_xembed_info(&self, child: usize) -> Option<(u32, u32)> {
+            let x = xlib()?;
+            let _serial = x11_serial();
+            unsafe {
+                let atom = (x.intern_atom)(self.display, c"_XEMBED_INFO".as_ptr(), 1);
+                if atom == 0 {
+                    return None;
+                }
+                let mut actual_type = 0;
+                let mut actual_format = 0;
+                let mut item_count = 0;
+                let mut bytes_after = 0;
+                let mut property = std::ptr::null_mut();
+                if (x.get_window_property)(
+                    self.display,
+                    child as Xid,
+                    atom,
+                    0,
+                    2,
+                    0,
+                    atom,
+                    &mut actual_type,
+                    &mut actual_format,
+                    &mut item_count,
+                    &mut bytes_after,
+                    &mut property,
+                ) != 0
+                {
+                    return None;
+                }
+                if property.is_null() {
+                    return None;
+                }
+                let values = std::slice::from_raw_parts(property.cast::<c_ulong>(), 2);
+                let result = (actual_type == atom
+                    && actual_format == 32
+                    && item_count == 2
+                    && bytes_after == 0
+                    && values[0] <= c_ulong::from(u32::MAX)
+                    && values[1] <= c_ulong::from(u32::MAX))
+                .then(|| (values[0] as u32, values[1] as u32));
+                (x.free)(property.cast());
+                result
             }
         }
 
