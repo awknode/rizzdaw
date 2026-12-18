@@ -186,11 +186,12 @@ impl LfoShape {
         })
     }
 
-    /// Up to two bars at 120 BPM through the canonical LFO, shortened to eight
-    /// cycles for fast rates so the plotted shape is not aliased. A structural
-    /// rate pattern changes phase in ways this fixed musical preview does not
-    /// own, so it is hidden rather than approximated.
-    pub fn samples(&self, points: usize) -> Option<Vec<f32>> {
+    /// Periodic waveform at 120 BPM through the canonical LFO, shortened to
+    /// eight cycles for fast rates so the plotted shape is not aliased. Delay
+    /// and fade are shown separately by [`Self::gate`]. A structural rate
+    /// pattern changes phase in ways this fixed musical preview does not own,
+    /// so it is hidden rather than approximated.
+    pub fn waveform(&self, points: usize) -> Option<Vec<f32>> {
         if self.pattern_active || points < 2 {
             return None;
         }
@@ -198,26 +199,54 @@ impl LfoShape {
         let fine = self.params.fine.clamp(0.5, 2.);
         let span = (Self::MAX_PREVIEW_CYCLES * period / fine)
             .min(Self::PREVIEW_BARS * Self::TICKS_PER_BAR);
+        let mut params = self.params.clone();
+        params.delay_bars = 0.;
+        params.fade_bars = 0.;
+        Some(
+            (0..points)
+                .map(|i| Lfo::value(Self::clock(span * i as f64 / (points - 1) as f64), &params))
+                .collect(),
+        )
+    }
+
+    /// Canonical delay/fade depth over the activation window. The gate is
+    /// independent of waveform rate, so its fixed musical span does not alias.
+    pub fn gate(&self, points: usize) -> Option<Vec<f32>> {
+        if points < 2 {
+            return None;
+        }
+        let activation = (self.params.delay_bars + self.params.fade_bars + 0.5).max(0.5);
+        let span = activation * Self::TICKS_PER_BAR;
         Some(
             (0..points)
                 .map(|i| {
-                    Lfo::value(
-                        Clock {
-                            tick: span * i as f64 / (points - 1) as f64,
-                            frame: None,
-                            pattern: None,
-                            bpm: 120.,
-                            voice_start: 0,
-                            seed: Seed {
-                                note_tick: 0,
-                                key: 60,
-                            },
-                        },
+                    Lfo::depth_gate(
+                        Self::clock(span * i as f64 / (points - 1) as f64),
                         &self.params,
-                    )
+                        0.,
+                        120.,
+                    ) as f32
                 })
                 .collect(),
         )
+    }
+
+    pub fn has_gate_motion(&self) -> bool {
+        self.params.delay_bars > 0. || self.params.fade_bars > 0.
+    }
+
+    fn clock(tick: f64) -> Clock {
+        Clock {
+            tick,
+            frame: None,
+            pattern: None,
+            bpm: 120.,
+            voice_start: 0,
+            seed: Seed {
+                note_tick: 0,
+                key: 60,
+            },
+        }
     }
 }
 

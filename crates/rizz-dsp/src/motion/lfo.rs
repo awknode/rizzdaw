@@ -25,6 +25,7 @@ pub enum Rate {
     FreeHz(f64),
     Sync(Division),
 }
+#[derive(Clone)]
 pub struct LfoParams {
     pub shape: Shape,
     pub rate: Rate,
@@ -167,6 +168,21 @@ impl Modulator for Lfo {
         };
         let signed = signed.clamp(-1.0, 1.0);
 
+        let depth = Self::depth_gate(time, params, anchor, bpm);
+        let mapped = if params.bipolar {
+            signed
+        } else {
+            (signed + 1.0) * 0.5
+        };
+        let out = (mapped * depth).clamp(-1.0, 1.0) as f32;
+        if out.is_finite() { out } else { 0.0 }
+    }
+}
+
+impl Lfo {
+    /// Canonical delay/fade depth at one musical time. This is analysis-safe
+    /// pure calculation shared by rendering and visual previews.
+    pub fn depth_gate(time: Clock, params: &LfoParams, anchor: f64, bpm: f64) -> f64 {
         let elapsed = time.tick - anchor;
         let delay = clamp_finite(params.delay_bars, 0.0, 0.0, 4.0);
         let fade = clamp_finite(params.fade_bars, 0.0, 0.0, 4.0);
@@ -188,20 +204,13 @@ impl Modulator for Lfo {
         } else {
             elapsed >= delay_ticks
         };
-        let depth = if !gate_open {
+        if !gate_open {
             0.0
         } else if fade_ticks <= 0.0 {
             1.0
         } else {
             ((elapsed - delay_ticks) / fade_ticks).clamp(0.0, 1.0)
-        };
-        let mapped = if params.bipolar {
-            signed
-        } else {
-            (signed + 1.0) * 0.5
-        };
-        let out = (mapped * depth).clamp(-1.0, 1.0) as f32;
-        if out.is_finite() { out } else { 0.0 }
+        }
     }
 }
 

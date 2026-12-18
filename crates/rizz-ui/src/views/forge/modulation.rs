@@ -45,12 +45,21 @@ impl Editor {
             let prefix = format!("lfo{}", self.lfo + 1);
             let key = |suffix: &str| format!("{prefix}.{suffix}");
             if let Some(shape) = LfoShape::read(d, self.lfo + 1) {
-                if let Some(samples) = shape.samples(256) {
+                if let Some(samples) = shape.waveform(256) {
                     describe(
                         plot(ui, &samples, 76., AQUA),
                         &format!("{prefix} waveform preview"),
-                        "Canonical two-bar modulation preview at 120 BPM. Delay and fade are included.",
+                        "Canonical modulation waveform preview at 120 BPM, limited to eight cycles for fast rates.",
                     );
+                    if shape.has_gate_motion()
+                        && let Some(gate) = shape.gate(128)
+                    {
+                        describe(
+                            plot_positive(ui, &gate, 18., LILAC),
+                            &format!("{prefix} delay and fade preview"),
+                            "Canonical modulation activation depth, including delay and fade.",
+                        );
+                    }
                 } else {
                     ui.colored_label(
                         theme::TEXT_DIM,

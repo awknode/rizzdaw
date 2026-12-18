@@ -407,18 +407,18 @@ fn scalar_control_preserves_discrete_types_and_entry_text() {
 fn lfo_preview_uses_canonical_modulator_and_hides_rate_patterns() {
     let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
     let shape = analysis::LfoShape::read(&d, 1).unwrap();
-    let samples = shape.samples(256).unwrap();
+    let samples = shape.waveform(256).unwrap();
     assert!(samples[0].abs() < 0.02);
     assert!(samples.iter().copied().fold(0., f32::max) > 0.95);
     assert!(samples.iter().copied().fold(0., f32::min) < -0.95);
-    let sparse = shape.samples(33).unwrap();
+    let sparse = shape.waveform(33).unwrap();
     assert!(sparse[1] > 0.999);
     assert!(sparse[4].abs() < 0.001);
 
     d.set("lfo1.bipolar", json!(false)).unwrap();
     let samples = analysis::LfoShape::read(&d, 1)
         .unwrap()
-        .samples(256)
+        .waveform(256)
         .unwrap();
     assert!(samples.iter().all(|v| (0.0..=1.0).contains(v)));
     assert!(samples.iter().copied().fold(0., f32::max) > 0.95);
@@ -432,7 +432,7 @@ fn lfo_preview_uses_canonical_modulator_and_hides_rate_patterns() {
     assert!(
         analysis::LfoShape::read(&d, 1)
             .unwrap()
-            .samples(256)
+            .waveform(256)
             .is_none()
     );
 }
@@ -448,7 +448,7 @@ fn lfo_preview_preserves_integer_step_count() {
 
     let samples = analysis::LfoShape::read(&d, 1)
         .unwrap()
-        .samples(25)
+        .waveform(25)
         .unwrap();
     assert_eq!(samples[0], 1.);
     assert_eq!(samples[1], -1.);
@@ -461,7 +461,7 @@ fn fast_lfo_preview_avoids_temporal_aliasing() {
     d.set("lfo1.sync", json!("1/64T")).unwrap();
     let samples = analysis::LfoShape::read(&d, 1)
         .unwrap()
-        .samples(256)
+        .waveform(256)
         .unwrap();
     let peaks = (1..samples.len() - 1)
         .filter(|&i| {
@@ -469,6 +469,23 @@ fn fast_lfo_preview_avoids_temporal_aliasing() {
         })
         .count();
     assert_eq!(peaks, 8);
+}
+
+#[test]
+fn delayed_fast_lfo_preview_separates_waveform_and_gate() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    d.set("lfo1.sync", json!("1/16")).unwrap();
+    d.set_plain("lfo1.delay", 1.).unwrap();
+    d.set_plain("lfo1.fade", 1.).unwrap();
+    let shape = analysis::LfoShape::read(&d, 1).unwrap();
+    let waveform = shape.waveform(256).unwrap();
+    assert!(waveform.iter().copied().fold(0., f32::max) > 0.95);
+    assert!(waveform.iter().copied().fold(0., f32::min) < -0.95);
+
+    let gate = shape.gate(96).unwrap();
+    assert_eq!(gate[0], 0.);
+    assert_eq!(gate[95], 1.);
+    assert!(gate.iter().any(|v| *v > 0. && *v < 1.));
 }
 
 #[test]
