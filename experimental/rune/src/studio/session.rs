@@ -592,8 +592,24 @@ mod tests {
     }
 
     fn transition_view(_: &Studio, _: &mut Cx<Studio>) -> El {
-        let open_for_button = root().join("open-target.rizz");
-        let new_for_button = root().join("new-target.rizz");
+        transition_buttons(root())
+    }
+
+    /// The audio-memory transition tests get their own button paths and
+    /// directories: sharing the appearance test's `root()` targets made the
+    /// outcome depend on parallel scheduling — exactly the race the adoption
+    /// test's isolation already documents.
+    fn audio_memory_transition_view(_: &Studio, _: &mut Cx<Studio>) -> El {
+        transition_buttons(isolated_root("audio-memory-transition"))
+    }
+
+    fn silence_transition_view(_: &Studio, _: &mut Cx<Studio>) -> El {
+        transition_buttons(isolated_root("silence-transition"))
+    }
+
+    fn transition_buttons(root: PathBuf) -> El {
+        let open_for_button = root.join("open-target.rizz");
+        let new_for_button = root.join("new-target.rizz");
         el().size(200., 80.)
             .child(el().key("test-open-project").size(80., 30.).on_press(
                 move |s: &mut Studio, tx: &mut Tx| {
@@ -673,7 +689,7 @@ mod tests {
     fn remembered_output_survives_project_open_and_new() -> anyhow::Result<()> {
         let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let source = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
-        let root = root();
+        let root = isolated_root("audio-memory-transition");
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root)?;
         let open_path = root.join("open-target.rizz");
@@ -684,7 +700,12 @@ mod tests {
         studio.layout.audio_device_name = Some("Ghost USB DAC ZZ9".into());
         studio.layout.audio_sample_rate = Some(96000);
         studio.layout.audio_buffer_size = Some(256);
-        let mut rt = Runtime::new(studio, transition_view, (200., 80.), Env::new(true, 1.));
+        let mut rt = Runtime::new(
+            studio,
+            audio_memory_transition_view,
+            (200., 80.),
+            Env::new(true, 1.),
+        );
         rt.frame(0.);
         rt.click("test-open-project");
         rt.frame(0.016);
@@ -715,7 +736,7 @@ mod tests {
     fn explicit_silence_survives_project_open_untouched() -> anyhow::Result<()> {
         let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let source = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
-        let root = root();
+        let root = isolated_root("silence-transition");
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root)?;
         let open_path = root.join("open-target.rizz");
@@ -725,7 +746,12 @@ mod tests {
         studio.layout.audio_device_id = Some("{00000000-0000-0000-0000-000000000000}.bogus".into());
         studio.layout.audio_device_name = Some("Ghost USB DAC ZZ9".into());
         studio.null_explicit = true;
-        let mut rt = Runtime::new(studio, transition_view, (200., 80.), Env::new(true, 1.));
+        let mut rt = Runtime::new(
+            studio,
+            silence_transition_view,
+            (200., 80.),
+            Env::new(true, 1.),
+        );
         rt.frame(0.);
         rt.click("test-open-project");
         rt.frame(0.016);
@@ -762,9 +788,22 @@ mod tests {
         rt.frame(0.);
         rt.click("test-adopt-open");
         rt.frame(0.016);
+        // When adoption fails the constructor fails closed and swallows the
+        // reason — re-probe the same controller here so a failure names its
+        // own cause instead of forcing a guess across environments.
+        let detail = if rt.state.target.is_some() {
+            String::new()
+        } else if !crate::adoptable_source(rt.state.song.ctl.source()) {
+            "source is not an adoptable plain file".to_string()
+        } else {
+            match rizzdaw_rune::controller::save::SaveTarget::adopt(&rt.state.song.ctl) {
+                Ok(_) => "independent re-adoption succeeded — the constructor-time attempt must have raced outside interference".to_string(),
+                Err(e) => format!("re-adoption fails the same way: {e:#}"),
+            }
+        };
         assert!(
             rt.state.target.is_some(),
-            "opening a native .rizz must adopt the save target"
+            "opening a native .rizz must adopt the save target — {detail}"
         );
         // The session must be editing exactly the file that was selected —
         // not an alias, a canonicalized sibling or a recovery artifact.
