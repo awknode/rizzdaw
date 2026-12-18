@@ -508,6 +508,56 @@ fn instrument_columns_keep_scalar_captions_visible_at_narrow_width() {
 }
 
 #[test]
+fn keyboard_preset_browsing_previews_and_cancel_restores_opening_sound() {
+    let draft = fixture();
+    let opening = draft.patch().clone();
+    let presets = bank(&draft);
+    let waveform = [0., 1., -1., 0.];
+    let mut h = Harness::builder()
+        .with_size(vec2(760., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d, action): &mut (Editor, Draft, Option<Action>)| {
+                if let Some(next) = e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        waveform: &waveform,
+                        ..Inputs::default()
+                    },
+                ) {
+                    *action = Some(next);
+                }
+            },
+            (Editor::default(), draft, None),
+        );
+    h.run_steps(4);
+    h.get_by_label("Find preset").click();
+    h.run_steps(2);
+    h.event(egui::Event::Text("study".into()));
+    h.run_steps(2);
+
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    assert_eq!(h.state().1.name(), "Study 002");
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    assert_eq!(h.state().1.name(), "Study 003");
+    h.key_press(egui::Key::ArrowUp);
+    h.run_steps(3);
+    assert_eq!(h.state().1.name(), "Study 002");
+    assert_ne!(h.state().1.patch(), &opening);
+
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert_eq!(h.state().2, Some(Action::Cancel));
+    assert_eq!(h.state().1.patch(), &opening);
+    assert_eq!(h.state().1.name(), "Wobble 1/8T");
+    assert!(h.state().1.request().is_none());
+}
+
+#[test]
 fn preset_search_and_keyboard_step_work_at_high_dpi() {
     for pixels_per_point in [1., 2.] {
         let draft = fixture();

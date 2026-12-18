@@ -33,6 +33,7 @@ pub struct Editor {
     pub page: Page,
     error: Option<String>,
     query: String,
+    browser_index: Option<usize>,
     sound: sound::Cache,
     lfo: usize,
     env: usize,
@@ -187,7 +188,15 @@ impl Editor {
                         .desired_width(if narrow { 112. } else { 192. })
                         .hint_text("Find preset"),
                 );
-                describe(search, "Find preset", "Filter the preset list by name.");
+                let search_focused = search.has_focus();
+                if search.changed() {
+                    self.browser_index = None;
+                }
+                describe(
+                    search,
+                    "Find preset",
+                    "Filter the preset list by name. Arrow Down/Up previews matches; Enter previews the current match.",
+                );
                 let query = self.query.trim().to_lowercase();
                 let matches: Vec<_> = inputs
                     .presets
@@ -201,11 +210,23 @@ impl Editor {
                         "No matches"
                     });
                 } else {
-                    let title = if query.is_empty() {
-                        draft.name()
-                    } else {
-                        "Select match"
-                    };
+                    let browse = search_focused.then(|| preset_browse_key(ui)).unwrap_or(0);
+                    if browse != 0 {
+                        let len = matches.len() as isize;
+                        let next = match self.browser_index {
+                            None if browse > 0 => 0,
+                            None => (len - 1) as usize,
+                            Some(index) => (index as isize + browse).rem_euclid(len) as usize,
+                        };
+                        self.browser_index = Some(next);
+                    }
+                    if search_focused && (browse != 0 || preset_enter_pressed(ui)) {
+                        let index = self.browser_index.unwrap_or(0).min(matches.len() - 1);
+                        self.browser_index = Some(index);
+                        let preset = matches[index];
+                        self.error = draft.select(preset).err();
+                    }
+                    let title = draft.name();
                     let picker = egui::ComboBox::from_id_salt(("preset picker", &query))
                         .width(if narrow { 166. } else { 270. })
                         .height(240.)
@@ -387,6 +408,47 @@ impl Editor {
 
 // Structural editors have no scalar descriptor of their own. Keep the
 // associated registry help and add the local action's consequence.
+
+fn preset_browse_key(ui: &Ui) -> isize {
+    ui.input(|input| {
+        input
+            .raw
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                egui::Event::Key {
+                    key: egui::Key::ArrowDown,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if modifiers.is_none() => Some(1),
+                egui::Event::Key {
+                    key: egui::Key::ArrowUp,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if modifiers.is_none() => Some(-1),
+                _ => None,
+            })
+            .sum()
+    })
+}
+
+fn preset_enter_pressed(ui: &Ui) -> bool {
+    ui.input(|input| {
+        input.raw.events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::Key {
+                    key: egui::Key::Enter,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if modifiers.is_none()
+            )
+        })
+    })
+}
 
 fn destination_feedback(ui: &mut Ui, draft: &Draft, key: &str) {
     let sources: Vec<String> = draft
