@@ -53,6 +53,9 @@ pub(super) struct Editor {
     /// at pointer-down, so drags apply travel-relative changes and cancel can
     /// restore them. One drag is live at a time.
     pub(super) viz_grab: [f32; 2],
+    /// Speculative draft renders on an independent output stream. Dropping
+    /// the editor stops playback and the worker with it.
+    pub(super) audition: super::audition::Audition,
 }
 
 fn preset(name: &str) -> Result<Preset, String> {
@@ -105,7 +108,9 @@ pub(super) fn open(s: &mut Studio, target: Target, cutoff: Option<f32>) {
     else {
         return;
     };
-    let result = serde_json::from_str(&slot.patch_json)
+    let slot_id = slot.id;
+    let patch_json = slot.patch_json.clone();
+    let result = serde_json::from_str(&patch_json)
         .map_err(|e| e.to_string())
         .and_then(|patch| Draft::new(target, patch));
     let draft = match result {
@@ -131,6 +136,7 @@ pub(super) fn open(s: &mut Studio, target: Target, cutoff: Option<f32>) {
         from_browser: false,
         viz: Default::default(),
         viz_grab: [0.; 2],
+        audition: super::audition::Audition::new(s.song.doc(), target.track, slot_id, patch_json),
     });
     if let Some(value) = cutoff {
         edit(s, target, |d| {
@@ -284,6 +290,30 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         );
     }
     let entry = e.page.key();
+    let audition_button = fx::button(
+        t,
+        "forge-audition",
+        "Audition",
+        66.,
+        e.audition.enabled(),
+        !e.submitted,
+        |_| {},
+    )
+    .help(if let Some(problem) = e.audition.status() {
+        format!("Audition silent: {problem}")
+    } else {
+        "Hear the draft looped through its own score after each edit.".to_owned()
+    });
+    let audition_button = if e.submitted {
+        audition_button
+    } else {
+        dock.button(audition_button, "forge-audition", move |s, _tx| {
+            if let Some(e) = &mut s.forge.editor {
+                let on = !e.audition.enabled();
+                e.audition.set_enabled(on);
+            }
+        })
+    };
     let cancel_button = fx::button(
         t,
         "forge-cancel",
@@ -324,6 +354,7 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         })
         .on_mount(move |_: &mut Studio, tx| tx.focus(initial, true))
         .child(spacer())
+        .child(audition_button)
         .child(cancel_button)
         .child(apply_button);
     let status = if e.submitted {
@@ -334,6 +365,11 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         "Draft · Apply to hear"
     } else {
         "Editing"
+    };
+    let status = if e.audition.enabled() && e.audition.status().is_some() {
+        format!("{status} · audition silent")
+    } else {
+        status.to_owned()
     };
     let name = s
         .song
@@ -1161,6 +1197,8 @@ mod tests {
         assert_eq!(rt.presented_focus_key(), Some("forge-tab-Matrix"));
         key(&mut rt, Key::Left);
         key(&mut rt, Key::Tab);
+        assert_eq!(rt.presented_focus_key(), Some("forge-audition"));
+        key(&mut rt, Key::Tab);
         assert_eq!(rt.presented_focus_key(), Some("forge-cancel"));
         // Clean draft: Apply is disabled. Choose Osc 1 and tab into the grid.
         for expected in ["forge-deep-prev-group", "forge-deep-next-group"] {
@@ -1954,6 +1992,147 @@ mod tests {
         );
         println!("fixture written to {}", fixture.display());
         fs::remove_file(midi)?;
+        Ok(())
+    }
+
+    #[test]
+    fn audition_renders_settled_edits_against_the_clip_score() -> anyhow::Result<()> {
+        let (_folder, mut s, _track) = instrument()?;
+        s.song.reindex();
+        let mut rt = Runtime::new(
+            s,
+            |s, _: &mut Cx<Studio>| fx::view(s, 1100., 760.),
+            (1100., 760.),
+            Env::new(true, 1.),
+        );
+        rt.poll = Some(crate::poll);
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        rt.update(|s, _| s.forge.controls.group = 3);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state
+                .forge
+                .editor
+                .as_ref()
+                .map(|e| e.audition.generation),
+            Some(0),
+            "opening the editor never audition anything by itself"
+        );
+
+        // A committed exact entry is a settled draft edit; the audition worker
+        // must extract the genuine clip score and finish one render.
+        rt.click("forge-deep-filter1.cutoff");
+        rt.frame(0.016);
+        let enter = rune::KeyEvent::from(rune::Key::Enter);
+        rt.key(enter.clone());
+        rt.key_up(enter);
+        rt.frame(0.016);
+        let text = rune::KeyEvent::from(rune::Key::Text("995".into()));
+        rt.key(text.clone());
+        rt.key_up(text);
+        rt.frame(0.016);
+        let commit = rune::KeyEvent::from(rune::Key::Enter);
+        rt.key(commit.clone());
+        rt.key_up(commit);
+        rt.frame(0.016);
+        assert!(
+            rt.state
+                .forge
+                .editor
+                .as_ref()
+                .is_some_and(|e| e.draft.dirty()),
+            "the entry edit must dirty the draft"
+        );
+
+        // Settle and render are wall-clock; pump frames while real time passes.
+        let deadline = std::time::Instant::now() + Duration::from_secs(6);
+        loop {
+            rt.frame(0.016);
+            let done = rt
+                .state
+                .forge
+                .editor
+                .as_ref()
+                .is_some_and(|e| e.audition.generation >= 1 && e.audition.in_flight == 0);
+            if done || std::time::Instant::now() > deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let first = rt.state.forge.editor.as_ref().unwrap().audition.generation;
+        assert!(first >= 1, "a settled edit must queue a speculative render");
+        assert_eq!(
+            rt.state.forge.editor.as_ref().unwrap().audition.in_flight,
+            0,
+            "the render completed"
+        );
+        assert!(
+            rt.state
+                .forge
+                .editor
+                .as_ref()
+                .unwrap()
+                .audition
+                .status()
+                .is_none(),
+            "score extraction and render produced no error"
+        );
+
+        // A second settled edit must queue a second generation: extraction
+        // failure would have closed the session terminally after the first.
+        rt.click("forge-deep-filter1.cutoff");
+        rt.frame(0.016);
+        let enter = rune::KeyEvent::from(rune::Key::Enter);
+        rt.key(enter.clone());
+        rt.key_up(enter);
+        rt.frame(0.016);
+        let text = rune::KeyEvent::from(rune::Key::Text("1200".into()));
+        rt.key(text.clone());
+        rt.key_up(text);
+        rt.frame(0.016);
+        let commit = rune::KeyEvent::from(rune::Key::Enter);
+        rt.key(commit.clone());
+        rt.key_up(commit);
+        rt.frame(0.016);
+        let deadline = std::time::Instant::now() + Duration::from_secs(6);
+        loop {
+            rt.frame(0.016);
+            let done = rt
+                .state
+                .forge
+                .editor
+                .as_ref()
+                .is_some_and(|e| e.audition.generation > first && e.audition.in_flight == 0);
+            if done || std::time::Instant::now() > deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        assert!(
+            rt.state.forge.editor.as_ref().unwrap().audition.generation > first,
+            "the session stays live across edits, so extraction never failed"
+        );
+
+        // On a machine with a real output device the playback half of the
+        // contract must hold too: the speculative render reaches the speakers
+        // through the independent audition stream. Headless machines skip
+        // this half; the render pipeline above is environment-independent.
+        use cpal::traits::{DeviceTrait, HostTrait};
+        if cpal::default_host().default_output_device().is_some() {
+            assert_eq!(
+                rt.state
+                    .forge
+                    .editor
+                    .as_ref()
+                    .unwrap()
+                    .audition
+                    .output_status(),
+                None,
+                "playback through the audition stream must succeed on a real device"
+            );
+        }
         Ok(())
     }
 }

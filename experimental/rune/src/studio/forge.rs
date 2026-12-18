@@ -1,6 +1,8 @@
 //! Forge instrument pedal. Patch gestures edit one bound VM draft until Apply.
 //! Rack macros remain direct controller commands outside the patch editor.
 
+#[path = "forge/audition.rs"]
+pub(crate) mod audition;
 #[path = "forge/controls.rs"]
 mod controls;
 
@@ -695,6 +697,15 @@ pub fn poll(s: &mut Studio, tx: &mut rune::Tx) -> bool {
         // without an explicit invalidation — the same failure class as the
         // welcome scan repaint.
         tx.invalidate_memos_by_prefix("forge-viz");
+    }
+    if let Some(e) = &mut s.forge.editor {
+        let draft = &e.draft;
+        let revision = draft.edit_revision();
+        if e.audition
+            .maintain(|| draft.request().map(|req| req.body.to_string()), revision)
+        {
+            tx.wake_after(std::time::Duration::from_millis(32));
+        }
     }
     let viz = viz_landed;
     let printed = match s.song.ctl.poll_forge_edit() {
