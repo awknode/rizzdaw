@@ -108,6 +108,19 @@ fn fixture() -> Draft {
         "route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.32}]})).unwrap()
 }
 
+fn factory_draft(name: &str) -> Draft {
+    let factory = rizz_dsp::forge::presets::find(name).unwrap();
+    Draft::new(
+        Target {
+            track: TrackId::new(),
+            slot: DeviceId::new(),
+            revision: 1,
+        },
+        serde_json::from_str(&factory.patch_json()).unwrap(),
+    )
+    .unwrap()
+}
+
 fn mappings() -> Vec<Mapping> {
     [
         ("Wobble Rate", "lfo1.sync"),
@@ -872,6 +885,39 @@ fn modulation_travel_is_exposed_on_routed_scalar_controls() {
     let help = knob.accesskit_node().description().unwrap();
     assert!(
         help.contains("Potential modulation travel spans 21%–85%"),
+        "{help}"
+    );
+}
+
+#[test]
+fn osc1_position_control_exposes_modulation_travel_in_accessible_help() {
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 900.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Oscillators,
+                    ..Editor::default()
+                },
+                factory_draft("Deep Diction"),
+            ),
+        );
+    h.run_steps(4);
+    let control = h.get_by_label("Position · osc1.pos");
+    let help = control.accesskit_node().description().unwrap();
+    let travel = h.state().1.modulation_travel("osc1.pos").unwrap();
+    let expected = format!(
+        "Potential modulation travel spans {:.0}%–{:.0}%",
+        travel.low * 100.,
+        travel.high * 100.
+    );
+    assert!(help.contains(&expected), "{help}");
+    assert!(
+        help.contains("static depth bound, not live playback"),
         "{help}"
     );
 }

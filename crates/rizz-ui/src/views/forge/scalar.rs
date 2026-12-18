@@ -633,13 +633,24 @@ pub fn osc1_position_control(
         node.set_min_numeric_value(view.accessibility.numeric_minimum);
         node.set_max_numeric_value(view.accessibility.numeric_maximum);
     });
-    response = describe(
-        response,
-        &view.accessibility.label,
-        &view.accessibility.help,
-    );
+    let travel = draft.modulation_travel(control::OSC1_POSITION_KEY);
+    let static_help = view.accessibility.help.as_str();
+    let travel_help;
+    let help = if let Some(travel) = travel {
+        travel_help = format!(
+            "{} Potential modulation travel spans {:.0}%–{:.0}% of normalized control travel around a {:.0}% base; it is a static depth bound, not live playback.",
+            static_help,
+            travel.low * 100.,
+            travel.high * 100.,
+            travel.base * 100.,
+        );
+        travel_help.as_str()
+    } else {
+        static_help
+    };
+    response = describe(response, &view.accessibility.label, help);
     paint_osc1_position(ui, &response, &view, exact_active);
-    if let Some(travel) = draft.modulation_travel(control::OSC1_POSITION_KEY) {
+    if let Some(travel) = travel {
         paint_range(
             ui,
             egui_point(view.layout.center),
