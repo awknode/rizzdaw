@@ -2,11 +2,12 @@
 """Assemble a distributable Forge.vst3 bundle without inventing validation.
 
 The script only packages explicitly supplied module binaries. It checks platform
-magic and required exported-entry strings, copies licenses, records hashes and
-writes deterministic format-version-2 archives/manifests with logical paths.
-Volatile caller-supplied parity-report hashes are kept in adjacent validation
-evidence rather than the deterministic artifact manifest. It never treats
-packaging or compilation as host compatibility evidence.
+magic and ABI entry points, parsing the Linux ELF dynamic symbol/dependency
+tables exactly rather than scanning binary strings, copies licenses, records
+hashes and writes deterministic format-version-2 archives/manifests with
+logical paths. Volatile caller-supplied parity-report hashes are kept in
+adjacent validation evidence rather than the deterministic artifact manifest.
+It never treats packaging or compilation as host compatibility evidence.
 """
 
 from __future__ import annotations
@@ -37,6 +38,21 @@ EXPORTS = {
 MAGICS = {"linux": b"\x7fELF", "windows": b"MZ"}
 MODULE_NAMES = {"linux": "Forge.so", "windows": "Forge.vst3"}
 OS_SUFFIXES = {"linux": "linux", "windows": "win"}
+LINUX_BANNED_DEPENDENCY_PREFIXES = (
+    "libasound",
+    "libegl",
+    "libgdk",
+    "libgl",
+    "libgtk",
+    "libjack",
+    "libpipewire",
+    "libpulse",
+    "libqt",
+    "libsdl",
+    "libwayland",
+    "libx11",
+    "libxcb",
+)
 
 NOTICE_CRATES = ["blake3", "rustfft", "serde_json", "vst3"]
 
@@ -225,6 +241,123 @@ def module_architecture(platform: str, head: bytes) -> str:
         raise ValueError(f"unsupported {platform} module architecture 0x{machine:x}") from error
 
 
+def elf_u16(data: bytes, offset: int) -> int:
+    return int.from_bytes(data[offset : offset + 2], "little")
+
+
+def elf_u32(data: bytes, offset: int) -> int:
+    return int.from_bytes(data[offset : offset + 4], "little")
+
+
+def elf_u64(data: bytes, offset: int) -> int:
+    return int.from_bytes(data[offset : offset + 8], "little")
+
+
+def elf64_sections(data: bytes) -> list[dict[str, int]]:
+    if len(data) < 64 or data[:4] != MAGICS["linux"]:
+        raise ValueError("linux module has no valid ELF header")
+    if data[4] != 2 or data[5] != 1 or data[6] != 1:
+        raise ValueError("linux module must be a little-endian ELF64 object")
+    section_offset = elf_u64(data, 0x28)
+    entry_size = elf_u16(data, 0x3A)
+    count = elf_u16(data, 0x3C)
+    if section_offset == 0 or count == 0 or entry_size < 64:
+        raise ValueError("linux module has no usable ELF section table")
+    if section_offset + count * entry_size > len(data):
+        raise ValueError("linux module has a truncated ELF section table")
+
+    sections = []
+    for index in range(count):
+        offset = section_offset + index * entry_size
+        sections.append(
+            {
+                "type": elf_u32(data, offset + 4),
+                "offset": elf_u64(data, offset + 24),
+                "size": elf_u64(data, offset + 32),
+                "link": elf_u32(data, offset + 40),
+                "entsize": elf_u64(data, offset + 56),
+            }
+        )
+    return sections
+
+
+def elf_section_bytes(data: bytes, section: dict[str, int], what: str) -> bytes:
+    end = section["offset"] + section["size"]
+    if end > len(data) or end < section["offset"]:
+        raise ValueError(f"linux module has a truncated {what} section")
+    return data[section["offset"] : end]
+
+
+def elf_cstring(strings: bytes, offset: int) -> str:
+    if offset >= len(strings):
+        raise ValueError("linux module has an out-of-range dynamic string")
+    end = strings.find(b"\0", offset)
+    if end < 0:
+        raise ValueError("linux module has an unterminated dynamic string")
+    return strings[offset:end].decode("ascii")
+
+
+def linux_dynamic_abi(data: bytes) -> tuple[list[str], list[str]]:
+    sections = elf64_sections(data)
+    try:
+        dynsym = next(section for section in sections if section["type"] == 11)
+        dynamic = next(section for section in sections if section["type"] == 6)
+    except StopIteration as error:
+        raise ValueError("linux module is missing ELF dynamic symbol/dynamic sections") from error
+
+    for section, what in ((dynsym, "dynamic string"), (dynamic, "dynamic string")):
+        if section["link"] >= len(sections):
+            raise ValueError(f"linux module has an invalid {what} section link")
+
+    dynsym_data = elf_section_bytes(data, dynsym, "dynamic symbol")
+    dynstr_data = elf_section_bytes(data, sections[dynsym["link"]], "dynamic string")
+    if dynsym["entsize"] < 24 or len(dynsym_data) % dynsym["entsize"] != 0:
+        raise ValueError("linux module has malformed dynamic symbol entries")
+
+    exported = []
+    for index in range(len(dynsym_data) // dynsym["entsize"]):
+        offset = index * dynsym["entsize"]
+        name_offset = elf_u32(dynsym_data, offset)
+        info = dynsym_data[offset + 4]
+        section_index = elf_u16(dynsym_data, offset + 6)
+        if name_offset and section_index != 0 and info >> 4 in (1, 2):
+            exported.append(elf_cstring(dynstr_data, name_offset))
+
+    duplicates = sorted({name for name in exported if exported.count(name) > 1})
+    if duplicates:
+        raise ValueError(f"linux module has duplicate dynamic exports {duplicates}")
+    required = sorted(name.decode() for name in EXPORTS["linux"])
+    actual = sorted(exported)
+    if actual != required:
+        missing = sorted(set(required) - set(actual))
+        extra = sorted(set(actual) - set(required))
+        raise ValueError(
+            "linux module dynamic exports do not match the exact VST3 ABI "
+            f"(missing {missing}, extra {extra})"
+        )
+
+    dynamic_data = elf_section_bytes(data, dynamic, "dynamic")
+    dynamic_strings = elf_section_bytes(data, sections[dynamic["link"]], "dynamic string")
+    if dynamic["entsize"] < 16 or len(dynamic_data) % dynamic["entsize"] != 0:
+        raise ValueError("linux module has malformed dynamic entries")
+    needed = []
+    for index in range(len(dynamic_data) // dynamic["entsize"]):
+        offset = index * dynamic["entsize"]
+        tag = elf_u64(dynamic_data, offset)
+        value = elf_u64(dynamic_data, offset + 8)
+        if tag == 1:
+            needed.append(elf_cstring(dynamic_strings, value))
+
+    banned = sorted(
+        name
+        for name in set(needed)
+        if name.lower().startswith(LINUX_BANNED_DEPENDENCY_PREFIXES)
+    )
+    if banned:
+        raise ValueError(f"linux module has direct GUI/audio dynamic dependencies {banned}")
+    return actual, sorted(set(needed))
+
+
 def validate_module(path: Path, platform: str) -> str:
     if not path.is_file():
         raise ValueError(f"{platform} module does not exist: {path}")
@@ -240,6 +373,12 @@ def validate_module(path: Path, platform: str) -> str:
             architecture = module_architecture(platform, head)
         except ValueError as error:
             raise ValueError(f"{path}: {error}") from error
+        if platform == "linux":
+            try:
+                linux_dynamic_abi(path.read_bytes())
+            except ValueError as error:
+                raise ValueError(f"{path}: {error}") from error
+            return architecture
         first = True
         while remaining:
             chunk = head if first else handle.read(1024 * 1024)

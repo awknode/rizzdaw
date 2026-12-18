@@ -4487,6 +4487,177 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
 }
 
 #[cfg(target_os = "linux")]
+fn dynstr_add(strings: &mut Vec<u8>, value: &str) -> u32 {
+    let offset = u32::try_from(strings.len()).unwrap();
+    strings.extend_from_slice(value.as_bytes());
+    strings.push(0);
+    offset
+}
+
+#[cfg(target_os = "linux")]
+fn patch_u16(data: &mut [u8], offset: usize, value: u16) {
+    data[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+}
+
+#[cfg(target_os = "linux")]
+fn patch_u32(data: &mut [u8], offset: usize, value: u32) {
+    data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+#[cfg(target_os = "linux")]
+fn patch_u64(data: &mut [u8], offset: usize, value: u64) {
+    data[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+}
+
+#[cfg(target_os = "linux")]
+fn align_vec(data: &mut Vec<u8>, alignment: usize) {
+    while !data.len().is_multiple_of(alignment) {
+        data.push(0);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
+fn elf_section(
+    name: u32,
+    kind: u32,
+    offset: usize,
+    size: usize,
+    link: u32,
+    align: u64,
+    entry_size: u64,
+) -> [u8; 64] {
+    let mut section = [0u8; 64];
+    patch_u32(&mut section, 0, name);
+    patch_u32(&mut section, 4, kind);
+    patch_u64(&mut section, 24, offset as u64);
+    patch_u64(&mut section, 32, size as u64);
+    patch_u32(&mut section, 40, link);
+    patch_u64(&mut section, 48, align);
+    patch_u64(&mut section, 56, entry_size);
+    section
+}
+
+#[cfg(target_os = "linux")]
+fn fake_linux_module(extra_export: Option<&str>, extra_needed: Option<&str>) -> Vec<u8> {
+    let mut exports = vec!["GetPluginFactory", "ModuleEntry", "ModuleExit"];
+    if let Some(extra) = extra_export {
+        exports.push(extra);
+    }
+    let mut needed = vec![
+        "libc.so.6",
+        "libm.so.6",
+        "libgcc_s.so.1",
+        "ld-linux-x86-64.so.2",
+    ];
+    if let Some(extra) = extra_needed {
+        needed.push(extra);
+    }
+
+    let mut dynstr = vec![0];
+    let export_offsets = exports
+        .iter()
+        .map(|name| dynstr_add(&mut dynstr, name))
+        .collect::<Vec<_>>();
+    let needed_offsets = needed
+        .iter()
+        .map(|name| dynstr_add(&mut dynstr, name))
+        .collect::<Vec<_>>();
+
+    let mut shstrtab = vec![0];
+    let dynsym_name = dynstr_add(&mut shstrtab, ".dynsym");
+    let dynstr_name = dynstr_add(&mut shstrtab, ".dynstr");
+    let dynamic_name = dynstr_add(&mut shstrtab, ".dynamic");
+    let shstrtab_name = dynstr_add(&mut shstrtab, ".shstrtab");
+
+    let mut module = vec![0u8; 64];
+    let dynsym_offset = module.len();
+    module.extend_from_slice(&[0; 24]);
+    for name_offset in export_offsets {
+        let start = module.len();
+        module.extend_from_slice(&[0; 24]);
+        patch_u32(&mut module[start..], 0, name_offset);
+        module[start + 4] = 0x12;
+        patch_u16(&mut module[start..], 6, 1);
+        patch_u64(&mut module[start..], 8, 0x1000);
+    }
+    let dynsym_size = module.len() - dynsym_offset;
+
+    let dynstr_offset = module.len();
+    module.extend_from_slice(&dynstr);
+    let dynstr_size = dynstr.len();
+    align_vec(&mut module, 8);
+
+    let dynamic_offset = module.len();
+    for name_offset in needed_offsets {
+        let start = module.len();
+        module.extend_from_slice(&[0; 16]);
+        patch_u64(&mut module[start..], 0, 1);
+        patch_u64(&mut module[start..], 8, u64::from(name_offset));
+    }
+    module.extend_from_slice(&[0; 16]);
+    let dynamic_size = module.len() - dynamic_offset;
+
+    let shstrtab_offset = module.len();
+    module.extend_from_slice(&shstrtab);
+    let shstrtab_size = shstrtab.len();
+    align_vec(&mut module, 8);
+
+    let section_offset = module.len();
+    module.extend_from_slice(&[0; 64]);
+    module.extend_from_slice(&elf_section(
+        dynsym_name,
+        11,
+        dynsym_offset,
+        dynsym_size,
+        2,
+        8,
+        24,
+    ));
+    module.extend_from_slice(&elf_section(
+        dynstr_name,
+        3,
+        dynstr_offset,
+        dynstr_size,
+        0,
+        1,
+        0,
+    ));
+    module.extend_from_slice(&elf_section(
+        dynamic_name,
+        6,
+        dynamic_offset,
+        dynamic_size,
+        2,
+        8,
+        16,
+    ));
+    module.extend_from_slice(&elf_section(
+        shstrtab_name,
+        3,
+        shstrtab_offset,
+        shstrtab_size,
+        0,
+        1,
+        0,
+    ));
+
+    module[..4].copy_from_slice(b"\x7fELF");
+    module[4] = 2;
+    module[5] = 1;
+    module[6] = 1;
+    patch_u16(&mut module, 16, 3);
+    patch_u16(&mut module, 18, 0x3e);
+    patch_u32(&mut module, 20, 1);
+    patch_u64(&mut module, 0x28, section_offset as u64);
+    patch_u16(&mut module, 0x34, 64);
+    patch_u16(&mut module, 0x3a, 64);
+    patch_u16(&mut module, 0x3c, 5);
+    patch_u16(&mut module, 0x3e, 4);
+    module
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn package_output_uses_filesystem_symlink_parent_semantics() {
     let unique = format!(
@@ -4505,10 +4676,7 @@ fn package_output_uses_filesystem_symlink_parent_semantics() {
     std::fs::create_dir_all(&target).unwrap();
     std::os::unix::fs::symlink(&target, inside.join("link")).unwrap();
 
-    let mut module = vec![0; 4096];
-    module[..4].copy_from_slice(b"\x7fELF");
-    module[18..20].copy_from_slice(&0x3eu16.to_le_bytes());
-    module.extend_from_slice(b"GetPluginFactory\0ModuleEntry\0ModuleExit\0");
+    let module = fake_linux_module(None, None);
     let module_path = inside.join("fake.so");
     std::fs::write(&module_path, module).unwrap();
     let report_path = inside.join("report.json");
@@ -4585,10 +4753,7 @@ fn package_output_is_repeatable_and_uses_logical_provenance() {
     let root = std::env::temp_dir().join(unique);
     let input = root.join("input");
     std::fs::create_dir_all(&input).unwrap();
-    let mut module = vec![0; 4096];
-    module[..4].copy_from_slice(b"\x7fELF");
-    module[18..20].copy_from_slice(&0x3eu16.to_le_bytes());
-    module.extend_from_slice(b"GetPluginFactory\0ModuleEntry\0ModuleExit\0");
+    let module = fake_linux_module(None, None);
     let module_path = input.join("fake.so");
     std::fs::write(&module_path, module).unwrap();
     let report_path = input.join("report.json");
@@ -4640,6 +4805,59 @@ fn package_output_is_repeatable_and_uses_logical_provenance() {
     assert!(!manifest.contains("report_sha256"));
     assert!(!manifest.contains(root.to_string_lossy().as_ref()));
     assert!(!manifest.contains("/home/"));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn package_rejects_inexact_linux_dynamic_abi() {
+    let unique = format!(
+        "forge-package-abi-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let root = std::env::temp_dir().join(unique);
+    std::fs::create_dir_all(&root).unwrap();
+    let report_path = root.join("report.json");
+    std::fs::write(&report_path, "{}").unwrap();
+    let notices_path = root.join("notices.md");
+    std::fs::write(&notices_path, "blake3 1\nrustfft 6\nserde_json 1\nvst3 0\n").unwrap();
+    let package = concat!(env!("CARGO_MANIFEST_DIR"), "/package.py");
+
+    for (name, module, expected) in [
+        (
+            "extra-export",
+            fake_linux_module(Some("UnexpectedExport"), None),
+            "dynamic exports",
+        ),
+        (
+            "x11-dependency",
+            fake_linux_module(None, Some("libX11.so.6")),
+            "dynamic dependencies",
+        ),
+    ] {
+        let input = root.join(format!("{name}.so"));
+        std::fs::write(&input, module).unwrap();
+        let output = std::process::Command::new("python3")
+            .arg(package)
+            .arg("--linux")
+            .arg(&input)
+            .arg("--parity-report")
+            .arg(&report_path)
+            .arg("--third-party-notices")
+            .arg(&notices_path)
+            .arg("--output")
+            .arg(root.join(format!("{name}-out")))
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{name} unexpectedly packaged");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(expected), "{name} error was {stderr}");
+    }
+
     let _ = std::fs::remove_dir_all(root);
 }
 
