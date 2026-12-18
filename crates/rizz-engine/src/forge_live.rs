@@ -21,6 +21,7 @@ use rizz_dsp::forge::{
     presets,
     recipes::{self, CATALOG_VERSION},
 };
+use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use std::{
     cell::UnsafeCell,
     ptr::null_mut,
@@ -584,6 +585,92 @@ fn validate_recipe_identities(
     Ok(RecipeStateClass::Exact)
 }
 
+struct StrictJson(serde_json::Value);
+
+struct StrictJsonVisitor;
+
+impl<'de> serde::Deserialize<'de> for StrictJson {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        deserializer.deserialize_any(StrictJsonVisitor)
+    }
+}
+
+impl<'de> Visitor<'de> for StrictJsonVisitor {
+    type Value = StrictJson;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("JSON with unique object keys")
+    }
+
+    fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E> {
+        Ok(StrictJson(serde_json::Value::Bool(value)))
+    }
+
+    fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
+        Ok(StrictJson(serde_json::Value::Number(value.into())))
+    }
+
+    fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
+        Ok(StrictJson(serde_json::Value::Number(value.into())))
+    }
+
+    fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E>
+    where
+        E: de::Error,
+    {
+        let number = serde_json::Number::from_f64(value)
+            .ok_or_else(|| de::Error::custom("non-finite JSON number"))?;
+        Ok(StrictJson(serde_json::Value::Number(number)))
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<Self::Value, E> {
+        Ok(StrictJson(serde_json::Value::String(value.to_owned())))
+    }
+
+    fn visit_string<E>(self, value: String) -> Result<Self::Value, E> {
+        Ok(StrictJson(serde_json::Value::String(value)))
+    }
+
+    fn visit_none<E>(self) -> Result<Self::Value, E> {
+        Ok(StrictJson(serde_json::Value::Null))
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(StrictJson(serde_json::Value::Null))
+    }
+
+    fn visit_seq<A>(self, mut access: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let mut values = Vec::new();
+        while let Some(StrictJson(value)) = access.next_element::<StrictJson>()? {
+            values.push(value);
+        }
+        Ok(StrictJson(serde_json::Value::Array(values)))
+    }
+
+    fn visit_map<A>(self, mut access: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut object = serde_json::Map::new();
+        while let Some(key) = access.next_key::<String>()? {
+            if object.contains_key(&key) {
+                return Err(de::Error::custom(format!(
+                    "duplicate JSON object key {key:?}"
+                )));
+            }
+            let StrictJson(value) = access.next_value::<StrictJson>()?;
+            object.insert(key, value);
+        }
+        Ok(StrictJson(serde_json::Value::Object(object)))
+    }
+}
+
 /// Decoded host-neutral session state. Adapters remain responsible only for
 /// reading and writing their format-specific byte streams.
 pub struct SessionState {
@@ -622,8 +709,9 @@ pub fn decode_session_state(bytes: &[u8]) -> Result<SessionState, ForgeLiveError
     if bytes.len() > 192 * 1024 {
         return Err(ForgeLiveError::InvalidSessionState);
     }
-    let state = serde_json::from_slice::<serde_json::Value>(bytes)
-        .map_err(|_| ForgeLiveError::InvalidSessionState)?;
+    let state = serde_json::from_slice::<StrictJson>(bytes)
+        .map_err(|_| ForgeLiveError::InvalidSessionState)?
+        .0;
     if state.get("version").and_then(|v| v.as_u64()) != Some(1) {
         return Err(ForgeLiveError::InvalidSessionState);
     }

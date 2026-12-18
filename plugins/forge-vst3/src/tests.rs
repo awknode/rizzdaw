@@ -3291,6 +3291,23 @@ fn recipe_identity_malformed_unknown_and_mismatch_restore_rejects_without_mutati
         );
         assert_eq!(save_state_bytes(&c), before, "{label} mutated state");
     }
+
+    // Duplicate object keys are ambiguous even when serde_json's lossy map
+    // representation would keep the last, apparently valid revision.
+    let duplicate_revision = String::from_utf8(before.clone())
+        .unwrap()
+        .replacen("\"revision\":1", "\"revision\":0,\"revision\":1", 1);
+    assert_ne!(duplicate_revision.as_bytes(), before);
+    assert_eq!(
+        restore_state_bytes(&c, duplicate_revision.as_bytes()),
+        kResultFalse,
+        "conflicting duplicate revision keys"
+    );
+    assert_eq!(
+        save_state_bytes(&c),
+        before,
+        "duplicate-key rejection mutated state"
+    );
     terminate_instance(&c);
 }
 
