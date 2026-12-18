@@ -215,13 +215,15 @@ harness is headless, it verifies semantic binding and parameter synchronization
 only; it is not evidence of visual embedding, focus, scaling or window parenting.
 
 Current plugin harness status: a test-only recording host/editor shim exercises
-the consumer-owned transaction and platform-view state machine for `osc1.pos`.
-It verifies balanced `beginEdit`/`performEdit`/`endEdit`, cancellation baseline
+the consumer-owned transaction and platform-view state machine for all seven
+first-phase host-backed scalar keys, including `osc1.pos` at 0.62. It verifies
+balanced `beginEdit`/`performEdit`/`endEdit`, cancellation baseline
 restoration, direct and queued host supersession, close-without-writeback,
 session round trip, parent attach/resize/detach/reopen and UI-thread
 confinement. The shim is deliberately not returned by `createView` and draws no
-content while the Interface rendering/type boundary remains unsettled. It is
-not a duplicate shared editor and it is not visual embedding evidence.
+content while the plugin lacks a consumer-integration pin for
+`rizz-vm::forge::control`. It is not a duplicate shared editor and it is not
+visual embedding evidence.
 
 ## Threading and real-time rules
 
@@ -270,7 +272,8 @@ named host on each supported OS.
 ## Current gaps
 
 - Production `IPlugView` exposure is intentionally withheld; `createView`
-  currently returns null while Interface rendering/type ownership is settled.
+  currently returns null even though Interface has confirmed shape (a)
+  (host-neutral interaction logic/state; consumer-rendered native elements).
   Only the test-only recording shim exists.
 - The plugin does not yet consume `rizz-vm` `ScalarTransaction` directly; the
   mapping above is proposed against Interface pin `94ce82a0` and still requires

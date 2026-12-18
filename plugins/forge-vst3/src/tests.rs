@@ -283,6 +283,43 @@ fn editor_shim_commit_cancel_supersession_and_close_preserve_host_values() {
 }
 
 #[test]
+fn editor_shim_all_stable_scalar_ids_have_balanced_commit_and_cancel_gestures() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let mut expected = Vec::new();
+
+        for index in 0..7 {
+            let key = DESCRIPTORS[index].key;
+            let id = PARAM_IDS[index];
+            let target = 0.62;
+            let changed = 0.91 - index as f64 * 0.02;
+
+            assert_eq!(view.begin_scalar(key), kResultOk);
+            assert_eq!(view.change_scalar(target), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+            assert_eq!(plugin.value(index), target);
+            expected.extend([(0, id, 0.), (1, id, target), (2, id, 0.)]);
+
+            assert_eq!(view.begin_scalar(key), kResultOk);
+            assert_eq!(view.change_scalar(changed), kResultOk);
+            assert_eq!(view.cancel_scalar(), kResultOk);
+            assert_eq!(plugin.value(index), target);
+            expected.extend([(0, id, 0.), (1, id, changed), (1, id, target), (2, id, 0.)]);
+        }
+
+        assert_eq!(recorder.0.borrow().as_slice(), expected.as_slice());
+        assert_eq!(view.begin_scalar("performance.bend"), kInvalidArgument);
+        assert_eq!(view.begin_scalar("programs.factory"), kInvalidArgument);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn editor_shim_parent_resize_detach_reopen_and_ui_thread_confinement() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());

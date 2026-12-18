@@ -34,8 +34,9 @@ struct EditorViewState {
 }
 
 /// Recording host/editor embedding shim. This is deliberately not exposed
-/// through `createView` while the Interface rendering boundary is unsettled;
-/// tests drive it as the consumer side of the shared scalar contract.
+/// through `createView` until the Interface `rizz-vm` control implementation is
+/// available in a consumer integration pin; tests drive it as the consumer side
+/// of the agreed shared scalar contract.
 pub(crate) struct EditorView {
     channel: HostGestureChannel,
     ui_thread: ThreadId,
@@ -69,11 +70,16 @@ impl EditorView {
         self.channel.revision(gesture.index) == gesture.revision
     }
 
-    pub(crate) fn begin_osc1_pos(&self) -> tresult {
+    pub(crate) fn begin_scalar(&self, key: &str) -> tresult {
         if self.ui_thread_error() {
             return kResultFalse;
         }
-        let index = param_index(ID_OSC1_POS).unwrap();
+        let Some(index) = DESCRIPTORS[..7]
+            .iter()
+            .position(|descriptor| descriptor.key == key)
+        else {
+            return kInvalidArgument;
+        };
         let mut state = self.state.lock().unwrap();
         if state.gesture.is_some() {
             return kResultFalse;
@@ -90,7 +96,11 @@ impl EditorView {
         result
     }
 
-    pub(crate) fn change_osc1_pos(&self, value: f64) -> tresult {
+    pub(crate) fn begin_osc1_pos(&self) -> tresult {
+        self.begin_scalar("osc1.pos")
+    }
+
+    pub(crate) fn change_scalar(&self, value: f64) -> tresult {
         if self.ui_thread_error() || !(0.0..=1.0).contains(&value) {
             return kResultFalse;
         }
@@ -129,12 +139,24 @@ impl EditorView {
         if result == kResultOk { end } else { result }
     }
 
-    pub(crate) fn commit_osc1_pos(&self) -> tresult {
+    pub(crate) fn change_osc1_pos(&self, value: f64) -> tresult {
+        self.change_scalar(value)
+    }
+
+    pub(crate) fn commit_scalar(&self) -> tresult {
         self.finish_gesture(false, false)
     }
 
-    pub(crate) fn cancel_osc1_pos(&self) -> tresult {
+    pub(crate) fn cancel_scalar(&self) -> tresult {
         self.finish_gesture(true, false)
+    }
+
+    pub(crate) fn commit_osc1_pos(&self) -> tresult {
+        self.commit_scalar()
+    }
+
+    pub(crate) fn cancel_osc1_pos(&self) -> tresult {
+        self.cancel_scalar()
     }
 
     fn close_gesture_without_writeback(&self) {
