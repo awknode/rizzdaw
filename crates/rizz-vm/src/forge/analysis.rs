@@ -8,10 +8,7 @@ use rizz_dsp::{
         recipes,
         tables::CYCLE,
     },
-    motion::{
-        division::{Division, Feel},
-        lfo::{Clock, Lfo, LfoParams, Modulator, Origin, Rate, Shape},
-    },
+    motion::lfo::{Clock, Lfo, LfoParams, Modulator, Origin, Rate, Shape},
 };
 
 pub struct Frames {
@@ -153,7 +150,7 @@ impl LfoShape {
         let rate = if sync == "free" {
             Rate::FreeHz(plain("rate"))
         } else {
-            Rate::Sync(division(&sync)?)
+            Rate::Sync(sync.parse().ok()?)
         };
         let origin = match text("origin").as_str() {
             "transport" => Origin::Transport,
@@ -213,22 +210,6 @@ impl LfoShape {
                 .collect(),
         )
     }
-}
-
-fn division(text: &str) -> Option<Division> {
-    let n = text.strip_prefix("1/")?;
-    let (digits, feel) = if let Some(n) = n.strip_suffix('D') {
-        (n, Feel::Dotted)
-    } else if let Some(n) = n.strip_suffix('T') {
-        (n, Feel::Triplet)
-    } else {
-        (n, Feel::Straight)
-    };
-    let denominator = digits.parse::<u8>().ok()?;
-    if digits != denominator.to_string() {
-        return None;
-    }
-    Division::new(denominator, feel)
 }
 
 #[derive(PartialEq, Clone)]
