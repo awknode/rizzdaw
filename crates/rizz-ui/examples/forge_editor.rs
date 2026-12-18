@@ -33,28 +33,6 @@ struct App {
     notice: String,
 }
 
-fn mappings(p: &presets::Preset) -> Vec<Mapping> {
-    if !p.has_macros() {
-        return Vec::new();
-    }
-    presets::MACROS
-        .into_iter()
-        .zip(["lfo1.sync", "matrix.1.depth", "filter1.drive", "osc1.pos"])
-        .map(|(label, key)| Mapping {
-            label: label.into(),
-            key: key.into(),
-        })
-        .collect()
-}
-
-fn preset(p: &presets::Preset) -> Result<Preset, String> {
-    Ok(Preset {
-        name: p.name.into(),
-        patch: serde_json::from_str(&p.patch_json()).map_err(|e| e.to_string())?,
-        mappings: mappings(p),
-    })
-}
-
 fn mappings_for<'a>(presets: &'a [Preset], name: &str) -> &'a [Mapping] {
     presets
         .iter()
@@ -66,7 +44,7 @@ impl App {
     fn new() -> Result<Self, String> {
         let presets = presets::ALL
             .iter()
-            .map(preset)
+            .map(Preset::from_factory)
             .collect::<Result<Vec<_>, _>>()?;
         let initial_factory = presets::ALL
             .iter()

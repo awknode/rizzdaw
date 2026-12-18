@@ -29,6 +29,29 @@ pub struct Preset {
 }
 
 impl Preset {
+    /// Expand a factory preset into the shared consumer representation.
+    /// The four Wobble/Bass performance mappings mirror the canonical
+    /// `Preset::with_macros` expansion controls.
+    pub fn from_factory(preset: &rizz_dsp::forge::presets::Preset) -> Result<Self, String> {
+        let mappings = if preset.has_macros() {
+            rizz_dsp::forge::presets::MACROS
+                .into_iter()
+                .zip(["lfo1.sync", "matrix.1.depth", "filter1.drive", "osc1.pos"])
+                .map(|(label, key)| Mapping {
+                    label: label.into(),
+                    key: key.into(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Ok(Self {
+            name: preset.name.into(),
+            patch: serde_json::from_str(&preset.patch_json()).map_err(|e| e.to_string())?,
+            mappings,
+        })
+    }
+
     /// Case-insensitive token search across the preset name and canonical
     /// factory metadata when the name belongs to the factory library. Every
     /// whitespace-separated token must match at least one field.

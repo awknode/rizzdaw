@@ -32,11 +32,16 @@ fn factory_pattern_removal_survives_reexpansion() {
 #[test]
 fn preset_query_matches_factory_metadata_tokens() {
     let factory = rizz_dsp::forge::presets::find("Deep Diction").unwrap();
-    let preset = Preset {
-        name: factory.name.into(),
-        patch: serde_json::from_str(&factory.patch_json()).unwrap(),
-        mappings: vec![],
-    };
+    let preset = Preset::from_factory(factory).unwrap();
+    assert_eq!(preset.patch["preset"], factory.name);
+    assert_eq!(
+        preset
+            .mappings
+            .iter()
+            .map(|m| m.key.as_str())
+            .collect::<Vec<_>>(),
+        ["lfo1.sync", "matrix.1.depth", "filter1.drive", "osc1.pos"]
+    );
     assert!(preset.matches_query(""));
     assert!(preset.matches_query("deep"));
     assert!(preset.matches_query("dubstep vowel"));
