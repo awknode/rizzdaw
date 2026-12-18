@@ -1249,8 +1249,8 @@
     }
   ],
   "forge_vst3_distribution": {
-    "current_target_revision": "d081e07e0e8540e3a36c172b13fe0373b6bf48f5",
-    "current_target_tree": "f452f20a19ade4468dfacefc67161a0168cb60e9",
+    "current_target_revision": "afa7dc32158418c449f5c2e79109738260c3bc2e",
+    "current_target_tree": "93862c689238f03fb34a7bdd99beeb8a5d168aa3",
     "evidence": [
       {
         "label": "RE independent Forge ee739fe7 ABI/package/IRemapParamID/editor-evidence validation",
@@ -1436,6 +1436,31 @@
         "label": "Forge d081e07e wrong-source negative control",
         "type": "local",
         "path": "docs/evidence/forge-package-check-d081e07e-wrong-source-negative.json"
+      },
+      {
+        "label": "Forge afa7dc32 coordination target",
+        "type": "reported",
+        "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7855311821"
+      },
+      {
+        "label": "RE Forge afa7dc32 scoped Linux validation",
+        "type": "local",
+        "path": "docs/evidence/forge-abi-validation-afa7dc32.json"
+      },
+      {
+        "label": "Forge afa7dc32 exact reproducible package preflight",
+        "type": "local",
+        "path": "docs/evidence/forge-preflight-automation-afa7dc32.json"
+      },
+      {
+        "label": "Forge afa7dc32 independent moduleinfo package matrix",
+        "type": "local",
+        "path": "docs/evidence/forge-package-check-afa7dc32-independent.json"
+      },
+      {
+        "label": "Forge afa7dc32 wrong-source negative control",
+        "type": "local",
+        "path": "docs/evidence/forge-package-check-afa7dc32-wrong-source-negative.json"
       }
     ],
     "observed_option_a_revision": "d2aab2a2deb4a05607d12884716befa756ab36fc",
@@ -1799,11 +1824,11 @@
       }
     ],
     "status": "in_progress",
-    "observed_latest_revision": "d081e07e0e8540e3a36c172b13fe0373b6bf48f5",
-    "observed_latest_tree": "f452f20a19ade4468dfacefc67161a0168cb60e9",
-    "observed_latest_status": "scoped Linux RE validation PASS: exact canonical module, deterministic package/provenance/moduleinfo, ELF ABI shape, negative controls and sender host-row canonical-module binding all match independent evidence; scoped native Windows MSVC audit also passes",
-    "accepted_linux_target_revision": "d081e07e0e8540e3a36c172b13fe0373b6bf48f5",
-    "accepted_linux_target_tree": "f452f20a19ade4468dfacefc67161a0168cb60e9"
+    "observed_latest_revision": "afa7dc32158418c449f5c2e79109738260c3bc2e",
+    "observed_latest_tree": "93862c689238f03fb34a7bdd99beeb8a5d168aa3",
+    "observed_latest_status": "scoped Linux RE validation PASS: exact canonical module, deterministic package/provenance/moduleinfo, ELF ABI shape, exact Interface VM tree/vector consumption, negative controls and sender host-row canonical-module binding all match independent evidence; exact-package REAPER .vstpreset evidence is sender-produced semantic evidence; native Windows MSVC validation of this exact shared-VM-consuming pin remains pending",
+    "accepted_linux_target_revision": "afa7dc32158418c449f5c2e79109738260c3bc2e",
+    "accepted_linux_target_tree": "93862c689238f03fb34a7bdd99beeb8a5d168aa3"
   },
   "known_defects": [
     {
@@ -2076,7 +2101,7 @@
     "candidate_source_revision": null,
     "candidate_stage": "publication-hold-final-combined-rc4-pending",
     "candidate_tree": null,
-    "generated_utc": "2026-12-18T22:46:42Z",
+    "generated_utc": "2026-12-18T23:01:43Z",
     "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
     "publication_hold": "active \u2014 no publication, tag or release until final combined RC4 source/tree/ZIP, exact artifact verification, exact R4/successor native runtime acceptance, composition manifest, visual/hardware gates and owner authorization are complete",
     "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
