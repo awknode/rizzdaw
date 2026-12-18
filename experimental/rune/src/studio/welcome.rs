@@ -1362,7 +1362,10 @@ mod tests {
         rt.click("welcome-recover-open");
         rt.frame(0.2);
         assert_eq!(rt.state.song.doc().tempo().get(), 177.);
-        assert!(rt.state.target.is_none(), "recovery never adopts the checkpoint");
+        assert!(
+            rt.state.target.is_none(),
+            "recovery never adopts the checkpoint"
+        );
         // The session reset rebuilds paths; redirect layout writes to scratch
         // only afterwards so nothing here can touch the real profile.
         rt.state.paths.local = root.join("config");
