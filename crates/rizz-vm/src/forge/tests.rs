@@ -700,6 +700,143 @@ fn live_route_feedback_uses_current_patch_and_depth_override() {
 }
 
 #[test]
+fn draft_preview_tracks_scalar_structural_and_cancel_revisions() {
+    let t = target();
+    let opening = json!({"version":1,"set":{}});
+    let mut d = Draft::new(t, opening.clone()).unwrap();
+    {
+        let preview = d.preview();
+        assert_eq!(preview.target(), t);
+        assert_eq!(preview.edit_revision(), 0);
+        assert_eq!(preview.patch(), &opening);
+    }
+
+    d.set_plain("filter1.cutoff", 1250.).unwrap();
+    let scalar_revision = d.edit_revision();
+    let expected = d.value("filter1.cutoff").unwrap();
+    {
+        let preview = d.preview();
+        assert_eq!(preview.target(), t);
+        assert_eq!(preview.edit_revision(), scalar_revision);
+        assert_eq!(
+            preview.patch()["set"].get("filter1.cutoff"),
+            Some(&expected)
+        );
+    }
+
+    d.set_route_present(1, true).unwrap();
+    let structural_revision = d.edit_revision();
+    {
+        let preview = d.preview();
+        assert_eq!(preview.edit_revision(), structural_revision);
+        assert_eq!(preview.patch()["route"].as_array().map(Vec::len), Some(1));
+    }
+
+    let factory = rizz_dsp::forge::presets::find("Cloud Map").unwrap();
+    let preset = Preset::from_factory(factory).unwrap();
+    d.select(&preset).unwrap();
+    let preset_revision = d.edit_revision();
+    {
+        let preview = d.preview();
+        assert_eq!(preview.edit_revision(), preset_revision);
+        assert_eq!(preview.patch(), &preset.patch);
+    }
+
+    d.cancel();
+    let preview = d.preview();
+    assert_ne!(preview.edit_revision(), preset_revision);
+    assert_eq!(preview.patch(), &opening);
+    assert!(!d.dirty());
+}
+
+#[test]
+fn exact_reversal_preview_restores_opening_patch_with_new_revision() {
+    let opening = json!({"version":1,"set":{}});
+    let mut d = Draft::new(target(), opening.clone()).unwrap();
+    let opened_revision = d.edit_revision();
+    let mut tx = control::ScalarTransaction::begin(&d, "osc1.pos").unwrap();
+    tx.change(&mut d, control::Gesture::SetPosition(0.5))
+        .unwrap();
+    tx.change(&mut d, control::Gesture::SetPosition(0.0))
+        .unwrap();
+    assert_eq!(
+        tx.commit(&mut d).unwrap(),
+        control::ScalarGestureEnd::Commit { changed: false }
+    );
+    assert_ne!(d.edit_revision(), opened_revision);
+    let preview = d.preview();
+    assert_eq!(preview.edit_revision(), d.edit_revision());
+    assert_eq!(preview.patch(), &opening);
+}
+
+#[test]
+fn embedding_geometry_is_host_advisory_with_unit_scale_fallback() {
+    let preference = embedding::EMBEDDING_PREFERENCE;
+    assert_eq!(
+        preference.preferred_logical_size,
+        embedding::LogicalSize::new(1280., 720.)
+    );
+    assert_eq!(
+        preference.minimum_logical_size,
+        embedding::LogicalSize::new(420., 280.)
+    );
+    assert!(preference.resizable);
+    assert_eq!(preference.fixed_aspect_ratio, None);
+
+    assert_eq!(embedding::effective_scale_factor(None), 1.);
+    assert_eq!(embedding::effective_scale_factor(Some(1.25)), 1.25);
+    assert_eq!(embedding::effective_scale_factor(Some(0.)), 1.);
+    assert_eq!(embedding::effective_scale_factor(Some(-1.)), 1.);
+    assert_eq!(embedding::effective_scale_factor(Some(f32::NAN)), 1.);
+    assert_eq!(embedding::effective_scale_factor(Some(f32::INFINITY)), 1.);
+}
+
+#[test]
+fn bounded_preview_json_covers_canonical_patch_and_rejects_overflow() {
+    let mut set = serde_json::Map::new();
+    for descriptor in rizz_dsp::forge::params::DESCRIPTORS.iter() {
+        let matrix_slot = descriptor
+            .key
+            .strip_prefix("matrix.")
+            .and_then(|key| key.strip_suffix(".depth"))
+            .and_then(|slot| slot.parse::<u64>().ok());
+        if matrix_slot.is_some_and(|slot| slot > 16) {
+            continue;
+        }
+        set.insert(descriptor.key.into(), initial(descriptor));
+    }
+    let step = json!({"length":"1/32","rate":"1/32"});
+    for key in RATE_PATTERNS {
+        set.insert(
+            key.into(),
+            json!({"mode":"continuous","steps":vec![step.clone();modulation::RatePatternEdit::MAX_STEPS]}),
+        );
+    }
+    let routes: Vec<_> = (1..=16)
+        .map(|slot| {
+            json!({"slot":slot,"source":"lfo1","via":"velocity","dest":"osc1.pos","depth":-1.})
+        })
+        .collect();
+    let patch = json!({
+        "version":1,
+        "preset":"Canonical metadata preset name",
+        "set":set,
+        "route":routes,
+    });
+    let d = Draft::new(target(), patch.clone()).unwrap();
+    let bytes = d.preview().to_bounded_json().unwrap();
+    assert!(bytes.len() <= DRAFT_PREVIEW_SERIALIZED_LIMIT);
+    assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), patch);
+
+    let huge = Draft::new(
+        target(),
+        json!({"version":1,"preset":"x".repeat(DRAFT_PREVIEW_SERIALIZED_LIMIT),"set":{}}),
+    )
+    .unwrap();
+    assert!(huge.preview().to_bounded_json().is_err());
+}
+
+#[test]
 fn scalar_snapshot_is_scalar_scoped_and_revision_checked() {
     let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
     let revision = d.edit_revision();
