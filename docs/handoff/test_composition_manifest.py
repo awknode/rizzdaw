@@ -175,9 +175,15 @@ def main():
         valid["inputs"][3]["path_delta_evidence"] = "<https://example.invalid/path-delta-evidence>"
         result, report = run(valid, tmp, "autolink-evidence")
         expect("markdown-autolink-evidence-accepted", result.returncode == 0 and report.get("ok"), result.stdout + result.stderr)
+
+        invalid = valid_manifest()
+        invalid["composition"]["integration_events"][0]["evidence"] = "<probe/integration evidence>"
+        result, report = run(invalid, tmp, "placeholder-integration-event")
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("placeholder-integration-event-rejected", result.returncode == 1 and "integration-events-ancestry-distinct" in failed, result.stdout + result.stderr)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("composition-manifest fixtures: 14 passed")
+    print("composition-manifest fixtures: 15 passed")
     return 0
 
 

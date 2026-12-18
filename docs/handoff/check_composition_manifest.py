@@ -159,7 +159,7 @@ def main():
         decision = item.get("include_decision")
         decisions[ident] = decision
         for field in ("role", "revision", "tree", "evidence"):
-            if not nonblank(item.get(field)):
+            if not substantive_evidence(item.get(field)):
                 shape_ok = False
         if decision == "included":
             if not (isinstance(item.get("revision"), str) and HEX40.match(item["revision"])):
@@ -167,7 +167,7 @@ def main():
             if not (isinstance(item.get("tree"), str) and HEX40.match(item["tree"])):
                 shape_ok = False
             mode = item.get("inclusion_mode")
-            if mode not in {"ancestor", "exact-path-delta"} or not nonblank(item.get("inclusion_evidence")):
+            if mode not in {"ancestor", "exact-path-delta"} or not substantive_evidence(item.get("inclusion_evidence")):
                 shape_ok = False
             if mode == "exact-path-delta":
                 paths = item.get("changed_paths")
@@ -249,7 +249,7 @@ def main():
                 continue
             if (row.get("input_id") not in by_id or not isinstance(row.get("revision"), str)
                     or HEX40.match(row["revision"]) is None or not nonblank(row.get("action"))
-                    or not nonblank(row.get("evidence"))):
+                    or not substantive_evidence(row.get("evidence"))):
                 events_ok = False
     template_event_revisions = {
         row.get("revision") for row in events if isinstance(row, dict) and row.get("input_id") == "template-location"
@@ -266,7 +266,7 @@ def main():
         ok &= add(checks, flag.replace("_", "-"), isinstance(composition.get(flag), bool), f"composition declares {flag} as boolean")
     conflicts = composition.get("conflict_resolutions")
     conflict_ok = isinstance(conflicts, list) and all(
-        isinstance(row, dict) and nonblank(row.get("path")) and nonblank(row.get("resolution")) and nonblank(row.get("evidence"))
+        isinstance(row, dict) and nonblank(row.get("path")) and nonblank(row.get("resolution")) and substantive_evidence(row.get("evidence"))
         for row in conflicts
     )
     ok &= add(checks, "conflict-resolutions", conflict_ok, "every conflicting path has resolution and review evidence")
@@ -297,7 +297,7 @@ def main():
                    and producer.get("raw_member_names") == "posix-forward-slash")
     ok &= add(checks, "producer-provenance", bool(producer_ok), "artifact producer script, exact revision, command and POSIX raw-name policy are recorded")
     repack = artifact.get("deterministic_repack") if isinstance(artifact.get("deterministic_repack"), dict) else {}
-    repack_ok = repack.get("performed") is True and repack.get("sha256") == artifact_sha and nonblank(repack.get("evidence"))
+    repack_ok = repack.get("performed") is True and repack.get("sha256") == artifact_sha and substantive_evidence(repack.get("evidence"))
     ok &= add(checks, "deterministic-repack", bool(repack_ok), "independent deterministic repack matches the exact artifact hash")
 
     reuse = data.get("evidence_reuse") if isinstance(data.get("evidence_reuse"), list) else []
@@ -308,9 +308,9 @@ def main():
             reuse_shape = False
             continue
         reuse_rows[row["id"]] = row
-        if row.get("disposition") not in DISPOSITIONS or not nonblank(row.get("evidence")) or not nonblank(row.get("reason")):
+        if row.get("disposition") not in DISPOSITIONS or not substantive_evidence(row.get("evidence")) or not nonblank(row.get("reason")):
             reuse_shape = False
-        if row.get("disposition") == "reused-bit-identical" and not nonblank(row.get("comparison")):
+        if row.get("disposition") == "reused-bit-identical" and not substantive_evidence(row.get("comparison")):
             reuse_shape = False
     ok &= add(checks, "evidence-reuse-row-shape", reuse_shape, "evidence rows are unique, reasoned and use controlled reuse dispositions")
     missing_reuse = sorted(REQUIRED_REUSE_IDS - set(reuse_rows))
