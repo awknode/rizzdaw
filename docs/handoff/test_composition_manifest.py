@@ -431,6 +431,56 @@ def main():
         failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
         expect("missing-audio-conflicts-rejected", result.returncode == 1 and "audio-manual-conflict-resolutions" in failed, result.stdout + result.stderr)
 
+        A2FF = "a2ff112f7c7046b1724127734b4ec2ac06cb5518"
+        WELCOME_REV = "c" * 40
+        WELCOME_TREE = "d" * 40
+        WELCOME_BLOB = "e" * 40
+
+        def welcome_bound_manifest():
+            manifest = valid_manifest()
+            manifest["inputs"][4]["revision"] = "3333333333333333333333333333333333333333"
+            manifest["inputs"][4]["tree"] = "4444444444444444444444444444444444444444"
+            overlay = manifest["composition"]["overlay_witness"]
+            overlay["checker_revision"] = A2FF
+            overlay["welcome_successor_revision"] = WELCOME_REV
+            overlay["welcome_successor_tree"] = WELCOME_TREE
+            overlay["welcome_successor_blob"] = WELCOME_BLOB
+            overlay["command"] = (
+                f"python3 -B docs/handoff/check_091_overlay.py {ZERO40} {ONE40} --r4-inputs "
+                "--location-successor 3333333333333333333333333333333333333333 4444444444444444444444444444444444444444 "
+                f"--welcome-successor {WELCOME_REV} {WELCOME_TREE} {WELCOME_BLOB}"
+            )
+            return manifest
+
+        welcome_args = [
+            "--expected-template-location-input", "3333333333333333333333333333333333333333",
+            "--expected-template-location-tree", "4444444444444444444444444444444444444444",
+            "--expected-overlay-checker-revision", A2FF,
+            "--expected-welcome-successor-revision", WELCOME_REV,
+            "--expected-welcome-successor-tree", WELCOME_TREE,
+            "--expected-welcome-successor-blob", WELCOME_BLOB,
+        ]
+        result, report = run(welcome_bound_manifest(), tmp, "accepted-welcome-successor-binding", welcome_args)
+        expect("accepted-welcome-successor-pin-and-command-allowed", result.returncode == 0 and report.get("ok"), result.stdout + result.stderr)
+
+        invalid = welcome_bound_manifest()
+        invalid["composition"]["overlay_witness"]["command"] = invalid["composition"]["overlay_witness"]["command"].split(" --welcome-successor", 1)[0]
+        result, report = run(invalid, tmp, "missing-welcome-successor-command", welcome_args)
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("missing-welcome-successor-command-rejected", result.returncode == 1 and "overlay-witness" in failed, result.stdout + result.stderr)
+
+        invalid = welcome_bound_manifest()
+        invalid["composition"]["overlay_witness"]["welcome_successor_blob"] = "f" * 40
+        result, report = run(invalid, tmp, "wrong-welcome-successor-blob", welcome_args)
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("wrong-welcome-successor-blob-rejected", result.returncode == 1 and "overlay-witness" in failed, result.stdout + result.stderr)
+
+        invalid = welcome_bound_manifest()
+        del invalid["composition"]["overlay_witness"]["welcome_successor_revision"]
+        result, report = run(invalid, tmp, "missing-welcome-successor-fields", welcome_args)
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("missing-welcome-successor-fields-rejected", result.returncode == 1 and "overlay-witness" in failed, result.stdout + result.stderr)
+
         valid = valid_manifest()
         result, report = run(valid, tmp, "stale-usability-pin", ["--expected-usability-input", "3333333333333333333333333333333333333333"])
         failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
@@ -442,7 +492,7 @@ def main():
         expect("substituted-artifact-sha-rejected", result.returncode == 1 and "artifact-sha256-match" in failed, result.stdout + result.stderr)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("composition-manifest fixtures: 38 passed")
+    print("composition-manifest fixtures: 42 passed")
     return 0
 
 

@@ -120,6 +120,9 @@ def main():
     parser.add_argument("--expected-menu-hint-input", help="externally accepted exact menu-hint successor input revision")
     parser.add_argument("--expected-menu-hint-tree", help="externally accepted exact menu-hint successor input tree")
     parser.add_argument("--expected-overlay-checker-revision", help="externally reviewed exact successor-aware overlay checker revision")
+    parser.add_argument("--expected-welcome-successor-revision", help="independently Linux-reviewed exact Welcome successor commit")
+    parser.add_argument("--expected-welcome-successor-tree", help="independently Linux-reviewed exact Welcome successor tree")
+    parser.add_argument("--expected-welcome-successor-blob", help="independently Linux-reviewed exact Welcome welcome.rs blob")
     parser.add_argument("--expected-usability-r3", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.expected_usability_input and args.expected_usability_r3 and args.expected_usability_input.lower() != args.expected_usability_r3.lower():
@@ -165,6 +168,19 @@ def main():
         return 2
     if args.expected_overlay_checker_revision and HEX40.fullmatch(args.expected_overlay_checker_revision) is None:
         print("ERROR: --expected-overlay-checker-revision must be a full lowercase hexadecimal commit", file=sys.stderr)
+        return 2
+    args.expected_welcome_successor_revision = (args.expected_welcome_successor_revision or "").lower() or None
+    args.expected_welcome_successor_tree = (args.expected_welcome_successor_tree or "").lower() or None
+    args.expected_welcome_successor_blob = (args.expected_welcome_successor_blob or "").lower() or None
+    welcome_values = (args.expected_welcome_successor_revision, args.expected_welcome_successor_tree, args.expected_welcome_successor_blob)
+    if any(welcome_values) and not all(welcome_values):
+        print("ERROR: --expected-welcome-successor-revision, --expected-welcome-successor-tree and --expected-welcome-successor-blob must be supplied together", file=sys.stderr)
+        return 2
+    if any(value and HEX40.fullmatch(value) is None for value in welcome_values):
+        print("ERROR: expected Welcome successor commit/tree/blob values must be full lowercase hexadecimal object IDs", file=sys.stderr)
+        return 2
+    if args.expected_overlay_checker_revision == "a2ff112f7c7046b1724127734b4ec2ac06cb5518" and not all(welcome_values):
+        print("ERROR: successor-aware overlay a2ff112f requires all three independent --expected-welcome-successor pins", file=sys.stderr)
         return 2
     if not args.manifest.is_file():
         print("ERROR: manifest must be a file", file=sys.stderr)
@@ -408,9 +424,17 @@ def main():
                        or ("--menu-hints" in overlay_command
                            and args.expected_menu_hint_input in overlay_command
                            and args.expected_menu_hint_tree in overlay_command))
+                  and (not args.expected_welcome_successor_revision
+                       or (overlay.get("welcome_successor_revision") == args.expected_welcome_successor_revision
+                           and overlay.get("welcome_successor_tree") == args.expected_welcome_successor_tree
+                           and overlay.get("welcome_successor_blob") == args.expected_welcome_successor_blob
+                           and "--welcome-successor" in overlay_command
+                           and args.expected_welcome_successor_revision in overlay_command
+                           and args.expected_welcome_successor_tree in overlay_command
+                           and args.expected_welcome_successor_blob in overlay_command))
                   and substantive_evidence(overlay.get("evidence")))
     overlay_detail = ("composition records a passing externally reviewed successor-aware check_091_overlay.py --r4-inputs "
-                      "--location-successor witness (plus --device-memory/--menu-hints when externally pinned) for the exact candidate commit/tree; stale 23ca8cd4/c7baa239/459c0d22/6e0dcf74 witnesses are not admissible"
+                      "--location-successor witness (plus --device-memory/--menu-hints and structured exact --welcome-successor pins when externally pinned) for the exact candidate commit/tree; stale 23ca8cd4/c7baa239/459c0d22/6e0dcf74 witnesses are not admissible"
                       if location_successor else
                       "composition records a passing c7baa239 check_091_overlay.py --r4-inputs witness for the exact candidate commit/tree")
     ok &= add(checks, "overlay-witness", bool(overlay_ok), overlay_detail)

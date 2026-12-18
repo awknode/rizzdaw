@@ -211,6 +211,10 @@ def build_steps(args, output_dir):
                                     "--expected-menu-hint-tree", args.expected_menu_hint_tree])
         if args.expected_overlay_checker_revision:
             composition_cmd.extend(["--expected-overlay-checker-revision", args.expected_overlay_checker_revision])
+        if args.expected_welcome_successor_revision:
+            composition_cmd.extend(["--expected-welcome-successor-revision", args.expected_welcome_successor_revision,
+                                    "--expected-welcome-successor-tree", args.expected_welcome_successor_tree,
+                                    "--expected-welcome-successor-blob", args.expected_welcome_successor_blob])
         add("composition-manifest", composition_cmd)
         if args.source_root and args.expected_usability_input:
             source_cmd = [py, SCRIPT_DIR / "check_composition_source.py",
@@ -326,6 +330,18 @@ def verify(args):
             raise ValueError("--expected-overlay-checker-revision must be a full 40-character hexadecimal commit")
         if not args.composition_manifest:
             raise ValueError("--expected-overlay-checker-revision requires --composition-manifest")
+    args.expected_welcome_successor_revision = (args.expected_welcome_successor_revision or "").lower() or None
+    args.expected_welcome_successor_tree = (args.expected_welcome_successor_tree or "").lower() or None
+    args.expected_welcome_successor_blob = (args.expected_welcome_successor_blob or "").lower() or None
+    welcome_values = (args.expected_welcome_successor_revision, args.expected_welcome_successor_tree, args.expected_welcome_successor_blob)
+    if any(welcome_values) and not all(welcome_values):
+        raise ValueError("--expected-welcome-successor-revision, --expected-welcome-successor-tree and --expected-welcome-successor-blob must be supplied together")
+    if any(value and not REVISION_RE.fullmatch(value) for value in welcome_values):
+        raise ValueError("expected Welcome successor commit/tree/blob values must be full 40-character hexadecimal object IDs")
+    if all(welcome_values) and not args.composition_manifest:
+        raise ValueError("expected Welcome successor pins require --composition-manifest")
+    if args.expected_overlay_checker_revision == "a2ff112f7c7046b1724127734b4ec2ac06cb5518" and not all(welcome_values):
+        raise ValueError("successor-aware overlay a2ff112f requires all three independent --expected-welcome-successor pins")
     if args.require_complete:
         missing = []
         if not args.zip:
@@ -368,6 +384,12 @@ def verify(args):
             missing.append("--expected-menu-hint-tree")
         if not args.expected_overlay_checker_revision:
             missing.append("--expected-overlay-checker-revision")
+        if not args.expected_welcome_successor_revision:
+            missing.append("--expected-welcome-successor-revision")
+        if not args.expected_welcome_successor_tree:
+            missing.append("--expected-welcome-successor-tree")
+        if not args.expected_welcome_successor_blob:
+            missing.append("--expected-welcome-successor-blob")
         if missing:
             raise ValueError("--require-complete final acceptance requires: " + ", ".join(missing))
     requested_skip = set(args.skip or ())
@@ -455,6 +477,14 @@ def verify(args):
         "expected_usability_input": args.expected_usability_input.lower() if args.expected_usability_input else None,
         "expected_template_location_input": args.expected_template_location_input.lower() if args.expected_template_location_input else None,
         "expected_template_location_tree": args.expected_template_location_tree.lower() if args.expected_template_location_tree else None,
+        "expected_device_memory_input": args.expected_device_memory_input.lower() if args.expected_device_memory_input else None,
+        "expected_device_memory_tree": args.expected_device_memory_tree.lower() if args.expected_device_memory_tree else None,
+        "expected_menu_hint_input": args.expected_menu_hint_input.lower() if args.expected_menu_hint_input else None,
+        "expected_menu_hint_tree": args.expected_menu_hint_tree.lower() if args.expected_menu_hint_tree else None,
+        "expected_overlay_checker_revision": args.expected_overlay_checker_revision.lower() if args.expected_overlay_checker_revision else None,
+        "expected_welcome_successor_revision": args.expected_welcome_successor_revision,
+        "expected_welcome_successor_tree": args.expected_welcome_successor_tree,
+        "expected_welcome_successor_blob": args.expected_welcome_successor_blob,
         "complete_required": bool(args.require_complete),
         "incomplete_skipped_count": incomplete,
         "passed_count": len(passed),
@@ -518,6 +548,12 @@ def main():
                         help="externally accepted exact menu-hint successor input tree")
     parser.add_argument("--expected-overlay-checker-revision",
                         help="externally reviewed exact successor-aware overlay checker revision")
+    parser.add_argument("--expected-welcome-successor-revision",
+                        help="independently Linux-reviewed exact Welcome successor commit")
+    parser.add_argument("--expected-welcome-successor-tree",
+                        help="independently Linux-reviewed exact Welcome successor tree")
+    parser.add_argument("--expected-welcome-successor-blob",
+                        help="independently Linux-reviewed exact Welcome welcome.rs blob")
     parser.add_argument("--expected-usability-r3", help=argparse.SUPPRESS)
     parser.add_argument("--require-complete", action="store_true",
                         help="final acceptance mode: require every consolidated verification input and fail if any step is skipped")

@@ -63,6 +63,9 @@ python3 -B docs/handoff/check_composition_manifest.py \
   --expected-menu-hint-input 4c64746d148d4c53938509aa19226f5394ba756c \
   --expected-menu-hint-tree e442fe27362400b12a24d6fe49dea1a48f9453a9 \
   --expected-overlay-checker-revision a2ff112f7c7046b1724127734b4ec2ac06cb5518 \
+  --expected-welcome-successor-revision <REVIEWED_WELCOME_COMMIT> \
+  --expected-welcome-successor-tree <REVIEWED_WELCOME_TREE> \
+  --expected-welcome-successor-blob <REVIEWED_WELCOME_BLOB> \
   --json <OUT>/composition-manifest.json
 
 python3 -B docs/handoff/check_composition_source.py \
@@ -83,7 +86,7 @@ python3 -B <CHECK_091_OVERLAY_PY> \
   > <OUT>/overlay-witness.json
 ```
 
-`<CHECK_091_OVERLAY_PY>` is the successor-aware checker at exact revision `a2ff112f7c7046b1724127734b4ec2ac06cb5518` / tree `d82f2f405281bfd86d349be7a034ceb6bd344b83` from `task/091-team-handoff`. It supersedes stale `23ca8cd4`/`c7baa239`/`459c0d22`/`6e0dcf74` witnesses for final scope. Pin the same full checker revision in both the composition-manifest verification and consolidated final verification. The overlay invocation must retain `--r4-inputs`, `--location-successor`, `--device-memory` and `--menu-hints` exactly as written and must append the independent Linux-reviewed `--welcome-successor` commit/tree/blob pins. Historical `0b602fac` is ancestry only. The witness must report all required input ancestors true and zero mismatches for the exact final candidate; the final source must include the reviewed Welcome successor and match every resulting blob/mode. `check_composition_source.py` is a negative prefilter for confirmed defect shapes: it still rejects the exact `7d8cb2f9` unbounded shape and the `0419f27b`/`0b602fac` cap-only shape even if helper names change, but it does not reject a structurally different modal/reflowed/compact design merely because legacy `fn recovery_layout` or `pub fn view` helper names are absent. Physical viewport operability evidence remains authoritative.
+`<CHECK_091_OVERLAY_PY>` is the successor-aware checker at exact revision `a2ff112f7c7046b1724127734b4ec2ac06cb5518` / tree `d82f2f405281bfd86d349be7a034ceb6bd344b83` from `task/091-team-handoff`. It supersedes stale `23ca8cd4`/`c7baa239`/`459c0d22`/`6e0dcf74` witnesses for final scope. Pin the same full checker revision and the same three independent Welcome commit/tree/blob values in both the composition-manifest verification and consolidated final verification. The overlay invocation must retain `--r4-inputs`, `--location-successor`, `--device-memory` and `--menu-hints` exactly as written and must append the independent Linux-reviewed `--welcome-successor` commit/tree/blob pins. Historical `0b602fac` is ancestry only. The witness must report all required input ancestors true and zero mismatches for the exact final candidate; the final source must include the reviewed Welcome successor and match every resulting blob/mode. `check_composition_source.py` is a negative prefilter for confirmed defect shapes: it still rejects the exact `7d8cb2f9` unbounded shape and the `0419f27b`/`0b602fac` cap-only shape even if helper names change, but it does not reject a structurally different modal/reflowed/compact design merely because legacy `fn recovery_layout` or `pub fn view` helper names are absent. Physical viewport operability evidence remains authoritative.
 
 ## 4. Raw archive and deterministic repack
 
@@ -161,6 +164,9 @@ python3 -B docs/handoff/verify_release_candidate.py \
   --expected-menu-hint-input 4c64746d148d4c53938509aa19226f5394ba756c \
   --expected-menu-hint-tree e442fe27362400b12a24d6fe49dea1a48f9453a9 \
   --expected-overlay-checker-revision a2ff112f7c7046b1724127734b4ec2ac06cb5518 \
+  --expected-welcome-successor-revision <REVIEWED_WELCOME_COMMIT> \
+  --expected-welcome-successor-tree <REVIEWED_WELCOME_TREE> \
+  --expected-welcome-successor-blob <REVIEWED_WELCOME_BLOB> \
   --require-complete
 ```
 
