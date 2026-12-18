@@ -160,6 +160,60 @@ def logical_input_path(path: Path) -> str:
         return "<caller-supplied>"
 
 
+def plugin_version() -> str:
+    try:
+        lines = (ROOT / "Cargo.toml").read_text(encoding="utf-8").splitlines()
+    except OSError as error:
+        raise ValueError(f"cannot read plugin Cargo.toml: {error}") from error
+    in_package = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            in_package = stripped == "[package]"
+            continue
+        if in_package:
+            match = re.fullmatch(r'version\s*=\s*"([^"]+)"', stripped)
+            if match:
+                return match.group(1)
+    raise ValueError("plugin Cargo.toml does not declare a package version")
+
+
+def write_moduleinfo(staging: Path) -> Path:
+    version = plugin_version()
+    document = {
+        "Name": "Forge",
+        "Version": version,
+        "Factory Info": {
+            "Vendor": "RizzDAW",
+            "URL": "https://github.com/mojomast/rizzdaw",
+            "E-Mail": "",
+            "Flags": {
+                "Unicode": True,
+                "Classes Discardable": False,
+                "Component Non Discardable": False,
+            },
+        },
+        "Classes": [
+            {
+                "CID": CLASS_ID.upper(),
+                "Category": "Audio Module Class",
+                "Name": "Forge",
+                "Vendor": "RizzDAW",
+                "Version": version,
+                "SDKVersion": "VST 3.8.0",
+                "Sub Categories": ["Instrument", "Synth"],
+                "Class Flags": 0,
+                "Cardinality": 2147483647,
+                "Snapshots": [],
+            }
+        ],
+    }
+    destination = staging / "Forge.vst3/Contents/Resources/moduleinfo.json"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return destination
+
+
 def archive_mode(path: Path, directory: bool = False) -> int:
     if directory or path.name in MODULE_NAMES.values():
         return 0o755
@@ -523,6 +577,7 @@ def main() -> int:
         try:
             for platform, path in supplied.items():
                 modules[platform] = copy_module(staging, path.resolve(), platform)
+            moduleinfo = write_moduleinfo(staging)
         except ValueError as error:
             print(f"package validation failed: {error}", file=sys.stderr)
             return 2
@@ -577,6 +632,10 @@ def main() -> int:
             "source_date_epoch": epoch,
             "source_date_utc": iso_utc(epoch),
             "modules": modules,
+            "module_info": {
+                "file": "Forge.vst3/Contents/Resources/moduleinfo.json",
+                "sha256": sha256(moduleinfo),
+            },
             "third_party_notices": {
                 "file": "THIRD_PARTY_LICENSES.md",
                 "sha256": sha256(notices),

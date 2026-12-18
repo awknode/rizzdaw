@@ -235,6 +235,9 @@ Implemented and covered by the embedded host harness:
 - actual built `.so` loading through `GetPluginFactory`;
 - crash-isolated native-host scan identifying one stereo instrument class;
 - actual bundle rendering through RizzDAW's native VST3 instrument host;
+- deterministic distributable bundle staging with canonical
+  `Contents/Resources/moduleinfo.json` matching the Unicode-aware factory
+  metadata;
 - genuine Forge DSP output, not a placeholder oscillator;
 - sample-accurate note-on/off conversion, velocity, distinct note-ID overlap,
   release tails, sustain, all-notes-off release and all-sound-off panic behavior;

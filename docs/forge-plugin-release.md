@@ -9,7 +9,8 @@ it is not itself compatibility evidence.
 A candidate directory contains:
 
 - `Forge.vst3/` with platform modules in the canonical VST3 architecture
-  directories;
+  directories and `Contents/Resources/moduleinfo.json` matching the plug-in's
+  Unicode-aware factory metadata;
 - `LICENSE-APACHE` and `LICENSE-MIT` for Forge/RizzDAW;
 - `THIRD_PARTY_LICENSES.md` generated with `cargo-about` or an equivalent
   reviewed license inventory;

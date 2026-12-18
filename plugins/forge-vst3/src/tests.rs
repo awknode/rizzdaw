@@ -4989,6 +4989,10 @@ fn package_output_is_repeatable_and_uses_logical_provenance() {
             std::fs::read(output_root.join("Forge-vst3.zip")).unwrap(),
             std::fs::read(output_root.join("Forge-vst3.tar.gz")).unwrap(),
             std::fs::read(output_root.join("staging/manifest.json")).unwrap(),
+            std::fs::read(
+                output_root.join("staging/Forge.vst3/Contents/Resources/moduleinfo.json"),
+            )
+            .unwrap(),
         ];
         assert!(output_root.join("validation-evidence.json").is_file());
         if let Some(previous) = &first {
@@ -4998,8 +5002,29 @@ fn package_output_is_repeatable_and_uses_logical_provenance() {
         }
     }
 
-    let manifest = String::from_utf8(first.unwrap()[2].clone()).unwrap();
+    let first = first.unwrap();
+    let moduleinfo: serde_json::Value = serde_json::from_slice(&first[3]).unwrap();
+    assert_eq!(moduleinfo["Name"], "Forge");
+    assert_eq!(moduleinfo["Version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(moduleinfo["Factory Info"]["Vendor"], "RizzDAW");
+    assert_eq!(moduleinfo["Factory Info"]["Flags"]["Unicode"], true);
+    assert_eq!(
+        moduleinfo["Classes"][0]["CID"],
+        "52495A5A464F52474553594E00000001"
+    );
+    assert_eq!(
+        moduleinfo["Classes"][0]["Version"],
+        env!("CARGO_PKG_VERSION")
+    );
+    assert_eq!(moduleinfo["Classes"][0]["SDKVersion"], "VST 3.8.0");
+    assert_eq!(
+        moduleinfo["Classes"][0]["Sub Categories"],
+        serde_json::json!(["Instrument", "Synth"])
+    );
+    assert_eq!(moduleinfo["Classes"][0]["Cardinality"], i32::MAX);
+    let manifest = String::from_utf8(first[2].clone()).unwrap();
     assert!(manifest.contains("\"format_version\": 2"));
+    assert!(manifest.contains("\"module_info\""));
     assert!(!manifest.contains("report_sha256"));
     assert!(!manifest.contains(root.to_string_lossy().as_ref()));
     assert!(!manifest.contains("/home/"));
