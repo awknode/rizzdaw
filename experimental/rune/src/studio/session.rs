@@ -335,6 +335,15 @@ fn dialog_directory(new: bool, session_parent: Option<&Path>) -> PathBuf {
 
 pub fn save_dialog(s: &mut Studio, tx: &mut Tx, new: bool) {
     super::link::before_chooser(s);
+    if new {
+        // A first-launch musician has no project home yet, and Rune's Windows
+        // file dialog silently falls back to the last-used folder when its
+        // SetFolder target does not exist — which is how new projects ended
+        // up inside the install tree. The home must exist before the dialog
+        // opens. Failure is not fatal: the dialog degrades to the MRU folder,
+        // exactly as before this correction.
+        let _ = std::fs::create_dir_all(crate::projects_dir());
+    }
     let options = FileDialogOptions {
         title: if new {
             "New project"
