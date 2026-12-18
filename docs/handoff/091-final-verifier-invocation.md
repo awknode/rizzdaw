@@ -31,7 +31,19 @@ python3 -B docs/handoff/check_template_location_successor.py \
 
 Required physical rows are real Ctrl+N from Welcome with absent/existing/obstructed project home, install-pointed MRU, cancel/no writes to install, sibling project/take location, ordinary Save As, retained in-place-save regression, non-overlapping bounded Welcome refusal layout at 1280x800 and 1024x640 logical, and clean Studio footer refusal layout.
 
-## 2. Source composition and overlay witness
+## 2. Welcome recovery/bottom-strip successor evidence
+
+Run against the structured producer/QA evidence for the corrective successor over rejected `7d8cb2f9`:
+
+```bash
+python3 -B docs/handoff/check_welcome_recovery_successor.py \
+  <WELCOME_RECOVERY_SUCCESSOR_EVIDENCE_JSON> \
+  --json <OUT>/welcome-recovery-successor.json
+```
+
+Required coverage is the exact 20-row physical matrix from PR #2 comment `7853267005`: 1024x640 logical at in-app 100%/125%/150% with 1 and 4+ rows, with and without notice; 1280x800 at 100%/125% with 1 and 4+ rows, with and without notice. Every row must show no overlap and visible Recover/dismiss actions; every 4+ row must prove reachability. Geometry regression coverage must include `recovery_card_never_crosses_bottom_strip` across the required counts, notice states, compact heights and scales. At least one runtime row must click `Recover` and prove newest-autosave restore while leaving the original unchanged.
+
+## 3. Source composition and overlay witness
 
 ```bash
 python3 -B docs/handoff/check_composition_manifest.py \
@@ -69,7 +81,7 @@ python3 -B <CHECK_091_OVERLAY_PY> \
 
 `<CHECK_091_OVERLAY_PY>` currently starts from exact `23ca8cd44ab9edddb1097e459dcffd70b8cd0532` / tree `475f8840e48f8d8b784b0d962c97d470b912bee7`, but that revision predates accepted successor `8cd1af70` and rejects its narrow extra `art.rs`/`session.rs` deltas. Linux must publish a successor-aware overlay revision that explicitly admits the reviewed `a7659e78 -> 8cd1af70` four-file delta while retaining all prior input/ancestor controls; the final invocation must pin that newer exact revision/tree once published. Historical `c7baa239` does not cover the location-successor effect, `459c0d22` does not bind both afternoon respin surfaces, and `6e0dcf74` does not bind menu-hints. Current final scope binds menu-hint input `4c64746d148d4c53938509aa19226f5394ba756c` / tree `e442fe27362400b12a24d6fe49dea1a48f9453a9` unless the owner accepts a later successor reflected in a newer overlay. Do not use rejected device-memory `8c81d2f6` or `c598ce86` as a final input: in exact `23ca8cd4` `8c81d2f6` is diagnostic-only and always fails admission, and `c598ce86` is non-admissible for the confirmed no-memory/name-only/clippy defects. The scoped-accepted device-memory input is `36107ba33b7e951001ed7ed9beaadc98f4b5d6d3` / tree `b2fc5196e8254eb93bf22278658a84febe1ee598`, but the overlay must still be refreshed to model its explicit manual `session.rs`/`settings.rs` union before final use. `check_composition_source.py` rejects the known `c598ce86` defect shapes without mandating one exact implementation shape: no-memory Retry must not fall through to silent `None` semantics, plain-default classification must not omit `device_name`, and name-only memory must not hit an ID-only early return before valid-name re-anchoring. When usability R4 and the template successor are combined, it also requires notice-aware recovery-layout geometry, rejects the hard compact-column lower bound that exact-artifact QA showed colliding with the bottom strip in `8acc39c5`, and rejects the exact `7d8cb2f9` recovery-card defect shape where the card height is purely content-derived and detached from `strip_y`. Exact candidate `7d8cb2f9` is rejected before packaging/final acceptance; do not package it or consume transfer slots. The witness must report all required input ancestors true and zero mismatches for the corrective successor only.
 
-## 3. Raw archive and deterministic repack
+## 4. Raw archive and deterministic repack
 
 Before extraction, validate raw archive member names and payload identity through the consolidated verifier below. For the producer/repack comparison:
 
@@ -81,7 +93,7 @@ cmp <FINAL_ZIP> <OUT>/repack.zip
 
 Acceptance requires byte-for-byte equality. `scripts/zip_package.py` must be the exact source-controlled producer revision recorded in the composition manifest; do not use manual `Compress-Archive`. RE's exact R4 probe found Python's host-dependent ZIP `create_system` metadata is the sole Linux/Windows repack difference; see `docs/evidence/091-r4-repack-portability-probe.json` and integrator-owned hardening request `docs/changes/CR-draft-zip-portable-repack.md`. Do not waive final `cmp`; either run producer/repack on matching supported hosts or apply the reviewed portability hardening before cross-host comparison.
 
-## 4. Exact artifact transfer evidence
+## 5. Exact artifact transfer evidence
 
 Use the fully pinned recipient-bound checker; substitute the final artifact identity and actual receiver/witness values:
 
@@ -115,7 +127,7 @@ python3 -B docs/handoff/check_private_receipt.py <PRIVATE_RECEIPT_JSON> \
   --require-complete
 ```
 
-## 5. Consolidated final artifact verification
+## 6. Consolidated final artifact verification
 
 Use Python 3.12+ because smoke/compatibility execute packaged CLIs:
 
@@ -149,7 +161,7 @@ python3 -B docs/handoff/verify_release_candidate.py \
 
 Acceptance requires `verify_release_candidate: passed` with zero failed and zero incomplete skipped steps. This covers archive integrity/layout, manifests/checksums, notices, version/assets/README provenance, dependency inventories, composition manifest/source validation, smoke, compatibility and upgrade/rollback. It does not close native Windows interactive, physical hardware, real-GPU, signing or owner authorization gates.
 
-## 6. Remaining native/interactive combined-gate rows
+## 7. Remaining native/interactive combined-gate rows
 
 Windows QA/integrator must separately execute on the exact final artifact/source:
 
