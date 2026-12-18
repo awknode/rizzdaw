@@ -404,6 +404,42 @@ fn scalar_control_preserves_discrete_types_and_entry_text() {
 }
 
 #[test]
+fn live_route_feedback_uses_current_patch_and_depth_override() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    d.route(
+        2,
+        Some(json!({"slot":2,"source":"env1","dest":"osc1.pos","depth":-0.25})),
+    )
+    .unwrap();
+    d.route(
+        1,
+        Some(json!({"slot":1,"source":"lfo1","via":"wheel","dest":"osc1.pos","depth":0.5})),
+    )
+    .unwrap();
+
+    let rows = d.routes_to("osc1.pos");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].slot, 1);
+    assert_eq!(rows[0].source, "lfo1");
+    assert_eq!(rows[0].via, Some("wheel"));
+    assert_eq!(rows[0].depth, 0.5);
+    assert!(!rows[0].depth_overridden);
+    assert_eq!(rows[1].slot, 2);
+    assert!(d.routes_to("filter1.cutoff").is_empty());
+
+    d.set_plain("matrix.1.depth", -0.75).unwrap();
+    let rows = d.routes_to("osc1.pos");
+    assert_eq!(rows[0].base_depth, 0.5);
+    assert_eq!(rows[0].depth, -0.75);
+    assert!(rows[0].depth_overridden);
+
+    d.route(1, None).unwrap();
+    let rows = d.routes_to("osc1.pos");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].slot, 2);
+}
+
+#[test]
 fn scalar_snapshot_is_scalar_scoped_and_revision_checked() {
     let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
     let revision = d.edit_revision();

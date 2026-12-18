@@ -452,17 +452,20 @@ fn preset_enter_pressed(ui: &Ui) -> bool {
 
 fn destination_feedback(ui: &mut Ui, draft: &Draft, key: &str) {
     let sources: Vec<String> = draft
-        .routes()
+        .routes_to(key)
         .iter()
-        .filter(|route| route["dest"] == key)
         .map(|route| {
-            let source = route["source"].as_str().unwrap_or("unknown");
-            let via = route["via"].as_str().unwrap_or("");
-            let depth = route["depth"].as_f64().unwrap_or_default();
-            if via.is_empty() {
-                format!("{source} depth {depth:.2}")
+            let source = route.source;
+            let via = route.via.unwrap_or("");
+            let depth = if route.depth_overridden {
+                format!("{:.2} (base {:.2})", route.depth, route.base_depth)
             } else {
-                format!("{source} via {via} depth {depth:.2}")
+                format!("{:.2}", route.depth)
+            };
+            if via.is_empty() {
+                format!("{source} depth {depth}")
+            } else {
+                format!("{source} via {via} depth {depth}")
             }
         })
         .collect();
