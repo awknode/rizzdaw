@@ -18,16 +18,22 @@ def expect(name, condition):
 
 def main():
     cases = [
-        ("direct-offer-open", "s.request(Transition::Open(offer.checkpoint.clone()), tx);", True),
-        ("assigned-offer-open", "let path = offer.checkpoint.clone(); s.request(Transition::Open(path.clone()), tx);", True),
+        ("direct-offer-checkpoint-open", "s.request(Transition::Open(offer.checkpoint.clone()), tx);", True),
+        ("assigned-offer-checkpoint-open", "let path = offer.checkpoint.clone(); s.request(Transition::Open(path.clone()), tx);", True),
         ("candidate-open", "let selected = recent_candidate(&paths)?; s.request(Transition::Open(selected), tx);", True),
         ("if-let-candidate-open", "if let Some(path) = recent_candidate(&paths) { s.request(Transition::Open(path), tx); }", True),
-        ("if-let-first-offer-open", "let offers = recent_offers(&paths); if let Some(path) = offers.first() { s.request(Transition::Open(path.clone()), tx); }", True),
+        ("multiline-candidate-open", "let path = recent_candidate(\n    &paths,\n)?;\ns.request(Transition::Open(path.clone()), tx);", True),
+        ("first-offer-checkpoint-open", "if let Some(offer) = offers.first() { s.request(Transition::Open(offer.checkpoint.clone()), tx); }", True),
+        ("mapped-first-offer-open", "if let Some(path) = offers.first().map(|offer| offer.checkpoint.clone()) { s.request(Transition::Open(path.clone()), tx); }", True),
         ("unused-discovery-reference", "let offers = recent_offers(&paths); s.request(Transition::Open(path.clone()), tx);", False),
+        ("offer-source-open", "let offers = recent_offers(&paths); s.request(Transition::Open(offer.source.clone()), tx);", False),
+        ("unrelated-selected-name", "let offers = recent_offers(&paths); s.request(Transition::Open(selected_original), tx);", False),
+        ("offer-object-open", "if let Some(offer) = offers.first() { s.request(Transition::Open(offer.source.clone()), tx); }", False),
+        ("existence-check-open", "let has_recovery = !recent_offers(&paths).is_empty(); s.request(Transition::Open(has_recovery), tx);", False),
     ]
     for name, source, expected in cases:
         expect(name, module.opens_selected_checkpoint(source) is expected)
-    print("composition-source helper fixtures: 6 passed")
+    print("composition-source helper fixtures: 12 passed")
     return 0
 
 

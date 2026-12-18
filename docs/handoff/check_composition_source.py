@@ -64,23 +64,20 @@ def method_region(source, marker):
 def opens_selected_checkpoint(content):
     if content is None:
         return False
-    if re.search(r"Transition::Open\s*\([^)]*(?:checkpoint|candidate|offer|selected)", content, re.DOTALL):
+    if re.search(r"Transition::Open\s*\([^)]*(?:\.checkpoint|recent_candidate)", content, re.DOTALL):
         return True
     bindings = re.findall(
-        r"(?:let\s+(?:mut\s+)?|if\s+let\s+Some\(\s*)([A-Za-z_][A-Za-z0-9_]*)\s*\)?\s*=\s*([^;\n]+)",
+        r"(?:let\s+(?:mut\s+)?|if\s+let\s+Some\(\s*)([A-Za-z_][A-Za-z0-9_]*)\s*\)?\s*=\s*([^;]+?)(?:;|\{)",
         content,
+        re.DOTALL,
     )
-    producer_vars = {
+    checkpoint_path_vars = {
         name for name, rhs in bindings
-        if "recent_offers" in rhs or "recent_candidate" in rhs or ".checkpoint" in rhs
+        if "recent_candidate" in rhs or ".checkpoint" in rhs
     }
-    selected_vars = set(producer_vars)
-    for name, rhs in bindings:
-        if any(re.search(r"\b" + re.escape(producer) + r"\b", rhs) for producer in producer_vars):
-            selected_vars.add(name)
     return any(
         re.search(r"Transition::Open\s*\([^)]*\b" + re.escape(name) + r"\b", content, re.DOTALL)
-        for name in selected_vars
+        for name in checkpoint_path_vars
     )
 
 
