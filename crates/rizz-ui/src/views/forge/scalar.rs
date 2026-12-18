@@ -132,7 +132,7 @@ pub fn scalar_slider(
     let mut x = control.normalized();
     let previous_width = ui.spacing().slider_width;
     let available = ui.available_width();
-    let compact = available < 340.;
+    let compact = available < 280.;
     let rail_width = if compact {
         (available - 96.).clamp(64., 160.)
     } else {

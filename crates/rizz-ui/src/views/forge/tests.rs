@@ -429,6 +429,43 @@ fn instrument_overview_connects_oscillator_filter_envelope_and_keyboard() {
 }
 
 #[test]
+fn instrument_columns_keep_scalar_captions_visible_at_narrow_width() {
+    let waveform = [0., 1., -1., 0.];
+    let mut h = Harness::builder()
+        .with_size(vec2(1040., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        waveform: &waveform,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), fixture()),
+        );
+    h.run_steps(4);
+    for caption in [
+        "Position",
+        "Level",
+        "Cutoff",
+        "Resonance",
+        "Attack",
+        "Decay",
+        "Sustain",
+        "Release",
+    ] {
+        assert!(
+            h.query_all_by_label(caption).count() > 0,
+            "missing visible caption {caption}"
+        );
+    }
+}
+
+#[test]
 fn instrument_overview_keyboard_step_is_width_independent() {
     for width in [440., 1120.] {
         let waveform = [0., 1., -1., 0.];
