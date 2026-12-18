@@ -101,6 +101,7 @@ def main():
     parser.add_argument("--parity-report", type=Path)
     parser.add_argument("--output-json", type=Path)
     parser.add_argument("--package-report-output", type=Path, help="optional persistent copy of the check_forge_package JSON report")
+    parser.add_argument("--sender-provenance-inputs", action="store_true", help="package with the sender coordination convention: module outside the plugin root and parity report at target/forge-parity-report.json")
     parser.add_argument("--work-dir", type=Path, help="temporary parent directory; default is system temp")
     args = parser.parse_args()
 
@@ -160,6 +161,7 @@ def main():
     modules = {}
     artifacts = {}
     checks = {}
+    package_input_mode = None
     temp_parent = args.work_dir.resolve() if args.work_dir else None
     if temp_parent:
         temp_parent.mkdir(parents=True, exist_ok=True)
@@ -193,10 +195,21 @@ def main():
 
         if modules and not any(build["exit_code"] != 0 for build in commands):
             module = Path(modules["primary"]["path"])
+            package_module = module
+            package_report_input = parity_report
+            package_input_mode = "canonical"
+            if args.sender_provenance_inputs:
+                package_input_mode = "sender-logical-provenance"
+                package_module = tmp_path / "sender-module.so"
+                shutil.copy2(module, package_module)
+                if parity_report:
+                    package_report_input = primary / "plugins" / "forge-vst3" / "target" / "forge-parity-report.json"
+                    package_report_input.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(parity_report, package_report_input)
             package_results = []
             package_dirs = [tmp_path / "package-a", tmp_path / "package-b"]
             for output_dir in package_dirs:
-                result = package_once(primary / "plugins" / "forge-vst3", module, parity_report, output_dir)
+                result = package_once(primary / "plugins" / "forge-vst3", package_module, package_report_input, output_dir)
                 package_results.append(result)
                 commands.append(result)
                 if result["exit_code"] != 0:
@@ -227,6 +240,25 @@ def main():
                             "bytes": len(module_payload),
                             "sha256": hashlib.sha256(module_payload).hexdigest(),
                         }
+
+                if args.sender_provenance_inputs and zip_path.is_file():
+                    try:
+                        manifest_payload = json.loads(zip_member_bytes(zip_path, "manifest.json"))
+                        evidence_payload = json.loads((package_dirs[0] / "validation-evidence.json").read_text(encoding="utf-8"))
+                        provenance = {
+                            "module_source": manifest_payload.get("modules", {}).get("linux", {}).get("source"),
+                            "report_path": evidence_payload.get("report_path"),
+                        }
+                        artifacts["package_input_provenance"] = provenance
+                        checks["sender_provenance_inputs"] = provenance == {
+                            "module_source": "<caller-supplied>",
+                            "report_path": "target/forge-parity-report.json",
+                        }
+                        if not checks["sender_provenance_inputs"]:
+                            errors.append(f"sender provenance inputs were not preserved: {provenance}")
+                    except (OSError, ValueError, json.JSONDecodeError, zipfile.BadZipFile) as error:
+                        checks["sender_provenance_inputs"] = False
+                        errors.append(f"cannot validate sender provenance inputs: {error}")
 
                 archive_report = tmp_path / "archive-report.json"
                 archive = run([sys.executable, "-B", str(SCRIPT_DIR / "check_archive_integrity.py"), str(zip_path), "--json", str(archive_report)], SCRIPT_DIR, timeout=60)
@@ -303,6 +335,7 @@ def main():
             "forge_worktree": str(primary),
             "compare_worktree": str(secondary) if secondary else None,
             "validation_report": report_metadata or None,
+            "package_input_mode": package_input_mode,
             "commands": [strip_private(command) for command in commands],
             "modules": modules,
             "artifacts": artifacts,
