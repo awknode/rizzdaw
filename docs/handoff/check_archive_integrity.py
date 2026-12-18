@@ -11,6 +11,7 @@ import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import re
+import struct
 import sys
 import zipfile
 import zlib
@@ -35,6 +36,32 @@ def add(checks, code, passed, detail):
     checks.append({"code": code, "detail": detail, "status": "passed" if passed else "failed"})
     return passed
 
+
+
+def raw_central_entries(path):
+    """Return raw central-directory names before zipfile platform normalization."""
+    with zipfile.ZipFile(path) as archive:
+        expected = len(archive.infolist())
+        start_dir = archive.start_dir
+    entries = []
+    with open(path, "rb") as handle:
+        handle.seek(start_dir)
+        for _ in range(expected):
+            header = handle.read(46)
+            if len(header) != 46 or header[:4] != b"PK\x01\x02":
+                raise ValueError("central directory does not match ZIP entry metadata")
+            flags = struct.unpack_from("<H", header, 8)[0]
+            name_len, extra_len, comment_len = struct.unpack_from("<HHH", header, 28)
+            raw_name = handle.read(name_len)
+            if len(raw_name) != name_len:
+                raise ValueError("truncated central-directory file name")
+            handle.seek(extra_len + comment_len, 1)
+            encoding = "utf-8" if flags & 0x800 else "cp437"
+            entries.append({
+                "raw_name": raw_name,
+                "name": raw_name.decode(encoding, errors="replace"),
+            })
+    return entries
 
 def unsafe_path(name):
     if "\\" in name:
@@ -73,6 +100,8 @@ def main():
     ok = True
     actual_hash = sha256_file(args.zip)
     entries = []
+    raw_entries = []
+    raw_error = None
     testzip_result = None
     crc_error = None
     zip_error = None
@@ -88,15 +117,22 @@ def main():
 
     ok &= add(checks, "zip-readable", zip_error is None, "ZIP central directory is readable" if zip_error is None else f"ZIP is not readable: {zip_error}")
     if zip_error is None:
+        try:
+            raw_entries = raw_central_entries(args.zip)
+        except (OSError, ValueError, zipfile.BadZipFile) as exc:
+            raw_error = str(exc)
+        raw_ok = raw_error is None and len(raw_entries) == len(entries)
+        detail = "raw central-directory names are parseable before platform normalization" if raw_ok else f"raw central-directory parse failed: {raw_error or 'entry count mismatch'}"
+        ok &= add(checks, "raw-central-directory", raw_ok, detail)
         nonempty = bool(entries)
         ok &= add(checks, "central-directory-nonempty", nonempty, f"{len(entries)} central-directory entries" if nonempty else "ZIP has no entries")
         unsafe = []
-        for info in entries:
-            reason = unsafe_path(info.filename)
+        for entry in raw_entries:
+            reason = unsafe_path(entry["name"])
             if reason:
-                unsafe.append(f"{info.filename} ({reason})")
-        ok &= add(checks, "portable-safe-entry-paths", not unsafe, "all entry paths are portable relative paths" if not unsafe else "unsafe/non-portable entries: " + "; ".join(unsafe[:20]))
-        name_counts = Counter(info.filename for info in entries)
+                unsafe.append(f"{entry['name']} ({reason})")
+        ok &= add(checks, "portable-safe-entry-paths", not unsafe, "all raw entry paths are portable relative paths" if not unsafe else "unsafe/non-portable raw entries: " + "; ".join(unsafe[:20]))
+        name_counts = Counter(entry["name"] for entry in raw_entries)
         duplicates = sorted(name for name, count in name_counts.items() if count > 1)
         ok &= add(checks, "no-duplicate-exact-names", not duplicates, "no duplicate exact central-directory names" if not duplicates else "duplicate exact names: " + "; ".join(duplicates[:20]))
         crc_ok = testzip_result is None and crc_error is None
