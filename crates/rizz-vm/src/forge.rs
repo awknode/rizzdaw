@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 pub mod analysis;
 pub mod control;
 pub mod editor;
+pub mod embedding;
 pub mod modulation;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -131,6 +132,90 @@ pub enum Action {
     Cancel,
 }
 
+/// Maximum serialized canonical patch payload accepted for one preview copy.
+/// Serialization is a bounded control/UI-thread operation; preview bytes must
+/// never be read or allocated from the audio callback.
+pub const DRAFT_PREVIEW_SERIALIZED_LIMIT: usize = 64 * 1024;
+
+/// Borrowed canonical patch at one local draft mutation revision.
+///
+/// This is the host-neutral unit for optional live audition: scalar,
+/// structural, preset and cancel edits all converge on the same validated
+/// patch representation. It is not an audio parameter stream, a host document
+/// revision or permission to publish. Hosts own document isolation, Undo,
+/// threading, compilation and any real-time-safe plan or processor swap.
+///
+/// A host may poll this once per frame. When the revision differs from the
+/// last mirrored revision, clone or serialize the patch off the audio thread
+/// and compile the newest revision; stale worker results must be dropped. Use
+/// exact target/revision equality rather than numeric ordering because the
+/// local revision wraps. The counter resets for every editor session, so a
+/// host that outlives one session must include its own session generation in
+/// worker identity or drop all pending preview work when the session changes.
+/// Cancel is an ordinary revision carrying the opening patch. External
+/// document or automation changes invalidate the editor and must win over
+/// both preview publication and cancellation.
+#[derive(Clone, Copy, Debug)]
+pub struct DraftPreview<'a> {
+    target: Target,
+    edit_revision: u64,
+    patch: &'a Value,
+}
+
+struct LimitedPatchWriter<'a> {
+    out: &'a mut Vec<u8>,
+    remaining: usize,
+}
+
+impl std::io::Write for LimitedPatchWriter<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if buf.len() > self.remaining {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                format!(
+                    "Forge preview patch exceeds {} bytes",
+                    DRAFT_PREVIEW_SERIALIZED_LIMIT
+                ),
+            ));
+        }
+        self.out.extend_from_slice(buf);
+        self.remaining -= buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> DraftPreview<'a> {
+    pub fn target(&self) -> Target {
+        self.target
+    }
+
+    pub fn edit_revision(&self) -> u64 {
+        self.edit_revision
+    }
+
+    pub fn patch(&self) -> &'a Value {
+        self.patch
+    }
+
+    /// Serialize the canonical patch with a hard 64 KiB output cap for a
+    /// control-thread preview worker. The returned bytes are owned immutable
+    /// snapshot data; they are not an audio-thread object or parameter stream.
+    pub fn to_bounded_json(&self) -> Result<Vec<u8>, String> {
+        let mut out = Vec::new();
+        let mut writer = LimitedPatchWriter {
+            out: &mut out,
+            remaining: DRAFT_PREVIEW_SERIALIZED_LIMIT,
+        };
+        serde_json::to_writer(&mut writer, self.patch)
+            .map_err(|e| format!("Serialize Forge preview patch: {e}"))?;
+        Ok(out)
+    }
+}
+
 pub struct Draft {
     target: Target,
     original: Value,
@@ -216,6 +301,15 @@ impl Draft {
     /// host document revision and does not replace SlotEditor validation.
     pub fn edit_revision(&self) -> u64 {
         self.edit_revision
+    }
+    /// Borrow the current canonical patch and local revision for host-owned
+    /// audition mirroring. See [`DraftPreview`] for the publication boundary.
+    pub fn preview(&self) -> DraftPreview<'_> {
+        DraftPreview {
+            target: self.target,
+            edit_revision: self.edit_revision,
+            patch: &self.current,
+        }
     }
     fn bumped(&mut self) {
         self.edit_revision = self.edit_revision.wrapping_add(1);
