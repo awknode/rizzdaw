@@ -83,7 +83,7 @@ candidate, regenerate the report and package at the exact candidate commit.
 
 ## Current development-machine performance baseline
 
-These measurements come from the exact `fcefba49` Linux release parity report.
+These measurements come from the exact `084d5dba` Linux release parity report.
 They execute the compiled VST3 ABI at 48 kHz in 1024-frame blocks, use the
 minimum process time of three repetitions after 64 warmup frames, and express
 realtime CPU as process time divided by rendered audio duration. They are a
@@ -92,18 +92,18 @@ guarantee.
 
 | Factory preset | 1 voice | 8 voices | 16 voices | 32 voices |
 | --- | ---: | ---: | ---: | ---: |
-| Wobble 1/8T | 1.57% | 5.57% | 10.16% | 19.49% |
-| Rubber Boot | 1.69% | 6.53% | 12.12% | 23.45% |
-| Dry Clutch | 1.65% | 6.37% | 11.93% | 22.99% |
-| Cloud Map | 2.14% | 10.35% | 19.81% | 38.43% |
-| Green Marble | 1.60% | 6.13% | 11.36% | 21.70% |
-| Onramp | 2.10% | 10.28% | 19.72% | 38.69% |
-| Bubble Jet | 1.67% | 6.52% | 12.09% | 23.17% |
-| Flash Flood | 2.09% | 6.79% | 12.28% | 23.29% |
+| Wobble 1/8T | 1.59% | 5.67% | 10.30% | 19.68% |
+| Rubber Boot | 1.68% | 6.60% | 12.21% | 23.60% |
+| Dry Clutch | 1.64% | 6.40% | 11.92% | 23.73% |
+| Cloud Map | 2.19% | 10.43% | 19.90% | 38.60% |
+| Green Marble | 1.63% | 6.21% | 11.42% | 21.78% |
+| Onramp | 2.11% | 10.40% | 19.83% | 38.94% |
+| Bubble Jet | 1.71% | 6.53% | 12.03% | 23.86% |
+| Flash Flood | 2.08% | 6.82% | 12.31% | 23.27% |
 
 The same report's adapter/shared comparison measured median adapter overhead
-of 73.16 ns/sample (plugin minimum 678,605 ns versus shared Forge minimum
-527,874 ns for a 2048-frame block). These rows must be regenerated at the
+of 77.20 ns/sample (plugin minimum 676,668 ns versus shared Forge minimum
+535,275 ns for a 2048-frame block). These rows must be regenerated at the
 exact release-candidate commit and on target machines before release approval.
 
 ## Required release gates
@@ -188,7 +188,10 @@ closed:
   shell intentionally does not capture platform keyboard/button input or assign
   itself focus because VST3 editor input must remain host-mediated; physical
   REAPER input did not reach the minimal shell through host `IPlugView`
-  callbacks, so real-host interactive editor input, simultaneous visual
+  callbacks. Supplemental REAPER 7.86 Linux probes that enabled the documented
+  `want_all_kb` keyboard-routing setting and separately sent an explicit
+  XEmbed `XEMBED_REQUEST_FOCUS` client message also produced no parameter
+  movement, so real-host interactive editor input, simultaneous visual
   gestures and editor-gesture versus host-automation cancellation remain
   unevidenced even though the adapter-level race probes are covered in-process.
 - Factory-program automation exposure is withdrawn: direct/manual program
