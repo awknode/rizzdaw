@@ -38,38 +38,66 @@ impl HeadlessScalarAdapter {
         }
     }
 
-    fn begin_transaction(&self, key: &str, index: usize) -> Option<SharedScalarGesture> {
-        let control = self.channel.control.lock().ok()?;
-        let mut patch: serde_json::Value = serde_json::from_str(&control.patch_json).ok()?;
-        if !patch.get("set").is_some_and(|set| set.is_object()) {
-            patch["set"] = serde_json::json!({});
-        }
-        let set = patch.get_mut("set")?.as_object_mut()?;
-        for scalar in 0..7 {
-            let value = f64::from_bits(control.current_params.values[scalar].load(Relaxed));
-            set.insert(DESCRIPTORS[scalar].key.into(), serde_json::json!(value));
-        }
-        drop(control);
+    fn begin_transaction_with_probe(
+        &self,
+        key: &str,
+        index: usize,
+        probe: &mut dyn FnMut(),
+    ) -> Option<SharedScalarGesture> {
+        // Host value writes publish the value before their revision. Read the
+        // revision on both sides of the bank snapshot and retry a bounded number
+        // of times so a concurrent host write cannot pair an old baseline with
+        // a newer revision. This is control-thread retry only; the audio path
+        // itself never waits.
+        for _ in 0..4 {
+            let sequence_before = self.channel.host_write_sequence(index);
+            if !sequence_before.is_multiple_of(2) {
+                continue;
+            }
+            let revision_before = self.channel.revision(index);
+            let control = self.channel.control.lock().ok()?;
+            let mut patch: serde_json::Value = serde_json::from_str(&control.patch_json).ok()?;
+            if !patch.get("set").is_some_and(|set| set.is_object()) {
+                patch["set"] = serde_json::json!({});
+            }
+            let set = patch.get_mut("set")?.as_object_mut()?;
+            for scalar in 0..7 {
+                let value = f64::from_bits(control.current_params.values[scalar].load(Relaxed));
+                set.insert(DESCRIPTORS[scalar].key.into(), serde_json::json!(value));
+            }
+            drop(control);
+            probe();
+            let revision = self.channel.revision(index);
+            let sequence_after = self.channel.host_write_sequence(index);
+            if revision != revision_before || sequence_after != sequence_before {
+                continue;
+            }
 
-        // The VST3 adapter has no RizzDAW track/device identity. This draft is
-        // an interaction mirror only; publication remains the host parameter
-        // bank rather than a document Apply request.
-        let target = Target {
-            track: TrackId::from_u128(0x0046_4f52_4745_504c_5547_494e_0000_0001),
-            slot: DeviceId::from_u128(0x0046_4f52_4745_504c_5547_494e_0000_0002),
-            revision: 0,
-        };
-        let draft = Draft::new(target, patch).ok()?;
-        let transaction = ScalarTransaction::begin(&draft, key)?;
-        Some(SharedScalarGesture {
-            index,
-            revision: self.channel.revision(index),
-            draft,
-            transaction,
-        })
+            // The VST3 adapter has no RizzDAW track/device identity. This draft is
+            // an interaction mirror only; publication remains the host parameter
+            // bank rather than a document Apply request.
+            let target = Target {
+                track: TrackId::from_u128(0x0046_4f52_4745_504c_5547_494e_0000_0001),
+                slot: DeviceId::from_u128(0x0046_4f52_4745_504c_5547_494e_0000_0002),
+                revision: 0,
+            };
+            let draft = Draft::new(target, patch).ok()?;
+            let transaction = ScalarTransaction::begin(&draft, key)?;
+            return Some(SharedScalarGesture {
+                index,
+                revision,
+                draft,
+                transaction,
+            });
+        }
+        None
     }
 
-    pub(crate) fn begin(&mut self, key: &str) -> tresult {
+    fn begin_transaction(&self, key: &str, index: usize) -> Option<SharedScalarGesture> {
+        self.begin_transaction_with_probe(key, index, &mut || {})
+    }
+
+    fn begin_impl(&mut self, key: &str, probe: &mut dyn FnMut()) -> tresult {
         let Some(index) = DESCRIPTORS[..7]
             .iter()
             .position(|descriptor| descriptor.key == key)
@@ -79,7 +107,7 @@ impl HeadlessScalarAdapter {
         if self.gesture.is_some() {
             return kResultFalse;
         }
-        let Some(gesture) = self.begin_transaction(key, index) else {
+        let Some(gesture) = self.begin_transaction_with_probe(key, index, probe) else {
             return kResultFalse;
         };
         let result = self.channel.begin_edit(index);
@@ -89,8 +117,44 @@ impl HeadlessScalarAdapter {
         result
     }
 
+    pub(crate) fn begin(&mut self, key: &str) -> tresult {
+        self.begin_impl(key, &mut || {})
+    }
+
+    #[cfg(test)]
+    pub(crate) fn begin_with_probe(&mut self, key: &str, probe: &mut dyn FnMut()) -> tresult {
+        self.begin_impl(key, probe)
+    }
+
     fn fresh(gesture: &SharedScalarGesture, channel: &HostGestureChannel) -> bool {
         channel.revision(gesture.index) == gesture.revision
+            && !channel.host_write_in_progress(gesture.index)
+    }
+
+    fn host_superseded(index: usize, revision: u64, channel: &HostGestureChannel) -> bool {
+        channel.revision(index) != revision || channel.host_write_in_progress(index)
+    }
+
+    fn reconcile_host_value(channel: &HostGestureChannel, index: usize) {
+        let host = channel.authoritative_host_value(index);
+        let _ = channel.write_value_only(index, host);
+    }
+
+    fn perform_preserving_host(
+        channel: &HostGestureChannel,
+        index: usize,
+        revision: u64,
+        value: f64,
+    ) -> tresult {
+        let result = channel.perform_edit(index, value);
+        if Self::host_superseded(index, revision, channel) {
+            // A host write may already have reached the bank. The separate
+            // authoritative host mirror lets cancellation avoid erasing that
+            // write even when the write/revision publication straddled this edit.
+            Self::reconcile_host_value(channel, index);
+            return kResultFalse;
+        }
+        result
     }
 
     fn change(&mut self, input: Gesture) -> tresult {
@@ -103,7 +167,16 @@ impl HeadlessScalarAdapter {
         match gesture.transaction.change(&mut gesture.draft, input) {
             Ok(true) => {
                 let normalized = gesture.transaction.control().normalized();
-                self.channel.perform_edit(gesture.index, normalized)
+                if Self::host_superseded(gesture.index, gesture.revision, &self.channel) {
+                    kResultFalse
+                } else {
+                    Self::perform_preserving_host(
+                        &self.channel,
+                        gesture.index,
+                        gesture.revision,
+                        normalized,
+                    )
+                }
             }
             Ok(false) => kResultOk,
             Err(_) => kResultFalse,
@@ -139,11 +212,12 @@ impl HeadlessScalarAdapter {
         self.change(Gesture::Reset)
     }
 
-    fn finish(&mut self, cancel: bool, close: bool) -> tresult {
+    fn finish_with_probe(&mut self, cancel: bool, close: bool, probe: &mut dyn FnMut()) -> tresult {
         let Some(mut gesture) = self.gesture.take() else {
             return kResultFalse;
         };
         let fresh = Self::fresh(&gesture, &self.channel);
+        probe();
         let mut result = if fresh || close {
             kResultOk
         } else {
@@ -160,11 +234,18 @@ impl HeadlessScalarAdapter {
                     if let Some(control) =
                         ScalarControl::bind(&gesture.draft, DESCRIPTORS[gesture.index].key)
                     {
-                        let restore = self
-                            .channel
-                            .perform_edit(gesture.index, control.normalized());
-                        if restore != kResultOk {
-                            result = restore;
+                        if Self::host_superseded(gesture.index, gesture.revision, &self.channel) {
+                            result = kResultFalse;
+                        } else {
+                            let restore = Self::perform_preserving_host(
+                                &self.channel,
+                                gesture.index,
+                                gesture.revision,
+                                control.normalized(),
+                            );
+                            if restore != kResultOk {
+                                result = restore;
+                            }
                         }
                     } else {
                         result = kResultFalse;
@@ -181,12 +262,21 @@ impl HeadlessScalarAdapter {
         if result == kResultOk { end } else { result }
     }
 
+    fn finish(&mut self, cancel: bool, close: bool) -> tresult {
+        self.finish_with_probe(cancel, close, &mut || {})
+    }
+
     pub(crate) fn commit(&mut self) -> tresult {
         self.finish(false, false)
     }
 
     pub(crate) fn cancel(&mut self) -> tresult {
         self.finish(true, false)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cancel_with_probe(&mut self, probe: &mut dyn FnMut()) -> tresult {
+        self.finish_with_probe(true, false, probe)
     }
 
     pub(crate) fn close_without_writeback(&mut self) -> tresult {

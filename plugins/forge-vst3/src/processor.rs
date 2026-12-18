@@ -248,8 +248,9 @@ impl IAudioProcessorTrait for Plugin {
             // process call. Consume that queue without requiring audio buses.
             render.automation.reset(params);
             unsafe { parse_automation(data.inputParameterChanges, &mut render.automation, 0) };
-            self.note_host_automation(&render.automation);
+            self.note_host_automation(&render.automation, 0);
             flush_automation_params(params, &render.automation, 0);
+            self.finish_host_automation(&render.automation);
             // Momentary MIDI actions are commands even when their conventionally
             // zero value equals the prior parameter value. Convert them as a
             // notional one-sample control block and retire them immediately;
@@ -271,11 +272,13 @@ impl IAudioProcessorTrait for Plugin {
             )
         };
         render.automation.reset(params);
-        unsafe { parse_automation(data.inputParameterChanges, &mut render.automation, frames) };
-        self.note_host_automation(&render.automation);
         if frames as usize > render.positions.len() {
             return kInvalidArgument;
         }
+        unsafe { parse_automation(data.inputParameterChanges, &mut render.automation, frames) };
+        self.note_host_automation(&render.automation, frames);
+        flush_automation_params(params, &render.automation, frames);
+        self.finish_host_automation(&render.automation);
         let runnable = self.active.load(Relaxed)
             && self.processing.load(Relaxed)
             && self.audio_out.load(Relaxed);
@@ -322,7 +325,6 @@ impl IAudioProcessorTrait for Plugin {
             right.fill(0.);
             return kResultFalse;
         }
-        flush_automation_params(params, &render.automation, frames);
         render.finish_control_levels(frames);
         unsafe { (*data.outputs).silenceFlags = 0 };
         kResultOk

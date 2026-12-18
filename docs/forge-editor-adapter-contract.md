@@ -250,8 +250,16 @@ stable VST3 host IDs.
 Cancellation is a shared transaction cancel followed by one explicit restored
 `performEdit` when the transaction restored a changed representation. Host
 revision supersession remains adapter-owned because host automation does not
-mutate the editor-local draft. Component teardown closes any open host gesture
-without cancellation writeback before dropping the component handler.
+mutate the editor-local draft. Host writes publish through value-first atomics:
+an odd/even write sequence brackets the authoritative host-value mirror and
+parameter-bank write, and the visible revision increments only after the value.
+`begin` uses bounded sequence/revision validation so a host write cannot pair an
+old scalar baseline with a newer revision. Change/cancel paths revalidate before
+writeback and reconcile the authoritative host mirror if publication straddles
+the edit. The audio callback participates only through atomic loads/stores and
+counters; it takes no lock and allocates nothing. Component teardown closes any
+open host gesture without cancellation writeback before dropping the component
+handler.
 
 The recording platform-view shim consumes this production adapter in tests.
 The wheel path uses canonical `Gesture::Step` rather than a plugin-local step
@@ -287,7 +295,12 @@ Required cases:
 10. plain/text/reset input uses canonical descriptor conversion (including log
     cutoff conversion) without plugin-local taper math;
 11. component teardown closes an open scalar host gesture without cancellation
-    writeback before the component handler is dropped.
+    writeback before the component handler is dropped;
+12. a queued host update injected between the scalar-bank snapshot and revision
+    capture causes begin to retry/reacquire the host baseline;
+13. a queued host update injected after the cancel freshness check is not
+    overwritten by the stale baseline, keeps its authoritative value, and leaves
+    begin/perform/end notifications balanced.
 
 Visual embedding acceptance remains separate: pointer/keyboard access, reverse
 and forward traversal, Enter activation, resize, clipping, focus and DPI in a

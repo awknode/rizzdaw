@@ -17,7 +17,10 @@ use std::{
     ptr::null_mut,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed},
+        atomic::{
+            AtomicBool, AtomicU32, AtomicU64,
+            Ordering::{Relaxed, SeqCst},
+        },
     },
 };
 use vst3::{Class, ComPtr, ComRef, ComWrapper, Steinberg::Vst::*, Steinberg::*, uid};
@@ -103,6 +106,11 @@ struct Plugin {
     // cancellation compares these atomics and never overwrites a superseding
     // host value; the audio callback only performs atomic increments.
     param_revisions: Arc<[AtomicU64; PARAM_COUNT]>,
+    // Last authoritative host/structural values and odd/even write sequences.
+    // These atomics let control/UI cancellation reconcile a concurrent host
+    // write without taking locks or allocating in the audio callback.
+    host_values: Arc<[AtomicU64; PARAM_COUNT]>,
+    host_write_sequences: Arc<[AtomicU64; PARAM_COUNT]>,
     // Consumer-owned headless scalar adapter state. It is control/UI-thread
     // only and is closed during teardown before the component handler drops.
     scalar_adapter: Arc<Mutex<scalar::HeadlessScalarAdapter>>,
@@ -121,6 +129,8 @@ struct HostGestureChannel {
     control: Arc<Mutex<ControlState>>,
     component_handler: Arc<Mutex<Option<ComPtr<IComponentHandler>>>>,
     param_revisions: Arc<[AtomicU64; PARAM_COUNT]>,
+    host_values: Arc<[AtomicU64; PARAM_COUNT]>,
+    host_write_sequences: Arc<[AtomicU64; PARAM_COUNT]>,
 }
 
 impl HostGestureChannel {
@@ -171,7 +181,27 @@ impl HostGestureChannel {
     }
 
     fn revision(&self, index: usize) -> u64 {
-        self.param_revisions[index].load(Relaxed)
+        self.param_revisions[index].load(SeqCst)
+    }
+
+    fn host_write_sequence(&self, index: usize) -> u64 {
+        self.host_write_sequences[index].load(SeqCst)
+    }
+
+    fn host_write_in_progress(&self, index: usize) -> bool {
+        !self.host_write_sequence(index).is_multiple_of(2)
+    }
+
+    fn authoritative_host_value(&self, index: usize) -> f64 {
+        f64::from_bits(self.host_values[index].load(SeqCst))
+    }
+
+    fn write_value_only(&self, index: usize, value: f64) -> bool {
+        let Ok(control) = self.control.lock() else {
+            return false;
+        };
+        control.current_params.values[index].store(value.to_bits(), Relaxed);
+        true
     }
 }
 
@@ -191,17 +221,25 @@ impl Plugin {
         }));
         let component_handler = Arc::new(Mutex::new(None));
         let param_revisions = Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
+        let host_values = Arc::new(std::array::from_fn(|index| {
+            AtomicU64::new(values[index].to_bits())
+        }));
+        let host_write_sequences = Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
         let scalar_adapter = Arc::new(Mutex::new(scalar::HeadlessScalarAdapter::new(
             HostGestureChannel {
                 control: control.clone(),
                 component_handler: component_handler.clone(),
                 param_revisions: param_revisions.clone(),
+                host_values: host_values.clone(),
+                host_write_sequences: host_write_sequences.clone(),
             },
         )));
         Self {
             control,
             component_handler,
             param_revisions,
+            host_values,
+            host_write_sequences,
             scalar_adapter,
             exchange: GenerationExchange::new(Generation::with_bank(bank)),
             events_in: AtomicBool::new(true),
@@ -226,23 +264,47 @@ impl Plugin {
             control: self.control.clone(),
             component_handler: self.component_handler.clone(),
             param_revisions: self.param_revisions.clone(),
+            host_values: self.host_values.clone(),
+            host_write_sequences: self.host_write_sequences.clone(),
         }
     }
 
-    fn invalidate_parameter(&self, index: usize) {
-        self.param_revisions[index].fetch_add(1, Relaxed);
+    fn begin_host_value_write(&self, index: usize, value: f64) {
+        self.host_write_sequences[index].fetch_add(1, SeqCst);
+        self.host_values[index].store(value.to_bits(), SeqCst);
     }
 
-    fn invalidate_parameters(&self) {
-        for revision in self.param_revisions.iter() {
-            revision.fetch_add(1, Relaxed);
+    fn end_host_value_write(&self, index: usize) {
+        self.param_revisions[index].fetch_add(1, SeqCst);
+        self.host_write_sequences[index].fetch_add(1, SeqCst);
+    }
+
+    fn begin_host_replacement_write(&self, values: &[f64; PARAM_COUNT]) {
+        for index in 0..PARAM_COUNT {
+            self.host_write_sequences[index].fetch_add(1, SeqCst);
+            self.host_values[index].store(values[index].to_bits(), SeqCst);
         }
     }
 
-    fn note_host_automation(&self, automation: &AutomationBlock) {
+    fn end_host_replacement_write(&self) {
+        for index in 0..PARAM_COUNT {
+            self.param_revisions[index].fetch_add(1, SeqCst);
+            self.host_write_sequences[index].fetch_add(1, SeqCst);
+        }
+    }
+
+    fn note_host_automation(&self, automation: &AutomationBlock, frames: i32) {
         for (index, count) in automation.count.iter().enumerate() {
             if *count > 0 {
-                self.invalidate_parameter(index);
+                self.begin_host_value_write(index, automation.final_value(index, frames));
+            }
+        }
+    }
+
+    fn finish_host_automation(&self, automation: &AutomationBlock) {
+        for (index, count) in automation.count.iter().enumerate() {
+            if *count > 0 {
+                self.end_host_value_write(index);
             }
         }
     }

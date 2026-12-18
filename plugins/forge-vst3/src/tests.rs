@@ -534,6 +534,109 @@ fn editor_shim_queued_host_automation_supersedes_stale_cancel() {
 }
 
 #[test]
+fn scalar_begin_probe_retries_a_queued_host_update_before_revision_capture() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let index = param_index(ID_OSC1_POS).unwrap();
+        assert_eq!(edit.setParamNormalized(ID_OSC1_POS, 0.25), kResultOk);
+        recorder.0.borrow_mut().clear();
+
+        let mut injected = false;
+        let mut probe = || {
+            if injected {
+                return;
+            }
+            injected = true;
+            let automation = changes(ID_OSC1_POS, &[(0, 0.9)]);
+            let mut data = ProcessData {
+                numSamples: 0,
+                numOutputs: 0,
+                outputs: null_mut(),
+                inputParameterChanges: automation.as_ptr(),
+                symbolicSampleSize: FLOAT,
+                ..zeroed()
+            };
+            assert_eq!(processor.process(&mut data), kResultOk);
+        };
+        let adapter = plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        assert_eq!(scalar.begin_with_probe("osc1.pos", &mut probe), kResultOk);
+        assert!(injected);
+        assert_eq!(scalar.change_position(0.3), kResultOk);
+        assert_eq!(scalar.cancel(), kResultOk);
+
+        assert_eq!(plugin.value(index), 0.9);
+        assert_eq!(
+            recorder.0.borrow().as_slice(),
+            [
+                (0, ID_OSC1_POS, 0.),
+                (1, ID_OSC1_POS, 0.3),
+                (1, ID_OSC1_POS, 0.9),
+                (2, ID_OSC1_POS, 0.),
+            ]
+        );
+        drop(scalar);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn scalar_cancel_probe_preserves_a_queued_host_update_after_freshness_check() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let index = param_index(ID_OSC1_POS).unwrap();
+        assert_eq!(edit.setParamNormalized(ID_OSC1_POS, 0.25), kResultOk);
+        recorder.0.borrow_mut().clear();
+
+        let adapter = plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.change_position(0.3), kResultOk);
+        let mut injected = false;
+        let mut probe = || {
+            if injected {
+                return;
+            }
+            injected = true;
+            let automation = changes(ID_OSC1_POS, &[(0, 0.9)]);
+            let mut data = ProcessData {
+                numSamples: 0,
+                numOutputs: 0,
+                outputs: null_mut(),
+                inputParameterChanges: automation.as_ptr(),
+                symbolicSampleSize: FLOAT,
+                ..zeroed()
+            };
+            assert_eq!(processor.process(&mut data), kResultOk);
+        };
+        assert_eq!(scalar.cancel_with_probe(&mut probe), kResultFalse);
+        assert!(injected);
+
+        assert_eq!(plugin.value(index), 0.9);
+        assert_eq!(
+            recorder.0.borrow().as_slice(),
+            [
+                (0, ID_OSC1_POS, 0.),
+                (1, ID_OSC1_POS, 0.3),
+                (2, ID_OSC1_POS, 0.),
+            ]
+        );
+        drop(scalar);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn editor_shim_committed_osc1_pos_survives_session_round_trip() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());

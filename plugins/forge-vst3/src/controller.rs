@@ -24,11 +24,12 @@ impl Plugin {
                 control.patch_json = patch;
                 control.dirty = true;
                 control.recipe_state = recipe_state;
+                self.begin_host_replacement_write(&values);
                 // Publish the render and parameter bank as one generation. Until
                 // audio reaches the next block boundary it keeps writing automation
                 // only to the outgoing bank captured with the outgoing render.
                 self.publish_generation(&mut control, prepared);
-                self.invalidate_parameters();
+                self.end_host_replacement_write();
                 true
             }
             Err(_) => false,
@@ -409,9 +410,10 @@ impl IEditControllerTrait for Plugin {
         let Ok(control) = self.control.lock() else {
             return kResultFalse;
         };
+        self.begin_host_value_write(index, value);
         control.current_params.values[index].store(value.to_bits(), Relaxed);
         drop(control);
-        self.invalidate_parameter(index);
+        self.end_host_value_write(index);
         kResultOk
     }
 
