@@ -1,7 +1,7 @@
 use super::{Controller, Palette, Score, Studio, Style};
 use rizzdaw_rune::design::{Accent, Direction, tooltip, tooltip_keys};
 use rune::{CloseResponse, El, FileDialogOptions, QuitResponse, Tx, el};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -318,6 +318,21 @@ pub fn import_dialog(s: &mut Studio, tx: &mut Tx) {
         Err(e) => s.notice = format!("Import: {e}"),
     });
 }
+/// Where a file dialog for a project starts. A new project starts in the
+/// musician's project home — not in whatever directory the currently open
+/// session (often the bundled demo inside the install tree, which is
+/// read-only in real deployments) happens to live in. Save-as keeps the
+/// session's own directory, matching the sibling-save media constraint.
+fn dialog_directory(new: bool, session_parent: Option<&Path>) -> PathBuf {
+    if new {
+        crate::projects_dir()
+    } else {
+        session_parent
+            .map(PathBuf::from)
+            .unwrap_or_else(crate::projects_dir)
+    }
+}
+
 pub fn save_dialog(s: &mut Studio, tx: &mut Tx, new: bool) {
     super::link::before_chooser(s);
     let options = FileDialogOptions {
@@ -327,7 +342,7 @@ pub fn save_dialog(s: &mut Studio, tx: &mut Tx, new: bool) {
             "Save project as"
         }
         .into(),
-        directory: s.song.ctl.source().parent().map(PathBuf::from),
+        directory: Some(dialog_directory(new, s.song.ctl.source().parent())),
         file_name: Some(if new {
             "Untitled.rizz".into()
         } else {
@@ -650,6 +665,27 @@ mod tests {
     /// Opening must adopt the verified save target, and the in-place save
     /// must succeed through the pinned backup-and-replace machinery.
     #[test]
+    fn new_project_dialog_starts_in_project_home_not_beside_the_demo() {
+        // The welcome screen sits on top of the bundled demo inside the
+        // install tree; a new project must never default there.
+        let demo_dir = std::path::Path::new(
+            r"C:\Program Files\RizzDAW\examples
+ight-market",
+        );
+        let dir = super::dialog_directory(true, Some(demo_dir));
+        assert!(
+            dir.ends_with("RizzDAW Projects"),
+            "new projects default to the project home: {dir:?}"
+        );
+        assert!(
+            !dir.starts_with(demo_dir),
+            "never beside the open demo session: {dir:?}"
+        );
+        // Save-as is unchanged: the session's own directory.
+        let save_as = super::dialog_directory(false, Some(demo_dir));
+        assert_eq!(save_as, demo_dir);
+    }
+
     fn open_adopts_save_target_and_saves_in_place() -> anyhow::Result<()> {
         let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let source = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
