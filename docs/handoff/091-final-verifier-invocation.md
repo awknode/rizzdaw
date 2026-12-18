@@ -56,10 +56,11 @@ python3 -B docs/handoff/check_composition_source.py \
 python3 -B <CHECK_091_OVERLAY_PY> \
   <FINAL_COMMIT> <FINAL_TREE> --r4-inputs \
   --location-successor <TEMPLATE_LOCATION_INPUT> <TEMPLATE_LOCATION_TREE> \
+  [--device-memory <DEVICE_MEMORY_INPUT> <DEVICE_MEMORY_TREE>] \
   > <OUT>/overlay-witness.json
 ```
 
-`<CHECK_091_OVERLAY_PY>` must be exact `459c0d22cc60a8197f99c2b5efbe66991731b4a8` `docs/handoff/check_091_overlay.py` content. Historical `c7baa239` does not cover the location-successor effect. The witness must report all six R4 input ancestors true and zero mismatches.
+`<CHECK_091_OVERLAY_PY>` must be exact `6e0dcf74962b4d1f542158fbfc4ac8b874fa767e` `docs/handoff/check_091_overlay.py` content. Historical `c7baa239` does not cover the location-successor effect and `459c0d22` does not bind both afternoon respin surfaces or the optional device-memory input. Include `--device-memory` only when the final composition explicitly declares device-memory input `8c81d2f61dd578a7e347b38b52664d3bb24aef40` / tree `41f681394f801e9611ebe3bd5e0b8f47f876b5d1` (or an owner-accepted successor reflected in a newer overlay). The witness must report all required input ancestors true and zero mismatches.
 
 ## 3. Raw archive and deterministic repack
 

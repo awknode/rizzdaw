@@ -366,19 +366,27 @@ def analyze_new_home_precreation(session):
 def portable_compile_check(repo, revision):
     """Compile the extracted exact revision on Linux with the locked manifest."""
     with tempfile.TemporaryDirectory(prefix="template-successor-compile-") as tmp:
-        archive = subprocess.run(["git", "archive", revision, "experimental/rune"], cwd=repo,
+        archive = subprocess.run(["git", "archive", revision], cwd=repo,
                                  capture_output=True, timeout=30)
         if archive.returncode != 0:
-            return False, "git archive of exact successor failed"
+            return False, "git archive of exact full successor revision failed"
         extract = subprocess.run(["tar", "-x", "-C", tmp], input=archive.stdout,
                                  capture_output=True, timeout=30)
         if extract.returncode != 0:
-            return False, "exact successor archive extraction failed"
+            return False, "exact full successor archive extraction failed"
         rune = Path(tmp) / "experimental" / "rune"
         target = Path(tmp) / "target"
         env = dict(os.environ)
         env["CARGO_TARGET_DIR"] = str(target)
         env.setdefault("CARGO_NET_GIT_FETCH_WITH_CLI", "true")
+        metadata_command = ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"]
+        try:
+            metadata = subprocess.run(metadata_command, cwd=rune, env=env, capture_output=True, text=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            return False, "portable cargo metadata timed out after 120 seconds before compilation"
+        if metadata.returncode != 0:
+            tail = "\n".join((metadata.stdout + metadata.stderr).strip().splitlines()[-8:])
+            return False, "exact full-revision extraction failed portable cargo metadata resolution before compilation: " + tail.replace("\n", " / ")
         command = ["cargo", "check", "--locked", "--bin", "studio"]
         try:
             result = subprocess.run(command, cwd=rune, env=env, capture_output=True, text=True, timeout=1800)
@@ -386,9 +394,11 @@ def portable_compile_check(repo, revision):
             return False, "portable cargo check timed out after 1800 seconds"
         output = (result.stdout + result.stderr).strip()
         tail = "\n".join(output.splitlines()[-12:])
+        first_error = re.search(r"error(?:\[[^\]]+\])?:[^\n]+", output)
+        error_summary = (first_error.group(0).strip() + " / ") if first_error else ""
         if result.returncode == 0:
-            return True, "cargo check --locked --bin studio passes on Linux for the exact extracted successor"
-        return False, "cargo check --locked --bin studio fails on Linux for the exact extracted successor: " + tail.replace("\n", " / ")
+            return True, "cargo metadata resolves and cargo check --locked --bin studio passes on Linux for the exact full extracted successor"
+        return False, "cargo metadata resolves, but cargo check --locked --bin studio fails on Linux for the exact full extracted successor: " + error_summary + tail.replace("\n", " / ")
 
 
 def substantive(value):

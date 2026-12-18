@@ -1901,7 +1901,7 @@
     "candidate_source_revision": null,
     "candidate_stage": "publication-hold-final-combined-rc4-pending",
     "candidate_tree": null,
-    "generated_utc": "2026-12-18T17:35:58Z",
+    "generated_utc": "2026-12-18T17:41:58Z",
     "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
     "publication_hold": "active \u2014 no publication, tag or release until final combined RC4 source/tree/ZIP, exact artifact verification, exact R4/successor native runtime acceptance, composition manifest, visual/hardware gates and owner authorization are complete",
     "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
@@ -2045,7 +2045,7 @@
       "impact": "RC3 ade89114, notices 5d9d135c, accepted R4 f92979da/f49b1438, audio 443e20fd and zoom cd13478d are available inputs. Template-location dbef78e2 is retained pending explicit disposition but is physically incomplete for absent project-home creation; owner instruction 7840168859 requires a narrow Windows-owned successor before formal packaging. No final composition exists.",
       "owner": "Windows integrator",
       "recommended_resolution": "Windows integrator produces the exact template-location successor over dbef78e2 with the required physical matrix, obtains explicit disposition, then declares the final combined line with exact commit/tree, composition manifest, overlay witness, POSIX artifact provenance and deterministic repack.",
-      "required_verification": "Exact accepted template-location successor evidence passes check_template_location_successor.py; final verifier invocation uses --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a unless owner accepts a later usability successor; exact final commit/tree plus ZIP SHA-256; composition manifest with inclusion/path-delta evidence, required template test gate, integration-event ancestry accounting and passing 459c0d22 --r4-inputs --location-successor overlay witness; fresh consolidated verification; evidence reuse/invalidation matrix.",
+      "required_verification": "Exact accepted template-location successor evidence passes check_template_location_successor.py; final verifier invocation uses --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a unless owner accepts a later usability successor; exact final commit/tree plus ZIP SHA-256; composition manifest with inclusion/path-delta evidence, required template test gate, integration-event ancestry accounting and passing 6e0dcf74 --r4-inputs --location-successor overlay witness (plus --device-memory when declared); fresh consolidated verification; evidence reuse/invalidation matrix.",
       "status": "in_progress",
       "title": "Final combined RC4 revision/tree/ZIP is held at source gate pending exact template-location successor and formal assembly"
     },
@@ -3426,12 +3426,27 @@
           "label": "Linux composition review",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/blob/0c05892e/docs/handoff/091-release-review.md"
+        },
+        {
+          "label": "Windows integrator partial audio-device-memory evidence",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7848099386"
+        },
+        {
+          "label": "RE device-memory 8c81d2f evidence-shape preflight input",
+          "path": "docs/evidence/091-audio-device-memory-8c81-input.json",
+          "type": "local"
+        },
+        {
+          "label": "RE device-memory 8c81d2f evidence-shape preflight result",
+          "path": "docs/evidence/091-audio-device-memory-8c81-preflight.json",
+          "type": "local"
         }
       ],
       "id": "post-r2-audio-default-input",
-      "include_decision": "Required owner-directed post-R2 input at corrected pin 443e20fd; supersedes 3e601ccd after fallback warning spacing correction. Exact conflict resolution, composition manifest and evidence reuse/invalidation remain pending.",
+      "include_decision": "Required owner-directed post-R2 input at corrected pin 443e20fd; supersedes 3e601ccd after fallback warning spacing correction. Device-memory successor 8c81d2f61dd578a7e347b38b52664d3bb24aef40 / tree 41f681394f801e9611ebe3bd5e0b8f47f876b5d1 exists over it and passes RE evidence-shape/source-identity preflight, but is not accepted: physical evidence is still missing fresh-profile default, no-output null/retry, unplug visible-loss, replug recovery/retry and Settings retry restoration rows. Exact conflict resolution, composition manifest and evidence reuse/invalidation remain pending.",
       "owner": "Windows integrator / owner",
-      "status": "pending",
+      "status": "in_progress",
       "title": "Post-R2 silent-boot audio default correction"
     },
     {
@@ -3486,6 +3501,11 @@
           "label": "owner amendment requiring compile and Welcome collision respin",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7848199032"
+        },
+        {
+          "label": "full-source portable compile rejection control for a7659e78",
+          "path": "docs/evidence/091-template-location-a765-portable-compile-rejection.json",
+          "type": "local"
         }
       ],
       "id": "post-r2-template-location-input",
