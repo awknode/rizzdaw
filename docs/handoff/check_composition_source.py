@@ -258,13 +258,27 @@ def opens_selected_checkpoint(content):
                     changed = True
         return compact
 
+    def exact_recent_candidate_call(compact):
+        match = re.match(r"(?:[A-Za-z_][A-Za-z0-9_]*::)*recent_candidate\(", compact)
+        if not match:
+            return False
+        depth = 0
+        for pos in range(match.end() - 1, len(compact)):
+            if compact[pos] == "(":
+                depth += 1
+            elif compact[pos] == ")":
+                depth -= 1
+                if depth == 0:
+                    return pos == len(compact) - 1
+        return False
+
     def checkpoint_expr(expr):
         compact = normalize(expr)
         mapped_checkpoint = re.fullmatch(
             r".*\.map\(\|[^|]*\|.*\.checkpoint(?:\.clone\(\)|\.as_ref\(\)|\.to_path_buf\(\))?\)",
             compact,
         ) is not None
-        return (re.fullmatch(r"(?:[A-Za-z_][A-Za-z0-9_]*::)*recent_candidate\(.+\)", compact) is not None
+        return (exact_recent_candidate_call(compact)
                 or re.fullmatch(r".+\.checkpoint", compact) is not None
                 or mapped_checkpoint)
 

@@ -41,10 +41,11 @@ def main():
         ("module-qualified-candidate-open", "if let Some(path) = recovery::recent_candidate(&paths) { s.request(Transition::Open(path), tx); }", True),
         ("char-literal-before-candidate-open", 'let quote = \'\\"\'; if let Some(path) = recent_candidate(&paths) { s.request(Transition::Open(path), tx); }', True),
         ("grouped-checkpoint-open", "s.request(Transition::Open((offer.checkpoint).clone()), tx);", True),
+        ("mapped-away-candidate-open", "let path = recovery::recent_candidate(&paths).map(|_| original_project()); s.request(Transition::Open(path), tx);", False),
     ]
     for name, source, expected in cases:
         expect(name, module.opens_selected_checkpoint(source) is expected)
-    print("composition-source helper fixtures: 23 passed")
+    print("composition-source helper fixtures: 24 passed")
     return 0
 
 
