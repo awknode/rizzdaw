@@ -170,9 +170,14 @@ def main():
         result, report = run(invalid, tmp, "null-list-fields")
         failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
         expect("null-list-fields-report", result.returncode == 1 and "input-row-shape" in failed and report.get("checks"), result.stdout + result.stderr)
+
+        valid = valid_manifest()
+        valid["inputs"][3]["path_delta_evidence"] = "<https://example.invalid/path-delta-evidence>"
+        result, report = run(valid, tmp, "autolink-evidence")
+        expect("markdown-autolink-evidence-accepted", result.returncode == 0 and report.get("ok"), result.stdout + result.stderr)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("composition-manifest fixtures: 13 passed")
+    print("composition-manifest fixtures: 14 passed")
     return 0
 
 
