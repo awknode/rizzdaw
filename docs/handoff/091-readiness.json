@@ -2068,6 +2068,11 @@
           "label": "RE independent 8acc39c5 union geometry confirmation",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7851655617"
+        },
+        {
+          "label": "machine-readable 8acc39c5 QA staging ingest",
+          "path": "docs/evidence/091-candidate-8acc-qa-staging-ingest.json",
+          "type": "local"
         }
       ],
       "gate_type": "existing_gate",
