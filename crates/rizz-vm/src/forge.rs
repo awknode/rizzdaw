@@ -4,6 +4,7 @@ use rizz_core::{DeviceId, TrackId};
 use rizz_dsp::forge::params::{Descriptor, RATE_PATTERNS, Taper, V1};
 use serde_json::{Value, json};
 pub mod analysis;
+pub mod browser;
 pub mod control;
 mod direct;
 pub mod editor;

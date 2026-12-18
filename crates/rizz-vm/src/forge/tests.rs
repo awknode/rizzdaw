@@ -663,7 +663,7 @@ fn playable_direct_vectors_replay_visual_patch_and_modulation_witnesses() {
 #[test]
 fn topology_vectors_replay_patch_structural_preview_and_feedback_witnesses() {
     let all = vectors::topology_vectors();
-    assert_eq!(all.len(), 5);
+    assert_eq!(all.len(), 6);
     let mut reports = Vec::new();
     for vector in all {
         reports.push(
@@ -772,6 +772,17 @@ fn topology_vectors_replay_patch_structural_preview_and_feedback_witnesses() {
     assert_eq!(preset.patch_after, preset.patch_before);
     assert_eq!(preset.stages[1].visual["preset"], json!("Wobble 1/8T"));
 
+    let preset_browser = by_id("topology-preset-browser-wrap-choose-cancel");
+    assert_eq!(preset_browser.stages[1].name, "Night Crane");
+    assert_eq!(preset_browser.stages[2].name, "Wobble 1/8T");
+    assert_eq!(
+        preset_browser.stages[2].browser["cursor_position"],
+        json!(1)
+    );
+    assert_eq!(preset_browser.stages[5].name, "Cloud Map");
+    assert_eq!(preset_browser.stages[5].browser["query"], json!(""));
+    assert_eq!(preset_browser.patch_after, json!({"version":1,"set":{}}));
+
     let macros = by_id("topology-macro-performance-feedback");
     let final_stage = &macros.stages[macros.stages.len() - 2];
     assert_eq!(final_stage.patch["set"]["lfo1.sync"], json!("1/16"));
@@ -802,8 +813,8 @@ fn topology_vectors_replay_patch_structural_preview_and_feedback_witnesses() {
     assert_eq!(macros.patch_after, macros.patch_before);
 
     let serialized = serde_json::to_value(&reports).unwrap();
-    assert_eq!(serialized.as_array().unwrap().len(), 5);
-    assert_eq!(serialized[4]["stages"][3]["grit"], json!(0.5));
+    assert_eq!(serialized.as_array().unwrap().len(), 6);
+    assert_eq!(serialized[5]["stages"][3]["grit"], json!(0.5));
 }
 
 #[test]
@@ -1558,4 +1569,110 @@ fn stale_filter_drag_fails_before_any_partial_mutation() {
     let error = drag.change(&mut d, 0.2, 0.3).unwrap_err();
     assert!(error.contains("Stale Forge filter drag control"));
     assert_eq!(d.patch(), &before);
+}
+
+#[test]
+fn preset_browser_cursor_wraps_and_query_edits_reset_browsing() {
+    let mut browser = browser::PresetBrowser::new();
+    assert_eq!(browser.move_cursor(3, 1), Some(0));
+    assert_eq!(browser.move_cursor(3, 1), Some(1));
+    assert_eq!(browser.move_cursor(3, 1), Some(2));
+    assert_eq!(browser.move_cursor(3, 1), Some(0));
+    assert_eq!(browser.move_cursor(3, -1), Some(2));
+    assert_eq!(browser.cursor(), Some(2));
+    assert_eq!(
+        browser.status(3, 10),
+        browser::PresetBrowserStatus {
+            match_count: 3,
+            total_count: 10,
+            cursor_position: Some(3),
+        }
+    );
+    browser.set_query("wobble");
+    assert_eq!(browser.cursor(), None);
+    assert_eq!(browser.move_cursor(3, -1), Some(2));
+    browser.clear();
+    assert_eq!(browser.cursor(), None);
+    assert_eq!(browser.move_cursor(0, 1), None);
+}
+
+#[test]
+fn preset_browser_keyboard_preview_and_explicit_choice_use_canonical_selection() {
+    let names = ["Wobble 1/8T", "Deep Diction", "Cloud Map"];
+    let presets = names
+        .into_iter()
+        .map(|name| Preset::from_factory(rizz_dsp::forge::presets::find(name).unwrap()).unwrap())
+        .collect::<Vec<_>>();
+    let opening = json!({"version":1,"set":{"osc1.pos":0.2}});
+    let mut draft = Draft::new(target(), opening.clone()).unwrap();
+    let mut browser = browser::PresetBrowser::new();
+
+    browser.set_query("cloud");
+    assert_eq!(browser.matching_indices(&presets), vec![2]);
+    let selected = browser
+        .preview_key(&mut draft, &presets, browser::PresetBrowseKey::Submit)
+        .unwrap()
+        .unwrap();
+    assert_eq!(selected.name, "Cloud Map");
+    assert_eq!(draft.name(), "Cloud Map");
+    assert!(draft.request().is_some_and(|request| request.replace));
+
+    browser.set_query("wobble genre:dubstep");
+    assert!(!browser.matching_indices(&presets).is_empty());
+    let chosen = browser.choose(&mut draft, &presets[0]).unwrap();
+    assert_eq!(chosen.name, "Wobble 1/8T");
+    assert_eq!(browser.query(), "");
+    assert_eq!(browser.cursor(), None);
+
+    draft.cancel();
+    assert_eq!(draft.patch(), &opening);
+    assert!(draft.request().is_none());
+}
+
+#[test]
+fn preset_browser_submit_establishes_cursor_for_the_next_keyboard_step() {
+    let presets = ["Wobble 1/8T", "Deep Diction", "Cloud Map"]
+        .into_iter()
+        .map(|name| Preset::from_factory(rizz_dsp::forge::presets::find(name).unwrap()).unwrap())
+        .collect::<Vec<_>>();
+    let mut draft = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let mut browser = browser::PresetBrowser::new();
+
+    browser
+        .preview_key(&mut draft, &presets, browser::PresetBrowseKey::Submit)
+        .unwrap();
+    assert_eq!(browser.cursor(), Some(0));
+    browser.preview_move(&mut draft, &presets, 1).unwrap();
+    assert_eq!(draft.name(), "Deep Diction");
+    assert_eq!(browser.cursor(), Some(1));
+}
+
+#[test]
+fn failed_preset_choice_preserves_browser_query_and_cursor() {
+    let mut draft = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let mut browser = browser::PresetBrowser::new();
+    browser.set_query("broken");
+    browser.move_cursor(2, 1);
+    let invalid = Preset {
+        name: "Broken".into(),
+        patch: json!({"version":2,"set":{}}),
+        mappings: Vec::new(),
+    };
+    assert!(browser.choose(&mut draft, &invalid).is_err());
+    assert_eq!(browser.query(), "broken");
+    assert_eq!(browser.cursor(), Some(0));
+    assert_eq!(draft.patch(), &json!({"version":1,"set":{}}));
+
+    let valid = Preset {
+        name: "Broken".into(),
+        patch: json!({"version":1,"set":{}}),
+        mappings: Vec::new(),
+    };
+    assert!(
+        browser
+            .choose_match(&mut draft, std::slice::from_ref(&valid), 1)
+            .is_err()
+    );
+    assert_eq!(browser.query(), "broken");
+    assert_eq!(draft.patch(), &json!({"version":1,"set":{}}));
 }

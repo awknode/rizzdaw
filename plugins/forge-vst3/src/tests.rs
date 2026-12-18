@@ -853,7 +853,7 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
     let topology = rizz_vm::forge::vectors::topology_vectors();
     assert_eq!(scalar.len(), 12);
     assert_eq!(direct.len(), 4);
-    assert_eq!(topology.len(), 5);
+    assert_eq!(topology.len(), 6);
 
     for vector in scalar {
         let report = rizz_vm::forge::vectors::validate_scalar_vector(vector, target)
