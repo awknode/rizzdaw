@@ -3384,19 +3384,19 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
           },
           {
-            "label": "independent automated Linux reproducible package preflight at 5b8b1cf4",
+            "label": "independent automated Linux reproducible package preflight at b33a077f",
             "type": "local",
-            "path": "docs/evidence/forge-preflight-automation-5b8b1cf4.json"
+            "path": "docs/evidence/forge-preflight-automation-b33a077f.json"
           },
           {
-            "label": "standalone Forge package/matrix validation of the exact sender artifact at 5b8b1cf4",
+            "label": "standalone Forge package/matrix validation of the exact sender artifact at b33a077f",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-5b8b1cf4-automated.json"
+            "path": "docs/evidence/forge-package-check-b33a077f-automated.json"
           },
           {
-            "label": "independent ELF ABI, negative-fixture and exact-report semantic validation at 5b8b1cf4",
+            "label": "independent ELF ABI, negative-fixture and exact-report semantic validation at b33a077f",
             "type": "local",
-            "path": "docs/evidence/forge-abi-validation-5b8b1cf4.json"
+            "path": "docs/evidence/forge-abi-validation-b33a077f.json"
           },
           {
             "label": "repeatable Forge reproducible package preflight automation",
@@ -3442,7 +3442,7 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "native Windows MSVC native-view pass at superseded pin 52c21a12; exact 5b8b1cf4 Windows validation remains pending",
+            "label": "native Windows MSVC native-view pass at superseded pin 52c21a12; exact b33a077f Windows validation remains pending",
             "type": "reported",
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7831571220"
           }
@@ -3466,9 +3466,9 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "plugin Linux production editor scale/geometry consumption and deterministic packaging evidence at 5b8b1cf4",
+            "label": "plugin Linux review-corrected editor scale confirmation and deterministic packaging evidence at b33a077f",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7835868308"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7836040525"
           }
         ]
       },
@@ -3490,9 +3490,9 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/fb6638705d4abb16f6aa50668c73f6fef87a1f18/docs/forge-plugin-integration.md"
           },
           {
-            "label": "plugin Linux production editor scale/geometry consumption and deterministic packaging evidence at 5b8b1cf4",
+            "label": "plugin Linux review-corrected editor scale confirmation and deterministic packaging evidence at b33a077f",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7835868308"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7836040525"
           }
         ]
       },
@@ -3509,19 +3509,19 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
           },
           {
-            "label": "independent automated Linux reproducible package preflight at 5b8b1cf4",
+            "label": "independent automated Linux reproducible package preflight at b33a077f",
             "type": "local",
-            "path": "docs/evidence/forge-preflight-automation-5b8b1cf4.json"
+            "path": "docs/evidence/forge-preflight-automation-b33a077f.json"
           },
           {
-            "label": "standalone Forge package/matrix validation of the exact sender artifact at 5b8b1cf4",
+            "label": "standalone Forge package/matrix validation of the exact sender artifact at b33a077f",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-5b8b1cf4-automated.json"
+            "path": "docs/evidence/forge-package-check-b33a077f-automated.json"
           },
           {
-            "label": "independent ELF ABI, negative-fixture and exact-report semantic validation at 5b8b1cf4",
+            "label": "independent ELF ABI, negative-fixture and exact-report semantic validation at b33a077f",
             "type": "local",
-            "path": "docs/evidence/forge-abi-validation-5b8b1cf4.json"
+            "path": "docs/evidence/forge-abi-validation-b33a077f.json"
           }
         ]
       },
@@ -3548,9 +3548,9 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "plugin Linux production editor scale/geometry consumption and deterministic packaging evidence at 5b8b1cf4",
+            "label": "plugin Linux review-corrected editor scale confirmation and deterministic packaging evidence at b33a077f",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7835868308"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7836040525"
           }
         ]
       },
@@ -3562,19 +3562,19 @@
         "owner": "Windows integrator",
         "evidence": [
           {
-            "label": "independent automated Linux reproducible package preflight at 5b8b1cf4",
+            "label": "independent automated Linux reproducible package preflight at b33a077f",
             "type": "local",
-            "path": "docs/evidence/forge-preflight-automation-5b8b1cf4.json"
+            "path": "docs/evidence/forge-preflight-automation-b33a077f.json"
           },
           {
-            "label": "standalone Forge package/matrix validation of the exact sender artifact at 5b8b1cf4",
+            "label": "standalone Forge package/matrix validation of the exact sender artifact at b33a077f",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-5b8b1cf4-automated.json"
+            "path": "docs/evidence/forge-package-check-b33a077f-automated.json"
           },
           {
-            "label": "independent ELF ABI, negative-fixture and exact-report semantic validation at 5b8b1cf4",
+            "label": "independent ELF ABI, negative-fixture and exact-report semantic validation at b33a077f",
             "type": "local",
-            "path": "docs/evidence/forge-abi-validation-5b8b1cf4.json"
+            "path": "docs/evidence/forge-abi-validation-b33a077f.json"
           },
           {
             "label": "repeatable Forge reproducible package preflight automation",
