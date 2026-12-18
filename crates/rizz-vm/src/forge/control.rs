@@ -398,12 +398,15 @@ pub fn parse(d: &Descriptor, text: &str) -> Result<Value, String> {
             let normalized = text.replace('−', "-").to_ascii_lowercase();
             let mut body = normalized.as_str();
             let mut factor = 1.;
+            let mut scaled_unit = false;
             let lower = normalized.as_str();
             if d.unit == "Hz" && lower.ends_with("khz") {
                 factor = 1000.;
+                scaled_unit = true;
                 body = body[..body.len() - 3].trim();
             } else if d.unit == "Hz" && lower.ends_with('k') {
                 factor = 1000.;
+                scaled_unit = true;
                 body = body[..body.len() - 1].trim();
             } else if d.unit == "s" && lower.ends_with("ms") {
                 factor = 0.001;
@@ -422,7 +425,11 @@ pub fn parse(d: &Descriptor, text: &str) -> Result<Value, String> {
                 |plain: Option<f64>| plain.is_some_and(|plain| d.normalize(plain).is_some());
             let decimal_in_range = in_range(decimal_plain);
             let grouped_in_range = in_range(grouped_plain);
-            if decimal_in_range && grouped_plain.is_some() && decimal_plain != grouped_plain {
+            if decimal_in_range
+                && !scaled_unit
+                && grouped_plain.is_some()
+                && decimal_plain != grouped_plain
+            {
                 return Err(format!(
                     "Ambiguous comma grouping for {}; use a decimal point or remove grouping",
                     d.key

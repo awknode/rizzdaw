@@ -637,6 +637,8 @@ fn scalar_control_text_entry_accepts_displayed_units() {
     assert!((free_rate.denormalize(short_k.as_f64().unwrap()).unwrap() - 20.).abs() < 1e-9);
     let decay = V1::get("env1.decay").unwrap();
     assert_eq!(control::parse(decay, "1 ms").unwrap(), json!(0.));
+    let decimal_khz = control::parse(cutoff, "1,250 kHz").unwrap();
+    assert!((cutoff.denormalize(decimal_khz.as_f64().unwrap()).unwrap() - 1250.).abs() < 1e-6);
     assert!(control::parse(cutoff, "20,000 Hz").is_err());
     assert!(control::parse(cutoff, "21,000 Hz").is_err());
     assert!(control::parse(cutoff, "21 kHz").is_err());
