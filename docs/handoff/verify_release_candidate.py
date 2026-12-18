@@ -209,6 +209,8 @@ def build_steps(args, output_dir):
         if args.expected_menu_hint_input:
             composition_cmd.extend(["--expected-menu-hint-input", args.expected_menu_hint_input,
                                     "--expected-menu-hint-tree", args.expected_menu_hint_tree])
+        if args.expected_overlay_checker_revision:
+            composition_cmd.extend(["--expected-overlay-checker-revision", args.expected_overlay_checker_revision])
         add("composition-manifest", composition_cmd)
         if args.source_root and args.expected_usability_input:
             source_cmd = [py, SCRIPT_DIR / "check_composition_source.py",
@@ -318,6 +320,12 @@ def verify(args):
                 raise ValueError(f"--expected-{label}-input requires --expected-template-location-input")
         elif tree_value:
             raise ValueError(f"--expected-{label}-tree requires --expected-{label}-input")
+    if args.expected_overlay_checker_revision:
+        args.expected_overlay_checker_revision = args.expected_overlay_checker_revision.lower()
+        if not REVISION_RE.fullmatch(args.expected_overlay_checker_revision):
+            raise ValueError("--expected-overlay-checker-revision must be a full 40-character hexadecimal commit")
+        if not args.composition_manifest:
+            raise ValueError("--expected-overlay-checker-revision requires --composition-manifest")
     if args.require_complete:
         missing = []
         if not args.zip:
@@ -358,6 +366,8 @@ def verify(args):
             missing.append("--expected-menu-hint-input")
         if not args.expected_menu_hint_tree:
             missing.append("--expected-menu-hint-tree")
+        if not args.expected_overlay_checker_revision:
+            missing.append("--expected-overlay-checker-revision")
         if missing:
             raise ValueError("--require-complete final acceptance requires: " + ", ".join(missing))
     requested_skip = set(args.skip or ())
@@ -506,6 +516,8 @@ def main():
                         help="externally accepted exact menu-hint successor input revision")
     parser.add_argument("--expected-menu-hint-tree",
                         help="externally accepted exact menu-hint successor input tree")
+    parser.add_argument("--expected-overlay-checker-revision",
+                        help="externally reviewed exact successor-aware overlay checker revision")
     parser.add_argument("--expected-usability-r3", help=argparse.SUPPRESS)
     parser.add_argument("--require-complete", action="store_true",
                         help="final acceptance mode: require every consolidated verification input and fail if any step is skipped")

@@ -11,6 +11,7 @@ SCRIPT = Path(__file__).resolve().parent / "check_composition_manifest.py"
 ZERO40 = "0" * 40
 ONE40 = "1" * 40
 SHA = "a" * 64
+OVERLAY40 = "a" * 40
 
 
 def valid_manifest():
@@ -272,7 +273,7 @@ def main():
         valid = valid_manifest()
         valid["inputs"][4]["revision"] = "3333333333333333333333333333333333333333"
         valid["inputs"][4]["tree"] = "4444444444444444444444444444444444444444"
-        valid["composition"]["overlay_witness"]["checker_revision"] = "23ca8cd44ab9edddb1097e459dcffd70b8cd0532"
+        valid["composition"]["overlay_witness"]["checker_revision"] = OVERLAY40
         valid["composition"]["overlay_witness"]["command"] = (
             f"python3 -B docs/handoff/check_091_overlay.py {ZERO40} {ONE40} --r4-inputs "
             "--location-successor 3333333333333333333333333333333333333333 4444444444444444444444444444444444444444"
@@ -280,8 +281,19 @@ def main():
         result, report = run(valid, tmp, "accepted-template-successor", [
             "--expected-template-location-input", "3333333333333333333333333333333333333333",
             "--expected-template-location-tree", "4444444444444444444444444444444444444444",
+            "--expected-overlay-checker-revision", OVERLAY40,
         ])
         expect("accepted-template-successor-pin-and-overlay-allowed", result.returncode == 0 and report.get("ok"), result.stdout + result.stderr)
+
+        invalid = json.loads(json.dumps(valid))
+        invalid["composition"]["overlay_witness"]["checker_revision"] = "23ca8cd44ab9edddb1097e459dcffd70b8cd0532"
+        result, report = run(invalid, tmp, "stale-23ca-overlay-with-successor", [
+            "--expected-template-location-input", "3333333333333333333333333333333333333333",
+            "--expected-template-location-tree", "4444444444444444444444444444444444444444",
+            "--expected-overlay-checker-revision", "23ca8cd44ab9edddb1097e459dcffd70b8cd0532",
+        ])
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("stale-23ca-overlay-rejected-for-successor", result.returncode == 1 and "overlay-witness" in failed, result.stdout + result.stderr)
 
         invalid = valid_manifest()
         invalid["inputs"][4]["revision"] = "3333333333333333333333333333333333333333"
@@ -306,7 +318,7 @@ def main():
         invalid = valid_manifest()
         invalid["inputs"][4]["revision"] = "3333333333333333333333333333333333333333"
         invalid["inputs"][4]["tree"] = "4444444444444444444444444444444444444444"
-        invalid["composition"]["overlay_witness"]["checker_revision"] = "23ca8cd44ab9edddb1097e459dcffd70b8cd0532"
+        invalid["composition"]["overlay_witness"]["checker_revision"] = OVERLAY40
         result, report = run(invalid, tmp, "missing-location-successor-overlay-args", [
             "--expected-template-location-input", "3333333333333333333333333333333333333333",
             "--expected-template-location-tree", "4444444444444444444444444444444444444444",
@@ -327,7 +339,7 @@ def main():
         })
         valid["inputs"].append(device_row)
         valid["composition"]["integration_order"].append("device-memory")
-        valid["composition"]["overlay_witness"]["checker_revision"] = "23ca8cd44ab9edddb1097e459dcffd70b8cd0532"
+        valid["composition"]["overlay_witness"]["checker_revision"] = OVERLAY40
         valid["composition"]["overlay_witness"]["command"] = (
             f"python3 -B docs/handoff/check_091_overlay.py {ZERO40} {ONE40} --r4-inputs "
             "--location-successor 3333333333333333333333333333333333333333 4444444444444444444444444444444444444444 "
@@ -342,13 +354,14 @@ def main():
             "--expected-template-location-tree", "4444444444444444444444444444444444444444",
             "--expected-device-memory-input", "8c81d2f61dd578a7e347b38b52664d3bb24aef40",
             "--expected-device-memory-tree", "41f681394f801e9611ebe3bd5e0b8f47f876b5d1",
+            "--expected-overlay-checker-revision", OVERLAY40,
         ])
         expect("accepted-device-memory-pin-and-overlay-allowed", result.returncode == 0 and report.get("ok"), result.stdout + result.stderr)
 
         invalid = valid_manifest()
         invalid["inputs"][4]["revision"] = "3333333333333333333333333333333333333333"
         invalid["inputs"][4]["tree"] = "4444444444444444444444444444444444444444"
-        invalid["composition"]["overlay_witness"]["checker_revision"] = "23ca8cd44ab9edddb1097e459dcffd70b8cd0532"
+        invalid["composition"]["overlay_witness"]["checker_revision"] = OVERLAY40
         invalid["composition"]["overlay_witness"]["command"] = (
             f"python3 -B docs/handoff/check_091_overlay.py {ZERO40} {ONE40} --r4-inputs "
             "--location-successor 3333333333333333333333333333333333333333 4444444444444444444444444444444444444444"
@@ -375,7 +388,7 @@ def main():
         })
         valid["inputs"].append(menu_row)
         valid["composition"]["integration_order"].append("menu-hint-align")
-        valid["composition"]["overlay_witness"]["checker_revision"] = "23ca8cd44ab9edddb1097e459dcffd70b8cd0532"
+        valid["composition"]["overlay_witness"]["checker_revision"] = OVERLAY40
         valid["composition"]["overlay_witness"]["command"] = (
             f"python3 -B docs/handoff/check_091_overlay.py {ZERO40} {ONE40} --r4-inputs "
             "--location-successor 3333333333333333333333333333333333333333 4444444444444444444444444444444444444444 "
@@ -386,6 +399,7 @@ def main():
             "--expected-template-location-tree", "4444444444444444444444444444444444444444",
             "--expected-menu-hint-input", "4c64746d148d4c53938509aa19226f5394ba756c",
             "--expected-menu-hint-tree", "e442fe27362400b12a24d6fe49dea1a48f9453a9",
+            "--expected-overlay-checker-revision", OVERLAY40,
         ])
         expect("accepted-menu-hint-pin-allowed", result.returncode == 0 and report.get("ok"), result.stdout + result.stderr)
 
@@ -393,7 +407,7 @@ def main():
         invalid = valid_manifest()
         invalid["inputs"][4]["revision"] = "3333333333333333333333333333333333333333"
         invalid["inputs"][4]["tree"] = "4444444444444444444444444444444444444444"
-        invalid["composition"]["overlay_witness"]["checker_revision"] = "23ca8cd44ab9edddb1097e459dcffd70b8cd0532"
+        invalid["composition"]["overlay_witness"]["checker_revision"] = OVERLAY40
         invalid["composition"]["overlay_witness"]["command"] = (
             f"python3 -B docs/handoff/check_091_overlay.py {ZERO40} {ONE40} --r4-inputs "
             "--location-successor 3333333333333333333333333333333333333333 4444444444444444444444444444444444444444"
@@ -428,7 +442,7 @@ def main():
         expect("substituted-artifact-sha-rejected", result.returncode == 1 and "artifact-sha256-match" in failed, result.stdout + result.stderr)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("composition-manifest fixtures: 37 passed")
+    print("composition-manifest fixtures: 38 passed")
     return 0
 
 

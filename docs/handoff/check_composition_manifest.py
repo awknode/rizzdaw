@@ -34,6 +34,12 @@ EXPECTED_INPUTS = {
     "template-location": "included",
     "ui-zoom": "included",
 }
+STALE_OVERLAY_REVISIONS = {
+    "23ca8cd44ab9edddb1097e459dcffd70b8cd0532",
+    "c7baa239fa360b807dc373ed06c2337f4d397d56",
+    "459c0d22",
+    "6e0dcf74",
+}
 REQUIRED_REUSE_IDS = {
     "rc4-notices-payload",
     "posix-archive-producer",
@@ -113,6 +119,7 @@ def main():
     parser.add_argument("--expected-device-memory-tree", help="externally accepted exact device-memory successor input tree")
     parser.add_argument("--expected-menu-hint-input", help="externally accepted exact menu-hint successor input revision")
     parser.add_argument("--expected-menu-hint-tree", help="externally accepted exact menu-hint successor input tree")
+    parser.add_argument("--expected-overlay-checker-revision", help="externally reviewed exact successor-aware overlay checker revision")
     parser.add_argument("--expected-usability-r3", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.expected_usability_input and args.expected_usability_r3 and args.expected_usability_input.lower() != args.expected_usability_r3.lower():
@@ -146,6 +153,7 @@ def main():
         return 2
     args.expected_menu_hint_input = (args.expected_menu_hint_input or "").lower() or None
     args.expected_menu_hint_tree = (args.expected_menu_hint_tree or "").lower() or None
+    args.expected_overlay_checker_revision = (args.expected_overlay_checker_revision or "").lower() or None
     if args.expected_menu_hint_input and HEX40.fullmatch(args.expected_menu_hint_input) is None:
         print("ERROR: --expected-menu-hint-input must be a full lowercase hexadecimal commit", file=sys.stderr)
         return 2
@@ -154,6 +162,9 @@ def main():
         return 2
     if bool(args.expected_menu_hint_input) != bool(args.expected_menu_hint_tree):
         print("ERROR: --expected-menu-hint-input and --expected-menu-hint-tree must be supplied together", file=sys.stderr)
+        return 2
+    if args.expected_overlay_checker_revision and HEX40.fullmatch(args.expected_overlay_checker_revision) is None:
+        print("ERROR: --expected-overlay-checker-revision must be a full lowercase hexadecimal commit", file=sys.stderr)
         return 2
     if not args.manifest.is_file():
         print("ERROR: manifest must be a file", file=sys.stderr)
@@ -368,10 +379,17 @@ def main():
     overlay = composition.get("overlay_witness") if isinstance(composition.get("overlay_witness"), dict) else {}
     overlay_command = overlay.get("command")
     location_successor = bool(args.expected_template_location_input)
-    expected_overlay_revision = ("23ca8cd44ab9edddb1097e459dcffd70b8cd0532" if location_successor
-                                 else "c7baa239fa360b807dc373ed06c2337f4d397d56")
+    overlay_revision = str(overlay.get("checker_revision") or "").lower()
+    if location_successor:
+        revision_ok = (HEX40.fullmatch(overlay_revision) is not None
+                       and not any(overlay_revision.startswith(stale) for stale in STALE_OVERLAY_REVISIONS)
+                       and args.expected_overlay_checker_revision is not None
+                       and overlay_revision == args.expected_overlay_checker_revision)
+    else:
+        expected_overlay_revision = args.expected_overlay_checker_revision or "c7baa239fa360b807dc373ed06c2337f4d397d56"
+        revision_ok = overlay_revision == expected_overlay_revision
     overlay_ok = (overlay.get("checker") == "docs/handoff/check_091_overlay.py"
-                  and overlay.get("checker_revision") == expected_overlay_revision
+                  and revision_ok
                   and overlay.get("profile") == "r4-inputs"
                   and overlay.get("passed") is True
                   and isinstance(overlay_command, str)
@@ -391,8 +409,8 @@ def main():
                            and args.expected_menu_hint_input in overlay_command
                            and args.expected_menu_hint_tree in overlay_command))
                   and substantive_evidence(overlay.get("evidence")))
-    overlay_detail = ("composition records a passing 23ca8cd4 check_091_overlay.py --r4-inputs "
-                      "--location-successor witness (plus --device-memory/--menu-hints when externally pinned) for the exact candidate commit/tree"
+    overlay_detail = ("composition records a passing externally reviewed successor-aware check_091_overlay.py --r4-inputs "
+                      "--location-successor witness (plus --device-memory/--menu-hints when externally pinned) for the exact candidate commit/tree; stale 23ca8cd4/c7baa239/459c0d22/6e0dcf74 witnesses are not admissible"
                       if location_successor else
                       "composition records a passing c7baa239 check_091_overlay.py --r4-inputs witness for the exact candidate commit/tree")
     ok &= add(checks, "overlay-witness", bool(overlay_ok), overlay_detail)

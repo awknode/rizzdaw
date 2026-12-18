@@ -12,8 +12,8 @@
       "id": "rc3-base",
       "role": "<input role/scope>",
       "branch": "<branch-or-source>",
-      "revision": "<exact-40-hex-input-revision>",
-      "tree": "<exact-40-hex-input-tree>",
+      "revision": "ade891149c697030cdfde09803f814e01df3aea9",
+      "tree": "0791f229611c7080d7b42bb38e301d26bf5cb711",
       "include_decision": "included",
       "evidence": "<url-or-report-reference>",
       "inclusion_mode": "<ancestor-or-exact-path-delta>",
@@ -29,8 +29,8 @@
       "id": "rc4-notices",
       "role": "<input role/scope>",
       "branch": "<branch-or-source>",
-      "revision": "<exact-40-hex-input-revision>",
-      "tree": "<exact-40-hex-input-tree>",
+      "revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
+      "tree": "089fcb7ad8bb5225a3ac34dfc68b35344a802374",
       "include_decision": "included",
       "evidence": "<url-or-report-reference>",
       "inclusion_mode": "<ancestor-or-exact-path-delta>",
@@ -82,8 +82,8 @@
       "id": "audio-default",
       "role": "<input role/scope>",
       "branch": "<branch-or-source>",
-      "revision": "<exact-40-hex-input-revision>",
-      "tree": "<exact-40-hex-input-tree>",
+      "revision": "443e20fd214403cba4f31fed530755ca6edb4dae",
+      "tree": "5a85b7e813952aab7c45c6b9e011b80bb1857eef",
       "include_decision": "included",
       "evidence": "<url-or-report-reference>",
       "inclusion_mode": "<ancestor-or-exact-path-delta>",
@@ -116,8 +116,8 @@
       "id": "template-location",
       "role": "<input role/scope>",
       "branch": "<branch-or-source>",
-      "revision": "dbef78e2648715077db70e86d5e25525b2e9f67b",
-      "tree": "de43f42588433b22e4ded63c35d5483a8f420d6e",
+      "revision": "8cd1af7040e671a802582be50a733aaf2be85d4e",
+      "tree": "8cd9f861c55ae9e2667fac20f4e3eba49dfaa607",
       "include_decision": "included",
       "evidence": "<url-or-report-reference>",
       "inclusion_mode": "<ancestor-or-exact-path-delta>",
@@ -129,14 +129,16 @@
       "required_tests": [
         "open_adopts_save_target_and_saves_in_place"
       ],
-      "path_effects": []
+      "path_effects": [],
+      "base_revision": "dbef78e2648715077db70e86d5e25525b2e9f67b",
+      "base_tree": "de43f42588433b22e4ded63c35d5483a8f420d6e"
     },
     {
       "id": "ui-zoom",
       "role": "<input role/scope>",
       "branch": "<branch-or-source>",
-      "revision": "<exact-40-hex-input-revision>",
-      "tree": "<exact-40-hex-input-tree>",
+      "revision": "cd13478def4e20f13527809556d20b49c7e7984e",
+      "tree": "bdbd2bea4c418d1d24c8b4c1282fbf6e8bcd3903",
       "include_decision": "included",
       "evidence": "<url-or-report-reference>",
       "inclusion_mode": "<ancestor-or-exact-path-delta>",
@@ -169,13 +171,13 @@
   "composition": {
     "integration_order": [
       "rc3-base",
-      "rc4-notices",
       "usability-input",
       "audio-default",
-      "device-memory",
-      "template-location",
       "ui-zoom",
-      "menu-hint-align"
+      "menu-hint-align",
+      "template-location",
+      "rc4-notices",
+      "device-memory"
     ],
     "lockfiles_changed": false,
     "dependency_manifests_changed": false,
@@ -196,34 +198,46 @@
     ],
     "integration_events": [
       {
-        "input_id": "template-location",
-        "revision": "<exact-integration-revision>",
-        "action": "initial merge/cherry-pick of upstream f575e12f",
-        "evidence": "<probe/integration evidence>"
+        "input_id": "audio-default",
+        "revision": "035e05f1e9007f9fc0d0cee39f3a989eac9f475a",
+        "action": "merge audio-default correction into usability/R4 combined source",
+        "evidence": "<integrator merge evidence plus RE merge-review reference>"
+      },
+      {
+        "input_id": "menu-hint-align",
+        "revision": "f5a8193e82b051a6492aa92818c147d6b04166ae",
+        "action": "merge UI zoom and menu-hint alignment inputs",
+        "evidence": "<integrator merge evidence plus RE merge-review reference>"
       },
       {
         "input_id": "template-location",
-        "revision": "<exact-integration-revision>",
-        "action": "in-place-save test restoration merge/cherry-pick",
-        "evidence": "<probe/integration evidence>"
+        "revision": "177c729c0884d7dd24510f570cb4be5db19e7218",
+        "action": "merge accepted template-location successor 8cd1af70",
+        "evidence": "<integrator merge evidence plus RE merge-review reference>"
+      },
+      {
+        "input_id": "rc4-notices",
+        "revision": "8acc39c5b30aedb247f7c077610bc3b63123347e",
+        "action": "merge corrected notices and reproducible README provenance input",
+        "evidence": "<integrator merge evidence plus RE merge-review reference>"
+      },
+      {
+        "input_id": "device-memory",
+        "revision": "25c230bdce77abcbd24075c0dbd7a4d0121b1986",
+        "action": "merge scoped-accepted device-memory successor 36107ba3 with manual session/settings union",
+        "evidence": "<integrator merge evidence plus RE merge-review reference>"
       },
       {
         "input_id": "template-location",
-        "revision": "<exact-integration-revision>",
-        "action": "restored regression-test input merge/cherry-pick",
-        "evidence": "<probe/integration evidence>"
+        "revision": "7d8cb2f991aa178436334d2e64a0b902f4e5b7e7",
+        "action": "rejected Welcome manual-union correction: fixed notice/card and columns/strip defects but left recovery card unbounded above bottom strip; retain only as ancestry/rejection evidence, not final evidence",
+        "evidence": "docs/evidence/091-candidate-7d8cb2f9-qa-rejection.json"
       },
       {
         "input_id": "template-location",
-        "revision": "<exact-integration-revision>",
-        "action": "corrected input tip dbef78e2 merge/cherry-pick",
-        "evidence": "<probe/integration evidence>"
-      },
-      {
-        "input_id": "<input-id>",
-        "revision": "<exact-merge-or-cherry-pick-revision>",
-        "action": "<merge/cherry-pick/restoration>",
-        "evidence": "<integration evidence>"
+        "revision": "<exact-corrective-welcome-successor-revision>",
+        "action": "corrective bounded/scrolled/modal Welcome recovery bottom-strip successor over rejected 7d8cb2f9",
+        "evidence": "<structured evidence passing check_welcome_recovery_successor.py plus physical QA receipt>"
       }
     ],
     "overlay_witness": {
