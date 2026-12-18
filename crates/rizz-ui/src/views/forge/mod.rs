@@ -351,7 +351,7 @@ impl Editor {
         let label = format!("{caption} · {}", d.key);
         // push_id creates a child UI, so the wrapping parent can't anticipate
         // the width of its contents. Break before opening the control scope.
-        let diameter = diameter_override.unwrap_or(if mapping.is_some() { 78. } else { 68. });
+        let diameter = diameter_override.unwrap_or(if mapping.is_some() { 64. } else { 68. });
         let needed = match d.taper {
             Taper::Linear | Taper::Log => diameter,
             Taper::Choice(_) if !d.is_boolean() => 134.,
