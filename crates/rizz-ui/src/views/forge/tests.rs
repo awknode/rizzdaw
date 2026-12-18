@@ -1641,6 +1641,58 @@ fn oscillator_waveform_drag_escape_restores_exact_representation() {
 }
 
 #[test]
+fn oscillator_waveform_touch_swipe_does_not_edit_or_capture_scroll() {
+    let mut h = oscillator_overview_harness();
+    h.run_steps(4);
+    let before = h.state().1.patch().clone();
+    let rect = h.get_by_label("Oscillator 1 waveform preview").rect();
+    let start = pos2(rect.left() + rect.width() * 0.5, rect.center().y);
+    let end = start + vec2(rect.width() * 0.04, rect.height() * 1.8);
+    let touch = |phase, pos| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(0),
+        id: egui::TouchId(1),
+        phase,
+        pos,
+        force: None,
+    };
+    h.input_mut().events.extend([
+        touch(egui::TouchPhase::Start, start),
+        egui::Event::PointerMoved(start),
+        egui::Event::PointerButton {
+            pos: start,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(2);
+    assert!(
+        h.get_by_label("Oscillator 1 waveform preview")
+            .accesskit_node()
+            .description()
+            .unwrap()
+            .contains("Use the Position control")
+    );
+    h.input_mut().events.extend([
+        touch(egui::TouchPhase::Move, end),
+        egui::Event::PointerMoved(end),
+    ]);
+    h.run_steps(2);
+    h.input_mut().events.extend([
+        touch(egui::TouchPhase::End, end),
+        egui::Event::PointerButton {
+            pos: end,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::PointerGone,
+    ]);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch(), &before);
+}
+
+#[test]
 fn oscillator_waveform_drop_applies_release_position() {
     let mut h = oscillator_overview_harness();
     h.run_steps(4);

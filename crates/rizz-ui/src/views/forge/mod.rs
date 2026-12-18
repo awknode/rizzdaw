@@ -178,11 +178,18 @@ impl Editor {
         if waveform.is_empty() {
             ui.colored_label(theme::TEXT_DIM, "Preparing waveform preview…");
         } else {
-            let response = describe(
-                plot_interactive(ui, waveform, 74., AQUA).on_hover_cursor(egui::CursorIcon::Grab),
-                "Oscillator 1 waveform preview",
-                "Interpolated wavetable frame at the current oscillator position. Drag horizontally to sweep the canonical table position; Escape cancels the drag.",
-            );
+            let touch_active = ui.input(|input| input.any_touches());
+            let plot_response = if touch_active {
+                plot(ui, waveform, 74., AQUA)
+            } else {
+                plot_interactive(ui, waveform, 74., AQUA).on_hover_cursor(egui::CursorIcon::Grab)
+            };
+            let help = if touch_active {
+                "Interpolated wavetable frame at the current oscillator position. Use the Position control for touch adjustment so vertical swipes remain available for scrolling."
+            } else {
+                "Interpolated wavetable frame at the current oscillator position. Drag horizontally to sweep the canonical table position; Escape cancels the drag."
+            };
+            let response = describe(plot_response, "Oscillator 1 waveform preview", help);
             oscillator_position_marker(
                 ui,
                 response.rect,

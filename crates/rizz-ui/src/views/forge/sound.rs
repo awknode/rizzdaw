@@ -449,11 +449,22 @@ impl Editor {
             *cache = job.join().ok();
         }
         if let Some(frames) = cache.as_ref().filter(|f| f.name == recipe.name) {
-            let response = describe(
+            let touch_active = ui.input(|input| input.any_touches());
+            let plot_response = if touch_active {
+                plot(ui, &frames.samples(x), 84., color)
+            } else {
                 plot_interactive(ui, &frames.samples(x), 84., color)
-                    .on_hover_cursor(egui::CursorIcon::Grab),
+                    .on_hover_cursor(egui::CursorIcon::Grab)
+            };
+            let help = if touch_active {
+                "Interpolated wavetable frame at the current oscillator position. Use the Position control for touch adjustment so vertical swipes remain available for scrolling."
+            } else {
+                "Interpolated wavetable frame at the current oscillator position. Drag horizontally to sweep the canonical table position; Escape cancels the drag."
+            };
+            let response = describe(
+                plot_response,
                 &format!("Oscillator {} waveform preview", i + 1),
-                "Interpolated wavetable frame at the current oscillator position. Drag horizontally to sweep the canonical table position; Escape cancels the drag.",
+                help,
             );
             oscillator_position_marker(ui, response.rect, x, color);
             self.oscillator_direct(ui, d, i + 1, &response);
