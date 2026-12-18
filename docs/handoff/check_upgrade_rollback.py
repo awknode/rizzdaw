@@ -185,7 +185,7 @@ def verify(args):
 
         write_recipe(recipe, master_volume(new_source_info))
         upgrade_recipe = args.upgrade_recipe.resolve() if args.upgrade_recipe else recipe
-        check, _ = run_step("new-apply-upgrade", [new_cli, "apply", source, upgrade_recipe, upgraded], workdir, args.timeout)
+        check, _ = run_step("new-apply-upgrade", [new_cli, "apply", source, upgrade_recipe, source.parent / upgraded], workdir, args.timeout)
         checks.append(check)
         upgraded_path = source.parent / upgraded
         if not upgraded_path.is_file():
@@ -208,7 +208,7 @@ def verify(args):
         checks.append(compare_info("upgraded-info-consistency", old_upgraded_info, new_upgraded_info, workdir))
 
         write_recipe(recipe, master_volume(old_upgraded_info))
-        check, _ = run_step("old-apply-rollback", [old_cli, "apply", upgraded_path, recipe, rollback], workdir, args.timeout)
+        check, _ = run_step("old-apply-rollback", [old_cli, "apply", upgraded_path, recipe, upgraded_path.parent / rollback], workdir, args.timeout)
         checks.append(check)
         rollback_path = source.parent / rollback
         if not rollback_path.is_file():
