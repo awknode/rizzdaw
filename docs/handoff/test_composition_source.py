@@ -25,15 +25,19 @@ def main():
         ("multiline-candidate-open", "let path = recent_candidate(\n    &paths,\n)?;\ns.request(Transition::Open(path.clone()), tx);", True),
         ("first-offer-checkpoint-open", "if let Some(offer) = offers.first() { s.request(Transition::Open(offer.checkpoint.clone()), tx); }", True),
         ("mapped-first-offer-open", "if let Some(path) = offers.first().map(|offer| offer.checkpoint.clone()) { s.request(Transition::Open(path.clone()), tx); }", True),
+        ("stored-candidate-unwrap-open", "let selected = recent_candidate(&paths); if let Some(path) = selected { s.request(Transition::Open(path), tx); }", True),
+        ("stored-candidate-clone-open", "let selected = recent_candidate(&paths); let path = selected.clone(); s.request(Transition::Open(path), tx);", True),
         ("unused-discovery-reference", "let offers = recent_offers(&paths); s.request(Transition::Open(path.clone()), tx);", False),
         ("offer-source-open", "let offers = recent_offers(&paths); s.request(Transition::Open(offer.source.clone()), tx);", False),
         ("unrelated-selected-name", "let offers = recent_offers(&paths); s.request(Transition::Open(selected_original), tx);", False),
         ("offer-object-open", "if let Some(offer) = offers.first() { s.request(Transition::Open(offer.source.clone()), tx); }", False),
         ("existence-check-open", "let has_recovery = !recent_offers(&paths).is_empty(); s.request(Transition::Open(has_recovery), tx);", False),
+        ("unrelated-unwrap-open", "let selected_original = original_project(); if let Some(path) = selected_original { s.request(Transition::Open(path), tx); }", False),
+        ("transformed-checkpoint-open", "let selected = recent_candidate(&paths); let path = selected.with_file_name(\"other.rizz\"); s.request(Transition::Open(path), tx);", False),
     ]
     for name, source, expected in cases:
         expect(name, module.opens_selected_checkpoint(source) is expected)
-    print("composition-source helper fixtures: 12 passed")
+    print("composition-source helper fixtures: 16 passed")
     return 0
 
 

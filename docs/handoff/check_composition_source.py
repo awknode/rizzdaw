@@ -75,6 +75,26 @@ def opens_selected_checkpoint(content):
         name for name, rhs in bindings
         if "recent_candidate" in rhs or ".checkpoint" in rhs
     }
+
+    def simple_checkpoint_alias(rhs, name):
+        compact = re.sub(r"\s+", "", rhs).removesuffix("?")
+        return compact in {
+            name,
+            name + ".clone()",
+            name + ".as_ref()",
+            name + ".to_path_buf()",
+            "Some(" + name + ")",
+        }
+
+    changed = True
+    while changed:
+        changed = False
+        for name, rhs in bindings:
+            if name not in checkpoint_path_vars and any(
+                simple_checkpoint_alias(rhs, source) for source in checkpoint_path_vars
+            ):
+                checkpoint_path_vars.add(name)
+                changed = True
     return any(
         re.search(r"Transition::Open\s*\([^)]*\b" + re.escape(name) + r"\b", content, re.DOTALL)
         for name in checkpoint_path_vars
