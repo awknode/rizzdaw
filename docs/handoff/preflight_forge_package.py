@@ -271,6 +271,21 @@ def main():
                             "bytes": len(module_payload),
                             "sha256": hashlib.sha256(module_payload).hexdigest(),
                         }
+                    moduleinfo_payloads = []
+                    for package_dir in package_dirs:
+                        candidate = package_dir / "Forge-vst3.zip"
+                        try:
+                            moduleinfo_payloads.append(zip_member_bytes(candidate, "Contents/Resources/moduleinfo.json"))
+                        except (OSError, ValueError, zipfile.BadZipFile):
+                            moduleinfo_payloads.append(None)
+                    if all(payload is not None for payload in moduleinfo_payloads):
+                        artifacts["moduleinfo_json"] = {
+                            "bytes": len(moduleinfo_payloads[0]),
+                            "sha256": hashlib.sha256(moduleinfo_payloads[0]).hexdigest(),
+                            "repeat_byte_identical": moduleinfo_payloads[0] == moduleinfo_payloads[1],
+                        }
+                        if not artifacts["moduleinfo_json"]["repeat_byte_identical"]:
+                            errors.append("repeated package moduleinfo.json output differs")
 
                 if (module_outside_root or stage_report_target) and zip_path.is_file():
                     try:

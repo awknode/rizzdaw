@@ -39,6 +39,8 @@ REQUIRED_PACKAGE_FILES = {
     "README.txt",
 }
 CLASS_ID = "52495a5a464f52474553594e00000001"
+MODULEINFO_BUNDLE_PATH = "Contents/Resources/moduleinfo.json"
+MODULEINFO_ARCHIVE_PATH = "Forge.vst3/Contents/Resources/moduleinfo.json"
 
 
 def add(checks, code, passed, detail):
@@ -76,6 +78,38 @@ def archive_integrity(zip_path):
         )
         report = read_json_file(report_path) or {}
         return result.returncode == 0 and bool(report.get("ok")), result.stdout.strip()
+
+
+def moduleinfo_schema_consistent(document):
+    if not isinstance(document, dict):
+        return False
+    factory = document.get("Factory Info") if isinstance(document.get("Factory Info"), dict) else {}
+    flags = factory.get("Flags") if isinstance(factory.get("Flags"), dict) else {}
+    classes = document.get("Classes") if isinstance(document.get("Classes"), list) else []
+    if len(classes) != 1 or not isinstance(classes[0], dict):
+        return False
+    row = classes[0]
+    return (
+        document.get("Name") == "Forge"
+        and isinstance(document.get("Version"), str)
+        and bool(document["Version"])
+        and factory.get("Vendor") == "RizzDAW"
+        and factory.get("URL") == "https://github.com/mojomast/rizzdaw"
+        and isinstance(factory.get("E-Mail"), str)
+        and flags.get("Unicode") is True
+        and flags.get("Classes Discardable") is False
+        and flags.get("Component Non Discardable") is False
+        and str(row.get("CID", "")).lower() == CLASS_ID
+        and row.get("Category") == "Audio Module Class"
+        and row.get("Name") == "Forge"
+        and row.get("Vendor") == "RizzDAW"
+        and row.get("Version") == document.get("Version")
+        and row.get("SDKVersion") == "VST 3.8.0"
+        and row.get("Sub Categories") == ["Instrument", "Synth"]
+        and row.get("Class Flags") == 0
+        and row.get("Cardinality") == 2147483647
+        and row.get("Snapshots") == []
+    )
 
 
 def validate_zip(zip_path, expected_revision, checks):
@@ -143,6 +177,38 @@ def validate_zip(zip_path, expected_revision, checks):
                   "module rows declare supported platforms, portable bundle paths, sizes and hashes")
         ok &= add(checks, "forge-module-payloads-match", module_payloads_ok,
                   "archived module payload bytes match manifest hashes and sizes")
+        moduleinfo_required = manifest.get("format_version") == 2 or "module_info" in manifest
+        moduleinfo_ok = True
+        moduleinfo_detail = "moduleinfo metadata is not required for format-v1 packages"
+        if moduleinfo_required:
+            row = manifest.get("module_info") if isinstance(manifest.get("module_info"), dict) else {}
+            moduleinfo_file = row.get("file")
+            moduleinfo_digest = row.get("sha256")
+            payload = None
+            document = None
+            if moduleinfo_file == MODULEINFO_ARCHIVE_PATH and HEX64.fullmatch(str(moduleinfo_digest or "")) and moduleinfo_file in names:
+                try:
+                    payload = archive.read(moduleinfo_file)
+                except (KeyError, zipfile.BadZipFile, zlib.error, EOFError, OSError):
+                    payload = None
+                if payload is not None:
+                    try:
+                        document = json.loads(payload.decode("utf-8"))
+                    except (UnicodeDecodeError, json.JSONDecodeError):
+                        document = None
+            moduleinfo_ok = (
+                moduleinfo_file == MODULEINFO_ARCHIVE_PATH
+                and HEX64.fullmatch(str(moduleinfo_digest or "")) is not None
+                and payload is not None
+                and sha256_bytes(payload) == moduleinfo_digest
+                and moduleinfo_schema_consistent(document)
+            )
+            moduleinfo_detail = (
+                "moduleinfo member, manifest hash and Unicode factory metadata are consistent"
+                if moduleinfo_ok else
+                "format-v2 packages must carry canonical moduleinfo with matching manifest hash and Unicode factory metadata"
+            )
+        ok &= add(checks, "forge-moduleinfo-binding", moduleinfo_ok, moduleinfo_detail)
         try:
             notices = archive.read("THIRD_PARTY_LICENSES.md").decode("utf-8")
         except (KeyError, UnicodeDecodeError, zipfile.BadZipFile, zlib.error, EOFError, OSError):

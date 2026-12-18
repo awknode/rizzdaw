@@ -21,6 +21,31 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def moduleinfo_document():
+    return {
+        "Name": "Forge",
+        "Version": "0.1.0",
+        "Factory Info": {
+            "Vendor": "RizzDAW",
+            "URL": "https://github.com/mojomast/rizzdaw",
+            "E-Mail": "",
+            "Flags": {"Unicode": True, "Classes Discardable": False, "Component Non Discardable": False},
+        },
+        "Classes": [{
+            "CID": module.CLASS_ID.upper(),
+            "Category": "Audio Module Class",
+            "Name": "Forge",
+            "Vendor": "RizzDAW",
+            "Version": "0.1.0",
+            "SDKVersion": "VST 3.8.0",
+            "Sub Categories": ["Instrument", "Synth"],
+            "Class Flags": 0,
+            "Cardinality": 2147483647,
+            "Snapshots": [],
+        }],
+    }
+
+
 def expect(name, condition):
     if not condition:
         raise AssertionError(name)
@@ -50,6 +75,17 @@ def make_zip(path, mutate=None):
         }},
         "validation": {"status": "not_supplied"},
     }
+    moduleinfo_payload = None
+    if mutate in {"valid-v2", "missing-moduleinfo-member", "moduleinfo-hash-mismatch", "moduleinfo-schema-mismatch"}:
+        document = moduleinfo_document()
+        if mutate == "moduleinfo-schema-mismatch":
+            document["Factory Info"]["Vendor"] = "Wrong Vendor"
+        moduleinfo_payload = (json.dumps(document, indent=2) + "\n").encode()
+        manifest["format_version"] = 2
+        manifest["module_info"] = {
+            "file": module.MODULEINFO_ARCHIVE_PATH,
+            "sha256": "0" * 64 if mutate == "moduleinfo-hash-mismatch" else sha(moduleinfo_payload),
+        }
     notices = "\n".join(f"- `{name} 1.0`" for name in ("blake3", "rustfft", "serde_json", "forge-vst3", "vst3"))
     if mutate == "missing-exact-vst3-notice":
         notices = notices.replace("- `vst3 1.0`\n", "").replace("- `vst3 1.0`", "")
@@ -61,6 +97,8 @@ def make_zip(path, mutate=None):
         "README.txt": b"readme",
         "Forge.vst3/Contents/x86_64-linux/Forge.so": module_bytes,
     }
+    if moduleinfo_payload is not None and mutate != "missing-moduleinfo-member":
+        rows[module.MODULEINFO_ARCHIVE_PATH] = moduleinfo_payload
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_STORED) as archive:
         for name, payload in rows.items():
             archive.writestr(name, payload)
@@ -127,6 +165,23 @@ def main():
         make_zip(good_zip)
         checks = validate_zip(good_zip)
         expect("synthetic-package-valid", all(row["status"] == "passed" for row in checks))
+        expect("format-v1-moduleinfo-optional", status(checks, "forge-moduleinfo-binding") == "passed")
+
+        valid_v2 = tmp / "valid-v2.zip"
+        make_zip(valid_v2, "valid-v2")
+        expect("moduleinfo-valid-v2", all(row["status"] == "passed" for row in validate_zip(valid_v2)))
+
+        missing_moduleinfo = tmp / "missing-moduleinfo.zip"
+        make_zip(missing_moduleinfo, "missing-moduleinfo-member")
+        expect("missing-moduleinfo-member-rejected", status(validate_zip(missing_moduleinfo), "forge-moduleinfo-binding") == "failed")
+
+        bad_moduleinfo_hash = tmp / "bad-moduleinfo-hash.zip"
+        make_zip(bad_moduleinfo_hash, "moduleinfo-hash-mismatch")
+        expect("moduleinfo-hash-mismatch-rejected", status(validate_zip(bad_moduleinfo_hash), "forge-moduleinfo-binding") == "failed")
+
+        bad_moduleinfo_schema = tmp / "bad-moduleinfo-schema.zip"
+        make_zip(bad_moduleinfo_schema, "moduleinfo-schema-mismatch")
+        expect("moduleinfo-schema-mismatch-rejected", status(validate_zip(bad_moduleinfo_schema), "forge-moduleinfo-binding") == "failed")
 
         wrong = tmp / "wrong-platform.zip"
         make_zip(wrong, "wrong-platform-row")
@@ -183,7 +238,7 @@ def main():
             capture_output=True,
         )
         expect("json-input-overwrite-refused", result.returncode == 2 and good_zip.read_bytes() == before)
-    print("forge-package fixtures: 11 passed")
+    print("forge-package fixtures: 16 passed")
     return 0
 
 
