@@ -27,6 +27,42 @@ impl Editor {
         }
     }
 
+    fn filter_drag_change_at(&mut self, d: &mut Draft, pos: egui::Pos2) {
+        if let Some(DirectDrag::Filter {
+            drag,
+            origin,
+            width,
+            height,
+            ..
+        }) = &mut self.direct_drag
+        {
+            let cutoff = f64::from((pos.x - origin.x) / *width);
+            let resonance = f64::from((origin.y - pos.y) / *height);
+            if let Err(error) = drag.change(d, cutoff, resonance) {
+                self.error = Some(error);
+            }
+        }
+    }
+
+    fn envelope_drag_change_at(&mut self, d: &mut Draft, pos: egui::Pos2) {
+        if let Some(DirectDrag::Envelope {
+            drag,
+            origin,
+            width,
+            height,
+            preview_total_seconds,
+            ..
+        }) = &mut self.direct_drag
+        {
+            let seconds =
+                f64::from((pos.x - origin.x) / *width * (*preview_total_seconds).max(0.001));
+            let level = f64::from((origin.y - pos.y) / *height);
+            if let Err(error) = drag.change(d, seconds, level) {
+                self.error = Some(error);
+            }
+        }
+    }
+
     fn filter_direct(&mut self, ui: &Ui, d: &mut Draft, number: usize, response: &egui::Response) {
         if response.drag_started_by(egui::PointerButton::Primary) && self.direct_drag.is_none() {
             let origin = ui.input(|input| input.pointer.press_origin());
@@ -49,27 +85,19 @@ impl Editor {
         }
         if response.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-            if let Some(pos) = response.interact_pointer_pos()
-                && let Some(DirectDrag::Filter {
-                    drag,
-                    origin,
-                    width,
-                    height,
-                    ..
-                }) = &mut self.direct_drag
-            {
-                let cutoff = f64::from((pos.x - origin.x) / *width);
-                let resonance = f64::from((origin.y - pos.y) / *height);
-                if let Err(error) = drag.change(d, cutoff, resonance) {
-                    self.error = Some(error);
-                }
+            if let Some(pos) = response.interact_pointer_pos() {
+                self.filter_drag_change_at(d, pos);
             }
         }
-        if response.drag_stopped()
-            && let Some(DirectDrag::Filter { drag, .. }) = self.direct_drag.take()
-            && let Err(error) = drag.commit(d)
-        {
-            self.error = Some(error);
+        if response.drag_stopped() {
+            if let Some(pos) = response.interact_pointer_pos() {
+                self.filter_drag_change_at(d, pos);
+            }
+            if let Some(DirectDrag::Filter { drag, .. }) = self.direct_drag.take()
+                && let Err(error) = drag.commit(d)
+            {
+                self.error = Some(error);
+            }
         }
     }
 
@@ -125,29 +153,19 @@ impl Editor {
         }
         if response.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-            if let Some(pos) = response.interact_pointer_pos()
-                && let Some(DirectDrag::Envelope {
-                    drag,
-                    origin,
-                    width,
-                    height,
-                    preview_total_seconds,
-                    ..
-                }) = &mut self.direct_drag
-            {
-                let seconds =
-                    f64::from((pos.x - origin.x) / *width * (*preview_total_seconds).max(0.001));
-                let level = f64::from((origin.y - pos.y) / *height);
-                if let Err(error) = drag.change(d, seconds, level) {
-                    self.error = Some(error);
-                }
+            if let Some(pos) = response.interact_pointer_pos() {
+                self.envelope_drag_change_at(d, pos);
             }
         }
-        if response.drag_stopped()
-            && let Some(DirectDrag::Envelope { drag, .. }) = self.direct_drag.take()
-            && let Err(error) = drag.commit(d)
-        {
-            self.error = Some(error);
+        if response.drag_stopped() {
+            if let Some(pos) = response.interact_pointer_pos() {
+                self.envelope_drag_change_at(d, pos);
+            }
+            if let Some(DirectDrag::Envelope { drag, .. }) = self.direct_drag.take()
+                && let Err(error) = drag.commit(d)
+            {
+                self.error = Some(error);
+            }
         }
     }
 

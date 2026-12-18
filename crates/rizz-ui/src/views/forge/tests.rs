@@ -1678,3 +1678,37 @@ fn off_filter_response_does_not_drag() {
     h.run_steps(3);
     assert_eq!(h.state().1.patch(), &before);
 }
+
+#[test]
+fn filter_response_drop_applies_release_position() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 720.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (Editor::default(), d),
+        );
+    h.run_steps(4);
+    let rect = h.get_by_label("Filter 1 frequency response").rect();
+    let start = rect.center();
+    let mid = start + vec2(rect.width() * 0.04, -rect.height() * 0.1);
+    let end = start + vec2(rect.width() * 0.1, -rect.height() * 0.25);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(mid);
+    h.run_steps(3);
+    let mid_cutoff = h.state().1.plain("filter1.cutoff").unwrap();
+    let mid_resonance = h.state().1.plain("filter1.resonance").unwrap();
+    h.drop_at(end);
+    h.run_steps(3);
+    let end_cutoff = h.state().1.plain("filter1.cutoff").unwrap();
+    let end_resonance = h.state().1.plain("filter1.resonance").unwrap();
+    assert!(end_cutoff > mid_cutoff, "{mid_cutoff} -> {end_cutoff}");
+    assert!(
+        end_resonance > mid_resonance,
+        "{mid_resonance} -> {end_resonance}"
+    );
+}
