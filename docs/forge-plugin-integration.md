@@ -200,6 +200,17 @@ is reclaimed by control-thread termination. This is necessary evidence but not
 a substitute for external host stress validation or for measurements of any
 future deterministic program-transition implementation.
 
+Release-mode parity evidence also includes repeated offline-export rows for the
+representative factory-preset set. Each row renders one second of eight-voice
+audio through the actual VST3 ABI in offline mode, rewinds the supplied host
+transport to zero and repeats the render four times in one instance with a
+processing-state reset between repeats. The rows report cold-first and warm
+repeat wall times, realtime-speed factors and output fingerprints. File writing,
+host project management and target-machine realtime guarantees are outside the
+measurement; fingerprints are evidence about initial-generation/post-reset
+render state, not a replacement for the bitwise parity matrix or real REAPER
+repeat-bounce checks.
+
 ## Parity contract
 
 Parity means same input contract, same canonical implementation, bit-identical

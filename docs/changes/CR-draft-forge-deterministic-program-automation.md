@@ -90,6 +90,18 @@ adapter only. They do not evidence the future shell reset, transition
 segmentation or deterministic program-automation paths, which must gain their
 own allocation-counter rows if Option B is implemented.
 
+The release harness additionally records repeated offline-export rows for the
+representative factory-preset set. Each row renders one second of eight-voice
+audio through the actual VST3 ABI in offline mode, rewinds the supplied host
+transport to zero and repeats the render four times in one instance with a
+processing-state reset between repeats. Cold-first and warm repeat wall times,
+realtime-speed factors and output fingerprints are machine-readable. File
+writing, host project management and target-machine realtime guarantees are
+outside the measurement. These rows characterize repeated rendering cost in the
+current adapter; they do not evidence the future shell-reset or deterministic
+program-transition paths, which must gain comparable repeated-export rows if
+Option B is implemented.
+
 ## Selected design direction
 
 Use immutable shared factory artifacts plus reusable preallocated mutable voice

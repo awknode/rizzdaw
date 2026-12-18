@@ -1622,6 +1622,30 @@ fn process_into(
     }
 }
 
+fn process_into_context(
+    p: &ComPtr<IAudioProcessor>,
+    events: *mut IEventList,
+    frames: i32,
+    left: &mut [f32],
+    right: &mut [f32],
+    context: &mut ProcessContext,
+) {
+    unsafe {
+        let mut channels = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut output = bus(&mut channels);
+        let mut data = ProcessData {
+            numSamples: frames,
+            numOutputs: 1,
+            outputs: &mut output,
+            inputEvents: events,
+            processContext: context,
+            symbolicSampleSize: FLOAT,
+            ..zeroed()
+        };
+        assert_eq!(p.process(&mut data), kResultOk);
+    }
+}
+
 fn process(
     p: &ComPtr<IAudioProcessor>,
     events: *mut IEventList,
@@ -1639,6 +1663,18 @@ fn stereo_bits(stereo: &(Vec<f32>, Vec<f32>)) -> (Vec<u32>, Vec<u32>) {
         stereo.0.iter().map(|x| x.to_bits()).collect(),
         stereo.1.iter().map(|x| x.to_bits()).collect(),
     )
+}
+
+fn stereo_fingerprint(left: &[f32], right: &[f32]) -> String {
+    assert!(left.iter().chain(right).all(|x| x.is_finite()));
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for sample in left.iter().chain(right) {
+        for byte in sample.to_bits().to_le_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    format!("{hash:016x}")
 }
 
 fn utf16_text(text: &[u16]) -> String {
@@ -4704,6 +4740,132 @@ fn factory_preset_polyphony_measurements() -> Vec<serde_json::Value> {
     rows
 }
 
+fn measure_repeated_offline_export(preset_index: usize, preset_name: &str) -> serde_json::Value {
+    const VOICES: usize = 8;
+    const BLOCK_FRAMES: i32 = 1024;
+    const EXPORT_FRAMES: i32 = 48000;
+    const REPETITIONS: usize = 4;
+    unsafe {
+        let c = instance();
+        let ctrl = c.cast::<IEditController>().unwrap();
+        assert_eq!(
+            ctrl.setParamNormalized(ID_PROGRAM_CHANGE, normalized_program(preset_index)),
+            kResultOk
+        );
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare_custom(&c, &p, BLOCK_FRAMES, 48000., ProcessModes_::kOffline);
+        let preset = &presets::ALL[preset_index];
+        let [low, high] = preset.key_range;
+        let center = low + (high - low) / 2;
+        let chord: Vec<_> = (0..VOICES)
+            .map(|voice| {
+                let pitch = center as i16 + (voice % 25) as i16 - 12;
+                note_on_id(1, pitch, 100 + voice as i32, 0.8)
+            })
+            .collect();
+        let on = ComWrapper::new(Events(chord))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        // Let preset-selection parameter smoothing settle before measuring an
+        // export of the already-loaded patch. This warmup is intentionally
+        // outside the export timing.
+        let mut warm_left = vec![0.; BLOCK_FRAMES as usize];
+        let mut warm_right = vec![0.; BLOCK_FRAMES as usize];
+        process_into(
+            &p,
+            null_mut(),
+            BLOCK_FRAMES,
+            &mut warm_left,
+            &mut warm_right,
+        );
+        let mut export_ns = Vec::new();
+        let mut fingerprints = Vec::new();
+        let mut left = vec![0.; EXPORT_FRAMES as usize];
+        let mut right = vec![0.; EXPORT_FRAMES as usize];
+        for repetition in 0..REPETITIONS {
+            left.fill(0.);
+            right.fill(0.);
+            let start = Instant::now();
+            let mut frame = 0usize;
+            while frame < EXPORT_FRAMES as usize {
+                let len = (EXPORT_FRAMES as usize - frame).min(BLOCK_FRAMES as usize);
+                let mut context =
+                    continuous_transport_context(frame as i64, frame as f64 / 24000., 120.);
+                process_into_context(
+                    &p,
+                    if frame == 0 { on.as_ptr() } else { null_mut() },
+                    len as i32,
+                    &mut left[frame..frame + len],
+                    &mut right[frame..frame + len],
+                    &mut context,
+                );
+                frame += len;
+            }
+            export_ns.push(start.elapsed().as_nanos() as u64);
+            fingerprints.push(stereo_fingerprint(&left, &right));
+            assert_eq!(
+                p.setProcessing(0),
+                kResultOk,
+                "repeat {repetition} reset stop"
+            );
+            assert_eq!(
+                p.setProcessing(1),
+                kResultOk,
+                "repeat {repetition} reset start"
+            );
+        }
+        let all_outputs_identical = fingerprints
+            .iter()
+            .all(|fingerprint| fingerprint == &fingerprints[0]);
+        let warm_outputs_identical = fingerprints[1..]
+            .iter()
+            .all(|fingerprint| fingerprint == &fingerprints[1]);
+        let warm: Vec<_> = export_ns.iter().skip(1).copied().collect();
+        let warm_min_ns = warm.iter().copied().min().unwrap();
+        let audio_seconds = f64::from(EXPORT_FRAMES) / 48000.;
+        let x_realtime = |ns: u64| audio_seconds / (ns as f64 / 1_000_000_000.);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+        serde_json::json!({
+            "name": format!("factory_preset_repeated_offline_export_{preset_index:03}"),
+            "preset_index": preset_index,
+            "preset": preset_name,
+            "voice_count": VOICES,
+            "sample_rate": 48000,
+            "process_mode": "offline",
+            "block_frames": BLOCK_FRAMES,
+            "export_frames": EXPORT_FRAMES,
+            "export_seconds": audio_seconds,
+            "warmup_frames_before_first_export": BLOCK_FRAMES,
+            "build_profile": "release test harness",
+            "repetitions": REPETITIONS,
+            "export_ns": export_ns,
+            "cold_first_export_ns": export_ns[0],
+            "warm_repeat_export_ns": warm,
+            "warm_min_export_ns": warm_min_ns,
+            "cold_first_x_realtime": x_realtime(export_ns[0]),
+            "warm_min_x_realtime": x_realtime(warm_min_ns),
+            "output_fingerprints_fnv1a64": fingerprints,
+            "all_outputs_identical": all_outputs_identical,
+            "warm_repeat_outputs_identical": warm_outputs_identical,
+            "interpretation": "local lower-bound wall-time measurement of repeated one-second offline renders through the actual VST3 ABI using one instance with processing-state reset between repeats; file writing, host project management and target-machine real-time guarantees are outside this measurement. Fingerprints distinguish initial-generation and post-reset output but are evidence rows rather than a replacement for bitwise parity tests"
+        })
+    }
+}
+
+fn factory_preset_repeated_offline_export_measurements() -> Vec<serde_json::Value> {
+    if build_profile() != "release" {
+        return Vec::new();
+    }
+    performance_benchmark_presets()
+        .into_iter()
+        .map(|(preset_index, preset_name)| {
+            measure_repeated_offline_export(preset_index, preset_name)
+        })
+        .collect()
+}
+
 #[cfg(target_os = "linux")]
 fn vm_rss_bytes() -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
@@ -5314,6 +5476,7 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         }
     })];
     performance_measurements.extend(factory_preset_polyphony_measurements());
+    performance_measurements.extend(factory_preset_repeated_offline_export_measurements());
     let linux_module_override = std::env::var_os("FORGE_VST3_LINUX_MODULE").is_some();
     let report = serde_json::json!({
         "schema_version": 1,
