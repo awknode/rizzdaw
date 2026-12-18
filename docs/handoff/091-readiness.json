@@ -1273,6 +1273,11 @@
         "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7853044590"
       },
       {
+        "label": "RE Forge ee739fe7 scoped validation receipt",
+        "type": "reported",
+        "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7853667598"
+      },
+      {
         "label": "Native Windows MSVC validation receipt for Forge ee739fe7",
         "type": "reported",
         "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7853248301"
