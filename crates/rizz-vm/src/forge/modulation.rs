@@ -59,26 +59,23 @@ impl Draft {
         let mut rows: Vec<_> = self
             .routes()
             .iter()
-            .filter_map(|route| {
-                (route["dest"] == destination).then(|| {
-                    let slot = route["slot"].as_u64().unwrap_or_default();
-                    let base_depth = route["depth"].as_f64().unwrap_or_default();
-                    let key = format!("matrix.{slot}.depth");
-                    let depth_override = self.patch()["set"].get(&key).and_then(Value::as_f64);
-                    let depth = depth_override
-                        .and_then(|normalized| {
-                            V1::get(&key).and_then(|d| d.denormalize(normalized))
-                        })
-                        .unwrap_or(base_depth);
-                    RouteFeedback {
-                        slot,
-                        source: route["source"].as_str().unwrap_or("unknown"),
-                        via: route["via"].as_str(),
-                        base_depth,
-                        depth,
-                        depth_overridden: depth_override.is_some(),
-                    }
-                })
+            .filter(|route| route["dest"] == destination)
+            .map(|route| {
+                let slot = route["slot"].as_u64().unwrap_or_default();
+                let base_depth = route["depth"].as_f64().unwrap_or_default();
+                let key = format!("matrix.{slot}.depth");
+                let depth_override = self.patch()["set"].get(&key).and_then(Value::as_f64);
+                let depth = depth_override
+                    .and_then(|normalized| V1::get(&key).and_then(|d| d.denormalize(normalized)))
+                    .unwrap_or(base_depth);
+                RouteFeedback {
+                    slot,
+                    source: route["source"].as_str().unwrap_or("unknown"),
+                    via: route["via"].as_str(),
+                    base_depth,
+                    depth,
+                    depth_overridden: depth_override.is_some(),
+                }
             })
             .collect();
         rows.sort_by_key(|row| row.slot);

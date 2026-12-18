@@ -210,7 +210,7 @@ impl Editor {
                         "No matches"
                     });
                 } else {
-                    let browse = search_focused.then(|| preset_browse_key(ui)).unwrap_or(0);
+                    let browse = if search_focused { preset_browse_key(ui) } else { 0 };
                     if browse != 0 {
                         let len = matches.len() as isize;
                         let next = match self.browser_index {
