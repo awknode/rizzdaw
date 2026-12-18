@@ -251,7 +251,7 @@ rm -f "$RENDER_DIR/default.wav" "$RENDER_DIR/altered.wav" "$RENDER_DIR/altered-f
   "$RENDER_DIR/exact-state.wav" "$RENDER_DIR/legacy-state.wav" \
   "$RENDER_DIR/host-program.wav" "$RENDER_DIR/host-program-automation.wav" \
   "$RENDER_DIR/cutoff-direct.wav" "$RENDER_DIR/cutoff-automation.wav" \
-  "$RENDER_DIR/exact-rain-state.wav"
+  "$RENDER_DIR/cutoff-automation-first.wav" "$RENDER_DIR/exact-rain-state.wav"
 run_reaper default-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/default.RPP"
 run_reaper altered-render-1.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/altered.RPP"
 cp "$RENDER_DIR/altered.wav" "$RENDER_DIR/altered-first.wav"
@@ -259,7 +259,9 @@ run_reaper altered-render-2.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -re
 run_reaper host-program-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/host-program.RPP"
 run_reaper host-program-automation-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/host-program-automation.RPP"
 run_reaper cutoff-direct-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/cutoff-direct.RPP"
-run_reaper cutoff-automation-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/cutoff-automation.RPP"
+run_reaper cutoff-automation-render-1.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/cutoff-automation.RPP"
+cp "$RENDER_DIR/cutoff-automation.wav" "$RENDER_DIR/cutoff-automation-first.wav"
+run_reaper cutoff-automation-render-2.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/cutoff-automation.RPP"
 run_reaper exact-rain-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/exact-rain-state.RPP"
 run_reaper exact-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/exact-state.RPP"
 run_reaper legacy-state-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/legacy-state.RPP"
@@ -381,6 +383,7 @@ try:
     automation_params, automation_pcm = pcm(render / 'host-program-automation.wav')
     cutoff_direct_params, cutoff_direct_pcm = pcm(render / 'cutoff-direct.wav')
     cutoff_automation_params, cutoff_automation_pcm = pcm(render / 'cutoff-automation.wav')
+    cutoff_repeat_params, cutoff_repeat_pcm = pcm(render / 'cutoff-automation-first.wav')
     exact_rain_params, exact_rain_pcm = pcm(render / 'exact-rain-state.wav')
     exact_params, exact_pcm = pcm(render / 'exact-state.wav')
     legacy_params, legacy_pcm = pcm(render / 'legacy-state.wav')
@@ -398,6 +401,7 @@ if (
     or tuple(automation_params[:4]) != expected
     or tuple(cutoff_direct_params[:4]) != expected
     or tuple(cutoff_automation_params[:4]) != expected
+    or tuple(cutoff_repeat_params[:4]) != expected
     or tuple(exact_rain_params[:4]) != expected
     or tuple(exact_params[:4]) != expected
     or tuple(legacy_params[:4]) != expected
@@ -427,6 +431,7 @@ cutoff_automation_direct_diff_count = sum(
     a != b for a, b in zip(cutoff_automation_pcm, cutoff_direct_pcm)
 )
 cutoff_automation_default_changed = sum(a != b for a, b in zip(cutoff_automation_pcm, default_pcm))
+cutoff_automation_repeat_diff_count = sum(a != b for a, b in zip(cutoff_automation_pcm, cutoff_repeat_pcm))
 expected_scalars = [0.9, 0.75, 0.62, 0.58, 0.77, 0.66, 0.44]
 recalled_scalars = alt_state['stable_scalar_values']
 stable_scalar_recall = len(recalled_scalars) == len(expected_scalars) and all(
@@ -481,6 +486,7 @@ checks = {
     'scalar_automation_matches_direct_render': cutoff_automation_pcm == cutoff_direct_pcm and cutoff_automation_direct_diff_count == 0,
     'scalar_automation_differs_from_default': cutoff_automation_pcm != default_pcm and cutoff_automation_default_changed > 1000,
     'scalar_automation_envelope_persisted': cutoff_automation_envelope['present'] and cutoff_automation_envelope['initial_matches_expected'],
+    'scalar_automation_repeat_pcm_identical': cutoff_automation_pcm == cutoff_repeat_pcm and cutoff_automation_repeat_diff_count == 0,
     'cutoff_direct_state_param': cutoff_direct_state['first_param'] is not None and abs(cutoff_direct_state['first_param'] - 0.8999999761581421) < 0.0001,
     'default_state_param': def_state['first_param'] is not None and abs(def_state['first_param'] - 0.534) < 0.0001,
     'altered_state_param': alt_state['first_param'] is not None and abs(alt_state['first_param'] - 0.8999999761581421) < 0.0001,
@@ -499,7 +505,7 @@ checks = {
 result = {
     'status': 'passed' if all(checks.values()) else 'failed',
     'host': 'REAPER Linux evaluation/installation, external unmodified executable',
-    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct and automation-lane host program selection plus scalar cutoff automation, restore exact and legacy serialized state, offline-render MIDI note',
+    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct and automation-lane host program selection plus scalar cutoff automation, restore exact and legacy serialized state, repeat offline bounces, offline-render MIDI note',
     'checks': checks,
     'default': {
         'pcm_sha256': hashlib.sha256(default_pcm).hexdigest(),
@@ -560,6 +566,10 @@ result = {
     'program_automation_vs_default_pcm_byte_differences': automation_default_changed,
     'cutoff_automation_vs_direct_pcm_byte_differences': cutoff_automation_direct_diff_count,
     'cutoff_automation_vs_default_pcm_byte_differences': cutoff_automation_default_changed,
+    'cutoff_automation_repeat_pcm_byte_differences': cutoff_automation_repeat_diff_count,
+    'cutoff_automation_repeat': {
+        'pcm_sha256': hashlib.sha256(cutoff_repeat_pcm).hexdigest(),
+    },
     'files': {
         'default_project': str(projects / 'default.RPP'),
         'altered_project': str(projects / 'altered.RPP'),
@@ -576,6 +586,7 @@ result = {
         'host_program_automation_render': str(render / 'host-program-automation.wav'),
         'cutoff_direct_render': str(render / 'cutoff-direct.wav'),
         'cutoff_automation_render': str(render / 'cutoff-automation.wav'),
+        'cutoff_automation_repeat_render': str(render / 'cutoff-automation-first.wav'),
         'exact_rain_state_render': str(render / 'exact-rain-state.wav'),
         'exact_state_render': str(render / 'exact-state.wav'),
         'legacy_state_render': str(render / 'legacy-state.wav'),

@@ -115,8 +115,9 @@ offline-renders non-silent 48 kHz stereo audio; repeat renders must be
 PCM-identical, direct and automation-lane `Rain Chain` program recall must be
 PCM-identical to the canonical exact fixture render, with the compared note
 started after the initial block-boundary preparation block, and scalar cutoff
-automation-lane rendering must be PCM-identical to direct host control while
-materially differing from default. Exact/legacy restoration must be
+automation-lane rendering must be PCM-identical to direct host control and
+repeatable across offline bounces while materially differing from default.
+Exact/legacy restoration must be
 PCM-identical to each other, and restored-state comparisons must materially
 differ from the default render.
 REAPER is optional operator-supplied validation tooling, never a build/runtime

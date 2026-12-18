@@ -467,23 +467,24 @@ starts the compared note after the initial offline-render preparation block and
 requires the resulting render to be PCM-identical to the same canonical exact
 fixture render. A separate project pair drives `filter1.cutoff` directly and
 through an actual REAPER FX automation envelope at normalized 0.9, requiring
-the automation render to be PCM-identical to direct host control while
-materially differing from the default render. It additionally writes projects
+the automation render to be PCM-identical to direct host control, repeatable
+across offline bounces, and materially different from the default render. It
+additionally writes projects
 whose VST3 state chunks contain the shared exact and legacy `Flood Lock`
 portable-session fixtures, reopens those projects in fresh render processes,
 and renders them.
-It then verifies that all renders are non-silent, that a repeated
-altered-project render is PCM-identical, that the default and altered renders
-materially differ, that direct and automation-lane host-driven `Rain Chain`
-recall are PCM-identical to the canonical exact fixture render and materially
-differ from default, that exact and legacy
+It then verifies that all renders are non-silent, that repeated
+altered-project and scalar-automation renders are PCM-identical, that the
+default and altered renders materially differ, that direct and automation-lane
+host-driven `Rain Chain` recall are PCM-identical to the canonical exact
+fixture render and materially differ from default, that exact and legacy
 fixture restoration are PCM-identical to each other while materially
-differing from the default render, and that the serialized project state recalls
-all seven scalar positions plus the selected program within host float precision
-and portable `Basic`/revision-1 recipe identities where those identities are
-present. This exercises actual third-party DAW instantiation, direct and
-automation-lane host program selection, exact/legacy session-state restoration
-and offline audio rendering rather than merely plugin scanning.
+differing from the default render, and that the serialized project state
+recalls all seven scalar positions plus the selected program within host float
+precision and portable `Basic`/revision-1 recipe identities where those
+identities are present. This exercises actual third-party DAW instantiation,
+direct and automation-lane host program selection, exact/legacy session-state
+restoration and offline audio rendering rather than merely plugin scanning.
 
 With pluginval 1.0.4 this validated the current staged `Forge.vst3` bundle at
 strictness level 5 including its editor/open-editor/editor-automation tests and
