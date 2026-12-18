@@ -179,8 +179,8 @@
       "rc4-notices",
       "device-memory"
     ],
-    "lockfiles_changed": false,
-    "dependency_manifests_changed": false,
+    "lockfiles_changed": true,
+    "dependency_manifests_changed": true,
     "product_code_changed": true,
     "conflict_resolutions": [
       {
@@ -283,14 +283,14 @@
     {
       "id": "dependency-inventory",
       "evidence": "<prior-or-new-evidence>",
-      "disposition": "reused|invalidated|regenerated",
-      "reason": "<lock/graph comparison>"
+      "disposition": "regenerated",
+      "reason": "experimental/rune/Cargo.toml adds directories as a direct dependency and Cargo.lock adds it to the rizzdaw-rune dependency list; regenerate final inventory"
     },
     {
       "id": "rune-git-source-review",
       "evidence": "<prior-or-new-evidence>",
-      "disposition": "reused|invalidated|regenerated",
-      "reason": "<git graph comparison>"
+      "disposition": "regenerated",
+      "reason": "final integration graph includes post-R2 successors and corrective Welcome composition; regenerate exact git-source review"
     },
     {
       "id": "rc3-compatibility-rollback",
