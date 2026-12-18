@@ -12,9 +12,9 @@ REPO = Path(__file__).resolve().parents[2]
 BASE = "dbef78e2648715077db70e86d5e25525b2e9f67b"
 BASE_TREE = "de43f42588433b22e4ded63c35d5483a8f420d6e"
 ROWS = (
-    "welcome_new_absent_home",
-    "welcome_new_existing_home",
-    "welcome_new_obstructed_home_visible_failure",
+    "ctrl_n_new_absent_home",
+    "ctrl_n_new_existing_home",
+    "ctrl_n_new_obstructed_home_visible_failure",
     "mru_install_not_selected",
     "cancel_no_install_writes",
     "sibling_project_take_location",
@@ -147,7 +147,7 @@ def main():
         expect("missing-cancel-row-rejected", result.returncode == 1 and "physical-matrix-complete" in failed, result.stdout + result.stderr)
 
         invalid = evidence(revision, tree)
-        invalid["physical_matrix"]["welcome_new_obstructed_home_visible_failure"]["status"] = "not_run"
+        invalid["physical_matrix"]["ctrl_n_new_obstructed_home_visible_failure"]["status"] = "not_run"
         result, report = run(invalid, tmp, "unrun-obstructed-row")
         failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
         expect("unrun-obstructed-row-rejected", result.returncode == 1 and "physical-matrix-complete" in failed, result.stdout + result.stderr)

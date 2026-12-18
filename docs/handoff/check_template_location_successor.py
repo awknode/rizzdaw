@@ -22,9 +22,9 @@ BASE_REVISION = "dbef78e2648715077db70e86d5e25525b2e9f67b"
 BASE_TREE = "de43f42588433b22e4ded63c35d5483a8f420d6e"
 REQUIRED_TEST = "open_adopts_save_target_and_saves_in_place"
 REQUIRED_PHYSICAL_ROWS = {
-    "welcome_new_absent_home",
-    "welcome_new_existing_home",
-    "welcome_new_obstructed_home_visible_failure",
+    "ctrl_n_new_absent_home",
+    "ctrl_n_new_existing_home",
+    "ctrl_n_new_obstructed_home_visible_failure",
     "mru_install_not_selected",
     "cancel_no_install_writes",
     "sibling_project_take_location",
@@ -352,7 +352,7 @@ def main():
         if not isinstance(row, dict) or row.get("status") != "passed" or not substantive(row.get("evidence")):
             row_shape = False
     ok &= add(checks, "physical-matrix-complete", row_shape,
-              "all requested Welcome/Ctrl+N, absent/existing/obstructed home, install-MRU, cancel/no-write, sibling media, Save As and in-place rows pass with substantive evidence"
+              "all requested Ctrl+N, absent/existing/obstructed home, install-MRU, cancel/no-write, sibling media, Save As and in-place rows pass with substantive evidence"
               if row_shape else "missing or incomplete physical rows: " + (", ".join(missing) if missing else "one or more rows are not passed/substantive"))
 
     effects = data.get("source_effects") if isinstance(data.get("source_effects"), dict) else {}

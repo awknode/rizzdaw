@@ -15,9 +15,9 @@
     "save_as_rules_preserved": "<evidence that ordinary Save As directory behavior is unchanged>"
   },
   "physical_matrix": {
-    "welcome_new_absent_home": {"status": "passed", "evidence": "<real Ctrl+N from Welcome with absent project home>"},
-    "welcome_new_existing_home": {"status": "passed", "evidence": "<real Ctrl+N from Welcome with existing project home>"},
-    "welcome_new_obstructed_home_visible_failure": {"status": "passed", "evidence": "<real obstructed-home failure visible, no silent fallback>"},
+    "ctrl_n_new_absent_home": {"status": "passed", "evidence": "<real Ctrl+N New Project with absent project home>"},
+    "ctrl_n_new_existing_home": {"status": "passed", "evidence": "<real Ctrl+N New Project with existing project home>"},
+    "ctrl_n_new_obstructed_home_visible_failure": {"status": "passed", "evidence": "<real obstructed-home failure visible, no silent fallback>"},
     "mru_install_not_selected": {"status": "passed", "evidence": "<MRU pointed at install but chooser does not select it>"},
     "cancel_no_install_writes": {"status": "passed", "evidence": "<cancel evidence and no writes to install>"},
     "sibling_project_take_location": {"status": "passed", "evidence": "<sibling project and take location evidence>"},
