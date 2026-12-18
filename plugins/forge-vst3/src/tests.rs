@@ -532,6 +532,73 @@ fn editor_views_have_independent_scalar_gesture_lifetimes() {
 }
 
 #[test]
+fn overlapping_native_views_negotiate_nonunit_scale_independently() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let view1 = recording_editor(&plugin);
+        let view2 = recording_editor(&plugin);
+        let view1_ptr = view1.to_com_ptr::<IPlugView>().unwrap();
+        let view2_ptr = view2.to_com_ptr::<IPlugView>().unwrap();
+        assert_ne!(view1_ptr.as_ptr(), view2_ptr.as_ptr());
+        let scale1 = view1_ptr
+            .cast::<IPlugViewContentScaleSupport>()
+            .expect("first editor must expose content scale support");
+        let scale2 = view2_ptr
+            .cast::<IPlugViewContentScaleSupport>()
+            .expect("second editor must expose content scale support");
+        let frame1 = ComWrapper::new(RecordingPlugFrame::default());
+        let frame2 = ComWrapper::new(RecordingPlugFrame::default());
+        frame1.acknowledge.set(true);
+        frame2.acknowledge.set(true);
+        let frame1_ptr = frame1.to_com_ptr::<IPlugFrame>().unwrap();
+        let frame2_ptr = frame2.to_com_ptr::<IPlugFrame>().unwrap();
+        assert_eq!(view1_ptr.setFrame(frame1_ptr.as_ptr()), kResultOk);
+        assert_eq!(view2_ptr.setFrame(frame2_ptr.as_ptr()), kResultOk);
+        let parent = native_test_parent();
+        let parent_handle = parent.handle() as *mut c_void;
+        assert_eq!(
+            view1_ptr.attached(parent_handle, editor_platform()),
+            kResultOk
+        );
+        assert_eq!(
+            view2_ptr.attached(parent_handle, editor_platform()),
+            kResultOk
+        );
+        let child1 = view1.native_handle();
+        let child2 = view2.native_handle();
+        assert_ne!(child1, 0);
+        assert_ne!(child2, 0);
+        assert_ne!(child1, child2);
+        assert_eq!(parent.child_size(child1), Some((1280, 720)));
+        assert_eq!(parent.child_size(child2), Some((1280, 720)));
+
+        assert_eq!(scale1.setContentScaleFactor(1.5), kResultOk);
+        assert_eq!(parent.child_size(child1), Some((1920, 1080)));
+        assert_eq!(parent.child_size(child2), Some((1280, 720)));
+        assert_eq!(scale2.setContentScaleFactor(1.25), kResultOk);
+        assert_eq!(parent.child_size(child1), Some((1920, 1080)));
+        assert_eq!(parent.child_size(child2), Some((1600, 900)));
+        assert_eq!(frame1.requests.borrow().len(), 1);
+        assert_eq!(frame2.requests.borrow().len(), 1);
+        assert_eq!(
+            frame1.requests.borrow()[0],
+            (view1_ptr.as_ptr() as usize, 0, 0, 1920, 1080)
+        );
+        assert_eq!(
+            frame2.requests.borrow()[0],
+            (view2_ptr.as_ptr() as usize, 0, 0, 1600, 900)
+        );
+
+        assert_eq!(view2_ptr.removed(), kResultOk);
+        assert!(!parent.has_child(child2));
+        assert_eq!(parent.child_size(child1), Some((1920, 1080)));
+        assert_eq!(view1_ptr.removed(), kResultOk);
+        assert!(!parent.has_child(child1));
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn editor_shared_plain_and_type_inputs_use_canonical_log_conversion() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
