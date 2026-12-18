@@ -1,6 +1,6 @@
 # 0.9.1 final RC4 verifier invocation template
 
-Publication remains on HOLD. This file is the Release Engineering invocation contract for the exact final combined RC4 candidate. Current observed source candidate is `7d8cb2f991aa178436334d2e64a0b902f4e5b7e7` / tree `3b6b4adfd8d4f8975baac1274cfccbfacc5f6531`, but artifact/manifest/overlay/native evidence are not yet accepted. Replace every remaining `<...>` placeholder with the integrator's exact artifact/transfer value. Do not reuse evaluation/probe evidence as final-candidate evidence.
+Publication remains on HOLD. This file is the Release Engineering invocation contract for the exact final combined RC4 candidate. There is currently **no acceptable final candidate**: observed combined source `7d8cb2f991aa178436334d2e64a0b902f4e5b7e7` / tree `3b6b4adfd8d4f8975baac1274cfccbfacc5f6531` is rejected before packaging/final acceptance for unbounded Welcome recovery-card/bottom-strip overlap. Await a corrective successor over that source, then replace every remaining `<...>` placeholder with the integrator's exact artifact/transfer value. Do not reuse evaluation/probe evidence or rejected `7d8cb2f9` evidence as final-candidate evidence.
 
 ## Required inputs
 
