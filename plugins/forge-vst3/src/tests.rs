@@ -143,6 +143,7 @@ type ResizeRequest = (usize, i32, i32, i32, i32);
 struct RecordingPlugFrame {
     requests: RefCell<Vec<ResizeRequest>>,
     acknowledge: Cell<bool>,
+    skip_when_size_matches: Cell<bool>,
 }
 
 impl Class for RecordingPlugFrame {
@@ -162,12 +163,23 @@ impl IPlugFrameTrait for RecordingPlugFrame {
             rect.right,
             rect.bottom,
         ));
-        if !self.acknowledge.get() {
-            return kResultOk;
-        }
         let Some(view) = (unsafe { ComRef::from_raw(view) }) else {
             return kResultFalse;
         };
+        if self.skip_when_size_matches.get() {
+            let mut current: ViewRect = unsafe { zeroed() };
+            if unsafe { view.getSize(&mut current) } == kResultOk
+                && current.right.saturating_sub(current.left)
+                    == rect.right.saturating_sub(rect.left)
+                && current.bottom.saturating_sub(current.top)
+                    == rect.bottom.saturating_sub(rect.top)
+            {
+                return kResultOk;
+            }
+        }
+        if !self.acknowledge.get() {
+            return kResultOk;
+        }
         unsafe { view.onSize(new_size) }
     }
 }
@@ -325,6 +337,36 @@ fn editor_content_scale_notifies_frame_and_preserves_logical_size() {
         assert_eq!(frame.requests.borrow().len(), 2);
         assert_eq!(view_ptr.getSize(&mut size), kResultOk);
         assert_eq!((size.right, size.bottom), (500, 300));
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn editor_content_scale_waits_for_host_confirmation_when_frame_exists() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let raw_view = edit.createView(ViewType::kEditor);
+        assert!(!raw_view.is_null());
+        let view_ptr = ComPtr::<IPlugView>::from_raw(raw_view).unwrap();
+        let scale = view_ptr
+            .cast::<IPlugViewContentScaleSupport>()
+            .expect("editor must expose VST3 content scale support");
+        let frame = ComWrapper::new(RecordingPlugFrame::default());
+        frame.acknowledge.set(true);
+        frame.skip_when_size_matches.set(true);
+        let frame_ptr = frame.to_com_ptr::<IPlugFrame>().unwrap();
+        assert_eq!(view_ptr.setFrame(frame_ptr.as_ptr()), kResultOk);
+
+        assert_eq!(scale.setContentScaleFactor(1.5), kResultOk);
+        let mut size: ViewRect = zeroed();
+        assert_eq!(view_ptr.getSize(&mut size), kResultOk);
+        assert_eq!(
+            (size.right, size.bottom),
+            (1920, 1080),
+            "a host that optimizes repeated sizes must still apply the scale resize"
+        );
+        assert_eq!(frame.requests.borrow().len(), 1);
         assert_eq!(plugin.terminate(), kResultOk);
     }
 }

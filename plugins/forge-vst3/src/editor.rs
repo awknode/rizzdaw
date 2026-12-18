@@ -214,13 +214,14 @@ impl IPlugViewContentScaleSupportTrait for EditorView {
             let width = scaled_extent(logical_width, scale, MAX_WIDTH);
             let height = scaled_extent(logical_height, scale, MAX_HEIGHT);
             state.scale_factor = scale;
-            state.size.right = state.size.left.saturating_add(width);
-            state.size.bottom = state.size.top.saturating_add(height);
-            let rect = state.size;
-            if state.frame.is_none()
-                && let Some(native) = state.native.as_ref()
-            {
-                native.resize(width as u32, height as u32);
+            let mut rect = state.size;
+            rect.right = rect.left.saturating_add(width);
+            rect.bottom = rect.top.saturating_add(height);
+            if state.frame.is_none() {
+                state.size = rect;
+                if let Some(native) = state.native.as_ref() {
+                    native.resize(width as u32, height as u32);
+                }
             }
             (state.frame.clone(), state.view, rect)
         };
