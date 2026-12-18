@@ -7,6 +7,7 @@
 
 use super::control::{Gesture, ScalarControl};
 use super::{Draft, modulation};
+use rizz_dsp::forge::params::V1;
 use serde_json::Value;
 
 pub(super) fn explicit_entry(draft: &Draft, key: &str) -> Option<Value> {
@@ -102,11 +103,19 @@ pub(super) fn write_wires(
         return Ok(false);
     }
     let mut next = draft.patch().clone();
+    let mut touched = None;
     for (param, wire) in changed {
-        next["set"][param.control.key()] = wire.clone();
+        let key = param.control.key();
+        next["set"][key] = wire.clone();
+        if V1::destination(key).is_some() {
+            touched = Some(key);
+        }
     }
     modulation::check(&next)?;
     draft.current = next;
+    if let Some(key) = touched {
+        draft.last = Some(key);
+    }
     draft.bumped();
     Ok(true)
 }

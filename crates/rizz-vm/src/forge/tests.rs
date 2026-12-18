@@ -1082,7 +1082,7 @@ fn filter_drag_applies_cutoff_and_resonance_in_one_revision_and_clamps() {
         (d.value("filter1.cutoff").unwrap().as_f64().unwrap() - (baseline_x + 0.16)).abs() < 1e-9
     );
     assert!((d.plain("filter1.resonance").unwrap() - 0.5).abs() < 1e-6);
-    assert_eq!(d.last_touched(), None);
+    assert_eq!(d.last_touched(), Some("filter1.cutoff"));
 
     assert!(drag.change(&mut d, 10., 10.).unwrap());
     assert_eq!(d.edit_revision(), revision + 2);
@@ -1105,6 +1105,7 @@ fn filter_drag_exact_reversal_restores_implicit_representation() {
     );
     assert_ne!(d.edit_revision(), revision);
     assert_eq!(d.patch(), &opening);
+    assert_eq!(d.last_touched(), None);
     assert!(d.patch()["set"].get("filter1.cutoff").is_none());
     assert!(d.patch()["set"].get("filter1.resonance").is_none());
 }

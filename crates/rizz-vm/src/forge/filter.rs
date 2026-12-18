@@ -52,6 +52,10 @@ impl FilterKeys {
 /// Exact zero deltas use the captured baseline wire values directly, so
 /// taper round-trips cannot make an exact reversal look changed.
 ///
+/// Cutoff is a canonical matrix destination, so the drag also maintains the
+/// draft's last-touched destination feedback while active and restores the
+/// pre-gesture or newer unrelated feedback on cancel/no-op commit.
+///
 /// The drag is unavailable while the filter mode is `off`: a flat response
 /// must not present a handle whose motion cannot affect the current sound.
 #[derive(Clone, Debug)]
@@ -59,6 +63,8 @@ pub struct FilterDrag {
     target: Target,
     cutoff: DirectScalar,
     resonance: DirectScalar,
+    restore_last: Option<&'static str>,
+    touched_destination: bool,
 }
 
 impl FilterDrag {
@@ -71,6 +77,8 @@ impl FilterDrag {
             target: draft.target(),
             cutoff: DirectScalar::bind(draft, keys.cutoff)?,
             resonance: DirectScalar::bind(draft, keys.resonance)?,
+            restore_last: draft.last_touched(),
+            touched_destination: false,
         })
     }
 
@@ -89,8 +97,29 @@ impl FilterDrag {
         restore_scalar_representation(draft, &[&self.cutoff, &self.resonance])
     }
 
+    fn observe_external_touch(&mut self, draft: &Draft) {
+        // Before the drag first writes cutoff, the visible last-touched value
+        // is the state cancellation must return to. Afterwards, a different
+        // value means an unrelated control was touched between drag updates;
+        // preserve that newer host feedback rather than rewinding it.
+        if !self.touched_destination || draft.last_touched() != Some(self.cutoff.control.key()) {
+            self.restore_last = draft.last_touched();
+        }
+    }
+
+    fn restore_metadata(&self, draft: &mut Draft) {
+        if self.touched_destination
+            && draft.last_touched() == Some(self.cutoff.control.key())
+            && draft.last_touched() != self.restore_last
+        {
+            draft.last = self.restore_last;
+            draft.bumped();
+        }
+    }
+
     fn finish_noop(&self, draft: &mut Draft) -> Result<(), String> {
         self.restore_representation(draft)?;
+        self.restore_metadata(draft);
         Ok(())
     }
 
@@ -103,6 +132,7 @@ impl FilterDrag {
         resonance_delta: f64,
     ) -> Result<bool, String> {
         self.validate_draft(draft)?;
+        self.observe_external_touch(draft);
         let cutoff_next = self.cutoff.next_position_wire(cutoff_delta)?;
         let resonance_next = self.resonance.next_position_wire(resonance_delta)?;
 
@@ -120,6 +150,9 @@ impl FilterDrag {
             wires.push((&self.resonance, resonance_next));
         }
         write_wires(draft, &wires)?;
+        if cutoff_changed {
+            self.touched_destination = true;
+        }
 
         self.cutoff.refresh(draft)?;
         self.resonance.refresh(draft)?;
@@ -143,6 +176,7 @@ impl FilterDrag {
     pub fn cancel(self, draft: &mut Draft) -> Result<ScalarGestureEnd, String> {
         self.validate_draft(draft)?;
         let restored = self.restore_representation(draft)?;
+        self.restore_metadata(draft);
         Ok(ScalarGestureEnd::Cancel { restored })
     }
 }
