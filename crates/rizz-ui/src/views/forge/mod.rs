@@ -188,7 +188,9 @@ impl Editor {
                         .desired_width(if narrow { 112. } else { 192. })
                         .hint_text("Find preset"),
                 );
-                let search_focused = search.has_focus();
+                let enter_pressed = preset_enter_pressed(ui);
+                let search_focused =
+                    search.has_focus() || (enter_pressed && search.lost_focus());
                 if search.changed() {
                     self.browser_index = None;
                 }
@@ -220,7 +222,7 @@ impl Editor {
                         };
                         self.browser_index = Some(next);
                     }
-                    if search_focused && (browse != 0 || preset_enter_pressed(ui)) {
+                    if search_focused && (browse != 0 || enter_pressed) {
                         let index = self.browser_index.unwrap_or(0).min(matches.len() - 1);
                         self.browser_index = Some(index);
                         let preset = matches[index];
