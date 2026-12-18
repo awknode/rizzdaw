@@ -323,6 +323,9 @@ def main():
     if not args.zip and not args.matrix:
         print("ERROR: supply --zip and/or --matrix", file=sys.stderr)
         return 2
+    if args.require_moduleinfo and not args.zip:
+        print("ERROR: --require-moduleinfo requires --zip", file=sys.stderr)
+        return 2
     if args.json:
         output = args.json.resolve()
         inputs = [path.resolve() for path in (args.zip, args.matrix) if path]

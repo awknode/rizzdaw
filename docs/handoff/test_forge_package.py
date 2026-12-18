@@ -247,7 +247,13 @@ def main():
             capture_output=True,
         )
         expect("json-input-overwrite-refused", result.returncode == 2 and good_zip.read_bytes() == before)
-    print("forge-package fixtures: 18 passed")
+
+        result = subprocess.run(
+            [sys.executable, "-B", str(MODULE_PATH), "--matrix", str(tmp / "matrix-only.json"), "--require-moduleinfo", "--expected-source-revision", REV],
+            capture_output=True,
+        )
+        expect("matrix-only-moduleinfo-requirement-refused", result.returncode == 2)
+    print("forge-package fixtures: 19 passed")
     return 0
 
 
