@@ -57,12 +57,38 @@ def check(record, local=None):
                 verdict=stage if len(events) == 8 else None, local_match=True if local else None)
 
 
+def check_acceptance(record, sender_log, scope, mechanism, local):
+    """Bind the verdict to the original transfer and independently declared matrix."""
+    require(local is not None, 'local artifact required')
+    require(check(sender_log)['stage'] == 'TRANSFER_INITIATED', 'expected frozen sender log')
+    for key in ('sender', 'delivery_owner', 'receiver', 'artifact'):
+        require(record[key] == sender_log[key], f'changed {key}')
+    require(record['events'][:3] == sender_log['events'], 'changed sender events')
+    # The successful private route may supersede an inaccessible relay.
+    require(text(record, 'mechanism') == mechanism, 'unexpected delivery mechanism')
+    result = check(record, local)
+    require(result['verdict'] == 'ACCEPTED', 'accepted verdict required')
+    require(text(record['events'][5], 'scope') == scope, 'unexpected verification scope')
+    return result
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('record', type=Path)
     parser.add_argument('--local', type=Path)
+    parser.add_argument('--sender-log', type=Path)
+    parser.add_argument('--expected-scope')
+    parser.add_argument('--expected-mechanism')
     args = parser.parse_args()
     try:
-        print(json.dumps(check(json.loads(args.record.read_bytes()), args.local)))
+        record = json.loads(args.record.read_bytes())
+        pins = (args.sender_log, args.expected_scope, args.expected_mechanism)
+        if any(pin is not None for pin in pins):
+            require(all(pins), 'provide --sender-log, --expected-scope and --expected-mechanism together')
+            result = check_acceptance(record, json.loads(args.sender_log.read_bytes()),
+                                      args.expected_scope, args.expected_mechanism, args.local)
+        else:
+            result = check(record, args.local)
+        print(json.dumps(result))
     except (ValueError, KeyError, AttributeError, TypeError, OSError) as error:
         parser.error(str(error))

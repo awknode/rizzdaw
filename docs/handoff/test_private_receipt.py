@@ -1,9 +1,11 @@
 import copy
+import hashlib
 import json
 from pathlib import Path
+import tempfile
 import unittest
 
-from private_receipt import check
+from private_receipt import check, check_acceptance
 
 
 class ReceiptTests(unittest.TestCase):
@@ -51,3 +53,45 @@ class ReceiptTests(unittest.TestCase):
         for verdict in ['REJECTED', 'ACCEPTED']:
             self.e[-1]['stage'] = verdict
             self.assertEqual(check(self.r)['verdict'], verdict)
+
+    def test_frozen_sender_and_requested_matrix(self):
+        payload = b'fixture'
+        self.a.update(bytes=len(payload), sha256=hashlib.sha256(payload).hexdigest())
+        for event in self.e:
+            event['sha256'] = self.a['sha256']
+        sender = copy.deepcopy(self.r)
+        self.r['mechanism'] = 'private attachment'
+        self.receive()
+        for stage in ('VERIFICATION_CLAIMED', 'VERIFICATION_COMPLETE', 'ACCEPTED'):
+            self.add(stage, scope='full matrix')
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / self.a['name']
+            path.write_bytes(payload)
+
+            def final(record):
+                return check_acceptance(record, sender, 'full matrix', 'private attachment', path)
+
+            self.assertTrue(final(self.r)['local_match'])
+            for key in ('profile', 'platform', 'product', 'delivery_owner', 'mechanism',
+                        'scope', 'transfer', 'rejected', 'pending'):
+                with self.subTest(key=key):
+                    bad = copy.deepcopy(self.r)
+                    if key in self.a:
+                        bad['artifact'][key] = 'different'
+                    elif key == 'scope':
+                        for event in bad['events'][5:]:
+                            event['scope'] = 'smoke only'
+                    elif key == 'transfer':
+                        bad['events'][2]['evidence'] = 'substitute'
+                    elif key == 'rejected':
+                        bad['events'][-1]['stage'] = 'REJECTED'
+                    elif key == 'pending':
+                        bad['events'].pop()
+                    else:
+                        bad[key] = 'different'
+                    check(bad, path)  # Consistent by itself, but not the declared acceptance.
+                    with self.assertRaises(ValueError):
+                        final(bad)
+            path.write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError, 'digest'):
+                final(self.r)
