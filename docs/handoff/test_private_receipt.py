@@ -48,6 +48,10 @@ def write_payload(tmp, name="final.zip"):
     return path
 
 
+CORRECT_PINS = ("--expected-receiver", "Windows Verification", "--expected-revision", REV,
+                "--expected-tree", TREE, "--expected-sha256", SHA, "--expected-bytes", "10")
+
+
 def run_with_files(data, sender, local, tmp, name, scope="final verification scope", mechanism="Private Devin attachment", extra_args=()):
     src = tmp / f"{name}.json"
     sender_path = tmp / f"{name}-sender.json"
@@ -55,7 +59,7 @@ def run_with_files(data, sender, local, tmp, name, scope="final verification sco
     sender_path.write_text(json.dumps(sender), encoding="utf-8")
     return subprocess.run([sys.executable, "-B", str(SCRIPT), str(src), "--local", str(local),
                            "--sender-log", str(sender_path), "--expected-scope", scope,
-                           "--expected-mechanism", mechanism, *extra_args], capture_output=True, text=True)
+                           "--expected-mechanism", mechanism, *CORRECT_PINS, *extra_args], capture_output=True, text=True)
 
 
 def expect(name, condition, detail):
@@ -137,9 +141,7 @@ def main():
         expect("wrong-local-digest-rejected", result.returncode == 2 and "wrong local digest" in result.stderr, result.stdout + result.stderr)
 
         local.write_bytes(b"0123456789")
-        correct_pins = ("--expected-receiver", "Windows Verification", "--expected-revision", REV,
-                        "--expected-tree", TREE, "--expected-sha256", SHA, "--expected-bytes", "10")
-        result = run_with_files(valid, sender, local, acceptance_tmp, "mixed-correct-pins", extra_args=correct_pins)
+        result = run_with_files(valid, sender, local, acceptance_tmp, "mixed-correct-pins")
         expect("mixed-correct-pins-accepted", result.returncode == 0, result.stdout + result.stderr)
         wrong_tree = ("--expected-tree", "0" * 40)
         result = run_with_files(valid, sender, local, acceptance_tmp, "mixed-wrong-tree", extra_args=wrong_tree)
@@ -148,7 +150,20 @@ def main():
         result = run_with_files(valid, sender, local, acceptance_tmp, "mixed-wrong-receiver", extra_args=wrong_receiver)
         expect("mixed-wrong-receiver-rejected", result.returncode == 2 and "receiver mismatch" in result.stderr, result.stdout + result.stderr)
 
-    print("private-receipt fixtures: 21 passed")
+        direct = subprocess.run([sys.executable, "-B", str(SCRIPT), str(acceptance_tmp / "mixed-correct-pins.json"),
+                                 "--local", str(local), "--sender-log", str(acceptance_tmp / "mixed-correct-pins-sender.json"),
+                                 "--expected-scope", "final verification scope", "--expected-mechanism", "Private Devin attachment"],
+                                capture_output=True, text=True)
+        expect("missing-all-mixed-pins-rejected", direct.returncode == 2 and "missing expected receiver pin" in direct.stderr, direct.stdout + direct.stderr)
+        direct = subprocess.run([sys.executable, "-B", str(SCRIPT), str(acceptance_tmp / "mixed-correct-pins.json"),
+                                 "--local", str(local), "--sender-log", str(acceptance_tmp / "mixed-correct-pins-sender.json"),
+                                 "--expected-scope", "final verification scope", "--expected-mechanism", "Private Devin attachment",
+                                 "--expected-receiver", "Windows Verification", "--expected-revision", REV,
+                                 "--expected-sha256", SHA, "--expected-bytes", "10"],
+                                capture_output=True, text=True)
+        expect("missing-tree-pin-rejected", direct.returncode == 2 and "missing expected tree pin" in direct.stderr, direct.stdout + direct.stderr)
+
+    print("private-receipt fixtures: 23 passed")
     return 0
 
 

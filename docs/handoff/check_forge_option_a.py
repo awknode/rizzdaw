@@ -1,10 +1,11 @@
 """Validate Forge Option A program-automation withdrawal compatibility evidence.
 
-Python 3.10+. Option A is a fallback contract only: withdraw kCanAutomate from
-the factory-program parameter while preserving program selection/state,
-continuous parameter IDs/automation, saved-state compatibility and honest
-migration limits. This checker validates exact source shape plus evidence rows;
-it does not decide the owner’s open automatable-program contract.
+Python 3.10+. Option A is the owner-directed interim contract subject to
+compatibility review: withdraw kCanAutomate from the factory-program
+parameter while preserving program selection/state, continuous parameter
+IDs/automation, saved-state compatibility and honest migration limits. This
+checker validates exact source shape plus evidence rows; it does not imply
+publication approval or supersede long-term Option B design work.
 """
 
 import argparse
@@ -186,7 +187,7 @@ def main():
     for row in checks:
         print(("PASS" if row["status"] == "passed" else "FAIL") + f" {row['code']}: {row['detail']}")
     print(f"{'ok' if ok else 'failed'}: {report['passed_count']} passed, {report['failed_count']} failed")
-    print("NOTE: fallback contract validation only; owner decision on factory-program automation remains separate")
+    print("NOTE: interim Option A compatibility validation only; compatibility acceptance and publication approval remain separate")
     return 0 if ok else 1
 
 

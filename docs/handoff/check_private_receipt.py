@@ -88,7 +88,10 @@ def check_acceptance(record, sender_log, expected_scope, expected_mechanism, loc
         require(record[key] == sender_log[key], f"changed {key}")
     require(record["events"][:3] == sender_log["events"], "changed sender events")
     require(text(record, "mechanism") == expected_mechanism, "unexpected delivery mechanism")
-    result = check(record, local, expected or {}, require_complete=True)
+    expected = dict(expected or {})
+    for key in ("receiver", "revision", "tree", "bytes", "sha256"):
+        require(key in expected, f"missing expected {key} pin in cross-log acceptance")
+    result = check(record, local, expected, require_complete=True)
     require(text(record["events"][5], "scope") == expected_scope, "unexpected verification scope")
     return result
 
@@ -107,13 +110,14 @@ if __name__ == "__main__":
     parser.add_argument("--expected-scope")
     parser.add_argument("--expected-mechanism")
     args = parser.parse_args()
-    expected = {
+    raw_expected = {
         "receiver": args.expected_receiver,
         "revision": args.expected_revision.lower() if args.expected_revision else None,
         "tree": args.expected_tree.lower() if args.expected_tree else None,
         "sha256": args.expected_sha256.lower() if args.expected_sha256 else None,
         "bytes": args.expected_bytes,
     }
+    expected = {key: value for key, value in raw_expected.items() if value is not None}
     try:
         record = json.loads(args.record.read_bytes())
         acceptance_pins = (args.sender_log, args.expected_scope, args.expected_mechanism)

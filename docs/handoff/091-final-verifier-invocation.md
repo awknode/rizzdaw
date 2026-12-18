@@ -90,14 +90,20 @@ python3 -B docs/handoff/check_artifact_transfer.py <TRANSFER_EVIDENCE_JSON> \
   --json <OUT>/artifact-transfer-check.json
 ```
 
-Also require the complete ordered receiver log against the actual local final ZIP bytes. This binds receiver, actual content, expected source tree and all eight receipt stages through ACCEPTED:
+Also require the complete ordered receiver log against the actual local final ZIP bytes. This binds receiver, actual content, expected source revision/tree/byte count/SHA-256, frozen three-event sender log, declared matrix scope, approved private route and all eight receipt stages through ACCEPTED:
 
 ```bash
 python3 -B docs/handoff/check_private_receipt.py <PRIVATE_RECEIPT_JSON> \
   --local <FINAL_ZIP> \
   --sender-log <PRIVATE_SENDER_LOG> \
   --expected-scope '<DECLARED_VERIFICATION_SCOPE>' \
-  --expected-mechanism '<APPROVED_PRIVATE_ROUTE>'
+  --expected-mechanism '<APPROVED_PRIVATE_ROUTE>' \
+  --expected-receiver '<EXPECTED_RECEIVER>' \
+  --expected-revision <FINAL_COMMIT> \
+  --expected-tree <FINAL_TREE> \
+  --expected-sha256 <FINAL_ZIP_SHA256> \
+  --expected-bytes <FINAL_ZIP_BYTES> \
+  --require-complete
 ```
 
 ## 5. Consolidated final artifact verification
