@@ -98,7 +98,9 @@ pub struct RecentOffer {
     pub modified: SystemTime,
 }
 
-/// Default choice for consumers that cannot display the full list.
+/// Default choice for consumers that cannot display the full list. Production
+/// presents the whole disambiguated list, so this exists for the scan tests.
+#[cfg(test)]
 pub fn recent_candidate(sources: &[PathBuf]) -> Option<PathBuf> {
     recent_offers(sources)
         .into_iter()

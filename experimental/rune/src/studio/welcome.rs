@@ -12,23 +12,29 @@
 //! rows without a finished peek show the path alone.
 
 use super::projmeta::{Peek, peek};
-use super::recents::Recents;
 use super::templates::{self, TemplateSpec};
 use super::{Palette, Studio};
 use crate::session::Transition;
+use rizzdaw_rune::controller::recovery::{RecentOffer, recent_offers};
 use rizzdaw_rune::design::tooltip_keys;
-use rune::{Cx, El, Tx, el};
+use rune::{Cx, El, ScrollSpec, Tx, col, el};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::thread::JoinHandle;
 
 #[derive(Default)]
 pub struct State {
     /// Lazily peeked metadata per project path; `None` means unreadable.
     peeks: BTreeMap<PathBuf, Option<Peek>>,
     queue: VecDeque<PathBuf>,
-    /// Recovery checkpoints discovered beside recent projects at scan time.
-    pub recovery: Vec<PathBuf>,
-    scanned: bool,
+    /// Verified per-project recovery offers, newest first — validated on the
+    /// scan worker for identity, generation, contents and staleness.
+    pub recovery: Vec<RecentOffer>,
+    /// Session-scoped dismissal: hides the offers until the next launch, never
+    /// touches the checkpoints or projects on disk.
+    pub recovery_dismissed: bool,
+    scan: Option<JoinHandle<Vec<RecentOffer>>>,
+    scan_started: bool,
 }
 
 impl State {
@@ -59,33 +65,45 @@ impl State {
         worked
     }
 
-    /// Scan the directories of existing recent entries for recovery
-    /// checkpoints — the only cheap cross-project recovery signal at startup,
-    /// since checkpoint discovery inside the app is per-open-project.
-    pub fn scan_recovery(&mut self, recents: &Recents) {
-        if self.scanned {
+    /// Start the one-shot recovery scan on a worker thread. Discovery decodes
+    /// project containers — real IO that must never run in the view — so it
+    /// is bounded to the recent-project paths and joined asynchronously.
+    pub fn start_scan(&mut self, recents: &[PathBuf]) {
+        if self.scan_started {
             return;
         }
-        self.scanned = true;
-        let mut dirs = Vec::new();
-        for entry in &recents.entries {
-            if let Some(dir) = entry.path.parent()
-                && dir.is_dir()
-                && !dirs.contains(&dir.to_path_buf())
-            {
-                dirs.push(dir.to_path_buf());
-            }
+        self.scan_started = true;
+        if recents.is_empty() {
+            return;
         }
-        for dir in dirs {
-            if let Ok(read) = std::fs::read_dir(&dir) {
-                for entry in read.flatten() {
-                    let name = entry.file_name();
-                    let Some(name) = name.to_str() else { continue };
-                    if name.contains(".rune_") && name.ends_with(".rizz") {
-                        self.recovery.push(entry.path());
-                    }
-                }
-            }
+        let paths = recents.to_vec();
+        self.scan = std::thread::Builder::new()
+            .name("welcome-recovery-scan".into())
+            .spawn(move || recent_offers(&paths))
+            .ok();
+    }
+
+    /// Join the scan worker when it finishes. True means offers changed and
+    /// the memoized welcome subtree must repaint. A panicking worker is not
+    /// fatal: recovery is a safety net, never a startup blocker.
+    pub fn collect_scan(&mut self) -> bool {
+        let finished = self.scan.as_ref().is_some_and(|s| s.is_finished());
+        if !finished {
+            return false;
+        }
+        if let Some(worker) = self.scan.take() {
+            self.recovery = worker.join().unwrap_or_default();
+        }
+        true
+    }
+
+    /// Offers to present: everything the scan verified, unless the musician
+    /// dismissed them this session.
+    pub fn offers(&self) -> &[RecentOffer] {
+        if self.recovery_dismissed {
+            &[]
+        } else {
+            &self.recovery
         }
     }
 }
@@ -281,10 +299,93 @@ fn recent_rows(
     rows
 }
 
+/// One row of the recovery surface: a verified offer with presentation data
+/// resolved (project name, age, location) — never fabricated scan output.
+struct RecoveryRow {
+    name: String,
+    checkpoint: PathBuf,
+    age: String,
+    dir: String,
+}
+
+/// Collect every verified recovery offer from the worker scan, in the scan's
+/// delivery order — newest checkpoint first. The scan order is the contract:
+/// the consumer must never re-sort or second-guess it.
+fn recovery_rows(s: &Studio) -> Vec<RecoveryRow> {
+    fn row(offer: &RecentOffer) -> RecoveryRow {
+        RecoveryRow {
+            name: offer
+                .source
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .trim_end_matches(".rizz")
+                .to_string(),
+            checkpoint: offer.checkpoint.clone(),
+            age: age_label(offer.modified),
+            dir: offer
+                .source
+                .parent()
+                .map(|d| d.display().to_string())
+                .unwrap_or_default(),
+        }
+    }
+    s.welcome
+        .as_ref()
+        .map(|w| w.offers().iter().map(row).collect())
+        .unwrap_or_default()
+}
+
+/// Relative age of a checkpoint, the way a musician thinks about it —
+/// precision matters more than timezone locality here.
+fn age_label(modified: std::time::SystemTime) -> String {
+    let secs = modified.elapsed().map(|e| e.as_secs()).unwrap_or(0);
+    if secs < 90 {
+        return "just now".into();
+    }
+    let mins = secs / 60;
+    if mins < 90 {
+        return format!("{mins} min ago");
+    }
+    let hours = mins / 60;
+    if hours < 36 {
+        return if hours == 1 {
+            "1 hr ago".into()
+        } else {
+            format!("{hours} hr ago")
+        };
+    }
+    let days = hours / 24;
+    if days == 1 {
+        return "yesterday".into();
+    }
+    format!("{days} days ago")
+}
+
+/// Recovery band metrics at scale `u`: card height and how far the columns
+/// must shift down so nothing ever overlaps. Zero shift when there is no
+/// offer — the welcome layout is unchanged in the common case.
+fn recovery_layout(count: usize, u: f32) -> (f32, f32) {
+    if count == 0 {
+        return (0., 0.);
+    }
+    let card = if count == 1 {
+        56. * u
+    } else {
+        // Title row, up to four visible rows (the rest scroll), breathing room.
+        30. * u + (count.min(4) as f32) * 30. * u + 10. * u
+    };
+    let y_card = 96. * u;
+    let shift = (y_card + card + 14. * u - 128. * u).max(0.);
+    (card, shift)
+}
+
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El {
     let u = p.scale;
     let margin = 56. * u;
     let col_w = (w - margin * 3.) / 2.;
+    let rows_data = recovery_rows(s);
+    let (recovery_card_h, recovery_shift) = recovery_layout(rows_data.len(), u);
 
     let mut root = el()
         .key("welcome-screen")
@@ -320,7 +421,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
 
     // CREATE column.
     let create_x = margin;
-    let top = 128. * u;
+    let top = 128. * u + recovery_shift;
     root = root.child(p.label("CREATE", 12., 700., p.dim).absolute(create_x, top));
     let mut y = top + 22. * u;
     for (i, t) in templates::TEMPLATES.iter().enumerate() {
@@ -400,39 +501,27 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
         );
     }
 
-    // Recovery: attention card when the engine has a candidate for the boot
-    // project — or when the startup scan found a checkpoint beside any recent
-    // project. The scan is the only cross-project recovery signal at startup:
-    // a crashed project that is not the boot demo still earns its card.
-    let scanned = s
-        .welcome
-        .as_ref()
-        .and_then(|w| w.recovery.first().map(PathBuf::as_path));
-    if let Some(candidate) = s.recovery.candidate().or(scanned) {
+    // Recovery band: verified offers in a card that reserves real layout
+    // space — the columns shifted down above rather than overlapping. One
+    // offer stays a straightforward card; competing projects get a row each,
+    // scrolling past four. Dismissal is session-scoped and never touches disk.
+    if !rows_data.is_empty() {
         let card_w = (w - 64. * u).min(720. * u);
         let rx = (w - card_w) / 2.;
-        // Recovery checkpoint names carry the internal `.rune_<id>` infix;
-        // strip it so the musician sees their project's name, not plumbing.
-        let raw = candidate
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
-        let cleaned = raw
-            .split(".rune_")
-            .next()
-            .unwrap_or(&raw)
-            .trim_end_matches(".rizz")
-            .to_string();
-        root = root.child(
-            el().key("welcome-recovery")
-                .size(card_w, 56. * u)
-                .fill(p.panel)
-                .radius(6. * u)
-                .border(1., p.accent)
+        let y_card = 96. * u;
+        let single = rows_data.len() == 1;
+        let mut card = el()
+            .key("welcome-recovery")
+            .size(card_w, recovery_card_h)
+            .fill(p.panel)
+            .radius(6. * u)
+            .border(1., p.accent);
+        if single {
+            let row = &rows_data[0];
+            card = card
                 .child(
                     p.label(
-                        format!("Unsaved work found in {cleaned} — your changes are safe"),
+                        format!("Unsaved work found in {} — your changes are safe", row.name),
                         13.5,
                         650.,
                         p.accent,
@@ -441,32 +530,125 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                 )
                 .child(
                     p.label(
-                        "RizzDAW protects your work automatically. Recover to pick up where you left off.",
+                        format!(
+                            "Autosaved {} · {} — recovery never overwrites the original.",
+                            row.age, row.dir
+                        ),
                         11.5,
                         500.,
                         p.dim,
                     )
                     .absolute(16. * u, 30. * u),
+                );
+        } else {
+            card = card.child(
+                p.label(
+                    format!(
+                        "Unsaved work in {} projects — choose what to recover",
+                        rows_data.len()
+                    ),
+                    13.5,
+                    650.,
+                    p.accent,
                 )
-                .absolute(rx, 108. * u),
-        );
-        let path = candidate.to_path_buf();
-        root = root.child(
-            el().key("welcome-recover-open")
+                .absolute(16. * u, 7. * u),
+            );
+        }
+        // Per-row recovery in a clipped scroll region: every offer stays
+        // reachable however many projects crashed, while the card itself
+        // never grows past four visible rows. Each row is the full-width
+        // recovery target with its own keyboard-focusable action.
+        let row_h = 30. * u;
+        let rows_top = if single { 0. } else { 30. * u };
+        let visible_rows = rows_data.len().min(4);
+        if !single {
+            let name_width = (card_w - 250. * u).max(120. * u);
+            let mut list = col()
+                .key("welcome-recover-list")
+                .size(card_w - 24. * u, visible_rows as f32 * row_h)
+                .scroll(ScrollSpec::default());
+            for (i, row) in rows_data.iter().enumerate() {
+                let checkpoint = row.checkpoint.clone();
+                list = list.child(
+                    el().key(format!("welcome-recover-row-{i}"))
+                        .size(card_w - 30. * u, row_h - 4. * u)
+                        .radius(4. * u)
+                        .hover_fill(p.bg)
+                        .child(
+                            p.label(row.name.clone(), 13., 600., p.ink)
+                                .size(name_width, row_h - 4. * u)
+                                .absolute(0., 0.),
+                        )
+                        .child(
+                            p.label(
+                                format!("autosaved {} · {}", row.age, row.dir),
+                                11.5,
+                                500.,
+                                p.dim,
+                            )
+                            .absolute(0., 15. * u),
+                        )
+                        .child(
+                            el().key(format!("welcome-recover-open-{i}"))
+                                .role("button")
+                                .label(format!("Recover unsaved work in {}", row.name))
+                                .focusable(true)
+                                .focus_ring(2., 1., p.accent)
+                                .size(86. * u, 22. * u)
+                                .center()
+                                .radius(4. * u)
+                                .fill(p.accent)
+                                .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                                    s.request(Transition::Open(checkpoint.clone()), tx);
+                                })
+                                .child(p.label("Recover", 11.5, 650., p.bg))
+                                .absolute(card_w - 30. * u - 96. * u, 3. * u),
+                        ),
+                );
+            }
+            card = card.child(list.absolute(12. * u, rows_top));
+        }
+        // The single-offer Recover action sits inside the compact card.
+        if single {
+            let checkpoint = rows_data[0].checkpoint.clone();
+            card = card.child(
+                el().key("welcome-recover-open")
+                    .role("button")
+                    .label(format!("Recover unsaved work in {}", rows_data[0].name))
+                    .focusable(true)
+                    .focus_ring(2., 1., p.accent)
+                    .size(104. * u, 26. * u)
+                    .center()
+                    .radius(4. * u)
+                    .fill(p.accent)
+                    .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                        s.request(Transition::Open(checkpoint.clone()), tx);
+                    })
+                    .child(p.label("Recover", 12.5, 650., p.bg))
+                    .absolute(card_w - 128. * u, 15. * u),
+            );
+        }
+        // Dismiss: session-scoped — checkpoints stay exactly where they are.
+        card = card.child(
+            el().key("welcome-recovery-dismiss")
                 .role("button")
-                .label("Recover the unsaved project")
+                .label("Dismiss recovery offers for this session")
                 .focusable(true)
                 .focus_ring(2., 1., p.accent)
-                .size(104. * u, 26. * u)
+                .size(22. * u, 22. * u)
                 .center()
                 .radius(4. * u)
-                .fill(p.accent)
-                .on_press(move |s: &mut Studio, tx: &mut Tx| {
-                    s.request(Transition::Open(path.clone()), tx);
+                .hover_fill(p.bg)
+                .on_press(|s: &mut Studio, _tx: &mut Tx| {
+                    if let Some(welcome) = &mut s.welcome {
+                        welcome.recovery_dismissed = true;
+                    }
+                    s.recovery.dismiss();
                 })
-                .child(p.label("Recover", 12.5, 650., p.bg))
-                .absolute(rx + card_w - 116. * u, 108. * u + 15. * u),
+                .child(p.label("×", 14., 600., p.dim))
+                .absolute(card_w - 30. * u, 6. * u),
         );
+        root = root.child(card.absolute(rx, y_card));
     }
 
     // Bottom strip: demos, learn, setup.
@@ -605,15 +787,26 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
     root
 }
 
-/// Poll hook: incrementally fill metadata and scan recovery once.
+/// Poll hook: incrementally fill metadata and drive the recovery scan worker.
 pub fn poll(s: &mut Studio) -> bool {
     let Some(welcome) = &mut s.welcome else {
         return false;
     };
     let mut dirty = welcome.tick();
-    if !welcome.scanned {
-        let recents = s.layout.recents.clone();
-        welcome.scan_recovery(&recents);
+    if !welcome.scan_started {
+        let paths: Vec<PathBuf> = s
+            .layout
+            .recents
+            .entries
+            .iter()
+            .map(|e| e.path.clone())
+            .collect();
+        let welcome = s.welcome.as_mut().expect("checked above");
+        welcome.start_scan(&paths);
+    }
+    if let Some(welcome) = &mut s.welcome
+        && welcome.collect_scan()
+    {
         dirty = true;
     }
     if dirty {
@@ -635,6 +828,7 @@ pub fn poll(s: &mut Studio) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::recovery_layout;
     use crate::{Controller, Score, Studio, view};
     use rune::{Env, Runtime};
     use std::path::PathBuf;
@@ -674,58 +868,104 @@ mod tests {
         Ok(())
     }
 
+    /// Produce a checkpoint through the real writer: open the project, edit,
+    /// snapshot, and wait for the worker's file to land beside the project.
+    /// Tests must never fabricate the internal filename format.
+    fn genuine_checkpoint(project: &std::path::Path, tempo: f64) -> anyhow::Result<PathBuf> {
+        use rizzdaw_rune::controller::recovery::Recovery;
+        let mut ctl = Controller::open(project, true)?;
+        ctl.set_tempo(tempo)?;
+        let mut recovery = Recovery::default();
+        // Generations embed real time: only a checkpoint written after this
+        // marker belongs to this edit — earlier generations of the same
+        // project may already exist beside it.
+        let marker = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        anyhow::ensure!(
+            recovery.snapshot(&ctl)?,
+            "snapshot must accept a dirty edit"
+        );
+        let dir = project.parent().unwrap().to_path_buf();
+        let owner = project.file_name().unwrap().to_string_lossy().to_string();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let _ = recovery.tick(&ctl);
+            let fresh = std::fs::read_dir(&dir)?
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    let name = p.file_name().unwrap().to_string_lossy().to_string();
+                    name.starts_with(&format!("{owner}.rune_")) && name.ends_with(".rizz")
+                })
+                .find(|p| embedded_time(p) >= marker);
+            if let Some(found) = fresh {
+                return Ok(found);
+            }
+            anyhow::ensure!(
+                std::time::Instant::now() < deadline,
+                "checkpoint writer never produced a file"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// Parse the embedded generation time out of a genuine checkpoint name —
+    /// tests use this only to craft ordering controls, never to validate.
+    fn embedded_time(checkpoint: &std::path::Path) -> u128 {
+        let stem = checkpoint
+            .file_stem()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        let suffix = stem.rsplit(".rune_").next().unwrap().to_string();
+        let mut fields = suffix.split('_');
+        let _id = fields.next().unwrap();
+        fields.next().unwrap().parse().unwrap()
+    }
+
+    fn frames(rt: &mut Runtime<Studio>, n: usize) {
+        for i in 0..n {
+            rt.frame(0.016 * (i as f64 + 1.));
+        }
+    }
+
     #[test]
     fn recovery_card_appears_for_crashed_recent_project() -> anyhow::Result<()> {
         // QA journey E6: a project crashes with an autosave checkpoint beside
         // it; bare relaunch must surface the recovery card even though the
-        // boot project (the demo) itself has no recovery candidate.
+        // boot project (the demo) itself has no recovery candidate. The
+        // checkpoint here is genuine writer output, not a fabricated name.
         let root = iso_root("recovery");
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root)?;
         let crashed = root.join("RecoveryTest.rizz");
         Controller::create(&crashed)?;
-        // The checkpoint naming the scan looks for: <project>.rune_<id>.rizz
-        // beside the crashed project. Its content carries the musician's last
-        // autosaved edit (tempo 177 vs the created 120), so the restore below
-        // proves edited content comes back, not just any copy of the file.
-        let checkpoint =
-            root.join("RecoveryTest.rizz.rune_3041cc55-aaaa-bbbb-cccc-dddddddddddd.rizz");
-        let mut ctl = Controller::open(&crashed, true)?;
-        ctl.set_tempo(177.)?;
-        let staged = root.join("checkpoint-staging.rizz");
-        ctl.save_as(&staged)?;
-        std::fs::copy(&staged, &checkpoint)?;
-        std::fs::remove_file(&staged)?;
+        let checkpoint = genuine_checkpoint(&crashed, 177.)?;
         let mut studio = demo_studio();
         studio.welcome = Some(crate::welcome::State::default());
-        // The crashed project is what recent memory knows about.
         studio.layout.recents.record(&crashed);
         let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
-        // The production poll hook: the scan completes after the first frame,
-        // exactly as on a real launch — the memo invalidation must repaint it.
+        // The production poll hook: the scan completes asynchronously after
+        // the first frames, exactly as on a real launch — the memo
+        // invalidation must repaint it.
         rt.poll = Some(crate::poll);
-        rt.frame(0.);
-        rt.frame(0.016);
-        rt.frame(0.032);
+        frames(&mut rt, 6);
         assert!(
             rt.find("welcome-recovery").is_some(),
             "the recovery card must render for a crashed recent project"
         );
         assert!(
             rt.find("welcome-recover-open").is_some(),
-            "the recover action must be present"
+            "the single-offer recover action must be present"
         );
-        // Recovering opens the checkpoint itself.
         rt.click("welcome-recover-open");
-        rt.frame(0.016);
-        assert!(
-            rt.state
-                .song
-                .ctl
-                .source()
-                .to_string_lossy()
-                .contains("rune_3041cc55"),
-            "recover opens the checkpoint: {}",
+        rt.frame(0.2);
+        assert_eq!(
+            rt.state.song.ctl.source(),
+            checkpoint.as_path(),
+            "recover opens the genuine checkpoint: {}",
             rt.state.song.ctl.source().display()
         );
         assert_eq!(
@@ -733,8 +973,274 @@ mod tests {
             177.,
             "the restored session carries the autosaved edit, not the original"
         );
+        assert!(
+            rt.state.target.is_none(),
+            "a recovered checkpoint is never promoted to an ordinary save target"
+        );
+        let checkpoint_bytes = std::fs::read(&checkpoint)?;
+        rt.frame(0.216);
+        assert_eq!(
+            std::fs::read(&checkpoint)?,
+            checkpoint_bytes,
+            "the checkpoint artifact itself is never rewritten by recovery"
+        );
         let _ = std::fs::remove_dir_all(root);
         Ok(())
+    }
+
+    #[test]
+    fn recovery_selects_newest_project_first_in_either_recent_order() -> anyhow::Result<()> {
+        // QA's competing-checkpoint control: two genuinely recoverable
+        // projects — alphabetical and recents order must be irrelevant, and
+        // the musician must be able to choose either row.
+        let root = iso_root("competing");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        // Names chosen so alphabetical order opposes recency: AlphaStale is
+        // the older edit, ZetaFresh the newer one.
+        let alpha = root.join("AlphaStale91.rizz");
+        let zeta = root.join("ZetaFresh177.rizz");
+        Controller::create(&alpha)?;
+        Controller::create(&zeta)?;
+        let _alpha_cp = genuine_checkpoint(&alpha, 91.)?;
+        let zeta_cp = genuine_checkpoint(&zeta, 177.)?;
+        for order in [(&alpha, &zeta), (&zeta, &alpha)] {
+            let mut studio = demo_studio();
+            studio.welcome = Some(crate::welcome::State::default());
+            studio.layout.recents.record(order.0);
+            studio.layout.recents.record(order.1);
+            let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
+            rt.poll = Some(crate::poll);
+            frames(&mut rt, 6);
+            assert!(
+                rt.find("welcome-recovery").is_some(),
+                "chooser renders in either order"
+            );
+            assert!(
+                rt.find("welcome-recover-row-0").is_some()
+                    && rt.find("welcome-recover-row-1").is_some(),
+                "both recoverable projects must be selectable"
+            );
+            // Zeta's edit is the newer generation: it rows first either way.
+            rt.click("welcome-recover-open-0");
+            rt.frame(0.2);
+            assert_eq!(
+                rt.state.song.doc().tempo().get(),
+                177.,
+                "newest project rows first regardless of recents order"
+            );
+            assert_eq!(
+                rt.state.song.ctl.source(),
+                zeta_cp.as_path(),
+                "row 0 recovers Zeta's checkpoint"
+            );
+        }
+        // The second row must recover Alpha, the older edit — the musician's
+        // choice is honored, never silently overridden.
+        let mut studio = demo_studio();
+        studio.welcome = Some(crate::welcome::State::default());
+        studio.layout.recents.record(&alpha);
+        studio.layout.recents.record(&zeta);
+        let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        frames(&mut rt, 6);
+        rt.click("welcome-recover-open-1");
+        rt.frame(0.2);
+        assert_eq!(
+            rt.state.song.doc().tempo().get(),
+            91.,
+            "choosing the second row recovers the older project"
+        );
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_prefers_newest_generation_within_one_project() -> anyhow::Result<()> {
+        // Multiple generations of one project: the scan must offer the newest
+        // valid edit, never the first directory entry. Both checkpoints are
+        // genuine writer output; directory enumeration order is arbitrary.
+        let root = iso_root("generations");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let project = root.join("GenTest.rizz");
+        Controller::create(&project)?;
+        let older = genuine_checkpoint(&project, 150.)?;
+        // A second, later edit produces a newer generation.
+        let newer = genuine_checkpoint(&project, 177.)?;
+        assert_ne!(older, newer, "each generation is its own file");
+        assert!(
+            embedded_time(&newer) > embedded_time(&older),
+            "writer generations must increase"
+        );
+        let mut studio = demo_studio();
+        studio.welcome = Some(crate::welcome::State::default());
+        studio.layout.recents.record(&project);
+        let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        frames(&mut rt, 6);
+        assert!(rt.find("welcome-recovery").is_some());
+        rt.click("welcome-recover-open");
+        rt.frame(0.2);
+        assert_eq!(
+            rt.state.song.doc().tempo().get(),
+            177.,
+            "the newest generation is offered, not the first directory entry"
+        );
+        assert_eq!(rt.state.song.ctl.source(), newer.as_path());
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_ignores_invalid_stale_and_reverted_checkpoints() -> anyhow::Result<()> {
+        // The invalid matrix — each control exercises exactly one validation
+        // path: torn bytes, wrong identity, future generation, a directory
+        // wearing a checkpoint name, staleness and the reverted edit.
+        let root = iso_root("invalid");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let project = root.join("Mix.rizz");
+        Controller::create(&project)?;
+        let genuine = genuine_checkpoint(&project, 150.)?;
+        let time = embedded_time(&genuine);
+        let name = genuine.file_name().unwrap().to_string_lossy().to_string();
+        let owner_prefix = "Mix.rizz.rune_";
+        let suffix = name.trim_start_matches(owner_prefix);
+        let mut fields = suffix.trim_end_matches(".rizz").split('_');
+        let id = fields.next().unwrap().to_string();
+        let _t = fields.next().unwrap();
+        let writer = fields.next().unwrap().to_string();
+        let genuine_bytes = std::fs::read(&genuine)?;
+        // Staleness control: rewrite the project with identical content so
+        // its mtime passes the genuine checkpoint — the checkpoint is valid
+        // in every other way, so only the mtime validation can exclude it.
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let bytes = std::fs::read(&project)?;
+        std::fs::write(&project, &bytes)?;
+        // Everything below is written after the rewrite, so none of these
+        // controls is stale — each must fall to its own validation path.
+        // Torn bytes under a plausible newer-generation name:
+        std::fs::write(
+            root.join(format!("{owner_prefix}{id}_{}_{writer}.rizz", time + 10)),
+            b"torn",
+        )?;
+        // Valid bytes but the wrong project id:
+        std::fs::write(
+            root.join(format!(
+                "{owner_prefix}00000000-0000-0000-0000-000000000000_{}_{writer}.rizz",
+                time + 11
+            )),
+            &genuine_bytes,
+        )?;
+        // Valid bytes but a generation impossibly far in the future:
+        std::fs::write(
+            root.join(format!(
+                "{owner_prefix}{id}_{}_{writer}.rizz",
+                u128::MAX / 2
+            )),
+            &genuine_bytes,
+        )?;
+        // A directory wearing a checkpoint name:
+        std::fs::create_dir(root.join(format!("{owner_prefix}{id}_{}_{writer}.rizz", time + 12)))?;
+        // Reverted edit: the project's own bytes as the newest generation.
+        // Valid in every way — but identical to the saved document, so there
+        // is nothing to recover.
+        std::fs::write(
+            root.join(format!("{owner_prefix}{id}_{}_{writer}.rizz", time + 13)),
+            &bytes,
+        )?;
+        let mut studio = demo_studio();
+        studio.welcome = Some(crate::welcome::State::default());
+        studio.layout.recents.record(&project);
+        let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        frames(&mut rt, 6);
+        assert!(
+            rt.find("welcome-recovery").is_none(),
+            "invalid, stale and reverted checkpoints must produce no offer"
+        );
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_chooser_rows_are_keyboard_reachable_in_scan_order() -> anyhow::Result<()> {
+        // Keyboard traversal: the recover actions and the dismissal must be
+        // reachable by Tab alone, in the scan's presentation order, and a
+        // focused row must activate with Enter — recovery is never mouse-only.
+        let root = iso_root("keyboard");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let alpha = root.join("AlphaKeys.rizz");
+        let zeta = root.join("ZetaKeys.rizz");
+        Controller::create(&alpha)?;
+        Controller::create(&zeta)?;
+        let _ = genuine_checkpoint(&alpha, 91.)?;
+        let _ = genuine_checkpoint(&zeta, 177.)?;
+        let mut studio = demo_studio();
+        studio.welcome = Some(crate::welcome::State::default());
+        studio.layout.recents.record(&alpha);
+        studio.layout.recents.record(&zeta);
+        let mut rt = Runtime::new(studio, view, (1280., 800.), Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        frames(&mut rt, 6);
+        assert!(rt.find("welcome-recovery").is_some());
+        let tab = |rt: &mut Runtime<Studio>| {
+            let event = rune::KeyEvent {
+                key: rune::Key::Tab,
+                mods: rune::Mods::default(),
+            };
+            rt.key(event.clone());
+            rt.key_up(event);
+            rt.frame(0.016);
+        };
+        // Walk the whole focus ring, collecting where recovery controls sit.
+        let mut order = Vec::new();
+        for _ in 0..40 {
+            tab(&mut rt);
+            if let Some(key) = rt.presented_focus_key().map(str::to_string)
+                && key.starts_with("welcome-recover")
+                && !order.contains(&key)
+            {
+                order.push(key);
+            }
+        }
+        let pos = |needle: &str| order.iter().position(|k| k == needle);
+        assert!(
+            pos("welcome-recover-open-0").is_some()
+                && pos("welcome-recover-open-1").is_some()
+                && pos("welcome-recovery-dismiss").is_some(),
+            "every recovery control is keyboard-reachable: {order:?}"
+        );
+        assert!(
+            pos("welcome-recover-open-0") < pos("welcome-recover-open-1"),
+            "rows focus in scan order: {order:?}"
+        );
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_band_never_overlaps_columns_at_any_scale() {
+        // The layout contract behind QA's overlap finding: whenever offers
+        // exist the columns shift exactly far enough that the card clears the
+        // header band, at standard and scaled densities.
+        for u in [0.55, 0.8, 1.0, 1.5] {
+            for count in 0..9 {
+                let (card, shift) = recovery_layout(count, u);
+                if count == 0 {
+                    assert_eq!(shift, 0., "no offers means no shift");
+                    continue;
+                }
+                let y_card = 96. * u;
+                let top = 128. * u + shift;
+                assert!(
+                    y_card + card + 14. * u <= top + 0.01,
+                    "card bottom must clear the columns: count={count} u={u}"
+                );
+            }
+        }
     }
 
     #[test]

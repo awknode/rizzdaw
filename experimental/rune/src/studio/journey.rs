@@ -201,6 +201,175 @@ fn save_as_records_the_new_project_in_recents() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Scratch copy of the demo project with its media alongside — save-as
+/// targets must be siblings of the source for relative media resolution.
+fn scratch_demo(name: &str) -> anyhow::Result<(PathBuf, PathBuf)> {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let source = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+    let root = manifest
+        .join("target")
+        .join(format!("{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root)?;
+    let session = root.join("Session.rizz.json");
+    fs::copy(&source, &session)?;
+    for entry in fs::read_dir(source.parent().unwrap())? {
+        let entry = entry?;
+        let target = root.join(entry.file_name());
+        if entry.file_type()?.is_file() && !target.exists() {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok((root, session))
+}
+
+#[test]
+fn immediate_close_after_save_as_persists_recents() -> anyhow::Result<()> {
+    // Linux's close-teardown risk: layout saves throttle to one per 1.5s, so
+    // a musician who saves and immediately closes inside the window would
+    // silently lose the recents update. The close path must flush regardless.
+    let (root, session) = scratch_demo("close-flush")?;
+    let saved = root.join("Rushed Mix.rizz");
+    let mut rt = Runtime::new(
+        Studio::new(Score::load(&session, true)?),
+        view,
+        (1280., 720.),
+        Env::new(true, 1.),
+    );
+    // Layout state is app-scoped: point it at scratch so the test never
+    // touches the musician's real preferences.
+    rt.state.paths.local = root.join("config");
+    rt.frame(0.);
+    // The prior routine flush: recents are clean on disk before the save.
+    rt.state.layout.recents.record(&session);
+    rt.state.layout.mark();
+    rt.state.layout.save(&root.join("config"));
+    assert!(
+        root.join("config").join("layout.json").exists(),
+        "the baseline flush landed"
+    );
+    // Save As well inside the throttle window, then close immediately.
+    file_menu(&mut rt, "save-as");
+    rt.resolve_file_dialog(Some(saved.clone())).unwrap();
+    rt.frame(0.016);
+    assert!(saved.exists(), "save-as wrote the project");
+    let mut decision = None;
+    rt.update(|s, tx| decision = Some(session::close_request(s, tx)));
+    assert!(
+        matches!(decision, Some(rune::CloseResponse::Close)),
+        "a clean session closes immediately: {decision:?}"
+    );
+    // The teardown flush must have persisted the new recents entry even
+    // though the baseline flush happened moments earlier.
+    let on_disk = fs::read_to_string(root.join("config").join("layout.json"))?;
+    assert!(
+        on_disk.contains("Rushed Mix.rizz"),
+        "the immediate close persisted the save-as recents entry: {on_disk}"
+    );
+    // Quit is the same last-chance path.
+    let dirty_again = {
+        rt.state.layout.recents.record(&root.join("Second.rizz"));
+        rt.state.layout.mark();
+        rt.state.layout.save(&root.join("config"));
+        rt.state.layout.recents.record(&root.join("Third.rizz"));
+        rt.state.layout.mark();
+        rt.update(|s, tx| {
+            let _ = session::quit_request(s, tx);
+        });
+        fs::read_to_string(root.join("config").join("layout.json"))?
+    };
+    assert!(
+        dirty_again.contains("Third.rizz"),
+        "the immediate quit persisted the final recents entry: {dirty_again}"
+    );
+    let _ = fs::remove_dir_all(root);
+    Ok(())
+}
+
+#[test]
+fn cancelled_save_as_preserves_recents() -> anyhow::Result<()> {
+    // The coordinator's constraint: cancel mutates nothing — no file, no
+    // recents entry, no adopted target.
+    let (root, session) = scratch_demo("cancel-save-as")?;
+    let mut rt = Runtime::new(
+        Studio::new(Score::load(&session, true)?),
+        view,
+        (1280., 720.),
+        Env::new(true, 1.),
+    );
+    rt.frame(0.);
+    let before: Vec<PathBuf> = rt
+        .state
+        .layout
+        .recents
+        .entries
+        .iter()
+        .map(|e| e.path.clone())
+        .collect();
+    file_menu(&mut rt, "save-as");
+    rt.resolve_file_dialog(None).unwrap();
+    rt.frame(0.016);
+    let after: Vec<PathBuf> = rt
+        .state
+        .layout
+        .recents
+        .entries
+        .iter()
+        .map(|e| e.path.clone())
+        .collect();
+    assert_eq!(before, after, "cancelling save-as never touches recents");
+    assert!(
+        rt.state.target.is_none(),
+        "cancelling never adopts a save target"
+    );
+    let _ = fs::remove_dir_all(root);
+    Ok(())
+}
+
+#[test]
+fn failed_save_as_preserves_recents() -> anyhow::Result<()> {
+    // Failure mutates nothing either: a target that cannot be written must
+    // not enter recents memory — only successful saves are remembered.
+    let (root, session) = scratch_demo("failed-save-as")?;
+    let mut rt = Runtime::new(
+        Studio::new(Score::load(&session, true)?),
+        view,
+        (1280., 720.),
+        Env::new(true, 1.),
+    );
+    rt.frame(0.);
+    let before: Vec<PathBuf> = rt
+        .state
+        .layout
+        .recents
+        .entries
+        .iter()
+        .map(|e| e.path.clone())
+        .collect();
+    // A path inside a file can never be written, on any platform: the save
+    // dialog may append .rizz but the parent stays unwritable either way.
+    let impossible = session.join("impossible.rizz");
+    file_menu(&mut rt, "save-as");
+    rt.resolve_file_dialog(Some(impossible.clone())).unwrap();
+    rt.frame(0.016);
+    rt.frame(0.032);
+    let after: Vec<PathBuf> = rt
+        .state
+        .layout
+        .recents
+        .entries
+        .iter()
+        .map(|e| e.path.clone())
+        .collect();
+    assert_eq!(
+        before, after,
+        "a failed save-as never enters recents: {}",
+        rt.state.notice
+    );
+    let _ = fs::remove_dir_all(root);
+    Ok(())
+}
+
 #[test]
 fn new_import_save_and_reopen_through_rune_dialogs() -> anyhow::Result<()> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

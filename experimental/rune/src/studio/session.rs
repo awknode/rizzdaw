@@ -274,6 +274,10 @@ pub fn close_request(s: &mut Studio, _: &mut Tx) -> CloseResponse {
         s.prompt = Some(Transition::Close);
         CloseResponse::Defer
     } else {
+        // Teardown is the last chance to persist recents and layout state;
+        // the debounced poll save may be inside its throttle window.
+        let dir = s.paths.local.clone();
+        s.layout.flush(&dir);
         CloseResponse::Close
     }
 }
@@ -285,6 +289,8 @@ pub fn quit_request(s: &mut Studio, _: &mut Tx) -> QuitResponse {
         s.prompt = Some(Transition::Quit);
         QuitResponse::Defer
     } else {
+        let dir = s.paths.local.clone();
+        s.layout.flush(&dir);
         QuitResponse::Quit
     }
 }

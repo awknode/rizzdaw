@@ -246,6 +246,12 @@ fn positional_project_arg() -> Option<PathBuf> {
 /// controller already rejects recovery artifacts, reserved names and foreign
 /// generations; this is the entry-point half of the contract.
 fn adoptable_source(path: &std::path::Path) -> bool {
+    // Recovery artifacts are never save targets: a musician recovering
+    // unsaved work must not have Ctrl+S write back into the checkpoint —
+    // the first save chooses its real destination through Save As.
+    if recents::is_internal_path(path) {
+        return false;
+    }
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return false;
     };

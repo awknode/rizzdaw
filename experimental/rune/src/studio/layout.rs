@@ -200,6 +200,23 @@ impl Layout {
         }
         self.dirty = false;
         self.last_save = Some(std::time::Instant::now());
+        self.write(dir);
+    }
+
+    /// Unthrottled flush for teardown paths: a musician who closes or quits
+    /// immediately after Save As must not lose the recents update because a
+    /// routine flush happened moments earlier. The throttle exists for poll
+    /// traffic, never for the last chance to persist.
+    pub fn flush(&mut self, dir: &Path) {
+        if !self.dirty {
+            return;
+        }
+        self.dirty = false;
+        self.last_save = Some(std::time::Instant::now());
+        self.write(dir);
+    }
+
+    fn write(&self, dir: &Path) {
         let _ = std::fs::create_dir_all(dir);
         if let Ok(text) = serde_json::to_string_pretty(self) {
             let path = dir.join("layout.json");
