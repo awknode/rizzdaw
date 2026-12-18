@@ -3384,14 +3384,19 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
           },
           {
-            "label": "independent automated Linux reproducible package preflight at 325aa104",
+            "label": "independent automated Linux reproducible package preflight at dc72def5",
             "type": "local",
-            "path": "docs/evidence/forge-preflight-automation-325aa104.json"
+            "path": "docs/evidence/forge-preflight-automation-dc72def5.json"
           },
           {
-            "label": "standalone Forge package/matrix validation at 325aa104",
+            "label": "standalone Forge package/matrix validation of the exact sender artifact at dc72def5",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-325aa104-automated.json"
+            "path": "docs/evidence/forge-package-check-dc72def5-sender.json"
+          },
+          {
+            "label": "independent sender-invocation package reproduction and provenance reconciliation at dc72def5",
+            "type": "local",
+            "path": "docs/evidence/forge-sender-invocation-dc72def5.json"
           },
           {
             "label": "repeatable Forge reproducible package preflight automation",
@@ -3437,7 +3442,7 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "native Windows MSVC native-view pass at superseded pin 52c21a12; exact 325aa104 Windows validation remains pending",
+            "label": "native Windows MSVC native-view pass at superseded pin 52c21a12; exact dc72def5 Windows validation remains pending",
             "type": "reported",
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7831571220"
           }
@@ -3461,9 +3466,9 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "plugin Linux Interface VM repin and deterministic packaging evidence at 325aa104",
+            "label": "plugin Linux ABI hardening and deterministic packaging evidence at dc72def5",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7833262400"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7834296547"
           }
         ]
       },
@@ -3485,9 +3490,9 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/fb6638705d4abb16f6aa50668c73f6fef87a1f18/docs/forge-plugin-integration.md"
           },
           {
-            "label": "plugin Linux Interface VM repin and deterministic packaging evidence at 325aa104",
+            "label": "plugin Linux ABI hardening and deterministic packaging evidence at dc72def5",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7833262400"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7834296547"
           }
         ]
       },
@@ -3504,14 +3509,19 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
           },
           {
-            "label": "independent automated Linux reproducible package preflight at 325aa104",
+            "label": "independent automated Linux reproducible package preflight at dc72def5",
             "type": "local",
-            "path": "docs/evidence/forge-preflight-automation-325aa104.json"
+            "path": "docs/evidence/forge-preflight-automation-dc72def5.json"
           },
           {
-            "label": "standalone Forge package/matrix validation at 325aa104",
+            "label": "standalone Forge package/matrix validation of the exact sender artifact at dc72def5",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-325aa104-automated.json"
+            "path": "docs/evidence/forge-package-check-dc72def5-sender.json"
+          },
+          {
+            "label": "independent sender-invocation package reproduction and provenance reconciliation at dc72def5",
+            "type": "local",
+            "path": "docs/evidence/forge-sender-invocation-dc72def5.json"
           }
         ]
       },
@@ -3538,9 +3548,9 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "plugin Linux Interface VM repin and deterministic packaging evidence at 325aa104",
+            "label": "plugin Linux ABI hardening and deterministic packaging evidence at dc72def5",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7833262400"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7834296547"
           }
         ]
       },
@@ -3552,14 +3562,19 @@
         "owner": "Windows integrator",
         "evidence": [
           {
-            "label": "independent automated Linux reproducible package preflight at 325aa104",
+            "label": "independent automated Linux reproducible package preflight at dc72def5",
             "type": "local",
-            "path": "docs/evidence/forge-preflight-automation-325aa104.json"
+            "path": "docs/evidence/forge-preflight-automation-dc72def5.json"
           },
           {
-            "label": "standalone Forge package/matrix validation at 325aa104",
+            "label": "standalone Forge package/matrix validation of the exact sender artifact at dc72def5",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-325aa104-automated.json"
+            "path": "docs/evidence/forge-package-check-dc72def5-sender.json"
+          },
+          {
+            "label": "independent sender-invocation package reproduction and provenance reconciliation at dc72def5",
+            "type": "local",
+            "path": "docs/evidence/forge-sender-invocation-dc72def5.json"
           },
           {
             "label": "repeatable Forge reproducible package preflight automation",
