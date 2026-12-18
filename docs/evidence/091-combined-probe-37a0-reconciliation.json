@@ -9,7 +9,33 @@
     "status": "probe-only-not-candidate",
     "tree": "182b937a200425c635b2d9dd70f521e1764f3684"
   },
-  "generated_utc": "2026-12-18T03:51:46Z",
+  "corrected_combined_probe": {
+    "independent_ancestry_verification": {
+      "344b566b6339cfd0cbb62a1b6538f52cf0aca3e4": true,
+      "3e601ccdd32655072dbadeec56d13bb061024ccd": true,
+      "5d9d135c8208e25f34d82620c402f4c2a929adff": true,
+      "7fa3a32ea377890267934d8a916f73958790ff7b": true,
+      "ade891149c697030cdfde09803f814e01df3aea9": true,
+      "cd13478def4e20f13527809556d20b49c7e7984e": true
+    },
+    "independent_readme_lf_model": {
+      "attached_detached_identical": true,
+      "bytes": 5823,
+      "contains_branch_placeholder": false,
+      "sha256": "22f9815a2b5023be28349c139080496117b4b87808e04f3e932cb4034820ff16"
+    },
+    "package_ps1_comparison": "probe scripts/package.ps1 is byte-identical to verified 5d9d135c",
+    "parents": [
+      "37a0d2f70e55d61ffa367ccd4aad1ee6070a7d53",
+      "5d9d135c8208e25f34d82620c402f4c2a929adff"
+    ],
+    "remaining_boundary": "not a final candidate because R3 interactive acceptance, final declaration, composition manifest delivery, exact final ZIP and final artifact verification remain absent",
+    "restored_test_present": "#[test] immediately precedes open_adopts_save_target_and_saves_in_place at probe tip; integrator reports exact test pass",
+    "revision": "bd8689972ab714f78687666ce528335faa1fd732",
+    "status": "corrected-probe-only-not-candidate-r3-acceptance-pending",
+    "tree": "caccb130dfcde2a184e6057059fcfcd43e72a519"
+  },
+  "generated_utc": "2026-12-18T03:56:50Z",
   "r3_input": {
     "artifact_bytes": 88131446,
     "artifact_filename": "rizzdaw-0.9.1-eval-usability-r3.zip",
@@ -31,9 +57,11 @@
       "sha256": "745d6952fedfa1c7bae8fd017518c501024529f43dfa0cc8f312a04630799c16"
     },
     "required_resolution": "bring the actual 5d9d135c README reproducibility correction into the combined line while retaining onboarding content, then prove attached/detached byte equality on the final candidate",
+    "status": "resolved-in-corrected-probe-bd868997-not-yet-final-candidate",
     "verified_notice_input": "5d9d135c8208e25f34d82620c402f4c2a929adff"
   },
   "references": {
+    "corrected_probe_declaration": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829514396",
     "probe_declaration": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829402471",
     "r3_declaration": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829285945",
     "readme_blocker": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829434734"

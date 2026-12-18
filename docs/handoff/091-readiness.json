@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-18T03:51:46Z",
+    "generated_utc": "2026-12-18T03:56:50Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": null,
@@ -556,6 +556,26 @@
           "label": "README blocker report",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829434734"
+        }
+      ]
+    },
+    {
+      "id": "combined-probe-bd868-input",
+      "title": "Corrected combined-integration probe bd868997 \u2014 preparation only pending R3 acceptance",
+      "status": "in_progress",
+      "owner": "Windows integrator / Windows Verification Agent",
+      "branch_revision": "task/091-rc4-combined-probe \u00b7 bd8689972ab714f78687666ce528335faa1fd732",
+      "include_decision": "Corrected probe carries all six intended input tips as ancestors and resolves the README reproducibility blocker in Linux independent model, but remains preparation-only until R3 interactive acceptance, final declaration, composition manifest and exact final artifact exist.",
+      "evidence": [
+        {
+          "label": "Combined probe reconciliation",
+          "type": "local",
+          "path": "docs/evidence/091-combined-probe-37a0-reconciliation.json"
+        },
+        {
+          "label": "Corrected probe declaration",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829514396"
         }
       ]
     }
@@ -2320,8 +2340,8 @@
       "gate_type": "existing_gate",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "RC3 ade89114 is verified baseline input; 5d9d135c is verified notices/README input; 2b926ee5 is rejected R2 input; 344b566b is unverified current R3 input; combined probe 37a0d2f7 is preparation-only and fails final input composition because it omits the verified README reproducibility correction",
-      "recommended_resolution": "Windows integrator obtains R3 acceptance, composes verified packaging plus accepted R3, audio 3e601ccd, corrected template-location 7fa3a32e and zoom cd13478d, carries the actual 5d9d135c README reproducibility correction while retaining onboarding content, publishes exact source-to-result composition manifest/conflict resolution/final commit/tree, and produces the final ZIP with the source-controlled POSIX producer",
+      "impact": "RC3 ade89114 is verified baseline input; 5d9d135c is verified notices/README input; 2b926ee5 is rejected R2 input; 344b566b is under interactive QA; corrected probe bd868997 carries all six input tips and the README correction but remains preparation-only until R3 acceptance/final declaration",
+      "recommended_resolution": "Windows integrator obtains R3 acceptance, declares the final combined line from the corrected probe or equivalent verified composition, publishes exact source-to-result composition manifest/final commit/tree, and produces the final ZIP with the source-controlled POSIX producer",
       "required_verification": "Exact final commit/tree plus ZIP SHA-256; composition manifest with inclusion/path-delta evidence, required template test gate and integration-event ancestry accounting; fresh consolidated verification at current RE helper pin; evidence reuse/invalidation matrix",
       "evidence": [
         {
@@ -2506,7 +2526,7 @@
       "gate_type": "recommendation",
       "status": "in_progress",
       "owner": "Windows integrator",
-      "impact": "5d9d135c corrects reproducible README/notices; scripts/zip_package.py at the recovery-recents line fixes the Compress-Archive separator defect; the replacement notices ZIP passes 14/14, but probe 37a0d2f7 still renders checkout-local branch into README and is missing the verified reproducibility correction",
+      "impact": "5d9d135c corrects reproducible README/notices; scripts/zip_package.py at the recovery-recents line fixes the Compress-Archive separator defect; corrected probe bd868997 carries the README correction and byte-identical package.ps1, but final combined RC4 packaging has not been declared or verified as an exact artifact",
       "recommended_resolution": "Windows integrator carries scripts/package.ps1, package-readme template and the pinned zip_package.py producer into the final composition, records exact archiver provenance, and does not use manual Compress-Archive",
       "required_verification": "Exact final artifact passes raw central-directory validation, deterministic repack comparison, package-readme validation including attached/detached byte equality, notices validation, manifest/checksum verification and full consolidated verification",
       "evidence": [
