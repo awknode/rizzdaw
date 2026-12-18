@@ -531,11 +531,11 @@ REAPER FX automation envelopes at the same normalized positions
 `osc2.pos` 0.58, `osc1.level` 0.77, `osc2.level` 0.66 and `glide.time` 0.44),
 requiring the automation render to be PCM-identical to direct host control,
 repeatable across offline bounces, and materially different from the default
-render. A MIDI pitch-bend project places one maximum positive channel pitch-bend
-message before note onset; the harness requires its offline render to be
-PCM-identical to an otherwise identical project whose host-visible Pitch Bend
-parameter is set directly to normalized 1.0, and materially different from the
-center/default render. Custom performance-state project pairs route mod wheel
+render. MIDI pitch-bend projects place maximum positive and minimum negative channel
+pitch-bend messages before note onset; the harness requires each offline render
+to be PCM-identical to an otherwise identical project whose host-visible Pitch
+Bend parameter is set directly to normalized 1.0 or 0.0, and materially
+different from the center/default render. Custom performance-state project pairs route mod wheel
 to filter cutoff and channel pressure to oscillator position; maximum
 mod-wheel CC1, channel-pressure messages and sustain CC64 before note onset must
 render PCM-identically to the same patch state with the corresponding host
@@ -565,7 +565,7 @@ materially differs from default, that no new factory-program automation lane is
 exposed, that the archived pre-upgrade legacy lane is unavailable on reopen,
 dropped by save-copy, inert and PCM-identical to the unautomated offline
 render, that direct manual recovery selects `Rain Chain` exactly without
-resurrecting the lane, that actual MIDI pitch-bend input is PCM-identical to
+resurrecting the lane, that actual positive and negative MIDI pitch-bend input is PCM-identical to
 direct host Pitch Bend control and materially different from center/default,
 that simultaneous and separately isolated maximum MIDI mod-wheel,
 channel-pressure and sustain input is PCM-identical to the corresponding direct

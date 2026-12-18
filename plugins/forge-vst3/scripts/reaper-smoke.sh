@@ -144,11 +144,11 @@ build_project() {
     done
   fi
   if [ -n "$pitchbend_direct" ]; then
-    grep -q '^setparam9=true value=1.0$' "$buildlog"
-    grep -q '^getparam9 value=1.0' "$buildlog"
+    grep -q "^setparam9=true value=${pitchbend_direct}$" "$buildlog"
+    grep -q "^getparam9 value=${pitchbend_direct}" "$buildlog"
   fi
   if [ -n "$midi_pitchbend" ]; then
-    grep -q '^insertpitchbend=true value=16383 lsb=127 msb=127$' "$buildlog"
+    grep -q "^insertpitchbend=true value=${midi_pitchbend} " "$buildlog"
   fi
   if performance_requested "$midi_performance" wheel; then
     grep -q '^insertmodwheel=true$' "$buildlog"
@@ -247,6 +247,8 @@ build_project cutoff-direct '' '' '' "$SCALAR_MATRIX_VALUES" '' '' '' ''
 build_project cutoff-automation '' '' '' '' "$SCALAR_MATRIX_VALUES" '' '' ''
 build_project pitchbend-direct '' '' '' '' '' '1.0' '' ''
 build_project midi-pitchbend '' '' '' '' '' '' '16383' ''
+build_project pitchbend-min-direct '' '' '' '' '' '0.0' '' ''
+build_project midi-pitchbend-min '' '' '' '' '' '' '0' ''
 build_project performance-direct-base '' '' '' '' '' '' '' ''
 build_project midi-performance-base '' '' '' '' '' '' '' 'all'
 build_project midi-wheel-base '' '' '' '' '' '' '' 'wheel'
@@ -482,6 +484,7 @@ rm -f "$RENDER_DIR/default.wav" "$RENDER_DIR/altered.wav" "$RENDER_DIR/altered-f
   "$RENDER_DIR/cutoff-direct.wav" "$RENDER_DIR/cutoff-automation.wav" \
   "$RENDER_DIR/cutoff-automation-first.wav" "$RENDER_DIR/exact-rain-state.wav" \
   "$RENDER_DIR/pitchbend-direct.wav" "$RENDER_DIR/midi-pitchbend.wav" \
+  "$RENDER_DIR/pitchbend-min-direct.wav" "$RENDER_DIR/midi-pitchbend-min.wav" \
   "$RENDER_DIR/performance-direct.wav" "$RENDER_DIR/midi-performance.wav" \
   "$RENDER_DIR/wheel-direct.wav" "$RENDER_DIR/midi-wheel.wav" \
   "$RENDER_DIR/pressure-direct.wav" "$RENDER_DIR/midi-pressure.wav" \
@@ -505,6 +508,8 @@ cp "$RENDER_DIR/cutoff-automation.wav" "$RENDER_DIR/cutoff-automation-first.wav"
 run_reaper cutoff-automation-render-2.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/cutoff-automation.RPP"
 run_reaper pitchbend-direct-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/pitchbend-direct.RPP"
 run_reaper midi-pitchbend-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/midi-pitchbend.RPP"
+run_reaper pitchbend-min-direct-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/pitchbend-min-direct.RPP"
+run_reaper midi-pitchbend-min-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/midi-pitchbend-min.RPP"
 run_reaper performance-direct-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/performance-direct.RPP"
 run_reaper midi-performance-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/midi-performance.RPP"
 run_reaper wheel-direct-render.stdout.log "$REAPER_BIN" -nosplash -ignoreerrors -renderproject "$PROJECT_DIR/wheel-direct.RPP"
@@ -695,6 +700,8 @@ try:
     cutoff_repeat_params, cutoff_repeat_pcm = pcm(render / 'cutoff-automation-first.wav')
     pitchbend_direct_params, pitchbend_direct_pcm = pcm(render / 'pitchbend-direct.wav')
     midi_pitchbend_params, midi_pitchbend_pcm = pcm(render / 'midi-pitchbend.wav')
+    pitchbend_min_direct_params, pitchbend_min_direct_pcm = pcm(render / 'pitchbend-min-direct.wav')
+    midi_pitchbend_min_params, midi_pitchbend_min_pcm = pcm(render / 'midi-pitchbend-min.wav')
     performance_direct_params, performance_direct_pcm = pcm(render / 'performance-direct.wav')
     midi_performance_params, midi_performance_pcm = pcm(render / 'midi-performance.wav')
     wheel_direct_params, wheel_direct_pcm = pcm(render / 'wheel-direct.wav')
@@ -734,6 +741,8 @@ if (
     or tuple(cutoff_repeat_params[:4]) != expected
     or tuple(pitchbend_direct_params[:4]) != expected
     or tuple(midi_pitchbend_params[:4]) != expected
+    or tuple(pitchbend_min_direct_params[:4]) != expected
+    or tuple(midi_pitchbend_min_params[:4]) != expected
     or tuple(performance_direct_params[:4]) != expected
     or tuple(midi_performance_params[:4]) != expected
     or tuple(wheel_direct_params[:4]) != expected
@@ -775,11 +784,13 @@ savecopy_log = (logs / 'legacy-program-savecopy-open-save.lua.log').read_text()
 manual_recovery_log = (logs / 'legacy-program-manual-recovery-open-save.lua.log').read_text()
 cutoff_direct_state = state_summary(projects / 'cutoff-direct.RPP')
 pitchbend_direct_state = state_summary(projects / 'pitchbend-direct.RPP')
+pitchbend_min_direct_state = state_summary(projects / 'pitchbend-min-direct.RPP')
 performance_direct_state = state_summary(projects / 'performance-direct.RPP')
 wheel_direct_state = state_summary(projects / 'wheel-direct.RPP')
 pressure_direct_state = state_summary(projects / 'pressure-direct.RPP')
 sustain_direct_state = state_summary(projects / 'sustain-direct.RPP')
 midi_pitchbend_project_text = (projects / 'midi-pitchbend.RPP').read_text()
+midi_pitchbend_min_project_text = (projects / 'midi-pitchbend-min.RPP').read_text()
 midi_performance_project_text = (projects / 'midi-performance.RPP').read_text()
 midi_wheel_project_text = (projects / 'midi-wheel.RPP').read_text()
 midi_pressure_project_text = (projects / 'midi-pressure.RPP').read_text()
@@ -828,6 +839,8 @@ cutoff_automation_default_diff_count = sum(a != b for a, b in zip(cutoff_automat
 cutoff_automation_repeat_diff_count = sum(a != b for a, b in zip(cutoff_automation_pcm, cutoff_repeat_pcm))
 pitchbend_direct_diff_count = sum(a != b for a, b in zip(midi_pitchbend_pcm, pitchbend_direct_pcm))
 pitchbend_default_diff_count = sum(a != b for a, b in zip(midi_pitchbend_pcm, default_pcm))
+pitchbend_min_direct_diff_count = sum(a != b for a, b in zip(midi_pitchbend_min_pcm, pitchbend_min_direct_pcm))
+pitchbend_min_default_diff_count = sum(a != b for a, b in zip(midi_pitchbend_min_pcm, default_pcm))
 performance_direct_diff_count = sum(a != b for a, b in zip(midi_performance_pcm, performance_direct_pcm))
 performance_default_diff_count = sum(a != b for a, b in zip(midi_performance_pcm, default_pcm))
 wheel_direct_diff_count = sum(a != b for a, b in zip(midi_wheel_pcm, wheel_direct_pcm))
@@ -893,6 +906,8 @@ checks = {
     'cutoff_automation_nonzero': pcm24_stats(cutoff_automation_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(cutoff_automation_pcm)['peak_fs'] > 0.001,
     'pitchbend_direct_nonzero': pcm24_stats(pitchbend_direct_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(pitchbend_direct_pcm)['peak_fs'] > 0.001,
     'midi_pitchbend_nonzero': pcm24_stats(midi_pitchbend_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(midi_pitchbend_pcm)['peak_fs'] > 0.001,
+    'pitchbend_min_direct_nonzero': pcm24_stats(pitchbend_min_direct_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(pitchbend_min_direct_pcm)['peak_fs'] > 0.001,
+    'midi_pitchbend_min_nonzero': pcm24_stats(midi_pitchbend_min_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(midi_pitchbend_min_pcm)['peak_fs'] > 0.001,
     'performance_direct_nonzero': pcm24_stats(performance_direct_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(performance_direct_pcm)['peak_fs'] > 0.001,
     'midi_performance_nonzero': pcm24_stats(midi_performance_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(midi_performance_pcm)['peak_fs'] > 0.001,
     'wheel_direct_nonzero': pcm24_stats(wheel_direct_pcm)['nonzero_fraction'] > 0.05 and pcm24_stats(wheel_direct_pcm)['peak_fs'] > 0.001,
@@ -939,6 +954,9 @@ checks = {
     'midi_pitchbend_event_recorded': '\n        E 0 e0 7f 7f' in midi_pitchbend_project_text,
     'midi_pitchbend_matches_direct_render': midi_pitchbend_pcm == pitchbend_direct_pcm and pitchbend_direct_diff_count == 0,
     'midi_pitchbend_differs_from_center_default': midi_pitchbend_pcm != default_pcm and pitchbend_default_diff_count > 1000,
+    'midi_pitchbend_min_event_recorded': '\n        E 0 e0 00 00' in midi_pitchbend_min_project_text,
+    'midi_pitchbend_min_matches_direct_render': midi_pitchbend_min_pcm == pitchbend_min_direct_pcm and pitchbend_min_direct_diff_count == 0,
+    'midi_pitchbend_min_differs_from_center_default': midi_pitchbend_min_pcm != default_pcm and pitchbend_min_default_diff_count > 1000,
     'midi_performance_events_recorded': all(
         event in midi_performance_project_text
         for event in ['\n        E 0 b0 01 7f', '\n        E 0 d0 7f 00', '\n        E 0 b0 40 7f']
@@ -969,6 +987,7 @@ checks = {
     'cutoff_direct_state_param': cutoff_direct_state['first_param'] is not None and abs(cutoff_direct_state['first_param'] - 0.8999999761581421) < 0.0001,
     'cutoff_direct_state_scalars': scalars_match(cutoff_direct_state, expected_scalars),
     'pitchbend_direct_state_value': len(pitchbend_direct_state['performance_values']) == 3 and abs(pitchbend_direct_state['performance_values'][2] - 1.0) < 0.000001,
+    'pitchbend_min_direct_state_value': len(pitchbend_min_direct_state['performance_values']) == 3 and abs(pitchbend_min_direct_state['performance_values'][2] - 0.0) < 0.000001,
     'performance_direct_state_values': len(performance_direct_state['all_param_values']) > 10 and all(
         abs(performance_direct_state['all_param_values'][index] - 1.0) < 0.000001
         for index in [7, 8, 10]
@@ -999,7 +1018,7 @@ legacy_expectation_observations = {
 result = {
     'status': 'passed' if all(checks.values()) else 'failed',
     'host': 'REAPER Linux evaluation/installation, external unmodified executable',
-    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct host program selection, verify withdrawn factory-program automation exposure, archived legacy-lane reopen/save-copy/inert-render behavior and manual recovery, exercise simultaneous automation of all seven exposed scalar controls, compare MIDI pitch-bend plus simultaneous and separately isolated wheel/pressure/sustain input with direct host parameter state, verify MIDI all-notes-off against an early note-off reference and all-sound-off panic tail silence, restore exact and legacy serialized state, verify malformed/future/duplicate-key/recipe-mismatched state rejection without partial restore, repeat offline bounces, offline-render MIDI note at 48/44.1/96 kHz, and measure real host editor geometry at 1.0x and 1.25x UI scale',
+    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct host program selection, verify withdrawn factory-program automation exposure, archived legacy-lane reopen/save-copy/inert-render behavior and manual recovery, exercise simultaneous automation of all seven exposed scalar controls, compare positive and negative MIDI pitch-bend plus simultaneous and separately isolated wheel/pressure/sustain input with direct host parameter state, verify MIDI all-notes-off against an early note-off reference and all-sound-off panic tail silence, restore exact and legacy serialized state, verify malformed/future/duplicate-key/recipe-mismatched state rejection without partial restore, repeat offline bounces, offline-render MIDI note at 48/44.1/96 kHz, and measure real host editor geometry at 1.0x and 1.25x UI scale',
     'factory_program_automation_contract': {
         'exposure': 'factory program kCanAutomate withdrawn; stable parameter ID, manual selection, program list, preset exchange and state recall retained',
         'reaper_new_lane_observation': 'REAPER did not create a new factory-program automation envelope for the nonautomatable parameter',
@@ -1011,9 +1030,9 @@ result = {
         'byte_differences': invalid_state_diffs,
     },
     'midi_mapping_probe': {
-        'mechanism': 'one maximum positive MIDI pitch-bend channel message is placed before the note; the direct comparison sets host parameter index 9 (Pitch Bend) to normalized 1.0',
-        'midi_event': 'E 0 e0 7f 7f (14-bit value 16383 at channel 0 before note onset)',
-        'direct_normalized_value': 1.0,
+        'mechanism': 'maximum positive and minimum negative MIDI pitch-bend channel messages are placed before note onset in separate projects; the direct comparisons set host parameter index 9 (Pitch Bend) to normalized 1.0 or 0.0',
+        'midi_event': 'positive E 0 e0 7f 7f (14-bit value 16383); negative E 0 e0 00 00 (14-bit value 0), both at channel 0 before note onset',
+        'direct_normalized_value': {'positive': 1.0, 'negative': 0.0},
         'performance_controls': 'mod wheel CC1, channel pressure and sustain CC64 are placed at maximum before note onset in simultaneous and separately isolated projects; each direct comparison is the same custom patch state with only the corresponding host parameter index 7, 8 or 10 stored at normalized 1.0 (all three for the simultaneous comparison)',
         'performance_midi_events': {
             'simultaneous': ['E 0 b0 01 7f', 'E 0 d0 7f 00', 'E 0 b0 40 7f'],
@@ -1096,6 +1115,15 @@ result = {
     'midi_pitchbend': {
         'pcm_sha256': hashlib.sha256(midi_pitchbend_pcm).hexdigest(),
         **pcm24_stats(midi_pitchbend_pcm),
+    },
+    'pitchbend_min_direct': {
+        'pcm_sha256': hashlib.sha256(pitchbend_min_direct_pcm).hexdigest(),
+        **pcm24_stats(pitchbend_min_direct_pcm),
+        'project_state': pitchbend_min_direct_state,
+    },
+    'midi_pitchbend_min': {
+        'pcm_sha256': hashlib.sha256(midi_pitchbend_min_pcm).hexdigest(),
+        **pcm24_stats(midi_pitchbend_min_pcm),
     },
     'performance_direct': {
         'pcm_sha256': hashlib.sha256(performance_direct_pcm).hexdigest(),
@@ -1191,6 +1219,8 @@ result = {
     'cutoff_automation_repeat_pcm_byte_differences': cutoff_automation_repeat_diff_count,
     'midi_pitchbend_vs_direct_pcm_byte_differences': pitchbend_direct_diff_count,
     'midi_pitchbend_vs_center_default_pcm_byte_differences': pitchbend_default_diff_count,
+    'midi_pitchbend_min_vs_direct_pcm_byte_differences': pitchbend_min_direct_diff_count,
+    'midi_pitchbend_min_vs_center_default_pcm_byte_differences': pitchbend_min_default_diff_count,
     'midi_performance_vs_direct_pcm_byte_differences': performance_direct_diff_count,
     'midi_performance_vs_center_default_pcm_byte_differences': performance_default_diff_count,
     'midi_wheel_vs_direct_pcm_byte_differences': wheel_direct_diff_count,
@@ -1218,6 +1248,8 @@ result = {
         'cutoff_automation_project': str(projects / 'cutoff-automation.RPP'),
         'pitchbend_direct_project': str(projects / 'pitchbend-direct.RPP'),
         'midi_pitchbend_project': str(projects / 'midi-pitchbend.RPP'),
+        'pitchbend_min_direct_project': str(projects / 'pitchbend-min-direct.RPP'),
+        'midi_pitchbend_min_project': str(projects / 'midi-pitchbend-min.RPP'),
         'performance_direct_project': str(projects / 'performance-direct.RPP'),
         'midi_performance_project': str(projects / 'midi-performance.RPP'),
         'wheel_direct_project': str(projects / 'wheel-direct.RPP'),
@@ -1249,6 +1281,8 @@ result = {
         'cutoff_automation_repeat_render': str(render / 'cutoff-automation-first.wav'),
         'pitchbend_direct_render': str(render / 'pitchbend-direct.wav'),
         'midi_pitchbend_render': str(render / 'midi-pitchbend.wav'),
+        'pitchbend_min_direct_render': str(render / 'pitchbend-min-direct.wav'),
+        'midi_pitchbend_min_render': str(render / 'midi-pitchbend-min.wav'),
         'performance_direct_render': str(render / 'performance-direct.wav'),
         'midi_performance_render': str(render / 'midi-performance.wav'),
         'wheel_direct_render': str(render / 'wheel-direct.wav'),

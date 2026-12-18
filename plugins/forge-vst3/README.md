@@ -124,9 +124,10 @@ repeat renders must be PCM-identical, direct `Rain Chain` program recall must
 be PCM-identical to the canonical exact fixture render, and simultaneous
 automation-lane rendering of all seven exposed scalar controls must be
 PCM-identical to direct host control and repeatable across offline bounces
-while materially differing from default. A maximum positive MIDI pitch-bend
-message before note onset must render PCM-identically to direct host Pitch Bend
-control at normalized 1.0 while materially differing from center/default.
+while materially differing from default. Maximum positive and minimum negative MIDI pitch-bend
+messages before note onset must render PCM-identically to direct host Pitch
+Bend control at normalized 1.0 or 0.0 while materially differing from
+center/default.
 Maximum mod-wheel CC1, channel-pressure and sustain CC64 messages before note
 onset must likewise render PCM-identically to a custom patch state whose stored
 host wheel, pressure and sustain controls are normalized 1.0 while materially
