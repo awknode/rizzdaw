@@ -37,6 +37,52 @@ fn pattern_valid(v: &Value) -> bool {
         })
 }
 
+/// Host-neutral, current-patch view of one modulation route feeding a scalar.
+///
+/// `depth` is the signed route amount after applying any occupied
+/// `matrix.N.depth` wire override, using the canonical descriptor conversion.
+/// Hosts can rebuild these rows when [`super::Draft::edit_revision`] changes;
+/// this feedback allocates no patch serialization or audio-thread state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RouteFeedback<'a> {
+    pub slot: u64,
+    pub source: &'a str,
+    pub via: Option<&'a str>,
+    pub base_depth: f64,
+    pub depth: f64,
+    pub depth_overridden: bool,
+}
+
+impl Draft {
+    /// Live routes feeding `destination`, in matrix-slot order.
+    pub fn routes_to(&self, destination: &str) -> Vec<RouteFeedback<'_>> {
+        let mut rows: Vec<_> = self
+            .routes()
+            .iter()
+            .filter(|route| route["dest"] == destination)
+            .map(|route| {
+                let slot = route["slot"].as_u64().unwrap_or_default();
+                let base_depth = route["depth"].as_f64().unwrap_or_default();
+                let key = format!("matrix.{slot}.depth");
+                let depth_override = self.patch()["set"].get(&key).and_then(Value::as_f64);
+                let depth = depth_override
+                    .and_then(|normalized| V1::get(&key).and_then(|d| d.denormalize(normalized)))
+                    .unwrap_or(base_depth);
+                RouteFeedback {
+                    slot,
+                    source: route["source"].as_str().unwrap_or("unknown"),
+                    via: route["via"].as_str(),
+                    base_depth,
+                    depth,
+                    depth_overridden: depth_override.is_some(),
+                }
+            })
+            .collect();
+        rows.sort_by_key(|row| row.slot);
+        rows
+    }
+}
+
 pub(super) fn check(p: &Value) -> Result<(), String> {
     let set = &p["set"];
     for key in RATE_PATTERNS {
@@ -106,6 +152,7 @@ impl Draft {
         }
         check(&next)?;
         self.current = next;
+        self.bumped();
         Ok(())
     }
     pub fn routes(&self) -> &[Value] {
@@ -131,6 +178,7 @@ impl Draft {
         next["route"] = json!(rows);
         check(&next)?;
         self.current = next;
+        self.bumped();
         Ok(())
     }
 }

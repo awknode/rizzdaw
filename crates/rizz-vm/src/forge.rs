@@ -4,6 +4,8 @@ use rizz_core::{DeviceId, TrackId};
 use rizz_dsp::forge::params::{Descriptor, RATE_PATTERNS, Taper, V1};
 use serde_json::{Value, json};
 pub mod analysis;
+pub mod control;
+pub mod editor;
 pub mod modulation;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -57,6 +59,7 @@ pub struct Draft {
     preset: Option<Preset>,
     last: Option<&'static str>,
     grit: Option<f64>,
+    edit_revision: u64,
 }
 
 pub const WOBBLE_RATES: &[&str] = &["1/4", "1/8", "1/8T", "1/16"];
@@ -123,10 +126,23 @@ impl Draft {
             preset: None,
             last: None,
             grit: None,
+            edit_revision: 0,
         })
     }
     pub fn target(&self) -> Target {
         self.target
+    }
+    /// Local draft mutation counter. Consumers can poll this once per frame
+    /// and rebind scalar-scoped snapshots only when it changes; it is not a
+    /// host document revision and does not replace SlotEditor validation.
+    pub fn edit_revision(&self) -> u64 {
+        self.edit_revision
+    }
+    fn bumped(&mut self) {
+        self.edit_revision = self.edit_revision.wrapping_add(1);
+    }
+    pub fn original(&self) -> &Value {
+        &self.original
     }
     pub fn dirty(&self) -> bool {
         self.grit.is_some() || self.preset.is_some() || self.current != self.original
@@ -136,7 +152,9 @@ impl Draft {
     }
     /// Keep the edited filter drive, even when the host cannot choose a Shaper.
     pub fn unlink_shaper(&mut self) {
-        self.grit = None;
+        if self.grit.take().is_some() {
+            self.bumped();
+        }
     }
     pub fn last_touched(&self) -> Option<&'static str> {
         self.last
@@ -160,6 +178,7 @@ impl Draft {
         self.preset = Some(preset.clone());
         self.grit = None;
         self.last = None;
+        self.bumped();
         Ok(())
     }
     pub fn cancel(&mut self) {
@@ -167,6 +186,7 @@ impl Draft {
         self.preset = None;
         self.grit = None;
         self.last = None;
+        self.bumped();
     }
     pub fn value(&self, key: &str) -> Option<Value> {
         let d = V1::get(key)?;
@@ -203,7 +223,11 @@ impl Draft {
         }
         self.set_plain(&mapping.key, plain)?;
         if mapping.key == "filter1.drive" && mapping.label == "Grit" {
-            self.grit = Some(plain / max);
+            let grit = plain / max;
+            if self.grit != Some(grit) {
+                self.grit = Some(grit);
+                self.bumped();
+            }
         }
         Ok(())
     }
@@ -219,6 +243,7 @@ impl Draft {
         next["set"]["lfo1.sync"] = json!(rate);
         modulation::check(&next)?;
         self.current = next;
+        self.bumped();
         Ok(())
     }
     /// Scalars use the v1 wire domain. Never coerce unknown controls to a default.
@@ -237,6 +262,7 @@ impl Draft {
         if V1::destination(key).is_some() {
             self.last = Some(d.key);
         }
+        self.bumped();
         Ok(())
     }
     pub fn request(&self) -> Option<Request> {
