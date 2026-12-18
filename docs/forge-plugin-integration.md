@@ -314,6 +314,12 @@ Implemented and covered by the embedded host harness:
   classification, rejection of invalid/oversized state, preservation of the
   serialized state and bitwise active render after rejection, and bit-exact
   implicit-versus-explicit `Basic` defaults with both oscillators active;
+- harness-level standard `.vstpreset` container exchange: the documented
+  header, canonical cross-platform class ID and chunk list carry
+  component/controller chunks, the SDK restore sequence loads them into a
+  fresh compiled instance with bit-exact audible output, malformed component
+  state rejects without mutation, and a checked-in Linux-authored `Rain
+  Chain` preset fixture is consumed as the cross-platform restoration artifact;
 - `IRemapParamID` same-class identity mappings for every stable parameter ID,
   with foreign class IDs and unknown parameter IDs rejected;
 - immutable `IUnitInfo` factory program-list exposure and controller-thread

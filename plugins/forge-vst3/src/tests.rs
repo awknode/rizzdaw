@@ -2683,6 +2683,294 @@ impl IBStreamTrait for Stream {
     }
 }
 
+fn class_id_hex() -> String {
+    #[cfg(not(target_os = "windows"))]
+    {
+        CLASS_ID
+            .iter()
+            .map(|byte| format!("{:02X}", *byte as u8))
+            .collect()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let bytes = CLASS_ID.map(|byte| byte as u8);
+        let data1 = u32::from_le_bytes(bytes[0..4].try_into().unwrap());
+        let data2 = u16::from_le_bytes(bytes[4..6].try_into().unwrap());
+        let data3 = u16::from_le_bytes(bytes[6..8].try_into().unwrap());
+        let tail = bytes[8..]
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect::<String>();
+        format!("{data1:08X}{data2:04X}{data3:04X}{tail}")
+    }
+}
+
+fn write_vstpreset_container(component_state: &[u8], controller_state: &[u8]) -> Vec<u8> {
+    const HEADER_LEN: usize = 48;
+    let class_id = class_id_hex();
+    assert_eq!(class_id.len(), 32);
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"VST3");
+    bytes.extend_from_slice(&1i32.to_le_bytes());
+    bytes.extend_from_slice(class_id.as_bytes());
+    bytes.extend_from_slice(&0i64.to_le_bytes());
+    assert_eq!(bytes.len(), HEADER_LEN);
+
+    let component_offset = bytes.len() as i64;
+    bytes.extend_from_slice(component_state);
+    let component_size = bytes.len() as i64 - component_offset;
+    let controller_offset = bytes.len() as i64;
+    bytes.extend_from_slice(controller_state);
+    let controller_size = bytes.len() as i64 - controller_offset;
+
+    let list_offset = bytes.len() as i64;
+    bytes[40..48].copy_from_slice(&list_offset.to_le_bytes());
+    bytes.extend_from_slice(b"List");
+    bytes.extend_from_slice(&2i32.to_le_bytes());
+    for (id, offset, size) in [
+        (*b"Comp", component_offset, component_size),
+        (*b"Cont", controller_offset, controller_size),
+    ] {
+        bytes.extend_from_slice(&id);
+        bytes.extend_from_slice(&offset.to_le_bytes());
+        bytes.extend_from_slice(&size.to_le_bytes());
+    }
+    bytes
+}
+
+fn parse_vstpreset_container(bytes: &[u8]) -> Result<(Vec<u8>, Option<Vec<u8>>), String> {
+    if bytes.len() < 48 || &bytes[..4] != b"VST3" {
+        return Err("missing VST3 preset header".into());
+    }
+    if i32::from_le_bytes(bytes[4..8].try_into().unwrap()) != 1 {
+        return Err("unsupported preset container version".into());
+    }
+    if bytes[8..40] != *class_id_hex().as_bytes() {
+        return Err("preset class ID does not match Forge".into());
+    }
+    let list_offset = i64::from_le_bytes(bytes[40..48].try_into().unwrap());
+    if list_offset < 48 || list_offset as usize + 8 > bytes.len() {
+        return Err("invalid chunk-list offset".into());
+    }
+    let list_offset = list_offset as usize;
+    if &bytes[list_offset..list_offset + 4] != b"List" {
+        return Err("missing chunk list".into());
+    }
+    let count = i32::from_le_bytes(bytes[list_offset + 4..list_offset + 8].try_into().unwrap());
+    if !(1..=32).contains(&count) {
+        return Err("invalid chunk count".into());
+    }
+    let entries_offset = list_offset + 8;
+    let entries_len = count as usize * 20;
+    if entries_offset + entries_len > bytes.len() {
+        return Err("truncated chunk entries".into());
+    }
+    let mut component = None;
+    let mut controller = None;
+    for index in 0..count as usize {
+        let entry = &bytes[entries_offset + index * 20..entries_offset + (index + 1) * 20];
+        let offset = i64::from_le_bytes(entry[4..12].try_into().unwrap());
+        let size = i64::from_le_bytes(entry[12..20].try_into().unwrap());
+        let (Ok(offset), Ok(size)) = (usize::try_from(offset), usize::try_from(size)) else {
+            return Err("chunk range is outside the preset".into());
+        };
+        let Some(end) = offset.checked_add(size) else {
+            return Err("chunk range is outside the preset".into());
+        };
+        if end > bytes.len() {
+            return Err("chunk range is outside the preset".into());
+        }
+        let chunk = bytes[offset..end].to_vec();
+        match &entry[..4] {
+            b"Comp" => component = Some(chunk),
+            b"Cont" => controller = Some(chunk),
+            _ => {}
+        }
+    }
+    component
+        .map(|component| (component, controller))
+        .ok_or_else(|| "missing component state chunk".into())
+}
+
+fn stream_from_bytes(bytes: &[u8]) -> ComWrapper<Stream> {
+    let stream = ComWrapper::new(Stream::new());
+    stream.bytes.borrow_mut().extend_from_slice(bytes);
+    stream
+}
+
+unsafe fn restore_vstpreset_container(
+    component: &ComPtr<IComponent>,
+    controller: &ComPtr<IEditController>,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let (component_state, controller_state) = parse_vstpreset_container(bytes)?;
+    let component_stream = stream_from_bytes(&component_state);
+    let component_ptr = component_stream.as_com_ref::<IBStream>().unwrap().as_ptr();
+    if unsafe { component.setState(component_ptr) } != kResultOk {
+        return Err("component state rejected".into());
+    }
+    component_stream.position.set(0);
+    if unsafe { controller.setComponentState(component_ptr) } != kResultOk {
+        return Err("controller component-state handoff rejected".into());
+    }
+    if let Some(controller_state) = controller_state {
+        let controller_stream = stream_from_bytes(&controller_state);
+        let controller_ptr = controller_stream.as_com_ref::<IBStream>().unwrap().as_ptr();
+        if unsafe { controller.setState(controller_ptr) } != kResultOk {
+            return Err("controller state rejected".into());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn vst3_preset_container_round_trip_restores_fresh_instance_bit_exactly() {
+    unsafe {
+        let source = instance();
+        let source_ctrl = source.cast::<IEditController>().unwrap();
+        assert_eq!(
+            source_ctrl.setParamNormalized(ID_FILTER1_CUTOFF, 0.25),
+            kResultOk
+        );
+        assert_eq!(source_ctrl.setParamNormalized(ID_BEND, 0.75), kResultOk);
+
+        let component_stream = ComWrapper::new(Stream::new());
+        let component_ptr = component_stream.as_com_ref::<IBStream>().unwrap().as_ptr();
+        assert_eq!(source.getState(component_ptr), kResultOk);
+        let controller_stream = ComWrapper::new(Stream::new());
+        let controller_ptr = controller_stream.as_com_ref::<IBStream>().unwrap().as_ptr();
+        assert_eq!(source_ctrl.getState(controller_ptr), kResultOk);
+        let component_state = component_stream.bytes.borrow().clone();
+        let controller_state = controller_stream.bytes.borrow().clone();
+        assert_eq!(component_state, controller_state);
+
+        let preset = write_vstpreset_container(&component_state, &controller_state);
+        assert_eq!(&preset[..4], b"VST3");
+        assert_eq!(class_id_hex(), "52495A5A464F52474553594E00000001");
+        assert_eq!(&preset[8..40], class_id_hex().as_bytes());
+        let mut wrong_class = preset.clone();
+        wrong_class[8] = b'0';
+        assert!(parse_vstpreset_container(&wrong_class).is_err());
+        let (parsed_component, parsed_controller) = parse_vstpreset_container(&preset).unwrap();
+        assert_eq!(parsed_component, component_state);
+        assert_eq!(
+            parsed_controller.as_deref(),
+            Some(controller_state.as_slice())
+        );
+
+        let restored = instance();
+        let restored_ctrl = restored.cast::<IEditController>().unwrap();
+        restore_vstpreset_container(&restored, &restored_ctrl, &preset).unwrap();
+        assert_eq!(restored_ctrl.getParamNormalized(ID_FILTER1_CUTOFF), 0.25);
+        assert_eq!(restored_ctrl.getParamNormalized(ID_BEND), 0.75);
+
+        let source_processor = source.cast::<IAudioProcessor>().unwrap();
+        let restored_processor = restored.cast::<IAudioProcessor>().unwrap();
+        prepare(&source, &source_processor, 256);
+        prepare(&restored, &restored_processor, 256);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let expected = process(&source_processor, on.as_ptr(), 256);
+        let actual = process(&restored_processor, on.as_ptr(), 256);
+        assert_eq!(
+            stereo_bits(&actual),
+            stereo_bits(&expected),
+            "VST3 preset-container restore diverged audibly"
+        );
+
+        let invalid = write_vstpreset_container(b"not json", &controller_state);
+        let negative = instance();
+        let negative_ctrl = negative.cast::<IEditController>().unwrap();
+        assert_eq!(
+            negative_ctrl.setParamNormalized(ID_FILTER1_CUTOFF, 0.8),
+            kResultOk
+        );
+        assert!(restore_vstpreset_container(&negative, &negative_ctrl, &invalid).is_err());
+        assert_eq!(negative_ctrl.getParamNormalized(ID_FILTER1_CUTOFF), 0.8);
+
+        assert_eq!(source_processor.setProcessing(0), kResultOk);
+        assert_eq!(restored_processor.setProcessing(0), kResultOk);
+        assert_eq!(source.setActive(0), kResultOk);
+        assert_eq!(restored.setActive(0), kResultOk);
+        assert_eq!(negative.terminate(), kResultOk);
+        assert_eq!(restored.terminate(), kResultOk);
+        assert_eq!(source.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn checked_in_linux_vstpreset_fixture_restores_bit_exactly() {
+    unsafe {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/fixtures/preset-exchange/rain-chain-linux.vstpreset"
+        );
+        let preset = std::fs::read(path).unwrap();
+        assert_eq!(preset.len(), 1624);
+        assert_eq!(
+            sha256_hex(&preset),
+            "fb28b79ff4cf0a0096cceb693f9ec3f9994d1e830d59132441d6ce5bd0dea37e"
+        );
+        assert_eq!(&preset[..4], b"VST3");
+        assert_eq!(&preset[8..40], class_id_hex().as_bytes());
+        let (component_state, controller_state) = parse_vstpreset_container(&preset).unwrap();
+        assert_eq!(component_state.len(), 764);
+        assert_eq!(
+            sha256_hex(&component_state),
+            "c938c498ea7474c5873282f954a8f5af560963db787102da117b610771330ab7"
+        );
+        assert_eq!(
+            controller_state.as_deref(),
+            Some(component_state.as_slice())
+        );
+
+        let through_preset = instance();
+        let preset_ctrl = through_preset.cast::<IEditController>().unwrap();
+        restore_vstpreset_container(&through_preset, &preset_ctrl, &preset).unwrap();
+
+        let direct = instance();
+        let direct_ctrl = direct.cast::<IEditController>().unwrap();
+        let direct_stream = stream_from_bytes(&component_state);
+        let direct_ptr = direct_stream.as_com_ref::<IBStream>().unwrap().as_ptr();
+        assert_eq!(direct.setState(direct_ptr), kResultOk);
+        let rain = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Rain Chain")
+            .unwrap();
+        assert_eq!(
+            preset_ctrl.getParamNormalized(ID_PROGRAM_CHANGE).to_bits(),
+            direct_ctrl.getParamNormalized(ID_PROGRAM_CHANGE).to_bits()
+        );
+        assert_eq!(
+            preset_ctrl.getParamNormalized(ID_PROGRAM_CHANGE).to_bits(),
+            normalized_program(rain).to_bits()
+        );
+
+        let preset_processor = through_preset.cast::<IAudioProcessor>().unwrap();
+        let direct_processor = direct.cast::<IAudioProcessor>().unwrap();
+        prepare(&through_preset, &preset_processor, 256);
+        prepare(&direct, &direct_processor, 256);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let through_preset_audio = process(&preset_processor, on.as_ptr(), 256);
+        let direct_audio = process(&direct_processor, on.as_ptr(), 256);
+        assert_eq!(
+            stereo_bits(&through_preset_audio),
+            stereo_bits(&direct_audio),
+            "checked-in Linux VST3 preset fixture diverged from direct state restore"
+        );
+
+        assert_eq!(preset_processor.setProcessing(0), kResultOk);
+        assert_eq!(direct_processor.setProcessing(0), kResultOk);
+        assert_eq!(through_preset.setActive(0), kResultOk);
+        assert_eq!(direct.setActive(0), kResultOk);
+        assert_eq!(direct.terminate(), kResultOk);
+        assert_eq!(through_preset.terminate(), kResultOk);
+    }
+}
+
 #[test]
 fn session_state_round_trip_preserves_patch_and_parameters() {
     unsafe {

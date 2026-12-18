@@ -81,9 +81,11 @@ The unit suite includes a host-ABI harness that rebuilds and `dlopen`s the
 actual shared object, renders canonical Forge audio through the exported VST3
 factory, checks bitwise parity with `ForgeNode` (including host project
 position and sample-offset cutoff automation), exercises self-contained
-session restore and invalid-state rejection, immutable nonautomatable factory
-program-list selection plus compatibility-tolerant queue-only program
-preparation on the bounded control worker,
+session restore, invalid-state rejection and harness-level standard
+`.vstpreset` component/controller-container exchange (including the checked-in
+Linux-authored `fixtures/preset-exchange/rain-chain-linux.vstpreset` artifact),
+immutable nonautomatable factory program-list selection plus compatibility-tolerant
+queue-only program preparation on the bounded control worker,
 uniform and irregular block sizes, note IDs and event ordering,
 sustain, all-notes-off/all-sound-off behavior, pitch bend, host tempo,
 sample-rate changes, offline mode, multiple instances, an allocation guard
