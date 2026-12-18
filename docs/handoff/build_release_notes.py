@@ -28,7 +28,7 @@ from pathlib import Path
 
 HEX40_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 PLACEHOLDER_RE = re.compile(r"\b(?:TBD|TODO|FIXME)\b", re.I)
-OPEN_STATUSES = {"blocked", "failed", "in_progress", "pending"}
+CLOSED_STATUSES = {"passed", "closed"}
 
 
 def utcnow():
@@ -191,7 +191,7 @@ def render_markdown(note, final, open_blockers):
 
 
 def open_release_blockers(readiness):
-    return [b for b in readiness.get("release_blockers", []) if b.get("status") in OPEN_STATUSES]
+    return [b for b in readiness.get("release_blockers", []) if b.get("status") not in CLOSED_STATUSES]
 
 
 def build(args):
