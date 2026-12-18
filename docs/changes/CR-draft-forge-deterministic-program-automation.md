@@ -80,6 +80,16 @@ banks and no process-shared factory artifact catalog, so the
 additional-instance rows are not warm shared-catalog evidence even though
 their setup latency is already near the proposed 5 ms target.
 
+The parity harness also records `callback_allocation_measurements` for note
+traffic with scalar automation, factory-program compatibility queue input,
+sustain/panic action parameters, zero-frame parameter flushes and a
+4096-frame render. Each row counts same-thread allocator calls inside one
+actual VST3 `process` callback after setup/input construction and before
+teardown; the expected count is zero. These rows characterize the current
+adapter only. They do not evidence the future shell reset, transition
+segmentation or deterministic program-automation paths, which must gain their
+own allocation-counter rows if Option B is implemented.
+
 ## Selected design direction
 
 Use immutable shared factory artifacts plus reusable preallocated mutable voice

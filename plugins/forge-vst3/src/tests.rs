@@ -2779,25 +2779,34 @@ impl IParamValueQueueTrait for Queue {
     }
 }
 
-struct Changes(ComPtr<IParamValueQueue>);
+struct Changes(Vec<ComPtr<IParamValueQueue>>);
 impl Class for Changes {
     type Interfaces = (IParameterChanges,);
 }
 impl IParameterChangesTrait for Changes {
     unsafe fn getParameterCount(&self) -> i32 {
-        1
+        self.0.len() as i32
     }
     unsafe fn getParameterData(&self, i: i32) -> *mut IParamValueQueue {
-        if i == 0 { self.0.as_ptr() } else { null_mut() }
+        self.0
+            .get(usize::try_from(i).unwrap_or(usize::MAX))
+            .map_or(null_mut(), |queue| queue.as_ptr())
     }
     unsafe fn addParameterData(&self, _: *const ParamID, _: *mut i32) -> *mut IParamValueQueue {
         null_mut()
     }
 }
 
+fn changes_many(queues: &[(u32, &'static [(i32, f64)])]) -> ComPtr<IParameterChanges> {
+    let queues = queues
+        .iter()
+        .map(|&(id, points)| ComWrapper::new(Queue(id, points)).to_com_ptr().unwrap())
+        .collect();
+    ComWrapper::new(Changes(queues)).to_com_ptr().unwrap()
+}
+
 fn changes(id: u32, points: &'static [(i32, f64)]) -> ComPtr<IParameterChanges> {
-    let queue = ComWrapper::new(Queue(id, points)).to_com_ptr().unwrap();
-    ComWrapper::new(Changes(queue)).to_com_ptr().unwrap()
+    changes_many(&[(id, points)])
 }
 
 unsafe fn flush_zero_frame_param(
@@ -4679,6 +4688,98 @@ fn instance_startup_measurements() -> Vec<serde_json::Value> {
     rows
 }
 
+fn measure_callback_allocations(
+    name: &str,
+    frames: i32,
+    events: Option<Vec<Event>>,
+    automation: Option<ComPtr<IParameterChanges>>,
+) -> serde_json::Value {
+    assert!(rizz_engine::alloc_guard::is_installed());
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, frames.max(1));
+        let events = events.map(|events| {
+            ComWrapper::new(Events(events))
+                .to_com_ptr::<IEventList>()
+                .unwrap()
+        });
+        let mut left = vec![0.; frames.max(0) as usize];
+        let mut right = vec![0.; frames.max(0) as usize];
+        let mut channels = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut output = bus(&mut channels);
+        let mut data = ProcessData {
+            numSamples: frames,
+            numOutputs: if frames == 0 { 0 } else { 1 },
+            outputs: if frames == 0 { null_mut() } else { &mut output },
+            inputEvents: events.as_ref().map_or(null_mut(), |events| events.as_ptr()),
+            inputParameterChanges: automation
+                .as_ref()
+                .map_or(null_mut(), |automation| automation.as_ptr()),
+            symbolicSampleSize: FLOAT,
+            ..zeroed()
+        };
+        let (result, allocation_count) =
+            rizz_engine::alloc_guard::count_allocations(|| p.process(&mut data));
+        assert_eq!(result, kResultOk);
+        assert_eq!(
+            allocation_count, 0,
+            "{name} allocated in the audio callback"
+        );
+        assert!(left.iter().chain(&right).all(|x| x.is_finite()));
+        drop(automation);
+        drop(events);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+        serde_json::json!({
+            "name": name,
+            "frames": frames,
+            "sample_rate": 48000,
+            "build_profile": format!("{} test harness", build_profile()),
+            "allocator_calls": allocation_count,
+            "passed": allocation_count == 0,
+            "interpretation": "same-thread allocator-call count around one actual VST3 process callback after setup and input construction; setup, host object creation, event construction and teardown are outside the measured callback"
+        })
+    }
+}
+
+fn callback_allocation_measurements() -> Vec<serde_json::Value> {
+    vec![
+        measure_callback_allocations(
+            "note_traffic_scalar_automation",
+            256,
+            Some(vec![note_on(1, 60, 1.), note_off(128, 60)]),
+            Some(changes(
+                ID_FILTER1_CUTOFF,
+                &[(0, 0.2), (64, 0.9), (128, 0.4), (192, 0.8)],
+            )),
+        ),
+        measure_callback_allocations(
+            "factory_program_compatibility_queue",
+            256,
+            Some(vec![note_on(1, 60, 1.)]),
+            Some(changes(ID_PROGRAM_CHANGE, &[(0, 80. / 127.)])),
+        ),
+        measure_callback_allocations(
+            "sustain_and_panic_action_parameters",
+            256,
+            Some(vec![note_on(1, 60, 1.), note_off(192, 60)]),
+            Some(changes_many(&[
+                (ID_SUSTAIN, &[(1, 1.), (128, 0.)]),
+                (ID_PANIC, &[(192, 1.)]),
+            ])),
+        ),
+        measure_callback_allocations(
+            "zero_frame_parameter_flush",
+            0,
+            None,
+            Some(changes(ID_FILTER1_CUTOFF, &[(0, 0.65)])),
+        ),
+        measure_callback_allocations("large_block_render", 4096, None, None),
+    ]
+}
+
 fn timed_direct_render(frames: i32) -> Duration {
     let mut banks = RecipeBanks::default();
     let patch = banks.bind(&factory_patch()).unwrap();
@@ -4703,6 +4804,7 @@ fn timed_direct_render(frames: i32) -> Duration {
 #[test]
 fn machine_readable_parity_report_covers_registry_presets_and_audio() {
     let startup_measurements = instance_startup_measurements();
+    let callback_allocation_measurements = callback_allocation_measurements();
     unsafe {
         let c = instance();
         let p = c.cast::<IAudioProcessor>().unwrap();
@@ -5252,6 +5354,7 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         },
         "performance_measurements": performance_measurements,
         "startup_memory_measurements": startup_measurements,
+        "callback_allocation_measurements": callback_allocation_measurements,
         "performance_polyphony_matrix": {
             "status": if build_profile() == "release" { "measured" } else { "not_run_in_debug" },
             "preset_selection": "deterministic catalog spread including first/middle/last entries",

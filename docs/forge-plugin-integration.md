@@ -189,10 +189,16 @@ Current implementation rules:
 
 The allocator-guard test covers the audio callback with simultaneous note,
 scalar automation and queue-only program input, including application of a
-prepared handoff. A teardown test
-verifies the retired state remains queued during the callback and is reclaimed
-by control-thread termination. This is necessary evidence but not a substitute
-for external host stress validation.
+prepared handoff. The machine-readable parity report additionally records
+`callback_allocation_measurements` for note traffic with scalar automation,
+factory-program compatibility queue input, sustain/panic action parameters,
+zero-frame parameter flushes and a 4096-frame render. Each row counts
+same-thread allocator calls inside one actual VST3 `process` callback after
+setup/input construction and before teardown; the expected count is zero. A
+teardown test verifies the retired state remains queued during the callback and
+is reclaimed by control-thread termination. This is necessary evidence but not
+a substitute for external host stress validation or for measurements of any
+future deterministic program-transition implementation.
 
 ## Parity contract
 
