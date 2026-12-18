@@ -114,13 +114,15 @@ impl Score {
         map: &ConstantTempoMap,
         src: i64,
         budget: &mut usize,
+        fx: &crate::midi_fx::Resolved,
     ) -> Result<bool, &'static str> {
-        let Some((_, mut notes, _)) = SynthBudget::parse(clip, map, src) else {
+        let Some(pattern) = SynthBudget::parse(clip, map, src, fx)? else {
             return Ok(false);
         };
         *budget = budget
-            .checked_sub(notes.len())
+            .checked_sub(pattern.cost)
             .ok_or("Plan exceeds 65536 instrument notes")?;
+        let mut notes = pattern.notes;
         notes.sort_by_key(|n| n.start);
         Self::place(&mut notes, clip, map, src);
         self.allocate(notes)?;

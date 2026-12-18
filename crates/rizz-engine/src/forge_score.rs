@@ -65,6 +65,7 @@ pub struct Prepared {
     pub clips: Vec<Clip>,
     pub notes: Vec<CompiledNote>,
     pub render_key: Blake3Hex,
+    pub(crate) plan_cost: usize,
 }
 
 const INVALID: &str = "Invalid Forge source clip";
@@ -148,6 +149,7 @@ impl Wire {
         map: &ConstantTempoMap,
         backing: MediaId,
         occupied: &BTreeSet<ClipId>,
+        fx: &crate::midi_fx::Resolved,
     ) -> Result<Prepared, &'static str> {
         if self.version != 1 || self.clips.is_empty() || self.clips.len() > MAX_CLIPS {
             return Err(INVALID);
@@ -178,11 +180,11 @@ impl Wire {
             {
                 return Err(INVALID);
             }
-            let (_, mut pattern, _) = SynthBudget::parse(&clip, map, src).ok_or(INVALID)?;
-            // Count encoded notes, even if a later trim hides them all.
-            remaining = remaining.checked_sub(pattern.len()).ok_or(LIMIT)?;
-            Score::place(&mut pattern, &clip, map, src);
-            notes.extend(pattern);
+            let mut pattern = SynthBudget::parse(&clip, map, src, fx)?.ok_or(INVALID)?;
+            // Charge the larger of encoded and emitted counts before trimming.
+            remaining = remaining.checked_sub(pattern.cost).ok_or(LIMIT)?;
+            Score::place(&mut pattern.notes, &clip, map, src);
+            notes.extend(pattern.notes);
             clips.push(clip);
         }
         // An earlier clip can contain a note later than the next clip's
@@ -191,7 +193,7 @@ impl Wire {
         let mut score = Score::default();
         score.allocate(notes)?;
         score.finish();
-        let notes = score
+        let notes: Vec<_> = score
             .onsets()
             .map(|(lane, n)| CompiledNote {
                 start: n.start,
@@ -203,6 +205,13 @@ impl Wire {
             })
             .collect();
         Ok(Prepared {
+            // Existing projects reserve only audible edges. An active chain
+            // additionally pays for the full expansion, even behind a trim.
+            plan_cost: if fx.active() {
+                MAX_NOTES - remaining
+            } else {
+                notes.len()
+            },
             clips,
             notes,
             render_key: self.render_key.clone(),
@@ -278,7 +287,8 @@ pub fn read(
 ) -> Result<Prepared, &'static str> {
     let mut blocked = blocked_ids(doc);
     blocked.extend(occupied.iter().copied());
-    let result = read_indexed(doc, track, device, map, &blocked)?;
+    let fx = crate::midi_fx::Resolved::read(doc, track).map_err(|_| "Invalid MIDI effects")?;
+    let result = read_indexed(doc, track, device, map, &blocked, &fx)?;
     occupied.extend(result.clips.iter().map(Clip::id));
     Ok(result)
 }
@@ -289,6 +299,7 @@ pub(crate) fn read_indexed(
     device: DeviceId,
     map: &ConstantTempoMap,
     blocked: &BTreeSet<ClipId>,
+    fx: &crate::midi_fx::Resolved,
 ) -> Result<Prepared, &'static str> {
     let [wrapper] = track.clips() else {
         return Err(BACKING);
@@ -323,7 +334,7 @@ pub(crate) fn read_indexed(
     }) {
         return Err("Repeated Forge source identity");
     }
-    wire.compile(doc, map, wrapper.media(), blocked)
+    wire.compile(doc, map, wrapper.media(), blocked, fx)
 }
 
 /// Build the editable extension for a newly rendered print. Pass original

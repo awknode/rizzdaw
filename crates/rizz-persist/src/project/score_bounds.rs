@@ -7,6 +7,10 @@ use std::{collections::BTreeMap, sync::Arc};
 
 mod patch;
 
+pub(super) fn unique_fields(raw: &str) -> bool {
+    serde_json::from_str::<patch::Unique>(raw).is_ok()
+}
+
 const SLOT: &str = "org.rizzdaw.forge";
 
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -67,7 +71,7 @@ fn rejected(score: &str) -> bool {
 }
 
 // `part` is always a borrowed token returned by the same streaming decoder.
-fn offset(text: &str, part: &str) -> Result<usize, Invalid> {
+pub(super) fn offset(text: &str, part: &str) -> Result<usize, Invalid> {
     let start = part
         .as_ptr()
         .addr()
@@ -216,6 +220,7 @@ impl ParamCodec for CheckedCodec<'_> {
 }
 
 pub(crate) fn for_save(bytes: Vec<u8>, doc: &Document) -> Result<Vec<u8>, PersistError> {
+    let bytes = super::midi_fx_bounds::for_save(bytes)?;
     let mut preserve = BTreeMap::new();
     let mut live = std::collections::BTreeSet::new();
     for track in doc.tracks() {

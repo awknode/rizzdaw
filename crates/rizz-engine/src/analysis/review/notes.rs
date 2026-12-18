@@ -147,6 +147,7 @@ fn scheduled(
         return Err("Too many clips for symbolic review".into());
     }
     let clips: BTreeMap<ClipId, _> = source.clips().iter().map(|c| (c.id(), c)).collect();
+    let fx = crate::midi_fx::Resolved::read(doc, source)?;
     let mut events = Vec::new();
     let mut native = false;
     for (index, scheduled) in track.clips.iter().enumerate() {
@@ -162,8 +163,8 @@ fn scheduled(
         // parser, only for accepted synth sources, with actual rescaled trims.
         let clip = clips.get(&scheduled.id).ok_or("Stale clip schedule")?;
         let src = scheduled.src as i64;
-        let (_, notes, _) = SynthBudget::parse(clip, map, src).ok_or("Stale pattern schedule")?;
-        for note in notes {
+        let pattern = SynthBudget::parse(clip, map, src, &fx)?.ok_or("Stale pattern schedule")?;
+        for note in pattern.notes {
             let offset = note.start - src;
             if !(0..scheduled.len).contains(&offset) {
                 continue;

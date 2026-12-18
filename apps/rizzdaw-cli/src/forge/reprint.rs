@@ -42,22 +42,23 @@ impl RecipeScore {
             ConstantTempoMap::new(doc.tempo(), rate).map_err(|_| invalid("Invalid Forge rate"))?;
         let score = forge_score::read(doc, track, slot.id, &map, &mut Default::default())
             .map_err(invalid)?;
-        let plan =
-            host.bind(track, slot)?
-                .preflight(doc, &score.clips, rate, &Default::default())?;
+        let saved = Self {
+            owner,
+            original: slot.clone(),
+            wrapper: Arc::clone(wrapper),
+            clips: score.clips,
+            rate,
+        };
+        // The saved slot is still opaque here. Use the same checked shadow as
+        // reprinting so preflight resolves the original owner's MIDI effects.
+        let plan = saved.plan(host, doc, slot)?;
         if plan.render_key() != &score.render_key
             || plan.span().ticks != wrapper.length()
             || plan.span().frames as u64 != media.length_frames()
         {
             return Err(invalid("Stale Forge score or compatibility span"));
         }
-        Ok(Self {
-            owner,
-            original: slot.clone(),
-            wrapper: Arc::clone(wrapper),
-            clips: score.clips,
-            rate,
-        })
+        Ok(saved)
     }
 
     fn edited(&self, doc: &Document, slot: &NativeInstrumentSlot) -> io::Result<Track> {

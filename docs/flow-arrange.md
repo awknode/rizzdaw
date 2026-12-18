@@ -55,6 +55,43 @@ their routes. Both tracks can sound together, so check the level. Unfreeze
 first. Groups, returns, invalid routing, unsupported link or plugin automation
 data, and devices with opaque extra settings cannot be copied safely here.
 
+## Edit time across all tracks
+
+Place the playhead where the change should begin. Set **Timeline bars**
+to 1–64 (3,840 ticks per bar), then choose **Insert bars** to open a gap
+or **Delete bars** to close one. The start stays at the playhead, even
+between beats. Choose **Duplicate** beside a section to insert a copy
+immediately after it. Each operation takes one Undo or Redo.
+
+Ranges include the start and exclude the end. Crossing clips split at the
+cut, keeping their source offsets and existing source links. Section copies
+share media but have independent clip identities and no source links.
+Markers, sections and loop boundaries follow the edit. Removing an entire
+loop clears it.
+
+When a cut falls inside a fade, the fade keeps its shape and shortens to
+fit the piece that retains the original edge. New cut edges have no fade.
+Listen at the join after deleting time and adjust the fades if needed.
+
+Keep both clips of a crossfade, or a comp overlay and its source take,
+together. They can move, duplicate or be removed as a whole. Copies refer
+to their new partners. If an edit would split a pair, affect only one
+partner or leave an unresolved reference, the entire edit stops. Move the
+boundaries or remove the crossfade or comp first.
+
+Volume, pan and cutoff points move with the music in both mix versions.
+Sends and detector keys keep their routing. Effect, instrument-step and
+rack macro points also move, including dormant macro lanes. Duplication
+copies points inside the range. No edit adds boundary points: a ramp with
+anchors on either side of the edit can stretch or shorten. Transport-synced LFOs
+and steps keep their rates and phases. Followers still use their input.
+
+Unfreeze affected tracks first. Edits that would retime Forge prints or
+their embedded scores are blocked. Tracks with a Forge automation bank
+also block time edits: points can extend beyond the last clip, and moving
+them requires regenerating the print. Unsupported cue, modulation,
+automation or affected link data also stops the whole edit.
+
 ## Navigate and organize
 
 Enter a name, then add a marker at the playhead or make a section spanning

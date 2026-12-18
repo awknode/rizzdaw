@@ -397,6 +397,119 @@ fn saved_forge_rejects_insert_motion_even_without_a_patch_edit() {
 }
 
 #[test]
+fn saved_forge_rebinds_midi_fx_for_plan_publish_and_reopen() {
+    use rizz_engine::{forge_score, midi_fx};
+    let s = Session::new();
+    let mut input = s.data("in.rizz.json");
+    let lead = &mut input["project"]["tracks"][0];
+    lead["devices"] = json!([]);
+    let chain = json!({"version":1,"effects":[{"type":"chord","intervals":[7]}]});
+    lead[midi_fx::KEY] = chain.clone();
+    fs::write(s.0.join("in.rizz.json"), input.to_string()).unwrap();
+    let convert =
+        json!({"version":1,"actions":[{"op":"forge","track":"Lead","set":{"osc1.level":0.5}}]})
+            .to_string();
+    s.call(
+        &["apply", "in.rizz.json", "-", "one.rizz.json"],
+        &convert,
+        true,
+    );
+    let one = s.data("one.rizz.json");
+    let before = &one["project"]["tracks"][0]["clips"][0][forge_score::KEY];
+    let edit =
+        json!({"version":1,"actions":[{"op":"forge","track":"Lead","set":{"osc1.level":0.25}}]})
+            .to_string();
+    let plan = s.call(&["plan", "one.rizz.json", "-"], &edit, true);
+    assert_eq!(
+        plan["state"]["tracks"][0]["forge"]["patch"]["set"]["osc1.level"],
+        0.25
+    );
+    s.call(
+        &["apply", "one.rizz.json", "-", "two.rizz.json"],
+        &edit,
+        true,
+    );
+    assert_eq!(s.data("one.rizz.json"), one);
+    let mut two = s.data("two.rizz.json");
+    let lead = &two["project"]["tracks"][0];
+    assert_eq!(lead[midi_fx::KEY], chain);
+    assert_eq!(
+        lead["org.rizzdaw.forge"],
+        plan["state"]["tracks"][0]["forge"]
+    );
+    let after = &lead["clips"][0][forge_score::KEY];
+    assert_eq!(after["clips"], before["clips"]);
+    assert_ne!(after["renderKey"], before["renderKey"]);
+
+    // Admission verifies the actual WAV. The single saved C4 should expand
+    // exactly once, even after the second print.
+    let path = s.0.join("two.rizz.json");
+    let factory = rizz_engine::DspProcessorFactory::new();
+    let host = rizzdaw_cli::forge::ProjectForge::new(&path, &NoCodec, &factory);
+    let live = rizz_persist::open_project(&path, &host).unwrap();
+    let doc = &live.document;
+    let track = &doc.tracks()[0];
+    let slot = track.native_instrument().unwrap();
+    let media = &doc.media()[&track.clips()[0].media()];
+    let clock = rizz_core::ConstantTempoMap::new(doc.tempo(), media.native_rate()).unwrap();
+    let score = forge_score::read(doc, track, slot.id, &clock, &mut Default::default()).unwrap();
+    assert_eq!(
+        score.notes.iter().map(|n| n.key).collect::<Vec<_>>(),
+        [60, 67]
+    );
+
+    // A different interval keeps the same note count and compatibility span.
+    // The original render key must still be checked before applying the edit.
+    two["project"]["tracks"][0][midi_fx::KEY]["effects"][0]["intervals"] = json!([4]);
+    fs::write(s.0.join("stale.rizz.json"), two.to_string()).unwrap();
+    for args in [
+        &["plan", "stale.rizz.json", "-"][..],
+        &["apply", "stale.rizz.json", "-", "rejected.rizz"][..],
+    ] {
+        let failure = s.call(args, &convert, false);
+        assert_eq!(failure["error"]["index"], 0);
+        assert!(
+            failure["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("Stale Forge score")
+        );
+    }
+    assert!(!s.0.join("rejected.rizz").exists());
+}
+
+#[test]
+fn saved_dry_forge_rejects_a_chain_added_without_reprinting() {
+    let s = Session::new();
+    let mut input = s.data("in.rizz.json");
+    input["project"]["tracks"][0]["devices"] = json!([]);
+    fs::write(s.0.join("in.rizz.json"), input.to_string()).unwrap();
+    let convert =
+        json!({"version":1,"actions":[{"op":"forge","track":"Lead","set":{"osc1.level":0.5}}]})
+            .to_string();
+    s.call(
+        &["apply", "in.rizz.json", "-", "dry.rizz.json"],
+        &convert,
+        true,
+    );
+    let edit =
+        json!({"version":1,"actions":[{"op":"forge","track":"Lead","set":{"osc1.level":0.25}}]})
+            .to_string();
+    s.call(&["plan", "dry.rizz.json", "-"], &edit, true);
+    let mut stale = s.data("dry.rizz.json");
+    stale["project"]["tracks"][0][rizz_engine::midi_fx::KEY] =
+        json!({"version":1,"effects":[{"type":"chord","intervals":[7]}]});
+    fs::write(s.0.join("stale.rizz.json"), stale.to_string()).unwrap();
+    let failure = s.call(&["plan", "stale.rizz.json", "-"], &edit, false);
+    assert!(
+        failure["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Stale Forge score")
+    );
+}
+
+#[test]
 fn saved_forge_lane_reprint_preserves_overlapping_sources_and_rejects_stale_wrappers() {
     use rizz_engine::forge_score::KEY;
     const SLOT: &str = "org.rizzdaw.forge";

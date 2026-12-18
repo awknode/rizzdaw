@@ -192,6 +192,58 @@ impl rizz_engine::adapters::ProcessorFactory for ApprovedPatch {
 }
 
 #[test]
+fn trimmed_midi_fx_expansions_share_the_instrument_plan_budget() {
+    use rizz_engine::{
+        NoPlugins, compile,
+        midi_fx::{Chain, Effect},
+    };
+    let mut f = Fixture::new();
+    let media = f.p.add_media(vec![dc(0.25, 96000), dc(-0.125, 96000)]);
+    let chain = Chain::new(vec![Effect::Ratchet {
+        division: "1/16".into(),
+        count: 8,
+        ramp: 0,
+    }])
+    .unwrap();
+    // 512 × 8 hits per owner. A 44.1 kHz source trim just past tick
+    // 3600 leaves only the final sixteenth of the second half audible.
+    let mut notes = vec![note(0, 1920, 100); 511];
+    notes.push(note(1920, 1920, 90));
+    for i in 1..=17 {
+        f.id = DeviceId::new();
+        f.print = clip(media, 0, BAR);
+        let source = original(f.source, 3600, notes.clone())
+            .with_source_offset(Samples(82688))
+            .unwrap();
+        let t = chain
+            .apply(&f.track(f.wire(&[source])))
+            .unwrap()
+            .with_native_instrument(Some(rizz_core::NativeInstrumentSlot {
+                id: f.id,
+                enabled: true,
+                patch_json: json!({"version":1,"set":{}}).to_string(),
+            }));
+        if i == 1 {
+            assert_eq!(f.read(&t, &mut BTreeSet::new()).unwrap().notes.len(), 1);
+        }
+        f.p.add_track(t);
+        if i < 16 {
+            continue;
+        }
+        let plan = compile(&f.p.doc, &f.p.media, &ApprovedPatch, &NoPlugins, cfg(64)).unwrap();
+        let warnings = &plan.report().warnings;
+        assert_eq!(warnings.len(), i - 16, "{warnings:?}");
+        if i == 17 {
+            assert!(
+                warnings[0].message.contains(
+                    "Plan exceeds 65536 instrument notes; using Forge compatibility print"
+                )
+            );
+        }
+    }
+}
+
+#[test]
 fn ambiguous_nested_owners_use_both_prints_in_every_order() {
     use rizz_engine::{NoPlugins, compile};
     let mut f = Fixture::new();

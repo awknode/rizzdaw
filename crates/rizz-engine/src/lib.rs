@@ -35,6 +35,7 @@ mod handle;
 pub mod inspire;
 mod instrument;
 mod key_peak;
+pub mod midi_fx;
 pub mod mix;
 pub mod modulators;
 pub mod music;

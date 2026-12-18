@@ -1,0 +1,12 @@
+{
+  "version": 2, "instrument": "synth",
+  "midi": {
+    "version": 2, "bars": 1, "step": 240, "root": 0, "scale": "Minor", "tone": "Hollow",
+    "notes": [
+      {"start": 0, "duration": 1200, "key": 24, "velocity": 110, "slide": {"time_ms": 200}},
+      {"start": 960, "duration": 1920, "key": 31, "velocity": 100,
+       "pitch": [{"tick": 0, "cents": 0}, {"tick": 960, "cents": 0}, {"tick": 1440, "cents": -50}],
+       "pressure": [{"tick": 0, "value": 0}, {"tick": 480, "value": 112}, {"tick": 1920, "value": 0}]}
+    ]
+  }
+}

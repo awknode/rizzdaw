@@ -16,7 +16,7 @@ pub(super) fn rejected(slot: &str) -> bool {
     }
 }
 
-struct Unique;
+pub(super) struct Unique;
 
 impl<'de> Deserialize<'de> for Unique {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {

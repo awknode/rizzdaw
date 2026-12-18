@@ -302,7 +302,17 @@ impl PrintPlan {
         Span::preflight(&map, 0)?;
         let saved =
             forge_score::read(doc, track, slot.id, &map, &mut BTreeSet::new()).map_err(invalid)?;
-        let expected = Self::prepare(doc, slot.id, &saved.clips, rate, inputs, &BTreeSet::new())?;
+        // During admission the saved owner may still be an opaque slot.
+        let fx = crate::midi_fx::Resolved::read(doc, track).map_err(io::Error::other)?;
+        let expected = Self::prepare_with_fx(
+            doc,
+            slot.id,
+            &saved.clips,
+            rate,
+            inputs,
+            &BTreeSet::new(),
+            &fx,
+        )?;
         let [wrapper] = track.clips() else {
             return Err(invalid("Expected one Forge backing"));
         };
@@ -332,6 +342,33 @@ impl PrintPlan {
         inputs: &Inputs,
         occupied: &BTreeSet<ClipId>,
     ) -> Result<Self> {
+        // Conversion shadows carry the destination slot and track extensions,
+        // but no source clips. Standalone fixture prints have no track owner.
+        let mut owners = doc
+            .tracks()
+            .iter()
+            .filter(|track| track.native_instrument().is_some_and(|s| s.id == device));
+        let fx = owners
+            .next()
+            .map(|owner| crate::midi_fx::Resolved::read(doc, owner))
+            .transpose()
+            .map_err(io::Error::other)?
+            .unwrap_or_default();
+        if owners.next().is_some() {
+            return Err(invalid("Multiple Forge owners for one print"));
+        }
+        Self::prepare_with_fx(doc, device, clips, rate, inputs, occupied, &fx)
+    }
+
+    fn prepare_with_fx(
+        doc: &Document,
+        device: DeviceId,
+        clips: &[Clip],
+        rate: u32,
+        inputs: &Inputs,
+        occupied: &BTreeSet<ClipId>,
+        fx: &crate::midi_fx::Resolved,
+    ) -> Result<Self> {
         let map =
             ConstantTempoMap::new(doc.tempo(), rate).map_err(|_| invalid("Invalid print rate"))?;
         Span::preflight(&map, 0)?;
@@ -343,6 +380,10 @@ impl PrintPlan {
             .ok_or_else(|| invalid("Expected score object"))?
             .remove("renderKey");
         let mut key_data = json!({"revision":REVISION,"score":score,"inputs":inputs,"tempoBits":map.tempo().get().to_bits(),"sampleRate":rate});
+        // Preserve the existing no-FX key exactly, including cleared chains.
+        if let Some(data) = fx.print_inputs() {
+            key_data["midiFx"] = data;
+        }
         key_data.sort_all_objects();
         let mut hash = blake3::Hasher::new();
         serde_json::to_writer(&mut hash, &key_data)?;
@@ -361,7 +402,9 @@ impl PrintPlan {
             .map_err(|_| invalid("Invalid provisional wrapper"))?
             .with_passthrough(Passthrough::from_json(fields.to_string()));
         let track = Track::new(TrackId::new(), "", Rgb::new(0, 0, 0)).with_clip(Arc::new(wrapper));
-        let prepared = forge_score::read(&shadow, &track, device, &map, &mut occupied.clone())
+        let mut blocked = forge_score::blocked_ids(&shadow);
+        blocked.extend(occupied.iter().copied());
+        let prepared = forge_score::read_indexed(&shadow, &track, device, &map, &blocked, fx)
             .map_err(invalid)?;
         let last_off = prepared.notes.iter().map(|n| n.off).max().unwrap_or(0);
         Ok(Self {

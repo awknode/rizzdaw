@@ -13,6 +13,7 @@ use crate::error::{LoadWarning, PersistError};
 use crate::mapping::{Extensions, ParamCodec, SCHEMA_VERSION, from_dto, to_dto};
 use crate::migrate::{detect_version, migrate};
 
+mod midi_fx_bounds;
 pub(crate) mod score_bounds;
 
 /// On-disk encoding of a project.
@@ -69,7 +70,7 @@ pub fn to_json_value(
     ext: &Extensions,
     codec: &dyn ParamCodec,
 ) -> Result<Value, PersistError> {
-    let dto = to_dto(doc, ext, codec)?;
+    let dto = midi_fx_bounds::checked_dto(doc, ext, codec)?;
     serde_json::to_value(dto).map_err(|e| PersistError::Schema(e.to_string()))
 }
 
@@ -83,7 +84,7 @@ pub fn to_json_bytes(
     codec: &dyn ParamCodec,
     pretty: bool,
 ) -> Result<Vec<u8>, PersistError> {
-    let dto = to_dto(doc, ext, codec)?;
+    let dto = midi_fx_bounds::checked_dto(doc, ext, codec)?;
     let r = if pretty {
         serde_json::to_vec_pretty(&dto)
     } else {
@@ -124,6 +125,8 @@ pub fn encode(
 
 /// Decodes a parsed JSON root: detects the schema version, migrates older
 /// files, opens newer ones read-only, and maps to a document.
+/// Use [`decode_json`] for external bytes: a `Value` has already discarded
+/// duplicate keys and the original byte lengths of extension records.
 ///
 /// # Errors
 /// [`PersistError`] naming what failed; nothing is partially loaded.
@@ -158,6 +161,7 @@ pub fn decode_json_value(
         }
         Err(e) => return Err(PersistError::Schema(e.to_string())),
     };
+    midi_fx_bounds::compact_size(&dto)?;
     // Preserve the actual schema version so the snapshot itself stays read-only.
     let decoded = match from_dto(dto, codec) {
         Ok(d) => d,
@@ -183,6 +187,7 @@ pub fn decode_json_value(
 /// # Errors
 /// [`PersistError::Json`] for invalid JSON, else see [`decode_json_value`].
 pub fn decode_json(bytes: &[u8], codec: &dyn ParamCodec) -> Result<LoadedProject, PersistError> {
+    midi_fx_bounds::input(bytes)?;
     let root: Value =
         serde_json::from_slice(bytes).map_err(|e| PersistError::Json(e.to_string()))?;
     let checked = score_bounds::CheckedCodec::new(bytes, &root, codec)?;

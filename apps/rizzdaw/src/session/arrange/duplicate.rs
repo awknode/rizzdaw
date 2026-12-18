@@ -16,7 +16,7 @@ fn encoded(fields: Map<String, Value>) -> Passthrough {
     Passthrough::from_json(data.to_string())
 }
 
-fn copy_clip(
+pub(super) fn copy_clip(
     c: &Clip,
     ids: &HashMap<ClipId, ClipId>,
     score: Option<Value>,

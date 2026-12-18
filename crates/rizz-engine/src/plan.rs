@@ -963,6 +963,16 @@ impl Compiler<'_> {
         };
         for route in &graph.routes {
             let t = &doc.tracks()[route.document_index];
+            let fx = match crate::midi_fx::Resolved::read(doc, t) {
+                Ok(fx) => fx,
+                Err(reason) => {
+                    self.report.error(
+                        CompileIssueKind::Validation,
+                        format!("{}: {reason}", t.name()),
+                    );
+                    return Err(self.report);
+                }
+            };
             let (mut devices, device_rts) =
                 self.devices(t.devices(), doc.tempo().get() as f32, Some(t.id()))?;
             if devices.iter().skip(1).any(|d| d.score.is_some()) {
@@ -993,10 +1003,11 @@ impl Compiler<'_> {
                     if hosted {
                         return Err("Track already has a hosted instrument");
                     }
-                    let source =
-                        crate::forge_score::read_indexed(doc, t, slot.id, &time_map, &blocked)?;
+                    let source = crate::forge_score::read_indexed(
+                        doc, t, slot.id, &time_map, &blocked, &fx,
+                    )?;
                     let left = note_budget
-                        .checked_sub(source.notes.len())
+                        .checked_sub(source.plan_cost)
                         .ok_or("Plan exceeds 65536 instrument notes")?;
                     let patch = self.processors.forge_patch(doc, t, &source)?;
                     let node =
@@ -1042,7 +1053,7 @@ impl Compiler<'_> {
                     && let Some(mref) = doc.media().get(&c.media())
                 {
                     let src = rescale(c.source_offset().get(), cfg.sample_rate, mref.native_rate());
-                    match s.pattern(c, &time_map, src, &mut note_budget) {
+                    match s.pattern(c, &time_map, src, &mut note_budget, &fx) {
                         Ok(true) => continue,
                         Ok(false) => (),
                         Err(reason) => {
@@ -1052,7 +1063,7 @@ impl Compiler<'_> {
                         }
                     }
                 }
-                if let Some(mut s) = self.schedule_clip(doc, &time_map, c) {
+                if let Some(mut s) = self.schedule_clip(doc, &time_map, c, &fx) {
                     // Check adjacency on the document, not the filtered list:
                     // an unavailable layer must never redirect a crossfade.
                     if i > 0
@@ -1524,6 +1535,7 @@ impl Compiler<'_> {
         doc: &Document,
         tm: &ConstantTempoMap,
         c: &rizz_core::Clip,
+        fx: &crate::midi_fx::Resolved,
     ) -> Option<ClipSched> {
         let sr = self.config.sample_rate;
         let Some(mref) = doc.media().get(&c.media()) else {
@@ -1539,7 +1551,12 @@ impl Compiler<'_> {
         // source_offset is at the media's native rate (§3.2); convert to the
         // engine rate, rounding half away from zero.
         let src = rescale(c.source_offset().get(), sr, mref.native_rate());
-        let synth = self.synth.compile(c, tm, src).unwrap_or_else(|reason| {
+        let synth = self.synth.compile(c, tm, src, fx).unwrap_or_else(|reason| {
+            if fx.active() {
+                // A dry backing cannot stand in for a transformed pattern.
+                self.report.error(CompileIssueKind::SynthBudgetExceeded, format!("clip {}: {reason}", c.id()));
+                return None;
+            }
             self.report.warn(
                 CompileIssueKind::SynthBudgetExceeded,
                 format!(

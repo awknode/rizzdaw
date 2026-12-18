@@ -12,6 +12,9 @@ mod duplicate;
 mod panel;
 #[cfg(test)]
 mod tests;
+mod time;
+#[cfg(test)]
+mod time_tests;
 
 pub(super) const CROSSFADE: &str = "org.rizzdaw.crossfade.v1";
 
@@ -247,6 +250,14 @@ impl Session {
         self.arrange_ready()?;
         batch(&mut self.editor, change)?;
         self.audio.rebuild = true;
+        Ok(())
+    }
+
+    fn time_edit(&mut self, op: time::TimeOp) -> Result<(), String> {
+        self.arrange_ready()?;
+        time::apply(&mut self.editor, op)?;
+        self.audio.rebuild = true;
+        self.plugins.reconcile(self.editor.document());
         Ok(())
     }
 

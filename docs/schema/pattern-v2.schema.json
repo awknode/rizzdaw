@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "K4 draft: value of org.rizzdaw.pattern (synth v2)",
+  "description": "Read shape. CR-draft-T-295 additionally requires raw token checks, Tone resolution, cross-field bounds, slide pairing and v1 emission when expression is absent.",
+  "type": "object", "additionalProperties": false,
+  "required": ["version", "instrument", "midi"],
+  "properties": {
+    "version": {"const": 2},
+    "instrument": {"const": "synth"},
+    "midi": {
+      "type": "object", "additionalProperties": false,
+      "required": ["version", "bars", "step", "root", "scale", "tone", "notes"],
+      "properties": {
+        "version": {"const": 2},
+        "bars": {"type":"integer", "minimum":1, "maximum":64},
+        "step": {"enum":[960,480,320,240,160,120]},
+        "root": {"type":"integer", "minimum":0, "maximum":11},
+        "scale": {"enum":["Chromatic","Major","Minor","Dorian","Pentatonic"]},
+        "tone": {"$ref":"#/$defs/tone"},
+        "notes": {"type":"array", "maxItems":4096, "items":{"$ref":"#/$defs/note"}}
+      }
+    }
+  },
+  "$defs": {
+    "note": {
+      "type":"object", "additionalProperties":false,
+      "required":["start","duration","key","velocity"],
+      "properties": {
+        "start":{"type":"integer","minimum":0,"maximum":245759},
+        "duration":{"type":"integer","minimum":1,"maximum":245760},
+        "key":{"type":"integer","minimum":0,"maximum":127},
+        "velocity":{"type":"integer","minimum":1,"maximum":127},
+        "slide":{
+          "description":"Outgoing glide starting at the next strictly later overlapping attack.",
+          "type":"object","additionalProperties":false,"required":["time_ms"],
+          "properties":{"time_ms":{"type":"integer","minimum":1,"maximum":2000}}
+        },
+        "pitch":{"type":"array","minItems":1,"maxItems":16,"items":{
+          "type":"object","additionalProperties":false,"required":["tick","cents"],
+          "properties":{"tick":{"$ref":"#/$defs/offset"},"cents":{"type":"integer","minimum":-2400,"maximum":2400}}
+        }},
+        "pressure":{"type":"array","minItems":1,"maxItems":16,"items":{
+          "type":"object","additionalProperties":false,"required":["tick","value"],
+          "properties":{"tick":{"$ref":"#/$defs/offset"},"value":{"type":"integer","minimum":0,"maximum":127}}
+        }}
+      }
+    },
+    "offset":{"description":"Note-relative ticks, strictly increasing per curve, through duration inclusive.","type":"integer","minimum":0,"maximum":245760},
+    "name":{"type":"string","minLength":1,"maxLength":128},
+    "tone":{"oneOf":[
+      {"$ref":"#/$defs/name"},
+      {"type":"object","additionalProperties":false,"required":["preset","patch"],"properties":{
+        "preset":{"$ref":"#/$defs/name"},"patch":{"$ref":"#/$defs/patch"}
+      }}
+    ]},
+    "wave":{"enum":["Sine","Triangle","Saw","Pulse","Reed","Bell","Wire","Comb"]},
+    "pct":{"type":"integer","minimum":0,"maximum":100},
+    "signed":{"type":"integer","minimum":-100,"maximum":100},
+    "route":{
+      "type":"object","additionalProperties":false,"required":["source","target","depth"],
+      "properties":{
+        "source":{"enum":["Lfo","Envelope","Velocity","Key"]},
+        "target":{"enum":["Cutoff","Blend","Phase","Level","Ring"]},
+        "depth":{"$ref":"#/$defs/signed"}
+      }
+    },
+    "patch":{
+      "description":"Partial Inspire overrides; only on a known editable factory preset.",
+      "type":"object","additionalProperties":false,"properties":{
+        "a":{"$ref":"#/$defs/wave"},"b":{"$ref":"#/$defs/wave"},
+        "interval":{"type":"integer","minimum":-24,"maximum":24},
+        "blend":{"$ref":"#/$defs/pct"},"unison":{"type":"integer","minimum":1,"maximum":5},
+        "detune":{"type":"integer","minimum":0,"maximum":50},
+        "sub":{"$ref":"#/$defs/pct"},"noise":{"$ref":"#/$defs/pct"},
+        "filter":{"enum":["Low","Band","High"]},
+        "cutoff":{"$ref":"#/$defs/pct"},"resonance":{"$ref":"#/$defs/pct"},
+        "attack":{"type":"integer","minimum":1,"maximum":2000},
+        "decay":{"type":"integer","minimum":1,"maximum":3000},
+        "sustain":{"$ref":"#/$defs/pct"},"release":{"type":"integer","minimum":5,"maximum":2000},
+        "rise":{"type":"integer","minimum":0,"maximum":2000},"fall":{"type":"integer","minimum":1,"maximum":3000},
+        "lfo":{"type":"integer","minimum":1,"maximum":200},
+        "matrix":{"type":"array","minItems":4,"maxItems":4,"items":{"$ref":"#/$defs/route"}},
+        "arp":{"enum":["Off","Octaves","Fifths","Minor","Major","Pendulum","Pulse"]},
+        "division":{"enum":[1,2,3,4,6,8]},"gate":{"type":"integer","minimum":10,"maximum":100},
+        "drive":{"$ref":"#/$defs/pct"},"ring":{"$ref":"#/$defs/pct"},"chorus":{"$ref":"#/$defs/pct"},
+        "brightness":{"$ref":"#/$defs/signed"},"motion":{"$ref":"#/$defs/signed"},
+        "body":{"$ref":"#/$defs/signed"},"space":{"$ref":"#/$defs/signed"}
+      }
+    }
+  }
+}

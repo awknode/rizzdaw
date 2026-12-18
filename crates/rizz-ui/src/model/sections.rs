@@ -164,21 +164,35 @@ impl CueEdit {
         if current.as_ref() == Ok(&cues) {
             return Ok(None);
         }
-        let mut data = envelope(doc)?;
-        // An explicit empty sheet overrides any stale compatibility side map
-        // after deleting the last annotation of a reopened project.
-        let sheet = serde_json::to_value(Sheet { version: 1, cues }).map_err(|_| PROTECTED)?;
-        data.entry("extensions")
-            .or_insert_with(|| Value::Object(Map::new()))
-            .as_object_mut()
-            .ok_or(PROTECTED)?
-            .insert(KEY.into(), sheet);
-        let mut value = Value::Object(data);
-        value.sort_all_objects();
-        Ok(Some(doc.clone().with_passthrough(Passthrough::from_json(
-            value.to_string(),
-        ))))
+        write(doc, cues).map(Some)
     }
+}
+
+pub(super) fn replace(doc: &Document, mut cues: Vec<Cue>) -> Result<Document, &'static str> {
+    // Protect unknown or malformed sheets even when deleting all annotations.
+    let current = read(doc)?;
+    check(&mut cues)?;
+    if current == cues {
+        return Ok(doc.clone());
+    }
+    write(doc, cues)
+}
+
+fn write(doc: &Document, cues: Vec<Cue>) -> Result<Document, &'static str> {
+    let mut data = envelope(doc)?;
+    // An explicit empty sheet overrides any stale compatibility side map
+    // after deleting the last annotation of a reopened project.
+    let sheet = serde_json::to_value(Sheet { version: 1, cues }).map_err(|_| PROTECTED)?;
+    data.entry("extensions")
+        .or_insert_with(|| Value::Object(Map::new()))
+        .as_object_mut()
+        .ok_or(PROTECTED)?
+        .insert(KEY.into(), sheet);
+    let mut value = Value::Object(data);
+    value.sort_all_objects();
+    Ok(doc
+        .clone()
+        .with_passthrough(Passthrough::from_json(value.to_string())))
 }
 
 #[cfg(test)]
