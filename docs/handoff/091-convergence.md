@@ -1,10 +1,13 @@
 # 0.9.1 private RC — one acceptance contract (C1)
 
-**Publication HOLD. Scope proposed for freeze.** Linux agrees to C1. Windows
-Integrator, Windows Verification and Release Engineering (RE): acknowledge C1 or
-identify a specific discrepancy on [#2](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091).
-That comment records receipts and the freeze. No formal ZIP until all three
-agree, the reviewed rehearsal passes and the combined correction list is clear.
+**Publication HOLD. C1 composition frozen.** [#2](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091)
+records agreement and current assignments. No formal ZIP until the reviewed
+rehearsal passes and the combined correction list is clear.
+
+**0.9.1 release notes — display requirements:** Recommended minimum display
+resolution: **1920×1080** for standalone RizzDAW. Smaller or heavily scaled
+workspaces may require scrolling or collapsed panels. See [SPEC §6.5](../SPEC.md#65-visual-quality-acceptance-rubric-evidence-via-egui_kittest-snapshots-and-manual-review).
+Use this wording in release notes outside the frozen ZIP.
 
 ## Included software and evidence reuse
 
@@ -25,22 +28,33 @@ and a reviewed Welcome recovery surface only. Receipt IDs below are on PR #2.
 
 ## A. Before packaging — one development rehearsal
 
-- [ ] **Windows Integrator**: replace in-flow cap with deliberate bounded modal or
-  equivalent independent surface. At 1024×640 / 150% + notice only 18.2 logical
-  units remained for a 22-unit dismiss. Keep notice, project selection, original
-  and unsaved content safe. Declare exact commit/tree, development binary digest,
-  commands and delta. Start with that failing cell. Return the full producer matrix.
-- [ ] **Windows Verification**: independently run the same existing rubric
-  (7853267005, 7854530426) on that development build. **20 rows**: 1024×640 at
-  100/125/150%, 1280×800 at 100/125%, each with 1 and 4+ offers, with/without
-  notice. Fully visible and clickable dismiss and initial Recover without scroll;
-  every additional offer fully reachable and operable. Prove focus, keyboard,
-  pointer and scrolling, no incidental notice/column/strip collision. Click Recover
-  in at least one row: newest unsaved content restored, original unchanged.
-  Keep geometry tests for counts 0/1/2/4/8. One report each, include all safe rows.
+The following replaces the manual 20-row rubric (7853267005, 7854530426).
+Record physical pixels, OS DPI, pre-zoom logical client size, app zoom and actual
+layout size separately. Use representative client sizes, not exact window borders.
+
+| Scenario | Target before app zoom | App zoom | Offers / notice | Proof |
+|---|---|---|---|---|
+| P1 | 1920×1080 or larger | 100% | 4+ / yes | Full interaction, including actual Recover and restoration |
+| P2 | Primary desktop, prefer 2560×1440 | 100% | 1 long title / no | Readable controls, clear dismiss target, focus return |
+| C | 1600×900 | 100% | 1 / yes | Essential actions and notice |
+| K | 1280×720 or 1366×768 | 100% | 4+ / no | Readable actions and navigation to last offer |
+| E | 1024×640 | 150% | 4+ / yes | Reach Recover and dismiss by reasonable navigation or scrolling (~683×427 layout) |
+
+- [ ] **Windows Integrator**: retain the bounded, isolated modal, scrollable body,
+  topmost paint and safe title bounds. Declare exact commit/tree, development
+  binary digest, commands and delta. Smoke P1; retain cheap geometry coverage
+  (0/1/2/4/8 offers, both notice states, both dimensions scaled, existing zooms).
+- [ ] **Windows Verification**: independently run P1/P2 and smoke C/K/E once on
+  that build. Verify keyboard, pointer, focus, scrolling and session-only dismissal;
+  no background activation. Click Recover: newest unsaved edits restored, correct
+  project selected, original unchanged. Preserve guarded Save and explicit Save As.
+  In E, controls may start offscreen. Record how to reach them; no cosmetic-only
+  respin. A trap, crash, data loss or inaccessible essential action still blocks.
+  Reuse applicable exact-build rows; no repeat extreme runs for unrelated changes.
 - [ ] **Linux**: review exact product diff over `0b602fac`, publish independent
-  Welcome commit/tree/blob pins. Run full-source `cargo check --locked --bin studio`
-  in `experimental/rune` and the source witness below. **RE**: reconcile manifest,
+  Welcome commit/tree/blob pins. Run the source witness below and review **RE**'s
+  single full-source `cargo check --locked --bin studio` receipt in `experimental/rune`.
+  **RE**: align the evidence validator and fixtures to this rubric; reconcile manifest,
   composition source and Welcome rubric against the same pins; report differences
   before assembly. Linux consolidates all four reports into one correction list.
 

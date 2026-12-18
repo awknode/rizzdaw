@@ -25,6 +25,13 @@ same project from the app or the command line.
 > Rendering remains serial and bit-exact with 0.8.3. See the
 > [Windows verification evidence](docs/evidence/windows-core-090.md).
 
+## System requirements
+
+**Recommended minimum display resolution: 1920×1080** for the standalone
+desktop app. We design primarily for 2560×1440 and also target 3840×2160.
+Smaller screens and higher scaling can require scrolling or collapsed panels.
+See [display support](docs/SPEC.md#65-visual-quality-acceptance-rubric-evidence-via-egui_kittest-snapshots-and-manual-review).
+
 ## Install the Windows release
 
 1. [Download `rizzdaw-0.9.0-windows-x64.zip`](https://github.com/mojomast/rizzdaw/releases/download/v0.9.0/rizzdaw-0.9.0-windows-x64.zip).

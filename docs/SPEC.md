@@ -724,10 +724,31 @@ Panels are resizable and collapsible, and their sizes persist in app settings.
 
 ### 6.5 Visual quality acceptance (rubric; evidence via `egui_kittest` snapshots and manual review)
 
-The reviewer scores each item pass/fail on the reference machine at 100% and 150% scale:
+**Standalone display support — owner amendment, 2026-12-18, effective for 0.9.1.**
+The recommended minimum display resolution is **1920×1080**. It is not a launch
+requirement. Design for the primary desktop first; adapt to available workspace.
+
+| Tier | Display or equivalent workspace | Expected experience |
+|---|---|---|
+| 1 · Primary | 1920×1080 and above; **2560×1440** preferred design reference, also 3840×2160 | Full production functionality, polished layouts, readable controls, appropriate scaling and comprehensive interaction coverage. |
+| 2 · Supported compact | 1600×900 | All essential functions, with reasonable scrolling, collapsible panels and compact layouts. |
+| 3 · Compatibility | 1366×768 and 1280×720 | Essential workflows, readable controls and reachable actions; allow scrolling, modals and fewer simultaneous details. |
+| 4 · Best effort | Below 1280×720 or exceptionally constrained by combined scaling | Keep the app usable where possible. Cosmetic clipping, reduced density, extra scrolling and nonessential layout flaws alone do not block release. |
+
+At every tier, protect against crashes, data loss, trapped modals and inaccessible
+recovery, dismissal or essential save actions. Embedded **Forge VST3** windows
+follow their host's resizing and compact editor requirements independently.
+
+Record physical display pixels, OS DPI scale, app zoom and effective logical
+viewport separately. Exercise the primary desktop comprehensively; sample
+compact layouts, retain inexpensive small-window automation and repeat manual
+extremes only for relevant changes. Avoid crossing every scale with every size.
+
+Score these items on the primary reference machine at representative scales
+(including 100% and 150%); apply the tier expectations above to smaller layouts:
 
 1. Hierarchy: the timeline is visually dominant, and chrome recedes.
-2. No clipped or overlapping text at a 1280×720 minimum window size or at 2560×1440.
+2. No clipped or overlapping text in primary layouts; compact and compatibility layouts keep essential labels readable.
 3. Consistent spacing (4 px base grid), radii, and stroke widths across panels.
 4. Waveforms are crisp at all zoom levels (no aliasing shimmer when scrolling).
 5. Motion is smooth: no stutter at 144 Hz while scrolling a 32-track project, and Reduce Motion removes non-essential animation.
