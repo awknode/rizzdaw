@@ -118,9 +118,14 @@ def main():
         ok &= add(checks, "template-in-place-save-test-enabled", test_enabled,
                   f"#[test] immediately precedes {REQUIRED_TEST}")
         production_session = session.split("#[cfg(test)]", 1)[0]
-        recents_sites = production_session.count("recents.record(&path)")
+        production_lines = production_session.splitlines()
+        recents_sites = sum(
+            1 for index, line in enumerate(production_lines)
+            if "save_as_verified(&path)" in line
+            and any("recents.record(&path)" in following for following in production_lines[index:index + 10])
+        )
         ok &= add(checks, "save-as-recents-effects", recents_sites >= 2,
-                  f"session records Save As recents at {recents_sites} production sites")
+                  f"session records recents in {recents_sites} verified Save As success paths")
         ok &= add(checks, "template-location-dialog-effect", "fn dialog_directory(new: bool" in session,
                   "template-location dialog directory correction is present")
     if studio is not None:

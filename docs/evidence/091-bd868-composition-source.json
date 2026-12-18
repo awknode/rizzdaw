@@ -94,7 +94,7 @@
     },
     {
       "code": "save-as-recents-effects",
-      "detail": "session records Save As recents at 3 production sites",
+      "detail": "session records recents in 2 verified Save As success paths",
       "status": "passed"
     },
     {
@@ -124,7 +124,7 @@
     }
   ],
   "failed_count": 0,
-  "generated_utc": "2026-12-18T04:06:10Z",
+  "generated_utc": "2026-12-18T04:08:39Z",
   "ok": true,
   "passed_count": 24,
   "schema_version": 1,
