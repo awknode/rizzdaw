@@ -527,6 +527,11 @@ pub struct ScalarVectorReport {
     pub wire: Option<Value>,
     pub normalized: Option<f64>,
     pub explicit: bool,
+    /// Canonical physical/exact value text after opening setup and after the
+    /// terminal operation. Consumers derive editable value announcements from
+    /// these strings instead of formatting duplicate units or choice labels.
+    pub readout_before: String,
+    pub readout_after: String,
     pub end: Option<ScalarGestureEnd>,
     pub errors: Vec<String>,
 }
@@ -568,6 +573,9 @@ pub fn replay_scalar_vector(
 ) -> Result<ScalarVectorReport, String> {
     let mut draft = Draft::new(target, json!({"version":1,"set":{}}))?;
     apply_opening(&mut draft, vector.key, vector.opening)?;
+    let readout_before = ScalarControl::bind(&draft, vector.key)
+        .ok_or("Missing vector control")?
+        .readout();
     let mut tx = ScalarTransaction::begin(&draft, vector.key).ok_or("Missing vector control")?;
     let mut discrete_wheel = DiscreteStepAccumulator::default();
     let mut errors = Vec::new();
@@ -642,12 +650,17 @@ pub fn replay_scalar_vector(
     let wire = draft.patch()["set"].get(vector.key).cloned();
     let explicit = wire.is_some();
     let normalized = ScalarControl::bind(&draft, vector.key).map(|control| control.normalized());
+    let readout_after = ScalarControl::bind(&draft, vector.key)
+        .ok_or("Missing vector control")?
+        .readout();
     Ok(ScalarVectorReport {
         vector_id: vector.id,
         key: vector.key,
         wire,
         normalized,
         explicit,
+        readout_before,
+        readout_after,
         end,
         errors,
     })
@@ -743,6 +756,19 @@ pub struct AccessibilityControlVector {
     pub normalized_step: f64,
 }
 
+/// Before/after editable value text for one successful scalar interaction.
+/// `value_announcement` is intentionally the canonical readout after the
+/// terminal mutation; consumers must not reformat physical units or labels.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AccessibilityEditableValueVector {
+    pub vector_id: &'static str,
+    pub key: &'static str,
+    pub fallback_label: String,
+    pub before_readout: String,
+    pub after_readout: String,
+    pub value_announcement: String,
+}
+
 /// Boundary statement for host navigation implementations.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct AccessibilityFocusContract {
@@ -760,6 +786,7 @@ pub struct AccessibilityActionContract {
     pub increment_decrement: &'static str,
     pub exact_entry: &'static str,
     pub reset: &'static str,
+    pub editable_value: &'static str,
 }
 
 /// Machine-readable accessibility evidence shared by consumer probes.
@@ -768,6 +795,7 @@ pub struct AccessibilityVectorReport {
     pub sections: Vec<AccessibilitySectionVector>,
     pub controls: Vec<AccessibilityControlVector>,
     pub typed_entry_vectors: Vec<&'static str>,
+    pub editable_value_vectors: Vec<AccessibilityEditableValueVector>,
     pub focus_contract: AccessibilityFocusContract,
     pub action_contract: AccessibilityActionContract,
     pub patch_fixture: &'static str,
@@ -807,6 +835,14 @@ const TYPED_ENTRY_VECTOR_IDS: &[&str] = &[
     "scalar-typed-integer",
     "scalar-typed-integer-out-of-range",
     "scalar-typed-choice-retry",
+];
+
+const EDITABLE_VALUE_VECTOR_IDS: &[&str] = &[
+    "scalar-keyboard-fine-and-reserved",
+    "scalar-typed-unit-scaled",
+    "scalar-typed-integer",
+    "scalar-typed-choice-retry",
+    "scalar-reset-explicit",
 ];
 
 /// Validate and emit canonical accessibility vectors. This covers fallback
@@ -888,10 +924,36 @@ pub fn validate_accessibility_vectors(target: Target) -> Result<AccessibilityVec
         ));
     }
 
+    let mut editable_value_vectors = Vec::new();
+    for id in EDITABLE_VALUE_VECTOR_IDS {
+        let vector = scalar_vectors()
+            .iter()
+            .find(|vector| vector.id == *id)
+            .ok_or_else(|| format!("missing editable-value scalar vector {id}"))?;
+        let report = validate_scalar_vector(vector, target)?;
+        let control = ScalarControl::bind(&draft, vector.key)
+            .ok_or_else(|| format!("missing editable-value control {}", vector.key))?;
+        if report.readout_before == report.readout_after {
+            return Err(format!(
+                "{id} readout did not change: {:?}",
+                report.readout_after
+            ));
+        }
+        editable_value_vectors.push(AccessibilityEditableValueVector {
+            vector_id: vector.id,
+            key: vector.key,
+            fallback_label: control.accessibility_fallback_label(),
+            before_readout: report.readout_before,
+            after_readout: report.readout_after.clone(),
+            value_announcement: report.readout_after,
+        });
+    }
+
     Ok(AccessibilityVectorReport {
         sections,
         controls,
         typed_entry_vectors,
+        editable_value_vectors,
         focus_contract: AccessibilityFocusContract {
             section_order: "ControlSection::ALL ascending",
             within_section_order: "canonical descriptor registry order",
@@ -919,6 +981,11 @@ pub fn validate_accessibility_vectors(target: Target) -> Result<AccessibilityVec
             reset: concat!(
                 "reset uses the descriptor default through the same scalar ",
                 "transaction semantics"
+            ),
+            editable_value: concat!(
+                "editable value announcements derive from canonical readout text ",
+                "after successful mutation; malformed or superseded input leaves ",
+                "the prior value and must not be announced as a change"
             ),
         },
         patch_fixture: concat!(
@@ -969,6 +1036,32 @@ pub enum DirectVectorInput {
     EnvelopeDelta { seconds: f64, level: f64 },
     /// Cumulative normalized filter cutoff-axis and resonance travel.
     FilterDelta { cutoff: f64, resonance: f64 },
+    /// Physical-pointer witness for an envelope graph in a fixture geometry.
+    /// `dy_physical` is positive downward, the fixture width/height are logical
+    /// points, and host scale conversion happens before dividing by geometry.
+    /// Horizontal travel uses the opening canonical preview time span.
+    EnvelopePhysicalDelta {
+        dx_physical: f32,
+        dy_physical: f32,
+        host_scale: Option<f32>,
+        width_logical: f32,
+        height_logical: f32,
+    },
+    /// Physical-pointer witness for a filter response in a fixture geometry.
+    /// Horizontal logical travel is divided by width for normalized cutoff
+    /// travel; upward vertical logical travel is divided by height for
+    /// normalized resonance. The geometry is conformance-only, not a layout.
+    FilterPhysicalDelta {
+        dx_physical: f32,
+        dy_physical: f32,
+        host_scale: Option<f32>,
+        width_logical: f32,
+        height_logical: f32,
+    },
+    /// Newer host/session state replaced one scalar outside the active direct
+    /// drag. Later drag input or cancellation must fail stale validation and
+    /// must not overwrite this value.
+    ExternalSetPosition { key: &'static str, normalized: f64 },
 }
 
 /// Expected route feedback visible while or after a vector runs.
@@ -1015,6 +1108,56 @@ const FILTER_DRAG: &[DirectVectorInput] = &[D::FilterDelta {
     cutoff: 0.1,
     resonance: 0.35,
 }];
+const ENV_PHYSICAL_DRAG: &[DirectVectorInput] = &[D::EnvelopePhysicalDelta {
+    dx_physical: 375.,
+    dy_physical: 40.,
+    host_scale: Some(1.25),
+    width_logical: 655.,
+    height_logical: 160.,
+}];
+const FILTER_PHYSICAL_DRAG: &[DirectVectorInput] = &[D::FilterPhysicalDelta {
+    dx_physical: 40.,
+    dy_physical: -70.,
+    host_scale: Some(1.25),
+    width_logical: 320.,
+    height_logical: 160.,
+}];
+const FILTER_STALE_OWNER: &[DirectVectorInput] = &[
+    D::FilterDelta {
+        cutoff: 0.1,
+        resonance: 0.35,
+    },
+    D::ExternalSetPosition {
+        key: "filter1.cutoff",
+        normalized: 0.8,
+    },
+    D::ExternalSetPosition {
+        key: "filter1.resonance",
+        normalized: 0.1,
+    },
+    D::FilterDelta {
+        cutoff: 0.2,
+        resonance: 0.1,
+    },
+];
+const ENV_STALE_OWNER: &[DirectVectorInput] = &[
+    D::EnvelopeDelta {
+        seconds: 0.3,
+        level: -0.2,
+    },
+    D::ExternalSetPosition {
+        key: "env1.decay",
+        normalized: 0.7,
+    },
+    D::ExternalSetPosition {
+        key: "env1.sustain",
+        normalized: 0.3,
+    },
+    D::EnvelopeDelta {
+        seconds: 0.1,
+        level: 0.1,
+    },
+];
 
 /// Canonical playable drag vectors. The scalar vector catalog covers generic
 /// focus/DPI/typing/host-supersession semantics; these vectors pin the visual
@@ -1099,6 +1242,107 @@ pub fn direct_vectors() -> &'static [DirectInteractionVector] {
                     depth: 0.4,
                 }),
                 visual_change: false,
+            },
+        },
+        DirectInteractionVector {
+            id: "direct-env1-decay-sustain-cancel",
+            title: "envelope decay/sustain cancellation restores patch and visual state",
+            kind: DirectVectorKind::EnvelopeHandle {
+                n: 1,
+                handle: super::envelope::EnvelopeHandle::DecayEnd,
+            },
+            patch: DirectPatchSetup::Empty,
+            inputs: ENV_DRAG,
+            end: ScalarVectorEnd::Cancel,
+            expect: DirectVectorExpectation {
+                normalized: &[
+                    ("env1.decay", 0.5349951053547011),
+                    ("env1.sustain", 0.800000011920929),
+                ],
+                terminal: ScalarTerminalExpectation::Cancel { restored: true },
+                last_touched: None,
+                modulation: None,
+                visual_change: false,
+            },
+        },
+        DirectInteractionVector {
+            id: "direct-env1-decay-sustain-scaled-pointer",
+            title: "scaled physical pointer travel maps to the canonical envelope preview",
+            kind: DirectVectorKind::EnvelopeHandle {
+                n: 1,
+                handle: super::envelope::EnvelopeHandle::DecayEnd,
+            },
+            patch: DirectPatchSetup::Empty,
+            inputs: ENV_PHYSICAL_DRAG,
+            end: ScalarVectorEnd::Commit,
+            expect: DirectVectorExpectation {
+                normalized: &[
+                    ("env1.decay", 0.6275171274276365),
+                    ("env1.sustain", 0.600000011920929),
+                ],
+                terminal: ScalarTerminalExpectation::Commit { changed: true },
+                last_touched: None,
+                modulation: None,
+                visual_change: true,
+            },
+        },
+        DirectInteractionVector {
+            id: "direct-filter1-response-scaled-pointer",
+            title: "scaled physical pointer travel maps to canonical log-frequency and resonance axes",
+            kind: DirectVectorKind::FilterResponse { n: 1 },
+            patch: DirectPatchSetup::RoutedFilterCutoff,
+            inputs: FILTER_PHYSICAL_DRAG,
+            end: ScalarVectorEnd::Commit,
+            expect: DirectVectorExpectation {
+                normalized: &[
+                    ("filter1.cutoff", 0.6663233347786729),
+                    ("filter1.resonance", 0.35),
+                ],
+                terminal: ScalarTerminalExpectation::Commit { changed: true },
+                last_touched: Some("filter1.cutoff"),
+                modulation: Some(ModulationExpectation {
+                    destination: "filter1.cutoff",
+                    source: "lfo1",
+                    depth: 0.4,
+                }),
+                visual_change: true,
+            },
+        },
+        DirectInteractionVector {
+            id: "direct-filter1-response-stale-owner-refusal",
+            title: "newer host state wins over stale filter-drag cancellation",
+            kind: DirectVectorKind::FilterResponse { n: 1 },
+            patch: DirectPatchSetup::RoutedFilterCutoff,
+            inputs: FILTER_STALE_OWNER,
+            end: ScalarVectorEnd::Cancel,
+            expect: DirectVectorExpectation {
+                normalized: &[("filter1.cutoff", 0.8), ("filter1.resonance", 0.1)],
+                terminal: ScalarTerminalExpectation::Superseded,
+                last_touched: Some("filter1.cutoff"),
+                modulation: Some(ModulationExpectation {
+                    destination: "filter1.cutoff",
+                    source: "lfo1",
+                    depth: 0.4,
+                }),
+                visual_change: true,
+            },
+        },
+        DirectInteractionVector {
+            id: "direct-env1-decay-sustain-stale-owner-refusal",
+            title: "newer host state wins over stale envelope-drag cancellation",
+            kind: DirectVectorKind::EnvelopeHandle {
+                n: 1,
+                handle: super::envelope::EnvelopeHandle::DecayEnd,
+            },
+            patch: DirectPatchSetup::Empty,
+            inputs: ENV_STALE_OWNER,
+            end: ScalarVectorEnd::Cancel,
+            expect: DirectVectorExpectation {
+                normalized: &[("env1.decay", 0.7), ("env1.sustain", 0.3)],
+                terminal: ScalarTerminalExpectation::Superseded,
+                last_touched: None,
+                modulation: None,
+                visual_change: true,
             },
         },
     ]
@@ -1204,6 +1448,32 @@ enum ActiveDirectDrag {
     Filter(super::filter::FilterDrag),
 }
 
+fn scaled_physical_xy(
+    dx_physical: f32,
+    dy_physical: f32,
+    host_scale: Option<f32>,
+    width_logical: f32,
+    height_logical: f32,
+) -> Result<(f64, f64), String> {
+    if !width_logical.is_finite()
+        || width_logical <= 0.
+        || !height_logical.is_finite()
+        || height_logical <= 0.
+    {
+        return Err("Invalid direct vector fixture geometry".into());
+    }
+    let logical_dx = physical_to_logical_points(dx_physical, host_scale)
+        .ok_or("Non-finite direct pointer dx")?;
+    let logical_dy = physical_to_logical_points(dy_physical, host_scale)
+        .ok_or("Non-finite direct pointer dy")?;
+    let x = f64::from(logical_dx) / f64::from(width_logical);
+    let y = f64::from(-logical_dy) / f64::from(height_logical);
+    if !x.is_finite() || !y.is_finite() {
+        return Err("Non-finite direct pointer delta".into());
+    }
+    Ok((x, y))
+}
+
 /// Replay one direct vector against its declared patch setup.
 pub fn replay_direct_vector(
     vector: &DirectInteractionVector,
@@ -1212,6 +1482,12 @@ pub fn replay_direct_vector(
     let mut draft = Draft::new(target, direct_patch(vector.patch))?;
     let patch_before = draft.patch().clone();
     let visual_before = visual_witness(&draft, vector.kind);
+    let envelope_preview_seconds = match vector.kind {
+        DirectVectorKind::EnvelopeHandle { n, .. } => {
+            f64::from(super::analysis::EnvelopeShape::read(&draft, n).preview_total_seconds())
+        }
+        _ => 1.,
+    };
 
     let mut active = match vector.kind {
         DirectVectorKind::OscillatorPosition { n } => {
@@ -1252,9 +1528,46 @@ pub fn replay_direct_vector(
             (ActiveDirectDrag::Envelope(drag), D::EnvelopeDelta { seconds, level }) => {
                 drag.change(&mut draft, seconds, level)
             }
+            (
+                ActiveDirectDrag::Envelope(drag),
+                D::EnvelopePhysicalDelta {
+                    dx_physical,
+                    dy_physical,
+                    host_scale,
+                    width_logical,
+                    height_logical,
+                },
+            ) => scaled_physical_xy(
+                dx_physical,
+                dy_physical,
+                host_scale,
+                width_logical,
+                height_logical,
+            )
+            .and_then(|(x, level)| drag.change(&mut draft, x * envelope_preview_seconds, level)),
             (ActiveDirectDrag::Filter(drag), D::FilterDelta { cutoff, resonance }) => {
                 drag.change(&mut draft, cutoff, resonance)
             }
+            (
+                ActiveDirectDrag::Filter(drag),
+                D::FilterPhysicalDelta {
+                    dx_physical,
+                    dy_physical,
+                    host_scale,
+                    width_logical,
+                    height_logical,
+                },
+            ) => scaled_physical_xy(
+                dx_physical,
+                dy_physical,
+                host_scale,
+                width_logical,
+                height_logical,
+            )
+            .and_then(|(cutoff, resonance)| drag.change(&mut draft, cutoff, resonance)),
+            (_, D::ExternalSetPosition { key, normalized }) => ScalarControl::bind(&draft, key)
+                .ok_or("Missing direct vector external control".into())
+                .and_then(|control| control.apply(&mut draft, Gesture::SetPosition(normalized))),
             _ => Err("Direct vector input does not match its visualization".into()),
         };
         record(&mut errors, result);
@@ -1395,7 +1708,8 @@ pub fn validate_direct_vector(
             vector.id, report.visual_before, report.visual_after, vector.expect.visual_change
         ));
     }
-    if !report.errors.is_empty() {
+    if vector.expect.terminal != ScalarTerminalExpectation::Superseded && !report.errors.is_empty()
+    {
         return Err(format!(
             "{} unexpected direct input errors: {:?}",
             vector.id, report.errors
