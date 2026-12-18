@@ -240,6 +240,9 @@ impl IAudioProcessorTrait for Plugin {
             return kResultFalse;
         };
         self.publish_generation(&mut control, prepared);
+        // Canonical ENV1 release is clamped to twenty seconds. The adapter
+        // currently uses the default no-op insert hook, so no insert effect can
+        // extend that post-release voice tail.
         self.tail.store(rate.saturating_mul(20), Relaxed);
         kResultOk
     }

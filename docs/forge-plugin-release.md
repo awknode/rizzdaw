@@ -199,9 +199,6 @@ closed:
   promised. REAPER Linux evidence is documented in the integration contract.
 - The complete multidimensional parity matrix is still expanding; note
   expression, MPE/per-note controllers, structural continuous patch automation
-  and broader modulation/transport combinations are not release-complete. The
-  fixed 20-second host tail declaration is validated only against representative
-  factory-preset measurements; it is not yet a proven canonical maximum for
-  every custom patch.
+  and broader modulation/transport combinations are not release-complete.
 - CLAP is planned but not implemented; VST3 evidence must not be presented as
   CLAP evidence.

@@ -228,8 +228,10 @@ factory-preset set.
 Rows report the fixed host tail declaration, exact-zero tail duration, nonzero
 channel-sample counts and maximum magnitudes after 20/30 seconds. They
 characterize whether the current declaration is sufficient for those measured
-presets; they are not a psychoacoustic threshold, a proof of the canonical
-maximum tail for custom patches, or a dynamic-tail implementation.
+presets. The adapter currently uses the default no-op insert hook, while
+canonical ENV1 release is clamped to twenty seconds, so the fixed declaration
+is derived from the canonical voice bound rather than these samples alone. The
+rows are not a psychoacoustic threshold or a dynamic-tail implementation.
 
 ## Parity contract
 
