@@ -104,10 +104,7 @@ impl EnvelopeShape {
                 }
                 let start = i * last / (points - 1);
                 let end = ((i + 1) * last / (points - 1)).max(start);
-                raw[start..=end]
-                    .iter()
-                    .copied()
-                    .fold(raw[start], f32::max)
+                raw[start..=end].iter().copied().fold(raw[start], f32::max)
             })
             .collect()
     }
