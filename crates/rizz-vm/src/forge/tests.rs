@@ -30,6 +30,26 @@ fn factory_pattern_removal_survives_reexpansion() {
 }
 
 #[test]
+fn preset_query_matches_factory_metadata_tokens() {
+    let factory = rizz_dsp::forge::presets::find("Deep Diction").unwrap();
+    let preset = Preset::from_factory(factory).unwrap();
+    assert_eq!(preset.patch["preset"], factory.name);
+    assert_eq!(
+        preset
+            .mappings
+            .iter()
+            .map(|m| m.key.as_str())
+            .collect::<Vec<_>>(),
+        ["lfo1.sync", "matrix.1.depth", "filter1.drive", "osc1.pos"]
+    );
+    assert!(preset.matches_query(""));
+    assert!(preset.matches_query("deep"));
+    assert!(preset.matches_query("dubstep vowel"));
+    assert!(preset.matches_query("WOBBLE"));
+    assert!(!preset.matches_query("neuro"));
+}
+
+#[test]
 fn performance_ranges_are_distinct_from_registry_and_grit_is_explicit() {
     let map = |label: &str, key: &str| Mapping {
         label: label.into(),
@@ -161,6 +181,102 @@ fn matrix_overrides_are_normalized_but_routes_are_signed() {
     let mut stale = d.target();
     stale.revision += 1;
     assert_ne!(stale, request.target);
+}
+
+#[test]
+fn rate_pattern_editor_preserves_canonical_shape_and_bounds() {
+    use crate::forge::modulation::RatePatternEdit;
+
+    let mut pattern = RatePatternEdit::starter();
+    assert_eq!(pattern.len(), 4);
+    assert_eq!(pattern.mode(), "reset");
+    assert!(pattern.value().get("mode").is_none());
+    assert_eq!(pattern.step(0).unwrap().length, "1/2");
+    assert_eq!(pattern.step(0).unwrap().rate, "1/4");
+    assert!(RatePatternEdit::from_value(json!({"steps":[]})).is_err());
+
+    pattern.set_continuous(true);
+    assert_eq!(pattern.mode(), "continuous");
+    pattern.set_continuous(false);
+    assert_eq!(pattern.mode(), "reset");
+    assert!(pattern.value().get("mode").is_none());
+
+    pattern.cycle_step_length(0, false).unwrap();
+    assert_eq!(pattern.step(0).unwrap().length, "1/2D");
+    pattern.cycle_step_rate(0, true).unwrap();
+    assert_eq!(pattern.step(0).unwrap().rate, "1/2T");
+    assert!(pattern.set_step_length(0, "hold").is_err());
+    assert!(pattern.set_step_rate(0, "free").is_err());
+    pattern.set_step_rate(0, "hold").unwrap();
+    assert_eq!(pattern.step(0).unwrap().rate, "hold");
+
+    while pattern.len() < RatePatternEdit::MAX_STEPS {
+        pattern.add_step().unwrap();
+    }
+    assert!(pattern.add_step().is_err());
+    assert!(pattern.remove_step(32).is_err());
+    assert!(!pattern.remove_step(31).unwrap());
+    assert_eq!(pattern.len(), 31);
+
+    let mut d = Draft::new(target(), json!({"version":1,"set":{"lfo1.sync":"1/8"}})).unwrap();
+    d.pattern("lfo1.pattern", Some(pattern.value().clone()))
+        .unwrap();
+    assert_eq!(d.rate_pattern("lfo1.pattern"), Some(pattern.clone()));
+    assert!(d.rate_pattern("osc1.pos").is_none());
+    let mut empty = pattern;
+    while !empty.is_empty() {
+        empty.remove_step(0).unwrap();
+    }
+    assert!(empty.remove_step(0).is_err());
+    d.pattern("lfo1.pattern", None).unwrap();
+    assert!(d.rate_pattern("lfo1.pattern").is_none());
+}
+
+#[test]
+fn rate_pattern_phase_toggle_roundtrip_preserves_mode_representation() {
+    use crate::forge::modulation::RatePatternEdit;
+
+    let steps = json!([{"length":"1/2","rate":"1/4"}]);
+    for initial in [
+        json!({"mode":"reset","steps":steps.clone()}),
+        json!({"steps":steps}),
+    ] {
+        let mut pattern = RatePatternEdit::from_value(initial.clone()).unwrap();
+        pattern.set_continuous(true);
+        pattern.set_continuous(false);
+        assert_eq!(pattern.value(), &initial);
+    }
+}
+
+#[test]
+fn matrix_route_helpers_share_canonical_topology_edits() {
+    use crate::forge::modulation::RouteField;
+
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    assert_eq!(d.first_free_route_slot(), Some(1));
+    d.set_route_present(1, true).unwrap();
+    assert_eq!(d.routes()[0]["source"], "lfo1");
+    assert_eq!(d.routes()[0]["dest"], "filter1.cutoff");
+    assert_eq!(d.routes()[0]["depth"], 0.);
+    assert_eq!(d.first_free_route_slot(), Some(2));
+    assert!(d.set_route_present(1, true).is_err());
+
+    d.cycle_route(1, RouteField::Source, false).unwrap();
+    assert_eq!(d.routes()[0]["source"], "lfo2");
+    d.cycle_route(1, RouteField::Destination, true).unwrap();
+    assert_eq!(d.routes()[0]["dest"], "glide.time");
+    d.cycle_route(1, RouteField::Via, false).unwrap();
+    assert_eq!(d.routes()[0]["via"], "lfo1");
+    d.cycle_route(1, RouteField::Via, true).unwrap();
+    assert!(d.routes()[0].get("via").is_none());
+
+    d.set_plain("matrix.1.depth", 0.5).unwrap();
+    d.cycle_route(1, RouteField::Source, false).unwrap();
+    assert_eq!(d.plain("matrix.1.depth"), Some(0.5));
+    d.set_route_present(1, false).unwrap();
+    assert!(d.routes().is_empty());
+    assert!(d.patch()["set"].get("matrix.1.depth").is_none());
+    assert!(d.set_route_present(1, false).is_err());
 }
 
 #[test]
@@ -404,6 +520,124 @@ fn scalar_control_preserves_discrete_types_and_entry_text() {
 }
 
 #[test]
+fn lfo_preview_uses_canonical_modulator_and_hides_rate_patterns() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let shape = analysis::LfoShape::read(&d, 1).unwrap();
+    let samples = shape.waveform(256).unwrap();
+    assert!(samples[0].abs() < 0.02);
+    assert!(samples.iter().copied().fold(0., f32::max) > 0.95);
+    assert!(samples.iter().copied().fold(0., f32::min) < -0.95);
+    let sparse = shape.waveform(33).unwrap();
+    assert!(sparse[1] > 0.999);
+    assert!(sparse[4].abs() < 0.001);
+
+    d.set("lfo1.bipolar", json!(false)).unwrap();
+    let samples = analysis::LfoShape::read(&d, 1)
+        .unwrap()
+        .waveform(256)
+        .unwrap();
+    assert!(samples.iter().all(|v| (0.0..=1.0).contains(v)));
+    assert!(samples.iter().copied().fold(0., f32::max) > 0.95);
+
+    let steps: Vec<_> = ["1/4", "1/8"]
+        .iter()
+        .map(|rate| json!({"length":"1/2","rate":rate}))
+        .collect();
+    d.pattern("lfo1.pattern", Some(json!({"mode":"reset","steps":steps})))
+        .unwrap();
+    assert!(
+        analysis::LfoShape::read(&d, 1)
+            .unwrap()
+            .waveform(256)
+            .is_none()
+    );
+}
+
+#[test]
+fn rate_pattern_shape_exposes_canonical_structure_without_waveform_synthesis() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    assert!(analysis::RatePatternShape::read(&d, 1).is_none());
+    let steps: Vec<_> = [("1/2", "1/4"), ("1/4", "hold"), ("1/8T", "1/16")]
+        .iter()
+        .map(|(length, rate)| json!({"length":length,"rate":rate}))
+        .collect();
+    d.pattern(
+        "lfo1.pattern",
+        Some(json!({"mode":"continuous","steps":steps})),
+    )
+    .unwrap();
+
+    let pattern = analysis::RatePatternShape::read(&d, 1).unwrap();
+    assert!(pattern.continuous);
+    assert_eq!(pattern.mode_label(), "continuous");
+    assert_eq!(pattern.steps.len(), 3);
+    assert_eq!(pattern.total_ticks(), 1920 + 960 + 320);
+    assert_eq!(pattern.steps[0].length, "1/2");
+    assert_eq!(pattern.steps[0].length_ticks, 1920);
+    assert_eq!(pattern.steps[1].rate, "hold");
+
+    let omitted_mode = Draft::new(
+        target(),
+        json!({"version":1,"set":{"lfo1.pattern":{"steps":[{"length":"1/2","rate":"1/4"}]}}}),
+    )
+    .unwrap();
+    let pattern = analysis::RatePatternShape::read(&omitted_mode, 1).unwrap();
+    assert!(!pattern.continuous);
+    assert_eq!(pattern.mode_label(), "reset");
+}
+
+#[test]
+fn lfo_preview_preserves_integer_step_count() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    d.set("lfo1.shape", json!("steps")).unwrap();
+    d.set("lfo1.count", json!(3)).unwrap();
+    d.set_plain("lfo1.step.1.value", 1.).unwrap();
+    d.set_plain("lfo1.step.2.value", -1.).unwrap();
+    d.set_plain("lfo1.step.3.value", 0.5).unwrap();
+
+    let samples = analysis::LfoShape::read(&d, 1)
+        .unwrap()
+        .waveform(25)
+        .unwrap();
+    assert_eq!(samples[0], 1.);
+    assert_eq!(samples[1], -1.);
+    assert_eq!(samples[2], 0.5);
+}
+
+#[test]
+fn fast_lfo_preview_avoids_temporal_aliasing() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    d.set("lfo1.sync", json!("1/64T")).unwrap();
+    let samples = analysis::LfoShape::read(&d, 1)
+        .unwrap()
+        .waveform(256)
+        .unwrap();
+    let peaks = (1..samples.len() - 1)
+        .filter(|&i| {
+            samples[i] > 0.9 && samples[i] > samples[i - 1] && samples[i] >= samples[i + 1]
+        })
+        .count();
+    assert_eq!(peaks, 8);
+}
+
+#[test]
+fn delayed_fast_lfo_preview_separates_waveform_and_gate() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    d.set("lfo1.sync", json!("1/16")).unwrap();
+    d.set_plain("lfo1.delay", 1.).unwrap();
+    d.set_plain("lfo1.fade", 1.).unwrap();
+    let shape = analysis::LfoShape::read(&d, 1).unwrap();
+    let waveform = shape.waveform(256).unwrap();
+    assert!(waveform.iter().copied().fold(0., f32::max) > 0.95);
+    assert!(waveform.iter().copied().fold(0., f32::min) < -0.95);
+
+    let gate = shape.gate(96).unwrap();
+    assert_eq!(gate[0], 0.);
+    assert_eq!(gate[95], 1.);
+    assert!(gate.iter().any(|v| *v > 0. && *v < 1.));
+}
+
+#[test]
 fn live_route_feedback_uses_current_patch_and_depth_override() {
     let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
     d.route(
@@ -425,7 +659,17 @@ fn live_route_feedback_uses_current_patch_and_depth_override() {
     assert_eq!(rows[0].depth, 0.5);
     assert!(!rows[0].depth_overridden);
     assert_eq!(rows[1].slot, 2);
+    assert_eq!(rows[0].destination, "osc1.pos");
     assert!(d.routes_to("filter1.cutoff").is_empty());
+    let driven = d.routes_from("lfo1");
+    assert_eq!(driven.len(), 1);
+    assert_eq!(driven[0].destination, "osc1.pos");
+    assert!(d.routes_from("env2").is_empty());
+    assert!(d.routes_via("lfo1").is_empty());
+    let scaled = d.routes_via("wheel");
+    assert_eq!(scaled.len(), 1);
+    assert_eq!(scaled[0].source, "lfo1");
+    assert_eq!(scaled[0].destination, "osc1.pos");
 
     d.set_plain("matrix.1.depth", -0.75).unwrap();
     let rows = d.routes_to("osc1.pos");
@@ -505,7 +749,18 @@ fn scalar_control_text_entry_accepts_displayed_units() {
     let glide = V1::get("glide.time").unwrap();
     let ms = control::parse(glide, "250 ms").unwrap();
     assert_eq!(glide.denormalize(ms.as_f64().unwrap()), Some(0.25));
+    let comma = control::parse(glide, "0,25").unwrap();
+    assert_eq!(glide.denormalize(comma.as_f64().unwrap()), Some(0.25));
+    let position = V1::get("osc1.pos").unwrap();
+    assert_eq!(control::parse(position, "0,625").unwrap(), json!(0.625));
+    let free_rate = V1::get("lfo1.rate").unwrap();
+    let short_k = control::parse(free_rate, "0.02k").unwrap();
+    assert!((free_rate.denormalize(short_k.as_f64().unwrap()).unwrap() - 20.).abs() < 1e-9);
     let decay = V1::get("env1.decay").unwrap();
     assert_eq!(control::parse(decay, "1 ms").unwrap(), json!(0.));
+    let decimal_khz = control::parse(cutoff, "1,250 kHz").unwrap();
+    assert!((cutoff.denormalize(decimal_khz.as_f64().unwrap()).unwrap() - 1250.).abs() < 1e-6);
+    assert!(control::parse(cutoff, "20,000 Hz").is_err());
+    assert!(control::parse(cutoff, "21,000 Hz").is_err());
     assert!(control::parse(cutoff, "21 kHz").is_err());
 }

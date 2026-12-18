@@ -5,8 +5,8 @@
 //! ```
 //!
 //! The probe opens a real `NativeInstrumentSlot`, edits it through the shared
-//! draft/session contract, validates the Apply request, and renders the exact
-//! before/after patches through canonical `forge_patch` + `ForgeNode`. It
+//! draft/session contract, validates each Apply request, and renders exact
+//! before/after patch pairs through canonical `forge_patch` + `ForgeNode`. It
 //! writes stereo WAVs; it does not implement synthesis or patch merging itself.
 
 #[cfg(feature = "engine")]
@@ -48,7 +48,6 @@ mod audition {
             .ok_or("Missing native instrument")?
             .patch_json
             .clone();
-
         let before_patch: Value =
             serde_json::from_str(&before_json).map_err(|e| format!("Decode factory patch: {e}"))?;
         let moving: Vec<String> = before_patch["route"]
@@ -68,65 +67,342 @@ mod audition {
             return Err("Deep Diction no longer modulates osc1.pos".into());
         }
 
-        let mut session = SlotEditor::open(&track, 1)?;
-        let draft = session.draft_mut();
-        draft.set_plain("osc1.pos", 0.62)?;
-        let request = session
-            .apply_request(&track, 1)?
-            .ok_or("Expected an audible Forge edit")?;
+        let before = render(&before_json)?;
+        validate_stereo("before", &before.0, &before.1)?;
+        let before_path = out.join("forge-before.wav");
+        write_wav(&before_path, &before.0, &before.1)?;
+        let before_stats = stats(&before.0, &before.1);
+        println!("before={} {}", before_path.display(), before_stats);
+        println!("osc1.pos_destinations={}", moving.join(", "));
 
-        let mut slot = track
+        #[derive(Clone, Copy)]
+        enum EditKind {
+            Scalar,
+            RatePattern,
+            Performance,
+            MatrixTopology,
+        }
+
+        struct Scenario {
+            name: &'static str,
+            key: &'static str,
+            input: &'static str,
+            kind: EditKind,
+            expected_keys: &'static [&'static str],
+            route_change: bool,
+        }
+
+        for scenario in [
+            Scenario {
+                name: "oscillator",
+                key: "osc1.pos",
+                input: "0,62",
+                kind: EditKind::Scalar,
+                expected_keys: &["osc1.pos"],
+                route_change: false,
+            },
+            Scenario {
+                name: "oscillator-table",
+                key: "osc1.table",
+                input: "Basic",
+                kind: EditKind::Scalar,
+                expected_keys: &["osc1.table"],
+                route_change: false,
+            },
+            Scenario {
+                name: "filter",
+                key: "filter1.cutoff",
+                input: "1.25 kHz",
+                kind: EditKind::Scalar,
+                expected_keys: &["filter1.cutoff"],
+                route_change: false,
+            },
+            Scenario {
+                name: "modulation-depth",
+                key: "matrix.2.depth",
+                input: "0.5",
+                kind: EditKind::Scalar,
+                expected_keys: &["matrix.2.depth"],
+                route_change: false,
+            },
+            Scenario {
+                name: "envelope",
+                key: "env1.attack",
+                input: "500 ms",
+                kind: EditKind::Scalar,
+                expected_keys: &["env1.attack"],
+                route_change: false,
+            },
+            Scenario {
+                name: "lfo",
+                key: "lfo1.sync",
+                input: "1/8",
+                kind: EditKind::Scalar,
+                expected_keys: &["lfo1.sync"],
+                route_change: false,
+            },
+            Scenario {
+                name: "lfo-rate-pattern",
+                key: "lfo1.pattern",
+                input: "starter at 1/16 step lengths",
+                kind: EditKind::RatePattern,
+                expected_keys: &["lfo1.pattern"],
+                route_change: false,
+            },
+            Scenario {
+                name: "performance-grit",
+                key: "filter1.drive",
+                input: "Grit 9 dB",
+                kind: EditKind::Performance,
+                expected_keys: &["filter1.drive"],
+                route_change: false,
+            },
+            Scenario {
+                name: "matrix-topology",
+                key: "route",
+                input: "cycle slot 1 source forward to env1",
+                kind: EditKind::MatrixTopology,
+                expected_keys: &[],
+                route_change: true,
+            },
+        ] {
+            let Scenario {
+                name,
+                key,
+                input,
+                kind,
+                expected_keys,
+                route_change,
+            } = scenario;
+            let mut session = SlotEditor::open(&track, 1)?;
+            match kind {
+                EditKind::Scalar => apply_type(&mut session, key, input)?,
+                EditKind::RatePattern => apply_rate_pattern(&mut session)?,
+                EditKind::Performance => apply_performance_grit(&mut session)?,
+                EditKind::MatrixTopology => apply_matrix_topology(&mut session)?,
+            }
+            let request = session
+                .apply_request(&track, 1)?
+                .ok_or(format!("Expected an audible Forge {name} edit"))?;
+
+            let mut slot = track
+                .native_instrument()
+                .ok_or("Missing native instrument")?
+                .clone();
+            slot.patch_json = serde_json::to_string(session.draft().patch())
+                .map_err(|e| format!("Encode edited patch: {e}"))?;
+            let after_json = slot.patch_json.clone();
+            let after_patch: Value = serde_json::from_str(&after_json)
+                .map_err(|e| format!("Decode edited patch: {e}"))?;
+            let before_set = before_patch["set"]
+                .as_object()
+                .ok_or("Missing factory set")?;
+            let after_set = after_patch["set"].as_object().ok_or("Missing edited set")?;
+            let mut changed: Vec<_> = before_set
+                .keys()
+                .chain(after_set.keys())
+                .filter(|key| before_set.get(*key) != after_set.get(*key))
+                .collect();
+            changed.sort();
+            changed.dedup();
+            let changed_keys: Vec<_> = changed.iter().map(|key| key.as_str()).collect();
+            if changed_keys != expected_keys
+                || (before_patch["route"] != after_patch["route"]) != route_change
+            {
+                return Err(format!(
+                    "{name} audition does not have the expected isolated patch shape: {changed:?}"
+                ));
+            }
+            if !expected_keys.is_empty() && request.body["set"][key] != after_patch["set"][key] {
+                return Err(format!(
+                    "Apply request does not carry the rendered {key} edit"
+                ));
+            }
+            if matches!(kind, EditKind::MatrixTopology)
+                && !after_patch["route"].as_array().is_some_and(|routes| {
+                    routes
+                        .iter()
+                        .any(|route| route["slot"] == 1 && route["source"] == "env1")
+                })
+            {
+                return Err("Matrix topology edit did not move slot 1 to env1".into());
+            }
+            if matches!(kind, EditKind::Performance) && request.grit != Some(0.5) {
+                return Err("Apply request does not carry the explicit Grit insert intent".into());
+            }
+
+            let after = render(&after_json)?;
+            validate_stereo(name, &after.0, &after.1)?;
+            let after_path = out.join(format!("forge-{name}-after.wav"));
+            write_wav(&after_path, &after.0, &after.1)?;
+            let after_stats = stats(&after.0, &after.1);
+            let difference = mean_abs_difference(&before.0, &after.0);
+            println!(
+                "scenario={name} key={key} input={input:?} target={:?}",
+                request.target
+            );
+            println!("after={} {}", after_path.display(), after_stats);
+            println!("{name}.mean_abs_left_difference={difference:.6}");
+            if difference < 0.001 {
+                return Err(format!("Rendered {name} patches are not audibly distinct"));
+            }
+            match kind {
+                EditKind::Scalar => {
+                    rollback_exact(&track, key, input)?;
+                    println!("{name}.transaction_rollback=exact");
+                }
+                EditKind::RatePattern => {
+                    rollback_exact_rate_pattern(&track)?;
+                    println!("{name}.draft_rollback=exact");
+                }
+                EditKind::Performance => {
+                    rollback_exact_performance_grit(&track)?;
+                    println!("{name}.draft_rollback=exact");
+                }
+                EditKind::MatrixTopology => {
+                    rollback_exact_matrix_topology(&track)?;
+                    println!("{name}.draft_rollback=exact");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_type(session: &mut SlotEditor, key: &'static str, input: &str) -> Result<(), String> {
+        use rizz_vm::forge::control::{Gesture, ScalarTransaction};
+        let mut transaction = ScalarTransaction::begin(session.draft(), key)
+            .ok_or(format!("Missing scalar control {key}"))?;
+        transaction
+            .change(session.draft_mut(), Gesture::Type(input.into()))
+            .map_err(|e| format!("Type {input:?} into {key}: {e}"))?;
+        transaction
+            .commit(session.draft_mut())
+            .map_err(|e| format!("Commit {key}: {e}"))?;
+        Ok(())
+    }
+
+    fn rollback_exact(track: &Track, key: &'static str, input: &str) -> Result<(), String> {
+        use rizz_vm::forge::control::{Gesture, ScalarTransaction};
+        let original = track
             .native_instrument()
             .ok_or("Missing native instrument")?
-            .clone();
-        slot.patch_json = serde_json::to_string(session.draft().patch())
-            .map_err(|e| format!("Encode edited patch: {e}"))?;
-        let edited = track.clone().with_native_instrument(Some(slot));
-        let after_json = edited
-            .native_instrument()
-            .ok_or("Missing edited native instrument")?
             .patch_json
             .clone();
-
-        let after_patch: Value =
-            serde_json::from_str(&after_json).map_err(|e| format!("Decode edited patch: {e}"))?;
-        let before_set = before_patch["set"]
-            .as_object()
-            .ok_or("Missing factory set")?;
-        let after_set = after_patch["set"].as_object().ok_or("Missing edited set")?;
-        let mut changed: Vec<_> = before_set
-            .keys()
-            .chain(after_set.keys())
-            .filter(|key| before_set.get(*key) != after_set.get(*key))
-            .collect();
-        changed.sort();
-        changed.dedup();
-        if changed != ["osc1.pos"] || before_patch["route"] != after_patch["route"] {
-            return Err(format!("Audition is not isolated to osc1.pos: {changed:?}"));
+        let mut session = SlotEditor::open(track, 1)?;
+        let mut transaction = ScalarTransaction::begin(session.draft(), key)
+            .ok_or(format!("Missing scalar control {key}"))?;
+        transaction
+            .change(session.draft_mut(), Gesture::Type(input.into()))
+            .map_err(|e| format!("Rollback probe type {input:?} into {key}: {e}"))?;
+        transaction
+            .cancel(session.draft_mut())
+            .map_err(|e| format!("Cancel {key}: {e}"))?;
+        let original: Value = serde_json::from_str(&original)
+            .map_err(|e| format!("Decode rollback opening patch: {e}"))?;
+        if session.draft().patch() != &original {
+            return Err(format!("Cancel did not restore the opening {key} patch"));
         }
-        if request.body["set"]["osc1.pos"] != after_patch["set"]["osc1.pos"] {
-            return Err("Apply request does not carry the rendered osc1.pos edit".into());
+        if session.apply_request(track, 1)?.is_some() {
+            return Err(format!("Cancel left a spurious {key} Apply request"));
         }
+        Ok(())
+    }
 
-        let before = render(&before_json)?;
-        let after = render(&after_json)?;
-        validate_stereo("before", &before.0, &before.1)?;
-        validate_stereo("after", &after.0, &after.1)?;
-        let before_path = out.join("forge-before.wav");
-        let after_path = out.join("forge-after.wav");
-        write_wav(&before_path, &before.0, &before.1)?;
-        write_wav(&after_path, &after.0, &after.1)?;
+    fn apply_rate_pattern(session: &mut SlotEditor) -> Result<(), String> {
+        use rizz_vm::forge::modulation::RatePatternEdit;
+        let mut pattern = RatePatternEdit::starter();
+        for step in 0..pattern.len() {
+            pattern
+                .set_step_length(step, "1/16")
+                .map_err(|e| format!("Set rate-pattern step length: {e}"))?;
+        }
+        session
+            .draft_mut()
+            .pattern("lfo1.pattern", Some(pattern.into_value()))
+            .map_err(|e| format!("Apply rate pattern: {e}"))
+    }
 
-        let before_stats = stats(&before.0, &before.1);
-        let after_stats = stats(&after.0, &after.1);
-        let difference = mean_abs_difference(&before.0, &after.0);
-        println!("target={:?}", request.target);
-        println!("osc1.pos_destinations={}", moving.join(", "));
-        println!("before={} {}", before_path.display(), before_stats);
-        println!("after={} {}", after_path.display(), after_stats);
-        println!("mean_abs_left_difference={difference:.6}");
-        if difference < 0.001 {
-            return Err("Rendered Forge patches are not audibly distinct".into());
+    fn rollback_exact_rate_pattern(track: &Track) -> Result<(), String> {
+        let original = track
+            .native_instrument()
+            .ok_or("Missing native instrument")?
+            .patch_json
+            .clone();
+        let mut session = SlotEditor::open(track, 1)?;
+        apply_rate_pattern(&mut session)?;
+        session.cancel()?;
+        let original: Value = serde_json::from_str(&original)
+            .map_err(|e| format!("Decode rate-pattern rollback opening patch: {e}"))?;
+        if session.draft().patch() != &original {
+            return Err("Cancel did not restore the opening rate-pattern patch".into());
+        }
+        if session.apply_request(track, 1)?.is_some() {
+            return Err("Cancel left a spurious rate-pattern Apply request".into());
+        }
+        Ok(())
+    }
+
+    fn apply_performance_grit(session: &mut SlotEditor) -> Result<(), String> {
+        let factory = presets::find("Deep Diction").ok_or("Missing Deep Diction preset")?;
+        let preset = rizz_vm::forge::Preset::from_factory(factory)?;
+        let mapping = preset
+            .mappings
+            .iter()
+            .find(|mapping| mapping.label == "Grit" && mapping.key == "filter1.drive")
+            .ok_or("Deep Diction lost its canonical Grit mapping")?;
+        session
+            .draft_mut()
+            .performance(mapping, 9.)
+            .map_err(|e| format!("Apply Grit performance edit: {e}"))
+    }
+
+    fn rollback_exact_performance_grit(track: &Track) -> Result<(), String> {
+        let original = track
+            .native_instrument()
+            .ok_or("Missing native instrument")?
+            .patch_json
+            .clone();
+        let mut session = SlotEditor::open(track, 1)?;
+        apply_performance_grit(&mut session)?;
+        session.cancel()?;
+        let original: Value = serde_json::from_str(&original)
+            .map_err(|e| format!("Decode performance rollback opening patch: {e}"))?;
+        if session.draft().patch() != &original {
+            return Err("Cancel did not restore the opening performance patch".into());
+        }
+        if session.apply_request(track, 1)?.is_some() {
+            return Err("Cancel left a spurious performance Apply request".into());
+        }
+        Ok(())
+    }
+
+    fn apply_matrix_topology(session: &mut SlotEditor) -> Result<(), String> {
+        use rizz_vm::forge::modulation::RouteField;
+        for _ in 0..4 {
+            session
+                .draft_mut()
+                .cycle_route(1, RouteField::Source, false)
+                .map_err(|e| format!("Cycle matrix source: {e}"))?;
+        }
+        Ok(())
+    }
+
+    fn rollback_exact_matrix_topology(track: &Track) -> Result<(), String> {
+        let original = track
+            .native_instrument()
+            .ok_or("Missing native instrument")?
+            .patch_json
+            .clone();
+        let mut session = SlotEditor::open(track, 1)?;
+        apply_matrix_topology(&mut session)?;
+        session.cancel()?;
+        let original: Value = serde_json::from_str(&original)
+            .map_err(|e| format!("Decode matrix rollback opening patch: {e}"))?;
+        if session.draft().patch() != &original {
+            return Err("Cancel did not restore the opening matrix patch".into());
+        }
+        if session.apply_request(track, 1)?.is_some() {
+            return Err("Cancel left a spurious matrix Apply request".into());
         }
         Ok(())
     }

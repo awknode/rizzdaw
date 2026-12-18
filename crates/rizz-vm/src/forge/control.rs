@@ -362,16 +362,52 @@ pub fn readout(d: &Descriptor, value: &Value) -> String {
     }
 }
 
+// Thousands groups never have a leading zero; that leaves `0,625`
+// unambiguously available as a decimal-comma fraction.
+fn comma_grouping_candidate(text: &str) -> Option<String> {
+    let text = text.trim();
+    if !text.contains(',') || text.contains('.') {
+        return None;
+    }
+    let (sign, unsigned) = if let Some(rest) = text.strip_prefix('-') {
+        ("-", rest)
+    } else if let Some(rest) = text.strip_prefix('+') {
+        ("+", rest)
+    } else {
+        ("", text)
+    };
+    let parts: Vec<_> = unsigned.split(',').collect();
+    if parts.len() < 2
+        || parts[0].is_empty()
+        || parts[0].starts_with('0')
+        || parts[0].len() > 3
+        || !parts[0].chars().all(|c| c.is_ascii_digit())
+        || parts[1..]
+            .iter()
+            .any(|part| part.len() != 3 || !part.chars().all(|c| c.is_ascii_digit()))
+    {
+        return None;
+    }
+    Some(format!("{sign}{}", parts.concat()))
+}
+
 pub fn parse(d: &Descriptor, text: &str) -> Result<Value, String> {
     let text = text.trim();
     match d.taper {
         Taper::Linear | Taper::Log => {
-            let mut body = text;
+            let normalized = text.replace('−', "-").to_ascii_lowercase();
+            let mut body = normalized.as_str();
             let mut factor = 1.;
-            let lower = text.to_ascii_lowercase();
+            let mut scaled_unit = false;
+            let lower = normalized.as_str();
             if d.unit == "Hz" && lower.ends_with("khz") {
                 factor = 1000.;
+                scaled_unit = true;
                 body = body[..body.len() - 3].trim();
+            } else if d.unit == "Hz" && lower.ends_with('k') {
+                factor = 1000.;
+                scaled_unit = true;
+                body = body[..body.len() - 1].trim();
             } else if d.unit == "s" && lower.ends_with("ms") {
                 factor = 0.001;
                 body = body[..body.len() - 2].trim();
@@ -380,10 +416,33 @@ pub fn parse(d: &Descriptor, text: &str) -> Result<Value, String> {
             } else if d.unit == "%" && body.ends_with('%') {
                 body = body[..body.len() - 1].trim();
             }
-            let plain = body
-                .parse::<f64>()
-                .map_err(|_| format!("Enter a number for {}", d.key))?
-                * factor;
+            let decimal_body = body.replace(',', ".");
+            let decimal_plain = decimal_body.parse::<f64>().ok().map(|v| v * factor);
+            let grouped_plain = comma_grouping_candidate(body)
+                .and_then(|grouped| grouped.parse::<f64>().ok())
+                .map(|v| v * factor);
+            let in_range =
+                |plain: Option<f64>| plain.is_some_and(|plain| d.normalize(plain).is_some());
+            let decimal_in_range = in_range(decimal_plain);
+            let grouped_in_range = in_range(grouped_plain);
+            if decimal_in_range
+                && !scaled_unit
+                && grouped_plain.is_some()
+                && decimal_plain != grouped_plain
+            {
+                return Err(format!(
+                    "Ambiguous comma grouping for {}; use a decimal point or remove grouping",
+                    d.key
+                ));
+            }
+            let plain = if decimal_in_range {
+                decimal_plain
+            } else if grouped_in_range {
+                grouped_plain
+            } else {
+                decimal_plain.or(grouped_plain)
+            }
+            .ok_or_else(|| format!("Enter a number for {}", d.key))?;
             let normalized = d
                 .normalize(plain)
                 .ok_or_else(|| format!("Outside control range: {}", d.key))?;

@@ -1,10 +1,17 @@
 //! Local visualizations, completely separate from the render plan.
 use super::Draft;
-use rizz_dsp::forge::{
-    env::{Adsr, Env, Envelope, Retrigger},
-    filter::{Filter, FilterParams, Mode, Zdf},
-    recipes,
-    tables::CYCLE,
+use rizz_dsp::{
+    forge::{
+        Seed,
+        env::{Adsr, Env, Envelope, Retrigger},
+        filter::{Filter, FilterParams, Mode, Zdf},
+        recipes,
+        tables::CYCLE,
+    },
+    motion::{
+        division::Division,
+        lfo::{Clock, Lfo, LfoParams, Modulator, Origin, Rate, Shape},
+    },
 };
 
 pub struct Frames {
@@ -107,6 +114,203 @@ impl EnvelopeShape {
                 raw[start..=end].iter().copied().fold(raw[start], f32::max)
             })
             .collect()
+    }
+}
+
+/// Descriptor-backed LFO settings for a two-bar visual preview. Rendering uses
+/// the canonical DSP modulator; this analysis owns no render-plan state.
+pub struct LfoShape {
+    params: LfoParams,
+    pattern_active: bool,
+}
+
+impl LfoShape {
+    const PREVIEW_BARS: f64 = 2.;
+    const MAX_PREVIEW_CYCLES: f64 = 8.;
+    const TICKS_PER_BAR: f64 = 4. * 960.;
+
+    pub fn read(d: &Draft, n: usize) -> Option<Self> {
+        let prefix = format!("lfo{n}");
+        let key = |suffix: &str| format!("{prefix}.{suffix}");
+        let plain = |suffix: &str| d.plain(&key(suffix)).unwrap_or_default();
+        let text = |suffix: &str| {
+            d.value(&key(suffix))
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_default()
+        };
+        let shape = match text("shape").as_str() {
+            "sine" => Shape::Sine,
+            "triangle" => Shape::Triangle,
+            "saw-up" => Shape::SawUp,
+            "saw-down" => Shape::SawDown,
+            "square" => Shape::Square,
+            "pulse" => Shape::Pulse,
+            "hold" => Shape::Hold,
+            "smooth-random" => Shape::SmoothRandom,
+            "steps" => Shape::Steps,
+            _ => return None,
+        };
+        let sync = text("sync");
+        let rate = if sync == "free" {
+            Rate::FreeHz(plain("rate"))
+        } else {
+            Rate::Sync(sync.parse().ok()?)
+        };
+        let origin = match text("origin").as_str() {
+            "transport" => Origin::Transport,
+            "note" => Origin::Note,
+            "free" => Origin::Free,
+            _ => return None,
+        };
+        let mut steps = [(0., 0.); 32];
+        for (i, step) in steps.iter_mut().enumerate() {
+            step.0 = plain(&format!("step.{}.value", i + 1)) as f32;
+            step.1 = plain(&format!("step.{}.glide", i + 1)) as f32;
+        }
+        Some(Self {
+            params: LfoParams {
+                shape,
+                rate,
+                fine: plain("fine"),
+                phase_deg: plain("phase"),
+                origin,
+                delay_bars: plain("delay"),
+                fade_bars: plain("fade"),
+                bipolar: d.value(&key("bipolar"))?.as_bool()?,
+                width: plain("width") as f32,
+                steps,
+                count: d
+                    .value(&key("count"))
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(2)
+                    .clamp(2, 32) as u8,
+            },
+            pattern_active: !d.patch()["set"][key("pattern")].is_null(),
+        })
+    }
+
+    /// Periodic waveform at 120 BPM through the canonical LFO, shortened to
+    /// eight cycles for fast rates so the plotted shape is not aliased. Delay
+    /// and fade are shown separately by [`Self::gate`]. A structural rate
+    /// pattern changes phase in ways this fixed musical preview does not own,
+    /// so it is hidden rather than approximated.
+    pub fn waveform(&self, points: usize) -> Option<Vec<f32>> {
+        if self.pattern_active || points < 2 {
+            return None;
+        }
+        let period = self.params.rate.period_ticks(120.);
+        let fine = self.params.fine.clamp(0.5, 2.);
+        let span = (Self::MAX_PREVIEW_CYCLES * period / fine)
+            .min(Self::PREVIEW_BARS * Self::TICKS_PER_BAR);
+        let mut params = self.params.clone();
+        params.delay_bars = 0.;
+        params.fade_bars = 0.;
+        Some(
+            (0..points)
+                .map(|i| Lfo::value(Self::clock(span * i as f64 / (points - 1) as f64), &params))
+                .collect(),
+        )
+    }
+
+    /// Canonical delay/fade depth over the activation window. The gate is
+    /// independent of waveform rate, so its fixed musical span does not alias.
+    pub fn gate(&self, points: usize) -> Option<Vec<f32>> {
+        if points < 2 {
+            return None;
+        }
+        let activation = (self.params.delay_bars + self.params.fade_bars + 0.5).max(0.5);
+        let span = activation * Self::TICKS_PER_BAR;
+        Some(
+            (0..points)
+                .map(|i| {
+                    Lfo::depth_gate(
+                        Self::clock(span * i as f64 / (points - 1) as f64),
+                        &self.params,
+                        0.,
+                        120.,
+                    ) as f32
+                })
+                .collect(),
+        )
+    }
+
+    pub fn has_gate_motion(&self) -> bool {
+        self.params.delay_bars > 0. || self.params.fade_bars > 0.
+    }
+
+    fn clock(tick: f64) -> Clock {
+        Clock {
+            tick,
+            frame: None,
+            pattern: None,
+            bpm: 120.,
+            voice_start: 0,
+            seed: Seed {
+                note_tick: 0,
+                key: 60,
+            },
+        }
+    }
+}
+
+/// Structural, canonical view of one LFO rate pattern. This describes the
+/// repeating musical sequence without approximating its modulation waveform.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RatePatternShape {
+    pub continuous: bool,
+    pub steps: Vec<RatePatternStepView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RatePatternStepView {
+    pub length: String,
+    pub length_ticks: i64,
+    pub rate: String,
+}
+
+impl RatePatternShape {
+    /// Read a valid pattern from the current patch. Malformed or absent
+    /// patterns return `None`; `Draft::pattern` is the canonical write path.
+    pub fn read(d: &Draft, n: usize) -> Option<Self> {
+        let pattern = d.patch()["set"].get(format!("lfo{n}.pattern"))?;
+        if pattern.is_null() {
+            return None;
+        }
+        let continuous = match pattern.get("mode").and_then(|mode| mode.as_str()) {
+            None | Some("reset") => false,
+            Some("continuous") => true,
+            _ => return None,
+        };
+        let steps = pattern["steps"]
+            .as_array()?
+            .iter()
+            .map(|step| {
+                let length = step["length"].as_str()?;
+                let length_ticks = length.parse::<Division>().ok()?.ticks();
+                let rate = step["rate"].as_str()?;
+                if rate != "hold" && rate.parse::<Division>().is_err() {
+                    return None;
+                }
+                Some(RatePatternStepView {
+                    length: length.into(),
+                    length_ticks,
+                    rate: rate.into(),
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        (!steps.is_empty()).then_some(Self { continuous, steps })
+    }
+
+    pub fn total_ticks(&self) -> i64 {
+        self.steps.iter().map(|step| step.length_ticks).sum()
+    }
+
+    pub fn mode_label(&self) -> &'static str {
+        if self.continuous {
+            "continuous"
+        } else {
+            "reset"
+        }
     }
 }
 
