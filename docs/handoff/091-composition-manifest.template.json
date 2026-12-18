@@ -312,7 +312,7 @@
     },
     "welcome-manual-union-correction": {
       "status": "required-final-composition-effect",
-      "note": "The final candidate must include a corrective simultaneous notice/recovery and compact-columns layout successor or equivalent final effect. Record the exact integration revision and physical viewport evidence; rejected staging 8acc39c5 must not be reused as final evidence."
+      "note": "The final candidate must include a corrective simultaneous notice/recovery, compact-columns and recovery-card/bottom-strip layout successor or equivalent final effect. Exact source candidate 7d8cb2f9 is rejected before packaging because its recovery card is not bounded above strip_y; record the exact corrective integration revision and physical viewport evidence. Rejected staging 8acc39c5 and rejected 7d8cb2f9 must not be reused as final evidence."
     }
   }
 }

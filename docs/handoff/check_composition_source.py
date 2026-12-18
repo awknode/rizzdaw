@@ -125,6 +125,23 @@ def welcome_union_layout_shape(welcome):
     return not fixed_overlap and not forced_overlap
 
 
+def welcome_recovery_strip_shape(welcome):
+    layout = function_region(welcome, "fn recovery_layout")
+    view = function_region(welcome, "pub fn view")
+    if not layout or not view:
+        return False
+
+    compact_view = re.sub(r"\s+", " ", view)
+    exact_unbounded_signature = re.search(
+        r"fn\s+recovery_layout\s*\(\s*count\s*:\s*usize\s*,\s*y_card\s*:\s*f32\s*,\s*u\s*:\s*f32\s*\)",
+        welcome,
+    ) is not None
+    content_height_only = "count.min(4)" in layout and "strip_y" not in layout and re.search(r"\bh\s*:", layout) is None
+    direct_card_height = re.search(r"\.size\s*\(\s*card_w\s*,\s*recovery_card_h\s*\)", compact_view) is not None
+    exact_unbounded_recovery_card = exact_unbounded_signature and content_height_only and direct_card_height
+    return not exact_unbounded_recovery_card
+
+
 def device_memory_semantics_shape(settings):
     retry = function_region(settings, "fn retry")
     remembered_optional = re.search(r"let\s+request\s*=\s*remembered\.then\s*\(", retry) is not None
@@ -599,6 +616,9 @@ def main():
         union_shape = welcome_union_layout_shape(welcome)
         ok &= add(checks, "welcome-manual-union-layout-effects", union_shape,
                   "the confirmed fixed-coordinate Welcome notice/recovery overlap and hard compact-column bottom-strip overlap shape are absent; physical viewport evidence remains mandatory")
+        strip_shape = welcome_recovery_strip_shape(welcome)
+        ok &= add(checks, "welcome-recovery-bottom-strip-effects", strip_shape,
+                  "the recovery card must not use the exact 7d8cb2f9 purely content-derived height detached from the bottom strip; bounded/scrolled/modal alternatives still require physical viewport evidence")
     if menus is not None:
         ok &= add(checks, "collect-save-menu-effect", "collect-save" in menus,
                   "Collect and save menu registration is present")

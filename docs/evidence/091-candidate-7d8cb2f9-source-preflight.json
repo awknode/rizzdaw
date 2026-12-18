@@ -1,7 +1,7 @@
 {
   "candidate": {
     "branch": "task/091-rc4-candidate",
-    "disposition": "source preflight passed; not accepted as final candidate until manifest, successor-aware overlay, exact artifact/transfer/provenance, native final matrix and evidence reuse close",
+    "disposition": "rejected before packaging/final acceptance; Linux source preflight passed but native runtime QA exposed unbounded Welcome recovery-card/bottom-strip overlap",
     "parent": "25c230bdce77abcbd24075c0dbd7a4d0121b1986",
     "revision": "7d8cb2f991aa178436334d2e64a0b902f4e5b7e7",
     "subject": "fix(rc4): welcome notice, recovery and columns share one vertical flow",
@@ -17,6 +17,7 @@
       "experimental/rune/Cargo.toml"
     ]
   },
+  "final_disposition": "superseded/rejected before packaging: Linux source preflight remains valid historical corroboration, but exact native runtime QA rejected 7d8cb2f9 for unbounded Welcome recovery-card/bottom-strip overlap (PR #2 comments 7853186352/7853267005); do not package, transfer or use as final evidence",
   "generated_utc": "2026-12-18T20:54:54Z",
   "input_pins": {
     "audio-default": {
@@ -102,9 +103,18 @@
     "settings_rs": "zoom and audio-device tests coexist in one trailing #[cfg(test)] mod tests; no duplicate module",
     "welcome_rs": "recovery card anchor is notice-aware, column region bottom is strip-bounded, and no-notice geometry retains the prior 96u anchor"
   },
+  "post_preflight_qa_rejection": {
+    "evidence": "docs/evidence/091-candidate-7d8cb2f9-qa-rejection.json",
+    "hardened_composition_source": "34 passed, 1 failed in docs/evidence/091-candidate-7d8cb2f9-composition-source.json",
+    "new_admission_row": "welcome-recovery-bottom-strip-effects",
+    "pr_comment_ids": [
+      7853186352,
+      7853267005
+    ]
+  },
   "publication_hold": true,
   "remaining_blockers": [
-    "Windows integrator composition manifest with exact input/path-delta/integration-event/evidence-reuse accounting",
+    "corrective Welcome recovery/bottom-strip respin before any packaging or transfer",
     "Linux successor-aware overlay witness supporting exact template successor, device-memory successor, menu-hint input and manual final-effect union model",
     "exact Windows build/release ZIP/producer provenance/deterministic repack",
     "private transfer using frozen sender/route/receiver/all eight stages",

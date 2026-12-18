@@ -168,14 +168,19 @@
       "status": "passed"
     },
     {
+      "code": "welcome-recovery-bottom-strip-effects",
+      "detail": "the recovery card must not use the exact 7d8cb2f9 purely content-derived height detached from the bottom strip; bounded/scrolled/modal alternatives still require physical viewport evidence",
+      "status": "failed"
+    },
+    {
       "code": "collect-save-menu-effect",
       "detail": "Collect and save menu registration is present",
       "status": "passed"
     }
   ],
-  "failed_count": 0,
-  "generated_utc": "2026-12-18T20:45:31Z",
-  "ok": true,
+  "failed_count": 1,
+  "generated_utc": "2026-12-18T21:06:13Z",
+  "ok": false,
   "passed_count": 34,
   "schema_version": 1,
   "tool": "check_composition_source"

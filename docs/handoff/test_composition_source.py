@@ -111,7 +111,22 @@ def main():
     expect("fixed-notice-recovery-overlap-rejected", not module.welcome_union_layout_shape(overlapping))
     forced_bottom = corrected_union_layout.replace('let region_bottom = strip_y - 18. * u - 8. * u;', 'let region_bottom = (strip_y - 18. * u - 8. * u).max(top + 120. * u);')
     expect("forced-bottom-overlap-rejected", not module.welcome_union_layout_shape(forced_bottom))
-    print("composition-source helper fixtures: 39 passed")
+    unbounded_recovery_strip = """fn recovery_layout(count: usize, y_card: f32, u: f32) -> (f32, f32) {
+        let card = if count == 1 { 56. * u } else { 30. * u + (count.min(4) as f32) * 30. * u + 10. * u };
+        let shift = (y_card + card + 14. * u - 128. * u).max(0.);
+        (card, shift)
+    }
+    pub fn view() {
+        let mut card = el().key(\"welcome-recovery\").size(card_w, recovery_card_h);
+    }
+    """
+    expect("unbounded-recovery-strip-shape-rejected", not module.welcome_recovery_strip_shape(unbounded_recovery_strip))
+    bounded_recovery_strip = unbounded_recovery_strip.replace(
+        "fn recovery_layout(count: usize, y_card: f32, u: f32)",
+        "fn recovery_layout(count: usize, y_card: f32, h: f32, u: f32)",
+    )
+    expect("bounded-recovery-strip-shape-accepted", module.welcome_recovery_strip_shape(bounded_recovery_strip))
+    print("composition-source helper fixtures: 41 passed")
     return 0
 
 
