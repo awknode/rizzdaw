@@ -341,6 +341,7 @@ impl Editor {
         card(ui, "PRESETS", |ui| {
             ui.horizontal_wrapped(|ui| {
                 let narrow = ui.available_width() < 540.;
+                let wide = ui.available_width() >= 900.;
                 let mut query_text = self.browser.query().to_owned();
                 let search = ui.add(
                     egui::TextEdit::singleline(&mut query_text)
@@ -386,20 +387,50 @@ impl Editor {
                     }
                     let title = draft.name();
                     let picker = egui::ComboBox::from_id_salt(("preset picker", self.browser.query()))
-                        .width(if narrow { 166. } else { 270. })
+                        .width(if narrow {
+                            166.
+                        } else if wide {
+                            360.
+                        } else {
+                            270.
+                        })
                         .height(240.)
                         .selected_text(title)
                         .show_ui(ui, |ui| {
                             for (row, preset) in matches.iter().enumerate() {
-                                if ui
-                                    .selectable_label(preset.name == draft.name(), &preset.name)
-                                    .clicked()
-                                {
-                                    self.error = self
-                                        .browser
-                                        .choose_match(draft, inputs.presets, row)
-                                        .err();
-                                }
+                                ui.horizontal_wrapped(|ui| {
+                                    let summary = factory_preset_summary(&preset.name);
+                                    let help = match &summary {
+                                        Some(summary) => format!(
+                                            "Replace the local draft with {}. Factory metadata: {summary}.",
+                                            preset.name
+                                        ),
+                                        None => format!(
+                                            "Replace the local draft with {}.",
+                                            preset.name
+                                        ),
+                                    };
+                                    let choice = describe(
+                                        ui.selectable_label(
+                                            preset.name == draft.name(),
+                                            &preset.name,
+                                        ),
+                                        &preset.name,
+                                        &help,
+                                    );
+                                    if choice.clicked() {
+                                        self.error = self
+                                            .browser
+                                            .choose_match(draft, inputs.presets, row)
+                                            .err();
+                                    }
+                                    if let Some(summary) = summary {
+                                        ui.colored_label(
+                                            theme::TEXT_DIM,
+                                            RichText::new(summary).small(),
+                                        );
+                                    }
+                                });
                             }
                         })
                         .response;
@@ -412,6 +443,9 @@ impl Editor {
                         theme::TEXT_DIM,
                         format!("{} / {}", matches.len(), inputs.presets.len()),
                     );
+                    if let Some(summary) = factory_preset_summary(draft.name()) {
+                        ui.colored_label(theme::TEXT_DIM, summary);
+                    }
                 }
             });
         });
@@ -679,6 +713,14 @@ impl Editor {
 
 // Structural editors have no scalar descriptor of their own. Keep the
 // associated registry help and add the local action's consequence.
+
+fn factory_preset_summary(name: &str) -> Option<String> {
+    let preset = rizz_dsp::forge::presets::find(name)?;
+    Some(format!(
+        "{} · {} · {}",
+        preset.bank, preset.genre, preset.character
+    ))
+}
 
 fn preset_browse_key(ui: &Ui) -> isize {
     ui.input(|input| {

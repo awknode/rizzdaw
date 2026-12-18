@@ -90,6 +90,15 @@ fn forge_editor_pages_1280x720() {
             .save(folder.join(format!("{file}-1280x720.png")))
             .unwrap();
     }
+    h.state_mut().0.page = Page::Instrument;
+    h.run_steps(4);
+    h.get_by_label("Choose preset").click();
+    h.run_steps(8);
+    let frame = h.render().expect("Forge preset browser snapshot");
+    assert_eq!(frame.dimensions(), (1280, 720));
+    frame
+        .save(folder.join("instrument-browser-open-1280x720.png"))
+        .unwrap();
 }
 
 fn fixture() -> Draft {
@@ -1070,6 +1079,19 @@ fn preset_search_matches_metadata_tokens() {
     h.key_press(egui::Key::Enter);
     h.run_steps(3);
     assert_eq!(h.state().1.name(), "Deep Diction");
+
+    h.get_by_label("Choose preset").click();
+    h.run_steps(3);
+    assert!(
+        h.query_all_by_label("Deep Diction").any(|row| {
+            row.accesskit_node()
+                .description()
+                .is_some_and(|description| {
+                    description.contains("Factory metadata: Wobble · dubstep · vowel")
+                })
+        }),
+        "factory preset row metadata"
+    );
 }
 
 #[test]
