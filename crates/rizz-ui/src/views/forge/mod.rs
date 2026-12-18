@@ -348,6 +348,7 @@ impl Editor {
                         .desired_width(if narrow { 112. } else { 192. })
                         .hint_text("Find preset"),
                 );
+                let search_id = search.id;
                 let enter_pressed = preset_enter_pressed(ui);
                 let search_focused =
                     search.has_focus() || (enter_pressed && search.lost_focus());
@@ -429,12 +430,40 @@ impl Editor {
                         "Choose preset",
                         "Replace the local draft with a preset.",
                     );
-                    ui.colored_label(
-                        theme::TEXT_DIM,
-                        format!("{} / {}", matches.len(), inputs.presets.len()),
-                    );
-                    if let Some(summary) = factory_preset_summary(draft.name()) {
-                        ui.colored_label(theme::TEXT_DIM, summary);
+                    let status = self.browser.status(matches.len(), inputs.presets.len());
+                    let count = if let Some(position) = status.cursor_position {
+                        format!(
+                            "{position} of {} · {} total",
+                            status.match_count, status.total_count
+                        )
+                    } else {
+                        format!("{} / {}", status.match_count, status.total_count)
+                    };
+                    ui.colored_label(theme::TEXT_DIM, count);
+                    if let Some(factory) = rizz_dsp::forge::presets::find(draft.name()) {
+                        let mut filter_query = None;
+                        for (field, value) in [
+                            ("bank", factory.bank),
+                            ("genre", factory.genre),
+                            ("character", factory.character),
+                        ] {
+                            ui.push_id(field, |ui| {
+                                let button = describe(
+                                    ui.small_button(value),
+                                    &format!("Filter presets: {value}"),
+                                    &format!(
+                                        "Search with scoped metadata terms for presets sharing this factory {field}: {value}. Keyboard browsing remains available in the search field."
+                                    ),
+                                );
+                                if button.clicked() {
+                                    filter_query = Some(scoped_metadata_query(field, value));
+                                }
+                            });
+                        }
+                        if let Some(query) = filter_query {
+                            self.browser.set_query(query);
+                            ui.ctx().memory_mut(|memory| memory.request_focus(search_id));
+                        }
                     }
                 }
             });
@@ -725,6 +754,14 @@ fn preset_row_text(name: &str, summary: Option<&str>) -> egui::text::LayoutJob {
         );
     }
     job
+}
+
+fn scoped_metadata_query(field: &str, value: &str) -> String {
+    value
+        .split_whitespace()
+        .map(|word| format!("{field}:{word}"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn factory_preset_summary(name: &str) -> Option<String> {

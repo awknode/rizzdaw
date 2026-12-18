@@ -996,6 +996,10 @@ fn keyboard_preset_browsing_previews_and_cancel_restores_opening_sound() {
     h.key_press(egui::Key::ArrowDown);
     h.run_steps(3);
     assert_eq!(h.state().1.name(), "Study 003");
+    assert!(
+        h.query_all_by_label("2 of 127 · 128 total").count() > 0,
+        "browser cursor status"
+    );
     h.key_press(egui::Key::ArrowUp);
     h.run_steps(3);
     assert_eq!(h.state().1.name(), "Study 002");
@@ -1147,6 +1151,48 @@ fn preset_row_metadata_activates_factory_choice() {
     ]);
     h.run_steps(4);
     assert_eq!(h.state().1.name(), "Flood Lock");
+}
+
+#[test]
+fn preset_metadata_shortcut_filters_and_focuses_search() {
+    let draft = fixture();
+    let presets: Vec<_> = rizz_dsp::forge::presets::ALL
+        .iter()
+        .filter(|preset| preset.bank == "Wobble")
+        .take(3)
+        .map(|factory| Preset {
+            name: factory.name.into(),
+            patch: serde_json::from_str(&factory.patch_json()).unwrap(),
+            mappings: vec![],
+        })
+        .collect();
+    assert_eq!(presets.len(), 3);
+    let waveform = [0., 1., -1., 0.];
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 720.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        waveform: &waveform,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    h.get_by_label("Filter presets: wide sweep").click();
+    h.run_steps(4);
+    assert!(h.get_by_label("Find preset").is_focused());
+    assert!(
+        h.query_all_by_label("1 / 3").count() > 0,
+        "metadata shortcut match count"
+    );
 }
 
 #[test]
