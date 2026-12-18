@@ -70,6 +70,26 @@ pub fn motion(s: &mut Studio) {
     .into();
 }
 
+fn zoom_set(s: &mut Studio, k: f32) {
+    let k = (k * 100.).round().clamp(50., 200.) / 100.;
+    s.ui_zoom = k;
+    s.layout.ui_zoom = Some(k);
+    s.layout.mark();
+    s.notice = format!("Interface density {}%", (k * 100.).round() as i32);
+}
+
+pub fn zoom_out(s: &mut Studio) {
+    zoom_set(s, s.ui_zoom - 0.05);
+}
+
+pub fn zoom_in(s: &mut Studio) {
+    zoom_set(s, s.ui_zoom + 0.05);
+}
+
+pub fn zoom_reset(s: &mut Studio) {
+    zoom_set(s, 1.0);
+}
+
 pub fn overview(s: &mut Studio) {
     s.settings.hide_overview = !s.settings.hide_overview;
     s.notice = if s.settings.hide_overview {
@@ -219,6 +239,30 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute(765. * u, 146. * u),
         )
         .child(
+            p.label(
+                format!("Interface density   {}%", (s.ui_zoom * 100.).round() as i32),
+                13.,
+                650.,
+                p.ink,
+            )
+            .absolute(600. * u, 189. * u),
+        )
+        .child(
+            p.control("zoom-out", "-", 36., false, zoom_out)
+                .label("Decrease interface density")
+                .absolute(762. * u, 182. * u),
+        )
+        .child(
+            p.control("zoom-in", "+", 36., false, zoom_in)
+                .label("Increase interface density")
+                .absolute(804. * u, 182. * u),
+        )
+        .child(
+            p.control("zoom-reset", "Reset", 66., false, zoom_reset)
+                .label("Reset interface density to 100%")
+                .absolute(846. * u, 182. * u),
+        )
+        .child(
             p.label("ABOUT   /   RizzDAW · Rune preview", 15., 650., p.accent)
                 .absolute(600. * u, 230. * u),
         )
@@ -251,4 +295,43 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         );
     }
     panel
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Controller, Score, Studio};
+    use rizz_core::ProjectId;
+
+    #[test]
+    fn interface_density_adjusts_persists_and_resets() -> anyhow::Result<()> {
+        let path = std::env::temp_dir().join(format!("zoom-{}.rizz", ProjectId::new()));
+        let file = Controller::create(&path)?;
+        let mut s = Studio::new(Score::load(&file, true)?);
+        assert!((s.ui_zoom - 1.0).abs() < f32::EPSILON);
+        super::zoom_out(&mut s);
+        assert!((s.ui_zoom - 0.95).abs() < 0.001, "out steps down");
+        assert!(s.layout.dirty, "layout is marked for flushing");
+        assert_eq!(s.layout.ui_zoom, Some(0.95));
+        super::zoom_in(&mut s);
+        super::zoom_in(&mut s);
+        assert!((s.ui_zoom - 1.05).abs() < 0.001, "in steps up");
+        // The clamp keeps density inside the usable range.
+        for _ in 0..40 {
+            super::zoom_out(&mut s);
+        }
+        assert!((s.ui_zoom - 0.5).abs() < f32::EPSILON, "floor at 50%");
+        for _ in 0..60 {
+            super::zoom_in(&mut s);
+        }
+        assert!((s.ui_zoom - 2.0).abs() < f32::EPSILON, "ceiling at 200%");
+        super::zoom_reset(&mut s);
+        assert!((s.ui_zoom - 1.0).abs() < f32::EPSILON);
+        // The preference round-trips through layout.json serialization.
+        s.layout.ui_zoom = Some(0.55);
+        let text = serde_json::to_string(&s.layout)?;
+        let back: crate::layout::Layout = serde_json::from_str(&text)?;
+        assert_eq!(back.ui_zoom, Some(0.55));
+        let _ = std::fs::remove_file(&file);
+        Ok(())
+    }
 }

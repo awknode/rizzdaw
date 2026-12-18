@@ -98,6 +98,9 @@ pub struct Layout {
     pub theme: Direction,
     /// User-selected accent override; `None` keeps the theme's authored accent.
     pub accent: Option<Accent>,
+    /// Interface density (UI zoom), 1.0 when unset. Persisted so a musician
+    /// sets it once per machine; missing in pre-density-preference files.
+    pub ui_zoom: Option<f32>,
     /// Detached panels reopen on launch (positions restored too, when known).
     pub float_mixer: bool,
     pub float_devices: bool,
@@ -140,6 +143,7 @@ impl Default for Layout {
             bottom_tab: BottomTab::Editor,
             theme: Direction::Precision,
             accent: None,
+            ui_zoom: None,
             float_mixer: false,
             float_devices: false,
             float_editor: false,

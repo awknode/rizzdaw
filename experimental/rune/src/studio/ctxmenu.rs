@@ -450,14 +450,18 @@ pub fn overlay(
         if checked == Some(true) {
             children = children.child(p.label("✓", 12., 700., p.accent).absolute(6. * u, 4. * u));
         }
+        // Same trailing-hint contract as the menu bar: right-aligned by a
+        // worst-case estimate, with the label eliding ahead of the column
+        // rather than running underneath it.
+        let (sc_x, max_chars) = crate::menus::hint_layout(WIDTH, item.shortcut);
         children = children.child(
-            p.label(&item.label, 12.5, 550., ink)
+            p.label(crate::art::short(&item.label, max_chars), 12.5, 550., ink)
                 .absolute(22. * u, 5. * u),
         );
         if !item.shortcut.is_empty() {
             children = children.child(
                 p.label(item.shortcut, 10.5, 550., p.dim)
-                    .absolute((WIDTH - 12. - 86.) * u, 7. * u),
+                    .absolute(sc_x * u, 7. * u),
             );
         }
         popup = popup.child(row.child(children.absolute(0., 0.)).absolute(6. * u, y));
