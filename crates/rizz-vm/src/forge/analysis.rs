@@ -1,9 +1,17 @@
 //! Local visualizations, completely separate from the render plan.
 use super::Draft;
-use rizz_dsp::forge::{
-    filter::{Filter, FilterParams, Mode, Zdf},
-    recipes,
-    tables::CYCLE,
+use rizz_dsp::{
+    forge::{
+        Seed,
+        env::{Adsr, Env, Envelope, Retrigger},
+        filter::{Filter, FilterParams, Mode, Zdf},
+        recipes,
+        tables::CYCLE,
+    },
+    motion::{
+        division::Division,
+        lfo::{Clock, Lfo, LfoParams, Modulator, Origin, Rate, Shape},
+    },
 };
 
 pub struct Frames {
@@ -27,6 +35,282 @@ impl Frames {
         (0..CYCLE)
             .map(|i| a[i] + x.fract() * (b[i] - a[i]))
             .collect()
+    }
+}
+
+/// Descriptor-backed ADSR settings for one envelope, read in physical units.
+#[derive(PartialEq, Clone)]
+pub struct EnvelopeShape {
+    pub attack_s: f32,
+    pub decay_s: f32,
+    pub sustain: f32,
+    pub release_s: f32,
+    pub curves: [f32; 3],
+}
+
+impl EnvelopeShape {
+    /// Fixed visual hold time between decay and release. Hosts may draw the
+    /// same normalized samples against their own time axis.
+    pub const PREVIEW_HOLD_S: f32 = 0.25;
+    const PREVIEW_RATE: u32 = 1200;
+
+    pub fn read(d: &Draft, n: usize) -> Self {
+        let plain = |key: &str| d.plain(&format!("env{n}.{key}")).unwrap_or_default() as f32;
+        Self {
+            attack_s: plain("attack"),
+            decay_s: plain("decay"),
+            sustain: plain("sustain"),
+            release_s: plain("release"),
+            curves: [
+                plain("attack_curve"),
+                plain("decay_curve"),
+                plain("release_curve"),
+            ],
+        }
+    }
+
+    fn params(&self) -> Adsr {
+        Adsr {
+            attack_s: self.attack_s,
+            decay_s: self.decay_s,
+            sustain: self.sustain,
+            release_s: self.release_s,
+            curves: self.curves,
+        }
+    }
+
+    /// Render a gate-on/hold/gate-off preview through the canonical Forge
+    /// envelope processor. This is analysis only; no envelope state or render
+    /// plan is shared with audio.
+    pub fn samples(&self, points: usize) -> Vec<f32> {
+        if points < 2 {
+            return Vec::new();
+        }
+        let frames = |seconds: f32| {
+            (f64::from(seconds) * f64::from(Self::PREVIEW_RATE))
+                .round()
+                .max(0.) as usize
+        };
+        let gate_off = frames(self.attack_s) + frames(self.decay_s) + frames(Self::PREVIEW_HOLD_S);
+        let total = (gate_off + frames(self.release_s)).max(2);
+        let mut env = Env::default();
+        env.gate_on(Retrigger::Restart);
+        let params = self.params();
+        let mut raw = Vec::with_capacity(total);
+        for frame in 0..total {
+            if frame == gate_off {
+                env.gate_off();
+            }
+            raw.push(env.next(params, Self::PREVIEW_RATE));
+        }
+        let last = raw.len() - 1;
+        (0..points)
+            .map(|i| {
+                if i == points - 1 {
+                    return raw[last];
+                }
+                let start = i * last / (points - 1);
+                let end = ((i + 1) * last / (points - 1)).max(start);
+                raw[start..=end].iter().copied().fold(raw[start], f32::max)
+            })
+            .collect()
+    }
+}
+
+/// Descriptor-backed LFO settings for a two-bar visual preview. Rendering uses
+/// the canonical DSP modulator; this analysis owns no render-plan state.
+pub struct LfoShape {
+    params: LfoParams,
+    pattern_active: bool,
+}
+
+impl LfoShape {
+    const PREVIEW_BARS: f64 = 2.;
+    const MAX_PREVIEW_CYCLES: f64 = 8.;
+    const TICKS_PER_BAR: f64 = 4. * 960.;
+
+    pub fn read(d: &Draft, n: usize) -> Option<Self> {
+        let prefix = format!("lfo{n}");
+        let key = |suffix: &str| format!("{prefix}.{suffix}");
+        let plain = |suffix: &str| d.plain(&key(suffix)).unwrap_or_default();
+        let text = |suffix: &str| {
+            d.value(&key(suffix))
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_default()
+        };
+        let shape = match text("shape").as_str() {
+            "sine" => Shape::Sine,
+            "triangle" => Shape::Triangle,
+            "saw-up" => Shape::SawUp,
+            "saw-down" => Shape::SawDown,
+            "square" => Shape::Square,
+            "pulse" => Shape::Pulse,
+            "hold" => Shape::Hold,
+            "smooth-random" => Shape::SmoothRandom,
+            "steps" => Shape::Steps,
+            _ => return None,
+        };
+        let sync = text("sync");
+        let rate = if sync == "free" {
+            Rate::FreeHz(plain("rate"))
+        } else {
+            Rate::Sync(sync.parse().ok()?)
+        };
+        let origin = match text("origin").as_str() {
+            "transport" => Origin::Transport,
+            "note" => Origin::Note,
+            "free" => Origin::Free,
+            _ => return None,
+        };
+        let mut steps = [(0., 0.); 32];
+        for (i, step) in steps.iter_mut().enumerate() {
+            step.0 = plain(&format!("step.{}.value", i + 1)) as f32;
+            step.1 = plain(&format!("step.{}.glide", i + 1)) as f32;
+        }
+        Some(Self {
+            params: LfoParams {
+                shape,
+                rate,
+                fine: plain("fine"),
+                phase_deg: plain("phase"),
+                origin,
+                delay_bars: plain("delay"),
+                fade_bars: plain("fade"),
+                bipolar: d.value(&key("bipolar"))?.as_bool()?,
+                width: plain("width") as f32,
+                steps,
+                count: d
+                    .value(&key("count"))
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(2)
+                    .clamp(2, 32) as u8,
+            },
+            pattern_active: !d.patch()["set"][key("pattern")].is_null(),
+        })
+    }
+
+    /// Periodic waveform at 120 BPM through the canonical LFO, shortened to
+    /// eight cycles for fast rates so the plotted shape is not aliased. Delay
+    /// and fade are shown separately by [`Self::gate`]. A structural rate
+    /// pattern changes phase in ways this fixed musical preview does not own,
+    /// so it is hidden rather than approximated.
+    pub fn waveform(&self, points: usize) -> Option<Vec<f32>> {
+        if self.pattern_active || points < 2 {
+            return None;
+        }
+        let period = self.params.rate.period_ticks(120.);
+        let fine = self.params.fine.clamp(0.5, 2.);
+        let span = (Self::MAX_PREVIEW_CYCLES * period / fine)
+            .min(Self::PREVIEW_BARS * Self::TICKS_PER_BAR);
+        let mut params = self.params.clone();
+        params.delay_bars = 0.;
+        params.fade_bars = 0.;
+        Some(
+            (0..points)
+                .map(|i| Lfo::value(Self::clock(span * i as f64 / (points - 1) as f64), &params))
+                .collect(),
+        )
+    }
+
+    /// Canonical delay/fade depth over the activation window. The gate is
+    /// independent of waveform rate, so its fixed musical span does not alias.
+    pub fn gate(&self, points: usize) -> Option<Vec<f32>> {
+        if points < 2 {
+            return None;
+        }
+        let activation = (self.params.delay_bars + self.params.fade_bars + 0.5).max(0.5);
+        let span = activation * Self::TICKS_PER_BAR;
+        Some(
+            (0..points)
+                .map(|i| {
+                    Lfo::depth_gate(
+                        Self::clock(span * i as f64 / (points - 1) as f64),
+                        &self.params,
+                        0.,
+                        120.,
+                    ) as f32
+                })
+                .collect(),
+        )
+    }
+
+    pub fn has_gate_motion(&self) -> bool {
+        self.params.delay_bars > 0. || self.params.fade_bars > 0.
+    }
+
+    fn clock(tick: f64) -> Clock {
+        Clock {
+            tick,
+            frame: None,
+            pattern: None,
+            bpm: 120.,
+            voice_start: 0,
+            seed: Seed {
+                note_tick: 0,
+                key: 60,
+            },
+        }
+    }
+}
+
+/// Structural, canonical view of one LFO rate pattern. This describes the
+/// repeating musical sequence without approximating its modulation waveform.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RatePatternShape {
+    pub continuous: bool,
+    pub steps: Vec<RatePatternStepView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RatePatternStepView {
+    pub length: String,
+    pub length_ticks: i64,
+    pub rate: String,
+}
+
+impl RatePatternShape {
+    /// Read a valid pattern from the current patch. Malformed or absent
+    /// patterns return `None`; `Draft::pattern` is the canonical write path.
+    pub fn read(d: &Draft, n: usize) -> Option<Self> {
+        let pattern = d.patch()["set"].get(format!("lfo{n}.pattern"))?;
+        if pattern.is_null() {
+            return None;
+        }
+        let continuous = match pattern.get("mode").and_then(|mode| mode.as_str()) {
+            None | Some("reset") => false,
+            Some("continuous") => true,
+            _ => return None,
+        };
+        let steps = pattern["steps"]
+            .as_array()?
+            .iter()
+            .map(|step| {
+                let length = step["length"].as_str()?;
+                let length_ticks = length.parse::<Division>().ok()?.ticks();
+                let rate = step["rate"].as_str()?;
+                if rate != "hold" && rate.parse::<Division>().is_err() {
+                    return None;
+                }
+                Some(RatePatternStepView {
+                    length: length.into(),
+                    length_ticks,
+                    rate: rate.into(),
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        (!steps.is_empty()).then_some(Self { continuous, steps })
+    }
+
+    pub fn total_ticks(&self) -> i64 {
+        self.steps.iter().map(|step| step.length_ticks).sum()
+    }
+
+    pub fn mode_label(&self) -> &'static str {
+        if self.continuous {
+            "continuous"
+        } else {
+            "reset"
+        }
     }
 }
 

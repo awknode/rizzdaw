@@ -30,6 +30,42 @@ fn factory_pattern_removal_survives_reexpansion() {
 }
 
 #[test]
+fn preset_query_matches_factory_metadata_tokens() {
+    let factory = rizz_dsp::forge::presets::find("Deep Diction").unwrap();
+    let preset = Preset::from_factory(factory).unwrap();
+    assert_eq!(preset.patch["preset"], factory.name);
+    assert_eq!(
+        preset
+            .mappings
+            .iter()
+            .map(|m| m.key.as_str())
+            .collect::<Vec<_>>(),
+        ["lfo1.sync", "matrix.1.depth", "filter1.drive", "osc1.pos"]
+    );
+    assert!(preset.matches_query(""));
+    assert!(preset.matches_query("deep"));
+    assert!(preset.matches_query("dubstep vowel"));
+    assert!(preset.matches_query("WOBBLE"));
+    assert!(preset.matches_query("bank:wobble"));
+    assert!(preset.matches_query("GENRE:DUBSTEP"));
+    assert!(preset.matches_query("genre:dubstep"));
+    assert!(preset.matches_query("character:vowel"));
+    assert!(preset.matches_query("deep genre:dubstep"));
+    assert!(!preset.matches_query("genre:ambient"));
+    assert!(!preset.matches_query("character:airy"));
+    assert!(!preset.matches_query("bank:pad"));
+    assert!(!preset.matches_query("neuro"));
+
+    let custom = Preset {
+        name: "User Custom".into(),
+        patch: json!({"version":1,"set":{},"route":[]}),
+        mappings: Vec::new(),
+    };
+    assert!(!custom.matches_query("genre:dubstep"));
+    assert!(custom.matches_query("custom"));
+}
+
+#[test]
 fn performance_ranges_are_distinct_from_registry_and_grit_is_explicit() {
     let map = |label: &str, key: &str| Mapping {
         label: label.into(),
@@ -164,6 +200,102 @@ fn matrix_overrides_are_normalized_but_routes_are_signed() {
 }
 
 #[test]
+fn rate_pattern_editor_preserves_canonical_shape_and_bounds() {
+    use crate::forge::modulation::RatePatternEdit;
+
+    let mut pattern = RatePatternEdit::starter();
+    assert_eq!(pattern.len(), 4);
+    assert_eq!(pattern.mode(), "reset");
+    assert!(pattern.value().get("mode").is_none());
+    assert_eq!(pattern.step(0).unwrap().length, "1/2");
+    assert_eq!(pattern.step(0).unwrap().rate, "1/4");
+    assert!(RatePatternEdit::from_value(json!({"steps":[]})).is_err());
+
+    pattern.set_continuous(true);
+    assert_eq!(pattern.mode(), "continuous");
+    pattern.set_continuous(false);
+    assert_eq!(pattern.mode(), "reset");
+    assert!(pattern.value().get("mode").is_none());
+
+    pattern.cycle_step_length(0, false).unwrap();
+    assert_eq!(pattern.step(0).unwrap().length, "1/2D");
+    pattern.cycle_step_rate(0, true).unwrap();
+    assert_eq!(pattern.step(0).unwrap().rate, "1/2T");
+    assert!(pattern.set_step_length(0, "hold").is_err());
+    assert!(pattern.set_step_rate(0, "free").is_err());
+    pattern.set_step_rate(0, "hold").unwrap();
+    assert_eq!(pattern.step(0).unwrap().rate, "hold");
+
+    while pattern.len() < RatePatternEdit::MAX_STEPS {
+        pattern.add_step().unwrap();
+    }
+    assert!(pattern.add_step().is_err());
+    assert!(pattern.remove_step(32).is_err());
+    assert!(!pattern.remove_step(31).unwrap());
+    assert_eq!(pattern.len(), 31);
+
+    let mut d = Draft::new(target(), json!({"version":1,"set":{"lfo1.sync":"1/8"}})).unwrap();
+    d.pattern("lfo1.pattern", Some(pattern.value().clone()))
+        .unwrap();
+    assert_eq!(d.rate_pattern("lfo1.pattern"), Some(pattern.clone()));
+    assert!(d.rate_pattern("osc1.pos").is_none());
+    let mut empty = pattern;
+    while !empty.is_empty() {
+        empty.remove_step(0).unwrap();
+    }
+    assert!(empty.remove_step(0).is_err());
+    d.pattern("lfo1.pattern", None).unwrap();
+    assert!(d.rate_pattern("lfo1.pattern").is_none());
+}
+
+#[test]
+fn rate_pattern_phase_toggle_roundtrip_preserves_mode_representation() {
+    use crate::forge::modulation::RatePatternEdit;
+
+    let steps = json!([{"length":"1/2","rate":"1/4"}]);
+    for initial in [
+        json!({"mode":"reset","steps":steps.clone()}),
+        json!({"steps":steps}),
+    ] {
+        let mut pattern = RatePatternEdit::from_value(initial.clone()).unwrap();
+        pattern.set_continuous(true);
+        pattern.set_continuous(false);
+        assert_eq!(pattern.value(), &initial);
+    }
+}
+
+#[test]
+fn matrix_route_helpers_share_canonical_topology_edits() {
+    use crate::forge::modulation::RouteField;
+
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    assert_eq!(d.first_free_route_slot(), Some(1));
+    d.set_route_present(1, true).unwrap();
+    assert_eq!(d.routes()[0]["source"], "lfo1");
+    assert_eq!(d.routes()[0]["dest"], "filter1.cutoff");
+    assert_eq!(d.routes()[0]["depth"], 0.);
+    assert_eq!(d.first_free_route_slot(), Some(2));
+    assert!(d.set_route_present(1, true).is_err());
+
+    d.cycle_route(1, RouteField::Source, false).unwrap();
+    assert_eq!(d.routes()[0]["source"], "lfo2");
+    d.cycle_route(1, RouteField::Destination, true).unwrap();
+    assert_eq!(d.routes()[0]["dest"], "glide.time");
+    d.cycle_route(1, RouteField::Via, false).unwrap();
+    assert_eq!(d.routes()[0]["via"], "lfo1");
+    d.cycle_route(1, RouteField::Via, true).unwrap();
+    assert!(d.routes()[0].get("via").is_none());
+
+    d.set_plain("matrix.1.depth", 0.5).unwrap();
+    d.cycle_route(1, RouteField::Source, false).unwrap();
+    assert_eq!(d.plain("matrix.1.depth"), Some(0.5));
+    d.set_route_present(1, false).unwrap();
+    assert!(d.routes().is_empty());
+    assert!(d.patch()["set"].get("matrix.1.depth").is_none());
+    assert!(d.set_route_present(1, false).is_err());
+}
+
+#[test]
 fn oscillator_frames_bounds_and_inactive_warp() {
     let mut d = Draft::new(
         target(),
@@ -188,6 +320,56 @@ fn oscillator_frames_bounds_and_inactive_warp() {
             .zip(b)
             .zip(mid)
             .all(|((&x, y), m)| (m - (x + y) * 0.5).abs() < 1e-6)
+    );
+}
+
+#[test]
+fn envelope_preview_uses_descriptor_units_and_canonical_curves() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let shape = analysis::EnvelopeShape::read(&d, 1);
+    assert!((shape.attack_s - 0.005).abs() < 1e-6);
+    assert!((shape.decay_s - 0.2).abs() < 1e-6);
+    assert!((shape.sustain - 0.8).abs() < 1e-6);
+    assert!((shape.release_s - 0.2).abs() < 1e-6);
+    let default = shape.samples(129);
+    assert_eq!(default.len(), 129);
+    assert!(default.iter().any(|x| (*x - 1.).abs() < 0.01));
+    assert!(default.iter().any(|x| (*x - 0.8).abs() < 0.02));
+    assert_eq!(default[128], 0.);
+
+    d.set_plain("env1.attack", 2.).unwrap();
+    d.set_plain("env1.release", 4.).unwrap();
+    let edited = analysis::EnvelopeShape::read(&d, 1).samples(129);
+    assert_ne!(edited, default);
+
+    let curved = |curve: f64| {
+        let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+        for (key, value) in [
+            ("env1.attack", 0.5),
+            ("env1.decay", 0.5),
+            ("env1.sustain", 0.5),
+            ("env1.release", 0.5),
+        ] {
+            d.set_plain(key, value).unwrap();
+        }
+        d.set_plain("env1.attack_curve", curve).unwrap();
+        analysis::EnvelopeShape::read(&d, 1).samples(129)
+    };
+    let (log, linear, exp) = (curved(-100.), curved(0.), curved(100.));
+    assert!(log[32] > linear[32] && linear[32] > exp[32]);
+}
+
+#[test]
+fn envelope_preview_preserves_short_attack_peak() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    d.set_plain("env1.attack", 0.005).unwrap();
+    d.set_plain("env1.decay", 0.002).unwrap();
+    d.set_plain("env1.release", 1.).unwrap();
+    let samples = analysis::EnvelopeShape::read(&d, 1).samples(192);
+    assert!(
+        samples.iter().any(|x| (*x - 1.).abs() < 0.01),
+        "peak missing: max={}",
+        samples.iter().fold(0f32, |a, b| a.max(*b))
     );
 }
 
@@ -254,4 +436,347 @@ fn reject_unknown_or_malformed_controls() {
     ] {
         assert!(Draft::new(target(), patch).is_err());
     }
+}
+
+#[test]
+fn osc1_position_control_uses_canonical_wire_and_plain_values() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let control = control::ScalarControl::bind(&d, "osc1.pos").unwrap();
+    assert_eq!(control.key(), "osc1.pos");
+    assert_eq!(control.role(), control::Role::Slider);
+    assert_eq!(control.normalized(), 0.);
+    assert_eq!(control.normalized_step(), 0.01);
+    assert_eq!(control.plain(), Some(0.));
+    assert_eq!(control.readout(), "0.000");
+    assert_eq!(
+        control.accessibility_label("Position"),
+        "Position · osc1.pos"
+    );
+    assert_eq!(control.accessibility_help(), "Sweep between table frames.");
+
+    assert!(
+        control
+            .apply(&mut d, control::Gesture::SetPlain(0.625))
+            .unwrap()
+    );
+    assert_eq!(d.patch()["set"]["osc1.pos"], 0.625);
+    assert_eq!(d.last_touched(), Some("osc1.pos"));
+
+    let control = control::ScalarControl::bind(&d, "osc1.pos").unwrap();
+    assert_eq!(control.normalized(), 0.625);
+    assert!(control.apply(&mut d, control::Gesture::Step(1.)).unwrap());
+    let edited = control::ScalarControl::bind(&d, "osc1.pos").unwrap();
+    assert!((edited.normalized() - 0.635).abs() < 1e-12);
+    assert!((edited.plain().unwrap() - 0.635).abs() < 1e-12);
+
+    assert!(edited.apply(&mut d, control::Gesture::Reset).unwrap());
+    let reset = control::ScalarControl::bind(&d, "osc1.pos").unwrap();
+    assert_eq!(reset.normalized(), 0.);
+    assert!(!reset.apply(&mut d, control::Gesture::Reset).unwrap());
+    assert!(
+        reset
+            .apply(&mut d, control::Gesture::SetPlain(1.01))
+            .is_err()
+    );
+    assert!(
+        reset
+            .apply(&mut d, control::Gesture::Step(f64::NAN))
+            .is_err()
+    );
+}
+
+#[test]
+fn scalar_control_preserves_discrete_types_and_entry_text() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let unison = control::ScalarControl::bind(&d, "osc1.unison").unwrap();
+    assert_eq!(unison.role(), control::Role::SpinButton);
+    assert!(unison.apply(&mut d, control::Gesture::Step(1.)).unwrap());
+    assert_eq!(d.value("osc1.unison"), Some(json!(2)));
+    let unison = control::ScalarControl::bind(&d, "osc1.unison").unwrap();
+    assert_eq!(unison.readout(), "2");
+    assert!(
+        unison
+            .apply(&mut d, control::Gesture::Type("16".into()))
+            .unwrap()
+    );
+    assert_eq!(d.value("osc1.unison"), Some(json!(16)));
+
+    let cascade = control::ScalarControl::bind(&d, "filter1.cascade").unwrap();
+    assert_eq!(cascade.role(), control::Role::CheckBox);
+    assert!(
+        cascade
+            .apply(&mut d, control::Gesture::Type("on".into()))
+            .unwrap()
+    );
+    assert_eq!(d.value("filter1.cascade"), Some(json!(true)));
+    let cascade = control::ScalarControl::bind(&d, "filter1.cascade").unwrap();
+    assert_eq!(cascade.readout(), "On");
+
+    let table = control::ScalarControl::bind(&d, "osc2.table").unwrap();
+    assert_eq!(table.role(), control::Role::Choice);
+    assert!(
+        table
+            .apply(&mut d, control::Gesture::SetPosition(1.))
+            .unwrap()
+    );
+    assert_eq!(d.value("osc2.table"), Some(json!("White Rapids")));
+    let table = control::ScalarControl::bind(&d, "osc2.table").unwrap();
+    assert_eq!(table.readout(), "White Rapids");
+    assert!(
+        table
+            .apply(&mut d, control::Gesture::Type("Basic".into()))
+            .unwrap()
+    );
+    assert_eq!(d.value("osc2.table"), Some(json!("Basic")));
+    assert!(
+        table
+            .apply(&mut d, control::Gesture::Type("basic".into()))
+            .is_err()
+    );
+}
+
+#[test]
+fn lfo_preview_uses_canonical_modulator_and_hides_rate_patterns() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let shape = analysis::LfoShape::read(&d, 1).unwrap();
+    let samples = shape.waveform(256).unwrap();
+    assert!(samples[0].abs() < 0.02);
+    assert!(samples.iter().copied().fold(0., f32::max) > 0.95);
+    assert!(samples.iter().copied().fold(0., f32::min) < -0.95);
+    let sparse = shape.waveform(33).unwrap();
+    assert!(sparse[1] > 0.999);
+    assert!(sparse[4].abs() < 0.001);
+
+    d.set("lfo1.bipolar", json!(false)).unwrap();
+    let samples = analysis::LfoShape::read(&d, 1)
+        .unwrap()
+        .waveform(256)
+        .unwrap();
+    assert!(samples.iter().all(|v| (0.0..=1.0).contains(v)));
+    assert!(samples.iter().copied().fold(0., f32::max) > 0.95);
+
+    let steps: Vec<_> = ["1/4", "1/8"]
+        .iter()
+        .map(|rate| json!({"length":"1/2","rate":rate}))
+        .collect();
+    d.pattern("lfo1.pattern", Some(json!({"mode":"reset","steps":steps})))
+        .unwrap();
+    assert!(
+        analysis::LfoShape::read(&d, 1)
+            .unwrap()
+            .waveform(256)
+            .is_none()
+    );
+}
+
+#[test]
+fn rate_pattern_shape_exposes_canonical_structure_without_waveform_synthesis() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    assert!(analysis::RatePatternShape::read(&d, 1).is_none());
+    let steps: Vec<_> = [("1/2", "1/4"), ("1/4", "hold"), ("1/8T", "1/16")]
+        .iter()
+        .map(|(length, rate)| json!({"length":length,"rate":rate}))
+        .collect();
+    d.pattern(
+        "lfo1.pattern",
+        Some(json!({"mode":"continuous","steps":steps})),
+    )
+    .unwrap();
+
+    let pattern = analysis::RatePatternShape::read(&d, 1).unwrap();
+    assert!(pattern.continuous);
+    assert_eq!(pattern.mode_label(), "continuous");
+    assert_eq!(pattern.steps.len(), 3);
+    assert_eq!(pattern.total_ticks(), 1920 + 960 + 320);
+    assert_eq!(pattern.steps[0].length, "1/2");
+    assert_eq!(pattern.steps[0].length_ticks, 1920);
+    assert_eq!(pattern.steps[1].rate, "hold");
+
+    let omitted_mode = Draft::new(
+        target(),
+        json!({"version":1,"set":{"lfo1.pattern":{"steps":[{"length":"1/2","rate":"1/4"}]}}}),
+    )
+    .unwrap();
+    let pattern = analysis::RatePatternShape::read(&omitted_mode, 1).unwrap();
+    assert!(!pattern.continuous);
+    assert_eq!(pattern.mode_label(), "reset");
+}
+
+#[test]
+fn lfo_preview_preserves_integer_step_count() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    d.set("lfo1.shape", json!("steps")).unwrap();
+    d.set("lfo1.count", json!(3)).unwrap();
+    d.set_plain("lfo1.step.1.value", 1.).unwrap();
+    d.set_plain("lfo1.step.2.value", -1.).unwrap();
+    d.set_plain("lfo1.step.3.value", 0.5).unwrap();
+
+    let samples = analysis::LfoShape::read(&d, 1)
+        .unwrap()
+        .waveform(25)
+        .unwrap();
+    assert_eq!(samples[0], 1.);
+    assert_eq!(samples[1], -1.);
+    assert_eq!(samples[2], 0.5);
+}
+
+#[test]
+fn fast_lfo_preview_avoids_temporal_aliasing() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    d.set("lfo1.sync", json!("1/64T")).unwrap();
+    let samples = analysis::LfoShape::read(&d, 1)
+        .unwrap()
+        .waveform(256)
+        .unwrap();
+    let peaks = (1..samples.len() - 1)
+        .filter(|&i| {
+            samples[i] > 0.9 && samples[i] > samples[i - 1] && samples[i] >= samples[i + 1]
+        })
+        .count();
+    assert_eq!(peaks, 8);
+}
+
+#[test]
+fn delayed_fast_lfo_preview_separates_waveform_and_gate() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    d.set("lfo1.sync", json!("1/16")).unwrap();
+    d.set_plain("lfo1.delay", 1.).unwrap();
+    d.set_plain("lfo1.fade", 1.).unwrap();
+    let shape = analysis::LfoShape::read(&d, 1).unwrap();
+    let waveform = shape.waveform(256).unwrap();
+    assert!(waveform.iter().copied().fold(0., f32::max) > 0.95);
+    assert!(waveform.iter().copied().fold(0., f32::min) < -0.95);
+
+    let gate = shape.gate(96).unwrap();
+    assert_eq!(gate[0], 0.);
+    assert_eq!(gate[95], 1.);
+    assert!(gate.iter().any(|v| *v > 0. && *v < 1.));
+}
+
+#[test]
+fn live_route_feedback_uses_current_patch_and_depth_override() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    d.route(
+        2,
+        Some(json!({"slot":2,"source":"env1","dest":"osc1.pos","depth":-0.25})),
+    )
+    .unwrap();
+    d.route(
+        1,
+        Some(json!({"slot":1,"source":"lfo1","via":"wheel","dest":"osc1.pos","depth":0.5})),
+    )
+    .unwrap();
+
+    let rows = d.routes_to("osc1.pos");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].slot, 1);
+    assert_eq!(rows[0].source, "lfo1");
+    assert_eq!(rows[0].via, Some("wheel"));
+    assert_eq!(rows[0].depth, 0.5);
+    assert!(!rows[0].depth_overridden);
+    assert_eq!(rows[1].slot, 2);
+    assert_eq!(rows[0].destination, "osc1.pos");
+    assert!(d.routes_to("filter1.cutoff").is_empty());
+    let driven = d.routes_from("lfo1");
+    assert_eq!(driven.len(), 1);
+    assert_eq!(driven[0].destination, "osc1.pos");
+    assert!(d.routes_from("env2").is_empty());
+    assert!(d.routes_via("lfo1").is_empty());
+    let scaled = d.routes_via("wheel");
+    assert_eq!(scaled.len(), 1);
+    assert_eq!(scaled[0].source, "lfo1");
+    assert_eq!(scaled[0].destination, "osc1.pos");
+
+    d.set_plain("matrix.1.depth", -0.75).unwrap();
+    let rows = d.routes_to("osc1.pos");
+    assert_eq!(rows[0].base_depth, 0.5);
+    assert_eq!(rows[0].depth, -0.75);
+    assert!(rows[0].depth_overridden);
+
+    d.route(1, None).unwrap();
+    let rows = d.routes_to("osc1.pos");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].slot, 2);
+}
+
+#[test]
+fn scalar_snapshot_is_scalar_scoped_and_revision_checked() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let revision = d.edit_revision();
+    let snapshot = control::ScalarSnapshot::bind(&d, "osc1.pos").unwrap();
+    assert_eq!(snapshot.edit_revision(), revision);
+    assert_eq!(snapshot.control().plain(), Some(0.));
+    snapshot.validate(&d).unwrap();
+
+    d.set_plain("filter1.cutoff", 2400.).unwrap();
+    assert!(snapshot.validate(&d).unwrap_err().contains("revision"));
+    let rebound = control::ScalarSnapshot::bind(&d, "osc1.pos").unwrap();
+    assert_eq!(rebound.control().plain(), Some(0.));
+    rebound.validate(&d).unwrap();
+
+    d.set_plain("osc1.pos", 0.62).unwrap();
+    assert!(rebound.validate(&d).is_err());
+    let edited = control::ScalarSnapshot::bind(&d, "osc1.pos").unwrap();
+    assert_eq!(edited.control().plain(), Some(0.62));
+
+    let wrong_target = Draft::new(
+        Target {
+            track: TrackId::new(),
+            slot: DeviceId::new(),
+            revision: 1,
+        },
+        json!({"version":1,"set":{}}),
+    )
+    .unwrap();
+    assert!(
+        edited
+            .validate(&wrong_target)
+            .unwrap_err()
+            .contains("target")
+    );
+}
+
+#[test]
+fn scalar_cancel_restore_invalidates_existing_snapshots() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let snapshot = control::ScalarSnapshot::bind(&d, "osc1.pos").unwrap();
+    let revision = d.edit_revision();
+    let mut tx = control::ScalarTransaction::begin(&d, "osc1.pos").unwrap();
+    tx.change(&mut d, control::Gesture::Step(1.)).unwrap();
+    assert_ne!(d.edit_revision(), revision);
+    tx.cancel(&mut d).unwrap();
+    assert_ne!(d.edit_revision(), revision);
+    assert!(snapshot.validate(&d).is_err());
+    assert_eq!(
+        control::ScalarSnapshot::bind(&d, "osc1.pos")
+            .unwrap()
+            .control()
+            .plain(),
+        Some(0.)
+    );
+}
+
+#[test]
+fn scalar_control_text_entry_accepts_displayed_units() {
+    let cutoff = V1::get("filter1.cutoff").unwrap();
+    let one_khz = control::parse(cutoff, "1 kHz").unwrap();
+    let plain = cutoff.denormalize(one_khz.as_f64().unwrap()).unwrap();
+    assert!((plain - 1000.).abs() < 1e-9);
+    let glide = V1::get("glide.time").unwrap();
+    let ms = control::parse(glide, "250 ms").unwrap();
+    assert_eq!(glide.denormalize(ms.as_f64().unwrap()), Some(0.25));
+    let comma = control::parse(glide, "0,25").unwrap();
+    assert_eq!(glide.denormalize(comma.as_f64().unwrap()), Some(0.25));
+    let position = V1::get("osc1.pos").unwrap();
+    assert_eq!(control::parse(position, "0,625").unwrap(), json!(0.625));
+    let free_rate = V1::get("lfo1.rate").unwrap();
+    let short_k = control::parse(free_rate, "0.02k").unwrap();
+    assert!((free_rate.denormalize(short_k.as_f64().unwrap()).unwrap() - 20.).abs() < 1e-9);
+    let decay = V1::get("env1.decay").unwrap();
+    assert_eq!(control::parse(decay, "1 ms").unwrap(), json!(0.));
+    let decimal_khz = control::parse(cutoff, "1,250 kHz").unwrap();
+    assert!((cutoff.denormalize(decimal_khz.as_f64().unwrap()).unwrap() - 1250.).abs() < 1e-6);
+    assert!(control::parse(cutoff, "20,000 Hz").is_err());
+    assert!(control::parse(cutoff, "21,000 Hz").is_err());
+    assert!(control::parse(cutoff, "21 kHz").is_err());
 }

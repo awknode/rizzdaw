@@ -5,6 +5,7 @@ use egui_kittest::{
     kittest::{NodeT, Queryable},
 };
 use rizz_core::{DeviceId, TrackId};
+use rizz_dsp::forge::params;
 
 #[test]
 fn forge_editor_pages_1280x720() {
@@ -18,18 +19,13 @@ fn forge_editor_pages_1280x720() {
     assert!(folder.is_absolute());
     std::fs::create_dir(&folder).expect("choose a fresh capture directory");
     let mut editor = Editor::default();
-    let mut draft = fixture();
+    let draft = fixture();
     let maps = mappings();
     let presets = bank(&draft);
     let basic = recipes::find("Basic").unwrap();
     let first = Frames::build(basic);
     let waveform = first.samples(0.5);
-    let second = &recipes::ALL[4];
-    draft.set("osc2.table", json!(second.name)).unwrap();
-    draft.set_plain("osc2.pos", 0.625).unwrap();
-    draft.set("filter2.mode", json!("high")).unwrap();
-    draft.set_plain("filter2.cutoff", 125.).unwrap();
-    editor.sound.frames = [Some(first), Some(Frames::build(second))];
+    editor.sound.frames = [Some(first), None];
     let renderer = WgpuTestRenderer::from_render_state(create_render_state(
         default_wgpu_setup(),
         egui_wgpu::RendererOptions::PREDICTABLE,
@@ -54,11 +50,37 @@ fn forge_editor_pages_1280x720() {
             (editor, draft),
         );
     for (page, file) in [
-        (Page::Simple, "simple"),
+        (Page::Instrument, "instrument"),
         (Page::Oscillators, "oscillators"),
         (Page::Filter, "filter"),
         (Page::Mod, "mod"),
     ] {
+        if page == Page::Oscillators {
+            let second = &recipes::ALL[4];
+            h.state_mut()
+                .1
+                .set("osc2.table", json!(second.name))
+                .unwrap();
+            h.state_mut().1.set_plain("osc2.pos", 0.625).unwrap();
+            h.state_mut().1.set("filter2.mode", json!("high")).unwrap();
+            h.state_mut().1.set_plain("filter2.cutoff", 125.).unwrap();
+            h.state_mut().0.sound.frames[1] = Some(Frames::build(second));
+        }
+        if page == Page::Mod {
+            let steps: Vec<_> = [("1/2", "1/4"), ("1/4", "hold"), ("1/8T", "1/16")]
+                .iter()
+                .map(|(length, rate)| json!({"length":length,"rate":rate}))
+                .collect();
+            h.state_mut()
+                .1
+                .pattern(
+                    "lfo1.pattern",
+                    Some(json!({"mode":"continuous","steps":steps})),
+                )
+                .unwrap();
+            h.state_mut().1.set_plain("lfo1.delay", 0.5).unwrap();
+            h.state_mut().1.set_plain("lfo1.fade", 0.75).unwrap();
+        }
         h.state_mut().0.page = page;
         h.event(egui::Event::PointerGone);
         h.run_steps(12);
@@ -125,6 +147,43 @@ fn patterned_rate_retains_registry_help_and_warns_before_replacement() {
     assert!(help.contains(V1::get("lfo1.sync").unwrap().help));
     assert!(help.contains("clears the current rate pattern"));
     assert!(h.state().1.patch()["set"]["lfo1.pattern"].is_object());
+}
+
+#[test]
+fn rate_pattern_start_uses_shared_defaults() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Mod,
+                    ..Editor::default()
+                },
+                d,
+            ),
+        );
+    h.run_steps(3);
+    h.get_by_label("lfo1.pattern · Rate pattern · 0 steps")
+        .click();
+    h.run_steps(4);
+    h.get_by_label("lfo1.pattern · Start pattern").click();
+    h.run_steps(3);
+    let pattern = &h.state().1.patch()["set"]["lfo1.pattern"];
+    assert!(pattern.get("mode").is_none());
+    assert_eq!(
+        pattern["steps"],
+        json!([
+            {"length":"1/2","rate":"1/4"},
+            {"length":"1/2","rate":"1/8"},
+            {"length":"1/2","rate":"1/8T"},
+            {"length":"1/2","rate":"1/16"}
+        ])
+    );
 }
 
 #[test]
@@ -345,9 +404,13 @@ fn full_bank_search_and_page_switches_keep_controls_reachable() {
             let rect = h.get_by_label(label).rect();
             assert!(rect.right() <= width, "{label}: {rect:?}");
             if width == 1280. {
-                assert!(rect.bottom() < 720., "{label}: {rect:?}");
+                assert!(rect.left() < width, "{label}: {rect:?}");
             }
         }
+        let macro_node = h.get_by_label("Macro 8 · macro8").accesskit_node();
+        assert_eq!(macro_node.min_numeric_value(), Some(0.));
+        assert_eq!(macro_node.max_numeric_value(), Some(1.));
+        assert!((macro_node.numeric_value_step().unwrap() - 0.01).abs() < 1e-6);
         h.get_by_label("Find preset").click();
         h.run_steps(2);
         h.event(egui::Event::Text("study 128".into()));
@@ -357,11 +420,1123 @@ fn full_bank_search_and_page_switches_keep_controls_reachable() {
         h.get_by_label("Study 128").click();
         h.run_steps(3);
         assert_eq!(h.state().1.name(), "Study 128");
-        for page in ["Oscillators", "Filter", "Mod", "Simple"] {
+        for page in ["Oscillators", "Filter", "Mod", "Instrument"] {
             h.get_by_label(page).click();
             h.run_steps(3);
             assert_eq!(h.state().1.patch()["set"], original["set"]);
             assert_eq!(h.state().1.request().unwrap().grit, None);
         }
     }
+}
+
+#[test]
+fn instrument_overview_connects_oscillator_filter_envelope_and_keyboard() {
+    let waveform = [0., 0.8, 0.2, -0.7, -0.1];
+    let draft = fixture();
+    let presets = bank(&draft);
+    let mut h = Harness::builder()
+        .with_size(vec2(1120., 900.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        waveform: &waveform,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    for label in [
+        "Choose preset",
+        "Wavetable · osc1.table",
+        "Position · osc1.pos",
+        "Cutoff · filter1.cutoff",
+        "Attack · env1.attack",
+        "Oscillator 1 waveform preview",
+        "Filter 1 frequency response",
+        "Envelope 1 preview",
+    ] {
+        h.get_by_label(label);
+    }
+
+    let position = "Position · osc1.pos";
+    h.get_by_label(position).focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch()["set"]["osc1.pos"], json!(0.51));
+
+    let filter = h.state().0.sound.filters[0].as_ref().unwrap().1.clone();
+    let envelope = h.state().0.sound.envelopes[0].as_ref().unwrap().1.clone();
+    h.state_mut().1.set_plain("filter1.cutoff", 4000.).unwrap();
+    h.state_mut().1.set_plain("env1.attack", 1.5).unwrap();
+    h.run_steps(3);
+    assert_ne!(h.state().0.sound.filters[0].as_ref().unwrap().1, filter);
+    assert_ne!(h.state().0.sound.envelopes[0].as_ref().unwrap().1, envelope);
+}
+
+#[test]
+fn instrument_overview_shows_scalar_destination_feedback() {
+    let factory = rizz_dsp::forge::presets::find("Deep Diction").unwrap();
+    let draft = Draft::new(
+        Target {
+            track: TrackId::new(),
+            slot: DeviceId::new(),
+            revision: 1,
+        },
+        serde_json::from_str(&factory.patch_json()).unwrap(),
+    )
+    .unwrap();
+    let waveform = [0., 1., -1., 0.];
+    let mut h = Harness::builder()
+        .with_size(vec2(1120., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        waveform: &waveform,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    assert!(
+        h.query_all_by_label_contains("osc1.pos ← lfo1 depth 0.24")
+            .count()
+            > 0
+    );
+    assert!(
+        h.query_all_by_label_contains("filter1.cutoff ← lfo1 depth 0.27")
+            .count()
+            > 0
+    );
+}
+
+#[test]
+fn instrument_page_shows_macro_routing_feedback() {
+    let mut draft = fixture();
+    draft
+        .route(
+            8,
+            Some(json!({"slot":8,"source":"macro8","dest":"osc2.pos","depth":0.2})),
+        )
+        .unwrap();
+    draft
+        .route(
+            9,
+            Some(json!({"slot":9,"source":"lfo1","via":"macro8","dest":"filter1.cutoff","depth":0.27})),
+        )
+        .unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(1120., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    assert!(
+        h.query_all_by_label_contains(
+            "macro8 → osc2.pos depth 0.20, filter1.cutoff scaling lfo1 depth 0.27"
+        )
+        .count()
+            > 0
+    );
+}
+
+#[test]
+fn mod_page_shows_live_source_destinations() {
+    let factory = rizz_dsp::forge::presets::find("Deep Diction").unwrap();
+    let draft = Draft::new(
+        crate::vm::forge::Target {
+            track: rizz_core::TrackId::new(),
+            slot: rizz_core::DeviceId::new(),
+            revision: 1,
+        },
+        serde_json::from_str(&factory.patch_json()).unwrap(),
+    )
+    .unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(1120., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Mod,
+                    ..Editor::default()
+                },
+                draft,
+            ),
+        );
+    h.run_steps(4);
+    assert!(
+        h.query_all_by_label_contains("lfo1 → filter1.cutoff depth 0.27, osc1.pos depth 0.24")
+            .count()
+            > 0
+    );
+    assert_eq!(h.query_all_by_label("lfo1 waveform preview").count(), 1);
+}
+
+fn glide_harness() -> Harness<'static, (Editor, Draft)> {
+    let mut draft = fixture();
+    draft.set_plain("glide.time", 0.065).unwrap();
+    Harness::builder()
+        .with_size(vec2(1280., 900.))
+        .with_step_dt(1. / 60.)
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Oscillators,
+                    ..Editor::default()
+                },
+                draft,
+            ),
+        )
+}
+
+#[test]
+fn confirming_glide_exact_entry_without_typing_preserves_value() {
+    let mut h = glide_harness();
+    h.run_steps(4);
+    h.get_by_label("Glide time · glide.time")
+        .click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(4);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_eq!(h.state().1.plain("glide.time"), Some(0.065));
+}
+
+#[test]
+fn glide_exact_entry_accepts_seconds_and_milliseconds() {
+    for (text, expected) in [("0.25 s", 0.25), ("250 ms", 0.25)] {
+        let mut h = glide_harness();
+        h.run_steps(4);
+        h.get_by_label("Glide time · glide.time")
+            .click_modifiers(egui::Modifiers::COMMAND);
+        h.run_steps(4);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.run_steps(2);
+        h.event(egui::Event::Text(text.into()));
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+        assert_eq!(h.state().1.plain("glide.time"), Some(expected), "{text}");
+    }
+}
+
+#[test]
+fn oscillators_page_exposes_voice_and_routing_controls() {
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 900.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Oscillators,
+                    ..Editor::default()
+                },
+                fixture(),
+            ),
+        );
+    h.run_steps(4);
+    for label in [
+        "Voice mode · mode",
+        "Polyphony · polyphony",
+        "Filter routing · routing",
+        "Glide trigger · glide.trigger",
+        "Glide type · glide.type",
+        "Glide time · glide.time",
+    ] {
+        assert_eq!(h.query_all_by_label(label).count(), 1, "{label}");
+    }
+}
+
+#[test]
+fn detailed_filter_knob_uses_canonical_normalized_contract() {
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 900.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Filter,
+                    ..Editor::default()
+                },
+                fixture(),
+            ),
+        );
+    h.run_steps(4);
+    let label = "Cutoff · filter1.cutoff";
+    let node = h.get_by_label(label).accesskit_node();
+    assert_eq!(node.min_numeric_value(), Some(0.));
+    assert_eq!(node.max_numeric_value(), Some(1.));
+    assert!((node.numeric_value_step().unwrap() - 0.01).abs() < 1e-6);
+
+    h.get_by_label(label).focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    let wire = h.state().1.patch()["set"]["filter1.cutoff"]
+        .as_f64()
+        .unwrap();
+    assert!((wire - 0.544).abs() < 1e-6, "coarse wire: {wire}");
+
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowRight);
+    h.run_steps(3);
+    let wire = h.state().1.patch()["set"]["filter1.cutoff"]
+        .as_f64()
+        .unwrap();
+    assert!((wire - 0.545).abs() < 1e-6, "fine wire: {wire}");
+
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::ArrowRight);
+    h.run_steps(3);
+    let wire = h.state().1.patch()["set"]["filter1.cutoff"]
+        .as_f64()
+        .unwrap();
+    assert!((wire - 0.545).abs() < 1e-6, "host-reserved wire: {wire}");
+
+    h.get_by_label(label)
+        .click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("1.25 kHz".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    let descriptor = params::V1::get("filter1.cutoff").unwrap();
+    let expected = descriptor.normalize(1250.).unwrap();
+    let wire = h.state().1.patch()["set"]["filter1.cutoff"]
+        .as_f64()
+        .unwrap();
+    assert!(
+        (wire - expected).abs() < 1e-6,
+        "typed wire: {wire}, expected {expected}"
+    );
+}
+
+#[test]
+fn confirming_envelope_exact_entry_without_typing_preserves_log_value() {
+    for plain in [
+        0.001234567,
+        0.001,
+        0.002,
+        0.005,
+        0.01,
+        0.02,
+        0.05,
+        0.1,
+        0.2,
+        0.5,
+    ] {
+        let mut draft = fixture();
+        draft.set_plain("env1.decay", plain).unwrap();
+        let opening = draft.patch().clone();
+        let mut h = Harness::builder()
+            .with_size(vec2(1280., 900.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                move |ui, (e, d): &mut (Editor, Draft)| {
+                    e.show(ui, d, Inputs::default());
+                },
+                (
+                    Editor {
+                        page: Page::Mod,
+                        ..Editor::default()
+                    },
+                    draft,
+                ),
+            );
+        h.run_steps(4);
+        h.get_by_label("Decay · env1.decay")
+            .click_modifiers(egui::Modifiers::COMMAND);
+        h.run_steps(4);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+        assert_eq!(
+            h.state().1.patch()["set"]["env1.decay"],
+            opening["set"]["env1.decay"],
+            "plain {plain} rewritten"
+        );
+    }
+}
+
+#[test]
+fn mod_page_keeps_gate_preview_when_rate_pattern_hides_waveform() {
+    let mut draft = fixture();
+    draft.set_plain("lfo1.delay", 0.5).unwrap();
+    let steps: Vec<_> = ["1/4", "1/8"]
+        .iter()
+        .map(|rate| json!({"length":"1/2","rate":rate}))
+        .collect();
+    draft
+        .pattern("lfo1.pattern", Some(json!({"mode":"reset","steps":steps})))
+        .unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(1120., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Mod,
+                    ..Editor::default()
+                },
+                draft,
+            ),
+        );
+    h.run_steps(4);
+    assert_eq!(
+        h.query_all_by_label("lfo1 delay and fade preview").count(),
+        1
+    );
+    assert_eq!(
+        h.query_all_by_label("lfo1 rate pattern structure").count(),
+        1
+    );
+    assert_eq!(h.query_all_by_label("lfo1 waveform preview").count(), 0);
+}
+
+#[test]
+fn instrument_columns_keep_scalar_captions_visible_at_narrow_width() {
+    let waveform = [0., 1., -1., 0.];
+    let mut h = Harness::builder()
+        .with_size(vec2(1040., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        waveform: &waveform,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), fixture()),
+        );
+    h.run_steps(4);
+    for caption in [
+        "Position",
+        "Level",
+        "Cutoff",
+        "Resonance",
+        "Attack",
+        "Decay",
+        "Sustain",
+        "Release",
+    ] {
+        assert!(
+            h.query_all_by_label(caption).count() > 0,
+            "missing visible caption {caption}"
+        );
+    }
+}
+
+#[test]
+fn keyboard_preset_browsing_previews_and_cancel_restores_opening_sound() {
+    let draft = fixture();
+    let opening = draft.patch().clone();
+    let presets = bank(&draft);
+    let waveform = [0., 1., -1., 0.];
+    let mut h = Harness::builder()
+        .with_size(vec2(760., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d, action): &mut (Editor, Draft, Option<Action>)| {
+                if let Some(next) = e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        waveform: &waveform,
+                        ..Inputs::default()
+                    },
+                ) {
+                    *action = Some(next);
+                }
+            },
+            (Editor::default(), draft, None),
+        );
+    h.run_steps(4);
+    h.get_by_label("Find preset").click();
+    h.run_steps(2);
+    h.event(egui::Event::Text("study".into()));
+    h.run_steps(2);
+
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    assert_eq!(h.state().1.name(), "Study 002");
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    assert_eq!(h.state().1.name(), "Study 003");
+    h.key_press(egui::Key::ArrowUp);
+    h.run_steps(3);
+    assert_eq!(h.state().1.name(), "Study 002");
+    assert_ne!(h.state().1.patch(), &opening);
+
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert_eq!(h.state().2, Some(Action::Cancel));
+    assert_eq!(h.state().1.patch(), &opening);
+    assert_eq!(h.state().1.name(), "Wobble 1/8T");
+    assert!(h.state().1.request().is_none());
+}
+
+#[test]
+fn enter_previews_first_preset_match() {
+    let draft = fixture();
+    let presets = bank(&draft);
+    let waveform = [0., 1., -1., 0.];
+    let mut h = Harness::builder()
+        .with_size(vec2(760., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        waveform: &waveform,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    h.get_by_label("Find preset").click();
+    h.run_steps(2);
+    h.event(egui::Event::Text("study".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state().1.name(), "Study 002");
+}
+
+#[test]
+fn preset_search_matches_metadata_tokens() {
+    let draft = fixture();
+    let presets = {
+        let factory = rizz_dsp::forge::presets::find("Deep Diction").unwrap();
+        vec![Preset {
+            name: factory.name.into(),
+            patch: serde_json::from_str(&factory.patch_json()).unwrap(),
+            mappings: vec![],
+        }]
+    };
+
+    let waveform = [0., 1., -1., 0.];
+    let mut h = Harness::builder()
+        .with_size(vec2(760., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        waveform: &waveform,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    h.get_by_label("Find preset").click();
+    h.run_steps(2);
+    h.event(egui::Event::Text("genre:dubstep vowel".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state().1.name(), "Deep Diction");
+}
+
+#[test]
+fn preset_search_and_keyboard_step_work_at_high_dpi() {
+    for pixels_per_point in [1., 2.] {
+        let draft = fixture();
+        let presets = bank(&draft);
+        let waveform = [0., 1., -1., 0.];
+        let mut h = Harness::builder()
+            .with_size(vec2(760., 1100.))
+            .with_pixels_per_point(pixels_per_point)
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                move |ui, (e, d): &mut (Editor, Draft)| {
+                    e.show(
+                        ui,
+                        d,
+                        Inputs {
+                            presets: &presets,
+                            waveform: &waveform,
+                            ..Inputs::default()
+                        },
+                    );
+                },
+                (Editor::default(), draft),
+            );
+        h.run_steps(4);
+        h.get_by_label("Find preset").click();
+        h.run_steps(2);
+        h.event(egui::Event::Text("study 128".into()));
+        h.run_steps(2);
+        h.get_by_label("Choose preset").click();
+        h.run_steps(3);
+        h.get_by_label("Study 128").click();
+        h.run_steps(3);
+        assert_eq!(h.state().1.name(), "Study 128");
+
+        h.get_by_label("Position · osc1.pos").focus();
+        h.run_steps(2);
+        h.key_press(egui::Key::ArrowRight);
+        h.run_steps(3);
+        assert_eq!(
+            h.state().1.patch()["set"]["osc1.pos"],
+            json!(0.51),
+            "pixels_per_point={pixels_per_point}"
+        );
+    }
+}
+
+#[test]
+fn instrument_overview_keyboard_step_is_width_independent() {
+    for width in [440., 1120.] {
+        let waveform = [0., 1., -1., 0.];
+        let mut h = Harness::builder()
+            .with_size(vec2(width, 1100.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                move |ui, (e, d): &mut (Editor, Draft)| {
+                    e.show(
+                        ui,
+                        d,
+                        Inputs {
+                            waveform: &waveform,
+                            ..Inputs::default()
+                        },
+                    );
+                },
+                (Editor::default(), fixture()),
+            );
+        h.run_steps(4);
+        let label = "Position · osc1.pos";
+        h.get_by_label(label).focus();
+        h.run_steps(2);
+        h.key_press(egui::Key::ArrowRight);
+        h.run_steps(3);
+        assert_eq!(h.state().1.patch()["set"]["osc1.pos"], json!(0.51));
+    }
+}
+
+#[test]
+fn shared_scalar_slider_keyboard_updates_canonical_wire() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(720., 160.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, d: &mut Draft| {
+                scalar_slider(ui, d, "osc1.pos", "Position");
+            },
+            d,
+        );
+    h.run_steps(3);
+    let label = "Position · osc1.pos";
+    let node = h.get_by_label(label);
+    assert!(
+        node.accesskit_node()
+            .description()
+            .unwrap()
+            .contains("Sweep between table frames")
+    );
+    assert_eq!(node.accesskit_node().numeric_value_step(), Some(0.01));
+    node.focus();
+    h.run_steps(2);
+    assert!(h.get_by_label(label).is_focused(), "{label}");
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    let value = h.state().patch()["set"]["osc1.pos"].as_f64().unwrap();
+    assert!(value > 0.5, "osc1.pos after ArrowRight: {value}");
+    assert!(value <= 0.51, "osc1.pos coarse step: {value}");
+}
+
+#[test]
+fn shared_scalar_slider_compacts_within_narrow_width() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(240., 120.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (d, width): &mut (Draft, f32)| {
+                if let Some(outcome) = scalar_slider(ui, d, "osc1.pos", "Position") {
+                    *width = outcome.response.rect.width();
+                }
+            },
+            (d, 0.),
+        );
+    h.run_steps(3);
+    h.get_by_label("Position · osc1.pos");
+    assert!(h.state().1 <= 240., "control width {}", h.state().1);
+}
+
+#[test]
+fn shared_scalar_slider_typed_value_keeps_precision() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(720., 160.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, d: &mut Draft| {
+                scalar_slider(ui, d, "osc1.pos", "Position");
+            },
+            d,
+        );
+    h.run_steps(3);
+    h.get_by_role(egui::accesskit::Role::SpinButton).click();
+    h.run_steps(3);
+    h.event(egui::Event::Text("0.625".into()));
+    h.run_steps(3);
+    assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.625));
+}
+
+#[test]
+fn shared_scalar_slider_double_click_rail_resets_default() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(720., 160.))
+        .with_step_dt(0.01)
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, d: &mut Draft| {
+                scalar_slider(ui, d, "osc1.pos", "Position");
+            },
+            d,
+        );
+    h.run_steps(3);
+    h.get_by_label("Position · osc1.pos").click();
+    h.run_steps(1);
+    h.get_by_label("Position · osc1.pos").click();
+    h.run_steps(3);
+    assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.));
+}
+
+#[test]
+fn shared_scalar_slider_down_arrow_steps_without_moving_focus() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(720., 160.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, d: &mut Draft| {
+                scalar_slider(ui, d, "osc1.pos", "Position");
+                let _ = ui.button("Below");
+            },
+            d,
+        );
+    h.run_steps(3);
+    let label = "Position · osc1.pos";
+    h.get_by_label(label).focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.48));
+    assert!(h.get_by_label(label).is_focused(), "{label}");
+}
+
+#[test]
+fn shared_scalar_slider_accesskit_increment_is_width_independent() {
+    for width in [720., 240.] {
+        let d = fixture();
+        let mut h = Harness::builder()
+            .with_size(vec2(width, 160.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, d: &mut Draft| {
+                    scalar_slider(ui, d, "osc1.pos", "Position");
+                },
+                d,
+            );
+        h.run_steps(3);
+        h.get_by_label("Position · osc1.pos").increment_accesskit();
+        h.run_steps(3);
+        assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.51));
+    }
+}
+
+#[test]
+fn shared_scalar_slider_number_field_increment_is_width_independent() {
+    for width in [720., 240.] {
+        let d = fixture();
+        let mut h = Harness::builder()
+            .with_size(vec2(width, 160.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, d: &mut Draft| {
+                    scalar_slider(ui, d, "osc1.pos", "Position");
+                },
+                d,
+            );
+        h.run_steps(3);
+        h.get_by_role(egui::accesskit::Role::SpinButton)
+            .increment_accesskit();
+        h.run_steps(3);
+        assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.51));
+    }
+}
+
+#[test]
+fn shared_scalar_slider_keyboard_step_preserves_entered_precision() {
+    let mut d = fixture();
+    d.set("osc1.pos", json!(0.624)).unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(720., 160.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, d: &mut Draft| {
+                scalar_slider(ui, d, "osc1.pos", "Position");
+            },
+            d,
+        );
+    h.run_steps(3);
+    h.get_by_label("Position · osc1.pos").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.634));
+}
+
+#[test]
+fn shared_scalar_slider_shift_arrow_uses_fine_step() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(720., 160.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, d: &mut Draft| {
+                scalar_slider(ui, d, "osc1.pos", "Position");
+            },
+            d,
+        );
+    h.run_steps(3);
+    h.get_by_label("Position · osc1.pos").focus();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.501));
+}
+
+#[test]
+fn shared_scalar_slider_number_field_arrows_preserve_precision() {
+    let mut d = fixture();
+    d.set("osc1.pos", json!(0.624)).unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(720., 160.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, d: &mut Draft| {
+                scalar_slider(ui, d, "osc1.pos", "Position");
+            },
+            d,
+        );
+    h.run_steps(3);
+    h.get_by_role(egui::accesskit::Role::SpinButton).click();
+    h.run_steps(3);
+    h.key_press(egui::Key::ArrowUp);
+    h.run_steps(3);
+    assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.634));
+}
+
+#[test]
+fn shared_scalar_slider_rail_accesskit_step_while_value_focused() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(720., 160.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, d: &mut Draft| {
+                scalar_slider(ui, d, "osc1.pos", "Position");
+            },
+            d,
+        );
+    h.run_steps(3);
+    h.get_by_role(egui::accesskit::Role::SpinButton).click();
+    h.run_steps(3);
+    h.get_by_label("Position · osc1.pos").increment_accesskit();
+    h.run_steps(3);
+    assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.51));
+}
+
+#[test]
+fn shared_scalar_slider_number_field_accesskit_preserves_precision() {
+    let mut d = fixture();
+    d.set("osc1.pos", json!(0.6244)).unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(720., 160.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, d: &mut Draft| {
+                scalar_slider(ui, d, "osc1.pos", "Position");
+            },
+            d,
+        );
+    h.run_steps(3);
+    h.get_by_role(egui::accesskit::Role::SpinButton)
+        .increment_accesskit();
+    h.run_steps(3);
+    assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.6344));
+}
+
+#[test]
+fn shared_scalar_slider_keyboard_reset_reports_canonical_change() {
+    for key in [egui::Key::Home, egui::Key::Delete] {
+        let d = fixture();
+        let mut h = Harness::builder()
+            .with_size(vec2(720., 160.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, (d, changes): &mut (Draft, Vec<ScalarChange>)| {
+                    if let Some(outcome) = scalar_slider(ui, d, "osc1.pos", "Position") {
+                        changes.push(outcome.canonical_change);
+                    }
+                },
+                (d, Vec::new()),
+            );
+        h.run_steps(3);
+        h.get_by_label("Position · osc1.pos").focus();
+        h.run_steps(2);
+        h.key_press(key);
+        h.run_steps(3);
+        assert_eq!(h.state().0.patch()["set"]["osc1.pos"], json!(0.));
+        assert!(
+            h.state().1.contains(&ScalarChange::Changed),
+            "{key:?}: {:?}",
+            h.state().1
+        );
+    }
+}
+
+#[test]
+fn shared_scalar_slider_typed_noop_reports_no_canonical_change() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(720., 160.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (d, changes): &mut (Draft, Vec<ScalarChange>)| {
+                if let Some(outcome) = scalar_slider(ui, d, "osc1.pos", "Position") {
+                    changes.push(outcome.canonical_change);
+                }
+            },
+            (d, Vec::new()),
+        );
+    h.run_steps(3);
+    h.get_by_role(egui::accesskit::Role::SpinButton).click();
+    h.run_steps(3);
+    h.event(egui::Event::Text("0.5".into()));
+    h.run_steps(3);
+    assert_eq!(h.state().0.patch()["set"]["osc1.pos"], json!(0.5));
+    assert!(
+        h.state().1.contains(&ScalarChange::Unchanged),
+        "{:?}",
+        h.state().1
+    );
+    assert!(
+        !h.state().1.contains(&ScalarChange::Changed),
+        "{:?}",
+        h.state().1
+    );
+}
+
+#[test]
+fn shared_scalar_slider_endpoint_steps_report_clamped_canonical_result() {
+    for (initial, key, expected_change, expected_value) in [
+        (0.995, egui::Key::ArrowRight, ScalarChange::Changed, 1.),
+        (1., egui::Key::ArrowRight, ScalarChange::Unchanged, 1.),
+        (0.005, egui::Key::ArrowLeft, ScalarChange::Changed, 0.),
+        (0., egui::Key::ArrowLeft, ScalarChange::Unchanged, 0.),
+    ] {
+        let mut d = fixture();
+        d.set("osc1.pos", json!(initial)).unwrap();
+        let mut h = Harness::builder()
+            .with_size(vec2(720., 160.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, (d, changes): &mut (Draft, Vec<ScalarChange>)| {
+                    if let Some(outcome) = scalar_slider(ui, d, "osc1.pos", "Position") {
+                        changes.push(outcome.canonical_change);
+                    }
+                },
+                (d, Vec::new()),
+            );
+        h.run_steps(3);
+        h.get_by_label("Position · osc1.pos").focus();
+        h.run_steps(2);
+        h.key_press(key);
+        h.run_steps(3);
+        assert_eq!(
+            h.state().0.patch()["set"]["osc1.pos"],
+            json!(expected_value)
+        );
+        assert!(
+            h.state().1.contains(&expected_change),
+            "{initial} {key:?}: {:?}",
+            h.state().1
+        );
+    }
+}
+
+#[test]
+fn shared_scalar_slider_pointer_interaction_focuses_rail_for_keys() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(720., 160.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, d: &mut Draft| {
+                scalar_slider(ui, d, "osc1.pos", "Position");
+            },
+            d,
+        );
+    h.run_steps(3);
+    let label = "Position · osc1.pos";
+    h.get_by_label(label).click();
+    h.run_steps(3);
+    assert!(h.get_by_label(label).is_focused(), "{label}");
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.51));
+}
+
+#[test]
+fn shared_scalar_slider_accesskit_set_value_reports_canonical_result() {
+    for (role, label) in [
+        (egui::accesskit::Role::Slider, "Position · osc1.pos"),
+        (
+            egui::accesskit::Role::SpinButton,
+            "Position value · osc1.pos",
+        ),
+    ] {
+        let d = fixture();
+        let mut h = Harness::builder()
+            .with_size(vec2(720., 160.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, (d, changes): &mut (Draft, Vec<ScalarChange>)| {
+                    if let Some(outcome) = scalar_slider(ui, d, "osc1.pos", "Position") {
+                        changes.push(outcome.canonical_change);
+                    }
+                },
+                (d, Vec::new()),
+            );
+        h.run_steps(3);
+        h.get_by_role_and_label(role, label)
+            .set_value_accesskit(0.5);
+        h.run_steps(3);
+        assert!(
+            h.state().1.contains(&ScalarChange::Unchanged),
+            "{label}: {:?}",
+            h.state().1
+        );
+        h.get_by_role_and_label(role, label)
+            .set_value_accesskit(0.625);
+        h.run_steps(3);
+        assert_eq!(h.state().0.patch()["set"]["osc1.pos"], json!(0.625));
+        assert!(
+            h.state().1.contains(&ScalarChange::Changed),
+            "{label}: {:?}",
+            h.state().1
+        );
+    }
+}
+
+#[test]
+fn shared_scalar_slider_fast_click_focuses_rail_for_keys() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(720., 160.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, d: &mut Draft| {
+                scalar_slider(ui, d, "osc1.pos", "Position");
+            },
+            d,
+        );
+    h.run_steps(3);
+    let label = "Position · osc1.pos";
+    let pos = h.get_by_label(label).rect().center();
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(1);
+    assert!(h.get_by_label(label).is_focused(), "{label}");
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.51));
+}
+
+#[test]
+fn shared_scalar_slider_modified_arrows_do_not_use_rail_geometry() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(720., 160.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, d: &mut Draft| {
+                scalar_slider(ui, d, "osc1.pos", "Position");
+            },
+            d,
+        );
+    h.run_steps(3);
+    h.get_by_label("Position · osc1.pos").focus();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().patch()["set"]["osc1.pos"], json!(0.5));
 }

@@ -4,6 +4,8 @@ use rizz_core::{DeviceId, TrackId};
 use rizz_dsp::forge::params::{Descriptor, RATE_PATTERNS, Taper, V1};
 use serde_json::{Value, json};
 pub mod analysis;
+pub mod control;
+pub mod editor;
 pub mod modulation;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -24,6 +26,85 @@ pub struct Preset {
     pub name: String,
     pub patch: Value,
     pub mappings: Vec<Mapping>,
+}
+
+impl Preset {
+    /// Expand a factory preset into the shared consumer representation.
+    /// The four Wobble/Bass performance mappings mirror the canonical
+    /// `Preset::with_macros` expansion controls.
+    pub fn from_factory(preset: &rizz_dsp::forge::presets::Preset) -> Result<Self, String> {
+        let mappings = if preset.has_macros() {
+            rizz_dsp::forge::presets::MACROS
+                .into_iter()
+                .zip(["lfo1.sync", "matrix.1.depth", "filter1.drive", "osc1.pos"])
+                .map(|(label, key)| Mapping {
+                    label: label.into(),
+                    key: key.into(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Ok(Self {
+            name: preset.name.into(),
+            patch: serde_json::from_str(&preset.patch_json()).map_err(|e| e.to_string())?,
+            mappings,
+        })
+    }
+
+    /// Case-insensitive token search across the preset name and canonical
+    /// factory metadata when the name belongs to the factory library. Every
+    /// whitespace-separated token must match at least one field. Factory
+    /// presets also accept `bank:`, `genre:` and `character:` scoped terms,
+    /// matching whole metadata words like the shared browser.
+    pub fn matches_query(&self, query: &str) -> bool {
+        let query = query.trim().to_lowercase();
+        if query.is_empty() {
+            return true;
+        }
+        fn push_lower(out: &mut String, text: &str) {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.extend(text.chars().flat_map(char::to_lowercase));
+        }
+        let mut haystack = String::new();
+        push_lower(&mut haystack, &self.name);
+        let factory = rizz_dsp::forge::presets::find(&self.name);
+        if let Some(factory) = factory {
+            push_lower(&mut haystack, factory.bank);
+            push_lower(&mut haystack, factory.genre);
+            push_lower(&mut haystack, factory.character);
+            for tag in factory.tags {
+                push_lower(&mut haystack, tag);
+            }
+        }
+        query.split_whitespace().all(|token| {
+            if let Some((field, term)) = token.split_once(':') {
+                let tagged = |text: &str| {
+                    text.split_whitespace()
+                        .any(|word| word.eq_ignore_ascii_case(term))
+                };
+                match field {
+                    "bank" => {
+                        return factory.is_some_and(|factory| {
+                            tagged(factory.bank)
+                                || factory
+                                    .tags
+                                    .first()
+                                    .is_some_and(|tag| tag.eq_ignore_ascii_case(term))
+                        });
+                    }
+                    "genre" => return factory.is_some_and(|factory| tagged(factory.genre)),
+                    "character" => {
+                        return factory.is_some_and(|factory| tagged(factory.character));
+                    }
+                    _ => {}
+                }
+            }
+            haystack.contains(token)
+        })
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -57,6 +138,7 @@ pub struct Draft {
     preset: Option<Preset>,
     last: Option<&'static str>,
     grit: Option<f64>,
+    edit_revision: u64,
 }
 
 pub const WOBBLE_RATES: &[&str] = &["1/4", "1/8", "1/8T", "1/16"];
@@ -123,10 +205,23 @@ impl Draft {
             preset: None,
             last: None,
             grit: None,
+            edit_revision: 0,
         })
     }
     pub fn target(&self) -> Target {
         self.target
+    }
+    /// Local draft mutation counter. Consumers can poll this once per frame
+    /// and rebind scalar-scoped snapshots only when it changes; it is not a
+    /// host document revision and does not replace SlotEditor validation.
+    pub fn edit_revision(&self) -> u64 {
+        self.edit_revision
+    }
+    fn bumped(&mut self) {
+        self.edit_revision = self.edit_revision.wrapping_add(1);
+    }
+    pub fn original(&self) -> &Value {
+        &self.original
     }
     pub fn dirty(&self) -> bool {
         self.grit.is_some() || self.preset.is_some() || self.current != self.original
@@ -136,7 +231,9 @@ impl Draft {
     }
     /// Keep the edited filter drive, even when the host cannot choose a Shaper.
     pub fn unlink_shaper(&mut self) {
-        self.grit = None;
+        if self.grit.take().is_some() {
+            self.bumped();
+        }
     }
     pub fn last_touched(&self) -> Option<&'static str> {
         self.last
@@ -160,6 +257,7 @@ impl Draft {
         self.preset = Some(preset.clone());
         self.grit = None;
         self.last = None;
+        self.bumped();
         Ok(())
     }
     pub fn cancel(&mut self) {
@@ -167,6 +265,7 @@ impl Draft {
         self.preset = None;
         self.grit = None;
         self.last = None;
+        self.bumped();
     }
     pub fn value(&self, key: &str) -> Option<Value> {
         let d = V1::get(key)?;
@@ -203,7 +302,11 @@ impl Draft {
         }
         self.set_plain(&mapping.key, plain)?;
         if mapping.key == "filter1.drive" && mapping.label == "Grit" {
-            self.grit = Some(plain / max);
+            let grit = plain / max;
+            if self.grit != Some(grit) {
+                self.grit = Some(grit);
+                self.bumped();
+            }
         }
         Ok(())
     }
@@ -219,6 +322,7 @@ impl Draft {
         next["set"]["lfo1.sync"] = json!(rate);
         modulation::check(&next)?;
         self.current = next;
+        self.bumped();
         Ok(())
     }
     /// Scalars use the v1 wire domain. Never coerce unknown controls to a default.
@@ -237,6 +341,7 @@ impl Draft {
         if V1::destination(key).is_some() {
             self.last = Some(d.key);
         }
+        self.bumped();
         Ok(())
     }
     pub fn request(&self) -> Option<Request> {

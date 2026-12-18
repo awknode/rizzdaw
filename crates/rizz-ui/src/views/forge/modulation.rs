@@ -1,6 +1,8 @@
 use super::*;
-use crate::vm::forge::modulation::{SOURCES, divisions};
-use rizz_dsp::forge::params::{DESCRIPTORS, DESTINATIONS};
+use crate::vm::forge::{
+    analysis::{LfoShape, RatePatternShape},
+    modulation::{RatePatternEdit, SOURCES, destinations, divisions},
+};
 use serde_json::Value;
 
 fn choice(ui: &mut Ui, owner: &str, label: &str, value: &mut Value, options: &[&str], help: &str) {
@@ -16,6 +18,46 @@ fn choice(ui: &mut Ui, owner: &str, label: &str, value: &mut Value, options: &[&
         })
         .response;
     describe(r, &format!("{owner} · {label}"), help);
+}
+
+fn pattern_strip(ui: &mut Ui, pattern: &RatePatternShape) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), 42.), egui::Sense::hover());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 6., theme::BG);
+    let total = pattern.total_ticks().max(1) as f32;
+    let mut x = rect.left();
+    for (i, step) in pattern.steps.iter().enumerate() {
+        let width = rect.width() * step.length_ticks as f32 / total;
+        let end = if i + 1 == pattern.steps.len() {
+            rect.right()
+        } else {
+            (x + width).min(rect.right())
+        };
+        let step_rect = egui::Rect::from_min_max(
+            pos2(x, rect.top() + 4.),
+            pos2(end.max(x + 1.), rect.bottom() - 4.),
+        );
+        let color = if i % 2 == 0 { AQUA } else { LILAC };
+        p.rect_filled(step_rect, 3., color.gamma_multiply(0.17));
+        p.rect_stroke(
+            step_rect,
+            3.,
+            Stroke::new(1., color.gamma_multiply(0.55)),
+            egui::StrokeKind::Inside,
+        );
+        if step_rect.width() >= 34. {
+            p.text(
+                step_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                &step.rate,
+                egui::FontId::proportional(11.),
+                theme::TEXT,
+            );
+        }
+        x = end;
+    }
+    response
 }
 
 impl Editor {
@@ -41,6 +83,56 @@ impl Editor {
             });
             let prefix = format!("lfo{}", self.lfo + 1);
             let key = |suffix: &str| format!("{prefix}.{suffix}");
+            if let Some(shape) = LfoShape::read(d, self.lfo + 1) {
+                if let Some(samples) = shape.waveform(256) {
+                    describe(
+                        plot(ui, &samples, 76., AQUA),
+                        &format!("{prefix} waveform preview"),
+                        "Canonical modulation waveform preview at 120 BPM, limited to eight cycles for fast rates.",
+                    );
+                } else if let Some(pattern) = RatePatternShape::read(d, self.lfo + 1) {
+                    let response = pattern_strip(ui, &pattern);
+                    let steps = pattern
+                        .steps
+                        .iter()
+                        .map(|step| format!("{} at {}", step.length, step.rate))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    describe(
+                        response,
+                        &format!("{prefix} rate pattern structure"),
+                        &format!(
+                            "Structural {} rate pattern with {} steps over {} ticks: {steps}.",
+                            pattern.mode_label(),
+                            pattern.steps.len(),
+                            pattern.total_ticks(),
+                        ),
+                    );
+                    ui.colored_label(
+                        theme::TEXT_DIM,
+                        format!(
+                            "{} phase  ·  {} steps  ·  {:.2} bars",
+                            pattern.mode_label(),
+                            pattern.steps.len(),
+                            pattern.total_ticks() as f32 / 3840.,
+                        ),
+                    );
+                } else {
+                    ui.colored_label(
+                        theme::TEXT_DIM,
+                        "Rate pattern active — fixed musical preview hidden",
+                    );
+                }
+                if shape.has_gate_motion()
+                    && let Some(gate) = shape.gate(128)
+                {
+                    describe(
+                        plot_positive(ui, &gate, 18., LILAC),
+                        &format!("{prefix} delay and fade preview"),
+                        "Canonical modulation activation depth, including delay and fade.",
+                    );
+                }
+            }
             ui.horizontal_wrapped(|ui| {
                 for (suffix, label) in [
                     ("shape", "Shape"),
@@ -86,6 +178,7 @@ impl Editor {
                     }
                 });
             }
+            source_feedback(ui, d, &prefix);
             let k = key("pattern");
             let len = d.patch()["set"][&k]["steps"].as_array().map_or(0, Vec::len);
             ui.push_id(&k, |ui| {
@@ -102,11 +195,9 @@ impl Editor {
     }
 
     fn pattern_editor(&mut self, ui: &mut Ui, d: &mut Draft, key: &str) {
-        let old = &d.patch()["set"][key];
-        let mut pattern = old.clone();
         let sync = format!("{}.sync", key.trim_end_matches(".pattern"));
         let help = |detail: &str| registry_help(&sync, detail);
-        if old.is_null() {
+        let Some(mut pattern) = d.rate_pattern(key) else {
             if describe(
                 ui.button("Start pattern"),
                 &format!("{key} · Start pattern"),
@@ -114,17 +205,14 @@ impl Editor {
             )
             .clicked()
             {
-                let steps: Vec<_> = ["1/4", "1/8", "1/8T", "1/16"]
-                    .iter()
-                    .map(|rate| json!({"length":"1/2","rate":rate}))
-                    .collect();
                 self.error = d
-                    .pattern(key, Some(json!({"mode":"reset","steps":steps})))
+                    .pattern(key, Some(RatePatternEdit::starter().into_value()))
                     .err();
             }
             return;
-        }
-        let mut continuous = pattern["mode"] == "continuous";
+        };
+        let original = pattern.clone();
+        let mut continuous = pattern.mode() == "continuous";
         if describe(
             ui.checkbox(&mut continuous, "Continuous phase"),
             &format!("{key} · Continuous phase"),
@@ -135,70 +223,91 @@ impl Editor {
         )
         .changed()
         {
-            pattern["mode"] = json!(if continuous { "continuous" } else { "reset" });
+            pattern.set_continuous(continuous);
         }
-        let mut rates = divisions().to_vec();
-        rates.push("hold");
-        if let Some(steps) = pattern["steps"].as_array_mut() {
-            let mut remove = None;
-            for (i, step) in steps.iter_mut().enumerate() {
-                ui.push_id(i, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        let owner = format!("{key} · Step {}", i + 1);
-                        choice(
-                            ui,
-                            &owner,
-                            "Length",
-                            &mut step["length"],
-                            divisions(),
-                            &help("Length sets the duration of this step."),
-                        );
-                        choice(
-                            ui,
-                            &owner,
-                            "Rate",
-                            &mut step["rate"],
-                            &rates,
-                            &help("Rate sets the beat division; hold freezes phase."),
-                        );
-                        if describe(
-                            ui.button("Remove"),
-                            &format!("{owner} · Remove"),
-                            &help("Remove this step. Removing the last step clears the pattern."),
-                        )
-                        .clicked()
-                        {
-                            remove = Some(i);
-                        }
-                    });
+        let rates: Vec<_> = RatePatternEdit::rates().collect();
+        let mut remove = None;
+        for i in 0..pattern.len() {
+            let Some(step) = pattern.step(i) else {
+                continue;
+            };
+            let old_length = step.length.to_owned();
+            let old_rate = step.rate.to_owned();
+            let mut length = json!(step.length);
+            let mut rate = json!(step.rate);
+            ui.push_id(i, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let owner = format!("{key} · Step {}", i + 1);
+                    choice(
+                        ui,
+                        &owner,
+                        "Length",
+                        &mut length,
+                        divisions(),
+                        &help("Length sets the duration of this step."),
+                    );
+                    choice(
+                        ui,
+                        &owner,
+                        "Rate",
+                        &mut rate,
+                        &rates,
+                        &help("Rate sets the beat division; hold freezes phase."),
+                    );
+                    if describe(
+                        ui.button("Remove"),
+                        &format!("{owner} · Remove"),
+                        &help("Remove this step. Removing the last step clears the pattern."),
+                    )
+                    .clicked()
+                    {
+                        remove = Some(i);
+                    }
                 });
+            });
+            if let Some(value) = length.as_str().filter(|value| *value != old_length)
+                && let Err(error) = pattern.set_step_length(i, value)
+            {
+                self.error = Some(error);
             }
-            if let Some(i) = remove {
-                steps.remove(i);
+            if let Some(value) = rate.as_str().filter(|value| *value != old_rate)
+                && let Err(error) = pattern.set_step_rate(i, value)
+            {
+                self.error = Some(error);
             }
-            if describe(
-                ui.add_enabled(steps.len() < 32, egui::Button::new("Add step")),
-                &format!("{key} · Add step"),
-                &help("Append a quarter-note step at eighth-note rate."),
+        }
+        let mut empty = pattern.is_empty();
+        if let Some(i) = remove {
+            match pattern.remove_step(i) {
+                Ok(became_empty) => empty = became_empty,
+                Err(error) => self.error = Some(error),
+            }
+        }
+        if describe(
+            ui.add_enabled(
+                pattern.len() < RatePatternEdit::MAX_STEPS,
+                egui::Button::new("Add step"),
+            ),
+            &format!("{key} · Add step"),
+            &help("Append a quarter-note step at eighth-note rate."),
+        )
+        .clicked()
+        {
+            self.error = pattern.add_step().err();
+        }
+        if empty
+            || describe(
+                ui.button("Clear pattern"),
+                &format!("{key} · Clear pattern"),
+                &help("Return to the oscillator's selected division."),
             )
             .clicked()
-            {
-                steps.push(json!({"length":"1/4","rate":"1/8"}));
-            }
-            if steps.is_empty()
-                || describe(
-                    ui.button("Clear pattern"),
-                    &format!("{key} · Clear pattern"),
-                    &help("Return to the oscillator's selected division."),
-                )
-                .clicked()
-            {
-                self.error = d.pattern(key, None).err();
-                return;
-            }
+        {
+            self.error = d.pattern(key, None).err();
+            return;
         }
-        if pattern != *old {
-            self.error = d.pattern(key, Some(pattern)).err();
+        if pattern != original {
+            self.error = d.pattern(key, Some(pattern.into_value())).err();
         }
     }
 
@@ -210,7 +319,10 @@ impl Editor {
                 }
             });
             let prefix = format!("env{}", self.env + 1);
+            let color = [AQUA, LILAC, theme::WARNING][self.env];
+            self.envelope_plot(ui, d, self.env + 1, 112., color);
             self.control(ui, d, &format!("{prefix}.retrigger"), "Retrigger");
+            source_feedback(ui, d, &prefix);
             for row in [
                 &[
                     ("attack", "Attack"),
@@ -234,7 +346,7 @@ impl Editor {
     }
 
     fn matrix(&mut self, ui: &mut Ui, d: &mut Draft) {
-        let dest: Vec<_> = DESCRIPTORS[..DESTINATIONS].iter().map(|d| d.key).collect();
+        let dest: Vec<_> = destinations().iter().map(|d| d.key).collect();
         let mut via = SOURCES.to_vec();
         via.push("None");
         for original in d.routes().to_vec() {
@@ -290,7 +402,7 @@ impl Editor {
                 self.error = d.route(slot, (!delete).then_some(route)).err();
             }
         }
-        if let Some(slot) = (1..=16).find(|&i| !d.routes().iter().any(|r| r["slot"] == i))
+        if let Some(slot) = d.first_free_route_slot()
             && describe(
                 ui.button("Add route"),
                 &format!("Matrix slot {slot} · Add route"),
@@ -301,12 +413,7 @@ impl Editor {
             )
             .clicked()
         {
-            self.error = d
-                .route(
-                    slot,
-                    Some(json!({"slot":slot,"source":"lfo1","dest":"filter1.cutoff","depth":0.})),
-                )
-                .err();
+            self.error = d.set_route_present(slot, true).err();
         }
     }
 }
