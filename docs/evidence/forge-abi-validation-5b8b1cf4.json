@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
   "tool": "release-engineering-forge-abi-validation",
-  "generated_utc": "2026-12-18T08:56:57Z",
-  "source_revision": "b4cd872ef7dc2a4b0b62de1fe4a18603f801a099",
-  "source_tree": "b6f7e900ff5f796f2e232d1321816a8581a41fc2",
-  "scope": "independent Linux ELF ABI and transferred-report semantic validation only; not Windows runtime or host compatibility evidence",
+  "generated_utc": "2026-12-18T09:14:47Z",
+  "source_revision": "5b8b1cf4eaf8c384899245ca4402e70e2e26ea91",
+  "source_tree": "8279bf095d2265c7bd2c90e571fb07179af03dd0",
+  "scope": "independent Linux ELF ABI and transferred-report semantic validation only; not Windows runtime, interactive host, display-scale, signing or RizzDAW release-gate evidence",
   "module": {
-    "bytes": 2919544,
-    "sha256": "413a6a877d6a3d6a3e1a0509e52b83246cd0946531ec82d7b309337298a109df"
+    "bytes": 2926576,
+    "sha256": "680eea646d757d4df3bf0d01d5c874e61af791069fe8bcebd1e8aefa3e4663fa"
   },
   "readelf": {
     "exports": [
@@ -28,47 +28,47 @@
   "negative_fixture": {
     "command": "cargo test --locked package_rejects_inexact_linux_dynamic_abi -- --nocapture",
     "exit_code": 0,
-    "result": "1 passed; 0 failed; 87 filtered out"
+    "result": "1 passed; 0 failed; 89 filtered out"
   },
   "parity_report": {
-    "bytes": 226346,
-    "sha256": "4834d786de73d9efe743e495fa74aa976d4ee10a940c48d253a74dbf4d2237df",
-    "source_commit": "b4cd872ef7dc2a4b0b62de1fe4a18603f801a099",
+    "bytes": 226366,
+    "sha256": "bd30f4857af9cf6fe1d7469116de5efbb7fe2ef8faaa183d55bd291bd73e2da2",
+    "source_commit": "5b8b1cf4eaf8c384899245ca4402e70e2e26ea91",
     "working_tree_dirty": false,
     "audio_comparison_count": 196,
     "performance_measurement_count": 33,
-    "runtime_fingerprint": "922cb4e7fcf35533"
+    "runtime_fingerprint": "7a964bd6303a82fd"
   },
   "host_rows_validating_exact_reproducible_binary": {
     "carla_discovery": {
       "status": "passed",
-      "validated_binary_len": 2919544,
-      "validated_binary_fnv1a64": "f46ab09f44156aff"
+      "validated_binary_len": 2926576,
+      "validated_binary_fnv1a64": "50d823a46f914602"
     },
     "carla_single_smoke": {
       "status": "passed",
-      "validated_binary_len": 2919544,
-      "validated_binary_fnv1a64": "f46ab09f44156aff"
+      "validated_binary_len": 2926576,
+      "validated_binary_fnv1a64": "50d823a46f914602"
     },
     "independent_external_host": {
       "status": "passed",
-      "validated_binary_len": 2919544,
-      "validated_binary_fnv1a64": "f46ab09f44156aff"
+      "validated_binary_len": 2926576,
+      "validated_binary_fnv1a64": "50d823a46f914602"
     },
     "pluginval": {
       "status": "passed",
-      "validated_binary_len": 2919544,
-      "validated_binary_fnv1a64": "f46ab09f44156aff"
+      "validated_binary_len": 2926576,
+      "validated_binary_fnv1a64": "50d823a46f914602"
     },
     "reaper_daw_smoke": {
       "status": "passed",
-      "validated_binary_len": 2919544,
-      "validated_binary_fnv1a64": "f46ab09f44156aff"
+      "validated_binary_len": 2926576,
+      "validated_binary_fnv1a64": "50d823a46f914602"
     },
     "steinberg_vst3_validator": {
       "status": "passed",
-      "validated_binary_len": 2919544,
-      "validated_binary_fnv1a64": "f46ab09f44156aff"
+      "validated_binary_len": 2926576,
+      "validated_binary_fnv1a64": "50d823a46f914602"
     }
   },
   "reaper_restoration": {
