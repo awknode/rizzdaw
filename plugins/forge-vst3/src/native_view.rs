@@ -171,7 +171,6 @@ mod x11 {
         unsafe extern "C" fn(Display, Xid, c_int, c_int, u32, u32, u32, c_ulong, c_ulong) -> Xid;
     type XMapWindow = unsafe extern "C" fn(Display, Xid) -> c_int;
     type XResizeWindow = unsafe extern "C" fn(Display, Xid, u32, u32) -> c_int;
-    type XFlush = unsafe extern "C" fn(Display) -> c_int;
     type XSync = unsafe extern "C" fn(Display, c_int) -> c_int;
     type XInternAtom = unsafe extern "C" fn(Display, *const c_char, c_int) -> Xid;
     type XChangeProperty =
@@ -227,7 +226,6 @@ mod x11 {
         create_simple_window: XCreateSimpleWindow,
         map_window: XMapWindow,
         resize_window: XResizeWindow,
-        flush: XFlush,
         sync: XSync,
         intern_atom: XInternAtom,
         change_property: XChangeProperty,
@@ -251,7 +249,6 @@ mod x11 {
                     .ok()?,
                 map_window: *library.get::<XMapWindow>(b"XMapWindow\0").ok()?,
                 resize_window: *library.get::<XResizeWindow>(b"XResizeWindow\0").ok()?,
-                flush: *library.get::<XFlush>(b"XFlush\0").ok()?,
                 sync: *library.get::<XSync>(b"XSync\0").ok()?,
                 intern_atom: *library.get::<XInternAtom>(b"XInternAtom\0").ok()?,
                 change_property: *library.get::<XChangeProperty>(b"XChangeProperty\0").ok()?,
@@ -512,7 +509,7 @@ mod x11 {
             if valid_size(width, height) {
                 unsafe {
                     (x.resize_window)(self.display, self.window, width, height);
-                    (x.flush)(self.display);
+                    (x.sync)(self.display, 0);
                 }
             }
         }
