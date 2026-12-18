@@ -1350,6 +1350,38 @@ fn queued_program_change_yields_to_newer_controller_structural_selection() {
 }
 
 #[test]
+fn duplicate_queue_only_program_selection_is_a_noop() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let ctrl = plugin.to_com_ptr::<IEditController>().unwrap();
+        let rain = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Rain Chain")
+            .unwrap();
+        assert_eq!(
+            ctrl.setParamNormalized(ID_PROGRAM_CHANGE, normalized_program(rain)),
+            kResultOk
+        );
+        assert_eq!(ctrl.setParamNormalized(ID_FILTER1_CUTOFF, 0.37), kResultOk);
+        let before = plugin.control.lock().unwrap().current_params.clone();
+        let sequence = plugin.structural.next_sequence();
+        assert!(
+            !plugin
+                .structural
+                .select_factory_program(rain, Some(sequence)),
+            "duplicate queue-only selection was treated as a new structural replacement"
+        );
+        let after = plugin.control.lock().unwrap().current_params.clone();
+        assert!(
+            Arc::ptr_eq(&before, &after),
+            "duplicate queue-only program selection replaced the active generation"
+        );
+        assert_eq!(ctrl.getParamNormalized(ID_FILTER1_CUTOFF), 0.37);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn genuine_forge_audio_note_on_tail_and_panic() {
     unsafe {
         let c = instance();

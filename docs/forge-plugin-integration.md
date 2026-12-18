@@ -142,7 +142,9 @@ canonical factory replacement off the audio callback through the same
 `GenerationExchange` used by controller selection and session restore. Newer
 structural requests supersede older unpublished preparations regardless of
 lock acquisition order; stale preparations cannot overwrite a newer completed
-selection. Queue-only program replacement is therefore eventual and block
+selection. A queue point for the already selected factory program is not a
+parameter value change and is a no-op; explicit controller reselection remains
+a reload. Queue-only program replacement is therefore eventual and block
 boundary ordered, not sample accurate. Scalar automation received before a
 replacement is published belongs to the outgoing generation and is not migrated;
 hosts requiring exact program-versus-automation ordering must use explicit

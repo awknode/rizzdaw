@@ -283,11 +283,22 @@ impl StructuralContext {
         recipe_state: RecipeStateClass,
         sequence: Option<u64>,
     ) -> bool {
+        let queue_only = sequence.is_some();
         let sequence = sequence.unwrap_or_else(|| self.next_sequence());
         let values = std::array::from_fn(|index| normalized(index, params[index]));
         let Ok(mut control) = self.control.lock() else {
             return false;
         };
+        if queue_only
+            && program_index_for_normalized(f64::from_bits(
+                control.current_params.values[PROGRAM].load(Relaxed),
+            )) == program_index_for_normalized(params[PROGRAM])
+        {
+            // A queue point for the already selected program is not a value
+            // change. Treat it as a no-op so host initial/duplicate playback
+            // cannot erase edits or retrigger a structural replacement.
+            return false;
+        }
         let was_dirty = control.dirty;
         self.exchange.reclaim_retired();
         match control.prepare_generation(&patch, values) {
