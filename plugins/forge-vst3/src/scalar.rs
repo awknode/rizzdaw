@@ -124,6 +124,21 @@ impl HeadlessScalarAdapter {
         self.change(Gesture::Step(units))
     }
 
+    pub(crate) fn change_plain(&mut self, plain: f64) -> tresult {
+        if !plain.is_finite() {
+            return kResultFalse;
+        }
+        self.change(Gesture::SetPlain(plain))
+    }
+
+    pub(crate) fn type_text(&mut self, text: &str) -> tresult {
+        self.change(Gesture::Type(text.into()))
+    }
+
+    pub(crate) fn reset(&mut self) -> tresult {
+        self.change(Gesture::Reset)
+    }
+
     fn finish(&mut self, cancel: bool, close: bool) -> tresult {
         let Some(mut gesture) = self.gesture.take() else {
             return kResultFalse;

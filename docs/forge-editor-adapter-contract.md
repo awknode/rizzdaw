@@ -244,8 +244,9 @@ visual embedding evidence.
 `plugins/forge-vst3/src/scalar.rs` is the consumer-owned production headless
 binding. It mirrors the seven host-backed scalar positions into a validated
 canonical draft, opens a real `ScalarTransaction`, applies canonical
-`Gesture::SetPosition`/`Gesture::Step` inputs through `ScalarControl`, and maps
-only resulting canonical normalized positions onto stable VST3 host IDs.
+`Gesture::SetPosition`, `SetPlain`, `Step`, `Reset` and `Type` inputs through
+`ScalarControl`, and maps only resulting canonical normalized positions onto
+stable VST3 host IDs.
 Cancellation is a shared transaction cancel followed by one explicit restored
 `performEdit` when the transaction restored a changed representation. Host
 revision supersession remains adapter-owned because host automation does not
@@ -282,7 +283,11 @@ Required cases:
 8. closing/detaching the view ends an open host gesture without writing either
    baseline or current value back over host automation;
 9. parent attach/resize/detach/reopen and UI-thread confinement are exercised
-   by the recording platform-view shim.
+   by the recording platform-view shim;
+10. plain/text/reset input uses canonical descriptor conversion (including log
+    cutoff conversion) without plugin-local taper math;
+11. component teardown closes an open scalar host gesture without cancellation
+    writeback before the component handler is dropped.
 
 Visual embedding acceptance remains separate: pointer/keyboard access, reverse
 and forward traversal, Enter activation, resize, clipping, focus and DPI in a

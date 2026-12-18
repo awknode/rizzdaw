@@ -88,6 +88,27 @@ impl EditorView {
         }
     }
 
+    pub(crate) fn change_plain_scalar(&self, plain: f64) -> tresult {
+        if self.ui_thread_error() {
+            return kResultFalse;
+        }
+        self.scalar.lock().unwrap().change_plain(plain)
+    }
+
+    pub(crate) fn type_scalar(&self, text: &str) -> tresult {
+        if self.ui_thread_error() {
+            return kResultFalse;
+        }
+        self.scalar.lock().unwrap().type_text(text)
+    }
+
+    pub(crate) fn reset_scalar(&self) -> tresult {
+        if self.ui_thread_error() {
+            return kResultFalse;
+        }
+        self.scalar.lock().unwrap().reset()
+    }
+
     pub(crate) fn change_osc1_pos(&self, value: f64) -> tresult {
         self.change_scalar(value)
     }

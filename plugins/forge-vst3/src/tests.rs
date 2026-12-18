@@ -320,6 +320,57 @@ fn editor_shim_all_stable_scalar_ids_have_balanced_commit_and_cancel_gestures() 
 }
 
 #[test]
+fn editor_shared_plain_and_type_inputs_use_canonical_log_conversion() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let index = param_index(ID_FILTER1_CUTOFF).unwrap();
+        let two_khz = DESCRIPTORS[index].normalize(2000.).unwrap();
+        let five_hundred = DESCRIPTORS[index].normalize(500.).unwrap();
+        let default = DESCRIPTORS[index]
+            .normalize(f64::from(DESCRIPTORS[index].default))
+            .unwrap();
+
+        assert_eq!(view.begin_scalar("filter1.cutoff"), kResultOk);
+        assert_eq!(view.type_scalar("2.0 kHz"), kResultOk);
+        assert_eq!(plugin.value(index), two_khz);
+        assert_eq!(view.commit_scalar(), kResultOk);
+
+        assert_eq!(view.begin_scalar("filter1.cutoff"), kResultOk);
+        assert_eq!(view.change_plain_scalar(500.), kResultOk);
+        assert_eq!(plugin.value(index), five_hundred);
+        assert_eq!(view.cancel_scalar(), kResultOk);
+        assert_eq!(plugin.value(index), two_khz);
+
+        assert_eq!(view.begin_scalar("filter1.cutoff"), kResultOk);
+        assert_eq!(view.reset_scalar(), kResultOk);
+        assert_eq!(plugin.value(index), default);
+        assert_eq!(view.commit_scalar(), kResultOk);
+
+        assert_eq!(
+            recorder.0.borrow().as_slice(),
+            [
+                (0, ID_FILTER1_CUTOFF, 0.),
+                (1, ID_FILTER1_CUTOFF, two_khz),
+                (2, ID_FILTER1_CUTOFF, 0.),
+                (0, ID_FILTER1_CUTOFF, 0.),
+                (1, ID_FILTER1_CUTOFF, five_hundred),
+                (1, ID_FILTER1_CUTOFF, two_khz),
+                (2, ID_FILTER1_CUTOFF, 0.),
+                (0, ID_FILTER1_CUTOFF, 0.),
+                (1, ID_FILTER1_CUTOFF, default),
+                (2, ID_FILTER1_CUTOFF, 0.),
+            ]
+        );
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn editor_teardown_closes_open_scalar_gesture_without_writeback() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
