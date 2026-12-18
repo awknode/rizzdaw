@@ -456,6 +456,22 @@ fn lfo_preview_preserves_integer_step_count() {
 }
 
 #[test]
+fn fast_lfo_preview_avoids_temporal_aliasing() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    d.set("lfo1.sync", json!("1/64T")).unwrap();
+    let samples = analysis::LfoShape::read(&d, 1)
+        .unwrap()
+        .samples(256)
+        .unwrap();
+    let peaks = (1..samples.len() - 1)
+        .filter(|&i| {
+            samples[i] > 0.9 && samples[i] > samples[i - 1] && samples[i] >= samples[i + 1]
+        })
+        .count();
+    assert_eq!(peaks, 8);
+}
+
+#[test]
 fn live_route_feedback_uses_current_patch_and_depth_override() {
     let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
     d.route(

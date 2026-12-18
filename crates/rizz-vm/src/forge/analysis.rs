@@ -123,6 +123,7 @@ pub struct LfoShape {
 
 impl LfoShape {
     const PREVIEW_BARS: f64 = 2.;
+    const MAX_PREVIEW_CYCLES: f64 = 8.;
     const TICKS_PER_BAR: f64 = 4. * 960.;
 
     pub fn read(d: &Draft, n: usize) -> Option<Self> {
@@ -185,14 +186,18 @@ impl LfoShape {
         })
     }
 
-    /// Two bars at 120 BPM through the canonical LFO. A structural rate pattern
-    /// changes phase in ways this fixed musical preview does not own, so it is
-    /// hidden rather than approximated.
+    /// Up to two bars at 120 BPM through the canonical LFO, shortened to eight
+    /// cycles for fast rates so the plotted shape is not aliased. A structural
+    /// rate pattern changes phase in ways this fixed musical preview does not
+    /// own, so it is hidden rather than approximated.
     pub fn samples(&self, points: usize) -> Option<Vec<f32>> {
         if self.pattern_active || points < 2 {
             return None;
         }
-        let span = Self::PREVIEW_BARS * Self::TICKS_PER_BAR;
+        let period = self.params.rate.period_ticks(120.);
+        let fine = self.params.fine.clamp(0.5, 2.);
+        let span = (Self::MAX_PREVIEW_CYCLES * period / fine)
+            .min(Self::PREVIEW_BARS * Self::TICKS_PER_BAR);
         Some(
             (0..points)
                 .map(|i| {

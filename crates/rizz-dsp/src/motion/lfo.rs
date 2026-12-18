@@ -68,6 +68,30 @@ pub trait Modulator {
 }
 pub struct Lfo;
 
+impl Rate {
+    /// Musical period in 960-PPQ ticks at `bpm`, using the same clamps as the
+    /// canonical modulator. Pure calculation; no render state.
+    pub fn period_ticks(self, bpm: f64) -> f64 {
+        let bpm = normalized_bpm(bpm);
+        let seconds_per_tick = 60.0 / (bpm * 960.0);
+        match self {
+            Rate::FreeHz(hz) => {
+                let hz = clamp_finite(hz, 1.0, 0.01, 40.0);
+                1.0 / (hz * seconds_per_tick)
+            }
+            Rate::Sync(division) => division.ticks() as f64,
+        }
+    }
+}
+
+fn normalized_bpm(bpm: f64) -> f64 {
+    if bpm.is_finite() && bpm > 0.0 {
+        bpm.clamp(20.0, 999.0)
+    } else {
+        120.0
+    }
+}
+
 const BARS_TICKS: f64 = 4.0 * 960.0;
 const STREAM_HOLD: u64 = 1;
 const STREAM_SMOOTH: u64 = 2;
@@ -78,25 +102,14 @@ impl Modulator for Lfo {
             return 0.0;
         }
         let fine = clamp_finite(params.fine, 1.0, 0.5, 2.0);
-        let bpm = if time.bpm.is_finite() && time.bpm > 0.0 {
-            time.bpm.clamp(20.0, 999.0)
-        } else {
-            120.0
-        };
+        let bpm = normalized_bpm(time.bpm);
         let phase_offset = clamp_finite(params.phase_deg, 0.0, 0.0, 360.0) / 360.0;
         let anchor = match params.origin {
             Origin::Transport => 0.0,
             Origin::Note => time.seed.note_tick as f64,
             Origin::Free => time.voice_start as f64,
         };
-        let seconds_per_tick = 60.0 / (bpm * 960.0);
-        let period = match params.rate {
-            Rate::Sync(division) => division.ticks() as f64,
-            Rate::FreeHz(hz) => {
-                let hz = clamp_finite(hz, 1.0, 0.01, 40.0);
-                1.0 / (hz * seconds_per_tick)
-            }
-        };
+        let period = params.rate.period_ticks(bpm);
 
         let (cycle, frac) = if let Some(pattern) = time.pattern {
             let fraction = if pattern.fraction.is_finite() {
