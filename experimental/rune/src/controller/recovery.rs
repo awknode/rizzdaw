@@ -15,21 +15,27 @@ use super::{Controller, project};
 
 // Include the exact original filename: Save As and Save Copy preserve the UUID.
 // Strip just our own strictly parsed suffix when checkpointing a recovered file.
-fn generation(path: &Path, id: ProjectId) -> Option<(PathBuf, u128)> {
+fn checkpoint_parts(path: &Path) -> Option<(PathBuf, ProjectId, u128)> {
     if path.extension()? != "rizz" {
         return None;
     }
     let stem = Path::new(path.file_stem()?);
     let mut fields = stem.extension()?.to_str()?.split('_');
-    if fields.next()? != "rune" || fields.next()?.parse::<ProjectId>().ok()? != id {
+    if fields.next()? != "rune" {
         return None;
     }
+    let id = fields.next()?.parse::<ProjectId>().ok()?;
     let time = fields.next()?.parse().ok()?;
     fields.next()?.parse::<ProjectId>().ok()?;
     if fields.next().is_some() {
         return None;
     }
-    Some((path.with_file_name(stem.file_stem()?), time))
+    Some((path.with_file_name(stem.file_stem()?), id, time))
+}
+
+fn generation(path: &Path, id: ProjectId) -> Option<(PathBuf, u128)> {
+    let (owner, actual, time) = checkpoint_parts(path)?;
+    (actual == id).then_some((owner, time))
 }
 
 fn timestamp() -> u128 {
@@ -67,16 +73,79 @@ fn discover(source: &Path, original: &Document, before: u128) -> Result<Option<P
             found.push((time, path));
         }
     }
+    Ok(newest_edit(found, original).map(|(_, path)| path))
+}
+
+fn newest_edit(mut found: Vec<(u128, PathBuf)>, original: &Document) -> Option<(u128, PathBuf)> {
     found.sort_unstable();
     // Ignore torn, unsupported or misnamed containers, not all earlier generations.
-    for (_, path) in found.into_iter().rev() {
+    for (time, path) in found.into_iter().rev() {
         if let Ok(loaded) = project::read_preserving(&path)
-            && loaded.document.meta().id == id
+            && loaded.document.meta().id == original.meta().id
         {
-            return Ok((loaded.document.as_ref() != original).then_some(path));
+            return (loaded.document.as_ref() != original).then_some((time, path));
         }
     }
-    Ok(None)
+    None
+}
+
+/// Welcome fallback for the bounded list of recent project paths. Run on a
+/// worker, never in the view or audio callback. Return an offer only; open it
+/// through the normal guarded recovery transition. Do not promote its origin.
+pub fn recent_candidate(sources: &[PathBuf]) -> Option<PathBuf> {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let before = timestamp();
+    let mut projects = BTreeMap::new();
+    let mut dirs = BTreeSet::new();
+    for source in sources {
+        if let Some(dir) = source.parent()
+            && let Ok(meta) = fs::symlink_metadata(source)
+            && meta.is_file()
+            && let Ok(modified) = meta.modified()
+            && checkpoint_parts(source).is_none()
+        {
+            dirs.insert(dir);
+            projects.insert(source, (modified, Vec::new()));
+        }
+    }
+    // Enumerate each directory once. Do not decode projects with no plausible
+    // checkpoint or use directory order as a proxy for generation time.
+    for dir in dirs {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if let Some((owner, id, time)) = checkpoint_parts(&path)
+                && time > 0
+                && time <= before
+                && let Some((modified, found)) = projects.get_mut(&owner)
+                && entry.file_type().is_ok_and(|kind| kind.is_file())
+                && entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .is_ok_and(|m| m >= *modified)
+            {
+                found.push((id, time, path));
+            }
+        }
+    }
+    projects
+        .into_iter()
+        .filter_map(|(source, (_, found))| {
+            if found.is_empty() {
+                return None;
+            }
+            let original = project::read_preserving(source).ok()?.document;
+            let matching = found
+                .into_iter()
+                .filter_map(|(id, time, path)| (id == original.meta().id).then_some((time, path)))
+                .collect();
+            newest_edit(matching, &original)
+        })
+        .max()
+        .map(|(_, path)| path)
 }
 
 type Scan = JoinHandle<Result<Option<PathBuf>>>;
@@ -275,6 +344,57 @@ mod tests {
         settle(&mut reopened, &ctl)?;
         assert!(reopened.candidate().is_none());
         assert!(offer.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn recent_offer_is_the_newest_verified_edit_not_the_first_directory_entry() -> Result<()> {
+        let a = Folder::new()?;
+        let b = Folder::new()?;
+        let source = Controller::create(&a.0.join("Mix.v1.rizz"))?;
+        let other = Controller::create(&b.0.join("Mix.v1.rizz"))?;
+        let original = fs::read(&source)?;
+        let mut ctl = Controller::open(&source, true)?;
+        let id = ctl.project().meta().id;
+        let mut state = Recovery::default();
+        settle(&mut state, &ctl)?;
+        ctl.set_tempo(150.)?;
+        assert!(state.snapshot(&ctl)?);
+        settle(&mut state, &ctl)?;
+        let old = recent_candidate(std::slice::from_ref(&source)).unwrap();
+        let mut second = Controller::open(&other, true)?;
+        let mut second_state = Recovery::default();
+        settle(&mut second_state, &second)?;
+        second.set_tempo(165.)?;
+        assert!(second_state.snapshot(&second)?);
+        settle(&mut second_state, &second)?;
+        state.last_time = state.last_time.max(second_state.last_time);
+        ctl.set_tempo(177.)?;
+        assert!(state.snapshot(&ctl)?);
+        settle(&mut state, &ctl)?;
+        let latest = discover(&source, &project::load(&source)?.document, u128::MAX)?.unwrap();
+        assert_ne!(old, latest);
+        let saved = fs::read(&latest)?;
+        fs::write(destination(&source, id, state.last_time + 1), b"torn")?;
+        fs::copy(&other, destination(&source, id, state.last_time + 2))?;
+        fs::copy(&latest, destination(&source, id, u128::MAX))?;
+        fs::create_dir(destination(&source, id, state.last_time + 3))?;
+        fs::copy(&latest, a.0.join("Mix.v1.rizz.rune_invalid.rizz"))?;
+        fs::copy(
+            &latest,
+            destination(&a.0.join("No.rizz"), id, state.last_time + 4),
+        )?;
+        for entries in [[source.clone(), other.clone()], [other, source.clone()]] {
+            let offer = recent_candidate(&entries).unwrap();
+            assert_eq!(offer, latest);
+            assert_eq!(project::load(&offer)?.document.tempo().get(), 177.);
+        }
+        assert_eq!(fs::read(&latest)?, saved);
+        assert_eq!(fs::read(&source)?, original);
+        // A later valid checkpoint equal to the saved document suppresses
+        // earlier edits; never resurrect a reverted take.
+        fs::copy(&source, destination(&source, id, state.last_time + 5))?;
+        assert_eq!(recent_candidate(&[source]), None);
         Ok(())
     }
 
