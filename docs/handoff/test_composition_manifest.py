@@ -333,6 +333,10 @@ def main():
             "--location-successor 3333333333333333333333333333333333333333 4444444444444444444444444444444444444444 "
             "--device-memory 8c81d2f61dd578a7e347b38b52664d3bb24aef40 41f681394f801e9611ebe3bd5e0b8f47f876b5d1"
         )
+        valid["composition"]["conflict_resolutions"].extend([
+            {"path": "experimental/rune/src/studio/session.rs", "resolution": "manual union of audio-memory and template-location regression test blocks", "evidence": "integrator exact conflict review"},
+            {"path": "experimental/rune/src/studio/settings.rs", "resolution": "single merged test module retaining audio-memory and zoom tests", "evidence": "integrator exact conflict review"},
+        ])
         result, report = run(valid, tmp, "accepted-device-memory", [
             "--expected-template-location-input", "3333333333333333333333333333333333333333",
             "--expected-template-location-tree", "4444444444444444444444444444444444444444",
@@ -402,6 +406,17 @@ def main():
         failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
         expect("missing-welcome-conflict-rejected", result.returncode == 1 and "welcome-manual-conflict-resolution" in failed, result.stdout + result.stderr)
 
+
+        valid = valid_manifest()
+        result, report = run(valid, tmp, "missing-audio-conflicts", [
+            "--expected-template-location-input", "3333333333333333333333333333333333333333",
+            "--expected-template-location-tree", "4444444444444444444444444444444444444444",
+            "--expected-device-memory-input", "5555555555555555555555555555555555555555",
+            "--expected-device-memory-tree", "6666666666666666666666666666666666666666",
+        ])
+        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+        expect("missing-audio-conflicts-rejected", result.returncode == 1 and "audio-manual-conflict-resolutions" in failed, result.stdout + result.stderr)
+
         valid = valid_manifest()
         result, report = run(valid, tmp, "stale-usability-pin", ["--expected-usability-input", "3333333333333333333333333333333333333333"])
         failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
@@ -413,7 +428,7 @@ def main():
         expect("substituted-artifact-sha-rejected", result.returncode == 1 and "artifact-sha256-match" in failed, result.stdout + result.stderr)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("composition-manifest fixtures: 36 passed")
+    print("composition-manifest fixtures: 37 passed")
     return 0
 
 

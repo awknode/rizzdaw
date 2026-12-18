@@ -349,10 +349,15 @@ def main():
         for row in conflicts
     )
     ok &= add(checks, "conflict-resolutions", conflict_ok, "every conflicting path has resolution and review evidence")
+    conflict_paths = {row.get("path") for row in conflicts if isinstance(row, dict)} if isinstance(conflicts, list) else set()
     if args.expected_template_location_input:
-        conflict_paths = {row.get("path") for row in conflicts if isinstance(row, dict)} if isinstance(conflicts, list) else set()
         ok &= add(checks, "welcome-manual-conflict-resolution", "experimental/rune/src/studio/welcome.rs" in conflict_paths,
                   "composition explicitly records the independent manual welcome.rs resolution retaining both R4 recovery helpers and template wrap_notice")
+    if args.expected_device_memory_input:
+        required = {"experimental/rune/src/studio/session.rs", "experimental/rune/src/studio/settings.rs"}
+        missing = sorted(required - conflict_paths)
+        ok &= add(checks, "audio-manual-conflict-resolutions", not missing,
+                  "composition explicitly records manual audio/zoom/template test-merge resolutions" if not missing else "missing manual audio conflict-resolution rows: " + ", ".join(missing))
     extras = composition.get("extra_files")
     extras_ok = isinstance(extras, list) and all(
         isinstance(row, dict) and nonblank(row.get("path")) and nonblank(row.get("source")) and nonblank(row.get("reason"))
