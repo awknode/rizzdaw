@@ -486,6 +486,115 @@ fn osc1_position_control_uses_canonical_wire_and_plain_values() {
 }
 
 #[test]
+fn scalar_input_feel_uses_canonical_fine_ratio_and_drag_travel() {
+    assert_eq!(control::FINE_STEP_RATIO, 0.1);
+    assert_eq!(control::KNOB_DRAG_SPAN_POINTS, 180.);
+    assert_eq!(control::knob_position_delta(45., -10., false), Some(0.25));
+    assert_eq!(control::knob_position_delta(10., -90., false), Some(0.5));
+    let fine = control::knob_position_delta(0., -18., true).unwrap();
+    assert!((fine - 0.01).abs() < 1e-12);
+    assert_eq!(control::knob_position_delta(f32::NAN, 0., false), None);
+
+    let d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let continuous = control::ScalarControl::bind(&d, "osc1.pos").unwrap();
+    let control::Gesture::Step(delta) = continuous.step_gesture(2., true) else {
+        panic!("step gesture");
+    };
+    assert!((delta - 0.2).abs() < 1e-12);
+    let discrete = control::ScalarControl::bind(&d, "osc1.unison").unwrap();
+    assert_eq!(discrete.step_gesture(2., true), control::Gesture::Step(2.));
+
+    let mut d = d;
+    let mut tx = control::ScalarTransaction::begin(&d, "osc1.pos").unwrap();
+    assert_eq!(tx.baseline(), &json!(0.));
+    assert_eq!(tx.baseline_normalized(), 0.);
+    tx.change(&mut d, control::Gesture::SetPosition(0.625))
+        .unwrap();
+    assert_eq!(tx.baseline_normalized(), 0.);
+    assert_eq!(tx.control().normalized(), 0.625);
+}
+
+#[test]
+fn control_sections_cover_deep_navigation_in_canonical_order() {
+    use control::ControlSection;
+    assert_eq!(ControlSection::ALL.len(), 17);
+    assert_eq!(ControlSection::Voice.title(), "Voice");
+    assert_eq!(
+        ControlSection::Voice.accessibility_caption(),
+        "Voice and routing"
+    );
+    assert_eq!(ControlSection::Steps4.title(), "Steps 4");
+    assert_eq!(
+        ControlSection::Steps4.accessibility_caption(),
+        "LFO 4 steps"
+    );
+    assert_eq!(ControlSection::Macros.title(), "Macros");
+    assert_eq!(
+        ControlSection::Macros.accessibility_caption(),
+        "Performance macros"
+    );
+
+    let counts = [
+        (ControlSection::Voice, 6),
+        (ControlSection::Oscillator1, 11),
+        (ControlSection::Oscillator2, 11),
+        (ControlSection::Filter1, 7),
+        (ControlSection::Filter2, 7),
+        (ControlSection::Envelope1, 8),
+        (ControlSection::Envelope2, 8),
+        (ControlSection::Envelope3, 8),
+        (ControlSection::Lfo1, 12),
+        (ControlSection::Lfo2, 12),
+        (ControlSection::Lfo3, 12),
+        (ControlSection::Lfo4, 12),
+        (ControlSection::Steps1, 64),
+        (ControlSection::Steps2, 64),
+        (ControlSection::Steps3, 64),
+        (ControlSection::Steps4, 64),
+        (ControlSection::Macros, 8),
+    ];
+    for (section, count) in counts {
+        assert_eq!(section.controls().count(), count, "{}", section.title());
+    }
+
+    assert_eq!(
+        ControlSection::Voice
+            .controls()
+            .map(|d| d.key)
+            .collect::<Vec<_>>(),
+        [
+            "glide.time",
+            "mode",
+            "polyphony",
+            "routing",
+            "glide.trigger",
+            "glide.type"
+        ]
+    );
+    assert_eq!(
+        control::control_section("lfo1.rate"),
+        Some(ControlSection::Lfo1)
+    );
+    assert_eq!(
+        control::control_section("lfo1.step.32.glide"),
+        Some(ControlSection::Steps1)
+    );
+    assert_eq!(control::control_section("matrix.1.depth"), None);
+    assert_eq!(control::control_section("unknown.key"), None);
+
+    let matrix = rizz_dsp::forge::params::DESCRIPTORS
+        .iter()
+        .filter(|d| d.key.starts_with("matrix."))
+        .count();
+    let grouped = rizz_dsp::forge::params::DESCRIPTORS
+        .iter()
+        .filter(|d| control::control_section(d.key).is_some())
+        .count();
+    assert_eq!(matrix, 16);
+    assert_eq!(grouped + matrix, rizz_dsp::forge::params::DESCRIPTORS.len());
+}
+
+#[test]
 fn scalar_control_preserves_discrete_types_and_entry_text() {
     let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
     let unison = control::ScalarControl::bind(&d, "osc1.unison").unwrap();
