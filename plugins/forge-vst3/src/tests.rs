@@ -3135,6 +3135,55 @@ fn build_profile() -> &'static str {
     }
 }
 
+fn parity_report_file_name_for_profile(profile: &str) -> &'static str {
+    if profile == "release" {
+        "forge-parity-report.json"
+    } else {
+        "forge-parity-report-debug.json"
+    }
+}
+
+#[test]
+fn parity_report_paths_are_profile_scoped() {
+    assert_eq!(
+        parity_report_file_name_for_profile("release"),
+        "forge-parity-report.json"
+    );
+    assert_eq!(
+        parity_report_file_name_for_profile("debug"),
+        "forge-parity-report-debug.json"
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn linux_module_source(
+    target: &std::path::Path,
+    profile: &str,
+    override_module: Option<&std::ffi::OsStr>,
+) -> std::path::PathBuf {
+    override_module
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| target.join(profile).join("libforge_vst3.so"))
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_module_source_preserves_default_and_explicit_override() {
+    let target = std::path::Path::new("/target");
+    assert_eq!(
+        linux_module_source(target, "release", None),
+        target.join("release/libforge_vst3.so")
+    );
+    assert_eq!(
+        linux_module_source(
+            target,
+            "release",
+            Some(std::ffi::OsStr::new("/exact/reproducible/libforge_vst3.so")),
+        ),
+        std::path::PathBuf::from("/exact/reproducible/libforge_vst3.so")
+    );
+}
+
 #[cfg(target_os = "linux")]
 fn stage_linux_bundle() -> std::path::PathBuf {
     let manifest = env!("CARGO_MANIFEST_DIR");
@@ -3162,7 +3211,17 @@ fn stage_linux_bundle() -> std::path::PathBuf {
         std::process::id(),
         COPY_INDEX.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    std::fs::copy(target.join(profile).join("libforge_vst3.so"), &temporary).unwrap();
+    let source = linux_module_source(
+        &target,
+        profile,
+        std::env::var_os("FORGE_VST3_LINUX_MODULE").as_deref(),
+    );
+    assert!(
+        source.is_file(),
+        "Linux module input does not exist: {}",
+        source.display()
+    );
+    std::fs::copy(&source, &temporary).unwrap();
     std::fs::rename(&temporary, &binary).unwrap();
     binary
 }
@@ -4561,12 +4620,18 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         }
     })];
     performance_measurements.extend(factory_preset_polyphony_measurements());
+    let linux_module_override = std::env::var_os("FORGE_VST3_LINUX_MODULE").is_some();
     let report = serde_json::json!({
         "schema_version": 1,
         "status": "initial_m1_evidence_incomplete_m3",
         "source_commit": source_commit,
         "working_tree_dirty": dirty,
         "plugin_version": env!("CARGO_PKG_VERSION"),
+        "linux_host_module_input": {
+            "override_environment_variable": "FORGE_VST3_LINUX_MODULE",
+            "override_configured": linux_module_override,
+            "source": if linux_module_override { "caller_supplied" } else { "cargo_build_artifact" }
+        },
         "forge_runtime": {
             "implementation": "canonical rizz-dsp/rizz-engine path dependencies; no copied DSP",
             "revision": git_text(&["rev-parse", "HEAD"]),
@@ -4677,7 +4742,7 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         }
     });
     let path = current_target_dir()
-        .join("forge-parity-report.json")
+        .join(parity_report_file_name_for_profile(build_profile()))
         .to_string_lossy()
         .into_owned();
     std::fs::write(&path, serde_json::to_string_pretty(&report).unwrap()).unwrap();

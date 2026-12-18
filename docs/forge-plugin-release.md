@@ -30,13 +30,19 @@ From the integrated repository checkout:
 ```sh
 cd plugins/forge-vst3
 
-# Linux release evidence and report
-FORGE_PLUGINVAL=/path/to/pluginval \
+# Build the exact reproducible Linux module first.
+./scripts/reproducible-build.sh /tmp/forge-release/libforge_vst3.so
+
+# Generate release evidence while executing external hosts against that exact
+# distributable module instead of the normal cargo-built artifact. Debug full
+# suites write forge-parity-report-debug.json and must not overwrite this file.
+FORGE_VST3_LINUX_MODULE=/tmp/forge-release/libforge_vst3.so \
+  FORGE_PLUGINVAL=/path/to/pluginval \
   cargo test --locked --release machine_readable_parity_report -- --nocapture
 
-# Package the exact release module and the report just written.
+# Package the exact reproducible module and the report just written.
 python3 package.py \
-  --linux target/release/libforge_vst3.so \
+  --linux /tmp/forge-release/libforge_vst3.so \
   --parity-report target/forge-parity-report.json
 ```
 
