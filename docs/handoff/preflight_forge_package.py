@@ -111,6 +111,7 @@ def main():
     parser.add_argument("--package-module-outside-root", action="store_true", help="package a copy of the module outside the plugin root so its logical provenance is <caller-supplied>")
     parser.add_argument("--stage-parity-report-target", action="store_true", help="stage the parity report at target/forge-parity-report.json during packaging, restoring any pre-existing file afterward")
     parser.add_argument("--sender-provenance-inputs", action="store_true", help="compatibility alias for --package-module-outside-root plus --stage-parity-report-target")
+    parser.add_argument("--require-moduleinfo", action="store_true", help="require canonical moduleinfo metadata in package acceptance checks")
     parser.add_argument("--work-dir", type=Path, help="temporary parent directory; default is system temp")
     args = parser.parse_args()
 
@@ -322,7 +323,7 @@ def main():
                 package_report = tmp_path / "forge-package-report.json"
                 matrix = primary / "plugins" / "forge-vst3" / "fixtures" / "portable-state" / "matrix.json"
                 fixture_root = matrix.parent
-                package_check = run([
+                package_check_command = [
                     sys.executable,
                     "-B",
                     str(SCRIPT_DIR / "check_forge_package.py"),
@@ -334,9 +335,11 @@ def main():
                     str(fixture_root),
                     "--expected-source-revision",
                     args.expected_source_revision,
-                    "--json",
-                    str(package_report),
-                ], SCRIPT_DIR, timeout=60)
+                ]
+                if args.require_moduleinfo:
+                    package_check_command.append("--require-moduleinfo")
+                package_check_command.extend(["--json", str(package_report)])
+                package_check = run(package_check_command, SCRIPT_DIR, timeout=60)
                 commands.append(package_check)
                 checks["package_matrix_exit_zero"] = package_check["exit_code"] == 0
                 if package_report.is_file():
@@ -388,6 +391,7 @@ def main():
             "compare_worktree": str(secondary) if secondary else None,
             "validation_report": report_metadata or None,
             "package_input_mode": package_input_mode,
+            "require_moduleinfo": args.require_moduleinfo,
             "commands": [strip_private(command) for command in commands],
             "modules": modules,
             "artifacts": artifacts,

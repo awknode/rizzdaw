@@ -112,7 +112,7 @@ def moduleinfo_schema_consistent(document):
     )
 
 
-def validate_zip(zip_path, expected_revision, checks):
+def validate_zip(zip_path, expected_revision, checks, require_moduleinfo=False):
     ok = True
     if not zip_path or not zip_path.is_file():
         return add(checks, "forge-package-zip-readable", False, f"ZIP is not a file: {zip_path}")
@@ -177,9 +177,9 @@ def validate_zip(zip_path, expected_revision, checks):
                   "module rows declare supported platforms, portable bundle paths, sizes and hashes")
         ok &= add(checks, "forge-module-payloads-match", module_payloads_ok,
                   "archived module payload bytes match manifest hashes and sizes")
-        moduleinfo_required = manifest.get("format_version") == 2 or "module_info" in manifest
+        moduleinfo_required = require_moduleinfo or "module_info" in manifest
         moduleinfo_ok = True
-        moduleinfo_detail = "moduleinfo metadata is not required for format-v1 packages"
+        moduleinfo_detail = "moduleinfo metadata is optional unless declared or explicitly required"
         if moduleinfo_required:
             row = manifest.get("module_info") if isinstance(manifest.get("module_info"), dict) else {}
             moduleinfo_file = row.get("file")
@@ -314,6 +314,7 @@ def main():
     parser.add_argument("--matrix", type=Path, help="portable-state matrix.json")
     parser.add_argument("--fixture-root", type=Path, help="portable-state fixture root containing states/")
     parser.add_argument("--expected-source-revision", required=True)
+    parser.add_argument("--require-moduleinfo", action="store_true", help="require canonical format-v2 moduleinfo metadata even if the manifest omits module_info")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
     if not HEX40.fullmatch(args.expected_source_revision):
@@ -331,7 +332,7 @@ def main():
     checks = []
     ok = True
     if args.zip:
-        ok &= validate_zip(args.zip, args.expected_source_revision, checks)
+        ok &= validate_zip(args.zip, args.expected_source_revision, checks, require_moduleinfo=args.require_moduleinfo)
     if args.matrix:
         ok &= validate_matrix(args.matrix, args.fixture_root, checks)
     report = {

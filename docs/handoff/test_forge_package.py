@@ -75,6 +75,8 @@ def make_zip(path, mutate=None):
         }},
         "validation": {"status": "not_supplied"},
     }
+    if mutate == "legacy-v2":
+        manifest["format_version"] = 2
     moduleinfo_payload = None
     if mutate in {"valid-v2", "missing-moduleinfo-member", "moduleinfo-hash-mismatch", "moduleinfo-schema-mismatch"}:
         document = moduleinfo_document()
@@ -183,6 +185,13 @@ def main():
         make_zip(bad_moduleinfo_schema, "moduleinfo-schema-mismatch")
         expect("moduleinfo-schema-mismatch-rejected", status(validate_zip(bad_moduleinfo_schema), "forge-moduleinfo-binding") == "failed")
 
+        legacy_v2 = tmp / "legacy-v2.zip"
+        make_zip(legacy_v2, "legacy-v2")
+        expect("legacy-format-v2-moduleinfo-optional", all(row["status"] == "passed" for row in validate_zip(legacy_v2)))
+        required_checks = []
+        module.validate_zip(legacy_v2, REV, required_checks, require_moduleinfo=True)
+        expect("required-moduleinfo-absence-rejected", status(required_checks, "forge-moduleinfo-binding") == "failed")
+
         wrong = tmp / "wrong-platform.zip"
         make_zip(wrong, "wrong-platform-row")
         expect("wrong-platform-module-rejected", status(validate_zip(wrong), "forge-module-manifest-rows") == "failed")
@@ -238,7 +247,7 @@ def main():
             capture_output=True,
         )
         expect("json-input-overwrite-refused", result.returncode == 2 and good_zip.read_bytes() == before)
-    print("forge-package fixtures: 16 passed")
+    print("forge-package fixtures: 18 passed")
     return 0
 
 
