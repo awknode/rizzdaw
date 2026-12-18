@@ -1249,9 +1249,34 @@
     }
   ],
   "forge_vst3_distribution": {
-    "current_target_revision": "91208f7cc8cb61a497e84324df1949c083e311cd",
-    "current_target_tree": "5c0575cfa4d43adf26510b903eb1805b5dcd7bdf",
+    "current_target_revision": "5cb84e7c4700f134530845d1c78f6e1335d4c847",
+    "current_target_tree": "558464856f0378a89ac349c516a0d09c81af2d83",
     "evidence": [
+      {
+        "label": "RE independent Forge 5cb84e7c ABI/package/editor-evidence validation",
+        "path": "docs/evidence/forge-abi-validation-5cb84e7c.json",
+        "type": "local"
+      },
+      {
+        "label": "Forge 5cb84e7c exact reproducible package preflight",
+        "path": "docs/evidence/forge-preflight-automation-5cb84e7c.json",
+        "type": "local"
+      },
+      {
+        "label": "Forge 5cb84e7c moduleinfo package matrix",
+        "path": "docs/evidence/forge-package-check-5cb84e7c-automated.json",
+        "type": "local"
+      },
+      {
+        "label": "Forge 5cb84e7c coordination target",
+        "type": "reported",
+        "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7851896661"
+      },
+      {
+        "label": "RE Forge 5cb84e7c scoped validation receipt",
+        "type": "reported",
+        "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7852189280"
+      },
       {
         "label": "RE independent Forge 46686f7f ABI/package validation",
         "path": "docs/evidence/forge-abi-validation-46686f7f.json",
@@ -1484,6 +1509,11 @@
             "label": "native Windows MSVC native-view pass at superseded pin 52c21a12; exact 1c23da52 Windows validation remains pending",
             "type": "reported",
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7831571220"
+          },
+          {
+            "label": "native Windows MSVC validation at exact 084d5dba; production Rust is unchanged through 5cb84e7c, so evidence is reusable only for production behavior, while interactive/high-DPI/full-DAW scopes remain open",
+            "type": "reported",
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7850126224"
           }
         ],
         "gate_type": "existing_gate",
@@ -1508,6 +1538,11 @@
             "label": "plugin Linux canonical moduleinfo packaging, Interface-tree and exact-external-module evidence at 1c23da52; design acceptance pending Kyle",
             "type": "reported",
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7839461198"
+          },
+          {
+            "label": "RE 5cb84e7c exact-report validation: 196/196 audio comparisons and exact-external-module host rows",
+            "type": "reported",
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7852189280"
           }
         ],
         "gate_type": "existing_gate",
@@ -1532,6 +1567,11 @@
             "label": "plugin Linux canonical moduleinfo packaging, Interface-tree and exact-external-module evidence at 1c23da52; design acceptance pending Kyle",
             "type": "reported",
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7839461198"
+          },
+          {
+            "label": "RE 5cb84e7c exact packaged REAPER validation: 107/107 including exact/legacy state and manual Rain Chain recovery",
+            "type": "reported",
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7852189280"
           }
         ],
         "gate_type": "recommendation",
@@ -1590,6 +1630,11 @@
             "label": "plugin Linux canonical moduleinfo packaging, Interface-tree and exact-external-module evidence at 1c23da52; design acceptance pending Kyle",
             "type": "reported",
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7839461198"
+          },
+          {
+            "label": "RE 5cb84e7c scoped Linux package/ABI/host-row validation; Carla wheel evidence methodology valid but not independently re-executed",
+            "type": "reported",
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7852189280"
           }
         ],
         "gate_type": "recommendation",
