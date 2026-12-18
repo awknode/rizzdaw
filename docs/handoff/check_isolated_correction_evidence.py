@@ -25,8 +25,12 @@ PROFILES = {
             "unplug_during_playback_visible_loss": {"witness"},
             "replug_recovery_or_retry": {"witness"},
             "settings_retry_restores_without_restart": {"observed_output"},
+            "explicit_null_project_transition_preserved": {"witness"},
+            "unflushed_output_memory_project_transition": {"witness"},
+            "settings_reflects_remembered_output": {"witness"},
+            "retry_output_targets_remembered_device": {"observed_output"},
         },
-        "effects": ("apply_persists_device_identity", "boot_remembered_default_null_order", "fallback_warning_retry", "no_audio_thread_io"),
+        "effects": ("apply_persists_device_identity", "boot_remembered_default_null_order", "fallback_warning_retry", "no_audio_thread_io", "project_transition_preserves_audio_intent", "settings_retry_targets_memory"),
     },
     "help-f12": {
         "rows": {

@@ -12,7 +12,9 @@
     "apply_persists_device_identity": "<how Apply persists device id/name in the layout or approved profile store>",
     "boot_remembered_default_null_order": "<how startup resolves remembered output, then system default, then null>",
     "fallback_warning_retry": "<how missing output produces visible null/offline warning and Settings retry>",
-    "no_audio_thread_io": "<why persistence/fallback performs no I/O, locks, allocation or panic path on the audio thread>"
+    "no_audio_thread_io": "<why persistence/fallback performs no I/O, locks, allocation or panic path on the audio thread>",
+    "project_transition_preserves_audio_intent": "<how open/create project transitions preserve explicit null mode and unflushed live audio memory>",
+    "settings_retry_targets_memory": "<how Settings initializes from active/remembered output and Retry targets the remembered device rather than destructive System default>"
   },
   "tests": [
     {"name": "<exact regression/unit test name>", "status": "passed", "evidence": "<command/result evidence>"}
@@ -24,6 +26,10 @@
     "no_output_null_warning_retry": {"status": "passed", "evidence": "<no usable endpoint/null driver evidence>", "warning_visible": true, "retry_visible": true},
     "unplug_during_playback_visible_loss": {"status": "passed", "evidence": "<physical unplug during playback evidence>", "witness": "<loss banner/status/capture/log witness>"},
     "replug_recovery_or_retry": {"status": "passed", "evidence": "<physical replug evidence>", "witness": "<reconnect/retry witness>"},
-    "settings_retry_restores_without_restart": {"status": "passed", "evidence": "<Settings retry evidence>", "observed_output": "<actual restored endpoint>"}
+    "settings_retry_restores_without_restart": {"status": "passed", "evidence": "<Settings retry evidence>", "observed_output": "<actual restored endpoint>"},
+    "explicit_null_project_transition_preserved": {"status": "passed", "evidence": "<explicit silent driver remains silent across project open/create>", "witness": "<capture/log witness>"},
+    "unflushed_output_memory_project_transition": {"status": "passed", "evidence": "<newly applied output memory survives project open/create before debounced flush>", "witness": "<capture/log witness>"},
+    "settings_reflects_remembered_output": {"status": "passed", "evidence": "<Settings opens/refreshes showing the active/remembered device, rate and buffer>", "witness": "<capture/log witness>"},
+    "retry_output_targets_remembered_device": {"status": "passed", "evidence": "<Retry output retries the remembered device rather than destructive System default>", "observed_output": "<actual retried/restored endpoint>"}
   }
 }

@@ -1901,7 +1901,7 @@
     "candidate_source_revision": null,
     "candidate_stage": "publication-hold-final-combined-rc4-pending",
     "candidate_tree": null,
-    "generated_utc": "2026-12-18T17:41:58Z",
+    "generated_utc": "2026-12-18T17:43:48Z",
     "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
     "publication_hold": "active \u2014 no publication, tag or release until final combined RC4 source/tree/ZIP, exact artifact verification, exact R4/successor native runtime acceptance, composition manifest, visual/hardware gates and owner authorization are complete",
     "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
@@ -3441,10 +3441,15 @@
           "label": "RE device-memory 8c81d2f evidence-shape preflight result",
           "path": "docs/evidence/091-audio-device-memory-8c81-preflight.json",
           "type": "local"
+        },
+        {
+          "label": "Windows QA 8c81d2f product-intent failure receipt",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7848513526"
         }
       ],
       "id": "post-r2-audio-default-input",
-      "include_decision": "Required owner-directed post-R2 input at corrected pin 443e20fd; supersedes 3e601ccd after fallback warning spacing correction. Device-memory successor 8c81d2f61dd578a7e347b38b52664d3bb24aef40 / tree 41f681394f801e9611ebe3bd5e0b8f47f876b5d1 exists over it and passes RE evidence-shape/source-identity preflight, but is not accepted: physical evidence is still missing fresh-profile default, no-output null/retry, unplug visible-loss, replug recovery/retry and Settings retry restoration rows. Exact conflict resolution, composition manifest and evidence reuse/invalidation remain pending.",
+      "include_decision": "Required owner-directed post-R2 input at corrected pin 443e20fd; supersedes 3e601ccd after fallback warning spacing correction. Device-memory successor 8c81d2f61dd578a7e347b38b52664d3bb24aef40 / tree 41f681394f801e9611ebe3bd5e0b8f47f876b5d1 exists over it and passes portable compile plus exact identity/base preflight, but is rejected pending respin. Independent Windows QA and RE source inspection confirm project open/create can clobber explicit null mode and unflushed live audio memory, while Settings/Retry output is not seeded from remembered output and can destructively apply System default. Hardware rows for fresh default, remembered non-default restart, unplug/replug and retry restoration also remain unverified. Exact conflict resolution, composition manifest and evidence reuse/invalidation remain pending.",
       "owner": "Windows integrator / owner",
       "status": "in_progress",
       "title": "Post-R2 silent-boot audio default correction"

@@ -20,6 +20,10 @@ DEVICE_ROWS = {
     "unplug_during_playback_visible_loss": {"witness": "capture"},
     "replug_recovery_or_retry": {"witness": "capture"},
     "settings_retry_restores_without_restart": {"observed_output": "endpoint"},
+    "explicit_null_project_transition_preserved": {"witness": "capture"},
+    "unflushed_output_memory_project_transition": {"witness": "capture"},
+    "settings_reflects_remembered_output": {"witness": "capture"},
+    "retry_output_targets_remembered_device": {"observed_output": "endpoint"},
 }
 HELP_ROWS = {
     "help_menu_scale_100_no_overlap": {"measured_gap_px": 8},
@@ -30,7 +34,7 @@ HELP_ROWS = {
     "mouse_menu_activation_regression": {"witness": "capture"},
 }
 EFFECTS = {
-    "device-recovery": ("apply_persists_device_identity", "boot_remembered_default_null_order", "fallback_warning_retry", "no_audio_thread_io"),
+    "device-recovery": ("apply_persists_device_identity", "boot_remembered_default_null_order", "fallback_warning_retry", "no_audio_thread_io", "project_transition_preserves_audio_intent", "settings_retry_targets_memory"),
     "help-f12": ("shortcut_hint_spacing", "menu_activation_preserved", "diagnostics_overlay_preserved"),
 }
 ROWS = {"device-recovery": DEVICE_ROWS, "help-f12": HELP_ROWS}

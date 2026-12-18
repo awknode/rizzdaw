@@ -37,8 +37,8 @@
     },
     {
       "code": "source-effect-evidence",
-      "detail": "all declared source effects are substantively accounted for",
-      "status": "passed"
+      "detail": "missing source-effect evidence: project_transition_preserves_audio_intent, settings_retry_targets_memory",
+      "status": "failed"
     },
     {
       "code": "test-evidence",
@@ -47,14 +47,14 @@
     },
     {
       "code": "physical-matrix-complete",
-      "detail": "missing physical rows: fresh_profile_boot_default, no_output_null_warning_retry, replug_recovery_or_retry, settings_retry_restores_without_restart, unplug_during_playback_visible_loss",
+      "detail": "missing physical rows: explicit_null_project_transition_preserved, fresh_profile_boot_default, no_output_null_warning_retry, replug_recovery_or_retry, retry_output_targets_remembered_device, settings_reflects_remembered_output, settings_retry_restores_without_restart, unflushed_output_memory_project_transition, unplug_during_playback_visible_loss",
       "status": "failed"
     }
   ],
-  "failed_count": 1,
-  "generated_utc": "2026-12-18T17:38:36Z",
+  "failed_count": 2,
+  "generated_utc": "2026-12-18T17:43:32Z",
   "ok": false,
-  "passed_count": 9,
+  "passed_count": 8,
   "profile": "device-recovery",
   "schema_version": 1,
   "tool": "check_isolated_correction_evidence"
