@@ -11,7 +11,7 @@ Publication remains on HOLD. This file is the Release Engineering invocation con
 - matching source checkout at `<FINAL_COMMIT>`: `<SOURCE_ROOT>`
 - Windows integrator composition manifest: `<COMPOSITION_MANIFEST>`
 - accepted usability input: `f92979da49343cd9c739439d4b2fa7e89d178b4a` unless owner explicitly accepts a later successor
-- explicitly accepted template-location input: `<TEMPLATE_LOCATION_INPUT>`; retain `dbef78e2648715077db70e86d5e25525b2e9f67b` until owner disposition
+- explicitly accepted template-location input/tree: `<TEMPLATE_LOCATION_INPUT>` / `<TEMPLATE_LOCATION_TREE>`; retain `dbef78e2648715077db70e86d5e25525b2e9f67b` until owner disposition
 - revision-scoped inventories: `<ROOT_INVENTORY>`, `<RUNE_INVENTORY>`, `<GIT_SOURCE_REVIEW>`
 - released 0.9.0 CLI: `<OLD_CLI>` and upgrade fixture `<UPGRADE_PROJECT>`
 - packaging variant, expected `release` unless integrator/owner declares otherwise
@@ -41,6 +41,7 @@ python3 -B docs/handoff/check_composition_manifest.py \
   --expect-artifact-bytes <FINAL_ZIP_BYTES> \
   --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a \
   --expected-template-location-input <TEMPLATE_LOCATION_INPUT> \
+  --expected-template-location-tree <TEMPLATE_LOCATION_TREE> \
   --json <OUT>/composition-manifest.json
 
 python3 -B docs/handoff/check_composition_source.py \
@@ -52,10 +53,11 @@ python3 -B docs/handoff/check_composition_source.py \
 
 python3 -B <CHECK_091_OVERLAY_PY> \
   <FINAL_COMMIT> <FINAL_TREE> --r4-inputs \
+  --location-successor <TEMPLATE_LOCATION_INPUT> <TEMPLATE_LOCATION_TREE> \
   > <OUT>/overlay-witness.json
 ```
 
-`<CHECK_091_OVERLAY_PY>` must be exact `c7baa239fa360b807dc373ed06c2337f4d397d56` `docs/handoff/check_091_overlay.py` content. The witness must report all six R4 input ancestors true and zero mismatches.
+`<CHECK_091_OVERLAY_PY>` must be exact `459c0d22cc60a8197f99c2b5efbe66991731b4a8` `docs/handoff/check_091_overlay.py` content. Historical `c7baa239` does not cover the location-successor effect. The witness must report all six R4 input ancestors true and zero mismatches.
 
 ## 3. Raw archive and deterministic repack
 
@@ -67,7 +69,7 @@ sha256sum <FINAL_ZIP> <OUT>/repack.zip
 cmp <FINAL_ZIP> <OUT>/repack.zip
 ```
 
-Acceptance requires byte-for-byte equality. `scripts/zip_package.py` must be the exact source-controlled producer revision recorded in the composition manifest; do not use manual `Compress-Archive`.
+Acceptance requires byte-for-byte equality. `scripts/zip_package.py` must be the exact source-controlled producer revision recorded in the composition manifest; do not use manual `Compress-Archive`. RE's exact R4 probe found Python's host-dependent ZIP `create_system` metadata is the sole Linux/Windows repack difference; see `docs/evidence/091-r4-repack-portability-probe.json` and integrator-owned hardening request `docs/changes/CR-draft-zip-portable-repack.md`. Do not waive final `cmp`; either run producer/repack on matching supported hosts or apply the reviewed portability hardening before cross-host comparison.
 
 ## 4. Exact artifact transfer evidence
 
@@ -111,6 +113,7 @@ python3 -B docs/handoff/verify_release_candidate.py \
   --composition-manifest <COMPOSITION_MANIFEST> \
   --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a \
   --expected-template-location-input <TEMPLATE_LOCATION_INPUT> \
+  --expected-template-location-tree <TEMPLATE_LOCATION_TREE> \
   --require-complete
 ```
 

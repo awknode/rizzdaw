@@ -86,6 +86,199 @@ def function_region(source, marker):
     return source[start:]
 
 
+
+
+def mask_rust(source):
+    """Mask comments and string/character literals while preserving offsets."""
+    chars = list(source)
+    i = 0
+    block_depth = 0
+    while i < len(chars):
+        if block_depth:
+            if source.startswith("/*", i):
+                block_depth += 1
+                chars[i] = chars[i + 1] = " "
+                i += 2
+                continue
+            if source.startswith("*/", i):
+                block_depth -= 1
+                chars[i] = chars[i + 1] = " "
+                i += 2
+                continue
+            if chars[i] != "\n":
+                chars[i] = " "
+            i += 1
+            continue
+        if source.startswith("//", i):
+            end = source.find("\n", i)
+            end = len(source) if end < 0 else end
+            for pos in range(i, end):
+                chars[pos] = " "
+            i = end
+            continue
+        if source.startswith("/*", i):
+            block_depth = 1
+            chars[i] = chars[i + 1] = " "
+            i += 2
+            continue
+        if chars[i] in ('"', "'"):
+            quote = chars[i]
+            chars[i] = " "
+            i += 1
+            while i < len(chars):
+                current = chars[i]
+                chars[i] = " " if current != "\n" else "\n"
+                if current == "\\":
+                    i += 1
+                    if i < len(chars) and chars[i] != "\n":
+                        chars[i] = " "
+                elif current == quote:
+                    i += 1
+                    break
+                i += 1
+            continue
+        i += 1
+    return "".join(chars)
+
+
+def matching_delimiter(masked, opening, left, right):
+    depth = 0
+    for pos in range(opening, len(masked)):
+        if masked[pos] == left:
+            depth += 1
+        elif masked[pos] == right:
+            depth -= 1
+            if depth == 0:
+                return pos
+    return -1
+
+
+def brace_span(masked, open_pos):
+    close = matching_delimiter(masked, open_pos, "{", "}")
+    return (open_pos, close) if close >= 0 else None
+
+
+def containing_if_new(masked, position, region_start, region_end):
+    for match in re.finditer(r"\bif\s+new\b", masked[region_start:region_end]):
+        start = region_start + match.start()
+        open_pos = masked.find("{", region_start + match.end(), region_end)
+        if open_pos < 0:
+            continue
+        span = brace_span(masked, open_pos)
+        if span and span[0] < position < span[1]:
+            return span
+    return None
+
+
+def nested_function_position(masked, position, region_start):
+    for index, match in enumerate(re.finditer(r"\bfn\s+[A-Za-z_][A-Za-z0-9_]*", masked[region_start:position])):
+        if index == 0:
+            continue
+        open_pos = masked.find("{", region_start + match.end(), position)
+        if open_pos < 0:
+            continue
+        span = brace_span(masked, open_pos)
+        if span and span[0] < position < span[1]:
+            return True
+    return False
+
+
+def destination_is_project_home(masked, source, argument, before):
+    arg = " ".join(argument.strip().lstrip("&").split())
+    direct_forms = ("crate::projects_dir()", "projects_dir()")
+    if arg in direct_forms or re.fullmatch(r"dialog_directory\s*\(\s*new\s*,.+\)", arg, re.DOTALL):
+        return True
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:\.as_path\(\))?", arg):
+        name = arg.split(".", 1)[0]
+        pattern = re.compile(r"\blet\s+(?:mut\s+)?" + re.escape(name) + r"\s*=\s*([^;]+);", re.DOTALL)
+        for match in pattern.finditer(masked[:before]):
+            expression = " ".join(match.group(1).split())
+            if "dialog_directory(new" in expression.replace(" ", "") or "crate::projects_dir()" in expression or "projects_dir()" in expression:
+                return True
+    _ = source
+    return False
+
+
+def analyze_new_home_precreation(session):
+    """Conservative executable-path validation for the New-project correction."""
+    region = function_region(session, "pub fn save_dialog")
+    if not region:
+        return False, "save_dialog is missing"
+    region_start = session.find(region)
+    region_end = region_start + len(region)
+    masked_all = mask_rust(session)
+    masked = masked_all[region_start:region_end]
+    options_pos = masked.find("let options")
+    chooser_pos = masked.find("tx.save_file")
+    if options_pos < 0 or chooser_pos < 0:
+        return False, "save_dialog chooser construction is not recognizable"
+    occurrences = [region_start + match.start() for match in re.finditer(r"\bcreate_dir_all\s*\(", masked)]
+    executable = []
+    rejected = []
+    for absolute in occurrences:
+        local = absolute - region_start
+        if nested_function_position(masked, local, 0):
+            rejected.append((absolute, "nested non-executed function"))
+            continue
+        executable.append(absolute)
+    if not executable:
+        return False, "no executable create_dir_all call in save_dialog"
+    valid = False
+    reasons = []
+    for absolute in executable:
+        local = absolute - region_start
+        if local >= options_pos:
+            reasons.append("creation occurs after chooser options construction")
+            continue
+        open_paren = masked.find("(", local)
+        close_paren = matching_delimiter(masked, open_paren, "(", ")")
+        if open_paren < 0 or close_paren < 0:
+            reasons.append("create_dir_all invocation is malformed")
+            continue
+        absolute_open = region_start + open_paren
+        absolute_close = region_start + close_paren
+        argument = session[absolute_open + 1:absolute_close]
+        if not destination_is_project_home(masked_all, session, argument, absolute):
+            reasons.append("creation destination is not the New-project home/dialog directory")
+            continue
+        if not containing_if_new(masked, local, 0, len(masked)):
+            reasons.append("creation is not guarded by the New-only execution path")
+            continue
+        prefix = masked[max(0, local - 160):local]
+        err_match = list(re.finditer(r"\bif\s+let\s+Err\s*\(", prefix))
+        if not err_match:
+            reasons.append("creation error is not handled with if let Err")
+            continue
+        branch_open = masked.find("{", close_paren)
+        if branch_open < 0:
+            reasons.append("creation error branch is missing")
+            continue
+        branch_span = brace_span(masked, branch_open)
+        if not branch_span:
+            reasons.append("creation error branch is unterminated")
+            continue
+        branch = masked[branch_span[0]:branch_span[1]]
+        notice_match = re.search(r"\b(?:s\.)?notice\s*=", branch)
+        return_match = re.search(r"\breturn\s*;", branch)
+        if not notice_match or not return_match or notice_match.start() > return_match.start():
+            reasons.append("creation error branch lacks visible notice followed by early return")
+            continue
+        valid = True
+    if not valid:
+        return False, "; ".join(reasons) if reasons else "no valid precreation call"
+    unguarded = [absolute for absolute in executable
+                 if not containing_if_new(masked, absolute - region_start, 0, len(masked))]
+    if unguarded:
+        return False, "Save As path also executes project-home creation"
+    dialog = function_region(session, "fn dialog_directory")
+    dialog_masked = mask_rust(dialog)
+    save_as_shape = ("session_parent" in dialog and "crate::projects_dir" in dialog
+                     and re.search(r"\bif\s+new\b", dialog_masked) is not None)
+    if not save_as_shape:
+        return False, "dialog_directory no longer preserves the New/Save As destination split"
+    return True, "New-only project-home creation occurs before chooser options, handles Err visibly and returns early while Save As destination rules remain separate"
+
+
 def substantive(value):
     return isinstance(value, str) and bool(value.strip()) and "<" not in value
 
@@ -149,9 +342,9 @@ def main():
             ok &= add(checks, "in-place-test-retained", test_enabled,
                       f"#[test] immediately precedes {REQUIRED_TEST}")
             production_session = session.split("#[cfg(test)]", 1)[0]
-            precreation_ok = "create_dir_all" in production_session and "projects_dir" in production_session
+            precreation_ok, precreation_detail = analyze_new_home_precreation(production_session)
             ok &= add(checks, "new-project-home-precreation-source-effect", precreation_ok,
-                      "production session source contains a project-home creation mechanism; physical rows below prove the New-only behavior and failure handling")
+                      precreation_detail + "; physical rows below still prove runtime behavior")
     else:
         ok &= add(checks, "successor-tree-matches-git", False, "successor revision/tree shape is invalid")
         ok &= add(checks, "base-tree-matches-git", False, "base tree cannot be validated without a valid successor identity")

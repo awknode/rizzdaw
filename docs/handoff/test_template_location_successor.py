@@ -51,6 +51,54 @@ def make_successor(tmp):
     return worktree, revision, tree
 
 
+def commit_variant(worktree, name, insertion):
+    git(worktree, "reset", "--hard", BASE)
+    path = worktree / "experimental/rune/src/studio/session.rs"
+    source = path.read_text(encoding="utf-8")
+    marker = "pub fn save_dialog(s: &mut Studio, tx: &mut Tx, new: bool) {\n    super::link::before_chooser(s);"
+    if insertion == "after-chooser":
+        tail = "    });\n}\n\n/// Save As in service"
+        payload = """    });
+    if new {
+        if let Err(error) = std::fs::create_dir_all(crate::projects_dir()) {
+            s.notice = format!("Could not prepare project home: {error}");
+            return;
+        }
+    }
+}
+
+/// Save As in service"""
+        if tail not in source:
+            raise AssertionError("save_dialog tail missing")
+        source = source.replace(tail, payload, 1)
+    else:
+        valid = """if new {
+        if let Err(error) = std::fs::create_dir_all(crate::projects_dir()) {
+            s.notice = format!("Could not prepare project home: {error}");
+            return;
+        }
+    }"""
+        variants = {
+            "comment-only": "// create_dir_all",
+            "nested-unused": 'fn unused() { let _ = std::fs::create_dir_all("unrelated"); }',
+            "wrong-destination": valid.replace("crate::projects_dir()", 'crate::projects_dir().join("unrelated")'),
+            "ignored-error": "if new {\n        let _ = std::fs::create_dir_all(crate::projects_dir());\n    }",
+            "missing-visible-error": valid.replace('            s.notice = format!("Could not prepare project home: {error}");\n', ""),
+            "missing-early-return": valid.replace("            return;\n", ""),
+            "unguarded-save-as": valid.replace("if new {\n        ", "", 1).replace("\n    }", "", 1),
+            "variable-project-home": valid.replace("std::fs::create_dir_all(crate::projects_dir())", "std::fs::create_dir_all(&project_home)").replace("if new {", "let project_home = crate::projects_dir();\n    if new {", 1),
+        }
+        if marker not in source:
+            raise AssertionError("save_dialog marker missing")
+        source = source.replace(marker, marker + "\n    " + variants[insertion], 1)
+    path.write_text(source, encoding="utf-8")
+    git(worktree, "add", "experimental/rune/src/studio/session.rs")
+    git(worktree, "commit", "-m", f"fixture {insertion}")
+    revision = git(worktree, "rev-parse", "HEAD").stdout.strip()
+    tree = git(worktree, "rev-parse", "HEAD^{tree}").stdout.strip()
+    return revision, tree
+
+
 def evidence(revision, tree):
     return {
         "schema_version": 1,
@@ -112,12 +160,22 @@ def main():
         result, report = run(invalid, tmp, "wrong-base-pin")
         failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
         expect("wrong-base-pin-rejected", result.returncode == 1 and "retained-base-pin" in failed, result.stdout + result.stderr)
+
+        for variant in ("comment-only", "nested-unused", "wrong-destination", "ignored-error", "missing-visible-error", "missing-early-return", "after-chooser", "unguarded-save-as"):
+            vrev, vtree = commit_variant(worktree, variant, variant)
+            result, report = run(evidence(vrev, vtree), tmp, variant)
+            failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
+            expect(f"{variant}-rejected", result.returncode == 1 and "new-project-home-precreation-source-effect" in failed, result.stdout + result.stderr)
+
+        vrev, vtree = commit_variant(worktree, "variable-project-home", "variable-project-home")
+        result, report = run(evidence(vrev, vtree), tmp, "variable-project-home")
+        expect("variable-project-home-accepted", result.returncode == 0 and report.get("ok"), result.stdout + result.stderr)
     finally:
         if worktree is not None:
             subprocess.run(["git", "worktree", "remove", "--force", str(worktree)], cwd=REPO,
                            capture_output=True, text=True)
         shutil.rmtree(tmp, ignore_errors=True)
-    print("template-location-successor fixtures: 5 passed")
+    print("template-location-successor fixtures: 14 passed")
     return 0
 
 

@@ -192,9 +192,9 @@
     ],
     "overlay_witness": {
       "checker": "docs/handoff/check_091_overlay.py",
-      "checker_revision": "c7baa239fa360b807dc373ed06c2337f4d397d56",
+      "checker_revision": "459c0d22cc60a8197f99c2b5efbe66991731b4a8",
       "profile": "r4-inputs",
-      "command": "python3 -B docs/handoff/check_091_overlay.py <exact-40-hex-final-candidate-revision> <exact-40-hex-final-candidate-tree> --r4-inputs",
+      "command": "python3 -B docs/handoff/check_091_overlay.py <exact-40-hex-final-candidate-revision> <exact-40-hex-final-candidate-tree> --r4-inputs --location-successor <exact-40-hex-template-location-successor-revision> <exact-40-hex-template-location-successor-tree>",
       "passed": true,
       "evidence": "<exact overlay witness output/log reference>"
     }

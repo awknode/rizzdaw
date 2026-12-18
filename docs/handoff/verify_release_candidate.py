@@ -201,7 +201,8 @@ def build_steps(args, output_dir):
         if args.expected_usability_input:
             composition_cmd.extend(["--expected-usability-input", args.expected_usability_input])
         if args.expected_template_location_input:
-            composition_cmd.extend(["--expected-template-location-input", args.expected_template_location_input])
+            composition_cmd.extend(["--expected-template-location-input", args.expected_template_location_input,
+                                    "--expected-template-location-tree", args.expected_template_location_tree])
         add("composition-manifest", composition_cmd)
         if args.source_root and args.expected_usability_input:
             source_cmd = [py, SCRIPT_DIR / "check_composition_source.py",
@@ -278,10 +279,15 @@ def verify(args):
         raise ValueError("--expected-usability-input requires --composition-manifest")
     if args.expected_template_location_input:
         args.expected_template_location_input = args.expected_template_location_input.lower()
+        args.expected_template_location_tree = (args.expected_template_location_tree or "").lower()
         if not REVISION_RE.fullmatch(args.expected_template_location_input):
             raise ValueError("--expected-template-location-input must be a full 40-character hexadecimal commit")
+        if not REVISION_RE.fullmatch(args.expected_template_location_tree):
+            raise ValueError("--expected-template-location-tree must be a full 40-character hexadecimal tree")
         if not args.composition_manifest:
             raise ValueError("--expected-template-location-input requires --composition-manifest")
+    elif args.expected_template_location_tree:
+        raise ValueError("--expected-template-location-tree requires --expected-template-location-input")
     if args.require_complete:
         missing = []
         if not args.zip:
@@ -312,6 +318,8 @@ def verify(args):
             missing.append("--expected-usability-input")
         if not args.expected_template_location_input:
             missing.append("--expected-template-location-input")
+        if not args.expected_template_location_tree:
+            missing.append("--expected-template-location-tree")
         if missing:
             raise ValueError("--require-complete final acceptance requires: " + ", ".join(missing))
     requested_skip = set(args.skip or ())
@@ -398,6 +406,7 @@ def verify(args):
         "composition_manifest": str(args.composition_manifest.resolve()) if args.composition_manifest else None,
         "expected_usability_input": args.expected_usability_input.lower() if args.expected_usability_input else None,
         "expected_template_location_input": args.expected_template_location_input.lower() if args.expected_template_location_input else None,
+        "expected_template_location_tree": args.expected_template_location_tree.lower() if args.expected_template_location_tree else None,
         "complete_required": bool(args.require_complete),
         "incomplete_skipped_count": incomplete,
         "passed_count": len(passed),
@@ -449,6 +458,8 @@ def main():
                         help="externally accepted exact usability successor input revision")
     parser.add_argument("--expected-template-location-input",
                         help="externally accepted exact template-location successor input revision")
+    parser.add_argument("--expected-template-location-tree",
+                        help="externally accepted exact template-location successor input tree")
     parser.add_argument("--expected-usability-r3", help=argparse.SUPPRESS)
     parser.add_argument("--require-complete", action="store_true",
                         help="final acceptance mode: require every consolidated verification input and fail if any step is skipped")
