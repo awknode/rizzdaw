@@ -1,0 +1,104 @@
+# Forge DSP 03 — static Pulse Width and moving-width limits
+
+**Keep experimental.** `f4763c1ceb7bf7aaf4bc631294a5eca3bdd485b4`, tree
+`ba00f0166d84db82c3d1a29ce5855bc2e25b1b71`, based on `51573d65` without the
+clock correction. The new worker API bakes fixed widths only. Select the
+result with `Warp::None`. It removes DC even at amount zero. Neither consumer
+selects it. Do not replace saved sounds or interpret this as approval to ship
+the shared cache changes. Return to `51573d65` for the unmodified tables.
+
+## Reproduction
+
+Use the Rust probe at the pin above and the Python oracle beside it on this
+branch, NumPy, pinned Rust 1.100.1, one job, Linux EPYC 7742 shared VPS:
+
+```sh
+CARGO_PROFILE_DEV_OPT_LEVEL=2 cargo run --locked --offline -p rizz-dsp --example forge_warp -- NEW_DIR
+OPENBLAS_NUM_THREADS=1 python3 -B crates/rizz-dsp/examples/forge_pulse_reference.py NEW_DIR
+cargo test --offline --locked -p rizz-dsp --lib -- forge::tables forge::osc --test-threads=1
+cargo clippy --offline --locked --no-deps -p rizz-dsp --example forge_warp -- -D warnings
+```
+
+21 focused tests and Clippy passed. The oracle integrates the two half-sines
+analytically, independent of Rust's sampled warp. It cross-checks legal bins
+against an ideal low-pass projection at 64× for all 12 cases (coefficient
+error <1e-8). Measured at 48 kHz, N=8192; bins 11, 73, 137, 293. Fold is
+nonharmonic/harmonic energy in dB excluding DC; aliases landing on harmonics
+escape this metric. Error is phase-aligned relative RMS after removing DC and
+matching AC RMS to the analytic reference. Upper is amplitude deviation over
+the upper half of legal harmonics in aggregate, **before** matching.
+
+| 1% width, Hz | Fold legacy → baked (dB) | Error legacy → baked | Baked upper | Legal partials within 1 dB, baked |
+|---:|---:|---:|---:|---:|
+|64.45|−47.69 → −84.45|0.413 → 0.275%|−0.36 dB|302/372|
+|427.73|−19.64 → −114.40|10.39 → 5.79%|−1.66 dB|45/56|
+|802.73|−15.96 → −132.33|15.77 → 4.97%|−1.80 dB|22/29|
+|1716.80|−14.20 → −146.84|19.23 → 3.45%|−1.06 dB|11/13|
+
+Legacy retained every legal partial within 1 dB at the three upper pitches.
+The baked fundamental stayed in the expected bin with <0.00001 dB error;
+mean −0.623888 became effectively zero. But at 427.73 Hz the energy-weighted
+centroid was 88.4% of ideal and maximum sample step was 79.1% of ideal. These
+are brightness and edge proxies, not a musical verdict. At amount 0.5 (25.5%
+width), 1716.80 Hz error improved only 0.737 → 0.560%; upper fell 0.34 dB.
+At amount 0.875 and 802.73 Hz, improvement was only 1.649 → 1.643%. Keep the
+old mode available. Further work should preserve more near-cutoff harmonics.
+
+## Moving widths and resource limits
+
+Full sinusoidal sweep, carrier 802.73 Hz. Compare against the varying-width
+64× projection after subtracting the instantaneous analytic cycle mean. These
+are total waveform errors; legitimate modulation sidebands are not aliases.
+
+| Rate | Legacy | Nine baked amounts, linear interpolation | Ideal 2× / 4× decimation model |
+|---:|---:|---:|---:|
+|5.86 Hz|3.13%|5.65%|0.608 / 0.102%|
+|169.92 Hz|2.97%|5.66%|0.519 / 0.069%|
+
+Reject this interpolation grid. A 128× cross-check differed from 64× by
+<0.0004%. Selective oversampling merits a bounded real-filter study, including
+passband, transients, latency alignment, CPU and realistic width trajectories.
+The ideal model uses exact intermediate amounts; it does not test a causal
+filter or a real host's automation. No real-time performance claim.
+
+Basic recipe, nine frames, moving position, four-note chord × five detuned
+lanes, amount 0.5: legacy → baked peak 0.604 → 0.723, RMS 0.269 → 0.148,
+mean −0.244 → 0.00016, stereo correlation 0.777 → 0.607. This is a material
+change; preserve headroom. One observation 290 → 242 ns/voice/frame including
+fixture overhead. Single-lane timings overlapped. Preparation 9.59 ms for one
+sine frame, 40.75 ms for nine Basic frames. Persistent sample payload 328 KiB
+per frame (2.88 MiB for nine), plus 2 MiB temporary complex cycle and FFT
+workspace. Worker only. Before adoption compare legacy raw hashes and callback
+timing against the parent, including cache misses and program switches; run
+shared native/Plugin parity once on the proposed integration.
+
+## Independent checkpoint recommendations
+
+- **Voice tail:** take `13571c6b9c706aad78ac80aa008b446c4233a173` alone first.
+  [Existing evidence](forge-dsp-lab-01.md): 140 matching PCM hashes, 41% lower
+  32→0 cost, 22% lower 32→1 cost. No intended sound change. After A1.1, Plugin
+  and native receivers compare exact same-history PCM for release, silent active
+  fades, voice reuse and session recall against their unchanged parent, and
+  check callback tails on the target. Revert this one commit on mismatch.
+- **Clock:** defer `deafaa25b51d6c51a5ed996eab7f62e14d090b65`. The 8000/24000
+  sample errors became zero; constant control onsets stayed zero. Twelve Plugin
+  tests cover offsets, a backward loop, block tempo changes, validity flags,
+  partitions and offline/prefetch parity. Both paths use the same renderer.
+  Real host seek, repeated looping across a tempo change, automation ramps,
+  offline bounce and old-session recall remain adoption checks. Preserve
+  `288ce141` and historical renders; gate changed recall on compatibility review.
+- **Colors:** separate `f4e6da93af7c59ef793d763130f4ef6286e70945`, example only.
+  Run `cargo run --offline --locked -p rizz-engine --example forge_colors -- NEW_DIR`
+  and `python3 crates/rizz-engine/examples/forge_levels.py NEW_DIR LISTEN_DIR`.
+  Built and rendered with dev opt-level 1; example Clippy passed. Twelve distinct
+  v1 JSON patches, 47 routes, eight non-sine LFO1 settings. This demonstrates
+  underused routing, not listener preference. 141.23 s of stereo studies,
+  −20.01 to −20.00 LUFS, maximum −2.96 dBTP. Four stereo studies have positive
+  correlation 0.481–0.881; audition mono before adoption. Explore displaying
+  route depth via macros and live pressure/wheel feedback after A1.1. No new IDs.
+
+Private listening pack 02 includes raw and matched takes, score metadata,
+the earlier factory studies and clock ZIP, static A/B and analytic C, Colors
+and a short guide. 141,440,548 bytes; SHA-256
+`416060b2d32f8e17d6ade6aecaa4a0046ea2f9f163878e4b8112a0320481e23c`.
+Local contents checked; receiver verification and auditions outstanding.
