@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import zlib
 
 TOOL = "check_forge_package"
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -27,6 +28,9 @@ EXPECTED_COUNTS = {
     "recipe_identities": 48,
 }
 NOTICE_NAMES = ("blake3", "rustfft", "serde_json", "vst3")
+MODULE_NAMES = {"linux": "Forge.so", "windows": "Forge.vst3"}
+OS_SUFFIXES = {"linux": "linux", "windows": "win"}
+ARCHITECTURES = {"linux": {"x86_64", "aarch64"}, "windows": {"x86_64", "arm64"}}
 REQUIRED_PACKAGE_FILES = {
     "manifest.json",
     "THIRD_PARTY_LICENSES.md",
@@ -93,7 +97,7 @@ def validate_zip(zip_path, expected_revision, checks):
                   "required package metadata/license files are present" if not missing else "missing: " + ", ".join(sorted(missing)))
         try:
             manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
-        except (KeyError, UnicodeDecodeError, json.JSONDecodeError):
+        except (KeyError, UnicodeDecodeError, json.JSONDecodeError, zipfile.BadZipFile, zlib.error, EOFError, OSError):
             manifest = None
         ok &= add(checks, "forge-manifest-readable", isinstance(manifest, dict), "manifest.json is valid JSON")
         if not isinstance(manifest, dict):
@@ -114,8 +118,13 @@ def validate_zip(zip_path, expected_revision, checks):
             bundle_path = row.get("bundle_path")
             digest = row.get("sha256")
             size = row.get("bytes")
-            if (platform not in {"linux", "windows"} or not isinstance(bundle_path, str)
+            architecture = row.get("architecture")
+            expected_bundle = None
+            if platform in MODULE_NAMES and architecture in ARCHITECTURES.get(platform, set()):
+                expected_bundle = f"Contents/{architecture}-{OS_SUFFIXES[platform]}/{MODULE_NAMES[platform]}"
+            if (platform not in MODULE_NAMES or not isinstance(bundle_path, str)
                     or bundle_path.startswith("/") or ".." in Path(bundle_path).parts
+                    or expected_bundle is None or bundle_path != expected_bundle
                     or not HEX64.fullmatch(str(digest or "")) or not isinstance(size, int) or size <= 0):
                 module_rows_ok = False
                 continue
@@ -123,7 +132,11 @@ def validate_zip(zip_path, expected_revision, checks):
             if archive_member not in names:
                 module_payloads_ok = False
                 continue
-            payload = archive.read(archive_member)
+            try:
+                payload = archive.read(archive_member)
+            except (KeyError, zipfile.BadZipFile, zlib.error, EOFError, OSError):
+                module_payloads_ok = False
+                continue
             if len(payload) != size or sha256_bytes(payload) != digest:
                 module_payloads_ok = False
         ok &= add(checks, "forge-module-manifest-rows", module_rows_ok,
@@ -132,9 +145,9 @@ def validate_zip(zip_path, expected_revision, checks):
                   "archived module payload bytes match manifest hashes and sizes")
         try:
             notices = archive.read("THIRD_PARTY_LICENSES.md").decode("utf-8")
-        except (KeyError, UnicodeDecodeError):
+        except (KeyError, UnicodeDecodeError, zipfile.BadZipFile, zlib.error, EOFError, OSError):
             notices = ""
-        missing_notices = [name for name in NOTICE_NAMES if not re.search(rf"`?{re.escape(name)} [0-9]", notices)]
+        missing_notices = [name for name in NOTICE_NAMES if not re.search(rf"(?m)^-\s+`?{re.escape(name)}\s+[0-9]", notices)]
         ok &= add(checks, "forge-required-notices", not missing_notices,
                   "required dependency notice rows are present" if not missing_notices else "missing: " + ", ".join(missing_notices))
         validation = manifest.get("validation") if isinstance(manifest.get("validation"), dict) else {}
@@ -185,26 +198,45 @@ def validate_matrix(matrix_path, fixture_root, checks):
               "every positive and negative fixture file exists with matrix-recorded bytes and SHA-256")
 
     by_id = {row.get("id"): row for row in positive if isinstance(row, dict)}
-    pairs_ok = True
+    exact_ids = [pair.get("exact") for pair in pairs if isinstance(pair, dict)]
+    legacy_ids = [pair.get("legacy") for pair in pairs if isinstance(pair, dict)]
+    positive_ids = {row.get("id") for row in positive if isinstance(row, dict)}
+    pair_coverage_ok = (len(exact_ids) == len(set(exact_ids)) == 176
+                        and len(legacy_ids) == len(set(legacy_ids)) == 176
+                        and not set(exact_ids) & set(legacy_ids)
+                        and set(exact_ids) | set(legacy_ids) == positive_ids)
+    pairs_ok = pair_coverage_ok
     for pair in pairs:
         if not isinstance(pair, dict):
             pairs_ok = False
             continue
         exact = by_id.get(pair.get("exact"))
         legacy = by_id.get(pair.get("legacy"))
-        if not exact or not legacy or exact.get("params_sha256") != pair.get("shared_params_sha256") or legacy.get("params_sha256") != pair.get("shared_params_sha256") or exact.get("patch_sha256") != pair.get("shared_patch_sha256") or legacy.get("patch_sha256") != pair.get("shared_patch_sha256"):
+        shared_params = pair.get("shared_params_sha256")
+        shared_patch = pair.get("shared_patch_sha256")
+        hashes_ok = (HEX64.fullmatch(str(shared_params or "")) is not None
+                     and HEX64.fullmatch(str(shared_patch or "")) is not None)
+        if (not exact or not legacy or not hashes_ok
+                or exact.get("params_sha256") != shared_params or legacy.get("params_sha256") != shared_params
+                or exact.get("patch_sha256") != shared_patch or legacy.get("patch_sha256") != shared_patch):
             pairs_ok = False
     ok &= add(checks, "forge-cross-version-pairs", pairs_ok,
               "every cross-version pair references exact/legacy fixtures with matching parameter and patch hashes")
-    recipes_ok = (len({row.get("index") for row in recipes if isinstance(row, dict)}) == 48
-                  and len({row.get("name") for row in recipes if isinstance(row, dict)}) == 48
-                  and all(isinstance(row, dict) and isinstance(row.get("revision"), int) and row["revision"] > 0
+    recipes_complete = all(isinstance(row, dict) and isinstance(row.get("index"), int)
+                           and isinstance(row.get("name"), str) and bool(row["name"]) for row in recipes)
+    recipes_ok = (recipes_complete
+                  and len({row["index"] for row in recipes}) == 48
+                  and len({row["name"] for row in recipes}) == 48
+                  and all(isinstance(row.get("revision"), int) and row["revision"] > 0
                           and isinstance(row.get("catalog_version"), int) and row["catalog_version"] > 0 for row in recipes))
     ok &= add(checks, "forge-recipe-identities", recipes_ok,
               "48 unique nonzero immutable recipe identities are declared")
-    presets_ok = (len({row.get("index") for row in presets if isinstance(row, dict)}) == 128
-                  and len({row.get("name") for row in presets if isinstance(row, dict)}) == 128
-                  and all(isinstance(row, dict) and HEX64.fullmatch(str(row.get("patch_sha256", ""))) for row in presets))
+    presets_complete = all(isinstance(row, dict) and isinstance(row.get("index"), int)
+                           and isinstance(row.get("name"), str) and bool(row["name"]) for row in presets)
+    presets_ok = (presets_complete
+                  and len({row["index"] for row in presets}) == 128
+                  and len({row["name"] for row in presets}) == 128
+                  and all(HEX64.fullmatch(str(row.get("patch_sha256", ""))) for row in presets))
     ok &= add(checks, "forge-preset-references", presets_ok,
               "128 unique factory preset references carry patch hashes")
     return ok
@@ -224,6 +256,12 @@ def main():
     if not args.zip and not args.matrix:
         print("ERROR: supply --zip and/or --matrix", file=sys.stderr)
         return 2
+    if args.json:
+        output = args.json.resolve()
+        inputs = [path.resolve() for path in (args.zip, args.matrix) if path]
+        if output in inputs:
+            print("ERROR: --json must not overwrite --zip or --matrix", file=sys.stderr)
+            return 2
     checks = []
     ok = True
     if args.zip:
