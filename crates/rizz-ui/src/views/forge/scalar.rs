@@ -1,12 +1,25 @@
 //! egui rendering adapter for the shared Forge scalar-control contract.
 use super::describe;
+use crate::theme::{
+    self, ACCENT_A, BG, RAISED, STROKE, TEXT, TEXT_DIM, lerp_color, paint_gradient_polyline,
+};
 use crate::vm::forge::{
     Draft,
-    control::{self, Gesture, Role, ScalarControl},
+    control::{
+        self, Gesture, LogicalPoint, LogicalRect, OSC1_POSITION_PREFERRED_SIZE, Role,
+        ScalarControl, ScalarGestureVisualState, ScalarSnapshot, osc1_position_begin,
+        osc1_position_drag, osc1_position_reset, osc1_position_step, osc1_position_type,
+        osc1_position_view, rotary_control_layout,
+    },
     modulation::ModulationTravel,
 };
-use crate::widgets::knob::fixed_travel_position;
-use egui::{DragValue, Event, EventFilter, Key, PointerButton, Response, Slider, Ui, pos2};
+use crate::widgets::knob::{fixed_travel_position, paint_range, wheel};
+use crate::widgets::value_field::{begin_exact_entry, entry_with, exact_entry_active};
+use crate::widgets::{InteractState, lock_arrows};
+use egui::{
+    Align2, Color32, DragValue, Event, EventFilter, Key, PointerButton, Pos2, Response, Slider, Ui,
+    pos2, vec2,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ScalarChange {
@@ -296,6 +309,345 @@ pub fn scalar_slider_with_travel(
             }
         }
     }
+    Some(ScalarOutcome {
+        response,
+        error,
+        canonical_change: change,
+    })
+}
+
+fn egui_point(point: LogicalPoint) -> Pos2 {
+    pos2(point.x, point.y)
+}
+
+fn egui_rect(rect: LogicalRect) -> egui::Rect {
+    egui::Rect::from_min_size(pos2(rect.x, rect.y), vec2(rect.width, rect.height))
+}
+
+fn logical_rect(rect: egui::Rect) -> LogicalRect {
+    LogicalRect::new(rect.left(), rect.top(), rect.width(), rect.height())
+}
+
+fn osc1_one_shot(
+    draft: &mut Draft,
+    mutate: impl FnOnce(&mut control::ScalarTransaction, &mut Draft) -> Result<bool, String>,
+) -> Result<ScalarChange, String> {
+    let mut transaction = osc1_position_begin(draft).ok_or("Missing Forge osc1.pos transaction")?;
+    mutate(&mut transaction, draft)?;
+    match transaction.commit(draft)? {
+        control::ScalarGestureEnd::Commit { changed: true } => Ok(ScalarChange::Changed),
+        control::ScalarGestureEnd::Commit { changed: false } => Ok(ScalarChange::Unchanged),
+        control::ScalarGestureEnd::Cancel { .. } => Ok(ScalarChange::Unchanged),
+    }
+}
+
+fn active_transaction_error(
+    active: &mut Option<control::ScalarTransaction>,
+    draft: &mut Draft,
+    message: String,
+) -> String {
+    if let Some(transaction) = active.take() {
+        let _ = transaction.cancel(draft);
+    }
+    message
+}
+
+fn paint_osc1_position(
+    ui: &Ui,
+    response: &Response,
+    view: &control::Osc1PositionView,
+    exact_entry_active: bool,
+) {
+    if !ui.is_rect_visible(response.rect) {
+        return;
+    }
+    let state = InteractState::new(ui, response, true);
+    let painter = ui.painter();
+    let points = |arc: &control::ArcGeometry| -> Vec<Pos2> {
+        arc.points.iter().copied().map(egui_point).collect()
+    };
+    painter.add(egui::Shape::line(
+        points(&view.paint.track_arc),
+        egui::Stroke::new(view.paint.track_arc.line_width, lerp_color(BG, STROKE, 1.)),
+    ));
+    if let Some(value_arc) = &view.paint.value_arc {
+        paint_gradient_polyline(painter, &points(value_arc), value_arc.line_width, 1.);
+    }
+    painter.circle_filled(
+        egui_point(view.paint.shadow.center),
+        view.paint.shadow.radius,
+        Color32::from_black_alpha(90),
+    );
+    let fill = lerp_color(
+        RAISED,
+        TEXT,
+        0.04 + 0.05 * state.hover + if state.pressed { 0.05 } else { 0. },
+    );
+    painter.circle(
+        egui_point(view.paint.body.center),
+        view.paint.body.radius,
+        fill,
+        egui::Stroke::new(1., lerp_color(STROKE, ACCENT_A, 0.5 * state.hover)),
+    );
+    painter.line_segment(
+        [
+            egui_point(view.paint.indicator.start),
+            egui_point(view.paint.indicator.end),
+        ],
+        egui::Stroke::new(view.paint.indicator.width, TEXT),
+    );
+    painter.text(
+        egui_point(view.text.caption_position),
+        Align2::CENTER_TOP,
+        &view.text.caption,
+        theme::medium(view.text.caption_font_size),
+        TEXT_DIM,
+    );
+    if !exact_entry_active {
+        painter.text(
+            egui_point(view.text.value_position),
+            Align2::CENTER_CENTER,
+            &view.text.value,
+            theme::mono(view.text.value_font_size),
+            TEXT,
+        );
+    }
+    if let Some(focus) = view.paint.focus_rect {
+        theme::paint_focus_ring(
+            painter,
+            egui_rect(focus),
+            (view.layout.diameter * 0.5) as u8,
+        );
+    }
+}
+
+/// Render the production oscillator-one table-position control through the
+/// shared host-neutral view and canonical transaction reducers. Active drag
+/// state is owned by the embedding editor so cancellation and host
+/// invalidation survive across frames.
+pub fn osc1_position_control(
+    ui: &mut Ui,
+    draft: &mut Draft,
+    active: &mut Option<control::ScalarTransaction>,
+) -> Option<ScalarOutcome> {
+    let control = ScalarControl::bind(draft, control::OSC1_POSITION_KEY)?;
+    let descriptor = control.descriptor();
+    let size = vec2(
+        OSC1_POSITION_PREFERRED_SIZE.width,
+        OSC1_POSITION_PREFERRED_SIZE.height,
+    );
+    let (rect, mut response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+    let bounds = logical_rect(rect);
+    let layout = rotary_control_layout(bounds).ok()?;
+    let id = response.id;
+    let mut error = None;
+    let mut change = ScalarChange::Idle;
+
+    if let Some(transaction) = active.as_ref()
+        && let Err(message) = transaction.validate(draft)
+    {
+        *active = None;
+        error = Some(format!("Forge osc1.pos gesture invalidated: {message}"));
+    }
+
+    let exact_active = exact_entry_active(ui, id);
+    if exact_active {
+        let readout = egui_rect(layout.readout_rect);
+        let mut typed_text = String::new();
+        if entry_with(ui, id, readout, &(0.0..=1.0), |text| {
+            typed_text = text.to_owned();
+            control::parse(descriptor, text)
+                .ok()
+                .and_then(|wire| control::position(descriptor, &wire))
+        })
+        .is_some()
+        {
+            match osc1_one_shot(draft, |transaction, draft| {
+                osc1_position_type(transaction, draft, &typed_text)
+            }) {
+                Ok(next) => change = next,
+                Err(message) => error = Some(message),
+            }
+        }
+    } else {
+        let cancel_key = id.with("cancelled_drag");
+        let drag_cancelled = ui
+            .data_mut(|data| data.get_persisted::<bool>(cancel_key))
+            .unwrap_or(false);
+        if response.drag_started() && !drag_cancelled {
+            *active = osc1_position_begin(draft);
+            ui.memory_mut(|memory| memory.request_focus(id));
+        }
+        if response.dragged() && !drag_cancelled {
+            if active.is_none() {
+                *active = osc1_position_begin(draft);
+            }
+            if let (Some(transaction), Some(delta)) = (active.as_mut(), response.total_drag_delta())
+            {
+                let fine = ui.input(|input| input.modifiers.shift);
+                match osc1_position_drag(transaction, draft, delta.x, delta.y, fine) {
+                    Ok(true) => change = ScalarChange::Changed,
+                    Ok(false) => change = ScalarChange::Unchanged,
+                    Err(message) => {
+                        error = Some(active_transaction_error(active, draft, message));
+                    }
+                }
+            }
+        }
+        let escape = ui.input(|input| input.key_pressed(Key::Escape));
+        if escape && active.is_some() {
+            if let Some(transaction) = active.take() {
+                match transaction.cancel(draft) {
+                    Ok(control::ScalarGestureEnd::Cancel { restored: true }) => {
+                        change = ScalarChange::Changed;
+                    }
+                    Ok(_) => {}
+                    Err(message) => error = Some(message),
+                }
+            }
+            ui.data_mut(|data| data.insert_persisted(cancel_key, true));
+        }
+        if response.drag_stopped() {
+            ui.data_mut(|data| data.remove::<bool>(cancel_key));
+            if let Some(transaction) = active.take() {
+                match transaction.commit(draft) {
+                    Ok(control::ScalarGestureEnd::Commit { changed: true }) => {
+                        change = ScalarChange::Changed;
+                    }
+                    Ok(control::ScalarGestureEnd::Commit { changed: false }) => {
+                        if change == ScalarChange::Idle {
+                            change = ScalarChange::Unchanged;
+                        }
+                    }
+                    Ok(control::ScalarGestureEnd::Cancel { .. }) => {}
+                    Err(message) => error = Some(message),
+                }
+            }
+        }
+
+        let mut step_delta = accesskit_steps(ui, id);
+        let accesskit_positions: Vec<f64> = ui.input(|input| {
+            use egui::accesskit::{Action, ActionData};
+            input
+                .accesskit_action_requests(id, Action::SetValue)
+                .filter_map(|request| match request.data {
+                    Some(ActionData::NumericValue(value)) => Some(value),
+                    _ => None,
+                })
+                .collect()
+        });
+        let wheel_steps = if response.dragged() {
+            0.
+        } else {
+            wheel(ui, &response)
+        };
+        step_delta += f64::from(wheel_steps);
+        let (right, left, up, down, reset_key, enter_key, fine, host_modified, command_click) = ui
+            .input(|input| {
+                (
+                    input.key_pressed(Key::ArrowRight),
+                    input.key_pressed(Key::ArrowLeft),
+                    input.key_pressed(Key::ArrowUp),
+                    input.key_pressed(Key::ArrowDown),
+                    input.key_pressed(Key::Home) || input.key_pressed(Key::Delete),
+                    input.key_pressed(Key::Enter),
+                    input.modifiers.shift,
+                    input.modifiers.alt || input.modifiers.ctrl || input.modifiers.command,
+                    input.modifiers.command,
+                )
+            });
+        if response.has_focus() {
+            lock_arrows(ui, id);
+            if !host_modified {
+                step_delta += f64::from(right as i8 + up as i8);
+                step_delta -= f64::from(left as i8 + down as i8);
+            }
+            if enter_key {
+                begin_exact_entry(
+                    ui,
+                    id,
+                    control.plain().unwrap_or_else(|| control.normalized()),
+                    6,
+                );
+                ui.ctx().request_repaint();
+            }
+        }
+
+        let mut one_shot_error = None;
+
+        if active.is_none() && (response.double_clicked() || (response.has_focus() && reset_key)) {
+            match osc1_one_shot(draft, |transaction, draft| {
+                osc1_position_reset(transaction, draft)
+            }) {
+                Ok(next) => change = next,
+                Err(message) => one_shot_error = Some(message),
+            }
+        } else if active.is_none() && step_delta != 0. {
+            match osc1_one_shot(draft, |transaction, draft| {
+                osc1_position_step(transaction, draft, step_delta, fine)
+            }) {
+                Ok(next) => change = next,
+                Err(message) => one_shot_error = Some(message),
+            }
+        } else if active.is_none()
+            && let Some(position) = accesskit_positions.last().copied()
+        {
+            match osc1_one_shot(draft, |transaction, draft| {
+                transaction.change(draft, Gesture::SetPosition(position))
+            }) {
+                Ok(next) => change = next,
+                Err(message) => one_shot_error = Some(message),
+            }
+        } else if active.is_none() && response.clicked() && command_click {
+            begin_exact_entry(
+                ui,
+                id,
+                control.plain().unwrap_or_else(|| control.normalized()),
+                6,
+            );
+            ui.ctx().request_repaint();
+        }
+        if error.is_none() {
+            error = one_shot_error;
+        }
+    }
+
+    let snapshot = ScalarSnapshot::bind(draft, control::OSC1_POSITION_KEY)?;
+    let gesture = if active.is_some() {
+        ScalarGestureVisualState::Active
+    } else {
+        ScalarGestureVisualState::Idle
+    };
+    let view = osc1_position_view(bounds, &snapshot, response.has_focus(), gesture).ok()?;
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::slider(
+            true,
+            view.accessibility.numeric_value,
+            &view.accessibility.label,
+        );
+        info.current_text_value = Some(view.accessibility.value.clone());
+        info
+    });
+    ui.ctx().accesskit_node_builder(id, |node| {
+        node.set_numeric_value_step(view.accessibility.numeric_step);
+        node.set_min_numeric_value(view.accessibility.numeric_minimum);
+        node.set_max_numeric_value(view.accessibility.numeric_maximum);
+    });
+    response = describe(
+        response,
+        &view.accessibility.label,
+        &view.accessibility.help,
+    );
+    paint_osc1_position(ui, &response, &view, exact_active);
+    if let Some(travel) = draft.modulation_travel(control::OSC1_POSITION_KEY) {
+        paint_range(
+            ui,
+            egui_point(view.layout.center),
+            view.layout.diameter,
+            [travel.low as f32, travel.base as f32, travel.high as f32],
+        );
+    }
+
     Some(ScalarOutcome {
         response,
         error,

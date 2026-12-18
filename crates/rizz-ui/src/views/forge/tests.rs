@@ -1914,6 +1914,106 @@ fn oscillator_overview_harness() -> Harness<'static, (Editor, Draft)> {
         )
 }
 
+fn oscillator_detail_harness() -> Harness<'static, (Editor, Draft)> {
+    Harness::builder()
+        .with_size(vec2(1280., 900.))
+        .with_step_dt(1. / 60.)
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Oscillators,
+                    ..Editor::default()
+                },
+                fixture(),
+            ),
+        )
+}
+
+#[test]
+fn osc1_position_control_drag_commits_canonical_travel() {
+    let mut h = oscillator_detail_harness();
+    h.run_steps(4);
+    let rect = h.get_by_label("Position · osc1.pos").rect();
+    let start = pos2(rect.center().x, rect.top() + 44.);
+    let end = start + vec2(0., -18.);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(end);
+    h.run_steps(3);
+    h.drop_at(end);
+    h.run_steps(3);
+    let value = h.state().1.plain("osc1.pos").unwrap();
+    assert!((value - 0.6).abs() < 1e-5, "value: {value}");
+}
+
+#[test]
+fn osc1_position_control_escape_cancels_drag_exactly() {
+    let mut h = oscillator_detail_harness();
+    h.run_steps(4);
+    let before = h.state().1.patch().clone();
+    let rect = h.get_by_label("Position · osc1.pos").rect();
+    let start = pos2(rect.center().x, rect.top() + 44.);
+    let end = start + vec2(0., -18.);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(end);
+    h.run_steps(3);
+    assert_ne!(
+        h.state().1.patch()["set"]["osc1.pos"],
+        before["set"]["osc1.pos"]
+    );
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    h.drop_at(end);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch(), &before);
+}
+
+#[test]
+fn osc1_position_control_focus_fine_reset_and_exact_entry() {
+    let mut h = oscillator_detail_harness();
+    h.run_steps(4);
+    let label = "Position · osc1.pos";
+    h.get_by_label(label).focus();
+    h.run_steps(2);
+    assert!(h.get_by_label(label).is_focused());
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch()["set"]["osc1.pos"], json!(0.501));
+
+    h.key_press(egui::Key::Home);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch()["set"]["osc1.pos"], json!(0.));
+
+    h.get_by_label(label)
+        .click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("0.62".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_eq!(h.state().1.patch()["set"]["osc1.pos"], json!(0.62));
+}
+
+#[test]
+fn osc1_position_control_accesskit_actions_edit_canonical_value() {
+    let mut h = oscillator_detail_harness();
+    h.run_steps(4);
+    let label = "Position · osc1.pos";
+    h.get_by_label(label).increment_accesskit();
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch()["set"]["osc1.pos"], json!(0.51));
+    h.get_by_label(label).set_value_accesskit(0.625);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch()["set"]["osc1.pos"], json!(0.625));
+}
+
 #[test]
 fn oscillator_waveform_drag_edits_position() {
     let mut h = oscillator_overview_harness();

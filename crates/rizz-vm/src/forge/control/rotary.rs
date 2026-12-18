@@ -279,9 +279,8 @@ pub fn osc1_position_view(
     let body_radius = layout.diameter * 0.5 - BODY_INSET;
     let start = layout.start_angle;
     let end = start + layout.sweep_angle * normalized as f32;
-    let value_arc = ((end - start).abs() > 0.01).then(|| {
-        arc(layout.center, track_radius, start, end, 3.)
-    });
+    let value_arc =
+        ((end - start).abs() > 0.01).then(|| arc(layout.center, track_radius, start, end, 3.));
     let indicator_angle = end;
     let view = Osc1PositionView {
         key: control.key().to_owned(),
@@ -316,7 +315,7 @@ pub fn osc1_position_view(
             caption_font_size: 11.,
             value: control.readout(),
             value_position: layout.readout_rect.center(),
-            value_font_size: 12.,
+            value_font_size: 11.,
         },
         accessibility: RotaryControlAccessibility {
             role: control.role(),
@@ -428,10 +427,10 @@ mod tests {
         let d = draft();
         let snapshot = ScalarSnapshot::bind(&d, OSC1_POSITION_KEY).unwrap();
         let bounds = LogicalRect::new(10., 20., 60., 94.);
-        let a = osc1_position_view(bounds, &snapshot, true, ScalarGestureVisualState::Idle)
-            .unwrap();
-        let b = osc1_position_view(bounds, &snapshot, true, ScalarGestureVisualState::Idle)
-            .unwrap();
+        let a =
+            osc1_position_view(bounds, &snapshot, true, ScalarGestureVisualState::Idle).unwrap();
+        let b =
+            osc1_position_view(bounds, &snapshot, true, ScalarGestureVisualState::Idle).unwrap();
         assert_eq!(a, b);
         assert_eq!(a.layout.center, LogicalPoint::new(40., 64.));
         assert_eq!(a.text.caption, "Position");
@@ -446,15 +445,10 @@ mod tests {
         let d = draft();
         let snapshot = ScalarSnapshot::bind(&d, OSC1_POSITION_KEY).unwrap();
         let logical = LogicalRect::new(0., 0., 60., 94.);
-        let unit = osc1_position_view(logical, &snapshot, false, ScalarGestureVisualState::Idle)
-            .unwrap();
-        let nonunit = osc1_position_view(
-            logical,
-            &snapshot,
-            false,
-            ScalarGestureVisualState::Idle,
-        )
-        .unwrap();
+        let unit =
+            osc1_position_view(logical, &snapshot, false, ScalarGestureVisualState::Idle).unwrap();
+        let nonunit =
+            osc1_position_view(logical, &snapshot, false, ScalarGestureVisualState::Idle).unwrap();
         assert_eq!(unit.layout, nonunit.layout);
         assert_eq!(OSC1_POSITION_PREFERRED_SIZE.width, 60.);
     }
@@ -470,7 +464,10 @@ mod tests {
         assert!(osc1_position_reset(&mut transaction, &mut d).unwrap());
         assert_eq!(d.value(OSC1_POSITION_KEY), Some(json!(0.)));
         let end = transaction.cancel(&mut d).unwrap();
-        assert!(matches!(end, super::super::ScalarGestureEnd::Cancel { restored: true }));
+        assert!(matches!(
+            end,
+            super::super::ScalarGestureEnd::Cancel { restored: true }
+        ));
         assert_eq!(d.value(OSC1_POSITION_KEY), Some(json!(0.5)));
 
         let transaction = osc1_position_begin(&d).unwrap();

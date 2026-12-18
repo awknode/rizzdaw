@@ -82,6 +82,7 @@ pub struct Editor {
     browser: PresetBrowser,
     sound: sound::Cache,
     direct_drag: Option<DirectDrag>,
+    osc1_position_transaction: Option<forge_control::ScalarTransaction>,
     lfo: usize,
     env: usize,
 }
@@ -575,6 +576,17 @@ impl Editor {
             let current = draft.value(key).unwrap_or_default();
             match d.taper {
                 Taper::Linear | Taper::Log => {
+                    if key == forge_control::OSC1_POSITION_KEY && mapping.is_none() {
+                        if let Some(outcome) = scalar::osc1_position_control(
+                            ui,
+                            draft,
+                            &mut self.osc1_position_transaction,
+                        ) && outcome.error.is_some()
+                        {
+                            self.error = outcome.error;
+                        }
+                        return;
+                    }
                     let performance = mapping.filter(|m| m.performance_max().is_some());
                     let performance_max = performance.and_then(Mapping::performance_max);
                     let Some(control) = forge_control::ScalarControl::bind(draft, key) else {
