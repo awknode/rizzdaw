@@ -1,0 +1,82 @@
+{
+  "commit": "bd8689972ab714f78687666ce528335faa1fd732",
+  "tree": "caccb130dfcde2a184e6057059fcfcd43e72a519",
+  "ancestors": {
+    "rc3": true,
+    "notices": true,
+    "usability-r4": false,
+    "audio-default": false,
+    "template-location": false,
+    "ui-zoom": true
+  },
+  "inputs": {
+    "rc3": "ade891149c697030cdfde09803f814e01df3aea9",
+    "notices": "5d9d135c8208e25f34d82620c402f4c2a929adff",
+    "usability-r4": "f92979da49343cd9c739439d4b2fa7e89d178b4a",
+    "audio-default": "443e20fd214403cba4f31fed530755ca6edb4dae",
+    "template-location": "dbef78e2648715077db70e86d5e25525b2e9f67b",
+    "ui-zoom": "cd13478def4e20f13527809556d20b49c7e7984e"
+  },
+  "scope": "source-only",
+  "reference_entries": 2545,
+  "overlap_blobs": {
+    "experimental/rune/src/bin/studio.rs": "100644 blob 207303028cf48384c17e2b667a1b3db5d1a5a4b4",
+    "experimental/rune/src/studio/layout.rs": "100644 blob e161e728716cdeae083692cf2c4fe7b22f414ca2",
+    "experimental/rune/src/studio/session.rs": "100644 blob ab5cd007d18f777dbcc95c18bb4582e97d55504a",
+    "scripts/package-readme.md": "100644 blob f7323b53601aa38cf8b9273fd0f54e0da6862471"
+  },
+  "contributors": {
+    "experimental/rune/src/bin/studio.rs": [
+      "usability-r4",
+      "template-location",
+      "ui-zoom"
+    ],
+    "experimental/rune/src/controller/recovery.rs": [
+      "usability-r4"
+    ],
+    "experimental/rune/src/studio/journey.rs": [
+      "usability-r4"
+    ],
+    "experimental/rune/src/studio/layout.rs": [
+      "usability-r4",
+      "ui-zoom"
+    ],
+    "experimental/rune/src/studio/session.rs": [
+      "usability-r4",
+      "template-location",
+      "ui-zoom"
+    ],
+    "experimental/rune/src/studio/welcome.rs": [
+      "usability-r4"
+    ],
+    "scripts/zip_package.py": [
+      "usability-r4"
+    ],
+    "experimental/rune/src/bin/mixer.rs": [
+      "audio-default"
+    ],
+    "experimental/rune/src/controller/audio.rs": [
+      "audio-default"
+    ],
+    "experimental/rune/src/studio/score.rs": [
+      "audio-default"
+    ],
+    "experimental/rune/src/studio/settings.rs": [
+      "ui-zoom"
+    ],
+    "scripts/package-readme.md": [
+      "onboarding",
+      "notices"
+    ]
+  },
+  "mismatches": [
+    "experimental/rune/src/bin/studio.rs",
+    "experimental/rune/src/controller/audio.rs",
+    "experimental/rune/src/controller/recovery.rs",
+    "experimental/rune/src/studio/journey.rs",
+    "experimental/rune/src/studio/layout.rs",
+    "experimental/rune/src/studio/session.rs",
+    "experimental/rune/src/studio/welcome.rs"
+  ],
+  "passed": false
+}

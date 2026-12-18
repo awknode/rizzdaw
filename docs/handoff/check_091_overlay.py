@@ -6,6 +6,7 @@ Requires the input objects locally. Any additional edits need explicit review.
 This is independent of manifest validation, package receipt and native QA.
 """
 import argparse
+import itertools
 import json
 import re
 import subprocess
@@ -24,6 +25,12 @@ FEATURES = {
     'audio-default': '3e601ccdd32655072dbadeec56d13bb061024ccd',
     'template-location': '7fa3a32ea377890267934d8a916f73958790ff7b',
     'ui-zoom': 'cd13478def4e20f13527809556d20b49c7e7984e',
+}
+R4_INPUTS = {
+    'usability-r4': 'f92979da49343cd9c739439d4b2fa7e89d178b4a',
+    'audio-default': '443e20fd214403cba4f31fed530755ca6edb4dae',
+    'template-location': 'dbef78e2648715077db70e86d5e25525b2e9f67b',
+    'ui-zoom': FEATURES['ui-zoom'],
 }
 
 
@@ -53,7 +60,7 @@ def merge(current, base, other):
         return git('merge-file', '-p', *files)
 
 
-def expected():
+def expected(features=FEATURES):
     base = entries(R2)
     result = entries(ONBOARDING)
     readme = 'scripts/package-readme.md'
@@ -61,7 +68,7 @@ def expected():
     if differences(base, result) != [readme, producer]:
         raise ValueError('unreviewed onboarding base')
     contributors = {}
-    for name, revision in FEATURES.items():
+    for name, revision in features.items():
         for path in differences(base, entries(revision)):
             contributors.setdefault(path, []).append((name, revision))
     for path, sources in contributors.items():
@@ -78,9 +85,20 @@ def expected():
             continue
         ancestor = OLD_PACKAGING if path == readme else R2
         original = git('show', f'{ancestor}:{path}')
-        content = original
+        versions = []
         for _, revision in sources:
-            content = merge(content, original, git('show', f'{revision}:{path}'))
+            if not git('ls-tree', revision, '--', path).startswith(b'100644 blob '):
+                raise ValueError(f'unsupported mode for overlap: {path}')
+            versions.append(git('show', f'{revision}:{path}'))
+        outcomes = set()
+        for order in itertools.permutations(versions):
+            content = original
+            for change in order:
+                content = merge(content, original, change)
+            outcomes.add(content)
+        if len(outcomes) != 1:
+            raise ValueError(f'order-dependent overlap: {path}')
+        content = outcomes.pop()
         result[path] = b'100644 blob ' + git('hash-object', '--stdin', data=content).strip()
     return result, {k: [n for n, _ in v] for k, v in contributors.items()}
 
@@ -89,20 +107,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('commit')
     parser.add_argument('tree')
+    parser.add_argument('--r4-inputs', action='store_true',
+                        help='compare against corrected R4 input set (source witness only)')
     args = parser.parse_args()
     if not all(re.fullmatch('[0-9a-f]{40}', x) for x in (args.commit, args.tree)):
         parser.error('full lowercase object IDs required')
     if (git('cat-file', '-t', args.commit) != b'commit\n' or
             git('rev-parse', args.commit + '^{tree}').decode().strip() != args.tree):
         parser.error('commit/tree mismatch')
-    inputs = {'rc3': RC3, 'notices': NOTICES, **FEATURES}
+    features = R4_INPUTS if args.r4_inputs else FEATURES
+    inputs = {'rc3': RC3, 'notices': NOTICES, **features}
     ancestry = {}
     for name, pin in inputs.items():
         ancestry[name] = git('merge-base', pin, args.commit).decode().strip() == pin
-    reference, contributors = expected()
+    reference, contributors = expected(features)
     delta = differences(reference, entries(args.commit))
     ok = all(ancestry.values()) and not delta
-    print(json.dumps(dict(commit=args.commit, tree=args.tree, ancestors=ancestry,
+    print(json.dumps(dict(commit=args.commit, tree=args.tree, ancestors=ancestry, inputs=inputs,
+                          scope='source-only', reference_entries=len(reference),
+                          overlap_blobs={k: reference[k].decode() for k, v in contributors.items() if len(v) > 1},
                           contributors=contributors, mismatches=delta, passed=ok), indent=2))
     return 0 if ok else 1
 
