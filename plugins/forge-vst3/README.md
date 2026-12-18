@@ -76,5 +76,17 @@ from filtered/not-run coverage; when `FORGE_PLUGINVAL` is set the report
 executes pluginval itself and records independently observed pass/fail
 evidence rather than inferring execution from the environment variable.
 
+Portable session exchange fixtures live in `fixtures/portable-state/`:
+byte-exact positive exact/legacy sessions for all 128 factory presets and 48
+recipe identities, a machine-readable cross-version matrix, and negative
+rejection fixtures. Validate them with:
+
+```sh
+cargo test --locked portable_state_fixture_matrix_matches_live_behavior -- --nocapture
+```
+
+The fixture README documents consumer rules and the intentional regeneration
+procedure. Do not edit or reformat state files by hand.
+
 See `../../docs/forge-plugin-integration.md` for the architecture and parity
 contract. The integration document is normative for stable parameter IDs.

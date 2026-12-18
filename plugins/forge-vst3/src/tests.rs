@@ -6,6 +6,7 @@ use rizz_engine::{
     forge_node::{ForgeNode, LiveEvent, LiveGate},
     forge_patch::{RecipeBanks, table_references},
 };
+use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
 use std::mem::zeroed;
 use std::sync::atomic::AtomicU64;
@@ -3121,6 +3122,543 @@ fn terminate_instance(c: &ComPtr<IComponent>) {
     }
 }
 
+const PORTABLE_FIXTURE_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/portable-state");
+
+#[derive(Clone)]
+struct PositiveStateFixture {
+    id: String,
+    file: String,
+    kind: &'static str,
+    class: RecipeStateClass,
+    subject_index: usize,
+    subject_name: String,
+    bytes: Vec<u8>,
+    patch_sha256: String,
+    params_sha256: String,
+    references: [String; 2],
+}
+
+struct NegativeStateFixture {
+    id: String,
+    file: String,
+    base: String,
+    mutation: &'static str,
+    bytes: Vec<u8>,
+}
+
+struct PortableStateCorpus {
+    positive: Vec<PositiveStateFixture>,
+    negative: Vec<NegativeStateFixture>,
+    matrix: String,
+}
+
+fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
+    let digest = Sha256::digest(bytes.as_ref());
+    let mut out = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        use std::fmt::Write;
+        write!(out, "{byte:02x}").unwrap();
+    }
+    out
+}
+
+fn fixture_slug(name: &str) -> String {
+    let mut slug = String::new();
+    let mut dash = false;
+    for ch in name.chars().flat_map(char::to_lowercase) {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch);
+            dash = false;
+        } else if !dash {
+            slug.push('-');
+            dash = true;
+        }
+    }
+    slug.trim_matches('-').to_owned()
+}
+
+fn state_class_name(class: RecipeStateClass) -> &'static str {
+    match class {
+        RecipeStateClass::Exact => "exact",
+        RecipeStateClass::Legacy => "legacy",
+    }
+}
+
+fn positive_pair(
+    kind: &'static str,
+    index: usize,
+    name: &str,
+    patch: String,
+) -> [PositiveStateFixture; 2] {
+    let params = patch_parameters(&patch);
+    let patch_sha256 = sha256_hex(patch.as_bytes());
+    let params_sha256 = sha256_hex(serde_json::to_string(&params).unwrap());
+    let references = table_references(&patch).unwrap();
+    let slug = fixture_slug(name);
+    [RecipeStateClass::Exact, RecipeStateClass::Legacy].map(|class| {
+        let class_name = state_class_name(class);
+        let id = format!("{kind}-{index:03}-{class_name}-{slug}");
+        PositiveStateFixture {
+            file: format!("states/{kind}s/{class_name}/{index:03}-{slug}.json"),
+            bytes: encode_session_state(&patch, params, class)
+                .unwrap()
+                .into_bytes(),
+            id,
+            kind,
+            class,
+            subject_index: index,
+            subject_name: name.to_owned(),
+            patch_sha256: patch_sha256.clone(),
+            params_sha256: params_sha256.clone(),
+            references: references.clone(),
+        }
+    })
+}
+
+fn mutated_state(bytes: &[u8], mutate: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
+    let mut state: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    mutate(&mut state);
+    serde_json::to_string(&state).unwrap().into_bytes()
+}
+
+fn push_negative(
+    negative: &mut Vec<NegativeStateFixture>,
+    base_id: &str,
+    mutation: &'static str,
+    bytes: Vec<u8>,
+) {
+    let sequence = negative.len();
+    negative.push(NegativeStateFixture {
+        id: format!("negative-{sequence:02}-{mutation}"),
+        file: format!("states/negative/{sequence:02}-{mutation}.json"),
+        base: base_id.to_owned(),
+        mutation,
+        bytes,
+    });
+}
+
+fn portable_state_corpus() -> PortableStateCorpus {
+    let mut positive = Vec::new();
+    for (index, preset) in presets::ALL.iter().enumerate() {
+        positive.extend(positive_pair(
+            "preset",
+            index,
+            preset.name,
+            preset.patch_json(),
+        ));
+    }
+    for (index, recipe) in recipes::ALL.iter().enumerate() {
+        let patch = serde_json::json!({
+            "version": 1,
+            "set": {
+                "osc1.table": recipe.name,
+                "osc1.pos": 0.5,
+                "osc1.level": 0.45,
+                "filter1.cutoff": 0.625,
+                "filter1.resonance": 0.2,
+            }
+        })
+        .to_string();
+        positive.extend(positive_pair("recipe", index, recipe.name, patch));
+    }
+
+    let base = positive[0].clone();
+    let base_id = base.id.clone();
+    let mut negative = Vec::new();
+    push_negative(
+        &mut negative,
+        &base_id,
+        "wrong-recipes-type",
+        mutated_state(&base.bytes, |state| {
+            state["recipes"] = serde_json::json!(0);
+        }),
+    );
+    push_negative(
+        &mut negative,
+        &base_id,
+        "missing-osc2-identity",
+        mutated_state(&base.bytes, |state| {
+            state
+                .get_mut("recipes")
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .remove("osc2");
+        }),
+    );
+    push_negative(
+        &mut negative,
+        &base_id,
+        "partial-identity-entry",
+        mutated_state(&base.bytes, |state| {
+            state["recipes"]["osc1"]
+                .as_object_mut()
+                .unwrap()
+                .remove("revision");
+        }),
+    );
+    push_negative(
+        &mut negative,
+        &base_id,
+        "zero-revision",
+        mutated_state(&base.bytes, |state| {
+            state["recipes"]["osc1"]["revision"] = serde_json::json!(0);
+        }),
+    );
+    push_negative(
+        &mut negative,
+        &base_id,
+        "changed-revision",
+        mutated_state(&base.bytes, |state| {
+            state["recipes"]["osc1"]["revision"] = serde_json::json!(2);
+        }),
+    );
+    push_negative(
+        &mut negative,
+        &base_id,
+        "catalog-version-mismatch",
+        mutated_state(&base.bytes, |state| {
+            state["recipes"]["osc1"]["catalog_version"] = serde_json::json!(2);
+        }),
+    );
+    push_negative(
+        &mut negative,
+        &base_id,
+        "unknown-recipe",
+        mutated_state(&base.bytes, |state| {
+            state["recipes"]["osc1"]["name"] = serde_json::json!("No Such Table");
+        }),
+    );
+    let mismatched = recipes::ALL
+        .iter()
+        .map(|recipe| recipe.name)
+        .find(|name| *name != base.references[0])
+        .unwrap();
+    push_negative(
+        &mut negative,
+        &base_id,
+        "patch-reference-mismatch",
+        mutated_state(&base.bytes, |state| {
+            state["recipes"]["osc1"]["name"] = serde_json::json!(mismatched);
+        }),
+    );
+    push_negative(
+        &mut negative,
+        &base_id,
+        "invalid-patch-table",
+        mutated_state(&base.bytes, |state| {
+            state["patch"] =
+                serde_json::json!(r#"{"version":1,"set":{"osc1.table":"No Such Table"}}"#);
+        }),
+    );
+    push_negative(
+        &mut negative,
+        &base_id,
+        "duplicate-patch-control",
+        mutated_state(&base.bytes, |state| {
+            state["patch"] = serde_json::json!(
+                r#"{"version":1,"set":{"osc1.table":"Basic","osc1.table":"Basic"}}"#
+            );
+        }),
+    );
+    push_negative(
+        &mut negative,
+        &base_id,
+        "out-of-range-param",
+        mutated_state(&base.bytes, |state| {
+            state["params"][0] = serde_json::json!(1.5);
+        }),
+    );
+    push_negative(
+        &mut negative,
+        &base_id,
+        "oversized-params",
+        mutated_state(&base.bytes, |state| {
+            state["params"] = serde_json::json!(vec![0.5; PARAM_COUNT + 1]);
+        }),
+    );
+    push_negative(
+        &mut negative,
+        &base_id,
+        "missing-params",
+        mutated_state(&base.bytes, |state| {
+            state.as_object_mut().unwrap().remove("params");
+        }),
+    );
+    let duplicate_revision = String::from_utf8(base.bytes.clone())
+        .unwrap()
+        .replacen("\"revision\":1", "\"revision\":0,\"revision\":1", 1)
+        .into_bytes();
+    push_negative(
+        &mut negative,
+        &base_id,
+        "duplicate-revision-key",
+        duplicate_revision,
+    );
+    push_negative(
+        &mut negative,
+        &base_id,
+        "malformed-json",
+        b"{not valid json".to_vec(),
+    );
+
+    let recipe_catalog: Vec<_> = recipes::ALL
+        .iter()
+        .enumerate()
+        .map(|(index, recipe)| {
+            serde_json::json!({
+                "index": index,
+                "name": recipe.name,
+                "family": format!("{:?}", recipe.family),
+                "revision": recipe.revision,
+                "catalog_version": recipe.identity().catalog_version,
+            })
+        })
+        .collect();
+    let preset_catalog: Vec<_> = presets::ALL
+        .iter()
+        .enumerate()
+        .map(|(index, preset)| {
+            let patch = preset.patch_json();
+            serde_json::json!({
+                "index": index,
+                "name": preset.name,
+                "bank": preset.bank,
+                "genre": preset.genre,
+                "character": preset.character,
+                "key_range": preset.key_range,
+                "patch_sha256": sha256_hex(patch.as_bytes()),
+            })
+        })
+        .collect();
+    let positive_cases: Vec<_> = positive
+        .iter()
+        .map(|case| {
+            serde_json::json!({
+                "id": case.id,
+                "file": case.file,
+                "kind": case.kind,
+                "state_class": state_class_name(case.class),
+                "subject_index": case.subject_index,
+                "subject_name": case.subject_name,
+                "expected": "accept",
+                "bytes": case.bytes.len(),
+                "sha256": sha256_hex(&case.bytes),
+                "patch_sha256": case.patch_sha256,
+                "params_sha256": case.params_sha256,
+                "recipe_references": case.references,
+            })
+        })
+        .collect();
+    let negative_cases: Vec<_> = negative
+        .iter()
+        .map(|case| {
+            serde_json::json!({
+                "id": case.id,
+                "file": case.file,
+                "kind": "negative",
+                "base": case.base,
+                "mutation": case.mutation,
+                "expected": "reject_without_state_or_generation_mutation",
+                "bytes": case.bytes.len(),
+                "sha256": sha256_hex(&case.bytes),
+            })
+        })
+        .collect();
+    let cross_version_pairs: Vec<_> = positive
+        .chunks_exact(2)
+        .map(|pair| {
+            let exact = &pair[0];
+            let legacy = &pair[1];
+            assert_eq!(exact.class, RecipeStateClass::Exact);
+            assert_eq!(legacy.class, RecipeStateClass::Legacy);
+            assert_eq!(exact.patch_sha256, legacy.patch_sha256);
+            assert_eq!(exact.params_sha256, legacy.params_sha256);
+            serde_json::json!({
+                "kind": exact.kind,
+                "subject_index": exact.subject_index,
+                "subject_name": exact.subject_name,
+                "exact": exact.id,
+                "legacy": legacy.id,
+                "shared_patch_sha256": exact.patch_sha256,
+                "shared_params_sha256": exact.params_sha256,
+            })
+        })
+        .collect();
+    let matrix_value = serde_json::json!({
+        "schema": "forge-portable-state-matrix/v1",
+        "session_version": 1,
+        "recipe_catalog_version": recipes::CATALOG_VERSION,
+        "parameter_count": PARAM_COUNT,
+        "state_contract": {
+            "exact": "recipes.osc1 and recipes.osc2 must be complete immutable name/revision/catalog_version identities matching both the patch references and this catalog",
+            "legacy": "the complete recipes field is absent for pre-identity compatibility; it may load but must not be rewritten as exact implicitly",
+            "rejected": "malformed JSON, duplicate object keys, partial identities, unknown recipes, revision/catalog mismatches, patch-reference mismatches, invalid patches and malformed parameter representations reject before patch or generation mutation",
+        },
+        "counts": {
+            "recipe_identities": recipes::ALL.len(),
+            "presets": presets::ALL.len(),
+            "positive_cases": positive.len(),
+            "negative_cases": negative.len(),
+            "cross_version_pairs": cross_version_pairs.len(),
+        },
+        "recipe_identities": recipe_catalog,
+        "preset_references": preset_catalog,
+        "positive_cases": positive_cases,
+        "negative_cases": negative_cases,
+        "cross_version_pairs": cross_version_pairs,
+    });
+    let mut matrix = serde_json::to_string_pretty(&matrix_value).unwrap();
+    matrix.push('\n');
+    PortableStateCorpus {
+        positive,
+        negative,
+        matrix,
+    }
+}
+
+fn write_or_verify_portable_state_corpus(corpus: &PortableStateCorpus) {
+    let root = std::path::Path::new(PORTABLE_FIXTURE_ROOT);
+    if std::env::var_os("FORGE_WRITE_PORTABLE_STATE_FIXTURES").is_some() {
+        let states = root.join("states");
+        if states.exists() {
+            std::fs::remove_dir_all(&states).unwrap();
+        }
+        for case in &corpus.positive {
+            let path = root.join(&case.file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, &case.bytes).unwrap();
+        }
+        for case in &corpus.negative {
+            let path = root.join(&case.file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, &case.bytes).unwrap();
+        }
+        std::fs::write(root.join("matrix.json"), &corpus.matrix).unwrap();
+    }
+
+    for case in &corpus.positive {
+        assert_eq!(
+            std::fs::read(root.join(&case.file)).unwrap(),
+            case.bytes,
+            "portable state fixture bytes drifted: {}",
+            case.id
+        );
+    }
+    for case in &corpus.negative {
+        assert_eq!(
+            std::fs::read(root.join(&case.file)).unwrap(),
+            case.bytes,
+            "negative state fixture bytes drifted: {}",
+            case.id
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(root.join("matrix.json")).unwrap(),
+        corpus.matrix,
+        "portable-state matrix drifted; regenerate with FORGE_WRITE_PORTABLE_STATE_FIXTURES=1"
+    );
+}
+
+#[test]
+fn portable_state_fixture_matrix_matches_live_behavior() {
+    let corpus = portable_state_corpus();
+    write_or_verify_portable_state_corpus(&corpus);
+    assert_eq!(
+        corpus.positive.len(),
+        2 * (presets::ALL.len() + recipes::ALL.len())
+    );
+    assert_eq!(presets::ALL.len(), 128);
+    assert_eq!(recipes::ALL.len(), 48);
+    assert_eq!(corpus.negative.len(), 15);
+
+    for case in &corpus.positive {
+        let decoded = decode_session_state(&case.bytes).unwrap_or_else(|_| panic!("{}", case.id));
+        assert_eq!(decoded.recipe_state, case.class, "{}", case.id);
+        assert_eq!(
+            sha256_hex(decoded.patch_json.as_bytes()),
+            case.patch_sha256,
+            "{}",
+            case.id
+        );
+        assert_eq!(
+            sha256_hex(serde_json::to_string(&decoded.params).unwrap()),
+            case.params_sha256,
+            "{}",
+            case.id
+        );
+        assert_eq!(
+            table_references(&decoded.patch_json).unwrap(),
+            case.references,
+            "{}",
+            case.id
+        );
+    }
+
+    let c = instance();
+    for case in &corpus.positive {
+        assert_eq!(
+            restore_state_bytes(&c, &case.bytes),
+            kResultOk,
+            "positive fixture rejected: {}",
+            case.id
+        );
+        assert_eq!(
+            save_state_bytes(&c),
+            case.bytes,
+            "positive fixture did not round-trip byte-exactly: {}",
+            case.id
+        );
+    }
+    terminate_instance(&c);
+
+    let tested = instance();
+    let reference = instance();
+    let tested_processor = tested.cast::<IAudioProcessor>().unwrap();
+    let reference_processor = reference.cast::<IAudioProcessor>().unwrap();
+    for component in [&tested, &reference] {
+        assert_eq!(
+            restore_state_bytes(component, &corpus.positive[0].bytes),
+            kResultOk
+        );
+    }
+    prepare(&tested, &tested_processor, 256);
+    prepare(&reference, &reference_processor, 256);
+    let before = save_state_bytes(&tested);
+    for case in &corpus.negative {
+        assert_eq!(
+            restore_state_bytes(&tested, &case.bytes),
+            kResultFalse,
+            "negative fixture accepted: {}",
+            case.id
+        );
+        assert_eq!(
+            save_state_bytes(&tested),
+            before,
+            "negative fixture mutated serialized state: {}",
+            case.id
+        );
+    }
+
+    let tested_events = ComWrapper::new(Events(vec![note_on(1, 60, 0.8)]))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+    let reference_events = ComWrapper::new(Events(vec![note_on(1, 60, 0.8)]))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+    let tested_audio = process(&tested_processor, tested_events.as_ptr(), 256);
+    let reference_audio = process(&reference_processor, reference_events.as_ptr(), 256);
+    assert_eq!(
+        stereo_bits(&tested_audio),
+        stereo_bits(&reference_audio),
+        "negative fixtures changed the active render generation"
+    );
+    drop(tested_events);
+    drop(reference_events);
+    terminate_instance(&tested);
+    terminate_instance(&reference);
+}
+
 #[test]
 fn state_envelope_classification_is_explicit() {
     let patch = factory_patch();
@@ -3184,7 +3722,10 @@ fn recipe_identity_state_round_trip_and_legacy_preservation_are_explicit() {
     for (slot, expected_name) in [("osc1", &references[0]), ("osc2", &references[1])] {
         let entry = recipes.get(slot).and_then(|v| v.as_object()).unwrap();
         let identity = recipes::identity(expected_name).unwrap();
-        assert_eq!(entry.get("name").and_then(|v| v.as_str()), Some(identity.name));
+        assert_eq!(
+            entry.get("name").and_then(|v| v.as_str()),
+            Some(identity.name)
+        );
         assert_eq!(
             entry.get("revision").and_then(|v| v.as_u64()),
             Some(u64::from(identity.revision))
@@ -3253,7 +3794,10 @@ fn recipe_identity_malformed_unknown_and_mismatch_restore_rejects_without_mutati
         entry
     };
     let cases: Vec<(&str, serde_json::Value)> = vec![
-        ("wrong recipes type", serde_json::json!({"version":1,"patch":patch,"params":[0.5],"recipes":0})),
+        (
+            "wrong recipes type",
+            serde_json::json!({"version":1,"patch":patch,"params":[0.5],"recipes":0}),
+        ),
         (
             "missing osc2 identity",
             serde_json::json!({"version":1,"patch":patch,"params":[0.5],"recipes":{"osc1":valid_entry}}),
@@ -3294,9 +3838,11 @@ fn recipe_identity_malformed_unknown_and_mismatch_restore_rejects_without_mutati
 
     // Duplicate object keys are ambiguous even when serde_json's lossy map
     // representation would keep the last, apparently valid revision.
-    let duplicate_revision = String::from_utf8(before.clone())
-        .unwrap()
-        .replacen("\"revision\":1", "\"revision\":0,\"revision\":1", 1);
+    let duplicate_revision = String::from_utf8(before.clone()).unwrap().replacen(
+        "\"revision\":1",
+        "\"revision\":0,\"revision\":1",
+        1,
+    );
     assert_ne!(duplicate_revision.as_bytes(), before);
     assert_eq!(
         restore_state_bytes(&c, duplicate_revision.as_bytes()),
