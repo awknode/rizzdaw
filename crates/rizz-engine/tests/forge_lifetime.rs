@@ -124,11 +124,39 @@ fn dense_pedal_with_initial_panic_cannot_grow_callback_storage() {
     let mut r = full_pedal_queue();
     r.automation.initial[PANIC] = 1.;
     let capacity = r.control_events.capacity();
-    r.merge_and_convert(256);
+    assert_no_alloc(|| r.merge_and_convert(256));
     assert_eq!(r.control_events.capacity(), capacity);
     assert!(
         r.live_events
             .iter()
             .any(|e| e.sample == 0 && e.gate == LiveGate::Panic)
     );
+}
+
+#[test]
+fn carried_lanes_and_full_retriggers_leave_room_for_all_panic_points() {
+    use rizz_engine::forge_live::{ALL_NOTES_OFF, MAX_HOST_EVENTS, MAX_POINTS};
+    let mut r = RenderState::new();
+    for id in 0..32 {
+        push_adapter(&mut r, note(0, 0, id, true));
+    }
+    assert_no_alloc(|| r.merge_and_convert(1));
+    r.adapter_events.clear();
+    for i in 0..MAX_HOST_EVENTS {
+        push_adapter(&mut r, note(i as u32, 0, 0, true));
+    }
+    let end = MAX_HOST_EVENTS as i32;
+    let frames = end + 1 + MAX_POINTS as i32;
+    r.automation.push(ALL_NOTES_OFF, end, 0., frames);
+    for i in end + 1..frames {
+        r.automation.push(PANIC, i, 0., frames);
+    }
+    assert_no_alloc(|| r.merge_and_convert(frames));
+    assert_eq!(r.dropped_events, 0);
+    let panic_start = MAX_HOST_EVENTS * 2 + 32;
+    assert_eq!(r.live_events.len(), panic_start + MAX_POINTS);
+    for (i, event) in r.live_events[panic_start..].iter().enumerate() {
+        assert_eq!(event.gate, LiveGate::Panic);
+        assert_eq!(event.sample, end as u32 + 1 + i as u32);
+    }
 }
