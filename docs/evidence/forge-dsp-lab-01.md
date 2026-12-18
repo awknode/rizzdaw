@@ -92,3 +92,39 @@ integrated editor. No complete user-table import/editor, spectral morphing,
 arbitrary PM/AM or external hard-sync routing, sample layers, MSEG/freehand
 curves, MPE or selectable oversampling/offline modes established in this path.
 Workflow references: [Vital](https://vital.audio/) and [Phase Plant](https://kilohearts.com/products/phase_plant).
+
+## Live clock follow-up — Class C, isolated for listening
+
+Reference `288ce1419dd91c69a6a17e0cdb6b097ba56db1d3`, correction
+`deafaa25b51d6c51a5ed996eab7f62e14d090b65`. Run at each pin:
+
+```sh
+cargo run --offline --locked -p rizz-engine --example forge_tempo -- take.wav
+```
+
+Keep each take separately. The 12-note phrase uses Wobble, local square
+LFO1 → cutoff and a straight quarter at 48 kHz. Sample 24000 starts beat 1
+at 60 BPM after one quarter at 120 BPM. The two renders have identical
+note timing, velocity and patch. Listen to the attack of each note. In the
+old render the cutoff stays at base for the first half-beat. In the corrected
+render it moves on sample 0. For 120 → 90 the delay fell from 8000 frames to
+0; for 120 → 60 from 24000 to 0. All three constant-tempo controls still
+start at 0. The listening copies measure −20.00 and −20.01 LUFS respectively.
+
+The shared gate, shape and pattern comparisons now subtract the host's
+musical anchor and compare relative frames, retaining the absolute sign
+for exact half-sample ties. A fixed-size anchor is copied in the control
+frame; edges need one additional scaled subtraction and relative frame
+calculation. No new heap state or per-voice buffer. Existing project clocks
+use the zero anchor. **Potentially audible on recall** when live hosts supply
+offset musical positions or tempo changes. Compare existing sessions before
+adoption. The A/B pack is private; the earlier 196 comparisons do not cover
+this correction. To compare against the old behavior use the reference pin.
+
+`cargo test --locked --offline -p rizz-dsp --lib motion:: -- --test-threads=1`
+passed 48 tests, including fractional anchor/pattern and signed half-frame
+boundary coverage. `cargo test --locked --offline -p rizz-engine --lib forge
+-- --test-threads=1` passed 32, including the allocation-guarded live tempo
+regression. `cargo clippy --offline --locked --no-deps -p rizz-dsp -p
+rizz-engine --lib -- -D warnings` passed. Private `Forge-clock-AB.zip`:
+14,188,863 bytes, SHA-256 `b9cfb7600a40baa55059c8b710e0dee5533fc1b9c60f8a9fcf2b5b9b6a5bbded`.
