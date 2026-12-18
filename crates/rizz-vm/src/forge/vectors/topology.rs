@@ -1,6 +1,7 @@
 //! Patch-topology and structural-audition vectors shared by Forge hosts.
 
 use super::DIRECT_VECTOR_EPSILON;
+use crate::forge::analysis::RatePatternShape;
 use crate::forge::control::{Gesture, ScalarControl, ScalarTransaction};
 use crate::forge::modulation::{RatePatternEdit, RouteField};
 use crate::forge::{Draft, Preset, Target, json};
@@ -20,6 +21,7 @@ pub enum TopologyVectorOpening {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum TopologyVectorKind {
     RoutingDepth,
+    RoutingDepthStale,
     RhythmicLfo,
     PresetAudition,
     MacroPerformance,
@@ -42,6 +44,19 @@ pub enum TopologyVectorInput {
     Reset {
         key: &'static str,
     },
+    /// Begin a scalar transaction that stays open across later topology
+    /// inputs. Used to prove stale route invalidation instead of hiding the
+    /// transaction inside one atomic vector step.
+    BeginScalar {
+        key: &'static str,
+    },
+    /// Apply keyboard input through the currently open scalar transaction.
+    ScalarKey {
+        steps: f64,
+        fine: bool,
+    },
+    EndScalarCommit,
+    EndScalarCancel,
     SetRoutePresent {
         slot: u64,
         present: bool,
@@ -101,6 +116,9 @@ pub struct TopologyInteractionVector {
     pub kind: TopologyVectorKind,
     pub opening: TopologyVectorOpening,
     pub inputs: &'static [TopologyVectorInput],
+    /// Canonical error expected from the final input, if the vector is a
+    /// stale-invalidation fixture rather than a successful edit fixture.
+    pub expected_input_error: Option<&'static str>,
 }
 
 use TopologyVectorInput as T;
@@ -116,6 +134,21 @@ const ROUTING_DEPTH: &[TopologyVectorInput] = &[
         steps: -1.,
         fine: true,
     },
+    T::CancelDraft,
+];
+const ROUTING_DEPTH_STALE: &[TopologyVectorInput] = &[
+    T::BeginScalar {
+        key: "matrix.2.depth",
+    },
+    T::ScalarKey {
+        steps: 1.,
+        fine: false,
+    },
+    T::SetRoutePresent {
+        slot: 2,
+        present: false,
+    },
+    T::EndScalarCancel,
 ];
 const RHYTHMIC_LFO: &[TopologyVectorInput] = &[
     T::RatePatternStarter {
@@ -174,6 +207,7 @@ const MACRO_PERFORMANCE: &[TopologyVectorInput] = &[
         label: "Vowel/Table",
         plain: 0.625,
     },
+    T::CancelDraft,
 ];
 
 /// Canonical topology vectors consumed by both Plugin and Rune harnesses.
@@ -185,6 +219,15 @@ pub fn topology_vectors() -> &'static [TopologyInteractionVector] {
             kind: TopologyVectorKind::RoutingDepth,
             opening: TopologyVectorOpening::FactoryPreset("Deep Diction"),
             inputs: ROUTING_DEPTH,
+            expected_input_error: None,
+        },
+        TopologyInteractionVector {
+            id: "topology-routing-depth-stale-route-invalidates",
+            title: "removing a route invalidates an open depth transaction without resurrecting the override",
+            kind: TopologyVectorKind::RoutingDepthStale,
+            opening: TopologyVectorOpening::FactoryPreset("Deep Diction"),
+            inputs: ROUTING_DEPTH_STALE,
+            expected_input_error: Some("Missing Forge control"),
         },
         TopologyInteractionVector {
             id: "topology-rhythmic-lfo-pattern-edit-cancel",
@@ -192,6 +235,7 @@ pub fn topology_vectors() -> &'static [TopologyInteractionVector] {
             kind: TopologyVectorKind::RhythmicLfo,
             opening: TopologyVectorOpening::Empty,
             inputs: RHYTHMIC_LFO,
+            expected_input_error: None,
         },
         TopologyInteractionVector {
             id: "topology-preset-search-audition-cancel",
@@ -199,6 +243,7 @@ pub fn topology_vectors() -> &'static [TopologyInteractionVector] {
             kind: TopologyVectorKind::PresetAudition,
             opening: TopologyVectorOpening::Empty,
             inputs: PRESET_AUDITION,
+            expected_input_error: None,
         },
         TopologyInteractionVector {
             id: "topology-macro-performance-feedback",
@@ -206,6 +251,7 @@ pub fn topology_vectors() -> &'static [TopologyInteractionVector] {
             kind: TopologyVectorKind::MacroPerformance,
             opening: TopologyVectorOpening::FactoryPreset("Wobble 1/8T"),
             inputs: MACRO_PERFORMANCE,
+            expected_input_error: None,
         },
     ]
 }
@@ -232,6 +278,7 @@ pub struct TopologyStageReport {
     pub dirty: bool,
     pub name: String,
     pub patch: Value,
+    pub visual: Value,
     pub preview_bytes: Option<usize>,
     pub preview_error: Option<String>,
     pub request: Option<Value>,
@@ -248,6 +295,8 @@ pub struct TopologyVectorReport {
     pub kind: TopologyVectorKind,
     pub opening: TopologyVectorOpening,
     pub input_count: usize,
+    pub patch_before: Value,
+    pub patch_after: Value,
     pub stages: Vec<TopologyStageReport>,
     pub errors: Vec<String>,
 }
@@ -286,6 +335,7 @@ fn apply_input(
     draft: &mut Draft,
     input: TopologyVectorInput,
     search_results: &mut Vec<String>,
+    active_scalar: &mut Option<ScalarTransaction>,
 ) -> Result<(), String> {
     search_results.clear();
     match input {
@@ -296,6 +346,32 @@ fn apply_input(
         }
         T::Type { key, text } => scalar_input(draft, key, Gesture::Type(text.into())),
         T::Reset { key } => scalar_input(draft, key, Gesture::Reset),
+        T::BeginScalar { key } => {
+            if active_scalar.is_some() {
+                return Err("Scalar transaction already active".into());
+            }
+            *active_scalar = Some(
+                ScalarTransaction::begin(draft, key).ok_or("Missing topology scalar control")?,
+            );
+            Ok(())
+        }
+        T::ScalarKey { steps, fine } => {
+            let tx = active_scalar
+                .as_mut()
+                .ok_or("No active scalar transaction")?;
+            let gesture = tx.control().step_gesture(steps, fine);
+            tx.change(draft, gesture).map(|_| ())
+        }
+        T::EndScalarCommit => active_scalar
+            .take()
+            .ok_or("No active scalar transaction")?
+            .commit(draft)
+            .map(|_| ()),
+        T::EndScalarCancel => active_scalar
+            .take()
+            .ok_or("No active scalar transaction")?
+            .cancel(draft)
+            .map(|_| ()),
         T::SetRoutePresent { slot, present } => draft.set_route_present(slot, present),
         T::CycleRoute {
             slot,
@@ -399,6 +475,40 @@ fn routes(draft: &Draft) -> Vec<TopologyRouteWitness> {
     rows.into_values().collect()
 }
 
+fn visual_witness(draft: &Draft) -> Value {
+    let pattern = RatePatternShape::read(draft, 1).map(|shape| {
+        json!({
+            "continuous": shape.continuous,
+            "steps": shape.steps.iter().map(|step| json!({
+                "length": step.length,
+                "length_ticks": step.length_ticks,
+                "rate": step.rate,
+            })).collect::<Vec<_>>(),
+        })
+    });
+    let set = &draft.patch()["set"];
+    let wire = |key: &str| set.get(key).cloned().unwrap_or(Value::Null);
+    json!({
+        "preset": draft.name(),
+        "lfo1_pattern": pattern,
+        "lfo1_sync": wire("lfo1.sync"),
+        "performance": {
+            "matrix_depth": wire("matrix.1.depth"),
+            "filter_drive": wire("filter1.drive"),
+            "oscillator_position": wire("osc1.pos"),
+            "grit": draft.grit,
+        },
+        "route_depths": routes(draft).iter().map(|row| json!({
+            "slot": row.slot,
+            "source": row.source,
+            "destination": row.destination,
+            "base_depth": row.base_depth,
+            "depth": row.depth,
+            "overridden": row.depth_overridden,
+        })).collect::<Vec<_>>(),
+    })
+}
+
 fn stage(
     draft: &Draft,
     input: TopologyVectorInput,
@@ -421,6 +531,7 @@ fn stage(
         dirty: draft.dirty(),
         name: draft.name().into(),
         patch: draft.patch().clone(),
+        visual: visual_witness(draft),
         preview_bytes: preview.as_ref().map(Vec::len).ok(),
         preview_error: preview.err(),
         request,
@@ -438,21 +549,26 @@ pub fn replay_topology_vector(
 ) -> Result<TopologyVectorReport, String> {
     let patch = opening_patch(vector.opening)?;
     let mut draft = Draft::new(target, patch)?;
+    let patch_before = draft.patch().clone();
     let mut stages = Vec::new();
     let mut errors = Vec::new();
     let mut search_results = Vec::new();
+    let mut active_scalar = None;
     for (input_index, input) in vector.inputs.iter().copied().enumerate() {
-        if let Err(error) = apply_input(&mut draft, input, &mut search_results) {
-            errors.push(format!("input {input_index}: {error}"));
+        let result = apply_input(&mut draft, input, &mut search_results, &mut active_scalar);
+        stages.push(stage(&draft, input, input_index, &search_results));
+        if let Err(input_error) = result {
+            errors.push(format!("input {input_index}: {input_error}"));
             break;
         }
-        stages.push(stage(&draft, input, input_index, &search_results));
     }
     Ok(TopologyVectorReport {
         vector_id: vector.id,
         kind: vector.kind,
         opening: vector.opening,
         input_count: vector.inputs.len(),
+        patch_before,
+        patch_after: draft.patch().clone(),
         stages,
         errors,
     })
@@ -473,11 +589,28 @@ pub fn validate_topology_vector(
     target: Target,
 ) -> Result<TopologyVectorReport, String> {
     let report = replay_topology_vector(vector, target)?;
-    if !report.errors.is_empty() {
-        return Err(error(
-            vector,
-            format!("unexpected topology input errors: {:?}", report.errors),
-        ));
+    match vector.expected_input_error {
+        Some(expected)
+            if !report
+                .errors
+                .iter()
+                .any(|input_error| input_error.contains(expected)) =>
+        {
+            return Err(error(
+                vector,
+                format!(
+                    "missing expected input error {expected:?}: {:?}",
+                    report.errors
+                ),
+            ));
+        }
+        None if !report.errors.is_empty() => {
+            return Err(error(
+                vector,
+                format!("unexpected topology input errors: {:?}", report.errors),
+            ));
+        }
+        _ => {}
     }
     if report.stages.len() != vector.inputs.len() {
         return Err(error(vector, "not all topology inputs replayed"));
@@ -522,6 +655,44 @@ pub fn validate_topology_vector(
                         "effective depth {plain} does not match feedback {}",
                         second_route.depth
                     ),
+                ));
+            }
+            let cancelled = report
+                .stages
+                .last()
+                .ok_or_else(|| error(vector, "missing routing cancel stage"))?;
+            if cancelled.patch != report.patch_before
+                || cancelled.dirty
+                || report.patch_after != report.patch_before
+            {
+                return Err(error(
+                    vector,
+                    "routing depth cancellation did not restore the opening patch",
+                ));
+            }
+        }
+        TopologyVectorKind::RoutingDepthStale => {
+            let before_remove = &report.stages[1];
+            let removed = &report.stages[2];
+            let terminal = &report.stages[3];
+            if before_remove.patch["set"].get("matrix.2.depth").is_none()
+                || !before_remove
+                    .routes
+                    .iter()
+                    .any(|row| row.slot == 2 && row.depth_overridden)
+            {
+                return Err(error(
+                    vector,
+                    "open depth transaction did not create the expected override",
+                ));
+            }
+            if removed.routes.iter().any(|row| row.slot == 2)
+                || removed.patch["set"].get("matrix.2.depth").is_some()
+                || terminal.patch != removed.patch
+            {
+                return Err(error(
+                    vector,
+                    "stale cancellation changed the patch after route removal",
                 ));
             }
         }
@@ -598,10 +769,7 @@ pub fn validate_topology_vector(
             }
         }
         TopologyVectorKind::MacroPerformance => {
-            let final_stage = report
-                .stages
-                .last()
-                .ok_or_else(|| error(vector, "missing final stage"))?;
+            let final_stage = &report.stages[report.stages.len() - 2];
             if final_stage.patch["set"]["lfo1.sync"] != json!("1/16")
                 || !close(final_stage.grit.unwrap_or_default(), 0.5)
                 || final_stage.last_touched != Some("osc1.pos")
@@ -656,6 +824,19 @@ pub fn validate_topology_vector(
             {
                 return Err(error(vector, "macro Grit request witness missing"));
             }
+            let cancelled = report
+                .stages
+                .last()
+                .ok_or_else(|| error(vector, "missing macro cancel stage"))?;
+            if cancelled.patch != report.patch_before
+                || cancelled.dirty
+                || report.patch_after != report.patch_before
+            {
+                return Err(error(
+                    vector,
+                    "macro performance cancellation did not restore the opening patch",
+                ));
+            }
         }
     }
     if report
@@ -669,4 +850,82 @@ pub fn validate_topology_vector(
         ));
     }
     Ok(report)
+}
+
+/// Machine-readable witness that structural edits cannot be Applied through a
+/// stale host target. This is a shared fixture rather than a user-input vector:
+/// consumers still own actual document replacement, Undo and publication.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct StaleApplyFixtureReport {
+    pub opening_patch: Value,
+    pub edited_patch: Value,
+    pub stale_revision_error: String,
+    pub foreign_patch_error: String,
+    pub dirty_preserved: bool,
+}
+
+/// Build and validate the shared stale-Apply refusal fixture against real
+/// native-slot state. The structural draft edit uses both a matrix depth wire
+/// and a rate-pattern object so the fixture is topology-aware rather than a
+/// single scalar regression.
+pub fn validate_stale_apply_fixture(target: Target) -> Result<StaleApplyFixtureReport, String> {
+    use rizz_core::{NativeInstrumentSlot, Rgb, Track};
+
+    let factory = rizz_dsp::forge::presets::find("Wobble 1/8T")
+        .ok_or("Missing Wobble 1/8T factory preset")?;
+    let patch_json = factory.patch_json();
+    let track = Track::new(target.track, "Forge bass", Rgb::new(30, 180, 200))
+        .with_native_instrument(Some(NativeInstrumentSlot {
+            id: target.slot,
+            enabled: true,
+            patch_json: patch_json.clone(),
+        }));
+    let mut editor = crate::forge::editor::SlotEditor::open(&track, target.revision)?;
+    let opening_patch = editor.draft().patch().clone();
+
+    editor.draft_mut().set_plain("matrix.1.depth", 0.5)?;
+    let mut pattern = RatePatternEdit::starter();
+    pattern.cycle_step_rate(1, false)?;
+    editor
+        .draft_mut()
+        .pattern("lfo1.pattern", Some(pattern.into_value()))?;
+    let edited_patch = editor.draft().patch().clone();
+
+    let stale_revision_error = editor
+        .apply_request(&track, target.revision + 1)
+        .err()
+        .ok_or("Stale revision Apply unexpectedly validated")?;
+    if !stale_revision_error.contains("revision") {
+        return Err(format!(
+            "stale revision Apply failed for the wrong reason: {stale_revision_error}"
+        ));
+    }
+
+    let changed_patch = json!({"version":1,"set":{"osc1.pos":0.25}}).to_string();
+    let changed_track = Track::new(target.track, "Forge bass", Rgb::new(30, 180, 200))
+        .with_native_instrument(Some(NativeInstrumentSlot {
+            id: target.slot,
+            enabled: true,
+            patch_json: changed_patch,
+        }));
+    let foreign_patch_error = editor
+        .apply_request(&changed_track, target.revision)
+        .err()
+        .ok_or("Foreign patch Apply unexpectedly validated")?;
+    if !foreign_patch_error.contains("patch changed") {
+        return Err(format!(
+            "foreign patch Apply failed for the wrong reason: {foreign_patch_error}"
+        ));
+    }
+    if !editor.draft().dirty() {
+        return Err("stale Apply refusal discarded the local draft".into());
+    }
+
+    Ok(StaleApplyFixtureReport {
+        opening_patch,
+        edited_patch,
+        stale_revision_error,
+        foreign_patch_error,
+        dirty_preserved: editor.draft().dirty(),
+    })
 }

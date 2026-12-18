@@ -41,6 +41,13 @@ fn main() {
             }
         }
     }
+    let stale_apply = match vectors::validate_stale_apply_fixture(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
@@ -50,6 +57,7 @@ fn main() {
             "reports": reports,
             "direct_reports": direct_reports,
             "topology_reports": topology_reports,
+            "stale_apply": stale_apply,
         }))
         .expect("serialize vector reports")
     );

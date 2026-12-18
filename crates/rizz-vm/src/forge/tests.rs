@@ -663,7 +663,7 @@ fn playable_direct_vectors_replay_visual_patch_and_modulation_witnesses() {
 #[test]
 fn topology_vectors_replay_patch_structural_preview_and_feedback_witnesses() {
     let all = vectors::topology_vectors();
-    assert_eq!(all.len(), 4);
+    assert_eq!(all.len(), 5);
     let mut reports = Vec::new();
     for vector in all {
         reports.push(
@@ -694,6 +694,34 @@ fn topology_vectors_replay_patch_structural_preview_and_feedback_witnesses() {
             .iter()
             .all(|stage| stage.preview_bytes.is_some())
     );
+    assert_eq!(routing.patch_after, routing.patch_before);
+    assert_eq!(routing.stages[2].patch, routing.patch_before);
+    let routing_depths = routing.stages[1].visual["route_depths"].as_array().unwrap();
+    assert!(
+        routing_depths
+            .iter()
+            .any(|row| (row["depth"].as_f64().unwrap() - 0.278).abs() < 1e-9)
+    );
+
+    let stale_route = by_id("topology-routing-depth-stale-route-invalidates");
+    assert!(
+        stale_route
+            .errors
+            .iter()
+            .any(|error| error.contains("Missing Forge control"))
+    );
+    assert!(
+        stale_route.stages[1].patch["set"]
+            .get("matrix.2.depth")
+            .is_some()
+    );
+    assert!(
+        stale_route.stages[2].patch["set"]
+            .get("matrix.2.depth")
+            .is_none()
+    );
+    assert_eq!(stale_route.stages[3].patch, stale_route.stages[2].patch);
+    assert_ne!(stale_route.patch_after, stale_route.patch_before);
 
     let rhythm = by_id("topology-rhythmic-lfo-pattern-edit-cancel");
     let edited = &rhythm.stages[rhythm.stages.len() - 2];
@@ -720,6 +748,12 @@ fn topology_vectors_replay_patch_structural_preview_and_feedback_witnesses() {
         rhythm.stages.last().unwrap().patch,
         json!({"version":1,"set":{}})
     );
+    assert_eq!(rhythm.patch_after, rhythm.patch_before);
+    assert_eq!(edited.visual["lfo1_pattern"]["continuous"], json!(true));
+    assert_eq!(
+        edited.visual["lfo1_pattern"]["steps"][0]["length"],
+        json!("1/2D")
+    );
 
     let preset = by_id("topology-preset-search-audition-cancel");
     assert!(
@@ -735,9 +769,11 @@ fn topology_vectors_replay_patch_structural_preview_and_feedback_witnesses() {
     );
     assert!((preset.stages[2].patch["set"]["osc1.pos"].as_f64().unwrap() - 0.55).abs() < 1e-12);
     assert_eq!(preset.stages[3].patch, json!({"version":1,"set":{}}));
+    assert_eq!(preset.patch_after, preset.patch_before);
+    assert_eq!(preset.stages[1].visual["preset"], json!("Wobble 1/8T"));
 
     let macros = by_id("topology-macro-performance-feedback");
-    let final_stage = macros.stages.last().unwrap();
+    let final_stage = &macros.stages[macros.stages.len() - 2];
     assert_eq!(final_stage.patch["set"]["lfo1.sync"], json!("1/16"));
     assert!((final_stage.patch["set"]["matrix.1.depth"].as_f64().unwrap() - 0.75).abs() < 1e-12);
     assert!((final_stage.patch["set"]["osc1.pos"].as_f64().unwrap() - 0.625).abs() < 1e-12);
@@ -749,10 +785,28 @@ fn topology_vectors_replay_patch_structural_preview_and_feedback_witnesses() {
             && row.depth_overridden)
     );
     assert_eq!(final_stage.request.as_ref().unwrap()["grit"], json!(0.5));
+    assert_eq!(final_stage.visual["performance"]["grit"], json!(0.5));
+    assert_eq!(macros.stages.last().unwrap().patch, macros.patch_before);
+    assert_eq!(macros.patch_after, macros.patch_before);
 
     let serialized = serde_json::to_value(&reports).unwrap();
-    assert_eq!(serialized.as_array().unwrap().len(), 4);
-    assert_eq!(serialized[3]["stages"][3]["grit"], json!(0.5));
+    assert_eq!(serialized.as_array().unwrap().len(), 5);
+    assert_eq!(serialized[4]["stages"][3]["grit"], json!(0.5));
+}
+
+#[test]
+fn stale_apply_fixture_refuses_stale_revision_and_foreign_patch_before_use() {
+    let report =
+        vectors::validate_stale_apply_fixture(target()).unwrap_or_else(|error| panic!("{error}"));
+    assert_ne!(report.opening_patch, report.edited_patch);
+    assert!(report.edited_patch["set"].get("matrix.1.depth").is_some());
+    assert!(report.edited_patch["set"].get("lfo1.pattern").is_some());
+    assert!(report.stale_revision_error.contains("revision"));
+    assert!(report.foreign_patch_error.contains("patch changed"));
+    assert!(report.dirty_preserved);
+    let serialized = serde_json::to_value(&report).unwrap();
+    assert!(serialized["opening_patch"].is_object());
+    assert!(serialized["edited_patch"].is_object());
 }
 
 #[test]

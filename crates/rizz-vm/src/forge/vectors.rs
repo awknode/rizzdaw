@@ -1060,7 +1060,8 @@ pub fn validate_direct_vector(
 mod topology;
 
 pub use topology::{
-    TopologyInteractionVector, TopologyRouteWitness, TopologyStageReport, TopologyVectorInput,
-    TopologyVectorKind, TopologyVectorOpening, TopologyVectorReport, replay_topology_vector,
-    topology_vectors, validate_topology_vector,
+    StaleApplyFixtureReport, TopologyInteractionVector, TopologyRouteWitness, TopologyStageReport,
+    TopologyVectorInput, TopologyVectorKind, TopologyVectorOpening, TopologyVectorReport,
+    replay_topology_vector, topology_vectors, validate_stale_apply_fixture,
+    validate_topology_vector,
 };
