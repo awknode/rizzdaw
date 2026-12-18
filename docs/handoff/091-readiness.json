@@ -1325,7 +1325,7 @@
         {
           "label": "Raw checker fixture parity",
           "type": "reported",
-          "reference": "Windows Python 3.13.12 fixture command exited 0 with 4/4 PASS at helper pin e71eb051; current stable helper pin feb20c15 includes the ZIP64/preamble correction and successor-aware composition gates"
+          "reference": "Windows Python 3.13.12 fixture command exited 0 with 4/4 PASS at helper pin e71eb051; current stable helper pin 0cd7f5f6 includes the ZIP64/preamble correction and successor-aware composition gates; later commits are evidence/Forge-preflight-only unless a new helper pin is explicitly announced"
         }
       ]
     },
