@@ -521,6 +521,57 @@ fn mod_page_shows_live_source_destinations() {
     assert_eq!(h.query_all_by_label("lfo1 waveform preview").count(), 1);
 }
 
+fn glide_harness() -> Harness<'static, (Editor, Draft)> {
+    let mut draft = fixture();
+    draft.set_plain("glide.time", 0.065).unwrap();
+    Harness::builder()
+        .with_size(vec2(1280., 900.))
+        .with_step_dt(1. / 60.)
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Oscillators,
+                    ..Editor::default()
+                },
+                draft,
+            ),
+        )
+}
+
+#[test]
+fn confirming_glide_exact_entry_without_typing_preserves_value() {
+    let mut h = glide_harness();
+    h.run_steps(4);
+    h.get_by_label("Glide time · glide.time")
+        .click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(4);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_eq!(h.state().1.plain("glide.time"), Some(0.065));
+}
+
+#[test]
+fn glide_exact_entry_accepts_seconds_and_milliseconds() {
+    for (text, expected) in [("0.25 s", 0.25), ("250 ms", 0.25)] {
+        let mut h = glide_harness();
+        h.run_steps(4);
+        h.get_by_label("Glide time · glide.time")
+            .click_modifiers(egui::Modifiers::COMMAND);
+        h.run_steps(4);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.run_steps(2);
+        h.event(egui::Event::Text(text.into()));
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+        assert_eq!(h.state().1.plain("glide.time"), Some(expected), "{text}");
+    }
+}
+
 #[test]
 fn oscillators_page_exposes_voice_and_routing_controls() {
     let mut h = Harness::builder()

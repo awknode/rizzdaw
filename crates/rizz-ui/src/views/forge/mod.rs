@@ -1,5 +1,5 @@
 //! V10: immediate-mode projection of the local patch, with no document writes.
-use crate::vm::forge::{Mapping, WOBBLE_RATES};
+use crate::vm::forge::{Mapping, WOBBLE_RATES, control as forge_control};
 use crate::{
     theme::{
         self,
@@ -358,6 +358,12 @@ impl Editor {
                             .default_value(d.default)
                             .unit(unit)
                             .bipolar(min < 0.)
+                            .exact_parser(move |text| {
+                                forge_control::parse(d, text)
+                                    .ok()?
+                                    .as_f64()
+                                    .and_then(|wire| d.denormalize(wire))
+                            })
                             .format(|v| match d.unit {
                                 "Hz" => format!("{v:.0} Hz"),
                                 "r" => format!("{v:.3}"),

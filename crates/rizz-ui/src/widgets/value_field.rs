@@ -20,7 +20,15 @@ struct EditState {
 
 /// Opens exact entry for widget `id` with the current value.
 pub fn begin_exact_entry(ui: &Ui, id: Id, value: f64, decimals: usize) {
-    let text = format!("{value:.decimals$}");
+    let mut text = format!("{value:.decimals$}");
+    if text.contains('.') {
+        while text.ends_with('0') {
+            text.pop();
+        }
+        if text.ends_with('.') {
+            text.pop();
+        }
+    }
     ui.data_mut(|d| {
         d.insert_temp(
             id.with("exact"),

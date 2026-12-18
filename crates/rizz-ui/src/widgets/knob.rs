@@ -50,6 +50,8 @@ pub enum DoubleClick {
     Reset,
 }
 
+type ExactParser<'a> = Box<dyn Fn(&str) -> Option<f64> + 'a>;
+
 /// A rotary knob.
 ///
 /// - Drag vertically to change it (hold Shift for fine control).
@@ -64,6 +66,7 @@ pub struct Knob<'a> {
     label: String,
     caption: Option<&'a str>,
     format: Box<dyn Fn(f32) -> String + 'a>,
+    exact_parser: Option<ExactParser<'a>>,
     diameter: f32,
     inline: bool,
     bipolar: bool,
@@ -84,6 +87,7 @@ impl<'a> Knob<'a> {
             label: label.into(),
             caption: None,
             format: Box::new(|v| format!("{v:.2}")),
+            exact_parser: None,
             diameter: 40.0,
             inline: false,
             bipolar: false,
@@ -117,6 +121,11 @@ impl<'a> Knob<'a> {
     /// Readout formatter.
     pub fn format(mut self, f: impl Fn(f32) -> String + 'a) -> Self {
         self.format = Box::new(f);
+        self
+    }
+    /// Exact-entry parser in the knob's physical units.
+    pub fn exact_parser(mut self, f: impl Fn(&str) -> Option<f64> + 'a) -> Self {
+        self.exact_parser = Some(Box::new(f));
         self
     }
     /// Knob diameter in points.
@@ -206,7 +215,10 @@ impl Widget for Knob<'_> {
             let unit = self
                 .unit
                 .or_else(|| (self.bipolar && lo == -1. && hi == 1.).then_some(ParamUnit::Pan));
-            if let Some(v) = entry_with(ui, id, entry, &r, |s| super::units::number(s, unit)) {
+            let custom = self.exact_parser.as_deref();
+            if let Some(v) = entry_with(ui, id, entry, &r, |s| {
+                custom.map_or_else(|| super::units::number(s, unit), |parse| parse(s))
+            }) {
                 *self.value = v as f32;
             }
         } else if self.enabled {
@@ -214,7 +226,7 @@ impl Widget for Knob<'_> {
             if response.double_clicked() && self.double_click == DoubleClick::Reset {
                 *self.value = self.default;
             } else if response.double_clicked() || (response.clicked() && ctrl) {
-                begin_exact_entry(ui, id, f64::from(*self.value), 2);
+                begin_exact_entry(ui, id, f64::from(*self.value), 6);
                 ui.ctx().request_repaint();
             } else if response.dragged() {
                 *self.value += drag_step(
@@ -240,7 +252,7 @@ impl Widget for Knob<'_> {
                     }
                 });
                 if ui.input(|i| i.key_pressed(Key::Enter)) {
-                    begin_exact_entry(ui, id, f64::from(*self.value), 2);
+                    begin_exact_entry(ui, id, f64::from(*self.value), 6);
                 }
             }
             response = response.on_hover_cursor(CursorIcon::ResizeVertical);
