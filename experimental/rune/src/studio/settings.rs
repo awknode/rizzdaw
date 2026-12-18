@@ -43,9 +43,22 @@ fn apply(s: &mut Studio, silent: bool) {
         sample_rate: (state.rate != 0).then_some(RATES[state.rate]),
         buffer_size: (state.buffer != 0).then_some(BUFFERS[state.buffer]),
     });
+    let applied = request.clone();
     if let Err(e) = s.song.ctl.configure_output(request) {
         s.notice = format!("Output unchanged: {e:#}");
         return;
+    }
+    // A successful hardware apply is deliberate musician intent — remember
+    // the device (id first, name as the re-enumeration fallback) plus the
+    // rate and buffer of the same gesture, so the next launch reopens the
+    // same output. The silent driver is a session-only diagnostic and is
+    // never persisted: boot always tries real output first.
+    if !silent && let Some(req) = &applied {
+        s.layout.audio_device_id = req.device_id.clone();
+        s.layout.audio_device_name = req.device_name.clone();
+        s.layout.audio_sample_rate = req.sample_rate;
+        s.layout.audio_buffer_size = req.buffer_size;
+        s.layout.mark();
     }
     s.lost = false;
     s.frame = None;

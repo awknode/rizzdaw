@@ -363,9 +363,46 @@ impl Studio {
         } else {
             None
         };
+        // Reopen the musician's remembered hardware output. Boot always opens
+        // the system default first; when Settings persisted a deliberate
+        // device/rate/buffer choice, reapply it here once. A missing device
+        // leaves the already-running default untouched (replace_output stages
+        // before swapping) and explains itself — the safe fallback is a
+        // working output, never silence. The env-forced null driver
+        // (RIZZ_AUDIO=0) is an explicit override and wins over the memory.
+        let env_null = cfg!(test) || std::env::var("RIZZ_AUDIO").as_deref() == Ok("0");
+        let remembered = s.layout.audio_device_id.is_some()
+            || s.layout.audio_device_name.is_some()
+            || s.layout.audio_sample_rate.is_some()
+            || s.layout.audio_buffer_size.is_some();
+        if !env_null && remembered {
+            let request = rizz_audio_io::AudioSettings {
+                device_id: s.layout.audio_device_id.clone(),
+                device_name: s.layout.audio_device_name.clone(),
+                sample_rate: s.layout.audio_sample_rate,
+                buffer_size: s.layout.audio_buffer_size,
+            };
+            match s.song.ctl.configure_output(Some(request)) {
+                Ok(()) => {
+                    s.lost = false;
+                    s.null = s.song.ctl.telemetry().null_audio;
+                }
+                Err(e) => {
+                    s.notice = if s.null {
+                        format!(
+                            "Remembered audio output unavailable ({e:#}) — playback is silent; open Settings to retry or choose another device"
+                        )
+                    } else {
+                        format!(
+                            "Remembered audio output unavailable ({e:#}) — using the system default; open Settings to retry or choose another device"
+                        )
+                    };
+                }
+            }
+        }
         // First-launch guidance: the silent driver otherwise surfaces only as
         // a cryptic footer token. Device loss mid-session has its own notice.
-        if s.null {
+        if s.null && s.notice.is_empty() {
             s.notice =
                 "No audio output device · playback is silent — open Settings to choose a device"
                     .into();
