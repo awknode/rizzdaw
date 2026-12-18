@@ -550,6 +550,12 @@ run_reaper invalid-recipe-mismatch-state-render.stdout.log "$REAPER_BIN" -nospla
 scale_probe 1x '1.0'
 scale_probe 125x '1.25'
 
+A11_REPORT=$RUNDIR/reaper-a11-osc1.json
+rm -f "$A11_REPORT"
+timeout 120 xvfb-run -a -s '-screen 0 1600x1000x24'   python3 "$SCRIPT_DIR/reaper-a11-osc1.py"     --reaper "$REAPER_INPUT_ABS"     --bundle "$BUNDLE_INPUT"     --output "$A11_REPORT"   >"$LOG_DIR/a11-osc1.stdout.log" 2>&1
+[ -f "$A11_REPORT" ]
+grep -q '"status": "passed"' "$A11_REPORT"
+
 python3 - "$RUNDIR" "$LEGACY_PROGRAM_AUTOMATION_FIXTURE" \
   "$SCRIPT_DIR/../fixtures/preset-exchange/rain-chain-linux.vstpreset" \
   "$SCRIPT_DIR/../fixtures/portable-state/states/presets/exact/080-rain-chain.json" <<'PY'
@@ -566,6 +572,7 @@ outdir = Path(sys.argv[1])
 legacy_fixture_path = Path(sys.argv[2])
 vstpreset_fixture_path = Path(sys.argv[3])
 rain_exact_fixture_path = Path(sys.argv[4])
+a11_report = json.loads((outdir / 'reaper-a11-osc1.json').read_text())
 render = outdir / 'render'
 projects = outdir / 'projects'
 logs = outdir / 'logs'
@@ -1032,6 +1039,7 @@ checks = {
     'real_host_scale_1x_editor_geometry': scale_1x['editor_open_ready'] and scale_1x['plugin_child_width'] == 1280 and scale_1x['plugin_child_height'] == 720,
     'real_host_scale_125x_editor_geometry': scale_125x['editor_open_ready'] and scale_125x['plugin_child_width'] == 1600 and scale_125x['plugin_child_height'] == 900,
     'real_host_nonunit_scale_width_ratio': abs(scale_width_ratio - 1.25) < 0.000001,
+    'a11_osc1_visible_playable_control': a11_report['status'] == 'passed',
     'cutoff_direct_state_param': cutoff_direct_state['first_param'] is not None and abs(cutoff_direct_state['first_param'] - 0.8999999761581421) < 0.0001,
     'cutoff_direct_state_scalars': scalars_match(cutoff_direct_state, expected_scalars),
     'pitchbend_direct_state_value': len(pitchbend_direct_state['performance_values']) == 3 and abs(pitchbend_direct_state['performance_values'][2] - 1.0) < 0.000001,
@@ -1112,6 +1120,7 @@ result = {
         'scale_125x': scale_125x,
         'width_ratio': scale_width_ratio,
     },
+    'a11_osc1_control_probe': a11_report,
     'checks': checks,
     'legacy_expectation_observations': legacy_expectation_observations,
     'default': {
