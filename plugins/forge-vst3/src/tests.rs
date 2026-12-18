@@ -285,8 +285,10 @@ fn editor_content_scale_uses_shared_logical_geometry_before_frame() {
 fn editor_content_scale_notifies_frame_and_preserves_logical_size() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
-        let view = recording_editor(&plugin);
-        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let raw_view = edit.createView(ViewType::kEditor);
+        assert!(!raw_view.is_null());
+        let view_ptr = ComPtr::<IPlugView>::from_raw(raw_view).unwrap();
         let scale = view_ptr
             .cast::<IPlugViewContentScaleSupport>()
             .expect("editor must expose VST3 content scale support");
