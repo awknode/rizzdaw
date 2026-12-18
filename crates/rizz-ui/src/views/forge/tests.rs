@@ -1712,3 +1712,38 @@ fn filter_response_drop_applies_release_position() {
         "{mid_resonance} -> {end_resonance}"
     );
 }
+
+#[test]
+fn filter_response_drop_ignores_post_release_pointer_motion() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 720.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (Editor::default(), d),
+        );
+    h.run_steps(4);
+    let rect = h.get_by_label("Filter 1 frequency response").rect();
+    let start = rect.center();
+    let end = start + vec2(rect.width() * 0.1, -rect.height() * 0.25);
+    let post_release = end + vec2(rect.width() * 0.08, -rect.height() * 0.2);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(end);
+    h.run_steps(3);
+    let released = h.state().1.patch().clone();
+    h.input_mut().events.extend([
+        egui::Event::PointerButton {
+            pos: end,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::PointerMoved(post_release),
+    ]);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch(), &released);
+}

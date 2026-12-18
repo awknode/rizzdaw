@@ -13,6 +13,20 @@ pub(super) struct Cache {
     pub(super) envelopes: [Option<(EnvelopeShape, Vec<f32>)>; 3],
 }
 
+fn primary_release_pos(ui: &Ui) -> Option<egui::Pos2> {
+    ui.input(|input| {
+        input.raw.events.iter().rev().find_map(|event| match event {
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                ..
+            } => Some(*pos),
+            _ => None,
+        })
+    })
+}
+
 impl Editor {
     pub(super) fn cancel_direct_drag(&mut self, d: &mut Draft) {
         let Some(state) = self.direct_drag.take() else {
@@ -90,7 +104,7 @@ impl Editor {
             }
         }
         if response.drag_stopped() {
-            if let Some(pos) = response.interact_pointer_pos() {
+            if let Some(pos) = primary_release_pos(ui).or_else(|| response.interact_pointer_pos()) {
                 self.filter_drag_change_at(d, pos);
             }
             if let Some(DirectDrag::Filter { drag, .. }) = self.direct_drag.take()
@@ -158,7 +172,7 @@ impl Editor {
             }
         }
         if response.drag_stopped() {
-            if let Some(pos) = response.interact_pointer_pos() {
+            if let Some(pos) = primary_release_pos(ui).or_else(|| response.interact_pointer_pos()) {
                 self.envelope_drag_change_at(d, pos);
             }
             if let Some(DirectDrag::Envelope { drag, .. }) = self.direct_drag.take()
