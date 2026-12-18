@@ -290,11 +290,13 @@ fn tile(
                 .label(format!("Exact value for {}", d.key))
                 .help("Type a value with units, Enter commits, Escape cancels.")
                 .single_line()
-                .size((w - 12.).max(48.), 20.)
-                .padding(2.)
+                // Readout-width, not tile-width: a full-width strip reads as a
+                // glitch against the small knob readout it replaces.
+                .size((w - 12.).clamp(48., 96.), 20.)
+                .padding(4.)
                 .color(t.text)
                 .fill(t.background)
-                .radius(3.)
+                .radius(4.)
                 .focus_ring(1., 1., t.accent)
                 .on_edit(move |s: &mut Studio| {
                     let entry = s
