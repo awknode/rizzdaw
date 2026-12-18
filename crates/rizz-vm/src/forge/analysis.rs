@@ -54,6 +54,13 @@ impl EnvelopeShape {
     pub const PREVIEW_HOLD_S: f32 = 0.25;
     const PREVIEW_RATE: u32 = 1200;
 
+    /// Total continuous seconds spanned by the canonical preview. Direct
+    /// manipulation uses this scale to convert horizontal travel into time
+    /// deltas; it is display geometry, not render-plan state.
+    pub fn preview_total_seconds(&self) -> f32 {
+        (self.attack_s + self.decay_s + Self::PREVIEW_HOLD_S + self.release_s).max(f32::EPSILON)
+    }
+
     pub fn read(d: &Draft, n: usize) -> Self {
         let plain = |key: &str| d.plain(&format!("env{n}.{key}")).unwrap_or_default() as f32;
         Self {
@@ -325,6 +332,15 @@ pub struct Response {
     vowel: f32,
 }
 impl Response {
+    /// Canonical response-curve sample count.
+    pub const POINTS: usize = 128;
+    /// Canonical logarithmic frequency-axis endpoints.
+    pub const MIN_HZ: f64 = 20.;
+    pub const MAX_HZ: f64 = 20_000.;
+    /// Canonical analysis rate and normalized gain span in decibels.
+    pub const RATE: u32 = 48_000;
+    pub const RANGE_DB: f64 = 36.;
+
     pub fn read(d: &Draft, n: usize) -> Self {
         let control = |k: &str| d.value(&format!("filter{n}.{k}")).unwrap_or_default();
         let plain = |k: &str| d.plain(&format!("filter{n}.{k}")).unwrap_or_default() as f32;
@@ -338,7 +354,27 @@ impl Response {
             vowel: plain("vowel"),
         }
     }
-    /// Small-signal impulse response at 48 kHz. Plot +/- 36 dB on a log Hz axis.
+    /// Normalized position of a frequency on the canonical response axis.
+    /// The filter cutoff descriptor uses the same logarithmic taper, so its
+    /// normalized wire position is also its horizontal graph position.
+    pub fn frequency_x(hz: f64) -> f32 {
+        let hz = hz.clamp(Self::MIN_HZ, Self::MAX_HZ);
+        ((hz / Self::MIN_HZ).ln() / (Self::MAX_HZ / Self::MIN_HZ).ln()) as f32
+    }
+
+    /// Horizontal position of the current cutoff in the canonical response.
+    pub fn cutoff_x(&self) -> f32 {
+        Self::frequency_x(f64::from(self.cutoff))
+    }
+
+    /// Descriptor-backed resonance amount in its normalized `0..1` units.
+    /// This is handle state, not a decibel position on the response curve.
+    pub fn resonance(&self) -> f32 {
+        self.resonance
+    }
+
+    /// Small-signal impulse response at 48 kHz. Plot +/- 36 dB on the
+    /// canonical `MIN_HZ..MAX_HZ` log frequency axis at `RATE`, normalized to ±`RANGE_DB`.
     pub fn curve(&self) -> Vec<f32> {
         let mode = match self.mode.as_str() {
             "low" => Mode::Low,
@@ -349,7 +385,7 @@ impl Response {
             "comb" => Mode::Comb,
             "formant" => Mode::Formant,
             "ladder" => Mode::Ladder,
-            _ => return vec![0.; 128],
+            _ => return vec![0.; Self::POINTS],
         };
         let params = FilterParams {
             mode,
@@ -360,19 +396,20 @@ impl Response {
             drive_db: self.drive,
             vowel: self.vowel,
         };
-        let mut dsp = Zdf::prepare(48000);
+        let mut dsp = Zdf::prepare(Self::RATE);
         let response: Vec<_> = (0..4096)
             .map(|i| f64::from(dsp.process(if i == 0 { 0.001 } else { 0. }, params)) * 1000.)
             .collect();
-        (0..128)
+        (0..Self::POINTS)
             .map(|i| {
-                let hz = 20. * 1000_f64.powf(f64::from(i) / 127.);
-                let (s, c) = (std::f64::consts::TAU * hz / 48000.).sin_cos();
+                let hz = Self::MIN_HZ
+                    * (Self::MAX_HZ / Self::MIN_HZ).powf(i as f64 / (Self::POINTS - 1) as f64);
+                let (s, c) = (std::f64::consts::TAU * hz / f64::from(Self::RATE)).sin_cos();
                 let (mut re, mut im) = (0., 0.);
                 for &v in &response {
                     (re, im) = (v + re * c - im * s, re * s + im * c);
                 }
-                (20. * re.hypot(im).max(1e-6).log10() / 36.).clamp(-1., 1.) as f32
+                (20. * re.hypot(im).max(1e-6).log10() / Self::RANGE_DB).clamp(-1., 1.) as f32
             })
             .collect()
     }

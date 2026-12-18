@@ -1,8 +1,8 @@
 # Forge editor adapter contract
 
 Status: active plugin-owned headless adapter contract. The plugin consumes
-Interface commit `dab67797e988625f515d84e69a425385a8038067` through the exact
-`crates/rizz-vm` tree `44942c77f1fc71cc02ee9d2e3aaa5e7ce4480835`. This
+Interface commit `f17a297510475358d80e066b8aff206c52a66d10` through the exact
+`crates/rizz-vm` tree `e4efe438ad0a21949f314a1010dc04a5036c6bc4`. This
 document defines the plugin-owned boundary only; it does not assign the shared
 visual implementation to the plugin agent.
 
@@ -35,12 +35,14 @@ host IDs are never dense display indices.
 
 ## Scalar contract pin and stable host IDs
 
-Interface pin `dab67797` provides `ScalarControl`, `Gesture`,
-`ScalarTransaction` and `ScalarGestureEnd` in `rizz-vm::forge::control`. For
-Forge linear/log continuous controls, `ScalarControl::normalized()` is already
-the canonical normalized wire position. The VST3 adapter must consume that
-value directly and must not reapply taper math, invent a second conversion or
-expose dense descriptor indices.
+Interface pin `f17a2975` provides `ScalarControl`, `Gesture`,
+`ScalarTransaction`, `ScalarGestureEnd`, `ControlSection`, canonical stepping
+and linear knob-travel primitives in `rizz-vm::forge::control`, plus the
+host-neutral envelope/filter direct-manipulation contracts. For Forge
+linear/log continuous controls, `ScalarControl::normalized()` is already the
+canonical normalized wire position. The VST3 adapter must consume that value
+directly and must not reapply taper math, invent a second conversion or expose
+dense descriptor indices.
 
 The first plugin editor phase may expose only these host-backed scalar keys:
 
@@ -120,7 +122,10 @@ routing fields) is deliberately outside the first embedding phase. Before it is
 implemented, Plugin, Interface and the owner must decide how visual draft
 values, host parameter overlays, grouping/Apply semantics and preservation of
 existing automation interact. Until then structural controls may be read-only
-or preset-driven; no partial mutation of `patch_json` is permitted.
+or preset-driven; no partial mutation of `patch_json` is permitted. The
+host-neutral `EnvelopeDrag` and `FilterDrag` contracts are consumed as shared
+mechanics for that later visual phase; they do not by themselves authorize new
+host parameters, partial patch writes or graph gestures in the plugin shell.
 
 Waveform/scalar preview must be derived from canonical patch JSON, canonical
 descriptors and the current host-parameter overlay. Interface owns the visual
@@ -154,10 +159,16 @@ The Interface pin also provides scalar-scoped `ScalarSnapshot` plus
 poll the revision once per frame, rebind visible scalar snapshots after
 mutation and drop/reopen the editor when target/revision validation fails; it
 must not serialize full patch JSON per frame. Continuous control travel remains
-normalized wire position: coarse movement is `ScalarControl::normalized_step()`
-and Shift is one-tenth movement. Scoped preset search may use the shared
-`Preset::matches_query` implementation rather than duplicating factory
-metadata matching.
+normalized wire position: keyboard/wheel increments use
+`ScalarControl::step_gesture` so continuous fine movement is exactly one tenth
+while discrete controls move one item. Linear knob drags convert cumulative
+pointer-down logical-point travel with `knob_position_delta` and apply it to
+`ScalarTransaction::baseline_normalized()`; pointer capture, rotary drawing and
+final visual arrangement remain host/Interface-owned. Deep-editor grouping uses
+`ControlSection::ALL`, `title`, `accessibility_caption` and `controls` rather
+than consumer-local key tables. Scoped preset search may use the shared
+`Preset::matches_query` implementation rather than duplicating factory metadata
+matching.
 
 The first implementation may be synchronous and polling-based. Snapshots and
 transactions must be revisioned so UI does not depend on audio-thread locks or
