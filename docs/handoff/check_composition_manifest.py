@@ -266,7 +266,7 @@ def main():
                 and set(order) == included_ids)
     ok &= add(checks, "integration-order", order_ok, "composition integration order exactly covers each included input once and no excluded input")
     events = composition.get("integration_events")
-    events_ok = isinstance(events, list)
+    events_ok = isinstance(events, list) and bool(events)
     if events_ok:
         for row in events:
             if not isinstance(row, dict):
@@ -276,18 +276,8 @@ def main():
                     or HEX40.match(row["revision"]) is None or not nonblank(row.get("action"))
                     or not substantive_evidence(row.get("evidence"))):
                 events_ok = False
-    template_event_revisions = {
-        row.get("revision") for row in events if isinstance(row, dict) and row.get("input_id") == "template-location"
-    } if isinstance(events, list) else set()
-    expected_template_events = {
-        "f575e12fe06ee34df38252339dd1d4b58cb2d3eb",
-        "425b0ebe62ee28ac8bdd82cbe0e2676ab9862b4d",
-        "7fa3a32ea377890267934d8a916f73958790ff7b",
-        "dbef78e2648715077db70e86d5e25525b2e9f67b",
-    }
-    events_ok = events_ok and expected_template_events <= template_event_revisions
     ok &= add(checks, "integration-events-ancestry-distinct", events_ok,
-              "integration events record exact merge/restoration revisions separately from declared input order, including the template-location correction sequence")
+              "integration events record exact merge/cherry-pick/restoration revisions separately from declared input order and upstream input pins")
     for flag in ("lockfiles_changed", "dependency_manifests_changed", "product_code_changed"):
         ok &= add(checks, flag.replace("_", "-"), isinstance(composition.get(flag), bool), f"composition declares {flag} as boolean")
     conflicts = composition.get("conflict_resolutions")

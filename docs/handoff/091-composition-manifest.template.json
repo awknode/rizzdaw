@@ -161,26 +161,26 @@
     "integration_events": [
       {
         "input_id": "template-location",
-        "revision": "f575e12fe06ee34df38252339dd1d4b58cb2d3eb",
-        "action": "initial merge",
+        "revision": "<exact-integration-revision>",
+        "action": "initial merge/cherry-pick of upstream f575e12f",
         "evidence": "<probe/integration evidence>"
       },
       {
         "input_id": "template-location",
-        "revision": "425b0ebe62ee28ac8bdd82cbe0e2676ab9862b4d",
-        "action": "in-place-save test restoration",
+        "revision": "<exact-integration-revision>",
+        "action": "in-place-save test restoration merge/cherry-pick",
         "evidence": "<probe/integration evidence>"
       },
       {
         "input_id": "template-location",
-        "revision": "7fa3a32ea377890267934d8a916f73958790ff7b",
-        "action": "restored regression-test input merge",
+        "revision": "<exact-integration-revision>",
+        "action": "restored regression-test input merge/cherry-pick",
         "evidence": "<probe/integration evidence>"
       },
       {
         "input_id": "template-location",
-        "revision": "dbef78e2648715077db70e86d5e25525b2e9f67b",
-        "action": "corrected input tip merge",
+        "revision": "<exact-integration-revision>",
+        "action": "corrected input tip dbef78e2 merge/cherry-pick",
         "evidence": "<probe/integration evidence>"
       },
       {

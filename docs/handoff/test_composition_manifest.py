@@ -57,10 +57,10 @@ def valid_manifest():
         "composition": {
             "integration_order": ["rc3-base", "rc4-notices", "usability-input", "audio-default", "template-location", "ui-zoom"],
             "integration_events": [
-                {"input_id": "template-location", "revision": "f575e12fe06ee34df38252339dd1d4b58cb2d3eb", "action": "initial merge", "evidence": "probe declaration"},
-                {"input_id": "template-location", "revision": "425b0ebe62ee28ac8bdd82cbe0e2676ab9862b4d", "action": "in-place-save test restoration", "evidence": "probe declaration"},
-                {"input_id": "template-location", "revision": "7fa3a32ea377890267934d8a916f73958790ff7b", "action": "restored regression-test input merge", "evidence": "probe declaration"},
-                {"input_id": "template-location", "revision": "dbef78e2648715077db70e86d5e25525b2e9f67b", "action": "corrected input tip merge", "evidence": "probe declaration"},
+                {"input_id": "template-location", "revision": "4444444444444444444444444444444444444444", "action": "initial cherry-pick of f575e12f", "evidence": "probe declaration"},
+                {"input_id": "template-location", "revision": "5555555555555555555555555555555555555555", "action": "in-place-save test restoration cherry-pick", "evidence": "probe declaration"},
+                {"input_id": "template-location", "revision": "6666666666666666666666666666666666666666", "action": "restored regression-test input cherry-pick", "evidence": "probe declaration"},
+                {"input_id": "template-location", "revision": "7777777777777777777777777777777777777777", "action": "corrected input tip cherry-pick", "evidence": "probe declaration"},
             ],
             "lockfiles_changed": False,
             "dependency_manifests_changed": False,
@@ -164,12 +164,6 @@ def main():
         expect("integration-events-required", result.returncode == 1 and "integration-events-ancestry-distinct" in failed, result.stdout + result.stderr)
 
         invalid = valid_manifest()
-        invalid["composition"]["integration_events"] = [row for row in invalid["composition"]["integration_events"] if row["revision"] != "dbef78e2648715077db70e86d5e25525b2e9f67b"]
-        result, report = run(invalid, tmp, "missing-corrected-template-event")
-        failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
-        expect("corrected-template-event-required", result.returncode == 1 and "integration-events-ancestry-distinct" in failed, result.stdout + result.stderr)
-
-        invalid = valid_manifest()
         invalid["inputs"][1]["path_effects"] = []
         result, report = run(invalid, tmp, "missing-notice-path-effects")
         failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
@@ -245,7 +239,7 @@ def main():
         expect("substituted-artifact-sha-rejected", result.returncode == 1 and "artifact-sha256-match" in failed, result.stdout + result.stderr)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("composition-manifest fixtures: 24 passed")
+    print("composition-manifest fixtures: 23 passed")
     return 0
 
 
