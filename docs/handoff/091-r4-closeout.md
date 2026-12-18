@@ -1,5 +1,35 @@
 # R4 evaluation closeout and engineering handoff · 12:17 UTC
 
+**12:21 UTC source gate:** [Windows physical follow-up](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840146838)
+and [current order](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840168859)
+supersede immediate packaging. Physical packaged MJ07 now proves the duplicated
+clip at bar 3.73 after hard kill with original intact. Private debug composition
+`189b663c` plays on first launch (loopback 0 → 0.4747 peak); the Settings
+stepper is fixed. Help/F12 still collides at 125%. Device choice is session-only.
+Piano roll and UIA remain open. A missing project home silently selects Windows
+MRU, including the installation directory. Location logic in `dbef78e2` alone
+is insufficient. Hold formal packaging until disposition. For a reviewed narrow
+successor use `--r4-inputs --location-successor FULL_PIN FULL_TREE` in the
+overlay check. This verifies commit, footprint, ancestry and assembled content;
+actual folder preparation and failure behavior need native evidence.
+
+[Physical UIA finding](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840201380):
+ten sustained probes saw zero descendants. Linux checked the exact R4 Rune
+manifest: defaults disabled, `accessibility` absent. The lock includes
+`accesskit 0.25.2`, no `accesskit_windows`. Any proposed enablement requires
+an isolated build, dependency/notice diff, startup measurement and real client
+focus/name/action checks before disposition. No feature admission here.
+
+Overlay successor CLI controls: unchanged location pin, non-descendant, wrong
+tree and abbreviated pin rejected. In mocked footprint tests a session-only
+change passed; empty delta and extra Cargo.lock change rejected. Historical
+`bd868997` still fails the R4 comparison with seven changed paths.
+
+Windows [Forge MSVC delta](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7840182481)
+closed at `58ae8c9e` (85 passed). Interface `b43ae5d4` adds paired interaction
+vectors; consumers still need to adopt. [Numeric review](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7840139821)
+returned a finite-input overflow boundary. No program-automation decision.
+
 **ACCEPTED, isolated usability evaluation only.** [Windows QA verdict](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840071877)
 and [next Windows handoff](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840095655).
 Publication HOLD; no formal combined source, ZIP or owner approval yet.

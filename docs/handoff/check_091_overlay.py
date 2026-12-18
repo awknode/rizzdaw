@@ -103,12 +103,34 @@ def expected(features=FEATURES):
     return result, {k: [n for n, _ in v] for k, v in contributors.items()}
 
 
+def location_inputs(commit, tree):
+    """Isolate New-dialog corrections; external review still decides admission."""
+    if not all(re.fullmatch('[0-9a-f]{40}', x) for x in (commit, tree)):
+        raise ValueError('full location commit and tree required')
+    original = R4_INPUTS['template-location']
+    if commit == original or git('cat-file', '-t', commit) != b'commit\n':
+        raise ValueError('distinct location successor required')
+    if git('rev-parse', commit + '^{tree}').decode().strip() != tree:
+        raise ValueError('location successor tree mismatch')
+    if git('merge-base', original, commit).decode().strip() != original:
+        raise ValueError('location successor must include dbef78e2')
+    paths = differences(entries(original), entries(commit))
+    prefix = 'experimental/rune/src/'
+    if prefix + 'studio/session.rs' not in paths or not set(paths) <= {
+        prefix + p for p in ('studio/session.rs', 'studio/journey.rs', 'bin/studio.rs')
+    }:
+        raise ValueError('unexpected location successor footprint; review before comparison')
+    return {**R4_INPUTS, 'template-location': commit}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('commit')
     parser.add_argument('tree')
     parser.add_argument('--r4-inputs', action='store_true',
                         help='compare against corrected R4 input set (source witness only)')
+    parser.add_argument('--location-successor', nargs=2, metavar=('PIN', 'TREE'),
+                        help='compare a separately reviewed New-dialog successor over dbef78e2')
     args = parser.parse_args()
     if not all(re.fullmatch('[0-9a-f]{40}', x) for x in (args.commit, args.tree)):
         parser.error('full lowercase object IDs required')
@@ -116,6 +138,13 @@ def main():
             git('rev-parse', args.commit + '^{tree}').decode().strip() != args.tree):
         parser.error('commit/tree mismatch')
     features = R4_INPUTS if args.r4_inputs else FEATURES
+    if args.location_successor:
+        if not args.r4_inputs:
+            parser.error('--location-successor requires --r4-inputs')
+        try:
+            features = location_inputs(*args.location_successor)
+        except ValueError as error:
+            parser.error(str(error))
     inputs = {'rc3': RC3, 'notices': NOTICES, **features}
     ancestry = {}
     for name, pin in inputs.items():
@@ -125,6 +154,7 @@ def main():
     ok = all(ancestry.values()) and not delta
     print(json.dumps(dict(commit=args.commit, tree=args.tree, ancestors=ancestry, inputs=inputs,
                           scope='source-only', reference_entries=len(reference),
+                          location_successor=args.location_successor,
                           overlap_blobs={k: reference[k].decode() for k, v in contributors.items() if len(v) > 1},
                           contributors=contributors, mismatches=delta, passed=ok), indent=2))
     return 0 if ok else 1
