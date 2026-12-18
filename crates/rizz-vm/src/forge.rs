@@ -27,7 +27,7 @@ pub struct PresetMetadata {
     pub genre: String,
     pub character: String,
     pub tags: Vec<String>,
-    pub key_range: [u8; 2],
+    pub key_range: Option<[u8; 2]>,
 }
 
 impl PresetMetadata {
@@ -37,7 +37,7 @@ impl PresetMetadata {
             genre: preset.genre.into(),
             character: preset.character.into(),
             tags: preset.tags.iter().map(|tag| (*tag).into()).collect(),
-            key_range: preset.key_range,
+            key_range: Some(preset.key_range),
         }
     }
 }
