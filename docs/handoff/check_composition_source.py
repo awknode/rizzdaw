@@ -125,6 +125,22 @@ def welcome_union_layout_shape(welcome):
     return not fixed_overlap and not forced_overlap
 
 
+def welcome_recovery_usable_surface_shape(welcome):
+    layout = function_region(welcome, "fn recovery_layout")
+    view = function_region(welcome, "pub fn view")
+    if not layout or not view:
+        return False
+    exact_zero_cap = "let cap = (h - 250. * u - 18. * u - 8. * u - y_card).max(0.)" in layout
+    interior_pos = view.find("card = card.child(interior.absolute(0., 0.));")
+    dismiss_pos = view.find("welcome-recovery-dismiss", interior_pos if interior_pos >= 0 else 0)
+    fixed_dismiss_outside_scroll = interior_pos >= 0 and dismiss_pos > interior_pos
+    return not (exact_zero_cap and fixed_dismiss_outside_scroll)
+
+
+def welcome_test_hygiene_shape(welcome):
+    return "zz_zoom_probe_throwaway" not in welcome and "PROBE zoom-input" not in welcome
+
+
 def welcome_recovery_strip_shape(welcome):
     layout = function_region(welcome, "fn recovery_layout")
     view = function_region(welcome, "pub fn view")
@@ -619,6 +635,12 @@ def main():
         strip_shape = welcome_recovery_strip_shape(welcome)
         ok &= add(checks, "welcome-recovery-bottom-strip-effects", strip_shape,
                   "the recovery card must not use the exact 7d8cb2f9 purely content-derived height detached from the bottom strip; bounded/scrolled/modal alternatives still require physical viewport evidence")
+        usable_surface_shape = welcome_recovery_usable_surface_shape(welcome)
+        ok &= add(checks, "welcome-recovery-usable-surface", usable_surface_shape,
+                  "the exact 0419f27b zero-cap plus fixed-dismiss-outside-scroll shape can collapse recovery to a clipped sliver at compact/zoomed viewports; modal/reflow/compact alternatives require physical viewport evidence")
+        hygiene_shape = welcome_test_hygiene_shape(welcome)
+        ok &= add(checks, "welcome-test-hygiene", hygiene_shape,
+                  "final Welcome source must not carry committed non-asserting throwaway probe instrumentation such as zz_zoom_probe_throwaway")
     if menus is not None:
         ok &= add(checks, "collect-save-menu-effect", "collect-save" in menus,
                   "Collect and save menu registration is present")

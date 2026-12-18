@@ -126,7 +126,14 @@ def main():
         "fn recovery_layout(count: usize, y_card: f32, h: f32, u: f32)",
     )
     expect("bounded-recovery-strip-shape-accepted", module.welcome_recovery_strip_shape(bounded_recovery_strip))
-    print("composition-source helper fixtures: 41 passed")
+
+    expect("clean-welcome-test-hygiene-accepted", module.welcome_test_hygiene_shape(bounded_recovery_strip))
+    expect("throwaway-zoom-probe-rejected", not module.welcome_test_hygiene_shape(bounded_recovery_strip + '\nfn zz_zoom_probe_throwaway() { eprintln!("PROBE zoom-input"); }'))
+
+    zero_cap_shape = 'fn recovery_layout(count: usize, y_card: f32, u: f32, h: f32) -> (f32, f32) { let cap = (h - 250. * u - 18. * u - 8. * u - y_card).max(0.); (0., 0.) } pub fn view() { card = card.child(interior.absolute(0., 0.)); card = card.child(el().key("welcome-recovery-dismiss")); }'
+    expect("zero-cap-fixed-dismiss-surface-rejected", not module.welcome_recovery_usable_surface_shape(zero_cap_shape))
+    expect("redesigned-recovery-surface-not-overconstrained", module.welcome_recovery_usable_surface_shape('fn recovery_layout(count: usize, y_card: f32, u: f32, h: f32) -> (f32, f32) { let cap = (h - 250. * u - 18. * u - 8. * u - y_card).max(0.); (0., 0.) } pub fn view() { card = card.child(el().key("welcome-recovery-modal")); }'))
+    print("composition-source helper fixtures: 45 passed")
     return 0
 
 

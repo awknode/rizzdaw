@@ -1,6 +1,6 @@
 # 0.9.1 final RC4 verifier invocation template
 
-Publication remains on HOLD. This file is the Release Engineering invocation contract for the exact final combined RC4 candidate. There is currently **no acceptable final candidate**: observed combined source `7d8cb2f991aa178436334d2e64a0b902f4e5b7e7` / tree `3b6b4adfd8d4f8975baac1274cfccbfacc5f6531` is rejected before packaging/final acceptance for unbounded Welcome recovery-card/bottom-strip overlap. Await a corrective successor over that source, then replace every remaining `<...>` placeholder with the integrator's exact artifact/transfer value. Do not reuse evaluation/probe evidence or rejected `7d8cb2f9` evidence as final-candidate evidence.
+Publication remains on HOLD. This file is the Release Engineering invocation contract for the exact final combined RC4 candidate. There is currently **no acceptable final candidate**: observed combined source `7d8cb2f991aa178436334d2e64a0b902f4e5b7e7` / tree `3b6b4adfd8d4f8975baac1274cfccbfacc5f6531` is rejected before packaging/final acceptance for unbounded Welcome recovery-card/bottom-strip overlap, and corrective successor `0419f27bed343144aa083aaf69d6e5cfc160cbae` / tree `db6e6ad37fefac63311c2f80d2498fff6bc0f042` is rejected before final packaging/transfer acceptance because its cap-only design can collapse recovery to an unusable clipped sliver and it carries committed throwaway probe instrumentation. Await a redesigned corrective successor over the accepted input chain, then replace every remaining `<...>` placeholder with the integrator's exact artifact/transfer value. Do not reuse evaluation/probe evidence or rejected `7d8cb2f9`/`0419f27b` evidence as final-candidate evidence.
 
 ## Required inputs
 
@@ -33,7 +33,7 @@ Required physical rows are real Ctrl+N from Welcome with absent/existing/obstruc
 
 ## 2. Welcome recovery/bottom-strip successor evidence
 
-Run against the structured producer/QA evidence for the corrective successor over rejected `7d8cb2f9`:
+Run against the structured producer/QA evidence for the redesigned corrective successor over rejected `7d8cb2f9`/`0419f27b`:
 
 ```bash
 python3 -B docs/handoff/check_welcome_recovery_successor.py \
@@ -41,7 +41,7 @@ python3 -B docs/handoff/check_welcome_recovery_successor.py \
   --json <OUT>/welcome-recovery-successor.json
 ```
 
-Required coverage is the exact 20-row physical matrix from PR #2 comment `7853267005`: 1024x640 logical at in-app 100%/125%/150% with 1 and 4+ rows, with and without notice; 1280x800 at 100%/125% with 1 and 4+ rows, with and without notice. Every row must show no overlap and visible Recover/dismiss actions; every 4+ row must prove reachability. Geometry regression coverage must include `recovery_card_never_crosses_bottom_strip` across the required counts, notice states, compact heights and scales. At least one runtime row must click `Recover` and prove newest-autosave restore while leaving the original unchanged.
+Required coverage is the exact 20-row physical matrix from PR #2 comment `7853267005`: 1024x640 logical at in-app 100%/125%/150% with 1 and 4+ rows, with and without notice; 1280x800 at 100%/125% with 1 and 4+ rows, with and without notice. Every row must show no overlap and visible Recover/dismiss actions; every 4+ row must prove reachability. Geometry regression coverage must include a passing bottom-strip regression test (for example `recovery_card_never_crosses_bottom_strip` or the implementor-named `recovery_card_never_crosses_the_strip_at_any_zoom`) across the required counts, notice states, compact heights and scales. At least one runtime row must click `Recover` and prove newest-autosave restore while leaving the original unchanged.
 
 ## 3. Source composition and overlay witness
 

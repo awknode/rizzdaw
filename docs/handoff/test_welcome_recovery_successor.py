@@ -106,6 +106,14 @@ def main():
             row["all_rows_reachable"] = False
     expect("unreachable-four-row-fails", not check(unreachable))
 
+    alternate_name = copy.deepcopy(valid)
+    alternate_name["geometry_tests"][0]["name"] = "recovery_card_never_crosses_the_strip_at_any_zoom"
+    expect("implementor-geometry-test-name-accepted", check(alternate_name))
+
+    hidden_dismiss = copy.deepcopy(valid)
+    hidden_dismiss["runtime_rows"][0]["dismiss_visible"] = False
+    expect("hidden-dismiss-row-fails", not check(hidden_dismiss))
+
     missing_geometry = copy.deepcopy(valid)
     missing_geometry["geometry_tests"][0]["counts"] = [1, 4]
     expect("incomplete-geometry-counts-fail", not check(missing_geometry))
@@ -114,7 +122,7 @@ def main():
     no_restore["restore_proof"]["clicked_recover"] = False
     expect("missing-recover-click-fails", not check(no_restore))
 
-    print("welcome-recovery-successor fixtures: 7 passed")
+    print("welcome-recovery-successor fixtures: 9 passed")
     return 0
 
 

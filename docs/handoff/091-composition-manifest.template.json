@@ -228,15 +228,21 @@
         "evidence": "<integrator merge evidence plus RE merge-review reference>"
       },
       {
-        "input_id": "template-location",
+        "input_id": "welcome-recovery",
         "revision": "7d8cb2f991aa178436334d2e64a0b902f4e5b7e7",
         "action": "rejected Welcome manual-union correction: fixed notice/card and columns/strip defects but left recovery card unbounded above bottom strip; retain only as ancestry/rejection evidence, not final evidence",
         "evidence": "docs/evidence/091-candidate-7d8cb2f9-qa-rejection.json"
       },
       {
+        "input_id": "welcome-recovery",
+        "revision": "0419f27bed343144aa083aaf69d6e5cfc160cbae",
+        "action": "rejected cap-only Welcome recovery correction: removed unbounded bottom-strip shape but can collapse recovery to an unusable clipped sliver and carries zz_zoom_probe_throwaway; retain only as ancestry/rejection evidence, not final evidence",
+        "evidence": "docs/evidence/091-candidate-0419f27b-source-preflight.json"
+      },
+      {
         "input_id": "template-location",
         "revision": "<exact-corrective-welcome-successor-revision>",
-        "action": "corrective bounded/scrolled/modal Welcome recovery bottom-strip successor over rejected 7d8cb2f9",
+        "action": "redesigned bounded/modal/reflowed/compact Welcome recovery successor over rejected 7d8cb2f9 and 0419f27b, with genuinely visible and operable Recover/dismiss controls and no throwaway probe instrumentation",
         "evidence": "<structured evidence passing check_welcome_recovery_successor.py plus physical QA receipt>"
       }
     ],

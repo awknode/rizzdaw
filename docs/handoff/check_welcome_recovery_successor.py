@@ -97,7 +97,7 @@ def geometry_coverage(evidence):
         scales = set(float(x) for x in (item.get("scales") or []))
         notices = set(item.get("notice_states") or [])
         heights = set(item.get("compact_heights") or [])
-        if (item.get("name") == "recovery_card_never_crosses_bottom_strip"
+        if (item.get("name") in {"recovery_card_never_crosses_bottom_strip", "recovery_card_never_crosses_the_strip_at_any_zoom"}
                 and item.get("status") == "passed" and item.get("exit_code") == 0
                 and required_counts.issubset(counts) and required_scales.issubset(scales)
                 and {False, True}.issubset(notices) and 640 in heights
