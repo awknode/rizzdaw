@@ -3,6 +3,7 @@ local projectpath = os.getenv('FORGE_PROJECT') or 'forge-smoke.RPP'
 local renderdir = os.getenv('FORGE_RENDER_DIR') or '.'
 local renderpattern = os.getenv('FORGE_RENDER_PATTERN') or 'forge-render'
 local cutoff = tonumber(os.getenv('FORGE_CUTOFF') or '')
+local program = tonumber(os.getenv('FORGE_PROGRAM') or '')
 
 local function log(s)
   local f = io.open(logpath, 'a')
@@ -35,6 +36,13 @@ if idx >= 0 then
         tostring(reaper.TrackFX_SetParam(tr, idx, param - 1, value)) ..
         ' value=' .. tostring(value))
     end
+  end
+  if program then
+    log('setparam13=' .. tostring(reaper.TrackFX_SetParam(tr, idx, 13, program)) ..
+      ' value=' .. tostring(program))
+    local value, minval, maxval = reaper.TrackFX_GetParam(tr, idx, 13)
+    log('getparam13 value=' .. tostring(value) ..
+      ' min=' .. tostring(minval) .. ' max=' .. tostring(maxval))
   end
 
   local item = reaper.CreateNewMIDIItemInProj(tr, 0, 1, false)
