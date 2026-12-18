@@ -865,7 +865,11 @@ mod x11 {
                         }
                     }
                 }
-                (x.flush)(self.display);
+                // Painting is asynchronous in X11. Complete it before returning
+                // so a host that incorrectly destroys the parent immediately
+                // after a UI-thread callback cannot reorder child destruction
+                // ahead of already-emitted draw requests on this connection.
+                (x.sync)(self.display, 0);
             }
         }
 
