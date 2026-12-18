@@ -131,6 +131,42 @@ pub enum Action {
     Cancel,
 }
 
+/// Borrowed canonical patch at one local draft mutation revision.
+///
+/// This is the host-neutral unit for optional live audition: scalar,
+/// structural, preset and cancel edits all converge on the same validated
+/// patch representation. It is not an audio parameter stream, a host document
+/// revision or permission to publish. Hosts own document isolation, Undo,
+/// threading, compilation and any real-time-safe plan or processor swap.
+///
+/// A host may poll this once per frame. When the revision differs from the
+/// last mirrored revision, clone or serialize the patch off the audio thread
+/// and compile the newest revision; stale worker results must be dropped. Use
+/// exact target/revision equality rather than numeric ordering because the
+/// local revision wraps. Cancel is an ordinary revision carrying the opening
+/// patch. External document or automation changes invalidate the editor and
+/// must win over both preview publication and cancellation.
+#[derive(Clone, Copy, Debug)]
+pub struct DraftPreview<'a> {
+    target: Target,
+    edit_revision: u64,
+    patch: &'a Value,
+}
+
+impl<'a> DraftPreview<'a> {
+    pub fn target(&self) -> Target {
+        self.target
+    }
+
+    pub fn edit_revision(&self) -> u64 {
+        self.edit_revision
+    }
+
+    pub fn patch(&self) -> &'a Value {
+        self.patch
+    }
+}
+
 pub struct Draft {
     target: Target,
     original: Value,
@@ -216,6 +252,15 @@ impl Draft {
     /// host document revision and does not replace SlotEditor validation.
     pub fn edit_revision(&self) -> u64 {
         self.edit_revision
+    }
+    /// Borrow the current canonical patch and local revision for host-owned
+    /// audition mirroring. See [`DraftPreview`] for the publication boundary.
+    pub fn preview(&self) -> DraftPreview<'_> {
+        DraftPreview {
+            target: self.target,
+            edit_revision: self.edit_revision,
+            patch: &self.current,
+        }
     }
     fn bumped(&mut self) {
         self.edit_revision = self.edit_revision.wrapping_add(1);

@@ -700,6 +700,76 @@ fn live_route_feedback_uses_current_patch_and_depth_override() {
 }
 
 #[test]
+fn draft_preview_tracks_scalar_structural_and_cancel_revisions() {
+    let t = target();
+    let opening = json!({"version":1,"set":{}});
+    let mut d = Draft::new(t, opening.clone()).unwrap();
+    {
+        let preview = d.preview();
+        assert_eq!(preview.target(), t);
+        assert_eq!(preview.edit_revision(), 0);
+        assert_eq!(preview.patch(), &opening);
+    }
+
+    d.set_plain("filter1.cutoff", 1250.).unwrap();
+    let scalar_revision = d.edit_revision();
+    let expected = d.value("filter1.cutoff").unwrap();
+    {
+        let preview = d.preview();
+        assert_eq!(preview.target(), t);
+        assert_eq!(preview.edit_revision(), scalar_revision);
+        assert_eq!(
+            preview.patch()["set"].get("filter1.cutoff"),
+            Some(&expected)
+        );
+    }
+
+    d.set_route_present(1, true).unwrap();
+    let structural_revision = d.edit_revision();
+    {
+        let preview = d.preview();
+        assert_eq!(preview.edit_revision(), structural_revision);
+        assert_eq!(preview.patch()["route"].as_array().map(Vec::len), Some(1));
+    }
+
+    let factory = rizz_dsp::forge::presets::find("Cloud Map").unwrap();
+    let preset = Preset::from_factory(factory).unwrap();
+    d.select(&preset).unwrap();
+    let preset_revision = d.edit_revision();
+    {
+        let preview = d.preview();
+        assert_eq!(preview.edit_revision(), preset_revision);
+        assert_eq!(preview.patch(), &preset.patch);
+    }
+
+    d.cancel();
+    let preview = d.preview();
+    assert_ne!(preview.edit_revision(), preset_revision);
+    assert_eq!(preview.patch(), &opening);
+    assert!(!d.dirty());
+}
+
+#[test]
+fn exact_reversal_preview_restores_opening_patch_with_new_revision() {
+    let opening = json!({"version":1,"set":{}});
+    let mut d = Draft::new(target(), opening.clone()).unwrap();
+    let opened_revision = d.edit_revision();
+    let mut tx = control::ScalarTransaction::begin(&d, "osc1.pos").unwrap();
+    tx.change(&mut d, control::Gesture::SetPosition(0.5))
+        .unwrap();
+    tx.change(&mut d, control::Gesture::SetPosition(0.0))
+        .unwrap();
+    assert_eq!(
+        tx.commit(&mut d).unwrap(),
+        control::ScalarGestureEnd::Commit { changed: false }
+    );
+    assert_ne!(d.edit_revision(), opened_revision);
+    let preview = d.preview();
+    assert_eq!(preview.edit_revision(), d.edit_revision());
+    assert_eq!(preview.patch(), &opening);
+}
+
+#[test]
 fn scalar_snapshot_is_scalar_scoped_and_revision_checked() {
     let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
     let revision = d.edit_revision();
