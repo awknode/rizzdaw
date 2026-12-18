@@ -272,6 +272,12 @@ or DPI-aware visual content, and Interface still owns reusable visuals.
   shared parameter-bank allocation.
 - Telemetry for visual modulation feedback must be bounded, revisioned and
   snapshot-based; no shared mutable audio object is read by the UI.
+- `Draft::modulation_travel` is the shared static travel-bound query for one
+  continuous scalar destination. Its low/base/high values are conservative
+  normalized positions inferred from current route source ranges before the
+  destination clamp; they are not live playback, host automation output or an
+  audio-thread value stream. An embedding host may paint them as a travel arc
+  and must rebuild them when the draft edit revision changes.
 
 ## Headless adapter implementation status
 

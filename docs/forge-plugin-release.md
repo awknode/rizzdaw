@@ -83,7 +83,7 @@ candidate, regenerate the report and package at the exact candidate commit.
 
 ## Current development-machine performance baseline
 
-These measurements come from the exact `084d5dba` Linux release parity report.
+These measurements come from the exact `55fdc141` Linux release parity report.
 They execute the compiled VST3 ABI at 48 kHz in 1024-frame blocks, use the
 minimum process time of three repetitions after 64 warmup frames, and express
 realtime CPU as process time divided by rendered audio duration. They are a
@@ -92,18 +92,18 @@ guarantee.
 
 | Factory preset | 1 voice | 8 voices | 16 voices | 32 voices |
 | --- | ---: | ---: | ---: | ---: |
-| Wobble 1/8T | 1.59% | 5.67% | 10.30% | 19.68% |
-| Rubber Boot | 1.68% | 6.60% | 12.21% | 23.60% |
-| Dry Clutch | 1.64% | 6.40% | 11.92% | 23.73% |
-| Cloud Map | 2.19% | 10.43% | 19.90% | 38.60% |
-| Green Marble | 1.63% | 6.21% | 11.42% | 21.78% |
-| Onramp | 2.11% | 10.40% | 19.83% | 38.94% |
-| Bubble Jet | 1.71% | 6.53% | 12.03% | 23.86% |
-| Flash Flood | 2.08% | 6.82% | 12.31% | 23.27% |
+| Wobble 1/8T | 1.57% | 5.61% | 10.53% | 19.94% |
+| Rubber Boot | 1.64% | 6.47% | 12.07% | 23.33% |
+| Dry Clutch | 1.61% | 6.34% | 11.82% | 22.92% |
+| Cloud Map | 2.19% | 10.35% | 19.86% | 38.62% |
+| Green Marble | 1.60% | 6.09% | 11.29% | 21.69% |
+| Onramp | 2.10% | 10.33% | 20.13% | 39.15% |
+| Bubble Jet | 1.67% | 6.50% | 11.96% | 23.26% |
+| Flash Flood | 2.05% | 6.90% | 12.25% | 23.35% |
 
 The same report's adapter/shared comparison measured median adapter overhead
-of 77.20 ns/sample (plugin minimum 676,668 ns versus shared Forge minimum
-535,275 ns for a 2048-frame block). These rows must be regenerated at the
+of 78.42 ns/sample (plugin minimum 667,395 ns versus shared Forge minimum
+526,639 ns for a 2048-frame block). These rows must be regenerated at the
 exact release-candidate commit and on target machines before release approval.
 
 ## Required release gates
