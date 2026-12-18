@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Read-only source witness for the declared 0.9.1 composition. Run from repo root.
 
-Usage: python3 docs/handoff/check_091_overlay.py FULL_COMMIT FULL_TREE
-Requires the input objects locally. Any additional edits need explicit review.
+See 091-convergence.md. Requires the input objects locally and a separately
+reviewed Welcome successor commit, tree and blob. Never infer them from HEAD.
 This is independent of manifest validation, package receipt and native QA.
 """
 import argparse
@@ -33,10 +33,23 @@ R4_INPUTS = {
     'ui-zoom': FEATURES['ui-zoom'],
 }
 REJECTED_LOCATION = 'a7659e787cf706374eff9dcd39f0be0d6216de79'
-DEVICE_MEMORY = '8c81d2f61dd578a7e347b38b52664d3bb24aef40'
-DEVICE_TREE = '41f681394f801e9611ebe3bd5e0b8f47f876b5d1'
+LOCATION = '8cd1af7040e671a802582be50a733aaf2be85d4e'
+LOCATION_TREE = '8cd9f861c55ae9e2667fac20f4e3eba49dfaa607'
+DEVICE_MEMORY = '36107ba33b7e951001ed7ed9beaadc98f4b5d6d3'
+DEVICE_TREE = 'b2fc5196e8254eb93bf22278658a84febe1ee598'
 MENU_HINTS = '4c64746d148d4c53938509aa19226f5394ba756c'
 MENU_TREE = 'e442fe27362400b12a24d6fe49dea1a48f9453a9'
+UNION = '25c230bdce77abcbd24075c0dbd7a4d0121b1986'
+REJECTED = ('7d8cb2f991aa178436334d2e64a0b902f4e5b7e7',
+            '0419f27bed343144aa083aaf69d6e5cfc160cbae',
+            '0b602facfc7cc86e0bc7fb0724dc89d666761d3b')
+STUDIO = 'experimental/rune/src/studio/'
+WELCOME = STUDIO + 'welcome.rs'
+# Independently reviewed conflict unions at 25c230bd. The first two retain
+# both test suites; Welcome is a starting point only, never an admissible tip.
+MANUAL = {STUDIO + 'session.rs': '33135c51fe44d3428e5e1342a29f9624640d07b6',
+          STUDIO + 'settings.rs': '2e24304409997178966ca64508143e97de52c83f',
+          WELCOME: 'd918f64cd31cd44cf4359a2b6672e642506cf0a2'}
 
 
 def git(*args, data=None):
@@ -65,7 +78,7 @@ def merge(current, base, other):
         return git('merge-file', '-p', *files)
 
 
-def expected(features=FEATURES):
+def expected(features=FEATURES, manual=None):
     base = entries(R2)
     result = entries(ONBOARDING)
     readme = 'scripts/package-readme.md'
@@ -83,10 +96,19 @@ def expected(features=FEATURES):
             result[path] = git('ls-tree', '--full-tree', sources[0][1], '--', path).split(b'\t')[0]
             if not result[path]:
                 raise ValueError(f'unexpected deletion: {path}')
-    contributors[readme] = [('onboarding', ONBOARDING), ('notices', NOTICES)]
+    # 29b92170 was a probe, not an approved README source. The real combined
+    # merge retains the exact 5d9d135c template AND producer; verify both.
+    if manual:
+        contributors[readme] = [('notices', NOTICES)]
+        result[readme] = entries(NOTICES)[readme]
+    else:
+        contributors[readme] = [('onboarding', ONBOARDING), ('notices', NOTICES)]
     result[producer] = entries(NOTICES)[producer]
     for path, sources in contributors.items():
         if len(sources) < 2:
+            continue
+        if manual and path in manual:
+            result[path] = b'100644 blob ' + manual[path].encode()
             continue
         ancestor = OLD_PACKAGING if path == readme else R2
         original = git('show', f'{ancestor}:{path}')
@@ -121,17 +143,12 @@ def location_inputs(commit, tree):
         raise ValueError('location successor must include dbef78e2')
     if git('merge-base', REJECTED_LOCATION, commit).decode().strip() != REJECTED_LOCATION:
         raise ValueError('afternoon successor must descend from the Windows location implementation')
-    # Retain the reviewed direct directories dependency, lock entry and
-    # delegated session behavior byte-for-byte. Verify both failed surfaces
-    # changed; actual Linux compilation and native layout proof remain external.
-    prefix = 'experimental/rune/'
-    required = {prefix + p for p in ('src/bin/studio.rs', 'src/studio/welcome.rs')}
+    if (commit, tree) != (LOCATION, LOCATION_TREE):
+        raise ValueError('unreviewed location identity')
+    required = {WELCOME, STUDIO + 'art.rs', STUDIO + 'session.rs', 'experimental/rune/src/bin/studio.rs'}
     prior, tip = entries(REJECTED_LOCATION), entries(commit)
     if set(differences(prior, tip)) != required:
-        raise ValueError('expected only the portable entrypoint and Welcome notice fixes')
-    for path in required:
-        if not tip.get(path, b'').startswith(b'100644 blob ') or tip[path] == entries(original).get(path):
-            raise ValueError(f'missing or reverted location effect: {path}')
+        raise ValueError('unexpected location footprint')
     return {**R4_INPUTS, 'template-location': commit}
 
 
@@ -152,51 +169,77 @@ def with_menu_hints(features, commit, tree):
     return {**features, 'ui-zoom': commit}
 
 
+def reviewed_union(features):
+    reference, contributors = expected(features, MANUAL)
+    unexpected = differences(reference, entries(UNION))
+    if unexpected:
+        raise ValueError(f'combined input union mismatch: {unexpected}')
+    return reference, contributors
+
+
+def reviewed_welcome(commit, tree, blob):
+    if not all(re.fullmatch('[0-9a-f]{40}', s) for s in (commit, tree, blob)):
+        raise ValueError('full reviewed Welcome commit, tree and blob required')
+    if commit in REJECTED or git('cat-file', '-t', commit) != b'commit\n':
+        raise ValueError('rejected or invalid Welcome revision')
+    if git('rev-parse', commit + '^{tree}').decode().strip() != tree:
+        raise ValueError('Welcome tree mismatch')
+    last = REJECTED[-1]
+    if git('merge-base', last, commit).decode().strip() != last:
+        raise ValueError('Welcome successor must retain the reviewed chain')
+    tip = entries(commit)
+    if differences(entries(last), tip) != [WELCOME] or tip.get(WELCOME) != b'100644 blob ' + blob.encode():
+        raise ValueError('expected only the reviewed Welcome blob and regular mode')
+    def product(pin):
+        return git('show', f'{pin}:{WELCOME}').partition(b'#[cfg(test)]')[0].strip()
+    if product(commit) in {product(pin) for pin in (UNION, *REJECTED)}:
+        raise ValueError('rejected layout or test-only change')
+    return tip[WELCOME]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('commit')
     parser.add_argument('tree')
-    parser.add_argument('--r4-inputs', action='store_true',
+    parser.add_argument('--r4-inputs', action='store_true', required=True,
                         help='compare against corrected R4 input set (source witness only)')
-    parser.add_argument('--location-successor', nargs=2, metavar=('PIN', 'TREE'),
+    parser.add_argument('--location-successor', required=True, nargs=2, metavar=('PIN', 'TREE'),
                         help='compare a separately reviewed New-dialog successor over dbef78e2')
-    parser.add_argument('--device-memory', nargs=2, metavar=('PIN', 'TREE'),
-                        help='historical comparison only; rejected device pin always fails admission')
-    parser.add_argument('--menu-hints', nargs=2, metavar=('PIN', 'TREE'),
+    parser.add_argument('--device-memory', required=True, nargs=2, metavar=('PIN', 'TREE'),
+                        help='accepted remembered output successor over audio-default')
+    parser.add_argument('--menu-hints', required=True, nargs=2, metavar=('PIN', 'TREE'),
                         help='explicit source comparison of 4c64746d over zoom')
+    parser.add_argument('--welcome-successor', required=True, nargs=3, metavar=('PIN','TREE','BLOB'),
+                        help='independent Linux review pins, never auto-fill from candidate')
     args = parser.parse_args()
     if not all(re.fullmatch('[0-9a-f]{40}', x) for x in (args.commit, args.tree)):
         parser.error('full lowercase object IDs required')
     if (git('cat-file', '-t', args.commit) != b'commit\n' or
             git('rev-parse', args.commit + '^{tree}').decode().strip() != args.tree):
         parser.error('commit/tree mismatch')
-    features = R4_INPUTS if args.r4_inputs else FEATURES
-    if args.device_memory and not args.location_successor:
-        parser.error('--device-memory requires --location-successor')
-    if args.menu_hints and not args.location_successor:
-        parser.error('--menu-hints requires --location-successor')
-    if args.location_successor:
-        if not args.r4_inputs:
-            parser.error('--location-successor requires --r4-inputs')
-        try:
-            features = location_inputs(*args.location_successor)
-            if args.device_memory:
-                features = with_device_memory(features, *args.device_memory)
-            if args.menu_hints:
-                features = with_menu_hints(features, *args.menu_hints)
-        except ValueError as error:
-            parser.error(str(error))
-    inputs = {'rc3': RC3, 'notices': NOTICES, **features}
+    try:
+        features = location_inputs(*args.location_successor)
+        features = with_device_memory(features, *args.device_memory)
+        features = with_menu_hints(features, *args.menu_hints)
+        welcome = reviewed_welcome(*args.welcome_successor)
+        reference, contributors = reviewed_union(features)
+    except (ValueError, subprocess.CalledProcessError) as error:
+        parser.error(str(error))
+    inputs = {'rc3': RC3, 'notices': NOTICES, **R4_INPUTS, 'location-successor': LOCATION,
+              'device-memory': DEVICE_MEMORY, 'menu-hints': MENU_HINTS,
+              'welcome-successor': args.welcome_successor[0]}
     ancestry = {}
     for name, pin in inputs.items():
         ancestry[name] = git('merge-base', pin, args.commit).decode().strip() == pin
-    reference, contributors = expected(features)
+    reference[WELCOME] = welcome
+    contributors[WELCOME].append('welcome-successor')
     delta = differences(reference, entries(args.commit))
-    rejected = [pin for pin in (REJECTED_LOCATION, DEVICE_MEMORY) if pin in features.values()]
+    rejected = [args.commit] if args.commit in REJECTED else []
     ok = all(ancestry.values()) and not delta and not rejected
     print(json.dumps(dict(commit=args.commit, tree=args.tree, ancestors=ancestry, inputs=inputs,
                           scope='source-only', reference_entries=len(reference),
                           location_successor=args.location_successor,
+                          welcome_successor=args.welcome_successor, manual_union=MANUAL,
                           device_memory=args.device_memory,
                           menu_hints=args.menu_hints, rejected_inputs=rejected,
                           overlap_blobs={k: reference[k].decode() for k, v in contributors.items() if len(v) > 1},
