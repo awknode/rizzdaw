@@ -208,11 +208,16 @@ def main():
                         errors.append(f"expected package output missing: {first}")
                 zip_path = package_dirs[0] / "Forge-vst3.zip"
                 if zip_path.is_file():
-                    module_payload = zip_member_bytes(zip_path, "/Forge.so")
-                    artifacts["packaged_module"] = {
-                        "bytes": len(module_payload),
-                        "sha256": hashlib.sha256(module_payload).hexdigest(),
-                    }
+                    try:
+                        module_payload = zip_member_bytes(zip_path, "/Forge.so")
+                    except (OSError, ValueError, zipfile.BadZipFile) as error:
+                        errors.append(f"cannot inspect packaged Linux module: {error}")
+                        artifacts["packaged_module"] = {"error": str(error)}
+                    else:
+                        artifacts["packaged_module"] = {
+                            "bytes": len(module_payload),
+                            "sha256": hashlib.sha256(module_payload).hexdigest(),
+                        }
 
                 archive_report = tmp_path / "archive-report.json"
                 archive = run([sys.executable, "-B", str(SCRIPT_DIR / "check_archive_integrity.py"), str(zip_path), "--json", str(archive_report)], SCRIPT_DIR, timeout=60)
