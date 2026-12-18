@@ -77,6 +77,19 @@
     "owner_eval_zip_sha256_prefix": "080FBEE6",
     "rc3_integrator_zip_sha256": "A26624F1B8CCE82BCA3B6CC6E2D31ABD1AACA3DCF042D1EA70DD942A6AC20EF3"
   },
+  "respin_acceptance_scope": {
+    "ingested_utc": "2026-12-18T00:23:33Z",
+    "requirements": [
+      "Blank/Template startup creates the timestamped project rather than reading it before creation",
+      "Quick tour card has no semantic overflow in exact-pin capture",
+      "extracted THIRD_PARTY_LICENSES_RUNE.md passes check_rune_notices.py including full BSL and all 17 Anomaly-copyright Rune MIT rows",
+      "dirty-close Save on interchange .rizz.json completes Save As, clears dirty state, and continues/cancels pending close without silent no-write modal deadlock",
+      "missing-recent relocation replaces or resolves the stale entry rather than leaving duplicate stale+new rows",
+      "positional project startup participates correctly in recents/last-project behavior or the exception is explicitly documented and owner-approved"
+    ],
+    "scope_boundary": "corrected-respin acceptance requirements only; not final RC4 evidence",
+    "source": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7825157020"
+  },
   "schema_version": 1,
   "scope_boundary": "RC4-input evaluation only; not final RC4 release evidence",
   "selected_counts": {

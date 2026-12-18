@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-18T00:08:00Z",
+    "generated_utc": "2026-12-18T00:23:33Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": "ade891149c697030cdfde09803f814e01df3aea9",
@@ -2246,6 +2246,11 @@
           "label": "Windows QA bounded pre-fix interactive triage",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7825142334"
+        },
+        {
+          "label": "Windows QA respin acceptance scope",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7825157020"
         }
       ]
     },
