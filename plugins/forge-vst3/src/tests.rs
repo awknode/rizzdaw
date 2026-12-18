@@ -254,6 +254,11 @@ fn native_test_parent() -> native_view::NativeWindow {
         .expect("native editor lifecycle tests require a display/window system")
 }
 
+fn native_window_test_guard() -> std::sync::MutexGuard<'static, ()> {
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    SERIAL.lock().unwrap_or_else(|error| error.into_inner())
+}
+
 #[test]
 fn editor_content_scale_uses_shared_logical_geometry_before_frame() {
     unsafe {
@@ -374,6 +379,7 @@ fn editor_content_scale_waits_for_host_confirmation_when_frame_exists() {
 #[test]
 fn editor_native_commit_cancel_supersession_and_close_preserve_host_values() {
     unsafe {
+        let _native_window_serial = native_window_test_guard();
         let plugin = ComWrapper::new(Plugin::new());
         let edit = plugin.to_com_ptr::<IEditController>().unwrap();
         let recorder = ComWrapper::new(RecordingComponentHandler::default());
@@ -496,6 +502,7 @@ fn editor_native_all_stable_scalar_ids_have_balanced_commit_and_cancel_gestures(
 #[test]
 fn editor_views_have_independent_scalar_gesture_lifetimes() {
     unsafe {
+        let _native_window_serial = native_window_test_guard();
         let plugin = ComWrapper::new(Plugin::new());
         let edit = plugin.to_com_ptr::<IEditController>().unwrap();
         let recorder = ComWrapper::new(RecordingComponentHandler::default());
@@ -534,6 +541,7 @@ fn editor_views_have_independent_scalar_gesture_lifetimes() {
 #[test]
 fn overlapping_native_views_negotiate_nonunit_scale_independently() {
     unsafe {
+        let _native_window_serial = native_window_test_guard();
         let plugin = ComWrapper::new(Plugin::new());
         let view1 = recording_editor(&plugin);
         let view2 = recording_editor(&plugin);
@@ -988,6 +996,7 @@ fn editor_teardown_closes_open_scalar_gesture_without_writeback() {
 #[test]
 fn editor_native_parent_resize_detach_reopen_and_ui_thread_confinement() {
     unsafe {
+        let _native_window_serial = native_window_test_guard();
         let plugin = ComWrapper::new(Plugin::new());
         let edit = plugin.to_com_ptr::<IEditController>().unwrap();
         assert!(edit.createView(c"not-editor".as_ptr()).is_null());
@@ -1108,6 +1117,7 @@ fn editor_native_parent_resize_detach_reopen_and_ui_thread_confinement() {
 #[test]
 fn editor_native_parent_destroyed_before_view_drop_does_not_crash_host() {
     unsafe {
+        let _native_window_serial = native_window_test_guard();
         let plugin = ComWrapper::new(Plugin::new());
         let view = recording_editor(&plugin);
         let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
