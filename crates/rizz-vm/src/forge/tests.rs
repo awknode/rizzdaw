@@ -46,7 +46,23 @@ fn preset_query_matches_factory_metadata_tokens() {
     assert!(preset.matches_query("deep"));
     assert!(preset.matches_query("dubstep vowel"));
     assert!(preset.matches_query("WOBBLE"));
+    assert!(preset.matches_query("bank:wobble"));
+    assert!(preset.matches_query("GENRE:DUBSTEP"));
+    assert!(preset.matches_query("genre:dubstep"));
+    assert!(preset.matches_query("character:vowel"));
+    assert!(preset.matches_query("deep genre:dubstep"));
+    assert!(!preset.matches_query("genre:ambient"));
+    assert!(!preset.matches_query("character:airy"));
+    assert!(!preset.matches_query("bank:pad"));
     assert!(!preset.matches_query("neuro"));
+
+    let custom = Preset {
+        name: "User Custom".into(),
+        patch: json!({"version":1,"set":{},"route":[]}),
+        mappings: Vec::new(),
+    };
+    assert!(!custom.matches_query("genre:dubstep"));
+    assert!(custom.matches_query("custom"));
 }
 
 #[test]

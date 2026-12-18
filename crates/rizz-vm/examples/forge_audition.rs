@@ -81,6 +81,7 @@ mod audition {
             RatePattern,
             Performance,
             MatrixTopology,
+            Preset,
         }
 
         struct Scenario {
@@ -165,6 +166,14 @@ mod audition {
                 expected_keys: &[],
                 route_change: true,
             },
+            Scenario {
+                name: "preset-selection",
+                key: "preset",
+                input: "Cloud Map",
+                kind: EditKind::Preset,
+                expected_keys: &[],
+                route_change: true,
+            },
         ] {
             let Scenario {
                 name,
@@ -180,6 +189,7 @@ mod audition {
                 EditKind::RatePattern => apply_rate_pattern(&mut session)?,
                 EditKind::Performance => apply_performance_grit(&mut session)?,
                 EditKind::MatrixTopology => apply_matrix_topology(&mut session)?,
+                EditKind::Preset => apply_preset(&mut session)?,
             }
             let request = session
                 .apply_request(&track, 1)?
@@ -206,7 +216,13 @@ mod audition {
             changed.sort();
             changed.dedup();
             let changed_keys: Vec<_> = changed.iter().map(|key| key.as_str()).collect();
-            if changed_keys != expected_keys
+            if matches!(kind, EditKind::Preset) {
+                if !request.replace || request.body["preset"] != "Cloud Map" {
+                    return Err(
+                        "Preset selection did not produce a replacement Apply request".into(),
+                    );
+                }
+            } else if changed_keys != expected_keys
                 || (before_patch["route"] != after_patch["route"]) != route_change
             {
                 return Err(format!(
@@ -261,6 +277,10 @@ mod audition {
                 }
                 EditKind::MatrixTopology => {
                     rollback_exact_matrix_topology(&track)?;
+                    println!("{name}.draft_rollback=exact");
+                }
+                EditKind::Preset => {
+                    rollback_exact_preset(&track)?;
                     println!("{name}.draft_rollback=exact");
                 }
             }
@@ -403,6 +423,35 @@ mod audition {
         }
         if session.apply_request(track, 1)?.is_some() {
             return Err("Cancel left a spurious matrix Apply request".into());
+        }
+        Ok(())
+    }
+
+    fn apply_preset(session: &mut SlotEditor) -> Result<(), String> {
+        let factory = presets::find("Cloud Map").ok_or("Missing Cloud Map preset")?;
+        let preset = rizz_vm::forge::Preset::from_factory(factory)?;
+        session
+            .draft_mut()
+            .select(&preset)
+            .map_err(|e| format!("Select Cloud Map preset: {e}"))
+    }
+
+    fn rollback_exact_preset(track: &Track) -> Result<(), String> {
+        let original = track
+            .native_instrument()
+            .ok_or("Missing native instrument")?
+            .patch_json
+            .clone();
+        let mut session = SlotEditor::open(track, 1)?;
+        apply_preset(&mut session)?;
+        session.cancel()?;
+        let original: Value = serde_json::from_str(&original)
+            .map_err(|e| format!("Decode preset rollback opening patch: {e}"))?;
+        if session.draft().patch() != &original {
+            return Err("Cancel did not restore the opening preset patch".into());
+        }
+        if session.apply_request(track, 1)?.is_some() {
+            return Err("Cancel left a spurious preset Apply request".into());
         }
         Ok(())
     }

@@ -54,7 +54,9 @@ impl Preset {
 
     /// Case-insensitive token search across the preset name and canonical
     /// factory metadata when the name belongs to the factory library. Every
-    /// whitespace-separated token must match at least one field.
+    /// whitespace-separated token must match at least one field. Factory
+    /// presets also accept `bank:`, `genre:` and `character:` scoped terms,
+    /// matching whole metadata words like the shared browser.
     pub fn matches_query(&self, query: &str) -> bool {
         let query = query.trim().to_lowercase();
         if query.is_empty() {
@@ -68,7 +70,8 @@ impl Preset {
         }
         let mut haystack = String::new();
         push_lower(&mut haystack, &self.name);
-        if let Some(factory) = rizz_dsp::forge::presets::find(&self.name) {
+        let factory = rizz_dsp::forge::presets::find(&self.name);
+        if let Some(factory) = factory {
             push_lower(&mut haystack, factory.bank);
             push_lower(&mut haystack, factory.genre);
             push_lower(&mut haystack, factory.character);
@@ -76,9 +79,31 @@ impl Preset {
                 push_lower(&mut haystack, tag);
             }
         }
-        query
-            .split_whitespace()
-            .all(|token| haystack.contains(token))
+        query.split_whitespace().all(|token| {
+            if let Some((field, term)) = token.split_once(':') {
+                let tagged = |text: &str| {
+                    text.split_whitespace()
+                        .any(|word| word.eq_ignore_ascii_case(term))
+                };
+                match field {
+                    "bank" => {
+                        return factory.is_some_and(|factory| {
+                            tagged(factory.bank)
+                                || factory
+                                    .tags
+                                    .first()
+                                    .is_some_and(|tag| tag.eq_ignore_ascii_case(term))
+                        });
+                    }
+                    "genre" => return factory.is_some_and(|factory| tagged(factory.genre)),
+                    "character" => {
+                        return factory.is_some_and(|factory| tagged(factory.character));
+                    }
+                    _ => {}
+                }
+            }
+            haystack.contains(token)
+        })
     }
 }
 

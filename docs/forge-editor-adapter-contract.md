@@ -1,11 +1,10 @@
 # Forge editor adapter contract
 
-Status: active plugin-owned headless adapter contract. The plugin consumes the
-isolated headless bridge pin `093cefab0880a2a4590e6620a5b1591ed43f40e7` (tree
-`d82a76676bade067cad5f7324543642000bfe964`), whose `crates/rizz-vm` tree is the
-exact Interface `9197c48c` VM tree `9141a65849ef0dadc58f9659b5a32165194838b8`.
-This document defines the plugin-owned boundary only; it does not assign the
-shared visual implementation to the plugin agent.
+Status: active plugin-owned headless adapter contract. The plugin consumes
+Interface commit `dab67797e988625f515d84e69a425385a8038067` through the exact
+`crates/rizz-vm` tree `44942c77f1fc71cc02ee9d2e3aaa5e7ce4480835`. This
+document defines the plugin-owned boundary only; it does not assign the shared
+visual implementation to the plugin agent.
 
 ## Ownership boundary
 
@@ -36,7 +35,7 @@ host IDs are never dense display indices.
 
 ## Scalar contract pin and stable host IDs
 
-Interface pin `94ce82a0` provides `ScalarControl`, `Gesture`,
+Interface pin `dab67797` provides `ScalarControl`, `Gesture`,
 `ScalarTransaction` and `ScalarGestureEnd` in `rizz-vm::forge::control`. For
 Forge linear/log continuous controls, `ScalarControl::normalized()` is already
 the canonical normalized wire position. The VST3 adapter must consume that
@@ -149,6 +148,16 @@ canonical conversion. The VST3 adapter translates them to
 controller parameter atomics before the corresponding host notification. The
 native adapter instead records draft/Apply/Undo semantics. A control must not
 assume that every semantic patch field is host-automatable.
+
+The Interface pin also provides scalar-scoped `ScalarSnapshot` plus
+`Draft::edit_revision()` for native consumers. A future visual adapter should
+poll the revision once per frame, rebind visible scalar snapshots after
+mutation and drop/reopen the editor when target/revision validation fails; it
+must not serialize full patch JSON per frame. Continuous control travel remains
+normalized wire position: coarse movement is `ScalarControl::normalized_step()`
+and Shift is one-tenth movement. Scoped preset search may use the shared
+`Preset::matches_query` implementation rather than duplicating factory
+metadata matching.
 
 The first implementation may be synchronous and polling-based. Snapshots and
 transactions must be revisioned so UI does not depend on audio-thread locks or
@@ -347,10 +356,10 @@ named host on each supported OS.
   described above. Wayland, macOS `NSView`, host focus/keyboard traversal,
   clipping, DPI scaling and visual content remain open.
 - The production headless adapter consumes `rizz-vm` `ScalarTransaction`
-  directly from the isolated bridge pin. Its normal dependency chain introduces
-  no GUI framework, Rune, egui or desktop application dependency. Windows uses
-  OS windowing APIs through `windows-sys`; X11 is loaded dynamically at runtime
-  only when a host attaches an X11 editor view.
+  directly from the pinned Interface VM tree. Its normal dependency chain
+  introduces no GUI framework, Rune, egui or desktop application dependency.
+  Windows uses OS windowing APIs through `windows-sys`; X11 is loaded
+  dynamically at runtime only when a host attaches an X11 editor view.
 - Host component-handler gesture storage/forwarding is implemented for
   host-backed scalars and covered by the native shell/scalar harness, but no
   final shared visual control is wired to it yet.
