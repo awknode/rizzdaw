@@ -4982,7 +4982,13 @@ fn measure_release_tail(
             }
             frame += BLOCK_FRAMES as usize;
         }
+        let scan_capped = last_nonzero_frame == Some(total_frames - 1);
         assert!(!nonfinite, "{preset_name} produced non-finite tail samples");
+        assert_eq!(
+            nonzero_channel_samples_after_reported_tail, 0,
+            "{preset_name} produced output beyond the declared host tail"
+        );
+        assert!(!scan_capped, "{preset_name} tail reached the scan boundary");
         assert_eq!(p.setProcessing(0), kResultOk);
         assert_eq!(c.setActive(0), kResultOk);
         assert_eq!(c.terminate(), kResultOk);
@@ -4993,7 +4999,6 @@ fn measure_release_tail(
                 (last - note_off_frame + 1) as f64 / SAMPLE_RATE as f64
             }
         });
-        let scan_capped = last_nonzero_frame == Some(total_frames - 1);
         serde_json::json!({
             "name": if force_max_release {
                 format!("canonical_max_release_tail_{preset_index:03}")
