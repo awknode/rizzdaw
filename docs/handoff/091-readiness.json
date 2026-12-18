@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-18T04:20:16Z",
+    "generated_utc": "2026-12-18T04:21:30Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": null,
@@ -3260,6 +3260,11 @@
           "label": "Corrected probe composition-source validation",
           "type": "local",
           "path": "docs/evidence/091-bd868-composition-source.json"
+        },
+        {
+          "label": "Probe evidence reuse preflight",
+          "type": "local",
+          "path": "docs/evidence/091-bd868-evidence-reuse-preflight.json"
         }
       ]
     }
