@@ -68,13 +68,13 @@ if [ ! -f "$built" ]; then
   echo "reproducible build did not produce $built" >&2
   exit 1
 fi
-mkdir -p "$(dirname -- "$OUTPUT")"
-cp "$built" "$OUTPUT"
-
-if strings "$OUTPUT" | grep -Eq '^/(home|tmp)/'; then
+if strings "$built" | grep -E '^/(home|tmp)/' >/dev/null; then
   echo "reproducible build leaked an absolute local path into the module" >&2
   exit 1
 fi
+
+mkdir -p "$(dirname -- "$OUTPUT")"
+cp "$built" "$OUTPUT"
 
 printf 'reproducible Linux module: %s\n' "$OUTPUT"
 sha256sum "$OUTPUT"
