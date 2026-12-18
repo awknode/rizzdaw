@@ -13,7 +13,7 @@ use super::direct::{
 use super::{Draft, Target};
 
 /// One draggable junction in the canonical envelope preview.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum EnvelopeHandle {
     /// End of the attack segment; horizontal motion edits attack time.
     AttackEnd,

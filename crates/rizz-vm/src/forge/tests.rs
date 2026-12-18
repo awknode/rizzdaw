@@ -515,6 +515,104 @@ fn scalar_input_feel_uses_canonical_fine_ratio_and_drag_travel() {
 }
 
 #[test]
+fn paired_scalar_vectors_replay_to_canonical_expectations() {
+    let all = vectors::scalar_vectors();
+    assert_eq!(all.len(), 11);
+    let mut reports = Vec::new();
+    for vector in all {
+        reports.push(
+            vectors::validate_scalar_vector(vector, target())
+                .unwrap_or_else(|error| panic!("{error}")),
+        );
+    }
+
+    let by_id = |id: &str| {
+        reports
+            .iter()
+            .find(|report| report.vector_id == id)
+            .unwrap()
+    };
+    for id in [
+        "scalar-pointer-dpi-100",
+        "scalar-pointer-dpi-125",
+        "scalar-pointer-dpi-fallback",
+    ] {
+        let report = by_id(id);
+        assert!((report.normalized.unwrap() - 0.5).abs() <= vectors::VECTOR_EPSILON);
+        assert_eq!(report.wire, Some(json!(0.5)));
+    }
+    assert_eq!(
+        by_id("scalar-keyboard-fine-and-reserved").wire,
+        Some(json!(0.501))
+    );
+    assert_eq!(
+        by_id("scalar-wheel-fractional-fine").wire,
+        Some(json!(0.2545))
+    );
+    assert_eq!(by_id("scalar-typed-decimal-comma").wire, Some(json!(0.625)));
+    assert_eq!(by_id("scalar-focus-cancel-implicit").wire, None);
+    assert_eq!(by_id("scalar-discrete-fine-step").wire, Some(json!(3)));
+
+    let superseded = by_id("scalar-host-supersession-wins");
+    assert_eq!(superseded.wire, Some(json!(0.7)));
+    assert!(superseded.end.is_none());
+    assert!(
+        superseded
+            .errors
+            .iter()
+            .filter(|error| error.contains("Stale Forge scalar"))
+            .count()
+            >= 2
+    );
+
+    let serialized = serde_json::to_value(&reports).unwrap();
+    assert_eq!(serialized[0]["vector_id"], "scalar-pointer-dpi-100");
+    assert_eq!(serialized[9]["end"], Value::Null);
+}
+
+#[test]
+fn playable_direct_vectors_replay_visual_patch_and_modulation_witnesses() {
+    let all = vectors::direct_vectors();
+    assert_eq!(all.len(), 4);
+    let mut reports = Vec::new();
+    for vector in all {
+        reports.push(
+            vectors::validate_direct_vector(vector, target())
+                .unwrap_or_else(|error| panic!("{error}")),
+        );
+    }
+    let by_id = |id: &str| {
+        reports
+            .iter()
+            .find(|report| report.vector_id == id)
+            .unwrap()
+    };
+
+    let osc = by_id("direct-osc1-waveform-drag");
+    assert_eq!(osc.normalized["osc1.pos"], 0.625);
+    assert_eq!(osc.last_touched, Some("osc1.pos"));
+    assert_ne!(osc.visual_before, osc.visual_after);
+    assert_eq!(osc.visual_after["position"], json!(0.625));
+
+    let env = by_id("direct-env1-decay-sustain-drag");
+    assert!((env.normalized["env1.sustain"] - 0.600000011920929).abs() < 1e-12);
+    assert!(env.errors.is_empty());
+    assert_ne!(env.visual_before["handle"], env.visual_after["handle"]);
+
+    let filter = by_id("direct-filter1-response-drag-routed");
+    assert_eq!(filter.last_touched, Some("filter1.cutoff"));
+    assert_eq!(filter.routes.len(), 1);
+    assert_eq!(filter.routes[0]["source"], "lfo1");
+    assert_eq!(filter.routes[0]["destination"], "filter1.cutoff");
+    assert_ne!(filter.visual_before, filter.visual_after);
+
+    let cancel = by_id("direct-filter1-response-cancel-routed");
+    assert_eq!(cancel.patch_before, cancel.patch_after);
+    assert_eq!(cancel.visual_before, cancel.visual_after);
+    assert_eq!(cancel.last_touched, None);
+}
+
+#[test]
 fn control_sections_cover_deep_navigation_in_canonical_order() {
     use control::ControlSection;
     assert_eq!(ControlSection::ALL.len(), 17);
