@@ -480,11 +480,15 @@ audible in its stored default state, and direct manual selection of `Rain
 Chain` recovers the exact `Rain Chain` render without resurrecting the lane.
 The adapter nevertheless keeps stable-ID queue input as tolerant eventual
 fallback for hosts that emit it. No deterministic sample-accurate or
-offline-render program-automation timing is promised. A separate project pair
-drives `filter1.cutoff` directly and through an actual REAPER FX automation
-envelope at normalized 0.9, requiring the automation render to be
-PCM-identical to direct host control, repeatable across offline bounces, and
-materially different from the default render. It also opens the floating editor
+offline-render program-automation timing is promised. A cutoff-named project
+pair (the file and report names are retained for compatibility) drives all
+seven first-phase stable scalar IDs directly and through simultaneous actual
+REAPER FX automation envelopes at the same normalized positions
+(`filter1.cutoff` 0.9, `filter2.cutoff` 0.75, `osc1.pos` 0.62,
+`osc2.pos` 0.58, `osc1.level` 0.77, `osc2.level` 0.66 and `glide.time` 0.44),
+requiring the automation render to be PCM-identical to direct host control,
+repeatable across offline bounces, and materially different from the default
+render. It also opens the floating editor
 in the real host at portable `ui_scale` 1.0 and 1.25 and uses X11 window-tree
 geometry to require the plugin's native child surface to scale exactly from
 1280x720 to 1600x900; this is real non-unit host scale-negotiation evidence,

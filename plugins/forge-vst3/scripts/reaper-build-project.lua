@@ -5,8 +5,16 @@ local renderpattern = os.getenv('FORGE_RENDER_PATTERN') or 'forge-render'
 local cutoff = tonumber(os.getenv('FORGE_CUTOFF') or '')
 local program = tonumber(os.getenv('FORGE_PROGRAM') or '')
 local program_automation = tonumber(os.getenv('FORGE_PROGRAM_AUTOMATION') or '')
-local scalar_direct = tonumber(os.getenv('FORGE_SCALAR_DIRECT') or '')
-local scalar_automation = tonumber(os.getenv('FORGE_SCALAR_AUTOMATION') or '')
+local function numeric_list(value)
+  local out = {}
+  for token in string.gmatch(value or '', '[^,]+') do
+    out[#out + 1] = tonumber(token)
+  end
+  return out
+end
+
+local scalar_direct = numeric_list(os.getenv('FORGE_SCALAR_DIRECT'))
+local scalar_automation = numeric_list(os.getenv('FORGE_SCALAR_AUTOMATION'))
 
 local function log(s)
   local f = io.open(logpath, 'a')
@@ -40,9 +48,12 @@ if idx >= 0 then
         ' value=' .. tostring(value))
     end
   end
-  if scalar_direct then
-    log('setparam0=' .. tostring(reaper.TrackFX_SetParam(tr, idx, 0, scalar_direct)) ..
-      ' value=' .. tostring(scalar_direct))
+  if #scalar_direct > 0 then
+    for param, value in ipairs(scalar_direct) do
+      log('setparam' .. tostring(param - 1) .. '=' ..
+        tostring(reaper.TrackFX_SetParam(tr, idx, param - 1, value)) ..
+        ' value=' .. tostring(value))
+    end
   end
   if program then
     log('setparam13=' .. tostring(reaper.TrackFX_SetParam(tr, idx, 13, program)) ..
@@ -72,25 +83,29 @@ if idx >= 0 then
       log('envpoints=' .. tostring(reaper.CountEnvelopePoints(envelope)))
     end
   end
-  if scalar_automation then
-    local envelope = reaper.GetFXEnvelope(tr, idx, 0, true)
-    log('scalarenvelope=' .. tostring(envelope ~= nil))
-    if envelope then
-      log('insertenv0=' .. tostring(
-        reaper.InsertEnvelopePoint(envelope, -1.0, scalar_automation, 0, 0.0, false, true)))
-      reaper.Envelope_SortPoints(envelope)
-      for point = reaper.CountEnvelopePoints(envelope) - 1, 0, -1 do
-        local ok, time, value = reaper.GetEnvelopePoint(envelope, point)
-        log('scalarpoint' .. tostring(point) .. ' ok=' .. tostring(ok) ..
-          ' time=' .. tostring(time) .. ' value=' .. tostring(value))
-        if time == 0 then
-          log('overwritescalarpoint' .. tostring(point) .. '=' .. tostring(
-            reaper.SetEnvelopePoint(
-              envelope, point, time, scalar_automation, 0, 0.0, false, true)))
+  if #scalar_automation > 0 then
+    for param, automation_value in ipairs(scalar_automation) do
+      local parameter = param - 1
+      local envelope = reaper.GetFXEnvelope(tr, idx, parameter, true)
+      log('scalarenvelope' .. tostring(parameter) .. '=' .. tostring(envelope ~= nil))
+      if envelope then
+        log('insertenv' .. tostring(parameter) .. '=' .. tostring(
+          reaper.InsertEnvelopePoint(envelope, -1.0, automation_value, 0, 0.0, false, true)))
+        reaper.Envelope_SortPoints(envelope)
+        for point = reaper.CountEnvelopePoints(envelope) - 1, 0, -1 do
+          local ok, time, value = reaper.GetEnvelopePoint(envelope, point)
+          log('scalarpoint' .. tostring(parameter) .. '.' .. tostring(point) ..
+            ' ok=' .. tostring(ok) ..
+            ' time=' .. tostring(time) .. ' value=' .. tostring(value))
+          if time == 0 then
+            log('overwritescalarpoint' .. tostring(parameter) .. '.' .. tostring(point) .. '=' .. tostring(
+              reaper.SetEnvelopePoint(
+                envelope, point, time, automation_value, 0, 0.0, false, true)))
+          end
         end
+        reaper.Envelope_SortPoints(envelope)
+        log('scalarpoints' .. tostring(parameter) .. '=' .. tostring(reaper.CountEnvelopePoints(envelope)))
       end
-      reaper.Envelope_SortPoints(envelope)
-      log('scalarpoints=' .. tostring(reaper.CountEnvelopePoints(envelope)))
     end
   end
 

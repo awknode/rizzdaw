@@ -114,8 +114,10 @@ build_project() {
     fi
   fi
   if [ -n "$scalar_automation" ]; then
-    grep -q '^scalarenvelope=true$' "$buildlog"
-    grep -q '^insertenv0=true$' "$buildlog"
+    for parameter in 0 1 2 3 4 5 6; do
+      grep -q "^scalarenvelope${parameter}=true$" "$buildlog"
+      grep -q "^insertenv${parameter}=true$" "$buildlog"
+    done
   fi
 }
 
@@ -188,8 +190,9 @@ build_project default '' '' '' '' ''
 build_project altered '0.9' '' '' '' ''
 build_project host-program '' '0.6299212598425197' '' '' ''
 build_project host-program-automation '' '' '0.6299212598425197' '' ''
-build_project cutoff-direct '' '' '' '0.9' ''
-build_project cutoff-automation '' '' '' '' '0.9'
+SCALAR_MATRIX_VALUES='0.9,0.75,0.62,0.58,0.77,0.66,0.44'
+build_project cutoff-direct '' '' '' "$SCALAR_MATRIX_VALUES" ''
+build_project cutoff-automation '' '' '' '' "$SCALAR_MATRIX_VALUES"
 
 python3 - "$PROJECT_DIR/default.RPP" \
   "$SCRIPT_DIR/../fixtures/portable-state/states/presets/exact/001-flood-lock.json" \
@@ -583,7 +586,12 @@ fixture_sha256 = hashlib.sha256(fixture_bytes).hexdigest()
 savecopy_log = (logs / 'legacy-program-savecopy-open-save.lua.log').read_text()
 manual_recovery_log = (logs / 'legacy-program-manual-recovery-open-save.lua.log').read_text()
 cutoff_direct_state = state_summary(projects / 'cutoff-direct.RPP')
-cutoff_automation_envelope = parameter_envelope_summary(projects / 'cutoff-automation.RPP', 0, 0.9)
+expected_scalars = [0.9, 0.75, 0.62, 0.58, 0.77, 0.66, 0.44]
+cutoff_automation_envelopes = [
+    parameter_envelope_summary(projects / 'cutoff-automation.RPP', parameter, expected)
+    for parameter, expected in enumerate(expected_scalars)
+]
+cutoff_automation_envelope = cutoff_automation_envelopes[0]
 exact_rain_state = state_summary(projects / 'exact-rain-state.RPP')
 exact_state = state_summary(projects / 'exact-state.RPP')
 legacy_state = state_summary(projects / 'legacy-state.RPP')
@@ -605,7 +613,6 @@ cutoff_automation_direct_diff_count = sum(
 )
 cutoff_automation_default_diff_count = sum(a != b for a, b in zip(cutoff_automation_pcm, default_pcm))
 cutoff_automation_repeat_diff_count = sum(a != b for a, b in zip(cutoff_automation_pcm, cutoff_repeat_pcm))
-expected_scalars = [0.9, 0.75, 0.62, 0.58, 0.77, 0.66, 0.44]
 recalled_scalars = alt_state['stable_scalar_values']
 stable_scalar_recall = len(recalled_scalars) == len(expected_scalars) and all(
     abs(actual - expected) < 0.000001
@@ -672,11 +679,16 @@ checks = {
     'scalar_automation_matches_direct_render': cutoff_automation_pcm == cutoff_direct_pcm and cutoff_automation_direct_diff_count == 0,
     'scalar_automation_differs_from_default': cutoff_automation_pcm != default_pcm and cutoff_automation_default_diff_count > 1000,
     'scalar_automation_envelope_persisted': cutoff_automation_envelope['present'] and cutoff_automation_envelope['initial_matches_expected'],
+    'scalar_automation_all_envelopes_persisted': all(
+        envelope['present'] and envelope['initial_matches_expected']
+        for envelope in cutoff_automation_envelopes
+    ),
     'scalar_automation_repeat_pcm_identical': cutoff_automation_pcm == cutoff_repeat_pcm and cutoff_automation_repeat_diff_count == 0,
     'real_host_scale_1x_editor_geometry': scale_1x['editor_open_ready'] and scale_1x['plugin_child_width'] == 1280 and scale_1x['plugin_child_height'] == 720,
     'real_host_scale_125x_editor_geometry': scale_125x['editor_open_ready'] and scale_125x['plugin_child_width'] == 1600 and scale_125x['plugin_child_height'] == 900,
     'real_host_nonunit_scale_width_ratio': abs(scale_width_ratio - 1.25) < 0.000001,
     'cutoff_direct_state_param': cutoff_direct_state['first_param'] is not None and abs(cutoff_direct_state['first_param'] - 0.8999999761581421) < 0.0001,
+    'cutoff_direct_state_scalars': scalars_match(cutoff_direct_state, expected_scalars),
     'default_state_param': def_state['first_param'] is not None and abs(def_state['first_param'] - 0.534) < 0.0001,
     'altered_state_param': alt_state['first_param'] is not None and abs(alt_state['first_param'] - 0.8999999761581421) < 0.0001,
     'recipe_identity_serialized': def_state['contains_recipe_identity'] and alt_state['contains_recipe_identity'],
@@ -700,7 +712,7 @@ legacy_expectation_observations = {
 result = {
     'status': 'passed' if all(checks.values()) else 'failed',
     'host': 'REAPER Linux evaluation/installation, external unmodified executable',
-    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct host program selection, verify withdrawn factory-program automation exposure, archived legacy-lane reopen/save-copy/inert-render behavior and manual recovery, exercise scalar cutoff automation, restore exact and legacy serialized state, repeat offline bounces, offline-render MIDI note, and measure real host editor geometry at 1.0x and 1.25x UI scale',
+    'workflow': 'instantiate VST3i, save/reopen projects, exercise direct host program selection, verify withdrawn factory-program automation exposure, archived legacy-lane reopen/save-copy/inert-render behavior and manual recovery, exercise simultaneous automation of all seven exposed scalar controls, restore exact and legacy serialized state, repeat offline bounces, offline-render MIDI note, and measure real host editor geometry at 1.0x and 1.25x UI scale',
     'factory_program_automation_contract': {
         'exposure': 'factory program kCanAutomate withdrawn; stable parameter ID, manual selection, program list, preset exchange and state recall retained',
         'reaper_new_lane_observation': 'REAPER did not create a new factory-program automation envelope for the nonautomatable parameter',
@@ -764,6 +776,8 @@ result = {
         'pcm_sha256': hashlib.sha256(cutoff_automation_pcm).hexdigest(),
         **pcm24_stats(cutoff_automation_pcm),
         'parameter_envelope': cutoff_automation_envelope,
+        'parameter_envelopes': cutoff_automation_envelopes,
+        'automated_scalar_count': len(cutoff_automation_envelopes),
     },
     'exact_rain_state': {
         'pcm_sha256': hashlib.sha256(exact_rain_pcm).hexdigest(),
