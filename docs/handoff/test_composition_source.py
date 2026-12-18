@@ -38,10 +38,13 @@ def main():
         ("shadowed-checkpoint-open-inside", "let path = original_project(); if let Some(path) = recent_candidate(&paths) { s.request(Transition::Open(path), tx); }", True),
         ("tainted-shared-source-alias", "let source = original_project(); let selected = source.clone(); if let Some(source) = recent_candidate(&paths) { log(source); } s.request(Transition::Open(selected), tx);", False),
         ("transformed-checkpoint-open", "let selected = recent_candidate(&paths); let path = selected.with_file_name(\"other.rizz\"); s.request(Transition::Open(path), tx);", False),
+        ("module-qualified-candidate-open", "if let Some(path) = recovery::recent_candidate(&paths) { s.request(Transition::Open(path), tx); }", True),
+        ("char-literal-before-candidate-open", 'let quote = \'\\"\'; if let Some(path) = recent_candidate(&paths) { s.request(Transition::Open(path), tx); }', True),
+        ("grouped-checkpoint-open", "s.request(Transition::Open((offer.checkpoint).clone()), tx);", True),
     ]
     for name, source, expected in cases:
         expect(name, module.opens_selected_checkpoint(source) is expected)
-    print("composition-source helper fixtures: 20 passed")
+    print("composition-source helper fixtures: 23 passed")
     return 0
 
 

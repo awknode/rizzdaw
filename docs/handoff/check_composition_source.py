@@ -93,6 +93,22 @@ def opens_selected_checkpoint(content):
                         chars[pos] = " "
                 i = end
                 continue
+            if text[i] == "'":
+                end = None
+                if i + 2 < len(text) and text[i + 2] == "'":
+                    end = i + 3
+                elif i + 1 < len(text) and text[i + 1] == "\\":
+                    limit = min(len(text), i + 18)
+                    for pos in range(i + 2, limit):
+                        if text[pos] == "'":
+                            end = pos + 1
+                            break
+                if end is not None:
+                    for pos in range(i, end):
+                        if chars[pos] != "\n":
+                            chars[pos] = " "
+                    i = end
+                    continue
             raw = re.match(r"(?:b)?r(#+)?\"", text[i:])
             if raw:
                 hashes = raw.group(1) or ""
@@ -233,6 +249,9 @@ def opens_selected_checkpoint(content):
                 if stripped != compact:
                     compact = stripped
                     changed = True
+            if encloses_all(compact, ""):
+                compact = compact[1:-1]
+                changed = True
             for prefix in ("Some", "PathBuf::from"):
                 if encloses_all(compact, prefix):
                     compact = compact[len(prefix) + 1:-1]
@@ -245,7 +264,7 @@ def opens_selected_checkpoint(content):
             r".*\.map\(\|[^|]*\|.*\.checkpoint(?:\.clone\(\)|\.as_ref\(\)|\.to_path_buf\(\))?\)",
             compact,
         ) is not None
-        return (re.fullmatch(r"recent_candidate\(.+\)", compact) is not None
+        return (re.fullmatch(r"(?:[A-Za-z_][A-Za-z0-9_]*::)*recent_candidate\(.+\)", compact) is not None
                 or re.fullmatch(r".+\.checkpoint", compact) is not None
                 or mapped_checkpoint)
 
