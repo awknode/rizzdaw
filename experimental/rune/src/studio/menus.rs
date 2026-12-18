@@ -1131,6 +1131,21 @@ fn step_focus(s: &mut Studio, tx: &mut Tx, menu: Menu, step: isize) {
     focus_item(s, tx, menu, next);
 }
 
+/// Shortcut-hint geometry shared by the menu bar and the context menu: the
+/// column's left edge in unscaled points and the label's character budget.
+/// The hint strings are static and short, so a worst-case per-character
+/// estimate reserves slightly more room than the glyphs need — the error
+/// direction widens the gap rather than closing it.
+pub(crate) fn hint_layout(width: f32, shortcut: &str) -> (f32, usize) {
+    let sc_x = if shortcut.is_empty() {
+        width - 12.
+    } else {
+        width - 12. - (shortcut.chars().count() as f32 * 8. + 12.)
+    };
+    let max_chars = ((sc_x - 22. - 12.) / 7.).max(6.) as usize;
+    (sc_x, max_chars)
+}
+
 /// Render one menu row. The same row contract is shared by top-level menus
 /// and the Appearance flyout; `in_appearance` only changes which roving
 /// highlight the row reports to and how hover opens/closes the flyout.
@@ -1225,14 +1240,22 @@ fn item_row(
     if checked == Some(true) {
         children = children.child(p.label("✓", 12., 700., p.accent).absolute(6. * u, 4. * u));
     }
+    // Shortcut hints right-align against the trailing inset instead of
+    // floating at a fixed left offset: the hint strings are static and short,
+    // so a worst-case per-character estimate reserves slightly more room than
+    // the glyphs need — the error direction widens the gap rather than
+    // closing it. The label elides ahead of the column rather than running
+    // underneath it ("Developer diagnostics" + F12 collided at every scale,
+    // reported at 125%); the accessibility label keeps the full text.
+    let (sc_x, max_chars) = hint_layout(width, item.shortcut);
     children = children.child(
-        p.label(&item.label, 12.5, 550., ink)
+        p.label(crate::art::short(&item.label, max_chars), 12.5, 550., ink)
             .absolute(22. * u, 5. * u),
     );
     if !item.shortcut.is_empty() {
         children = children.child(
             p.label(item.shortcut, 10.5, 550., p.dim)
-                .absolute((width - 12. - 86.) * u, 7. * u),
+                .absolute(sc_x * u, 7. * u),
         );
     }
     if let Some(swatch) = item.swatch {
@@ -1887,5 +1910,30 @@ mod tests {
         rt.frame(0.016);
         assert!(rt.state.song.doc().loop_enabled());
         Ok(())
+    }
+
+    #[test]
+    fn every_menu_label_fits_before_its_shortcut_column() {
+        // Regression: "Developer diagnostics" ran into its F12 hint (reported
+        // at 125% scaling). The hint column right-aligns by a worst-case
+        // estimate and the label budget derives from it — walk every real
+        // entry in every menu so a future longer label or shorter width
+        // fails here instead of colliding on screen.
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+        let s = Studio::new(crate::Score::load(&path, true).unwrap());
+        for (menu, _) in MENUS {
+            for entry in entries(&s, menu) {
+                let Entry::Item(item) = entry else { continue };
+                let (_sc_x, max_chars) = hint_layout(WIDTH, item.shortcut);
+                assert!(
+                    item.label.chars().count() <= max_chars,
+                    "{menu:?} item {:?} ({} chars) exceeds its budget of {max_chars} before the {:?} hint",
+                    item.label,
+                    item.label.chars().count(),
+                    item.shortcut,
+                );
+            }
+        }
     }
 }
