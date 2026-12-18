@@ -917,3 +917,113 @@ fn scalar_control_text_entry_accepts_displayed_units() {
     assert!(control::parse(cutoff, "21,000 Hz").is_err());
     assert!(control::parse(cutoff, "21 kHz").is_err());
 }
+
+#[test]
+fn envelope_handle_layout_uses_canonical_preview_time_and_keys() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    d.set_plain("env1.attack", 0.1).unwrap();
+    d.set_plain("env1.decay", 0.2).unwrap();
+    d.set_plain("env1.sustain", 0.5).unwrap();
+    d.set_plain("env1.release", 0.4).unwrap();
+
+    let shape = analysis::EnvelopeShape::read(&d, 1);
+    let layout = envelope::handle_layout(&shape);
+    let total = 0.1 + 0.2 + analysis::EnvelopeShape::PREVIEW_HOLD_S + 0.4;
+    let close = |a: f32, b: f32| (a - b).abs() < 1e-5;
+    assert_eq!(layout.len(), 3);
+    assert_eq!(layout[0].handle, envelope::EnvelopeHandle::AttackEnd);
+    assert!(close(layout[0].x, 0.1 / total));
+    assert_eq!(layout[0].level, 1.);
+    assert_eq!(layout[1].handle, envelope::EnvelopeHandle::DecayEnd);
+    assert!(close(layout[1].x, 0.3 / total));
+    assert_eq!(layout[1].level, 0.5);
+    assert_eq!(layout[2].handle, envelope::EnvelopeHandle::ReleaseStart);
+    assert!(close(layout[2].x, 0.55 / total));
+    assert_eq!(layout[2].level, 0.5);
+
+    let decay = envelope::EnvelopeHandle::DecayEnd.keys(1).unwrap();
+    assert_eq!(decay.time, "env1.decay");
+    assert_eq!(decay.level, Some("env1.sustain"));
+    assert_eq!(
+        envelope::EnvelopeHandle::ReleaseStart.keys(3).unwrap().time,
+        "env3.release"
+    );
+    assert!(envelope::EnvelopeHandle::AttackEnd.keys(0).is_none());
+    assert_eq!(
+        envelope::EnvelopeHandle::DecayEnd.accessibility_caption(),
+        "decay time and sustain level"
+    );
+}
+
+#[test]
+fn envelope_drag_applies_decay_and_sustain_in_one_revision_and_clamps() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let mut drag =
+        envelope::EnvelopeDrag::begin(&d, envelope::EnvelopeHandle::DecayEnd, 1).unwrap();
+    let revision = d.edit_revision();
+
+    assert!(drag.change(&mut d, 0.1, -0.2).unwrap());
+    assert_eq!(d.edit_revision(), revision + 1);
+    assert!((d.plain("env1.decay").unwrap() - 0.3).abs() < 1e-6);
+    assert!((d.plain("env1.sustain").unwrap() - 0.6).abs() < 1e-6);
+    assert_eq!(d.last_touched(), None);
+
+    assert!(drag.change(&mut d, 100., -10.).unwrap());
+    assert_eq!(d.edit_revision(), revision + 2);
+    assert!((d.plain("env1.decay").unwrap() - 20.).abs() < 1e-6);
+    assert_eq!(d.plain("env1.sustain"), Some(0.));
+}
+
+#[test]
+fn envelope_drag_exact_reversal_restores_implicit_representation() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let opening = d.patch().clone();
+    let revision = d.edit_revision();
+    let mut drag =
+        envelope::EnvelopeDrag::begin(&d, envelope::EnvelopeHandle::DecayEnd, 1).unwrap();
+
+    assert!(drag.change(&mut d, 0.1, -0.2).unwrap());
+    assert!(drag.change(&mut d, 0., 0.).unwrap());
+    assert_eq!(
+        drag.commit(&mut d).unwrap(),
+        control::ScalarGestureEnd::Commit { changed: false }
+    );
+    assert_ne!(d.edit_revision(), revision);
+    assert_eq!(d.patch(), &opening);
+    assert!(d.patch()["set"].get("env1.decay").is_none());
+    assert!(d.patch()["set"].get("env1.sustain").is_none());
+}
+
+#[test]
+fn envelope_drag_cancel_restores_both_scalars_without_unrelated_edits() {
+    let decay = V1::get("env1.decay").unwrap();
+    let decay_wire = json!(decay.normalize(0.35).unwrap());
+    let patch = json!({"version":1,"set":{"env1.decay":decay_wire,"env1.sustain":0.63}});
+    let mut d = Draft::new(target(), patch).unwrap();
+    let mut drag =
+        envelope::EnvelopeDrag::begin(&d, envelope::EnvelopeHandle::DecayEnd, 1).unwrap();
+    d.set_plain("osc1.pos", 0.4).unwrap();
+
+    assert!(drag.change(&mut d, 0.2, -0.3).unwrap());
+    assert_eq!(
+        drag.cancel(&mut d).unwrap(),
+        control::ScalarGestureEnd::Cancel { restored: true }
+    );
+    assert_eq!(d.patch()["set"]["env1.decay"], decay_wire);
+    assert_eq!(d.patch()["set"]["env1.sustain"], json!(0.63));
+    assert_eq!(d.plain("osc1.pos"), Some(0.4));
+    assert_eq!(d.last_touched(), Some("osc1.pos"));
+}
+
+#[test]
+fn stale_envelope_drag_fails_before_any_partial_mutation() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let mut drag =
+        envelope::EnvelopeDrag::begin(&d, envelope::EnvelopeHandle::DecayEnd, 1).unwrap();
+    d.set_plain("env1.sustain", 0.4).unwrap();
+    let before = d.patch().clone();
+
+    let error = drag.change(&mut d, 0.2, -0.3).unwrap_err();
+    assert!(error.contains("Stale Forge envelope drag control"));
+    assert_eq!(d.patch(), &before);
+}

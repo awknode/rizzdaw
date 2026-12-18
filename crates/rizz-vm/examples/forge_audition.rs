@@ -78,6 +78,7 @@ mod audition {
         #[derive(Clone, Copy)]
         enum EditKind {
             Scalar,
+            EnvelopeDrag,
             RatePattern,
             Performance,
             MatrixTopology,
@@ -135,6 +136,14 @@ mod audition {
                 route_change: false,
             },
             Scenario {
+                name: "envelope-drag",
+                key: "env1.decay",
+                input: "drag decay -0.19 s, sustain -0.70",
+                kind: EditKind::EnvelopeDrag,
+                expected_keys: &["env1.decay", "env1.sustain"],
+                route_change: false,
+            },
+            Scenario {
                 name: "lfo",
                 key: "lfo1.sync",
                 input: "1/8",
@@ -186,6 +195,7 @@ mod audition {
             let mut session = SlotEditor::open(&track, 1)?;
             match kind {
                 EditKind::Scalar => apply_type(&mut session, key, input)?,
+                EditKind::EnvelopeDrag => apply_envelope_drag(&mut session)?,
                 EditKind::RatePattern => apply_rate_pattern(&mut session)?,
                 EditKind::Performance => apply_performance_grit(&mut session)?,
                 EditKind::MatrixTopology => apply_matrix_topology(&mut session)?,
@@ -237,9 +247,18 @@ mod audition {
                     "{name} audition does not have the expected isolated patch shape: {changed:?}"
                 ));
             }
-            if !expected_keys.is_empty() && request.body["set"][key] != after_patch["set"][key] {
+            let request_value = &request.body["set"][key];
+            let rendered_value = &after_patch["set"][key];
+            // Continuous controls cross a JSON serialize/parse boundary here;
+            // accept only a negligible last-bit wire difference, never a unit conversion mismatch.
+            let same_wire = request_value == rendered_value
+                || request_value
+                    .as_f64()
+                    .zip(rendered_value.as_f64())
+                    .is_some_and(|(a, b)| (a - b).abs() <= 1e-12);
+            if !expected_keys.is_empty() && !same_wire {
                 return Err(format!(
-                    "Apply request does not carry the rendered {key} edit"
+                    "Apply request does not carry the rendered {key} edit: request={request_value} after={rendered_value}"
                 ));
             }
             if matches!(kind, EditKind::MatrixTopology)
@@ -277,6 +296,10 @@ mod audition {
             match kind {
                 EditKind::Scalar => {
                     rollback_exact(&track, key, input)?;
+                    println!("{name}.transaction_rollback=exact");
+                }
+                EditKind::EnvelopeDrag => {
+                    rollback_exact_envelope_drag(&track)?;
                     println!("{name}.transaction_rollback=exact");
                 }
                 EditKind::RatePattern => {
@@ -336,6 +359,47 @@ mod audition {
         }
         if session.apply_request(track, 1)?.is_some() {
             return Err(format!("Cancel left a spurious {key} Apply request"));
+        }
+        Ok(())
+    }
+
+    fn apply_envelope_drag(session: &mut SlotEditor) -> Result<(), String> {
+        use rizz_vm::forge::control::ScalarGestureEnd;
+        use rizz_vm::forge::envelope::{EnvelopeDrag, EnvelopeHandle};
+        let mut drag = EnvelopeDrag::begin(session.draft(), EnvelopeHandle::DecayEnd, 1)
+            .ok_or("Missing envelope decay/sustain drag")?;
+        drag.change(session.draft_mut(), -0.19, -0.70)
+            .map_err(|e| format!("Drag envelope decay/sustain: {e}"))?;
+        let end = drag
+            .commit(session.draft_mut())
+            .map_err(|e| format!("Commit envelope drag: {e}"))?;
+        if end != (ScalarGestureEnd::Commit { changed: true }) {
+            return Err("Envelope drag did not commit a canonical change".into());
+        }
+        Ok(())
+    }
+
+    fn rollback_exact_envelope_drag(track: &Track) -> Result<(), String> {
+        use rizz_vm::forge::envelope::{EnvelopeDrag, EnvelopeHandle};
+        let original = track
+            .native_instrument()
+            .ok_or("Missing native instrument")?
+            .patch_json
+            .clone();
+        let mut session = SlotEditor::open(track, 1)?;
+        let mut drag = EnvelopeDrag::begin(session.draft(), EnvelopeHandle::DecayEnd, 1)
+            .ok_or("Missing envelope decay/sustain rollback drag")?;
+        drag.change(session.draft_mut(), -0.19, -0.70)
+            .map_err(|e| format!("Rollback probe envelope drag: {e}"))?;
+        drag.cancel(session.draft_mut())
+            .map_err(|e| format!("Cancel envelope drag: {e}"))?;
+        let original: Value = serde_json::from_str(&original)
+            .map_err(|e| format!("Decode envelope-drag rollback opening patch: {e}"))?;
+        if session.draft().patch() != &original {
+            return Err("Cancel did not restore the opening envelope-drag patch".into());
+        }
+        if session.apply_request(track, 1)?.is_some() {
+            return Err("Cancel left a spurious envelope-drag Apply request".into());
         }
         Ok(())
     }
