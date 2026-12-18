@@ -3392,6 +3392,16 @@
             "label": "standalone Forge package/matrix validation at fe8eee34",
             "type": "local",
             "path": "docs/evidence/forge-package-check-fe8eee34.json"
+          },
+          {
+            "label": "automated exact-pin reproducible preflight pipeline evidence at fe8eee34",
+            "type": "local",
+            "path": "docs/evidence/forge-preflight-automation-fe8eee34.json"
+          },
+          {
+            "label": "repeatable Forge reproducible package preflight automation",
+            "type": "local",
+            "path": "docs/handoff/preflight_forge_package.py"
           }
         ]
       },
@@ -3555,6 +3565,16 @@
             "label": "standalone Forge package/matrix validation at fe8eee34",
             "type": "local",
             "path": "docs/evidence/forge-package-check-fe8eee34.json"
+          },
+          {
+            "label": "automated exact-pin reproducible preflight pipeline evidence at fe8eee34",
+            "type": "local",
+            "path": "docs/evidence/forge-preflight-automation-fe8eee34.json"
+          },
+          {
+            "label": "repeatable Forge reproducible package preflight automation",
+            "type": "local",
+            "path": "docs/handoff/preflight_forge_package.py"
           }
         ]
       }
