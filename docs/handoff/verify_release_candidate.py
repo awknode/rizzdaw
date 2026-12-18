@@ -22,7 +22,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_STEPS = {
     "archive-integrity", "audit-archive", "audit-tree", "manifest-archive", "manifest-tree",
     "manifest-compare", "assets", "rune-notices", "package-readme", "inventories", "version",
-    "composition-manifest",
+    "composition-manifest", "composition-source",
 }
 OPTIONAL_STEPS = {"smoke-cli", "compat", "upgrade-rollback"}
 ALL_STEPS = DEFAULT_STEPS | OPTIONAL_STEPS
@@ -201,6 +201,12 @@ def build_steps(args, output_dir):
         if args.expected_usability_r3:
             composition_cmd.extend(["--expected-usability-r3", args.expected_usability_r3])
         add("composition-manifest", composition_cmd)
+        if args.source_root and args.expected_usability_r3:
+            add("composition-source", [py, SCRIPT_DIR / "check_composition_source.py",
+                                       "--repo-root", args.source_root,
+                                       "--candidate-revision", args.source_revision,
+                                       "--expected-usability-r3", args.expected_usability_r3,
+                                       "--json", output_dir / "composition-source.json"])
     if args.source_root:
         add("version", [py, SCRIPT_DIR / "check_release_version.py", args.release_version,
                         "--root", args.source_root, "--package-root", args.root,
@@ -343,6 +349,8 @@ def verify(args):
             reason = "requires --root-inventory, --rune-inventory, --git-source-review and --source-root"
         elif name == "composition-manifest" and not args.composition_manifest:
             reason = "requires --composition-manifest"
+        elif name == "composition-source" and not (args.composition_manifest and args.source_root and args.expected_usability_r3):
+            reason = "requires --composition-manifest, --source-root and --expected-usability-r3"
         elif name in (args.skip or ()):
             reason = "skipped by --skip"
         elif name in {"audit-archive", "manifest-archive", "manifest-compare"} and not args.zip:
@@ -372,6 +380,7 @@ def verify(args):
         "rune_inventory": str(args.rune_inventory.resolve()) if args.rune_inventory else None,
         "git_source_review": str(args.git_source_review.resolve()) if args.git_source_review else None,
         "composition_manifest": str(args.composition_manifest.resolve()) if args.composition_manifest else None,
+        "expected_usability_r3": args.expected_usability_r3.lower() if args.expected_usability_r3 else None,
         "complete_required": bool(args.require_complete),
         "incomplete_skipped_count": incomplete,
         "passed_count": len(passed),
