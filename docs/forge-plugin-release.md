@@ -72,6 +72,31 @@ A commit mismatch is not automatically fatal for docs-only later commits, but
 the release manager must understand and record the reason. For a release
 candidate, regenerate the report and package at the exact candidate commit.
 
+## Current development-machine performance baseline
+
+These measurements come from the exact `fcefba49` Linux release parity report.
+They execute the compiled VST3 ABI at 48 kHz in 1024-frame blocks, use the
+minimum process time of three repetitions after 64 warmup frames, and express
+realtime CPU as process time divided by rendered audio duration. They are a
+development-VM lower-bound regression baseline, not a target-machine realtime
+guarantee.
+
+| Factory preset | 1 voice | 8 voices | 16 voices | 32 voices |
+| --- | ---: | ---: | ---: | ---: |
+| Wobble 1/8T | 1.57% | 5.57% | 10.16% | 19.49% |
+| Rubber Boot | 1.69% | 6.53% | 12.12% | 23.45% |
+| Dry Clutch | 1.65% | 6.37% | 11.93% | 22.99% |
+| Cloud Map | 2.14% | 10.35% | 19.81% | 38.43% |
+| Green Marble | 1.60% | 6.13% | 11.36% | 21.70% |
+| Onramp | 2.10% | 10.28% | 19.72% | 38.69% |
+| Bubble Jet | 1.67% | 6.52% | 12.09% | 23.17% |
+| Flash Flood | 2.09% | 6.79% | 12.28% | 23.29% |
+
+The same report's adapter/shared comparison measured median adapter overhead
+of 73.16 ns/sample (plugin minimum 678,605 ns versus shared Forge minimum
+527,874 ns for a 2048-frame block). These rows must be regenerated at the
+exact release-candidate commit and on target machines before release approval.
+
 ## Required release gates
 
 A release candidate must not ship until all applicable rows are green:
@@ -139,18 +164,22 @@ bundle. Mixed old/new architecture modules are not a supported rollback state.
 These limitations must appear in release notes until the corresponding gate is
 closed:
 
-- Windows MSVC execution, signing, target-machine performance and installer
-  packaging are independent owner gates; GNU cross-compilation is compile-only
-  plumbing evidence.
+- Windows MSVC/cloud VM execution has passed scoped validation, but signing,
+  non-cloud target-machine performance, full interactive DAW use and installer
+  packaging remain independent owner gates; GNU cross-compilation is
+  compile-only plumbing evidence.
 - macOS is not built, signed, notarized or validated.
-- Full DAW validation beyond pluginval, the embedded harness and RizzDAW's
-  native host path is incomplete.
-- The professional shared Forge editor/preset browser is not embedded yet.
+- Commercial/full interactive DAW validation beyond pluginval, the Steinberg
+  validator, Carla, the scripted REAPER harness, the embedded harness and
+  RizzDAW's native host path is incomplete.
+- The professional shared Forge editor/preset browser is not embedded yet;
+  interactive non-1.0 display-scale, Wayland and macOS native-view evidence is
+  incomplete.
+- Factory-program automation is unresolved: direct program selection is
+  validated, but host automation lanes cannot currently guarantee deterministic
+  offline-render timing for asynchronous structural replacement.
 - The complete multidimensional parity matrix is still expanding; note
   expression, MPE/per-note controllers, structural continuous patch automation
   and broader modulation/transport combinations are not release-complete.
-- Session state is self-contained for the current patch format, but exact
-  restoration across future wavetable recipe revisions awaits the portable
-  recipe-identity contract in `docs/changes/CR-draft-forge-recipe-identity.md`.
 - CLAP is planned but not implemented; VST3 evidence must not be presented as
   CLAP evidence.
