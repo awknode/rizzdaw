@@ -655,16 +655,14 @@ mod tests {
         Ok(())
     }
 
-    /// A musician opening a native project expects Ctrl+S to save in place.
-    /// Opening must adopt the verified save target, and the in-place save
-    /// must succeed through the pinned backup-and-replace machinery.
+    /// A musician starting a new project while the bundled demo is open
+    /// must land in their own project home, never beside the install tree.
     #[test]
     fn new_project_dialog_starts_in_project_home_not_beside_the_demo() {
         // The welcome screen sits on top of the bundled demo inside the
         // install tree; a new project must never default there.
         let demo_dir = std::path::Path::new(
-            r"C:\Program Files\RizzDAW\examples
-ight-market",
+            r"C:\Program Files\RizzDAW\examples\night-market",
         );
         let dir = super::dialog_directory(true, Some(demo_dir));
         assert!(
