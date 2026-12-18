@@ -44,8 +44,13 @@ def git_stdout(repo, args):
 
 
 def git_file(repo, revision, path):
-    result = git(repo, ["show", f"{revision}:{path}"])
-    return result.stdout if result.returncode == 0 else None
+    result = git(repo, ["show", f"{revision}:{path}"], text=False)
+    if result.returncode != 0:
+        return None
+    try:
+        return result.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
 
 
 def is_ancestor(repo, ancestor, descendant):
@@ -108,7 +113,8 @@ def main():
     layout = git_file(args.repo_root, candidate, "experimental/rune/src/studio/layout.rs")
     menus = git_file(args.repo_root, candidate, "experimental/rune/src/studio/menus.rs")
     mixer = git_file(args.repo_root, candidate, "experimental/rune/src/bin/mixer.rs")
-    for name, content in (("session", session), ("studio", studio), ("audio", audio), ("score", score), ("layout", layout), ("menus", menus), ("mixer", mixer)):
+    welcome = git_file(args.repo_root, candidate, "experimental/rune/src/studio/welcome.rs")
+    for name, content in (("session", session), ("studio", studio), ("audio", audio), ("score", score), ("layout", layout), ("menus", menus), ("mixer", mixer), ("welcome", welcome)):
         ok &= add(checks, f"source-file-{name}", content is not None, f"{name} source file is readable at candidate")
 
     if session is not None:
@@ -131,6 +137,14 @@ def main():
     if studio is not None:
         ok &= add(checks, "r3-recovery-invalidation-effect", 'invalidate_memos_by_prefix("welcome-screen")' in studio,
                   "R3 recovery scan invalidates the memoized welcome screen")
+    if welcome is not None:
+        scan_effect = ('.contains(".rune_")' in welcome and '.ends_with(".rizz")' in welcome
+                       and "pub fn scan_recovery" in welcome)
+        selection_effect = ".recovery.first()" in welcome and ".or(scanned)" in welcome
+        ok &= add(checks, "r3-cross-project-recovery-scan", scan_effect,
+                  "welcome startup scan discovers .rune_<id>.rizz checkpoints beside recent projects")
+        ok &= add(checks, "r3-cross-project-recovery-selection", selection_effect,
+                  "welcome recovery card falls back to the first scanned cross-project checkpoint")
     if audio is not None and score is not None and mixer is not None:
         audio_effect = "fn start_recovering" in audio and "Audio::start_recovering" in audio
         null_guard = all('RIZZ_AUDIO' in content and 'cfg!(test)' in content for content in (score, mixer))

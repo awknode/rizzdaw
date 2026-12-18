@@ -88,6 +88,11 @@
       "status": "passed"
     },
     {
+      "code": "source-file-welcome",
+      "detail": "welcome source file is readable at candidate",
+      "status": "passed"
+    },
+    {
       "code": "template-in-place-save-test-enabled",
       "detail": "#[test] immediately precedes open_adopts_save_target_and_saves_in_place",
       "status": "passed"
@@ -108,6 +113,16 @@
       "status": "passed"
     },
     {
+      "code": "r3-cross-project-recovery-scan",
+      "detail": "welcome startup scan discovers .rune_<id>.rizz checkpoints beside recent projects",
+      "status": "passed"
+    },
+    {
+      "code": "r3-cross-project-recovery-selection",
+      "detail": "welcome recovery card falls back to the first scanned cross-project checkpoint",
+      "status": "passed"
+    },
+    {
       "code": "audio-default-effects",
       "detail": "silent-boot audio fallback and hermetic RIZZ_AUDIO guard effects are present in Studio and mixer entry points",
       "status": "passed"
@@ -124,9 +139,9 @@
     }
   ],
   "failed_count": 0,
-  "generated_utc": "2026-12-18T04:08:39Z",
+  "generated_utc": "2026-12-18T04:12:08Z",
   "ok": true,
-  "passed_count": 24,
+  "passed_count": 27,
   "schema_version": 1,
   "tool": "check_composition_source"
 }
