@@ -184,6 +184,37 @@ fn matrix_overrides_are_normalized_but_routes_are_signed() {
 }
 
 #[test]
+fn matrix_route_helpers_share_canonical_topology_edits() {
+    use crate::forge::modulation::RouteField;
+
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    assert_eq!(d.first_free_route_slot(), Some(1));
+    d.set_route_present(1, true).unwrap();
+    assert_eq!(d.routes()[0]["source"], "lfo1");
+    assert_eq!(d.routes()[0]["dest"], "filter1.cutoff");
+    assert_eq!(d.routes()[0]["depth"], 0.);
+    assert_eq!(d.first_free_route_slot(), Some(2));
+    assert!(d.set_route_present(1, true).is_err());
+
+    d.cycle_route(1, RouteField::Source, false).unwrap();
+    assert_eq!(d.routes()[0]["source"], "lfo2");
+    d.cycle_route(1, RouteField::Destination, true).unwrap();
+    assert_eq!(d.routes()[0]["dest"], "glide.time");
+    d.cycle_route(1, RouteField::Via, false).unwrap();
+    assert_eq!(d.routes()[0]["via"], "lfo1");
+    d.cycle_route(1, RouteField::Via, true).unwrap();
+    assert!(d.routes()[0].get("via").is_none());
+
+    d.set_plain("matrix.1.depth", 0.5).unwrap();
+    d.cycle_route(1, RouteField::Source, false).unwrap();
+    assert_eq!(d.plain("matrix.1.depth"), Some(0.5));
+    d.set_route_present(1, false).unwrap();
+    assert!(d.routes().is_empty());
+    assert!(d.patch()["set"].get("matrix.1.depth").is_none());
+    assert!(d.set_route_present(1, false).is_err());
+}
+
+#[test]
 fn oscillator_frames_bounds_and_inactive_warp() {
     let mut d = Draft::new(
         target(),

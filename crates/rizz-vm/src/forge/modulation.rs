@@ -1,4 +1,5 @@
 use super::{Draft, RATE_PATTERNS, Taper, V1, Value, json};
+use rizz_dsp::forge::params::{DESCRIPTORS, DESTINATIONS};
 use rizz_dsp::motion::rate_pattern::MAX_STEPS;
 
 pub const SOURCES: [&str; 22] = [
@@ -12,6 +13,28 @@ pub(super) fn depth_slot(key: &str) -> Option<u64> {
         .strip_suffix(".depth")?
         .parse()
         .ok()
+}
+
+/// Modulatable scalar descriptors, in canonical control-ID order.
+pub fn destinations() -> &'static [rizz_dsp::forge::params::Descriptor] {
+    &DESCRIPTORS[..DESTINATIONS]
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RouteField {
+    Source,
+    Via,
+    Destination,
+}
+
+impl RouteField {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Source => "source",
+            Self::Via => "via",
+            Self::Destination => "dest",
+        }
+    }
 }
 
 pub fn divisions() -> &'static [&'static str] {
@@ -178,6 +201,68 @@ impl Draft {
     pub fn routes(&self) -> &[Value] {
         self.current["route"].as_array().map_or(&[], Vec::as_slice)
     }
+
+    pub fn first_free_route_slot(&self) -> Option<u64> {
+        (1..=16).find(|slot| !self.routes().iter().any(|row| row["slot"] == *slot))
+    }
+
+    /// Add the canonical neutral route or remove the occupied route. The
+    /// presence check is part of the mutation so a stale consumer cannot
+    /// silently overwrite a concurrent topology edit.
+    pub fn set_route_present(&mut self, slot: u64, present: bool) -> Result<(), String> {
+        if self.routes().iter().any(|row| row["slot"] == slot) == present {
+            return Err(format!("Matrix slot {slot} changed"));
+        }
+        self.route(
+            slot,
+            present.then(|| {
+                json!({
+                    "slot": slot,
+                    "source": SOURCES[0],
+                    "dest": destinations()[0].key,
+                    "depth": 0.,
+                })
+            }),
+        )
+    }
+
+    /// Cycle one matrix choice using the canonical source/destination order.
+    /// `via` includes a leading None entry and removes the field when reached.
+    pub fn cycle_route(
+        &mut self,
+        slot: u64,
+        field: RouteField,
+        backwards: bool,
+    ) -> Result<(), String> {
+        let mut row = self
+            .routes()
+            .iter()
+            .find(|row| row["slot"] == slot)
+            .cloned()
+            .ok_or("Matrix route removed")?;
+        let choices: Vec<Option<&'static str>> = match field {
+            RouteField::Source => SOURCES.into_iter().map(Some).collect(),
+            RouteField::Via => std::iter::once(None)
+                .chain(SOURCES.into_iter().map(Some))
+                .collect(),
+            RouteField::Destination => destinations().iter().map(|d| Some(d.key)).collect(),
+        };
+        let key = field.key();
+        let index = choices
+            .iter()
+            .position(|choice| *choice == row[key].as_str())
+            .ok_or("Unknown matrix value")?;
+        let step = if backwards { choices.len() - 1 } else { 1 };
+        if let Some(value) = choices[(index + step) % choices.len()] {
+            row[key] = json!(value);
+        } else {
+            row.as_object_mut()
+                .ok_or("Expected a matrix row")?
+                .remove(key);
+        }
+        self.route(slot, Some(row))
+    }
+
     /// Topology edits preserve the existing override; deletion clears only its own override.
     pub fn route(&mut self, slot: u64, row: Option<Value>) -> Result<(), String> {
         if !(1..=16).contains(&slot) {

@@ -1,9 +1,8 @@
 use super::*;
 use crate::vm::forge::{
     analysis::{LfoShape, RatePatternShape},
-    modulation::{SOURCES, divisions},
+    modulation::{SOURCES, destinations, divisions},
 };
-use rizz_dsp::forge::params::{DESCRIPTORS, DESTINATIONS};
 use serde_json::Value;
 
 fn choice(ui: &mut Ui, owner: &str, label: &str, value: &mut Value, options: &[&str], help: &str) {
@@ -331,7 +330,7 @@ impl Editor {
     }
 
     fn matrix(&mut self, ui: &mut Ui, d: &mut Draft) {
-        let dest: Vec<_> = DESCRIPTORS[..DESTINATIONS].iter().map(|d| d.key).collect();
+        let dest: Vec<_> = destinations().iter().map(|d| d.key).collect();
         let mut via = SOURCES.to_vec();
         via.push("None");
         for original in d.routes().to_vec() {
@@ -387,7 +386,7 @@ impl Editor {
                 self.error = d.route(slot, (!delete).then_some(route)).err();
             }
         }
-        if let Some(slot) = (1..=16).find(|&i| !d.routes().iter().any(|r| r["slot"] == i))
+        if let Some(slot) = d.first_free_route_slot()
             && describe(
                 ui.button("Add route"),
                 &format!("Matrix slot {slot} · Add route"),
@@ -398,12 +397,7 @@ impl Editor {
             )
             .clicked()
         {
-            self.error = d
-                .route(
-                    slot,
-                    Some(json!({"slot":slot,"source":"lfo1","dest":"filter1.cutoff","depth":0.})),
-                )
-                .err();
+            self.error = d.set_route_present(slot, true).err();
         }
     }
 }
