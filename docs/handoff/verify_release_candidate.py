@@ -189,9 +189,17 @@ def build_steps(args, output_dir):
                             "--json", output_dir / "inventories.json"])
     if args.composition_manifest:
         composition_cmd = [py, SCRIPT_DIR / "check_composition_manifest.py", args.composition_manifest,
-                           "--json", output_dir / "composition-manifest.json"]
+                           "--json", output_dir / "composition-manifest.json",
+                           "--expect-candidate-revision", args.source_revision]
         if args.source_root:
-            composition_cmd.extend(["--repo-root", args.source_root])
+            source_tree = git_output(["rev-parse", "HEAD^{tree}"], args.source_root)
+            composition_cmd.extend(["--repo-root", args.source_root,
+                                    "--expect-candidate-tree", source_tree])
+        if args.zip:
+            composition_cmd.extend(["--expect-artifact-sha256", sha256_file(args.zip),
+                                    "--expect-artifact-bytes", str(args.zip.stat().st_size)])
+        if args.expected_usability_r3:
+            composition_cmd.extend(["--expected-usability-r3", args.expected_usability_r3])
         add("composition-manifest", composition_cmd)
     if args.source_root:
         add("version", [py, SCRIPT_DIR / "check_release_version.py", args.release_version,
@@ -250,6 +258,8 @@ def verify(args):
         raise ValueError("dependency inventory validation requires --source-root")
     if args.composition_manifest and not args.composition_manifest.is_file():
         raise ValueError(f"--composition-manifest is not a file: {args.composition_manifest}")
+    if args.expected_usability_r3 and not REVISION_RE.fullmatch(args.expected_usability_r3):
+        raise ValueError("--expected-usability-r3 must be a full 40-character hexadecimal commit")
     if args.require_complete:
         missing = []
         if not args.zip:
@@ -276,6 +286,8 @@ def verify(args):
             missing.append("--git-source-review")
         if not args.composition_manifest:
             missing.append("--composition-manifest")
+        if not args.expected_usability_r3:
+            missing.append("--expected-usability-r3")
         if missing:
             raise ValueError("--require-complete final acceptance requires: " + ", ".join(missing))
     requested_skip = set(args.skip or ())
@@ -405,6 +417,8 @@ def main():
                         help="technical pinned git-source review JSON corresponding to --rune-inventory")
     parser.add_argument("--composition-manifest", type=Path,
                         help="Windows integrator source-to-result composition manifest JSON")
+    parser.add_argument("--expected-usability-r3",
+                        help="externally accepted exact usability R3 input revision")
     parser.add_argument("--require-complete", action="store_true",
                         help="final acceptance mode: require every consolidated verification input and fail if any step is skipped")
     parser.add_argument("--skip", action="append", choices=sorted(ALL_STEPS),

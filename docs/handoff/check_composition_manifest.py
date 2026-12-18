@@ -19,6 +19,13 @@ TOOL = "check_composition_manifest"
 SCHEMA_VERSION = 1
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
+EXPECTED_INPUT_PINS = {
+    "rc3-base": ("ade891149c697030cdfde09803f814e01df3aea9", "0791f229611c7080d7b42bb38e301d26bf5cb711"),
+    "rc4-notices": ("5d9d135c8208e25f34d82620c402f4c2a929adff", "089fcb7ad8bb5225a3ac34dfc68b35344a802374"),
+    "audio-default": ("3e601ccdd32655072dbadeec56d13bb061024ccd", "7bd8e36341d3fdfeb8171c49b8b2b753ff2f5e65"),
+    "template-location": ("f575e12fe06ee34df38252339dd1d4b58cb2d3eb", "b59907967f5922838e30e2f9613ba6d93956028a"),
+    "ui-zoom": ("cd13478def4e20f13527809556d20b49c7e7984e", "bdbd2bea4c418d1d24c8b4c1282fbf6e8bcd3903"),
+}
 EXPECTED_INPUTS = {
     "rc3-base": "included",
     "rc4-notices": "included",
@@ -69,6 +76,11 @@ def main():
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--json", type=Path)
     parser.add_argument("--repo-root", type=Path, help="optional repository used to verify input revisions/trees")
+    parser.add_argument("--expect-candidate-revision", help="externally verified final candidate revision")
+    parser.add_argument("--expect-candidate-tree", help="externally verified final candidate tree")
+    parser.add_argument("--expect-artifact-sha256", help="externally measured final ZIP SHA-256")
+    parser.add_argument("--expect-artifact-bytes", type=int, help="externally measured final ZIP byte count")
+    parser.add_argument("--expected-usability-r3", help="externally accepted usability R3 input revision")
     args = parser.parse_args()
     if not args.manifest.is_file():
         print("ERROR: manifest must be a file", file=sys.stderr)
@@ -96,6 +108,12 @@ def main():
               "final candidate revision is an exact lowercase commit hash")
     ok &= add(checks, "candidate-tree-shape", isinstance(candidate_tree, str) and HEX40.match(candidate_tree) is not None,
               "final candidate tree is an exact lowercase tree hash")
+    if args.expect_candidate_revision:
+        ok &= add(checks, "candidate-revision-match", candidate_rev == args.expect_candidate_revision.lower(),
+                  "manifest candidate revision matches externally verified build input")
+    if args.expect_candidate_tree:
+        ok &= add(checks, "candidate-tree-match", candidate_tree == args.expect_candidate_tree.lower(),
+                  "manifest candidate tree matches externally verified build input")
     ok &= add(checks, "publication-hold-preserved", release.get("publication_hold") is True,
               "manifest preserves publication HOLD pending owner authorization")
     if args.repo_root and isinstance(candidate_rev, str) and HEX40.match(candidate_rev):
@@ -140,6 +158,17 @@ def main():
             decision_ok = False
     ok &= add(checks, "input-decisions-valid", decision_ok,
               "RC3/notices/R3 are included and post-R2 inputs are explicitly included or excluded")
+    pin_ok = True
+    for ident, (expected_rev, expected_tree) in EXPECTED_INPUT_PINS.items():
+        item = by_id.get(ident)
+        if item and (item.get("revision") != expected_rev or item.get("tree") != expected_tree):
+            pin_ok = False
+    if args.expected_usability_r3:
+        item = by_id.get("usability-r3", {})
+        if item.get("revision") != args.expected_usability_r3.lower():
+            pin_ok = False
+    ok &= add(checks, "input-pins-match-verified-evidence", pin_ok,
+              "fixed input rows match the verified RC3/RC4/post-R2 pins and any externally accepted R3 pin")
     if args.repo_root:
         git_ok = True
         for ident, item in by_id.items():
@@ -152,8 +181,10 @@ def main():
 
     composition = data.get("composition") if isinstance(data.get("composition"), dict) else {}
     order = composition.get("integration_order")
-    order_ok = isinstance(order, list) and order and all(isinstance(x, str) and x in by_id for x in order)
-    ok &= add(checks, "integration-order", order_ok, "composition names a nonempty integration order using declared input ids")
+    included_ids = {ident for ident, item in by_id.items() if item.get("include_decision") == "included"}
+    order_ok = (isinstance(order, list) and bool(order) and len(order) == len(set(order))
+                and set(order) == included_ids)
+    ok &= add(checks, "integration-order", order_ok, "composition integration order exactly covers each included input once and no excluded input")
     for flag in ("lockfiles_changed", "dependency_manifests_changed", "product_code_changed"):
         ok &= add(checks, flag.replace("_", "-"), isinstance(composition.get(flag), bool), f"composition declares {flag} as boolean")
     conflicts = composition.get("conflict_resolutions")
@@ -174,6 +205,15 @@ def main():
     artifact_shape = (nonblank(artifact.get("filename")) and isinstance(artifact.get("bytes"), int)
                       and artifact.get("bytes", 0) > 0 and isinstance(artifact_sha, str) and HEX64.match(artifact_sha))
     ok &= add(checks, "artifact-identity", bool(artifact_shape), "artifact carries filename, positive byte count and exact lowercase SHA-256")
+    payload_rev = artifact.get("payload_source_revision")
+    ok &= add(checks, "artifact-payload-source-match", payload_rev == candidate_rev,
+              "artifact payload source revision matches the final candidate revision")
+    if args.expect_artifact_sha256:
+        ok &= add(checks, "artifact-sha256-match", artifact_sha == args.expect_artifact_sha256.lower(),
+                  "manifest artifact hash matches externally measured ZIP hash")
+    if args.expect_artifact_bytes is not None:
+        ok &= add(checks, "artifact-bytes-match", artifact.get("bytes") == args.expect_artifact_bytes,
+                  "manifest artifact byte count matches externally measured ZIP size")
     producer = artifact.get("producer") if isinstance(artifact.get("producer"), dict) else {}
     producer_ok = (nonblank(producer.get("script")) and nonblank(producer.get("command"))
                    and isinstance(producer.get("revision"), str) and HEX40.match(producer.get("revision", ""))
@@ -199,10 +239,19 @@ def main():
     missing_reuse = sorted(REQUIRED_REUSE_IDS - set(reuse_rows))
     ok &= add(checks, "required-evidence-reuse-accounted", not missing_reuse,
               "required prior-evidence classes are explicitly reused or invalidated" if not missing_reuse else "missing evidence accounting: " + ", ".join(missing_reuse))
+    strict_reuse_ok = True
+    for ident in ("rc4-notices-payload", "posix-archive-producer"):
+        if reuse_rows.get(ident, {}).get("disposition") == "reused":
+            strict_reuse_ok = False
+    ok &= add(checks, "payload-producer-reuse-comparison", strict_reuse_ok,
+              "notices/producer evidence is reused only with bit-identical comparison or explicitly regenerated/invalidated")
     dep_row = reuse_rows.get("dependency-inventory", {})
     deps_changed = composition.get("lockfiles_changed") is True or composition.get("dependency_manifests_changed") is True
     dep_ok = dep_row.get("disposition") in {"invalidated", "regenerated"} if deps_changed else dep_row.get("disposition") in {"reused", "reused-bit-identical", "invalidated", "regenerated"}
     ok &= add(checks, "dependency-evidence-consistency", bool(dep_ok), "dependency evidence disposition is consistent with lockfile/manifest changes")
+    git_row = reuse_rows.get("rune-git-source-review", {})
+    git_ok = git_row.get("disposition") in {"invalidated", "regenerated"} if deps_changed else git_row.get("disposition") in DISPOSITIONS
+    ok &= add(checks, "git-review-evidence-consistency", bool(git_ok), "Rune git-source review is regenerated or invalidated when dependency inputs change")
 
     rollback = data.get("rollback") if isinstance(data.get("rollback"), dict) else {}
     rollback_ok = all(nonblank(rollback.get(field)) for field in ("compatibility_evidence", "upgrade_rollback_evidence", "scope"))
