@@ -1592,18 +1592,24 @@ mod tests {
 
     #[test]
     fn recovery_card_never_crosses_the_strip_at_any_zoom() {
-        // QA's W4/W7/W8 respin matrix: the zoomed viewport divides the window
-        // height, so 1024x640 logical lays out at h=512 under 125% zoom and
-        // h=426.7 under 150% — leaving the natural multi-row card no room
-        // above the strip. The card must cap into what genuinely remains and
-        // scroll its interior, never crossing strip_y - 26u. u stays at its
-        // 1.0 floor at these widths; the zoom enters through h.
+        // QA's W4/W7/W8 respin matrix (comment-7853267005): the zoomed
+        // viewport divides the window height, so 1024x640 logical lays out at
+        // h=512 under 125% zoom and h=426.7 under 150% — leaving the natural
+        // multi-row card no room above the strip. The card must cap into what
+        // genuinely remains and scroll its interior, never crossing
+        // strip_y - 26u. u stays at its 1.0 floor at these widths; the zoom
+        // enters through h. Sweep count over QA's exact {0,1,2,4,8} with and
+        // without an active notice; zero offers renders no card at all.
         for (h, u) in [(640., 1.0_f32), (512., 1.0), (426.6667, 1.0)] {
-            for count in 1..=4usize {
+            for count in [0usize, 1, 2, 4, 8] {
                 for notice in [false, true] {
                     let y_card = recovery_anchor(notice, u);
                     let (card, _) = recovery_layout(count, y_card, u, h);
                     let strip_bound = h - 250. * u - 18. * u - 8. * u;
+                    if count == 0 {
+                        assert_eq!(card, 0., "no offers means no card: h={h} notice={notice}");
+                        continue;
+                    }
                     assert!(
                         y_card + card <= strip_bound + 0.01,
                         "card bottom crosses the strip: h={h} count={count} notice={notice} bottom={} bound={strip_bound}",
@@ -1612,19 +1618,26 @@ mod tests {
                 }
             }
         }
-        // QA's literal requested sweep: h=640 across zoom scales 1.0/1.25/1.5
-        // with an active notice — a conservative superset of what the
-        // framework produces at that height, covering any future scale curve.
+        // QA's literal requested sweep: h=640 across scales u in {1.0,1.25,1.5}
+        // with and without an active notice — a conservative superset of what
+        // the framework produces at that height, covering any future scale
+        // curve.
         for u in [1.0_f32, 1.25, 1.5] {
-            for count in 1..=4usize {
-                let y_card = recovery_anchor(true, u);
-                let (card, _) = recovery_layout(count, y_card, u, 640.);
-                let strip_bound = 640. - 250. * u - 18. * u - 8. * u;
-                assert!(
-                    y_card + card <= strip_bound + 0.01,
-                    "h640 sweep: card bottom crosses the strip: u={u} count={count} bottom={} bound={strip_bound}",
-                    y_card + card
-                );
+            for count in [0usize, 1, 2, 4, 8] {
+                for notice in [false, true] {
+                    let y_card = recovery_anchor(notice, u);
+                    let (card, _) = recovery_layout(count, y_card, u, 640.);
+                    let strip_bound = 640. - 250. * u - 18. * u - 8. * u;
+                    if count == 0 {
+                        assert_eq!(card, 0., "no offers means no card: u={u} notice={notice}");
+                        continue;
+                    }
+                    assert!(
+                        y_card + card <= strip_bound + 0.01,
+                        "h640 sweep: card bottom crosses the strip: u={u} count={count} notice={notice} bottom={} bound={strip_bound}",
+                        y_card + card
+                    );
+                }
             }
         }
         // Comfortable sizes keep the natural heights — the cap must not
@@ -1636,6 +1649,115 @@ mod tests {
                 "comfortable height must keep the natural card: count={count} card={card} natural={natural}"
             );
         }
+    }
+
+    #[test]
+    fn clamped_recovery_card_scrolls_every_row_into_reach() -> anyhow::Result<()> {
+        // QA comment-7853267005's third invariant, behaviorally: when the
+        // strip cap height-clamps the card, every offer row and its Recover
+        // action must stay reachable — proven here by scrolling a clipped
+        // row into view and clicking it through the production recovery
+        // flow. Geometry is exactly W7: 1024x640 logical at 125% zoom lays
+        // out at h=512, clamping the four-row card to about two visible
+        // rows, with the silent-audio notice active (automatic under the
+        // hermetic test driver) for the simultaneous notice+card worst case.
+        let root = iso_root("recovery-scroll");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let mut projects = Vec::new();
+        for name in ["Alpha", "Beta", "Gamma", "Delta"] {
+            let project = root.join(format!("{name}.rizz"));
+            Controller::create(&project)?;
+            let _ = genuine_checkpoint(&project, 150.)?;
+            projects.push(project);
+        }
+        let mut studio = demo_studio();
+        studio.welcome = Some(crate::welcome::State::default());
+        for project in &projects {
+            studio.layout.recents.record(project);
+        }
+        let mut rt = Runtime::new(studio, view, (1024., 512.), Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        frames(&mut rt, 8);
+        let (_, card_center_y) = rt.find("welcome-recovery").expect("recovery card present");
+        assert!(
+            !rt.state.notice.is_empty(),
+            "the silent-audio notice must be active for the worst case"
+        );
+        // find() reports element centres. Derive the visible band from the
+        // same layout functions production uses: at h=512 with the notice
+        // active the strip cap leaves 103.5 units, so rows one and two show
+        // while row four (index 3) is laid out below the band — present in
+        // layout, fully clipped by the card interior.
+        let u = 1.0_f32;
+        let y_card = recovery_anchor(true, u);
+        let (card_h, _) = recovery_layout(4, y_card, u, 512.);
+        let visible_bottom = y_card + card_h;
+        assert!(
+            (card_center_y - (y_card + card_h / 2.)).abs() < 1.,
+            "the laid-out card matches the geometry functions: center={card_center_y} expected={}",
+            y_card + card_h / 2.
+        );
+        let row_half = 13.;
+        let (_, row3_before) = rt
+            .find("welcome-recover-row-3")
+            .expect("four offers produce four rows");
+        assert!(
+            row3_before - row_half >= visible_bottom - 0.01,
+            "row four must start clipped below the clamped card: row_top={} band_bottom={visible_bottom}",
+            row3_before - row_half
+        );
+        assert!(
+            rt.try_click("welcome-recover-open-3").is_err(),
+            "a fully clipped Recover action must not be clickable before scrolling"
+        );
+        // Wheel over the card interior: rows rise into the visible band
+        // until row four is fully inside it.
+        let mut row3_after = row3_before;
+        for step in 0..30 {
+            if row3_after + row_half <= visible_bottom {
+                break;
+            }
+            rt.wheel_event(rune::WheelEvent::new(0., -1.).at(512., y_card + 40.));
+            rt.frame(0.016 + step as f64 * 0.016);
+            row3_after = rt
+                .find("welcome-recover-row-3")
+                .expect("row stays mounted")
+                .1;
+        }
+        assert!(
+            row3_after < row3_before - 20.,
+            "scrolling raises the clipped row toward view: before={row3_before} after={row3_after}"
+        );
+        assert!(
+            row3_after + row_half <= visible_bottom + 1.0,
+            "the clipped row reaches the visible band: after_bottom={} band_bottom={visible_bottom}",
+            row3_after + row_half
+        );
+        // And the card itself never drifted while scrolling — content moved
+        // inside it.
+        let (_, card_center_after) = rt.find("welcome-recovery").expect("card still present");
+        assert_eq!(
+            card_center_y, card_center_after,
+            "the card never drifts — scrolling moves content inside it"
+        );
+        // The strongest reachability proof: the once-clipped row's Recover
+        // action now clicks through the production flow and genuinely
+        // restores the autosaved edit — tempo 150 came only from the
+        // checkpoint, never the project on disk.
+        rt.click("welcome-recover-open-3");
+        rt.frame(0.2);
+        assert_eq!(
+            rt.state.song.doc().tempo().get(),
+            150.,
+            "the recovered session restores the newest autosave content"
+        );
+        assert!(
+            rt.state.target.is_none(),
+            "recovery never adopts the checkpoint as the save target"
+        );
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
     }
 
     #[test]
@@ -1692,36 +1814,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn zz_zoom_probe_throwaway() {
-        struct P {
-            zoom: f32,
-            seen: std::rc::Rc<std::cell::RefCell<Vec<(f32, f32, f32)>>>,
-        }
-        fn pv(s: &P, cx: &mut rune::Cx<P>) -> rune::El {
-            cx.zoom(s.zoom);
-            let (w, h) = cx.window_size();
-            let sc = cx.env().scale;
-            s.seen.borrow_mut().push((s.zoom, w, h));
-            let _ = sc;
-            rune::el().size(w, h)
-        }
-        for zoom in [1.0f32, 1.25, 1.5, 2.0] {
-            let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-            let mut rt = Runtime::new(
-                P {
-                    zoom,
-                    seen: seen.clone(),
-                },
-                pv,
-                (1024., 640.),
-                Env::new(true, 1.25),
-            );
-            rt.frame(0.);
-            rt.frame(0.016);
-            eprintln!("PROBE zoom-input={zoom} seen={:?}", seen.borrow());
-        }
-    }
     #[test]
     fn template_flow_creates_configured_project() -> anyhow::Result<()> {
         let root = iso_root("template");
