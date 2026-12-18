@@ -55,13 +55,50 @@ def raw_central_entries(path):
             raw_name = handle.read(name_len)
             if len(raw_name) != name_len:
                 raise ValueError("truncated central-directory file name")
-            handle.seek(extra_len + comment_len, 1)
+            extra = handle.read(extra_len)
+            if len(extra) != extra_len:
+                raise ValueError("truncated central-directory extra field")
+            handle.seek(comment_len, 1)
             encoding = "utf-8" if flags & 0x800 else "cp437"
             entries.append({
                 "raw_name": raw_name,
                 "name": raw_name.decode(encoding, errors="replace"),
+                "extra": extra,
             })
     return entries
+
+
+def unicode_path_metadata(entry):
+    extra = entry["extra"]
+    position = 0
+    result = {"name": None, "error": None}
+    while position + 4 <= len(extra):
+        header_id, size = struct.unpack_from("<HH", extra, position)
+        position += 4
+        if position + size > len(extra):
+            result["error"] = "truncated extra field"
+            return result
+        data = extra[position:position + size]
+        position += size
+        if header_id != 0x7075:
+            continue
+        if result["name"] is not None or result["error"] is not None:
+            result["error"] = "duplicate Unicode path extra fields"
+            return result
+        if len(data) < 5 or data[0] != 1:
+            result["error"] = "malformed Unicode path extra field"
+            continue
+        expected_crc = struct.unpack_from("<I", data, 1)[0]
+        if expected_crc != zlib.crc32(entry["raw_name"]) & 0xffffffff:
+            result["error"] = "Unicode path extra-field CRC does not match the central-directory name"
+            continue
+        try:
+            result["name"] = data[5:].decode("utf-8")
+        except UnicodeDecodeError:
+            result["error"] = "Unicode path extra field is not valid UTF-8"
+    if position != len(extra) and result["error"] is None:
+        result["error"] = "trailing malformed extra-field bytes"
+    return result
 
 def unsafe_path(name):
     if "\\" in name:
@@ -126,15 +163,33 @@ def main():
         ok &= add(checks, "raw-central-directory", raw_ok, detail)
         nonempty = bool(entries)
         ok &= add(checks, "central-directory-nonempty", nonempty, f"{len(entries)} central-directory entries" if nonempty else "ZIP has no entries")
+        unicode_errors = []
+        extraction_names = []
         unsafe = []
         for entry in raw_entries:
+            unicode_meta = unicode_path_metadata(entry)
+            entry["unicode_name"] = unicode_meta["name"]
+            entry["unicode_error"] = unicode_meta["error"]
+            if unicode_meta["error"]:
+                unicode_errors.append(f"{entry['name']} ({unicode_meta['error']})")
             reason = unsafe_path(entry["name"])
             if reason:
                 unsafe.append(f"{entry['name']} ({reason})")
-        ok &= add(checks, "portable-safe-entry-paths", not unsafe, "all raw entry paths are portable relative paths" if not unsafe else "unsafe/non-portable raw entries: " + "; ".join(unsafe[:20]))
+            if unicode_meta["name"] is not None:
+                unicode_reason = unsafe_path(unicode_meta["name"])
+                if unicode_reason:
+                    unsafe.append(f"{unicode_meta['name']} [Unicode path extra] ({unicode_reason})")
+            extraction_names.append(unicode_meta["name"] or entry["name"])
+        unicode_ok = not unicode_errors
+        ok &= add(checks, "unicode-path-metadata", unicode_ok, "Unicode path metadata is absent or valid UTF-8 with matching name CRCs" if unicode_ok else "invalid Unicode path metadata: " + "; ".join(unicode_errors[:20]))
+        ok &= add(checks, "portable-safe-entry-paths", not unsafe, "all raw and Unicode-extra entry paths are portable relative paths" if not unsafe else "unsafe/non-portable raw entries: " + "; ".join(unsafe[:20]))
         name_counts = Counter(entry["name"] for entry in raw_entries)
         duplicates = sorted(name for name, count in name_counts.items() if count > 1)
         ok &= add(checks, "no-duplicate-exact-names", not duplicates, "no duplicate exact central-directory names" if not duplicates else "duplicate exact names: " + "; ".join(duplicates[:20]))
+        extraction_counts = Counter(extraction_names)
+        extraction_duplicates = sorted(name for name, count in extraction_counts.items() if count > 1)
+        extraction_ok = not extraction_duplicates
+        ok &= add(checks, "no-duplicate-extraction-names", extraction_ok, "no duplicate effective extraction paths after Unicode path metadata" if extraction_ok else "duplicate effective extraction paths: " + "; ".join(extraction_duplicates[:20]))
         crc_ok = testzip_result is None and crc_error is None
         detail = "all compressed members pass CRC/decompression validation" if crc_ok else (f"member decompression error: {crc_error}" if crc_error else f"first corrupt member: {testzip_result}")
         ok &= add(checks, "payload-crc", crc_ok, detail)
