@@ -5,6 +5,7 @@ use rizz_engine::music::MAX_PATTERN_BARS as MAX_BARS;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod chords;
 mod consolidate;
 mod generate;
 mod input;
