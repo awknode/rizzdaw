@@ -75,19 +75,25 @@ adapter implementation.
 Exact pinned-`clack` 0.2.0 constraints verified from the dependency source:
 
 - `ParamValueEvent` carries only time, parameter ID, a PCKN target, a cookie
-  and one `f64` value. There is no curve type or slope. Treating sparse events
-  as if they were VST3 linear automation segments would invent behavior, so
-  CLAP parity tests must compare the effective stepped control curve rather
-  than raw VST3 queue bytes. `ParamModEvent` is a separate modulation event,
-  not an automation value, and must not be silently treated as the same input.
+  and one `f64` plain parameter value. There is no curve type, slope or
+  normalized-host-value convention. Treating sparse events as if they were
+  VST3 linear normalized automation segments would invent behavior, so CLAP
+  parity tests must compare the effective stepped control curve after
+  plain-to-canonical conversion rather than raw VST3 queue bytes.
+  `ParamModEvent` is a separate modulation event, not an automation value,
+  and must not be silently treated as the same input.
 - CLAP parameter flags distinguish automation from modulation and global from
   per-port, per-channel, per-key and per-note-ID targets. They also include
   stepped/enum/read-only/hidden/periodic and `REQUIRES_PROCESS` metadata.
-  Numeric ID reuse therefore does not imply reuse of VST3 flags.
+  `REQUIRES_PROCESS` means a change affects output and must be delivered
+  through `process` while active. Numeric ID reuse therefore does not imply
+  reuse of VST3 flags, normalized ranges or interpolation semantics.
 - CLAP note ports independently negotiate CLAP note events, MIDI1, MIDI/MPE
   and MIDI2 dialects. Supporting CLAP note events alone does not define how a
   host-sent MIDI stream, channel pressure, pitch bend or sustain controller is
-  interpreted.
+  interpreted. Core event flags also distinguish live events from playback and
+  provide `DONT_RECORD`; internal MIDI-to-parameter mapping must not cause the
+  host to double-record MIDI and parameter automation.
 - `NoteExpressionEvent` supports pressure and other expressions targeted by
   PCKN and is explicitly per-voice. Forge's current wheel/pressure/bend
   controls are instrument-global host parameters; per-note expressions must
@@ -114,7 +120,7 @@ Exact pinned-`clack` 0.2.0 constraints verified from the dependency source:
 | stereo output bus | one main stereo output port | host probes port count/type/flags |
 | live MIDI notes | preferred CLAP note events plus the owner-approved MIDI dialect set on one input note port | overlapping note IDs and release tails bit-match shared runtime |
 | VST3 note IDs | CLAP note IDs where supplied, including wildcard/unknown-ID behavior defined explicitly; otherwise adapter lane assignment with no fallback collisions | overlapping same-key notes remain independent and wildcard/unknown IDs are traced separately |
-| sample-offset interpolated VST3 parameter queues | CLAP parameter value events as discrete sample-offset values; do not assume identical interpolation | dense, block-edge, same-offset and irregular-block traces before implementation |
+| normalized VST3 parameter queues | plain CLAP values converted at the adapter boundary; input events are discrete sample-offset values and do not imply VST3 interpolation | dense, block-edge, same-offset, endpoint-conversion and irregular-block traces before implementation |
 | wheel/pressure/bend controls | plain global parameters in the recommended v1 contract; no silent per-note expression collapse | targeted-expression drop/rejection behavior traced before implementation |
 | sustain/all-notes-off/panic | host input semantics remain adapter controls; CLAP `NOTE_END` is plugin-to-host voice retirement notification, not host sustain; use choke semantics only for hard retirement | choke, sustain-release and all-notes-off versus panic tests separately |
 | `projectTimeSamples` | `transport.song_pos_seconds` converted at the actual sample rate | sample-exact anchor tests |
@@ -204,10 +210,13 @@ behavior is frozen:
     automatable, non-stepped and require process; preset selection is
     stepped/enum, nonautomatable and requires process. No
     per-channel/key/note/port automation or modulation bits are set in v1.
-    CLAP 0.2.0 exposes no direct equivalent of the VST3 momentary flag, so
-    lifecycle controls need an explicit owner choice: expose stepped trigger
-    parameters without momentary metadata, or omit them in v1 because their
-    MIDI1 forms arrive through the note-input dialect rather than parameters.
+    Pinned `clack` 0.2.0 exposes no direct equivalent of the VST3
+    momentary flag. Recommended default: omit lifecycle controls from the
+    v1 parameter surface and reserve their stable IDs because their MIDI1
+    forms arrive through the note-input dialect. If the owner requires a
+    parameter compatibility surface, expose stepped trigger parameters
+    without momentary metadata and use the frozen independent-of-payload
+    trigger contract.
 13. **Note dialect negotiation:** recommended default is preferred CLAP note
     events plus MIDI1 compatibility on the same input port; MIDI/MPE and MIDI2
     are not advertised in v1. MIDI1 note-on/off, channel pressure, pitch bend,
@@ -236,6 +245,25 @@ behavior is frozen:
     Alternatively the owner may omit the optional extension in v1; either way
     generic state load/save and every implemented context need the same exact
     positive and negative restoration matrix as VST3.
+17. **Plain-value conversion:** recommended default is canonical plain units
+    rather than VST3 normalized positions: cutoff in Hz, oscillator positions
+    and levels as ratios, glide in seconds, wheel/pressure as 0..1, bend as
+    bipolar -1..1, sustain/actions as stepped 0/1 values and factory programs
+    as integer indices 0..127. The adapter converts those plain values into the
+    shared runtime's canonical normalized positions at the host boundary. A
+    host-generated dense linear curve in plain CLAP units therefore must not be
+    claimed bit-identical to a VST3 normalized linear queue; parity compares
+    the effective converted stepped curve. If the owner instead chooses
+    normalized positions for bitwise host-trace similarity, the host usability
+    and unit-display cost must be recorded explicitly.
+18. **MIDI feedback/recording:** if MIDI1 input is internally mapped to
+    exposed performance parameters, recommended default is corresponding output
+    `ParamValueEvent` notifications for wheel, pressure, bend and sustain with
+    `DONT_RECORD` set and input liveness preserved through `IS_LIVE`; lifecycle
+    triggers do not emit persistent value feedback. This keeps host control
+    surfaces synchronized without double-recording MIDI and parameter
+    automation. The owner may instead choose voice-only internal MIDI handling,
+    but then the host/GUI synchronization cost must be explicit.
 
 ## Executable work breakdown
 
@@ -262,14 +290,15 @@ behavior is frozen:
   lanes, release tails, sustain and panic.
 - **W4 parameter path.** Implement the frozen ID table, descriptor conversion,
   host gestures and frozen effective control-curve representation. Acceptance:
-  dense, endpoint, same-offset, irregular-block, bufferless-flush and
-  generation-interleaving parity tests pass against shared runtime traces
-  driven by the same effective curve.
+  dense, endpoint, same-offset, irregular-block, bufferless-flush, plain-unit
+  conversion and generation-interleaving parity tests pass against shared
+  runtime traces driven by the same effective curve.
 - **W5 transport/performance.** Implement transport conversion and global
   performance controls according to W0. Acceptance: loopback/seek/tempo-change
   and wheel/pressure/bend bitwise traces match the shared runtime; unsupported
   per-note expressions and in-block tempo ramps have explicit deterministic
-  behavior plus tests.
+  behavior plus tests. MIDI feedback events carry the frozen
+  `DONT_RECORD`/`IS_LIVE` behavior without double-recording.
 - **W6 preset discovery/selection.** Implement the frozen preset-discovery
   provider/load path, stable load keys and any nonautomatable stepped
   compatibility parameter.

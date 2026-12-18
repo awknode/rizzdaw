@@ -38,6 +38,49 @@ adapter's format-specific flags and event semantics are separately approved.
 | `performance.all_sound_off` | momentary panic/hard-retirement action | `0x46470106` | `0x46470106` | every explicit point is a trigger; nonautomatable in VST3 |
 | `programs.factory` | immutable factory preset selector | `0x46470107` | `0x46470107` | stepped list/program selector; VST3 `kCanAutomate` is withdrawn under Option A, with structural prepared replacement neither continuous nor sample-accurate automation |
 
+## CLAP proposed plain values and flags
+
+Status: freeze candidate for owner/integrator review, not implemented behavior.
+CLAP parameter values are plain `f64` values, not VST3 normalized positions.
+The proposed v1 mapping below uses canonical units at the format boundary and
+converts them into the shared runtime's normalized positions inside the thin
+adapter. Numeric ID reuse does not make value ranges or interpolation
+identical.
+
+| Canonical key | Proposed CLAP plain min/default/max | Proposed flags | Boundary conversion |
+|---|---:|---|---|
+| `filter1.cutoff` | 20 / 1000 / 20000 Hz | `IS_AUTOMATABLE \| REQUIRES_PROCESS` | canonical logarithmic `Descriptor::normalize` |
+| `filter2.cutoff` | 20 / 1000 / 20000 Hz | `IS_AUTOMATABLE \| REQUIRES_PROCESS` | same as above |
+| `osc1.pos` | 0 / 0 / 1 ratio | `IS_AUTOMATABLE \| REQUIRES_PROCESS` | identity ratio |
+| `osc2.pos` | 0 / 0 / 1 ratio | `IS_AUTOMATABLE \| REQUIRES_PROCESS` | identity ratio |
+| `osc1.level` | 0 / 0.5 / 1 ratio | `IS_AUTOMATABLE \| REQUIRES_PROCESS` | identity ratio |
+| `osc2.level` | 0 / 0 / 1 ratio | `IS_AUTOMATABLE \| REQUIRES_PROCESS` | identity ratio |
+| `glide.time` | 0 / 0 / 2 s | `IS_AUTOMATABLE \| REQUIRES_PROCESS` | canonical linear `Descriptor::normalize` |
+| `performance.wheel` | 0 / 0 / 1 | `IS_AUTOMATABLE \| REQUIRES_PROCESS` | identity global wheel |
+| `performance.pressure` | 0 / 0 / 1 | `IS_AUTOMATABLE \| REQUIRES_PROCESS` | identity global pressure |
+| `performance.bend` | -1 / 0 / 1 bipolar performance units | `IS_AUTOMATABLE \| REQUIRES_PROCESS` | `(plain + 1) / 2` into the shared normalized 0..1 bank position |
+| `performance.sustain` | 0 / 0 / 1 | `IS_STEPPED \| REQUIRES_PROCESS` | stepped sustain level, active when the converted value is at least 0.5; no automation flag |
+| `performance.all_notes_off` | 0 / 0 / 1 | recommended omitted in v1; fallback `IS_STEPPED \| REQUIRES_PROCESS` | if exposed, every accepted event is a trigger independent of payload, matching the shared momentary contract |
+| `performance.all_sound_off` | 0 / 0 / 1 | recommended omitted in v1; fallback `IS_STEPPED \| REQUIRES_PROCESS` | if exposed, every accepted event is a trigger independent of payload, matching the shared momentary contract |
+| `programs.factory` | 0 / 0 / 127 factory index | `IS_STEPPED \| IS_ENUM \| REQUIRES_PROCESS` | integer index converted with `normalized_program(index)`; no automation flag |
+
+Unless a row explicitly says otherwise, the proposed v1 flags omit
+`IS_MODULATABLE*`, every per-port/channel/key/note-ID automation or
+modulation bit, `IS_PERIODIC`, `IS_READONLY`, `IS_HIDDEN` and `IS_BYPASS`.
+`IS_ENUM` for factory programs requires text for every immutable factory name.
+The adapter must validate/truncate stepped input exactly according to the CLAP
+stepped-value contract rather than rounding normalized VST3 positions.
+Finite continuous input is clamped to the published plain range before
+conversion; non-finite input falls back to the parameter default, matching the
+shared runtime's deterministic invalid-value behavior. Lifecycle rows remain
+reserved stable identities even when the recommended v1 surface omits them.
+
+Internal MIDI1 performance mapping is separate from host parameter automation.
+If it emits parameter feedback for wheel, pressure, bend or sustain, the output
+event must carry `DONT_RECORD` and preserve input liveness through `IS_LIVE` so
+hosts do not double-record MIDI and parameter automation. Lifecycle triggers do
+not emit persistent value feedback.
+
 ## VST3 queue interpolation to preserve
 
 The current VST3 adapter treats ordinary parameter queues as piecewise-linear
