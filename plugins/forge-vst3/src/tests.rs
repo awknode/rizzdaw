@@ -264,6 +264,7 @@ struct PrivateXvfb {
     server: std::process::Child,
     atom_primer: std::process::Child,
     display: String,
+    auth_file: std::path::PathBuf,
 }
 
 #[cfg(target_os = "linux")]
@@ -276,15 +277,21 @@ impl PrivateXvfb {
             if lock.exists() || socket.exists() {
                 continue;
             }
+            let auth_file = Self::create_authority_file(server_number)?;
             let mut server = match std::process::Command::new("Xvfb")
                 .arg(&display)
                 .args(["-screen", "0", "1280x1024x24", "-nolisten", "tcp"])
+                .arg("-auth")
+                .arg(&auth_file)
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .spawn()
             {
                 Ok(child) => child,
-                Err(_) => return None,
+                Err(_) => {
+                    let _ = std::fs::remove_file(auth_file);
+                    return None;
+                }
             };
             let mut ready = false;
             for _ in 0..200 {
@@ -292,6 +299,7 @@ impl PrivateXvfb {
                     && std::process::Command::new("xset")
                         .arg("q")
                         .env("DISPLAY", &display)
+                        .env("XAUTHORITY", &auth_file)
                         .stdout(std::process::Stdio::null())
                         .stderr(std::process::Stdio::null())
                         .status()
@@ -305,20 +313,78 @@ impl PrivateXvfb {
                     Ok(None) => std::thread::sleep(Duration::from_millis(10)),
                 }
             }
-            if ready && let Some(atom_primer) = Self::spawn_atom_primer(&display, server_number) {
+            if ready
+                && let Some(atom_primer) =
+                    Self::spawn_atom_primer(&display, server_number, &auth_file)
+            {
                 return Some(Self {
                     server,
                     atom_primer,
                     display,
+                    auth_file,
                 });
             }
             let _ = server.kill();
             let _ = server.wait();
+            let _ = std::fs::remove_file(auth_file);
         }
         None
     }
 
-    fn spawn_atom_primer(display: &str, server_number: i32) -> Option<std::process::Child> {
+    fn create_authority_file(server_number: i32) -> Option<std::path::PathBuf> {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let auth_file = std::env::temp_dir().join(format!(
+            "forge-xvfb-auth-{}-{server_number}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&auth_file);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&auth_file)
+            .ok()?;
+        use std::io::Read as _;
+        let mut random = [0_u8; 16];
+        if std::fs::File::open("/dev/urandom")
+            .and_then(|mut file| file.read_exact(&mut random))
+            .is_err()
+        {
+            let _ = std::fs::remove_file(&auth_file);
+            return None;
+        }
+        let cookie = random
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let status = std::process::Command::new("xauth")
+            .arg("-f")
+            .arg(&auth_file)
+            .arg("add")
+            .arg(format!(":{server_number}"))
+            .arg(".")
+            .arg(cookie)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        let Ok(status) = status else {
+            let _ = std::fs::remove_file(&auth_file);
+            return None;
+        };
+        if status.success() {
+            Some(auth_file)
+        } else {
+            let _ = std::fs::remove_file(&auth_file);
+            None
+        }
+    }
+
+    fn spawn_atom_primer(
+        display: &str,
+        server_number: i32,
+        auth_file: &std::path::Path,
+    ) -> Option<std::process::Child> {
         const SCRIPT: &str = r#"
 import ctypes
 import pathlib
@@ -362,6 +428,7 @@ while True:
             .arg(SCRIPT)
             .arg(display)
             .arg(&ready_file)
+            .env("XAUTHORITY", auth_file)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
@@ -390,7 +457,42 @@ impl Drop for PrivateXvfb {
         let _ = self.atom_primer.wait();
         let _ = self.server.kill();
         let _ = self.server.wait();
+        let _ = std::fs::remove_file(&self.auth_file);
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn private_xvfb_requires_authority() {
+    let _native_window_serial = native_window_test_guard();
+    let Some(xvfb) = PrivateXvfb::start() else {
+        eprintln!("skipping private Xvfb authority probe: Xvfb/xauth is unavailable");
+        return;
+    };
+    let unauthorized = std::process::Command::new("xset")
+        .arg("q")
+        .env("DISPLAY", &xvfb.display)
+        .env_remove("XAUTHORITY")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .expect("run unauthorized xset probe");
+    assert!(
+        !unauthorized.success(),
+        "private validation display accepted an unauthenticated local client"
+    );
+    let authorized = std::process::Command::new("xset")
+        .arg("q")
+        .env("DISPLAY", &xvfb.display)
+        .env("XAUTHORITY", &xvfb.auth_file)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .expect("run authorized xset probe");
+    assert!(
+        authorized.success(),
+        "private validation display rejected its generated authority file"
+    );
 }
 
 #[test]
@@ -4469,8 +4571,10 @@ fn run_carla_discovery_validation() -> (serde_json::Value, bool, String) {
     let xvfb_display = xvfb.as_ref().map(|server| server.display.clone());
     let mut command = std::process::Command::new(&exe);
     command.args(["vst3"]).arg(&bundle);
-    if let Some(display) = &xvfb_display {
-        command.env("DISPLAY", display);
+    if let Some(server) = &xvfb {
+        command
+            .env("DISPLAY", &server.display)
+            .env("XAUTHORITY", &server.auth_file);
     }
     let output = command.output().expect("run Carla discovery");
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -4505,6 +4609,7 @@ fn run_carla_discovery_validation() -> (serde_json::Value, bool, String) {
         "validated_binary": binary.to_string_lossy(),
         "validated_binary_len": binary_bytes.len(),
         "validated_binary_fnv1a64": byte_fingerprint(&binary_bytes),
+        "private_xvfb_display": xvfb_display,
         "log_file": output_file.to_string_lossy()
     });
     (
@@ -4549,8 +4654,10 @@ fn run_carla_single_smoke() -> (serde_json::Value, bool, String) {
         .env("CARLA_CLIENT_NAME", &client_name)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    if let Some(display) = &xvfb_display {
-        command.env("DISPLAY", display);
+    if let Some(server) = &xvfb {
+        command
+            .env("DISPLAY", &server.display)
+            .env("XAUTHORITY", &server.auth_file);
     }
     let mut child = command.spawn().expect("spawn Carla single-plugin host");
     std::thread::sleep(Duration::from_secs(5));
@@ -4762,8 +4869,10 @@ fn run_carla_editor_input_validation() -> (serde_json::Value, bool, String) {
         .arg(&bundle)
         .arg("--output")
         .arg(&output_file);
-    if let Some(display) = &xvfb_display {
-        command.env("DISPLAY", display);
+    if let Some(server) = &xvfb {
+        command
+            .env("DISPLAY", &server.display)
+            .env("XAUTHORITY", &server.auth_file);
     }
     let output = command
         .output()
