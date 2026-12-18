@@ -140,6 +140,10 @@ def main():
         result, report = run(valid, tmp, "valid")
         expect("valid-successor-evidence", result.returncode == 0 and report.get("ok"), result.stdout + result.stderr)
 
+        delegated = evidence("a7659e787cf706374eff9dcd39f0be0d6216de79", "a36af9da29873e4434c108e76cfeaac420a6d1a1")
+        result, report = run(delegated, tmp, "delegated-valid")
+        expect("delegated-helper-successor-shape-accepted", result.returncode == 0 and report.get("ok"), result.stdout + result.stderr)
+
         invalid = evidence(revision, tree)
         invalid["physical_matrix"].pop("cancel_no_install_writes")
         result, report = run(invalid, tmp, "missing-cancel-row")
@@ -179,7 +183,7 @@ def main():
             subprocess.run(["git", "worktree", "remove", "--force", str(worktree)], cwd=REPO,
                            capture_output=True, text=True)
         shutil.rmtree(tmp, ignore_errors=True)
-    print("template-location-successor fixtures: 16 passed")
+    print("template-location-successor fixtures: 17 passed")
     return 0
 
 

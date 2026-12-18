@@ -190,12 +190,83 @@ def destination_is_project_home(masked, source, argument, before):
     return arg == "crate::projects_dir()"
 
 
-def analyze_new_home_precreation(session):
-    """Conservative executable-path validation for the New-project correction."""
-    region = function_region(session, "pub fn save_dialog")
+
+def helper_preparation_shape(session):
+    """Validate the exact delegated preparation helper shape, if present.
+
+    The accepted successor may delegate creation to prepare_project_home, but
+    the static gate must still bind both ends: the helper writes to its own
+    path parameter with an error mapping, and save_dialog invokes that helper
+    with exactly crate::projects_dir() on the New-only path before the chooser.
+    """
+    helper = function_region(session, "fn prepare_project_home")
+    if not helper:
+        return False, "prepare_project_home helper is missing"
+    masked = mask_rust(helper)
+    signature = re.search(r"\bfn\s+prepare_project_home\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*:\s*&\s*Path", masked)
+    if not signature:
+        return False, "prepare_project_home does not take a single recognizable &Path parameter"
+    parameter = signature.group(1)
+    create_pattern = r"\bcreate_dir_all\s*\(\s*" + re.escape(parameter) + r"\s*\)"
+    create_match = re.search(create_pattern, masked)
+    if not create_match:
+        return False, "prepare_project_home does not create exactly its path parameter"
+    tail = masked[create_match.end():]
+    if ".map_err" not in tail:
+        return False, "prepare_project_home does not map creation failure to a visible-refusal message"
+    literal_text = helper[create_match.end():]
+    if "cannot create the project home" not in literal_text:
+        return False, "prepare_project_home error text does not name the project-home creation failure"
+    return True, "prepare_project_home creates its exact path parameter and maps failure to a project-home refusal"
+
+
+def delegated_new_preparation(session, region, region_start):
+    """Validate the delegated exact New-only pre-chooser invocation shape."""
+    masked_all = mask_rust(session)
+    masked = masked_all[region_start:region_start + len(region)]
+    options_pos = masked.find("let options")
+    if options_pos < 0:
+        return False, "save_dialog chooser construction is not recognizable"
+    pattern = (r"\bif\s+new\s*&&\s*let\s+Err\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)\s*=\s*"
+               r"prepare_project_home\s*\(")
+    match = re.search(pattern, masked)
+    if not match or match.start() >= options_pos:
+        return False, "no New-only delegated preparation before chooser options"
+    open_paren = masked.find("(", match.end() - 1)
+    close_paren = matching_delimiter(masked, open_paren, "(", ")")
+    if open_paren < 0 or close_paren < 0:
+        return False, "delegated preparation invocation is malformed"
+    absolute_open = region_start + open_paren
+    absolute_close = region_start + close_paren
+    argument = session[absolute_open + 1:absolute_close]
+    if not destination_is_project_home(masked_all, session, argument, region_start + match.start()):
+        return False, "delegated preparation destination is not the exact reviewed crate::projects_dir() expression"
+    branch_open = masked.find("{", close_paren)
+    if branch_open < 0 or branch_open >= options_pos:
+        return False, "delegated preparation error branch is missing before chooser options"
+    branch_span = brace_span(masked, branch_open)
+    if not branch_span:
+        return False, "delegated preparation error branch is unterminated"
+    branch = masked[branch_span[0]:branch_span[1]]
+    variable = match.group(1)
+    notice_match = re.search(r"\b(?:s\.)?notice\s*=\s*" + re.escape(variable) + r"\s*;", branch)
+    return_match = re.search(r"\breturn\s*;", branch)
+    if not notice_match or not return_match or notice_match.start() > return_match.start():
+        return False, "delegated preparation error branch lacks visible notice followed by early return"
+    # There must be no additional executable preparation call on the Save As path.
+    invocations = list(re.finditer(r"\bprepare_project_home\s*\(", masked))
+    if len(invocations) != 1:
+        return False, "delegated preparation is invoked outside the exact New-only path"
+    helper_ok, helper_detail = helper_preparation_shape(session)
+    if not helper_ok:
+        return False, helper_detail
+    return True, "delegated exact New-only project-home creation occurs before chooser options, handles Err visibly and returns early while Save As destination rules remain separate"
+
+
+def analyze_direct_new_home_precreation(session, region, region_start):
+    """Conservative direct executable-path validation for the New-project correction."""
     if not region:
         return False, "save_dialog is missing"
-    region_start = session.find(region)
     region_end = region_start + len(region)
     masked_all = mask_rust(session)
     masked = masked_all[region_start:region_end]
@@ -268,6 +339,21 @@ def analyze_new_home_precreation(session):
     if not save_as_shape:
         return False, "dialog_directory no longer preserves the New/Save As destination split"
     return True, "Exact-literal New-only project-home creation occurs before chooser options, handles Err visibly and returns early while Save As destination rules remain separate"
+
+
+def analyze_new_home_precreation(session):
+    """Accept either the reviewed direct form or the exact delegated successor form."""
+    region = function_region(session, "pub fn save_dialog")
+    if not region:
+        return False, "save_dialog is missing"
+    region_start = session.find(region)
+    direct_ok, direct_detail = analyze_direct_new_home_precreation(session, region, region_start)
+    if direct_ok:
+        return True, direct_detail
+    delegated_ok, delegated_detail = delegated_new_preparation(session, region, region_start)
+    if delegated_ok:
+        return True, delegated_detail
+    return False, f"direct form rejected ({direct_detail}); delegated form rejected ({delegated_detail})"
 
 
 def substantive(value):
