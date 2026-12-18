@@ -65,6 +65,21 @@ fn forge_editor_pages_1280x720() {
             h.state_mut().1.set_plain("filter2.cutoff", 125.).unwrap();
             h.state_mut().0.sound.frames[1] = Some(Frames::build(second));
         }
+        if page == Page::Mod {
+            let steps: Vec<_> = [("1/2", "1/4"), ("1/4", "hold"), ("1/8T", "1/16")]
+                .iter()
+                .map(|(length, rate)| json!({"length":length,"rate":rate}))
+                .collect();
+            h.state_mut()
+                .1
+                .pattern(
+                    "lfo1.pattern",
+                    Some(json!({"mode":"continuous","steps":steps})),
+                )
+                .unwrap();
+            h.state_mut().1.set_plain("lfo1.delay", 0.5).unwrap();
+            h.state_mut().1.set_plain("lfo1.fade", 0.75).unwrap();
+        }
         h.state_mut().0.page = page;
         h.event(egui::Event::PointerGone);
         h.run_steps(12);
@@ -537,11 +552,11 @@ fn mod_page_keeps_gate_preview_when_rate_pattern_hides_waveform() {
         h.query_all_by_label("lfo1 delay and fade preview").count(),
         1
     );
-    assert!(
-        h.query_all_by_label("Rate pattern active — fixed musical preview hidden")
-            .count()
-            > 0
+    assert_eq!(
+        h.query_all_by_label("lfo1 rate pattern structure").count(),
+        1
     );
+    assert_eq!(h.query_all_by_label("lfo1 waveform preview").count(), 0);
 }
 
 #[test]

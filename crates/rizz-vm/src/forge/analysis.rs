@@ -8,7 +8,10 @@ use rizz_dsp::{
         recipes,
         tables::CYCLE,
     },
-    motion::lfo::{Clock, Lfo, LfoParams, Modulator, Origin, Rate, Shape},
+    motion::{
+        division::Division,
+        lfo::{Clock, Lfo, LfoParams, Modulator, Origin, Rate, Shape},
+    },
 };
 
 pub struct Frames {
@@ -246,6 +249,67 @@ impl LfoShape {
                 note_tick: 0,
                 key: 60,
             },
+        }
+    }
+}
+
+/// Structural, canonical view of one LFO rate pattern. This describes the
+/// repeating musical sequence without approximating its modulation waveform.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RatePatternShape {
+    pub continuous: bool,
+    pub steps: Vec<RatePatternStepView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RatePatternStepView {
+    pub length: String,
+    pub length_ticks: i64,
+    pub rate: String,
+}
+
+impl RatePatternShape {
+    /// Read a valid pattern from the current patch. Malformed or absent
+    /// patterns return `None`; `Draft::pattern` is the canonical write path.
+    pub fn read(d: &Draft, n: usize) -> Option<Self> {
+        let pattern = d.patch()["set"].get(format!("lfo{n}.pattern"))?;
+        if pattern.is_null() {
+            return None;
+        }
+        let continuous = match pattern["mode"].as_str()? {
+            "reset" => false,
+            "continuous" => true,
+            _ => return None,
+        };
+        let steps = pattern["steps"]
+            .as_array()?
+            .iter()
+            .map(|step| {
+                let length = step["length"].as_str()?;
+                let length_ticks = length.parse::<Division>().ok()?.ticks();
+                let rate = step["rate"].as_str()?;
+                if rate != "hold" && rate.parse::<Division>().is_err() {
+                    return None;
+                }
+                Some(RatePatternStepView {
+                    length: length.into(),
+                    length_ticks,
+                    rate: rate.into(),
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        (!steps.is_empty()).then_some(Self { continuous, steps })
+    }
+
+    pub fn total_ticks(&self) -> i64 {
+        self.steps.iter().map(|step| step.length_ticks).sum()
+    }
+
+    pub fn mode_label(&self) -> &'static str {
+        if self.continuous {
+            "continuous"
+        } else {
+            "reset"
         }
     }
 }

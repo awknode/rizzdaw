@@ -438,6 +438,30 @@ fn lfo_preview_uses_canonical_modulator_and_hides_rate_patterns() {
 }
 
 #[test]
+fn rate_pattern_shape_exposes_canonical_structure_without_waveform_synthesis() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    assert!(analysis::RatePatternShape::read(&d, 1).is_none());
+    let steps: Vec<_> = [("1/2", "1/4"), ("1/4", "hold"), ("1/8T", "1/16")]
+        .iter()
+        .map(|(length, rate)| json!({"length":length,"rate":rate}))
+        .collect();
+    d.pattern(
+        "lfo1.pattern",
+        Some(json!({"mode":"continuous","steps":steps})),
+    )
+    .unwrap();
+
+    let pattern = analysis::RatePatternShape::read(&d, 1).unwrap();
+    assert!(pattern.continuous);
+    assert_eq!(pattern.mode_label(), "continuous");
+    assert_eq!(pattern.steps.len(), 3);
+    assert_eq!(pattern.total_ticks(), 1920 + 960 + 320);
+    assert_eq!(pattern.steps[0].length, "1/2");
+    assert_eq!(pattern.steps[0].length_ticks, 1920);
+    assert_eq!(pattern.steps[1].rate, "hold");
+}
+
+#[test]
 fn lfo_preview_preserves_integer_step_count() {
     let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
     d.set("lfo1.shape", json!("steps")).unwrap();

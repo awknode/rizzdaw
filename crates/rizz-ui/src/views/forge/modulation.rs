@@ -1,6 +1,6 @@
 use super::*;
 use crate::vm::forge::{
-    analysis::LfoShape,
+    analysis::{LfoShape, RatePatternShape},
     modulation::{SOURCES, divisions},
 };
 use rizz_dsp::forge::params::{DESCRIPTORS, DESTINATIONS};
@@ -19,6 +19,46 @@ fn choice(ui: &mut Ui, owner: &str, label: &str, value: &mut Value, options: &[&
         })
         .response;
     describe(r, &format!("{owner} · {label}"), help);
+}
+
+fn pattern_strip(ui: &mut Ui, pattern: &RatePatternShape) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), 42.), egui::Sense::hover());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 6., theme::BG);
+    let total = pattern.total_ticks().max(1) as f32;
+    let mut x = rect.left();
+    for (i, step) in pattern.steps.iter().enumerate() {
+        let width = rect.width() * step.length_ticks as f32 / total;
+        let end = if i + 1 == pattern.steps.len() {
+            rect.right()
+        } else {
+            (x + width).min(rect.right())
+        };
+        let step_rect = egui::Rect::from_min_max(
+            pos2(x, rect.top() + 4.),
+            pos2(end.max(x + 1.), rect.bottom() - 4.),
+        );
+        let color = if i % 2 == 0 { AQUA } else { LILAC };
+        p.rect_filled(step_rect, 3., color.gamma_multiply(0.17));
+        p.rect_stroke(
+            step_rect,
+            3.,
+            Stroke::new(1., color.gamma_multiply(0.55)),
+            egui::StrokeKind::Inside,
+        );
+        if step_rect.width() >= 34. {
+            p.text(
+                step_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                &step.rate,
+                egui::FontId::proportional(11.),
+                theme::TEXT,
+            );
+        }
+        x = end;
+    }
+    response
 }
 
 impl Editor {
@@ -50,6 +90,33 @@ impl Editor {
                         plot(ui, &samples, 76., AQUA),
                         &format!("{prefix} waveform preview"),
                         "Canonical modulation waveform preview at 120 BPM, limited to eight cycles for fast rates.",
+                    );
+                } else if let Some(pattern) = RatePatternShape::read(d, self.lfo + 1) {
+                    let response = pattern_strip(ui, &pattern);
+                    let steps = pattern
+                        .steps
+                        .iter()
+                        .map(|step| format!("{} at {}", step.length, step.rate))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    describe(
+                        response,
+                        &format!("{prefix} rate pattern structure"),
+                        &format!(
+                            "Structural {} rate pattern with {} steps over {} ticks: {steps}.",
+                            pattern.mode_label(),
+                            pattern.steps.len(),
+                            pattern.total_ticks(),
+                        ),
+                    );
+                    ui.colored_label(
+                        theme::TEXT_DIM,
+                        format!(
+                            "{} phase  ·  {} steps  ·  {:.2} bars",
+                            pattern.mode_label(),
+                            pattern.steps.len(),
+                            pattern.total_ticks() as f32 / 3840.,
+                        ),
                     );
                 } else {
                     ui.colored_label(
