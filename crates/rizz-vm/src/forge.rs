@@ -5,9 +5,13 @@ use rizz_dsp::forge::params::{Descriptor, RATE_PATTERNS, Taper, V1};
 use serde_json::{Value, json};
 pub mod analysis;
 pub mod control;
+mod direct;
 pub mod editor;
 pub mod embedding;
+pub mod envelope;
+pub mod filter;
 pub mod modulation;
+pub mod vectors;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Target {

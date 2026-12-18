@@ -4,7 +4,8 @@
 //! accessibility text. Hosts still own drawing, focus, gestures, undo and
 //! publication.
 use super::{Draft, Target, json};
-use rizz_dsp::forge::params::{Descriptor, Taper, V1};
+use rizz_dsp::forge::params::{DESCRIPTORS, Descriptor, Taper, V1};
+use serde::Serialize;
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -27,6 +28,170 @@ pub enum Role {
     SpinButton,
     CheckBox,
     Choice,
+}
+
+/// Ratio applied to a coarse continuous step when the host's fine modifier
+/// is active. Discrete controls still move exactly one item.
+pub const FINE_STEP_RATIO: f64 = 0.1;
+
+/// Logical-point pointer travel for one full normalized knob span. Hosts
+/// translate physical pixels to logical points through their embedding scale.
+pub const KNOB_DRAG_SPAN_POINTS: f32 = 180.;
+
+/// Canonical linear knob-drag conversion: right or upward pointer travel is
+/// positive (`dy` is positive downward), the dominant axis wins, and fine mode
+/// multiplies travel by ten.
+/// Returns `None` for non-finite input. Hosts still own pointer capture,
+/// cancellation routing and whether a control uses linear or rotary drawing.
+pub fn knob_position_delta(dx: f32, dy: f32, fine: bool) -> Option<f64> {
+    if !dx.is_finite() || !dy.is_finite() {
+        return None;
+    }
+    let axis = if dx.abs() > dy.abs() { dx } else { -dy };
+    let travel = if fine {
+        f64::from(KNOB_DRAG_SPAN_POINTS) / FINE_STEP_RATIO
+    } else {
+        f64::from(KNOB_DRAG_SPAN_POINTS)
+    };
+    Some(f64::from(axis) / travel)
+}
+
+/// Semantic groups used by deep scalar editors and keyboard roving order.
+/// Matrix slots are deliberately excluded: their source/via/destination and
+/// depth controls belong to the modulation-matrix surface instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ControlSection {
+    Voice,
+    Oscillator1,
+    Oscillator2,
+    Filter1,
+    Filter2,
+    Envelope1,
+    Envelope2,
+    Envelope3,
+    Lfo1,
+    Lfo2,
+    Lfo3,
+    Lfo4,
+    Steps1,
+    Steps2,
+    Steps3,
+    Steps4,
+    Macros,
+}
+
+impl ControlSection {
+    pub const ALL: [Self; 17] = [
+        Self::Voice,
+        Self::Oscillator1,
+        Self::Oscillator2,
+        Self::Filter1,
+        Self::Filter2,
+        Self::Envelope1,
+        Self::Envelope2,
+        Self::Envelope3,
+        Self::Lfo1,
+        Self::Lfo2,
+        Self::Lfo3,
+        Self::Lfo4,
+        Self::Steps1,
+        Self::Steps2,
+        Self::Steps3,
+        Self::Steps4,
+        Self::Macros,
+    ];
+
+    /// Concise visual title for tabs, menus and section headers.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Voice => "Voice",
+            Self::Oscillator1 => "Osc 1",
+            Self::Oscillator2 => "Osc 2",
+            Self::Filter1 => "Filter 1",
+            Self::Filter2 => "Filter 2",
+            Self::Envelope1 => "Env 1",
+            Self::Envelope2 => "Env 2",
+            Self::Envelope3 => "Env 3",
+            Self::Lfo1 => "LFO 1",
+            Self::Lfo2 => "LFO 2",
+            Self::Lfo3 => "LFO 3",
+            Self::Lfo4 => "LFO 4",
+            Self::Steps1 => "Steps 1",
+            Self::Steps2 => "Steps 2",
+            Self::Steps3 => "Steps 3",
+            Self::Steps4 => "Steps 4",
+            Self::Macros => "Macros",
+        }
+    }
+
+    /// Full spoken section name for accessibility consumers.
+    pub fn accessibility_caption(self) -> &'static str {
+        match self {
+            Self::Voice => "Voice and routing",
+            Self::Oscillator1 => "Oscillator 1",
+            Self::Oscillator2 => "Oscillator 2",
+            Self::Filter1 => "Filter 1",
+            Self::Filter2 => "Filter 2",
+            Self::Envelope1 => "Envelope 1",
+            Self::Envelope2 => "Envelope 2",
+            Self::Envelope3 => "Envelope 3",
+            Self::Lfo1 => "LFO 1",
+            Self::Lfo2 => "LFO 2",
+            Self::Lfo3 => "LFO 3",
+            Self::Lfo4 => "LFO 4",
+            Self::Steps1 => "LFO 1 steps",
+            Self::Steps2 => "LFO 2 steps",
+            Self::Steps3 => "LFO 3 steps",
+            Self::Steps4 => "LFO 4 steps",
+            Self::Macros => "Performance macros",
+        }
+    }
+
+    /// Canonical descriptors in registry order. This is the stable roving
+    /// keyboard order for one section; visual layout remains responsive.
+    pub fn controls(self) -> impl Iterator<Item = &'static Descriptor> {
+        DESCRIPTORS
+            .iter()
+            .filter(move |descriptor| section_for_valid_key(descriptor.key) == Some(self))
+    }
+}
+
+fn section_for_valid_key(key: &str) -> Option<ControlSection> {
+    if key.starts_with("matrix.") {
+        return None;
+    }
+    if matches!(key, "mode" | "polyphony" | "routing") || key.starts_with("glide.") {
+        return Some(ControlSection::Voice);
+    }
+    if key.starts_with("macro") {
+        return Some(ControlSection::Macros);
+    }
+    let (family, rest) = key.split_once('.')?;
+    Some(match family {
+        "osc1" => ControlSection::Oscillator1,
+        "osc2" => ControlSection::Oscillator2,
+        "filter1" => ControlSection::Filter1,
+        "filter2" => ControlSection::Filter2,
+        "env1" => ControlSection::Envelope1,
+        "env2" => ControlSection::Envelope2,
+        "env3" => ControlSection::Envelope3,
+        "lfo1" if rest.starts_with("step.") => ControlSection::Steps1,
+        "lfo2" if rest.starts_with("step.") => ControlSection::Steps2,
+        "lfo3" if rest.starts_with("step.") => ControlSection::Steps3,
+        "lfo4" if rest.starts_with("step.") => ControlSection::Steps4,
+        "lfo1" => ControlSection::Lfo1,
+        "lfo2" => ControlSection::Lfo2,
+        "lfo3" => ControlSection::Lfo3,
+        "lfo4" => ControlSection::Lfo4,
+        _ => return None,
+    })
+}
+
+/// Resolve the semantic deep-editor section for one canonical scalar key.
+/// Unknown keys and matrix-slot depth overrides return `None`.
+pub fn control_section(key: &str) -> Option<ControlSection> {
+    V1::get(key)?;
+    section_for_valid_key(key)
 }
 
 #[derive(Clone, Debug)]
@@ -81,7 +246,7 @@ impl ScalarSnapshot {
 /// Terminal result of one host scalar gesture. Hosts use this to decide
 /// whether the gesture produced a canonical wire edit; undo, publication and
 /// automation notification remain host responsibilities.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum ScalarGestureEnd {
     Commit { changed: bool },
     Cancel { restored: bool },
@@ -139,6 +304,18 @@ impl ScalarTransaction {
 
     pub fn control(&self) -> &ScalarControl {
         &self.control
+    }
+
+    /// Canonical wire value captured when the gesture began.
+    pub fn baseline(&self) -> &Value {
+        &self.baseline
+    }
+
+    /// Normalized position captured when the gesture began. Continuous
+    /// direct-manipulation input adds cumulative host deltas to this stable
+    /// origin rather than accumulating error through the mutable control.
+    pub fn baseline_normalized(&self) -> f64 {
+        position(self.control.descriptor, &self.baseline).unwrap_or_default()
     }
 
     fn validate_draft(&self, draft: &Draft) -> Result<(), String> {
@@ -267,6 +444,18 @@ impl ScalarControl {
             _ => f64::from(d.max - d.min).max(1.),
         };
         1. / steps
+    }
+
+    /// Canonical keyboard/wheel step input. Fine mode scales continuous
+    /// movement by [`FINE_STEP_RATIO`]; discrete controls ignore fine mode
+    /// because their smallest useful movement is one item.
+    pub fn step_gesture(&self, delta: f64, fine: bool) -> Gesture {
+        let scale = if fine && matches!(self.descriptor.taper, Taper::Linear | Taper::Log) {
+            FINE_STEP_RATIO
+        } else {
+            1.
+        };
+        Gesture::Step(delta * scale)
     }
 
     /// Compute the next canonical wire value without mutating a draft.

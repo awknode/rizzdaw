@@ -486,6 +486,261 @@ fn osc1_position_control_uses_canonical_wire_and_plain_values() {
 }
 
 #[test]
+fn scalar_input_feel_uses_canonical_fine_ratio_and_drag_travel() {
+    assert_eq!(control::FINE_STEP_RATIO, 0.1);
+    assert_eq!(control::KNOB_DRAG_SPAN_POINTS, 180.);
+    assert_eq!(control::knob_position_delta(45., -10., false), Some(0.25));
+    assert_eq!(control::knob_position_delta(10., -90., false), Some(0.5));
+    let fine = control::knob_position_delta(0., -18., true).unwrap();
+    assert!((fine - 0.01).abs() < 1e-12);
+    assert_eq!(control::knob_position_delta(f32::NAN, 0., false), None);
+
+    let d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let continuous = control::ScalarControl::bind(&d, "osc1.pos").unwrap();
+    let control::Gesture::Step(delta) = continuous.step_gesture(2., true) else {
+        panic!("step gesture");
+    };
+    assert!((delta - 0.2).abs() < 1e-12);
+    let discrete = control::ScalarControl::bind(&d, "osc1.unison").unwrap();
+    assert_eq!(discrete.step_gesture(2., true), control::Gesture::Step(2.));
+
+    let mut d = d;
+    let mut tx = control::ScalarTransaction::begin(&d, "osc1.pos").unwrap();
+    assert_eq!(tx.baseline(), &json!(0.));
+    assert_eq!(tx.baseline_normalized(), 0.);
+    tx.change(&mut d, control::Gesture::SetPosition(0.625))
+        .unwrap();
+    assert_eq!(tx.baseline_normalized(), 0.);
+    assert_eq!(tx.control().normalized(), 0.625);
+}
+
+#[test]
+fn physical_to_logical_points_bounds_input_and_quotient() {
+    assert_eq!(
+        embedding::physical_to_logical_points(150., Some(1.5)),
+        Some(100.)
+    );
+    assert_eq!(
+        embedding::physical_to_logical_points(125., Some(1.25)),
+        Some(100.)
+    );
+    assert_eq!(
+        embedding::physical_to_logical_points(90., Some(0.)),
+        Some(90.)
+    );
+    assert_eq!(
+        embedding::physical_to_logical_points(90., Some(-1.25)),
+        Some(90.)
+    );
+    assert_eq!(
+        embedding::physical_to_logical_points(f32::NAN, Some(1.)),
+        None
+    );
+    assert_eq!(
+        embedding::physical_to_logical_points(f32::INFINITY, Some(1.)),
+        None
+    );
+    assert_eq!(
+        embedding::physical_to_logical_points(100., Some(f32::MIN_POSITIVE)),
+        None
+    );
+    assert_eq!(
+        embedding::physical_to_logical_points(-100., Some(f32::MIN_POSITIVE)),
+        None
+    );
+}
+
+#[test]
+fn paired_scalar_vectors_replay_to_canonical_expectations() {
+    let all = vectors::scalar_vectors();
+    assert_eq!(all.len(), 12);
+    let mut reports = Vec::new();
+    for vector in all {
+        reports.push(
+            vectors::validate_scalar_vector(vector, target())
+                .unwrap_or_else(|error| panic!("{error}")),
+        );
+    }
+
+    let by_id = |id: &str| {
+        reports
+            .iter()
+            .find(|report| report.vector_id == id)
+            .unwrap()
+    };
+    for id in [
+        "scalar-pointer-dpi-100",
+        "scalar-pointer-dpi-125",
+        "scalar-pointer-dpi-fallback",
+    ] {
+        let report = by_id(id);
+        assert!((report.normalized.unwrap() - 0.5).abs() <= vectors::VECTOR_EPSILON);
+        assert_eq!(report.wire, Some(json!(0.5)));
+    }
+    let rejected = by_id("scalar-pointer-rejects-nonfinite-dpi-output");
+    assert_eq!(rejected.wire, Some(json!(0.25)));
+    assert_eq!(
+        rejected.end,
+        Some(control::ScalarGestureEnd::Commit { changed: false })
+    );
+    assert!(
+        rejected
+            .errors
+            .iter()
+            .any(|error| error.contains("Non-finite vector pointer"))
+    );
+    assert_eq!(
+        by_id("scalar-keyboard-fine-and-reserved").wire,
+        Some(json!(0.501))
+    );
+    assert_eq!(
+        by_id("scalar-wheel-fractional-fine").wire,
+        Some(json!(0.2545))
+    );
+    assert_eq!(by_id("scalar-typed-decimal-comma").wire, Some(json!(0.625)));
+    assert_eq!(by_id("scalar-focus-cancel-implicit").wire, None);
+    assert_eq!(by_id("scalar-discrete-fine-step").wire, Some(json!(3)));
+
+    let superseded = by_id("scalar-host-supersession-wins");
+    assert_eq!(superseded.wire, Some(json!(0.7)));
+    assert!(superseded.end.is_none());
+    assert!(
+        superseded
+            .errors
+            .iter()
+            .filter(|error| error.contains("Stale Forge scalar"))
+            .count()
+            >= 2
+    );
+
+    let serialized = serde_json::to_value(&reports).unwrap();
+    assert_eq!(serialized[0]["vector_id"], "scalar-pointer-dpi-100");
+    assert_eq!(serialized[10]["end"], Value::Null);
+}
+
+#[test]
+fn playable_direct_vectors_replay_visual_patch_and_modulation_witnesses() {
+    let all = vectors::direct_vectors();
+    assert_eq!(all.len(), 4);
+    let mut reports = Vec::new();
+    for vector in all {
+        reports.push(
+            vectors::validate_direct_vector(vector, target())
+                .unwrap_or_else(|error| panic!("{error}")),
+        );
+    }
+    let by_id = |id: &str| {
+        reports
+            .iter()
+            .find(|report| report.vector_id == id)
+            .unwrap()
+    };
+
+    let osc = by_id("direct-osc1-waveform-drag");
+    assert_eq!(osc.normalized["osc1.pos"], 0.625);
+    assert_eq!(osc.last_touched, Some("osc1.pos"));
+    assert_ne!(osc.visual_before, osc.visual_after);
+    assert_eq!(osc.visual_after["position"], json!(0.625));
+
+    let env = by_id("direct-env1-decay-sustain-drag");
+    assert!((env.normalized["env1.sustain"] - 0.600000011920929).abs() < 1e-12);
+    assert!(env.errors.is_empty());
+    assert_ne!(env.visual_before["handle"], env.visual_after["handle"]);
+
+    let filter = by_id("direct-filter1-response-drag-routed");
+    assert_eq!(filter.last_touched, Some("filter1.cutoff"));
+    assert_eq!(filter.routes.len(), 1);
+    assert_eq!(filter.routes[0]["source"], "lfo1");
+    assert_eq!(filter.routes[0]["destination"], "filter1.cutoff");
+    assert_ne!(filter.visual_before, filter.visual_after);
+
+    let cancel = by_id("direct-filter1-response-cancel-routed");
+    assert_eq!(cancel.patch_before, cancel.patch_after);
+    assert_eq!(cancel.visual_before, cancel.visual_after);
+    assert_eq!(cancel.last_touched, None);
+}
+
+#[test]
+fn control_sections_cover_deep_navigation_in_canonical_order() {
+    use control::ControlSection;
+    assert_eq!(ControlSection::ALL.len(), 17);
+    assert_eq!(ControlSection::Voice.title(), "Voice");
+    assert_eq!(
+        ControlSection::Voice.accessibility_caption(),
+        "Voice and routing"
+    );
+    assert_eq!(ControlSection::Steps4.title(), "Steps 4");
+    assert_eq!(
+        ControlSection::Steps4.accessibility_caption(),
+        "LFO 4 steps"
+    );
+    assert_eq!(ControlSection::Macros.title(), "Macros");
+    assert_eq!(
+        ControlSection::Macros.accessibility_caption(),
+        "Performance macros"
+    );
+
+    let counts = [
+        (ControlSection::Voice, 6),
+        (ControlSection::Oscillator1, 11),
+        (ControlSection::Oscillator2, 11),
+        (ControlSection::Filter1, 7),
+        (ControlSection::Filter2, 7),
+        (ControlSection::Envelope1, 8),
+        (ControlSection::Envelope2, 8),
+        (ControlSection::Envelope3, 8),
+        (ControlSection::Lfo1, 12),
+        (ControlSection::Lfo2, 12),
+        (ControlSection::Lfo3, 12),
+        (ControlSection::Lfo4, 12),
+        (ControlSection::Steps1, 64),
+        (ControlSection::Steps2, 64),
+        (ControlSection::Steps3, 64),
+        (ControlSection::Steps4, 64),
+        (ControlSection::Macros, 8),
+    ];
+    for (section, count) in counts {
+        assert_eq!(section.controls().count(), count, "{}", section.title());
+    }
+
+    assert_eq!(
+        ControlSection::Voice
+            .controls()
+            .map(|d| d.key)
+            .collect::<Vec<_>>(),
+        [
+            "glide.time",
+            "mode",
+            "polyphony",
+            "routing",
+            "glide.trigger",
+            "glide.type"
+        ]
+    );
+    assert_eq!(
+        control::control_section("lfo1.rate"),
+        Some(ControlSection::Lfo1)
+    );
+    assert_eq!(
+        control::control_section("lfo1.step.32.glide"),
+        Some(ControlSection::Steps1)
+    );
+    assert_eq!(control::control_section("matrix.1.depth"), None);
+    assert_eq!(control::control_section("unknown.key"), None);
+
+    let matrix = rizz_dsp::forge::params::DESCRIPTORS
+        .iter()
+        .filter(|d| d.key.starts_with("matrix."))
+        .count();
+    let grouped = rizz_dsp::forge::params::DESCRIPTORS
+        .iter()
+        .filter(|d| control::control_section(d.key).is_some())
+        .count();
+    assert_eq!(matrix, 16);
+    assert_eq!(grouped + matrix, rizz_dsp::forge::params::DESCRIPTORS.len());
+}
+
+#[test]
 fn scalar_control_preserves_discrete_types_and_entry_text() {
     let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
     let unison = control::ScalarControl::bind(&d, "osc1.unison").unwrap();
@@ -916,4 +1171,230 @@ fn scalar_control_text_entry_accepts_displayed_units() {
     assert!(control::parse(cutoff, "20,000 Hz").is_err());
     assert!(control::parse(cutoff, "21,000 Hz").is_err());
     assert!(control::parse(cutoff, "21 kHz").is_err());
+}
+
+#[test]
+fn envelope_handle_layout_uses_canonical_preview_time_and_keys() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    d.set_plain("env1.attack", 0.1).unwrap();
+    d.set_plain("env1.decay", 0.2).unwrap();
+    d.set_plain("env1.sustain", 0.5).unwrap();
+    d.set_plain("env1.release", 0.4).unwrap();
+
+    let shape = analysis::EnvelopeShape::read(&d, 1);
+    let layout = envelope::handle_layout(&shape);
+    let total = 0.1 + 0.2 + analysis::EnvelopeShape::PREVIEW_HOLD_S + 0.4;
+    assert!((shape.preview_total_seconds() - total).abs() < 1e-5);
+    let close = |a: f32, b: f32| (a - b).abs() < 1e-5;
+    assert_eq!(layout.len(), 3);
+    assert_eq!(layout[0].handle, envelope::EnvelopeHandle::AttackEnd);
+    assert!(close(layout[0].x, 0.1 / total));
+    assert_eq!(layout[0].level, 1.);
+    assert_eq!(layout[1].handle, envelope::EnvelopeHandle::DecayEnd);
+    assert!(close(layout[1].x, 0.3 / total));
+    assert_eq!(layout[1].level, 0.5);
+    assert_eq!(layout[2].handle, envelope::EnvelopeHandle::ReleaseStart);
+    assert!(close(layout[2].x, 0.55 / total));
+    assert_eq!(layout[2].level, 0.5);
+
+    let decay = envelope::EnvelopeHandle::DecayEnd.keys(1).unwrap();
+    assert_eq!(decay.time, "env1.decay");
+    assert_eq!(decay.level, Some("env1.sustain"));
+    assert_eq!(
+        envelope::EnvelopeHandle::ReleaseStart.keys(3).unwrap().time,
+        "env3.release"
+    );
+    assert!(envelope::EnvelopeHandle::AttackEnd.keys(0).is_none());
+    assert_eq!(
+        envelope::EnvelopeHandle::DecayEnd.accessibility_caption(),
+        "decay time and sustain level"
+    );
+}
+
+#[test]
+fn envelope_drag_applies_decay_and_sustain_in_one_revision_and_clamps() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let mut drag =
+        envelope::EnvelopeDrag::begin(&d, envelope::EnvelopeHandle::DecayEnd, 1).unwrap();
+    let revision = d.edit_revision();
+
+    assert!(drag.change(&mut d, 0.1, -0.2).unwrap());
+    assert_eq!(d.edit_revision(), revision + 1);
+    assert!((d.plain("env1.decay").unwrap() - 0.3).abs() < 1e-6);
+    assert!((d.plain("env1.sustain").unwrap() - 0.6).abs() < 1e-6);
+    assert_eq!(d.last_touched(), None);
+
+    assert!(drag.change(&mut d, 100., -10.).unwrap());
+    assert_eq!(d.edit_revision(), revision + 2);
+    assert!((d.plain("env1.decay").unwrap() - 20.).abs() < 1e-6);
+    assert_eq!(d.plain("env1.sustain"), Some(0.));
+}
+
+#[test]
+fn envelope_drag_exact_reversal_restores_implicit_representation() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let opening = d.patch().clone();
+    let revision = d.edit_revision();
+    let mut drag =
+        envelope::EnvelopeDrag::begin(&d, envelope::EnvelopeHandle::DecayEnd, 1).unwrap();
+
+    assert!(drag.change(&mut d, 0.1, -0.2).unwrap());
+    assert!(drag.change(&mut d, 0., 0.).unwrap());
+    assert_eq!(
+        drag.commit(&mut d).unwrap(),
+        control::ScalarGestureEnd::Commit { changed: false }
+    );
+    assert_ne!(d.edit_revision(), revision);
+    assert_eq!(d.patch(), &opening);
+    assert!(d.patch()["set"].get("env1.decay").is_none());
+    assert!(d.patch()["set"].get("env1.sustain").is_none());
+}
+
+#[test]
+fn envelope_drag_cancel_restores_both_scalars_without_unrelated_edits() {
+    let decay = V1::get("env1.decay").unwrap();
+    let decay_wire = json!(decay.normalize(0.35).unwrap());
+    let patch = json!({"version":1,"set":{"env1.decay":decay_wire,"env1.sustain":0.63}});
+    let mut d = Draft::new(target(), patch).unwrap();
+    let mut drag =
+        envelope::EnvelopeDrag::begin(&d, envelope::EnvelopeHandle::DecayEnd, 1).unwrap();
+    d.set_plain("osc1.pos", 0.4).unwrap();
+
+    assert!(drag.change(&mut d, 0.2, -0.3).unwrap());
+    assert_eq!(
+        drag.cancel(&mut d).unwrap(),
+        control::ScalarGestureEnd::Cancel { restored: true }
+    );
+    assert_eq!(d.patch()["set"]["env1.decay"], decay_wire);
+    assert_eq!(d.patch()["set"]["env1.sustain"], json!(0.63));
+    assert_eq!(d.plain("osc1.pos"), Some(0.4));
+    assert_eq!(d.last_touched(), Some("osc1.pos"));
+}
+
+#[test]
+fn stale_envelope_drag_fails_before_any_partial_mutation() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let mut drag =
+        envelope::EnvelopeDrag::begin(&d, envelope::EnvelopeHandle::DecayEnd, 1).unwrap();
+    d.set_plain("env1.sustain", 0.4).unwrap();
+    let before = d.patch().clone();
+
+    let error = drag.change(&mut d, 0.2, -0.3).unwrap_err();
+    assert!(error.contains("Stale Forge envelope drag control"));
+    assert_eq!(d.patch(), &before);
+}
+
+#[test]
+fn filter_response_axis_uses_canonical_log_frequency_and_keys() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    d.set("filter1.cutoff", json!(0.44)).unwrap();
+    d.set("filter1.resonance", json!(0.63)).unwrap();
+
+    let response = analysis::Response::read(&d, 1);
+    assert_eq!(analysis::Response::POINTS, 128);
+    assert_eq!(analysis::Response::MIN_HZ, 20.);
+    assert_eq!(analysis::Response::MAX_HZ, 20_000.);
+    assert_eq!(analysis::Response::RATE, 48_000);
+    assert_eq!(analysis::Response::RANGE_DB, 36.);
+    for key in ["filter1.cutoff", "filter2.cutoff"] {
+        let descriptor = V1::get(key).unwrap();
+        assert_eq!(f64::from(descriptor.min), analysis::Response::MIN_HZ);
+        assert_eq!(f64::from(descriptor.max), analysis::Response::MAX_HZ);
+        assert!(matches!(descriptor.taper, Taper::Log));
+    }
+    assert!((response.cutoff_x() - 0.44).abs() < 1e-5);
+    let layout = filter::handle_layout(&response);
+    assert!((layout.x - 0.44).abs() < 1e-5);
+    assert!((layout.resonance - 0.63).abs() < 1e-6);
+    assert!((analysis::Response::frequency_x(20.) - 0.).abs() < 1e-6);
+    assert!((analysis::Response::frequency_x(20_000.) - 1.).abs() < 1e-6);
+    assert!((analysis::Response::frequency_x(1.) - 0.).abs() < 1e-6);
+
+    let keys = filter::FilterKeys::for_filter(2).unwrap();
+    assert_eq!(keys.cutoff, "filter2.cutoff");
+    assert_eq!(keys.resonance, "filter2.resonance");
+    assert_eq!(
+        keys.accessibility_caption(),
+        "cutoff frequency and resonance"
+    );
+    assert!(filter::FilterKeys::for_filter(0).is_none());
+    assert!(filter::FilterDrag::begin(&d, 1).is_some());
+    assert!(
+        filter::FilterDrag::begin(&d, 2).is_none(),
+        "filter2 defaults off, so its flat response has no direct handle"
+    );
+    d.set("filter1.mode", json!("off")).unwrap();
+    assert!(filter::FilterDrag::begin(&d, 1).is_none());
+}
+
+#[test]
+fn filter_drag_applies_cutoff_and_resonance_in_one_revision_and_clamps() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let cutoff = V1::get("filter1.cutoff").unwrap();
+    let baseline_x = cutoff.normalize(1000.).unwrap();
+    let mut drag = filter::FilterDrag::begin(&d, 1).unwrap();
+    let revision = d.edit_revision();
+
+    assert!(drag.change(&mut d, 0.16, 0.5).unwrap());
+    assert_eq!(d.edit_revision(), revision + 1);
+    assert!(
+        (d.value("filter1.cutoff").unwrap().as_f64().unwrap() - (baseline_x + 0.16)).abs() < 1e-9
+    );
+    assert!((d.plain("filter1.resonance").unwrap() - 0.5).abs() < 1e-6);
+    assert_eq!(d.last_touched(), Some("filter1.cutoff"));
+
+    assert!(drag.change(&mut d, 10., 10.).unwrap());
+    assert_eq!(d.edit_revision(), revision + 2);
+    assert_eq!(d.value("filter1.cutoff"), Some(json!(1.)));
+    assert_eq!(d.value("filter1.resonance"), Some(json!(1.)));
+}
+
+#[test]
+fn filter_drag_exact_reversal_restores_implicit_representation() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let opening = d.patch().clone();
+    let revision = d.edit_revision();
+    let mut drag = filter::FilterDrag::begin(&d, 1).unwrap();
+
+    assert!(drag.change(&mut d, 0.16, 0.5).unwrap());
+    assert!(drag.change(&mut d, 0., 0.).unwrap());
+    assert_eq!(
+        drag.commit(&mut d).unwrap(),
+        control::ScalarGestureEnd::Commit { changed: false }
+    );
+    assert_ne!(d.edit_revision(), revision);
+    assert_eq!(d.patch(), &opening);
+    assert_eq!(d.last_touched(), None);
+    assert!(d.patch()["set"].get("filter1.cutoff").is_none());
+    assert!(d.patch()["set"].get("filter1.resonance").is_none());
+}
+
+#[test]
+fn filter_drag_cancel_restores_both_scalars_without_unrelated_edits() {
+    let patch = json!({"version":1,"set":{"filter1.cutoff":0.31,"filter1.resonance":0.63}});
+    let mut d = Draft::new(target(), patch).unwrap();
+    let mut drag = filter::FilterDrag::begin(&d, 1).unwrap();
+    d.set_plain("osc1.pos", 0.4).unwrap();
+
+    assert!(drag.change(&mut d, 0.2, -0.3).unwrap());
+    assert_eq!(
+        drag.cancel(&mut d).unwrap(),
+        control::ScalarGestureEnd::Cancel { restored: true }
+    );
+    assert_eq!(d.patch()["set"]["filter1.cutoff"], json!(0.31));
+    assert_eq!(d.patch()["set"]["filter1.resonance"], json!(0.63));
+    assert_eq!(d.plain("osc1.pos"), Some(0.4));
+    assert_eq!(d.last_touched(), Some("osc1.pos"));
+}
+
+#[test]
+fn stale_filter_drag_fails_before_any_partial_mutation() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let mut drag = filter::FilterDrag::begin(&d, 1).unwrap();
+    d.set_plain("filter1.resonance", 0.4).unwrap();
+    let before = d.patch().clone();
+
+    let error = drag.change(&mut d, 0.2, 0.3).unwrap_err();
+    assert!(error.contains("Stale Forge filter drag control"));
+    assert_eq!(d.patch(), &before);
 }
