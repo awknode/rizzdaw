@@ -72,6 +72,29 @@ workspace. Worker only. Before adoption compare legacy raw hashes and callback
 timing against the parent, including cache misses and program switches; run
 shared native/Plugin parity once on the proposed integration.
 
+### Finite filter follow-up
+
+`OPENBLAS_NUM_THREADS=1 python3 -B crates/rizz-dsp/examples/forge_pulse_decimator.py NEW_DIR`
+uses SciPy `upfirdn` with float32 Kaiser FIRs, linear interpolation of the
+48 kHz width knots and an analytic sine. It checks the causal impulse peak,
+then compares steady-state periods with delay compensated for analysis.
+These are simulations, not measurements of the Rust oscillator or callback.
+
+| Rate | Taps | Delay (48 kHz frames) | Minimum through 20 kHz | Maximum from 28 kHz | Slow / fast sweep error |
+|---|---:|---:|---:|---:|---:|
+|2×|33|8|−0.586 dB|−23.7 dB|0.862 / 0.829%|
+|2×|65|16|−0.001 dB|−80.8 dB|0.747 / 0.689%|
+|4×|129|16|>−0.001 dB|−81.4 dB|0.474 / 0.469%|
+|4×|257|32|>−0.001 dB|−87.4 dB|0.361 / 0.335%|
+
+Prefer testing 2×/65 and 4×/129 at equal delay before considering longer
+filters. The extra 16 frames for 257 taps buy only ~0.13 percentage points
+on the fast sweep. At 1716.8 Hz and 1% static width, the 4×/129 model retains
+upper energy to −0.10 dB but fold is −28.34 dB and error 3.84%, slightly worse
+than the baked 3.45%. 2×/65 error here is 11.23%. Avoid switching techniques
+mid-note without matching delay, phase and DC. Check onset and release tails,
+multiframe source harmonics, real CPU and partition invariance before adoption.
+
 ## Independent checkpoint recommendations
 
 - **Voice tail:** take `13571c6b9c706aad78ac80aa008b446c4233a173` alone first.
