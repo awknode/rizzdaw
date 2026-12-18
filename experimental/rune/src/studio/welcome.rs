@@ -618,6 +618,173 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
     }
     root = root.child(columns.absolute(margin, top));
 
+    // Bottom strip: demos, learn, setup.
+    root = root.child(
+        el().size(w - margin * 2., 1.)
+            .fill(p.dim.alpha(0.4))
+            .absolute(margin, strip_y - 18. * u),
+    );
+
+    let demos = demo_projects();
+    root = root.child(
+        p.label("EXPLORE DEMOS", 12., 700., p.dim)
+            .absolute(margin, strip_y),
+    );
+    for (i, (name, path, blurb)) in demos.iter().enumerate() {
+        let path = path.clone();
+        let card = el()
+            .key(card_key("welcome-demo", i))
+            .role("button")
+            .label(format!("Open demo project {name}"))
+            .size(col_w, 54. * u)
+            .radius(6. * u)
+            .fill(p.panel)
+            .hover_fill(p.bg)
+            .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                if path.is_file() {
+                    s.request(Transition::Open(path.clone()), tx);
+                }
+            })
+            .child(
+                p.label(name.clone(), 15., 650., p.accent)
+                    .absolute(12. * u, 8. * u),
+            )
+            .child(p.label(*blurb, 12., 450., p.dim).absolute(12. * u, 30. * u));
+        root = root.child(card.absolute(margin, strip_y + 22. * u + 60. * u * i as f32));
+    }
+
+    // LEARN column.
+    let learn_x = recent_x;
+    root = root.child(
+        p.label("LEARN", 12., 700., p.dim)
+            .absolute(learn_x, strip_y),
+    );
+    type LearnItem = (&'static str, &'static str, fn(&mut Studio, &mut Tx));
+    let learn_items: [LearnItem; 3] = [
+        (
+            "Quick tour",
+            "A two-minute guided look at the essentials",
+            |s, _| {
+                s.tour = Some(crate::tour::State::new());
+                s.welcome = None;
+            },
+        ),
+        (
+            "Keyboard shortcuts",
+            "Every shortcut in one searchable list",
+            |s, _| {
+                crate::commands::open(s);
+                s.welcome = None;
+            },
+        ),
+        (
+            "Documentation",
+            "Guides included with the application",
+            |s, _| {
+                crate::dock::help(s);
+                s.welcome = None;
+            },
+        ),
+    ];
+    for (i, (name, blurb, action)) in learn_items.iter().enumerate() {
+        let action = *action;
+        let card = el()
+            .key(card_key("welcome-learn", i))
+            .role("button")
+            .label(*name)
+            .size(col_w, 40. * u)
+            .radius(6. * u)
+            .fill(p.panel)
+            .hover_fill(p.bg)
+            .on_press(move |s: &mut Studio, tx: &mut Tx| action(s, tx))
+            .child(p.label(*name, 14., 600., p.ink).absolute(12. * u, 4. * u))
+            .child(p.label(*blurb, 11., 450., p.dim).absolute(12. * u, 22. * u));
+        root = root.child(card.absolute(learn_x, strip_y + 22. * u + 46. * u * i as f32));
+    }
+
+    // A session notice — for example the new-project refusal when the
+    // project home cannot be created — must stay visible on the welcome
+    // screen too: the studio footer that ordinarily carries it is not
+    // rendered here, and an invisible refusal reads as a dead button.
+    // The slot is reserved, measured and bounded: the band between the
+    // header block (Enter Studio bottoms out at 94u) and the column headers
+    // (at 128u) is free across the full width at every window size, unlike
+    // the footer strip where the LEARN cards end a few points above it.
+    // The text elides against the actual window width — OneDrive-redirected
+    // project homes and the longer audio warnings run long — keeping the
+    // reason and the retry guidance readable rather than clipping mid-glyph
+    // off the window edge.
+    if !s.notice.is_empty() {
+        let band_w = w - margin * 2.;
+        let budget = ((band_w - 16. * u) / (12. * 0.62 * u)).max(12.) as usize;
+        let (line1, line2) = wrap_notice(&s.notice, budget);
+        let band = el()
+            .key("welcome-notice")
+            .size(band_w, 31. * u)
+            .radius(5. * u)
+            .fill(p.panel)
+            .child(
+                p.label(line1, 12., 600., p.accent)
+                    .absolute(10. * u, 2.5 * u),
+            );
+        let band = if let Some(second) = line2 {
+            band.child(
+                p.label(second, 12., 600., p.accent)
+                    .absolute(10. * u, 15.5 * u),
+            )
+        } else {
+            band
+        };
+        root = root.child(band.absolute(margin, notice_band_top(u)));
+    }
+    // Footer: startup behavior + audio status.
+    let foot_y = h - 84. * u;
+    let behavior = s.layout.startup;
+    root = root.child(
+        p.label(
+            format!("Startup: {} — click to change", behavior.name()),
+            13.,
+            550.,
+            p.dim,
+        )
+        .absolute(margin, foot_y + 8. * u),
+    );
+    root = root.child(
+        p.control(
+            "welcome-startup-next",
+            behavior.name(),
+            200. * u,
+            false,
+            |s| {
+                s.layout.startup = s.layout.startup.next();
+                s.layout.mark();
+            },
+        )
+        .absolute(margin, foot_y + 28. * u),
+    );
+
+    let audio = if s.null {
+        "No audio device — playback is silent"
+    } else {
+        "Audio device ready"
+    };
+    root = root.child(
+        p.label(audio, 13., 550., if s.null { p.accent } else { p.dim })
+            .absolute(recent_x, foot_y + 8. * u),
+    );
+    root = root.child(
+        p.control(
+            "welcome-audio-settings",
+            "Audio settings…",
+            200. * u,
+            false,
+            |s| {
+                s.welcome = None;
+                s.switch(crate::session::Page::Settings);
+            },
+        )
+        .absolute(recent_x, foot_y + 28. * u),
+    );
     // Recovery surface: a deliberate bounded modal painted above all ordinary
     // Welcome content — never in-flow, so the notice band, columns and bottom
     // strip keep their fixed positions and none of them can ever collide with
@@ -811,186 +978,23 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
         }
         dialog = dialog.child(body.absolute(pad, content_top));
 
-        // The modal layer: full-viewport dimmed backdrop with the bounded
-        // surface centered inside it, painted after — therefore above —
-        // every ordinary Welcome control.
+        // The modal layer: full-viewport dimmed backdrop painted after —
+        // therefore above — every ordinary Welcome control, with the bounded
+        // surface explicitly centered inside it. Absolute placement rather
+        // than measured centering: the dialog's children are all absolutely
+        // positioned, so its intrinsic measurement is meaningless and
+        // measurement-based centering would push it off-centre.
+        let modal_x = ((w - modal_w) / 2.).max(0.);
+        let modal_y = ((h - modal_h) / 2.).max(0.);
         root = root.child(
             el().key("welcome-recovery-overlay")
                 .absolute(0., 0.)
                 .size(w, h)
-                .center()
                 .fill(p.bg.alpha(0.72))
-                .child(dialog),
+                .child(dialog.absolute(modal_x, modal_y)),
         );
     }
 
-    // Bottom strip: demos, learn, setup.
-    root = root.child(
-        el().size(w - margin * 2., 1.)
-            .fill(p.dim.alpha(0.4))
-            .absolute(margin, strip_y - 18. * u),
-    );
-
-    let demos = demo_projects();
-    root = root.child(
-        p.label("EXPLORE DEMOS", 12., 700., p.dim)
-            .absolute(margin, strip_y),
-    );
-    for (i, (name, path, blurb)) in demos.iter().enumerate() {
-        let path = path.clone();
-        let card = el()
-            .key(card_key("welcome-demo", i))
-            .role("button")
-            .label(format!("Open demo project {name}"))
-            .size(col_w, 54. * u)
-            .radius(6. * u)
-            .fill(p.panel)
-            .hover_fill(p.bg)
-            .on_press(move |s: &mut Studio, tx: &mut Tx| {
-                if path.is_file() {
-                    s.request(Transition::Open(path.clone()), tx);
-                }
-            })
-            .child(
-                p.label(name.clone(), 15., 650., p.accent)
-                    .absolute(12. * u, 8. * u),
-            )
-            .child(p.label(*blurb, 12., 450., p.dim).absolute(12. * u, 30. * u));
-        root = root.child(card.absolute(margin, strip_y + 22. * u + 60. * u * i as f32));
-    }
-
-    // LEARN column.
-    let learn_x = recent_x;
-    root = root.child(
-        p.label("LEARN", 12., 700., p.dim)
-            .absolute(learn_x, strip_y),
-    );
-    type LearnItem = (&'static str, &'static str, fn(&mut Studio, &mut Tx));
-    let learn_items: [LearnItem; 3] = [
-        (
-            "Quick tour",
-            "A two-minute guided look at the essentials",
-            |s, _| {
-                s.tour = Some(crate::tour::State::new());
-                s.welcome = None;
-            },
-        ),
-        (
-            "Keyboard shortcuts",
-            "Every shortcut in one searchable list",
-            |s, _| {
-                crate::commands::open(s);
-                s.welcome = None;
-            },
-        ),
-        (
-            "Documentation",
-            "Guides included with the application",
-            |s, _| {
-                crate::dock::help(s);
-                s.welcome = None;
-            },
-        ),
-    ];
-    for (i, (name, blurb, action)) in learn_items.iter().enumerate() {
-        let action = *action;
-        let card = el()
-            .key(card_key("welcome-learn", i))
-            .role("button")
-            .label(*name)
-            .size(col_w, 40. * u)
-            .radius(6. * u)
-            .fill(p.panel)
-            .hover_fill(p.bg)
-            .on_press(move |s: &mut Studio, tx: &mut Tx| action(s, tx))
-            .child(p.label(*name, 14., 600., p.ink).absolute(12. * u, 4. * u))
-            .child(p.label(*blurb, 11., 450., p.dim).absolute(12. * u, 22. * u));
-        root = root.child(card.absolute(learn_x, strip_y + 22. * u + 46. * u * i as f32));
-    }
-
-    // A session notice — for example the new-project refusal when the
-    // project home cannot be created — must stay visible on the welcome
-    // screen too: the studio footer that ordinarily carries it is not
-    // rendered here, and an invisible refusal reads as a dead button.
-    // The slot is reserved, measured and bounded: the band between the
-    // header block (Enter Studio bottoms out at 94u) and the column headers
-    // (at 128u) is free across the full width at every window size, unlike
-    // the footer strip where the LEARN cards end a few points above it.
-    // The text elides against the actual window width — OneDrive-redirected
-    // project homes and the longer audio warnings run long — keeping the
-    // reason and the retry guidance readable rather than clipping mid-glyph
-    // off the window edge.
-    if !s.notice.is_empty() {
-        let band_w = w - margin * 2.;
-        let budget = ((band_w - 16. * u) / (12. * 0.62 * u)).max(12.) as usize;
-        let (line1, line2) = wrap_notice(&s.notice, budget);
-        let band = el()
-            .key("welcome-notice")
-            .size(band_w, 31. * u)
-            .radius(5. * u)
-            .fill(p.panel)
-            .child(
-                p.label(line1, 12., 600., p.accent)
-                    .absolute(10. * u, 2.5 * u),
-            );
-        let band = if let Some(second) = line2 {
-            band.child(
-                p.label(second, 12., 600., p.accent)
-                    .absolute(10. * u, 15.5 * u),
-            )
-        } else {
-            band
-        };
-        root = root.child(band.absolute(margin, notice_band_top(u)));
-    }
-    // Footer: startup behavior + audio status.
-    let foot_y = h - 84. * u;
-    let behavior = s.layout.startup;
-    root = root.child(
-        p.label(
-            format!("Startup: {} — click to change", behavior.name()),
-            13.,
-            550.,
-            p.dim,
-        )
-        .absolute(margin, foot_y + 8. * u),
-    );
-    root = root.child(
-        p.control(
-            "welcome-startup-next",
-            behavior.name(),
-            200. * u,
-            false,
-            |s| {
-                s.layout.startup = s.layout.startup.next();
-                s.layout.mark();
-            },
-        )
-        .absolute(margin, foot_y + 28. * u),
-    );
-
-    let audio = if s.null {
-        "No audio device — playback is silent"
-    } else {
-        "Audio device ready"
-    };
-    root = root.child(
-        p.label(audio, 13., 550., if s.null { p.accent } else { p.dim })
-            .absolute(recent_x, foot_y + 8. * u),
-    );
-    root = root.child(
-        p.control(
-            "welcome-audio-settings",
-            "Audio settings…",
-            200. * u,
-            false,
-            |s| {
-                s.welcome = None;
-                s.switch(crate::session::Page::Settings);
-            },
-        )
-        .absolute(recent_x, foot_y + 28. * u),
-    );
     root
 }
 
@@ -1799,9 +1803,9 @@ mod tests {
         let (root, _projects, mut rt) = offers_runtime(
             "modal-hardest",
             &["Alpha", "Beta", "Gamma", "Delta"],
-            (1024., 426.6667),
+            (682.6667, 426.6667),
         )?;
-        let (_mw, modal_h) = recovery_layout(4, true, 1024., 426.6667, 1.0);
+        let (_mw, modal_h) = recovery_layout(4, true, 682.6667, 426.6667, 1.0);
         rt.find("welcome-recovery").expect("modal present");
         assert!(
             !rt.state.notice.is_empty(),
@@ -1861,7 +1865,7 @@ mod tests {
         // fully visible and clickable without scrolling at every matrix
         // geometry — proven at the tightest one. Dismiss clickable too.
         let (root, _projects, mut rt) =
-            offers_runtime("modal-single", &["Alpha"], (1024., 426.6667))?;
+            offers_runtime("modal-single", &["Alpha"], (682.6667, 426.6667))?;
         rt.find("welcome-recovery").expect("modal present");
         rt.click("welcome-recover-open");
         rt.frame(0.2);
@@ -1872,7 +1876,8 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(root);
         // And the dismiss path at the same geometry, in a fresh session.
-        let (root2, _p2, mut rt) = offers_runtime("modal-single-2", &["Alpha"], (1024., 426.6667))?;
+        let (root2, _p2, mut rt) =
+            offers_runtime("modal-single-2", &["Alpha"], (682.6667, 426.6667))?;
         rt.click("welcome-recovery-dismiss");
         rt.frame(0.016);
         assert!(
