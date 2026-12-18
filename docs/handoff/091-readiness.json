@@ -3,7 +3,7 @@
   "release": {
     "version": "0.9.1",
     "status": "in_progress",
-    "generated_utc": "2026-12-18T11:27:57Z",
+    "generated_utc": "2026-12-18T11:38:51Z",
     "baseline_version": "0.9.0",
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "candidate_source_revision": null,
@@ -3456,19 +3456,19 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
           },
           {
-            "label": "independent automated Linux reproducible package preflight at d0939bcb",
+            "label": "independent automated Linux reproducible package preflight at 47aba429",
             "type": "local",
-            "path": "docs/evidence/forge-preflight-automation-d0939bcb.json"
+            "path": "docs/evidence/forge-preflight-automation-47aba429.json"
           },
           {
-            "label": "standalone Forge package/matrix validation of the exact sender artifact at d0939bcb",
+            "label": "standalone Forge package/matrix validation of the exact sender artifact at 47aba429",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-d0939bcb-automated.json"
+            "path": "docs/evidence/forge-package-check-47aba429-automated.json"
           },
           {
-            "label": "independent ELF ABI, moduleinfo, negative-fixture and exact-external-module evidence at d0939bcb; automatable-program contract not accepted",
+            "label": "independent ELF ABI, moduleinfo, negative-fixture, Interface-tree and exact-external-module evidence at 47aba429; automatable-program contract not accepted",
             "type": "local",
-            "path": "docs/evidence/forge-abi-validation-d0939bcb.json"
+            "path": "docs/evidence/forge-abi-validation-47aba429.json"
           },
           {
             "label": "repeatable Forge reproducible package preflight automation",
@@ -3502,12 +3502,12 @@
         "gate_type": "recommendation",
         "status": "pending",
         "owner": "Kyle Durepos",
-        "notes": "Exact d0939bcb packaging/ABI evidence is recorded, but kCanAutomate exposure is not accepted as a contract because offline exports may render initial audio before the worker prepares the replacement.",
+        "notes": "Exact 47aba429 packaging/ABI/Interface evidence is recorded, but kCanAutomate exposure is not accepted as a contract because offline exports may render initial audio before the worker prepares the replacement.",
         "evidence": [
           {
-            "label": "independent exact d0939bcb ABI evidence records contract acceptance as pending",
+            "label": "independent exact 47aba429 ABI evidence records contract acceptance as pending",
             "type": "local",
-            "path": "docs/evidence/forge-abi-validation-d0939bcb.json"
+            "path": "docs/evidence/forge-abi-validation-47aba429.json"
           },
           {
             "label": "plugin implementation and coordination evidence requiring design decision",
@@ -3534,7 +3534,7 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "native Windows MSVC native-view pass at superseded pin 52c21a12; exact d0939bcb Windows validation remains pending",
+            "label": "native Windows MSVC native-view pass at superseded pin 52c21a12; exact 47aba429 Windows validation remains pending",
             "type": "reported",
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7831571220"
           }
@@ -3558,9 +3558,9 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "plugin Linux canonical moduleinfo packaging and exact-external-module evidence at d0939bcb; design acceptance pending Kyle",
+            "label": "plugin Linux canonical moduleinfo packaging, Interface-tree and exact-external-module evidence at 47aba429; design acceptance pending Kyle",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7838519317"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7838980009"
           }
         ]
       },
@@ -3582,9 +3582,9 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/fb6638705d4abb16f6aa50668c73f6fef87a1f18/docs/forge-plugin-integration.md"
           },
           {
-            "label": "plugin Linux canonical moduleinfo packaging and exact-external-module evidence at d0939bcb; design acceptance pending Kyle",
+            "label": "plugin Linux canonical moduleinfo packaging, Interface-tree and exact-external-module evidence at 47aba429; design acceptance pending Kyle",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7838519317"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7838980009"
           }
         ]
       },
@@ -3601,19 +3601,19 @@
             "url": "https://github.com/mojomast/rizzdaw/blob/task/forge-plugin/docs/forge-plugin-integration.md"
           },
           {
-            "label": "independent automated Linux reproducible package preflight at d0939bcb",
+            "label": "independent automated Linux reproducible package preflight at 47aba429",
             "type": "local",
-            "path": "docs/evidence/forge-preflight-automation-d0939bcb.json"
+            "path": "docs/evidence/forge-preflight-automation-47aba429.json"
           },
           {
-            "label": "standalone Forge package/matrix validation of the exact sender artifact at d0939bcb",
+            "label": "standalone Forge package/matrix validation of the exact sender artifact at 47aba429",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-d0939bcb-automated.json"
+            "path": "docs/evidence/forge-package-check-47aba429-automated.json"
           },
           {
-            "label": "independent ELF ABI, moduleinfo, negative-fixture and exact-external-module evidence at d0939bcb; automatable-program contract not accepted",
+            "label": "independent ELF ABI, moduleinfo, negative-fixture, Interface-tree and exact-external-module evidence at 47aba429; automatable-program contract not accepted",
             "type": "local",
-            "path": "docs/evidence/forge-abi-validation-d0939bcb.json"
+            "path": "docs/evidence/forge-abi-validation-47aba429.json"
           }
         ]
       },
@@ -3640,9 +3640,9 @@
             "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7830877589"
           },
           {
-            "label": "plugin Linux canonical moduleinfo packaging and exact-external-module evidence at d0939bcb; design acceptance pending Kyle",
+            "label": "plugin Linux canonical moduleinfo packaging, Interface-tree and exact-external-module evidence at 47aba429; design acceptance pending Kyle",
             "type": "reported",
-            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7838519317"
+            "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7838980009"
           }
         ]
       },
@@ -3654,19 +3654,19 @@
         "owner": "Windows integrator",
         "evidence": [
           {
-            "label": "independent automated Linux reproducible package preflight at d0939bcb",
+            "label": "independent automated Linux reproducible package preflight at 47aba429",
             "type": "local",
-            "path": "docs/evidence/forge-preflight-automation-d0939bcb.json"
+            "path": "docs/evidence/forge-preflight-automation-47aba429.json"
           },
           {
-            "label": "standalone Forge package/matrix validation of the exact sender artifact at d0939bcb",
+            "label": "standalone Forge package/matrix validation of the exact sender artifact at 47aba429",
             "type": "local",
-            "path": "docs/evidence/forge-package-check-d0939bcb-automated.json"
+            "path": "docs/evidence/forge-package-check-47aba429-automated.json"
           },
           {
-            "label": "independent ELF ABI, moduleinfo, negative-fixture and exact-external-module evidence at d0939bcb; automatable-program contract not accepted",
+            "label": "independent ELF ABI, moduleinfo, negative-fixture, Interface-tree and exact-external-module evidence at 47aba429; automatable-program contract not accepted",
             "type": "local",
-            "path": "docs/evidence/forge-abi-validation-d0939bcb.json"
+            "path": "docs/evidence/forge-abi-validation-47aba429.json"
           },
           {
             "label": "repeatable Forge reproducible package preflight automation",
