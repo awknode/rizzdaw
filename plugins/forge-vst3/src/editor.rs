@@ -1225,11 +1225,42 @@ impl EditorView {
         const XK_RETURN: u32 = 0xff0d;
         const XK_ESCAPE: u32 = 0xff1b;
         const XK_DELETE: u32 = 0xffff;
+        const XK_CONTROL_L: u32 = 0xffe3;
+        const XK_CONTROL_R: u32 = 0xffe4;
+        const XK_META_L: u32 = 0xffe7;
+        const XK_META_R: u32 = 0xffe8;
+        const XK_ALT_L: u32 = 0xffe9;
+        const XK_ALT_R: u32 = 0xffea;
+        const XK_SUPER_L: u32 = 0xffeb;
+        const XK_SUPER_R: u32 = 0xffec;
         const XK_LEFT: u32 = 0xff51;
         const XK_UP: u32 = 0xff52;
         const XK_RIGHT: u32 = 0xff53;
         const XK_DOWN: u32 = 0xff54;
         const XK_KP_ENTER: u32 = 0xff8d;
+        if matches!(
+            keysym,
+            XK_CONTROL_L
+                | XK_CONTROL_R
+                | XK_META_L
+                | XK_META_R
+                | XK_ALT_L
+                | XK_ALT_R
+                | XK_SUPER_L
+                | XK_SUPER_R
+        ) {
+            let release_focus = {
+                let mut view_state = self.state.lock().unwrap();
+                let release_focus = view_state.browser_search_focused;
+                view_state.browser_search_focused = false;
+                release_focus
+            };
+            if release_focus {
+                self.refresh_visual();
+                self.sync_browser_keyboard_focus();
+            }
+            return release_focus;
+        }
         let key_code = match keysym {
             XK_BACKSPACE => VirtualKeyCodes_::KEY_BACK as int16,
             XK_RETURN => VirtualKeyCodes_::KEY_RETURN as int16,
@@ -1561,6 +1592,11 @@ impl EditorView {
             state.browser.matching_indices(factory_library()).len(),
             state.browser_row_hits.len(),
         )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_browser_search_focused(&self) -> bool {
+        self.state.lock().unwrap().browser_search_focused
     }
 
     #[cfg(test)]

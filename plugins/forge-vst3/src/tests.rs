@@ -1761,6 +1761,18 @@ fn editor_native_factory_browser_selects_rows_and_tracks_modified_state() {
 
         let (_, search, _) = view.test_browser_geometry();
         click(search);
+        assert!(view.test_browser_search_focused());
+        view.handle_native_event(native_view::NativeInputEvent::KeyPress {
+            keysym: 0xffe3,
+            text: 0,
+            state: 0,
+        });
+        assert!(
+            !view.test_browser_search_focused(),
+            "a host-reserved modifier must return keyboard focus before its shortcut key"
+        );
+        click(search);
+        assert!(view.test_browser_search_focused());
         for character in "rain chain".chars() {
             assert!(character.is_ascii());
             view.handle_native_event(native_view::NativeInputEvent::KeyPress {
