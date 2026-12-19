@@ -25,6 +25,116 @@ fn render(player: &mut OfflineRenderer) {
 }
 
 #[test]
+fn x10_virtual_rack_owners_carry_bypass_and_removal() {
+    use rizz_core::{Clip, ClipId, Db, MediaId, MediaRef, Passthrough, Ticks, document::Blake3Hex};
+    use rizz_engine::mix::{MusicRack, RackControl, RackStage};
+    use serde_json::json;
+
+    let asset = MediaId::new();
+    let reference = MediaRef::new(
+        asset,
+        "voice.wav",
+        Blake3Hex::new("0".repeat(64)).unwrap(),
+        2,
+        48000,
+        96000,
+    )
+    .unwrap();
+    let voice = |range| {
+        let mut rack = crate::session::rack::factory::example(3);
+        let control = |value| RackControl {
+            value,
+            mapping: None,
+        };
+        rack.chains[0].stages.push(RackStage {
+            kind: K::Gate,
+            enabled: true,
+            params: [
+                ("range_db".into(), control(range)),
+                ("threshold_db".into(), control(0.)),
+            ]
+            .into(),
+        });
+        let pattern = json!({"org.rizzdaw.pattern":{"instrument":"synth","version":1,"midi":{
+            "version":1,"root":0,"bars":1,"step":240,"scale":"Major","tone":"Silk",
+            "notes":[{"key":60,"velocity":100,"start":0,"duration":480}]
+        }}});
+        let clip = Clip::new(ClipId::new(), asset, Ticks::ZERO, Ticks(3840))
+            .unwrap()
+            .with_gain_db(Db::new(-24.).unwrap())
+            .unwrap()
+            .with_passthrough(Passthrough::from_json(pattern.to_string()));
+        Track::new(TrackId::new(), "Voice", Rgb::new(2, 3, 4))
+            .with_clip(clip.into())
+            .with_passthrough(Passthrough::from_json(
+                json!({(MusicRack::KEY):rack}).to_string(),
+            ))
+    };
+    let (a, b) = (voice(11.), voice(27.));
+    let doc = master(vec![])
+        .with_media(reference.into())
+        .with_tracks(vec![a.clone().into(), b.clone().into()]);
+    let cfg = EngineConfig::new(48000, 512);
+    let media = media();
+    let f = Factory::default();
+    let first = Arc::new(compile(&doc, &media, &f, &NoPlugins, cfg).unwrap());
+    let mut live = f.bind(&doc, &first, None, &Readings::default());
+    let mut player = OfflineRenderer::new(first.clone(), 512).unwrap();
+    let native = compile(&doc, &media, &DspProcessorFactory, &NoPlugins, cfg).unwrap();
+    let expected = OfflineRenderer::new(Arc::new(native), 512)
+        .unwrap()
+        .render(2048);
+    let (mut l, mut r) = ([0.; 2048], [0.; 2048]);
+    assert_no_alloc(|| player.render_into(&mut l, &mut r));
+    assert!(l.iter().any(|s| s.abs() > 1e-6));
+    assert_eq!((l.to_vec(), r.to_vec()), expected);
+
+    let poll = |live: &mut Readings, doc: &Document| {
+        assert!(live.poll_dynamics(doc, true).is_empty());
+        live.rack_changes().collect::<HashMap<_, _>>()
+    };
+    let initial = poll(&mut live, &doc);
+    assert_eq!(initial.len(), 2);
+    assert!((initial[&a.id()] + 11.).abs() < 0.1);
+    assert!((initial[&b.id()] + 27.).abs() < 0.1);
+
+    let mut previous = first;
+    let mut rack = MusicRack::read(&a).unwrap().unwrap();
+    for edit in [
+        "stage bypass",
+        "restore",
+        "rack bypass",
+        "restore",
+        "remove",
+    ] {
+        rack.bypass = edit == "rack bypass";
+        rack.chains[0].stages[0].enabled = edit != "stage bypass";
+        let meta = if edit == "remove" {
+            Passthrough::default()
+        } else {
+            Passthrough::from_json(json!({(MusicRack::KEY):rack}).to_string())
+        };
+        let changed = doc.clone().with_tracks(vec![
+            b.clone().into(),
+            a.clone().with_passthrough(meta).into(),
+        ]);
+        // Even a publication from the outgoing graph must not leak through.
+        render(&mut player);
+        assert!(!poll(&mut live, &changed).contains_key(&a.id()));
+        let f = Factory::default();
+        let next = Arc::new(recompile(&changed, &media, &f, &NoPlugins, cfg, &previous).unwrap());
+        live = f.bind(&changed, &next, Some(&previous), &live);
+        assert!(poll(&mut live, &changed).is_empty());
+        player.handle_mut().submit_plan(next.clone()).unwrap();
+        render(&mut player);
+        let values = poll(&mut live, &changed);
+        assert!((values[&b.id()] + 27.).abs() < 0.1, "{edit}");
+        assert_eq!(values.contains_key(&a.id()), edit == "restore", "{edit}");
+        previous = next;
+    }
+}
+
+#[test]
 fn x10_track_master_selection_and_independent_squash_notifications() {
     let [gate, squash, mb] = std::array::from_fn(|_| DeviceId::new());
     let track = Track::new(TrackId::new(), "Drums", Rgb::new(40, 100, 180)).with_devices(vec![

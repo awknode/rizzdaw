@@ -222,6 +222,20 @@ impl super::RizzUi {
         self.docks.dynamics_readings.clear();
         self.docks.dynamics_readings.extend(readings);
     }
+    /// Parallel rack stages have no saved device card. Keep the largest cut
+    /// per visible owner, independently of its ordinary inserts.
+    pub fn project_rack_readings(
+        &mut self,
+        readings: impl IntoIterator<Item = (rizz_core::TrackId, f32)>,
+    ) {
+        self.docks.rack_readings.clear();
+        for (owner, change) in readings {
+            if change.is_finite() {
+                let db = self.docks.rack_readings.entry(owner).or_default();
+                *db = db.min(change);
+            }
+        }
+    }
     pub fn take_dock_actions(&mut self) -> Vec<DockAction> {
         std::mem::take(&mut self.docks.actions)
     }
@@ -394,6 +408,7 @@ pub struct DockState {
     live: Option<DockInput>,
     compressor_readings: std::collections::HashMap<DeviceId, CompressorLiveData>,
     dynamics_readings: std::collections::HashMap<DeviceId, f32>,
+    rack_readings: std::collections::HashMap<rizz_core::TrackId, f32>,
     pub(super) actions: Vec<DockAction>,
     pub(super) mixer_window: MixerWindowState,
 }
@@ -1029,6 +1044,60 @@ fn meter_data(m: MeterReading) -> StereoMeterData {
     }
 }
 
+fn update_reductions(state: &mut DockState, doc: &crate::model::DocView) {
+    state.mixer_view.reduction.clear();
+    for (channel, devices) in doc
+        .tracks
+        .iter()
+        .map(|t| (Some(t.id), &t.devices))
+        .chain([(None, &doc.master_devices)])
+    {
+        let max = devices
+            .iter()
+            .filter(|d| d.enabled)
+            .filter_map(|d| state.compressor_readings.get(&d.id))
+            .map(|r| r.gain_reduction_db)
+            .filter(|v| v.is_finite() && *v >= 0.)
+            .reduce(f32::max);
+        if let Some(db) = max {
+            state.mixer_view.reduction.insert(channel, db);
+        }
+        if let Some(&change) = channel.and_then(|owner| state.rack_readings.get(&owner)) {
+            state.mixer_view.include_gain_change(channel, true, change);
+        }
+        for d in devices {
+            if let Some(&change) = state.dynamics_readings.get(&d.id) {
+                state
+                    .mixer_view
+                    .include_gain_change(channel, d.enabled, change);
+            }
+        }
+    }
+}
+
+#[test]
+fn x10_rack_reductions_follow_visible_owners_without_insert_cards() {
+    let mut shell = super::RizzUi::new(&egui::Context::default());
+    let mut doc = crate::model::MockModel::demo(2).doc().clone();
+    let a = doc.tracks[0].id;
+    let b = doc.tracks[1].id;
+    doc.tracks[0].devices.clear();
+    shell.project_rack_readings([(a, -13.), (a, 4.), (a, -2.), (b, -5.), (b, f32::NAN)]);
+    update_reductions(&mut shell.docks, &doc);
+    assert_eq!(shell.docks.mixer_view.reduction[&Some(a)], 13.);
+    assert_eq!(shell.docks.mixer_view.reduction[&Some(b)], 5.);
+    assert_eq!(shell.docks.mixer_view.reduction.len(), 2);
+    shell.project_dynamics_readings([(doc.tracks[1].devices[2].id, -9.)]);
+    update_reductions(&mut shell.docks, &doc);
+    assert_eq!(shell.docks.mixer_view.reduction[&Some(b)], 9.);
+    doc.tracks[1].devices[2].enabled = false;
+    update_reductions(&mut shell.docks, &doc);
+    assert_eq!(shell.docks.mixer_view.reduction[&Some(b)], 5.);
+    shell.project_rack_readings([]);
+    update_reductions(&mut shell.docks, &doc);
+    assert!(shell.docks.mixer_view.reduction.is_empty());
+}
+
 fn mixer_panel(ui: &mut Ui, state: &mut DockState, model: &dyn UiModel, intents: &mut Intents) {
     let doc = model.doc();
     let selected = model.selection().track.or_else(|| {
@@ -1061,31 +1130,7 @@ fn mixer_panel(ui: &mut Ui, state: &mut DockState, model: &dyn UiModel, intents:
         },
     };
 
-    state.mixer_view.reduction.clear();
-    for (channel, devices) in doc
-        .tracks
-        .iter()
-        .map(|t| (Some(t.id), &t.devices))
-        .chain([(None, &doc.master_devices)])
-    {
-        let max = devices
-            .iter()
-            .filter(|d| d.enabled)
-            .filter_map(|d| state.compressor_readings.get(&d.id))
-            .map(|r| r.gain_reduction_db)
-            .filter(|v| v.is_finite() && *v >= 0.)
-            .reduce(f32::max);
-        if let Some(db) = max {
-            state.mixer_view.reduction.insert(channel, db);
-        }
-        for d in devices {
-            if let Some(&change) = state.dynamics_readings.get(&d.id) {
-                state
-                    .mixer_view
-                    .include_gain_change(channel, d.enabled, change);
-            }
-        }
-    }
+    update_reductions(state, doc);
     let actions = if crate::vm::mixer::layout::Layout::enabled(
         state.mixer_window.detached,
         ui.available_width(),

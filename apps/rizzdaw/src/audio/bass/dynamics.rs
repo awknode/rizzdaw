@@ -19,6 +19,9 @@ enum Source {
 
 pub(super) struct Gain {
     pub(super) kind: K,
+    // Rebound from the new plan even on carry. The immutable metadata guards
+    // against a bypass/removal while an older graph is still playing.
+    pub(super) rack: Option<(TrackId, rizz_core::Passthrough, bool)>,
     source: Source,
     published: Arc<AtomicU64>,
     seen: u64,
@@ -31,6 +34,7 @@ impl Gain {
     pub(super) fn carried(&self) -> Self {
         Self {
             kind: self.kind,
+            rack: None,
             source: self.source.clone(),
             published: self.published.clone(),
             seen: self.published.load(Ordering::Acquire),
@@ -76,6 +80,13 @@ impl Readings {
         self.dynamics_at(doc, playing, Instant::now())
     }
 
+    /// Virtual stages from the same poll, keyed by their visible strip.
+    pub(crate) fn rack_changes(&self) -> impl Iterator<Item = (TrackId, f32)> + '_ {
+        self.gains
+            .values()
+            .filter_map(|g| Some((g.rack.as_ref()?.0, g.latest?.1)))
+    }
+
     fn dynamics_at(&mut self, doc: &Document, playing: bool, now: Instant) -> Vec<(DeviceId, f32)> {
         if playing {
             for slot in doc
@@ -93,6 +104,19 @@ impl Readings {
         self.gains
             .iter_mut()
             .filter_map(|(&id, g)| {
+                if let Some((owner, snapshot, active)) = &g.rack {
+                    if playing
+                        && *active
+                        && doc.track(*owner).is_some_and(|track| {
+                            !track.clips().is_empty() && track.passthrough() == snapshot
+                        })
+                    {
+                        let _ = g.sample(now);
+                    } else {
+                        g.discard();
+                    }
+                    return None;
+                }
                 if std::mem::take(&mut g.enabled) {
                     g.sample(now).map(|value| (id, value))
                 } else {
@@ -137,6 +161,7 @@ impl Factory {
             id,
             Gain {
                 kind,
+                rack: None,
                 source,
                 published: published.clone(),
                 seen: 0,

@@ -151,22 +151,32 @@ impl Factory {
             .tracks()
             .iter()
             .flat_map(|t| t.devices())
-            .chain(doc.master().devices());
-        for slot in slots {
-            let DeviceKind::Builtin(kind) = slot.kind() else {
-                continue;
-            };
-            let id = slot.id();
-            if plan.device_available(id) != Some(true)
-                || previous.is_none_or(|p| p.device_available(id) != Some(true))
+            .chain(doc.master().devices())
+            .filter_map(|slot| match slot.kind() {
+                DeviceKind::Builtin(kind) => Some((slot.id(), *kind, None)),
+                _ => None,
+            });
+        let stages = doc.tracks().iter().flat_map(|track| {
+            plan.rack_stage_devices(doc, track.id())
+                .map(move |(id, kind, active)| (id, kind, Some((track, active))))
+        });
+        for (id, kind, stage) in slots.chain(stages) {
+            if plan.device_available(id) == Some(true)
+                && previous.is_some_and(|p| p.device_available(id) == Some(true))
             {
-                continue;
+                if stage.is_none()
+                    && let Some(t) = old.taps.get(&id).filter(|t| t.kind() == kind)
+                {
+                    taps.entry(id).or_insert_with(|| t.clone());
+                }
+                if let Some(g) = old.gains.get(&id).filter(|g| g.kind == kind) {
+                    gains.entry(id).or_insert_with(|| g.carried());
+                }
             }
-            if let Some(t) = old.taps.get(&id).filter(|t| t.kind() == *kind) {
-                taps.entry(id).or_insert_with(|| t.clone());
-            }
-            if let Some(g) = old.gains.get(&id).filter(|g| g.kind == *kind) {
-                gains.entry(id).or_insert_with(|| g.carried());
+            if let Some((track, active)) = stage
+                && let Some(g) = gains.get_mut(&id)
+            {
+                g.rack = Some((track.id(), track.passthrough().clone(), active));
             }
         }
         Readings {

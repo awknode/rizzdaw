@@ -422,6 +422,7 @@ impl RizzApp {
             status.playing && !status.fault_reset && audio.plan.is_some() && !audio.rebuild;
         self.shell
             .project_dynamics_readings(audio.bass.poll_dynamics(&document, playing));
+        self.shell.project_rack_readings(audio.bass.rack_changes());
         self.shell
             .project_bass_readings(audio.bass.poll(&input.chain.devices, playing));
         self.shell.project_docks(input);

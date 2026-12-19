@@ -242,6 +242,40 @@ fn virtual_id(owner: u128, lane: usize, slot: usize) -> u128 {
         ^ slot as u128
 }
 
+impl RenderPlan {
+    /// Control-side meter binding for the original document used to compile
+    /// this plan. Include bypassed stages so their readers can follow a carried
+    /// processor, but report them and muted lanes as inactive.
+    pub fn rack_stage_devices<'a>(
+        &'a self,
+        doc: &'a Document,
+        owner: TrackId,
+    ) -> impl Iterator<Item = (DeviceId, BuiltinKind, bool)> + 'a {
+        let group = self.find_track(owner).filter(|&i| self.tracks[i].is_bus);
+        group
+            .into_iter()
+            .flat_map(move |i| {
+                // A generated ID alone is not provenance. Require an actual
+                // predecessor of this group absent from the unexpanded document.
+                self.nodes()[i].deps.iter().filter_map(move |&j| {
+                    let lane = self.tracks.get(j)?;
+                    let id = owner.as_uuid().as_u128();
+                    ((0..4).any(|n| lane.id == TrackId::from_u128(virtual_id(id, n, 0)))
+                        && doc.track(lane.id).is_none())
+                    .then_some(lane)
+                })
+            })
+            .flat_map(|lane| {
+                lane.devices.iter().filter_map(move |d| match &d.sig {
+                    plan::DeviceSig::Builtin(kind) if d.has_instance => {
+                        Some((d.id, *kind, lane.audible && d.enabled))
+                    }
+                    _ => None,
+                })
+            })
+    }
+}
+
 /// Compiler-only provenance. Never infer an owner from a track name, saved
 /// extension or a document ID that happens to match a generated lane ID.
 pub(crate) type Layers = BTreeMap<TrackId, (TrackId, RackChain)>;
