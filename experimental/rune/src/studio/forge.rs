@@ -82,6 +82,12 @@ pub(super) fn editing(s: &Studio) -> bool {
     s.forge.editor.is_some()
 }
 
+pub(super) fn stop_audition(s: &mut Studio) {
+    if let Some(editor) = &mut s.forge.editor {
+        editor.audition.set_enabled(false);
+    }
+}
+
 pub(super) fn pending(s: &Studio) -> bool {
     s.song.ctl.forge_edit_active() || s.forge.editor.as_ref().is_some_and(editor::Editor::dirty)
 }

@@ -51,6 +51,38 @@ fn view_menu(rt: &mut Runtime<Studio>, key: &str) {
 }
 
 #[test]
+fn one_stop_press_rewinds_with_or_without_a_menu() -> anyhow::Result<()> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+    let mut rt = Runtime::new(
+        Studio::new(Score::load(&path, true)?),
+        view,
+        (1920., 1080.),
+        Env::new(true, 1.),
+    );
+    rt.poll = Some(poll);
+    rt.frame(0.);
+    rt.settle_all();
+    for menu in [false, true] {
+        rt.click("play");
+        await_audio(&mut rt, |s| s.playing && s.position > 0);
+        let (x, y) = rt.find("stop").expect("stop button");
+        if menu {
+            rt.click("menu-file");
+            rt.frame(0.016);
+            assert!(rt.state.menus.is_open());
+        }
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        rt.pointer_up(x, y);
+        rt.frame(0.016);
+        assert!(!rt.state.menus.is_open());
+        await_audio(&mut rt, |s| !s.playing && s.position == 0);
+    }
+    Ok(())
+}
+
+#[test]
 fn wheel_accumulates_without_rebuilding_and_preserves_the_tick_under_the_pointer()
 -> anyhow::Result<()> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

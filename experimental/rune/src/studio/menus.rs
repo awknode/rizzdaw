@@ -1421,6 +1421,16 @@ pub fn overlay(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .hover_passes_below()
         .press_on_down()
         .on_press(move |s: &mut Studio, tx: &mut Tx| {
+            // The popup wins hits inside its own bounds. An exposed Stop
+            // button, however, must not cost a separate dismissal click.
+            let [left, top, right, bottom] = super::art::stop_bounds(w, u);
+            if tx.press_point().is_some_and(|p| {
+                (left..right).contains(&p.window_x) && (top..bottom).contains(&p.window_y)
+            }) {
+                dismiss(s, tx, false);
+                s.stop_transport();
+                return;
+            }
             let hit = tx.press_point().and_then(|point| {
                 trigger_rects(u).into_iter().find_map(|(m, rect)| {
                     (point.window_x >= rect[0]

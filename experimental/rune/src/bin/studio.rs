@@ -461,6 +461,15 @@ impl Studio {
         }
     }
 
+    fn stop_transport(&mut self) {
+        self.run(|c| {
+            c.stop()?;
+            c.seek(0)
+        });
+        browser::stop_preview(self);
+        forge::stop_audition(self);
+    }
+
     fn play_stop(&mut self) {
         if self.playing {
             self.run(Controller::stop);

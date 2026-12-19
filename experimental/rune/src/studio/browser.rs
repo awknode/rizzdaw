@@ -787,6 +787,10 @@ fn browser_execute(s: &mut Studio, tx: &mut Tx, key: &str, target: &ctxmenu::Tar
     }
 }
 
+pub(super) fn stop_preview(s: &mut Studio) {
+    s.browser.preview.stop();
+}
+
 pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
     let mut changed = s.browser.core.poll();
     let row_height = s.browser.row_height.get().max(1.0);

@@ -453,6 +453,9 @@ impl BrowserPreview {
     }
 
     pub fn stop(&mut self) {
+        // A pending decode may still populate the waveform, but it must
+        // not restart playback after the musician pressed Stop.
+        self.wants_play = false;
         self.audition.stop();
     }
 
@@ -1130,6 +1133,8 @@ mod tests {
         let preset = &rizz_dsp::forge::presets::ALL[0];
         let mut preview = BrowserPreview::new(base.join("cache"));
         preview.select_forge_preset(preset.name, 120.0, 60, false);
+        assert!(preview.wants_play);
+        preview.stop();
         let deadline = Instant::now() + Duration::from_secs(15);
         while Instant::now() < deadline
             && !matches!(
@@ -1141,6 +1146,8 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(preview.status(), &PreviewStatus::Ready);
+        assert!(!preview.wants_play);
+        assert!(!preview.sync_playback(true));
         let data = preview.current().unwrap();
         assert_eq!(data.audio.sample_rate(), 48_000);
         assert_eq!(data.audio.num_channels(), 2);
