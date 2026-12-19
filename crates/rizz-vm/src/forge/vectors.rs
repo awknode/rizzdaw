@@ -5095,6 +5095,8 @@ pub struct DraftCompareVectorReport {
     pub topology_route_change_count: usize,
     pub topology_preset_identity_changed: bool,
     pub topology_scalar_change_count: usize,
+    pub topology_rate_pattern_change_count: usize,
+    pub rate_pattern_status_visible: bool,
     pub compare_revision_after_round_trip: u64,
 }
 
@@ -5168,7 +5170,7 @@ pub fn validate_draft_compare_vectors(target: Target) -> Result<DraftCompareVect
     let other = Draft::new(other_target, opening.clone())?;
     let cross_target_rejected = compare.sync(&other).is_err();
 
-    let mut topology_draft = Draft::new(target, opening)?;
+    let mut topology_draft = Draft::new(target, opening.clone())?;
     topology_draft.select(&Preset {
         name: "Custom".into(),
         patch: json!({
@@ -5185,6 +5187,21 @@ pub fn validate_draft_compare_vectors(target: Target) -> Result<DraftCompareVect
         "enter topology compare",
     )?;
     let topology_view = topology_compare.view(&topology_draft)?;
+
+    let mut pattern_draft = Draft::new(target, opening)?;
+    pattern_draft.pattern(
+        "lfo1.pattern",
+        Some(json!({
+            "mode":"continuous",
+            "steps":[{"length":"1/2","rate":"1/4"}]
+        })),
+    )?;
+    let mut pattern_compare = DraftCompare::new();
+    assert_compare(
+        pattern_compare.begin(&pattern_draft)?,
+        "enter rate-pattern compare",
+    )?;
+    let pattern_view = pattern_compare.view(&pattern_draft)?;
 
     let report = DraftCompareVectorReport {
         clean_compare_rejected,
@@ -5216,6 +5233,9 @@ pub fn validate_draft_compare_vectors(target: Target) -> Result<DraftCompareVect
         topology_route_change_count: topology_view.route_change_count,
         topology_preset_identity_changed: topology_view.preset_identity_changed,
         topology_scalar_change_count: topology_view.scalar_change_count,
+        topology_rate_pattern_change_count: pattern_view.rate_pattern_change_count,
+        rate_pattern_status_visible: pattern_view.status_text.contains("rate pattern")
+            && !pattern_view.status_text.contains("representation-only"),
         compare_revision_after_round_trip: compare.compare_revision(),
     };
     if !report.clean_compare_rejected
@@ -5244,6 +5264,8 @@ pub fn validate_draft_compare_vectors(target: Target) -> Result<DraftCompareVect
         || report.topology_route_change_count != 2
         || !report.topology_preset_identity_changed
         || report.topology_scalar_change_count == 0
+        || report.topology_rate_pattern_change_count != 1
+        || !report.rate_pattern_status_visible
     {
         return Err(format!(
             "draft compare vector semantic mismatch: {}",

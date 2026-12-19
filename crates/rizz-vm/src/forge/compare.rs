@@ -6,7 +6,7 @@
 //! routing, undo and publication.
 use super::{Draft, DraftPreview, Target};
 use crate::forge::control::ScalarControl;
-use rizz_dsp::forge::params::DESCRIPTORS;
+use rizz_dsp::forge::params::{DESCRIPTORS, RATE_PATTERNS};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -51,6 +51,9 @@ pub struct DraftCompareView {
     pub modified: bool,
     pub scalar_change_count: usize,
     pub route_change_count: usize,
+    /// Structural LFO rate-pattern differences. These live outside scalar
+    /// descriptors and matrix routes, but are still audible patch topology.
+    pub rate_pattern_change_count: usize,
     pub preset_identity_changed: bool,
     pub changes: Vec<DraftCompareValueChange>,
     pub omitted_change_count: usize,
@@ -208,25 +211,39 @@ impl DraftCompare {
         }
 
         let route_change_count = changed_route_slots(&original, draft).len();
+        let rate_pattern_change_count = RATE_PATTERNS
+            .iter()
+            .filter(|key| draft.original()["set"].get(*key) != draft.patch()["set"].get(*key))
+            .count();
         let preset_identity_changed = draft.original().get("preset") != draft.patch().get("preset");
         let modified = draft.dirty();
         let omitted_change_count = scalar_change_count.saturating_sub(changes.len());
-        let detail = match (
-            scalar_change_count,
-            route_change_count,
-            preset_identity_changed,
-        ) {
-            (0, 0, false) => "representation-only local change".to_owned(),
-            (scalars, routes, false) => format!(
-                "{scalars} scalar{} and {routes} route{} changed",
-                plural(scalars),
-                plural(routes)
-            ),
-            (scalars, routes, true) => format!(
-                "preset identity, {scalars} scalar{} and {routes} route{} changed",
-                plural(scalars),
-                plural(routes)
-            ),
+        let detail = if scalar_change_count == 0
+            && route_change_count == 0
+            && rate_pattern_change_count == 0
+            && !preset_identity_changed
+        {
+            "representation-only local change".to_owned()
+        } else {
+            let mut parts = vec![
+                format!(
+                    "{scalar_change_count} scalar{}",
+                    plural(scalar_change_count)
+                ),
+                format!("{route_change_count} route{}", plural(route_change_count)),
+            ];
+            if rate_pattern_change_count > 0 {
+                parts.push(format!(
+                    "{rate_pattern_change_count} rate pattern{}",
+                    plural(rate_pattern_change_count)
+                ));
+            }
+            let metrics = parts.join(" and ");
+            if preset_identity_changed {
+                format!("preset identity, {metrics} changed")
+            } else {
+                format!("{metrics} changed")
+            }
         };
         let phase_text = if self.comparing() {
             "Inspecting loaded patch"
@@ -256,6 +273,7 @@ impl DraftCompare {
             modified,
             scalar_change_count,
             route_change_count,
+            rate_pattern_change_count,
             preset_identity_changed,
             changes,
             omitted_change_count,

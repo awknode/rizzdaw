@@ -390,6 +390,12 @@ impl Editor {
             if view.route_change_count > 0 {
                 topology.push(format!("{} route changes", view.route_change_count));
             }
+            if view.rate_pattern_change_count > 0 {
+                topology.push(format!(
+                    "{} rate pattern changes",
+                    view.rate_pattern_change_count
+                ));
+            }
             if view.preset_identity_changed {
                 topology.push("preset identity changed".into());
             }

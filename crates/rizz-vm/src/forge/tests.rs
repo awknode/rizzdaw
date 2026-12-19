@@ -2969,6 +2969,30 @@ fn draft_compare_edit_exits_and_route_or_preset_changes_are_counted() {
 }
 
 #[test]
+fn draft_compare_counts_rate_pattern_topology() {
+    use crate::forge::compare::DraftCompare;
+
+    let mut draft = Draft::new(target(), json!({"version":1,"set":{},"route":[]})).unwrap();
+    draft
+        .pattern(
+            "lfo1.pattern",
+            Some(json!({
+                "mode":"continuous",
+                "steps":[{"length":"1/2","rate":"1/4"}]
+            })),
+        )
+        .unwrap();
+    let mut compare = DraftCompare::new();
+    assert!(compare.begin(&draft).unwrap());
+    let view = compare.view(&draft).unwrap();
+    assert_eq!(view.scalar_change_count, 0);
+    assert_eq!(view.route_change_count, 0);
+    assert_eq!(view.rate_pattern_change_count, 1);
+    assert!(view.status_text.contains("rate pattern"));
+    assert!(!view.status_text.contains("representation-only"));
+}
+
+#[test]
 fn draft_compare_rejects_cross_target_reuse() {
     use crate::forge::compare::DraftCompare;
 
