@@ -4,9 +4,10 @@
 use rizz_core::{DeviceId, TrackId};
 use rizz_vm::forge::control::{
     LogicalPoint, LogicalRect, OSC1_POSITION_KEY, OSC1_POSITION_PREFERRED_SIZE,
-    ScalarGestureVisualState, ScalarSnapshot, osc1_position_begin, osc1_position_drag,
-    osc1_position_hit, osc1_position_reset, osc1_position_type, osc1_position_view,
-    rotary_control_layout,
+    ROTARY_HOST_BACKED_KEYS, ScalarGestureVisualState, ScalarSnapshot, osc1_position_begin,
+    osc1_position_drag, osc1_position_hit, osc1_position_reset, osc1_position_type,
+    osc1_position_view, rotary_control_begin, rotary_control_caption, rotary_control_flow_layout,
+    rotary_control_layout, rotary_control_type, rotary_control_view,
 };
 use rizz_vm::forge::embedding::physical_to_logical_points;
 use rizz_vm::forge::{Draft, Target};
@@ -135,6 +136,48 @@ fn main() -> Result<(), String> {
         rizz_vm::forge::control::OSC1_POSITION_MINIMUM_SIZE.height,
     ))?;
 
+    // The additive generic rotary contract covers the oscillator/filter/voice
+    // continuous scalars without changing the stable osc1.pos entry points.
+    draft.set_plain("filter1.cutoff", 1000.)?;
+    let filter_snapshot =
+        ScalarSnapshot::bind(&draft, "filter1.cutoff").ok_or("missing cutoff snapshot")?;
+    let filter_view = rotary_control_view(
+        bounds,
+        &filter_snapshot,
+        false,
+        ScalarGestureVisualState::Idle,
+    )?;
+    let mut transaction =
+        rotary_control_begin(&draft, "filter1.cutoff").ok_or("missing cutoff transaction")?;
+    assert!(rotary_control_type(
+        &mut transaction,
+        &mut draft,
+        "1.25 kHz"
+    )?);
+    transaction.commit(&mut draft)?;
+    let filter_plain = draft.plain("filter1.cutoff").unwrap();
+    let mut transaction =
+        rotary_control_begin(&draft, "glide.time").ok_or("missing glide transaction")?;
+    assert!(rotary_control_type(&mut transaction, &mut draft, "0.25")?);
+    transaction.commit(&mut draft)?;
+    let glide_plain = draft.plain("glide.time").unwrap();
+    let discrete_rejected = rotary_control_begin(&draft, "filter1.mode").is_none();
+    let mut host_backed_surface = Vec::new();
+    for key in ROTARY_HOST_BACKED_KEYS {
+        let caption = rotary_control_caption(key).ok_or("missing host-backed caption")?;
+        let control = rizz_vm::forge::control::ScalarControl::bind(&draft, key)
+            .ok_or("missing host-backed control")?;
+        host_backed_surface.push(json!({
+            "key": key,
+            "caption": caption,
+            "default_or_current_readout": control.readout(),
+            "numeric_step": control.normalized_step(),
+        }));
+    }
+    let compact_flow = rotary_control_flow_layout(1280., 7, true)?;
+    let narrow_flow = rotary_control_flow_layout(300., 7, true)?;
+    let expanded_flow = rotary_control_flow_layout(1280., 7, false)?;
+
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
@@ -155,6 +198,18 @@ fn main() -> Result<(), String> {
                 "after_cancel": after_cancel,
             },
             "stale_focus_invalidation": stale_error,
+            "generic_rotary_scalars": {
+                "filter_cutoff_label": filter_view.accessibility.label,
+                "filter_cutoff_after_typed_1_25_khz": filter_plain,
+                "glide_time_after_typed_0_25_seconds": glide_plain,
+                "discrete_choice_rejected": discrete_rejected,
+            },
+            "a12_host_backed_surface": {
+                "keys": host_backed_surface,
+                "compact_flow_1280": compact_flow,
+                "narrow_flow_300": narrow_flow,
+                "expanded_flow_1280": expanded_flow,
+            },
             "responsive_geometry": {
                 "preferred_size": [OSC1_POSITION_PREFERRED_SIZE.width, OSC1_POSITION_PREFERRED_SIZE.height],
                 "minimum_size": [rizz_vm::forge::control::OSC1_POSITION_MINIMUM_SIZE.width, rizz_vm::forge::control::OSC1_POSITION_MINIMUM_SIZE.height],

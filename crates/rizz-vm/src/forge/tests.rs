@@ -777,6 +777,72 @@ fn paired_scalar_vectors_replay_to_canonical_expectations() {
 }
 
 #[test]
+fn rotary_vectors_cover_seven_host_backed_controls_and_responsive_flow() {
+    let report = vectors::validate_rotary_control_vectors(target())
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(report.host_backed_keys.len(), 7);
+    assert_eq!(report.controls.len(), 7);
+    assert_eq!(
+        report
+            .controls
+            .iter()
+            .map(|control| control.key)
+            .collect::<Vec<_>>(),
+        vec![
+            "filter1.cutoff",
+            "filter2.cutoff",
+            "osc1.pos",
+            "osc2.pos",
+            "osc1.level",
+            "osc2.level",
+            "glide.time",
+        ]
+    );
+    for control in &report.controls {
+        assert!(!control.caption.is_empty());
+        assert!(control.accessibility_label.starts_with(control.caption));
+        assert!(!control.accessibility_help.is_empty());
+        assert!(control.keyboard_changed);
+        assert!(control.drag_changed);
+        assert!(control.typed_changed);
+        assert!(control.cancel_restored);
+        assert!(control.supersede_rejected);
+        assert!(control.minimum.layout.diameter >= 56.);
+        assert!(control.compact.layout.diameter >= 60.);
+        assert!(control.expanded.layout.diameter >= 76.);
+    }
+    let cutoff = &report.controls[0];
+    assert_eq!(cutoff.caption, "Cutoff");
+    assert_eq!(cutoff.typed_input, "1.25 kHz");
+    assert!(cutoff.typed_readout.contains("kHz"));
+    let glide = report
+        .controls
+        .iter()
+        .find(|control| control.key == "glide.time")
+        .unwrap();
+    assert_eq!(glide.caption, "Glide time");
+    assert!(glide.typed_readout.contains("ms"));
+
+    assert_eq!(report.simultaneous.keys.len(), 7);
+    assert!(
+        report
+            .simultaneous
+            .committed_changed
+            .iter()
+            .all(|changed| *changed)
+    );
+    assert!(report.independent_instances.both_committed_changed);
+    assert_ne!(
+        report.independent_instances.first_normalized,
+        report.independent_instances.second_normalized
+    );
+    assert_eq!(report.flow.compact_wide.columns, 7);
+    assert_eq!(report.flow.compact_narrow.columns, 4);
+    assert_eq!(report.flow.compact_too_narrow.columns, 1);
+    assert_eq!(report.flow.expanded_wide.required_width, 580.);
+}
+
+#[test]
 fn playable_direct_vectors_replay_visual_patch_and_modulation_witnesses() {
     let all = vectors::direct_vectors();
     assert_eq!(all.len(), 9);
