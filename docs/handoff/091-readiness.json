@@ -1249,6 +1249,8 @@
     }
   ],
   "forge_vst3_distribution": {
+    "accepted_linux_target_revision": "afa7dc32158418c449f5c2e79109738260c3bc2e",
+    "accepted_linux_target_tree": "93862c689238f03fb34a7bdd99beeb8a5d168aa3",
     "current_target_revision": "afa7dc32158418c449f5c2e79109738260c3bc2e",
     "current_target_tree": "93862c689238f03fb34a7bdd99beeb8a5d168aa3",
     "evidence": [
@@ -1424,18 +1426,18 @@
       },
       {
         "label": "RE Forge d081e07e scoped Linux validation",
-        "type": "local",
-        "path": "docs/evidence/forge-abi-validation-d081e07e.json"
+        "path": "docs/evidence/forge-abi-validation-d081e07e.json",
+        "type": "local"
       },
       {
         "label": "Forge d081e07e independent moduleinfo package matrix",
-        "type": "local",
-        "path": "docs/evidence/forge-package-check-d081e07e-independent.json"
+        "path": "docs/evidence/forge-package-check-d081e07e-independent.json",
+        "type": "local"
       },
       {
         "label": "Forge d081e07e wrong-source negative control",
-        "type": "local",
-        "path": "docs/evidence/forge-package-check-d081e07e-wrong-source-negative.json"
+        "path": "docs/evidence/forge-package-check-d081e07e-wrong-source-negative.json",
+        "type": "local"
       },
       {
         "label": "Forge afa7dc32 coordination target",
@@ -1444,25 +1446,28 @@
       },
       {
         "label": "RE Forge afa7dc32 scoped Linux validation",
-        "type": "local",
-        "path": "docs/evidence/forge-abi-validation-afa7dc32.json"
+        "path": "docs/evidence/forge-abi-validation-afa7dc32.json",
+        "type": "local"
       },
       {
         "label": "Forge afa7dc32 exact reproducible package preflight",
-        "type": "local",
-        "path": "docs/evidence/forge-preflight-automation-afa7dc32.json"
+        "path": "docs/evidence/forge-preflight-automation-afa7dc32.json",
+        "type": "local"
       },
       {
         "label": "Forge afa7dc32 independent moduleinfo package matrix",
-        "type": "local",
-        "path": "docs/evidence/forge-package-check-afa7dc32-independent.json"
+        "path": "docs/evidence/forge-package-check-afa7dc32-independent.json",
+        "type": "local"
       },
       {
         "label": "Forge afa7dc32 wrong-source negative control",
-        "type": "local",
-        "path": "docs/evidence/forge-package-check-afa7dc32-wrong-source-negative.json"
+        "path": "docs/evidence/forge-package-check-afa7dc32-wrong-source-negative.json",
+        "type": "local"
       }
     ],
+    "observed_latest_revision": "afa7dc32158418c449f5c2e79109738260c3bc2e",
+    "observed_latest_status": "scoped Linux RE validation PASS: exact canonical module, deterministic package/provenance/moduleinfo, ELF ABI shape, exact Interface VM tree/vector consumption, negative controls and sender host-row canonical-module binding all match independent evidence; exact-package REAPER .vstpreset evidence is sender-produced semantic evidence; native Windows MSVC validation of this exact shared-VM-consuming pin remains pending",
+    "observed_latest_tree": "93862c689238f03fb34a7bdd99beeb8a5d168aa3",
     "observed_option_a_revision": "d2aab2a2deb4a05607d12884716befa756ab36fc",
     "observed_option_a_tree": "82ca3d6f0a41ab565746f42a5780fde4c36ac96d",
     "release_dependency": false,
@@ -1823,12 +1828,7 @@
         "title": "Signing, packaging, upgrade, uninstall and platform-specific distribution requirements are decided"
       }
     ],
-    "status": "in_progress",
-    "observed_latest_revision": "afa7dc32158418c449f5c2e79109738260c3bc2e",
-    "observed_latest_tree": "93862c689238f03fb34a7bdd99beeb8a5d168aa3",
-    "observed_latest_status": "scoped Linux RE validation PASS: exact canonical module, deterministic package/provenance/moduleinfo, ELF ABI shape, exact Interface VM tree/vector consumption, negative controls and sender host-row canonical-module binding all match independent evidence; exact-package REAPER .vstpreset evidence is sender-produced semantic evidence; native Windows MSVC validation of this exact shared-VM-consuming pin remains pending",
-    "accepted_linux_target_revision": "afa7dc32158418c449f5c2e79109738260c3bc2e",
-    "accepted_linux_target_tree": "93862c689238f03fb34a7bdd99beeb8a5d168aa3"
+    "status": "in_progress"
   },
   "known_defects": [
     {
@@ -2101,7 +2101,7 @@
     "candidate_source_revision": null,
     "candidate_stage": "publication-hold-final-combined-rc4-pending",
     "candidate_tree": null,
-    "generated_utc": "2026-12-19T00:48:47Z",
+    "generated_utc": "2026-12-19T01:00:00Z",
     "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
     "publication_hold": "active \u2014 no publication, tag or release until final combined RC4 source/tree/ZIP, exact artifact verification, exact R4/successor native runtime acceptance, composition manifest, visual/hardware gates and owner authorization are complete",
     "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
@@ -2118,6 +2118,7 @@
   },
   "release_blockers": [
     {
+      "current_evidence": "",
       "evidence": [
         {
           "label": "final verifier invocation template",
@@ -2276,23 +2277,23 @@
         },
         {
           "label": "RE 36107ba3 device-memory scoped acceptance",
-          "type": "local",
-          "path": "docs/evidence/091-device-memory-36107ba3-re-acceptance.json"
+          "path": "docs/evidence/091-device-memory-36107ba3-re-acceptance.json",
+          "type": "local"
         },
         {
           "label": "RE 36107ba3 merge-union compile/test probe",
-          "type": "local",
-          "path": "docs/evidence/091-device-memory-36107ba3-merge-union-probe.json"
+          "path": "docs/evidence/091-device-memory-36107ba3-merge-union-probe.json",
+          "type": "local"
         },
         {
           "label": "RE 7d8cb2f9 combined-source preflight",
-          "type": "local",
-          "path": "docs/evidence/091-candidate-7d8cb2f9-source-preflight.json"
+          "path": "docs/evidence/091-candidate-7d8cb2f9-source-preflight.json",
+          "type": "local"
         },
         {
           "label": "Windows QA 7d8cb2f9 rejection digest",
-          "type": "local",
-          "path": "docs/evidence/091-candidate-7d8cb2f9-qa-rejection.json"
+          "path": "docs/evidence/091-candidate-7d8cb2f9-qa-rejection.json",
+          "type": "local"
         },
         {
           "label": "Windows QA 0419f27b unusable-cap pre-review",
@@ -2306,13 +2307,13 @@
         },
         {
           "label": "RE 0419f27b combined-source preflight",
-          "type": "local",
-          "path": "docs/evidence/091-candidate-0419f27b-source-preflight.json"
+          "path": "docs/evidence/091-candidate-0419f27b-source-preflight.json",
+          "type": "local"
         },
         {
           "label": "RE 0419f27b hardened composition-source result",
-          "type": "local",
-          "path": "docs/evidence/091-candidate-0419f27b-composition-source.json"
+          "path": "docs/evidence/091-candidate-0419f27b-composition-source.json",
+          "type": "local"
         },
         {
           "label": "RE 0b602fac cap-only successor rejection",
@@ -2321,13 +2322,13 @@
         },
         {
           "label": "RE 0b602fac source review",
-          "type": "local",
-          "path": "docs/evidence/091-candidate-0b602fac-source-review.json"
+          "path": "docs/evidence/091-candidate-0b602fac-source-review.json",
+          "type": "local"
         },
         {
           "label": "RE 0b602fac hardened composition-source result",
-          "type": "local",
-          "path": "docs/evidence/091-candidate-0b602fac-composition-source.json"
+          "path": "docs/evidence/091-candidate-0b602fac-composition-source.json",
+          "type": "local"
         },
         {
           "label": "Windows QA objective operability rubric",
@@ -2351,8 +2352,8 @@
         },
         {
           "label": "RE overlay a2ff admission review",
-          "type": "local",
-          "path": "docs/evidence/091-overlay-a2ff-review.json"
+          "path": "docs/evidence/091-overlay-a2ff-review.json",
+          "type": "local"
         },
         {
           "label": "Linux independent d016680d Welcome pin receipt",
@@ -2366,23 +2367,23 @@
         },
         {
           "label": "RE d016680d source admission",
-          "type": "local",
-          "path": "docs/evidence/091-rehearsal-d016-source-admission.json"
+          "path": "docs/evidence/091-rehearsal-d016-source-admission.json",
+          "type": "local"
         },
         {
           "label": "RE d016680d composition source result",
-          "type": "local",
-          "path": "docs/evidence/091-rehearsal-d016-composition-source.json"
+          "path": "docs/evidence/091-rehearsal-d016-composition-source.json",
+          "type": "local"
         },
         {
           "label": "RE d016680d successor-aware overlay result",
-          "type": "local",
-          "path": "docs/evidence/091-rehearsal-d016-overlay.json"
+          "path": "docs/evidence/091-rehearsal-d016-overlay.json",
+          "type": "local"
         },
         {
           "label": "RE d016680d locked Studio compile log",
-          "type": "local",
-          "path": "docs/evidence/091-rehearsal-d016-cargo-check.log"
+          "path": "docs/evidence/091-rehearsal-d016-cargo-check.log",
+          "type": "local"
         },
         {
           "label": "integrator declared studio.rs Space-capture delta",
@@ -2396,28 +2397,28 @@
         },
         {
           "label": "RE 251cba2f source admission",
-          "type": "local",
-          "path": "docs/evidence/091-rehearsal-251cba-source-admission.json"
+          "path": "docs/evidence/091-rehearsal-251cba-source-admission.json",
+          "type": "local"
         },
         {
           "label": "RE 251cba2f composition source result",
-          "type": "local",
-          "path": "docs/evidence/091-rehearsal-251cba-composition-source.json"
+          "path": "docs/evidence/091-rehearsal-251cba-composition-source.json",
+          "type": "local"
         },
         {
           "label": "a2ff 251cba2f sole-mismatch diagnostic",
-          "type": "local",
-          "path": "docs/evidence/091-rehearsal-251cba-overlay-a2ff-sole-mismatch.json"
+          "path": "docs/evidence/091-rehearsal-251cba-overlay-a2ff-sole-mismatch.json",
+          "type": "local"
         },
         {
           "label": "RE 251cba2f locked Studio compile log",
-          "type": "local",
-          "path": "docs/evidence/091-rehearsal-251cba-cargo-check.log"
+          "path": "docs/evidence/091-rehearsal-251cba-cargo-check.log",
+          "type": "local"
         },
         {
           "label": "d016 missing Space guard negative control",
-          "type": "local",
-          "path": "docs/evidence/091-rehearsal-d016-space-guard-negative.json"
+          "path": "docs/evidence/091-rehearsal-d016-space-guard-negative.json",
+          "type": "local"
         },
         {
           "label": "Linux guard-aware overlay checker delivery",
@@ -2426,13 +2427,13 @@
         },
         {
           "label": "RE 69f23874 overlay rebind review",
-          "type": "local",
-          "path": "docs/evidence/091-rehearsal-251cba-overlay-69f-rebind.json"
+          "path": "docs/evidence/091-rehearsal-251cba-overlay-69f-rebind.json",
+          "type": "local"
         },
         {
           "label": "69f23874 exact 251cba2f overlay output",
-          "type": "local",
-          "path": "docs/evidence/091-rehearsal-251cba-overlay-69f-pass.json"
+          "path": "docs/evidence/091-rehearsal-251cba-overlay-69f-pass.json",
+          "type": "local"
         },
         {
           "label": "owner exact-target arbitration for 251cba2f not branch head",
@@ -2441,30 +2442,64 @@
         },
         {
           "label": "RE 9f932476 out-of-scope negative control",
-          "type": "local",
-          "path": "docs/evidence/091-branch-tip-9f932-out-of-scope.json"
+          "path": "docs/evidence/091-branch-tip-9f932-out-of-scope.json",
+          "type": "local"
         },
         {
           "label": "9f932476 overlay negative output",
-          "type": "local",
-          "path": "docs/evidence/091-branch-tip-9f932-overlay-69f-negative.json"
+          "path": "docs/evidence/091-branch-tip-9f932-overlay-69f-negative.json",
+          "type": "local"
         },
         {
           "label": "9f932476 composition-source negative output",
-          "type": "local",
-          "path": "docs/evidence/091-branch-tip-9f932-composition-source-negative.json"
+          "path": "docs/evidence/091-branch-tip-9f932-composition-source-negative.json",
+          "type": "local"
+        },
+        {
+          "label": "Windows QA exact 251cba2f focused activation 7/7",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7857781152"
+        },
+        {
+          "label": "Linux C1 reconciliation closing live Space blocker",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7857802852"
+        },
+        {
+          "label": "Windows QA control verdict within cloud limits",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7857841269"
+        },
+        {
+          "label": "excluded fadfa7ee producer addendum",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7857817999"
+        },
+        {
+          "label": "RE 251cba2f runtime reconciliation",
+          "path": "docs/evidence/091-rehearsal-251cba-runtime-reconciliation.json",
+          "type": "local"
+        },
+        {
+          "label": "RE derived schema v3 narrative evidence input",
+          "path": "docs/evidence/091-rehearsal-251cba-derived-v3-evidence.json",
+          "type": "local"
+        },
+        {
+          "label": "RE derived schema v3 checker output",
+          "path": "docs/evidence/091-rehearsal-251cba-derived-v3-check.json",
+          "type": "local"
         }
       ],
       "gate_type": "existing_gate",
       "id": "candidate-not-selected",
-      "impact": "Combined source candidate 7d8cb2f991aa178436334d2e64a0b902f4e5b7e7 / tree 3b6b4adfd8d4f8975baac1274cfccbfacc5f6531 was rejected before packaging/final acceptance because Welcome recovery was unbounded above the bottom strip. Corrective successor 0419f27bed343144aa083aaf69d6e5cfc160cbae / tree db6e6ad37fefac63311c2f80d2498fff6bc0f042 is rejected because its zero-cap plus fixed-dismiss-outside-scroll design collapses recovery to an unusable clipped sliver at compact/zoomed notice states and because it carries throwaway probe instrumentation. Test-only successor 0b602facfc7cc86e0bc7fb0724dc89d666761d3b / tree b13ee390ba7a0a4dcd59b8cd082075d7cf2f4f16 removes the probe but makes zero product-layout change and is rejected. Declared ZIPs 0b653d4e96d0c91b17335a56a1e6c59874839a4328cecea66eccff994ba05f30 and c85bf21815d4628cf6ad2d74090a81208868ce35b1f0b5ed10ae3d5c99629071 are rejected before transfer. Initial development rehearsal d016680dbc27507b2fc535183ab2cf9ff8db0713 / tree f8185c58f6948ff3aef24e41eb8c87b5b772fd94 passed the pre-hardening scoped source admission/overlay/compile, but is superseded and not acceptable because studio_key_capture still consumed plain Space before focused recovery controls. Current rehearsal successor 251cba2fcef174b59c52d2cba01e2ea59245409e / tree 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44 retains reviewed Welcome blob a0ab6b3b1ecb77cdc818f4c6d2e0a299f0ef58ef and adds only the Linux-approved recovery-modal Space-capture guard in experimental/rune/src/bin/studio.rs blob cea568419f8a4470cc833ae913b558ad2909cefb. Hardened RE source admission passes 38/38 and rejects d016680d 37/1 on exactly the missing guard; one locked Linux full-source Studio compile passed. Successor-aware overlay checker 69f2387435b2b0c764256d812196d655132ec087 / tree 32480559592ff84c92ef9e467b5648cffcf70f4d now binds the approved exception; an exact byte-copy (SHA-256 a316ee122b9ce95a5ff38848d2b148ca13a152bcc34a39c2eb003e5bda6da2f1) reports all ancestors true and zero mismatches for 251cba2f. Prior a2ff output is diagnostic-only history. Branch-tip descendant 9f9324762e6829f1980351984f2113e10406210c is outside the admitted scope because it widens the transport exemption to all Welcome states; use detached exact 251cba2f, not branch HEAD; RE independently confirms 9f932476 fails the guard-aware overlay with exactly studio.rs/welcome.rs mismatches and composition source 37/1 on the widened capture exemption. This is still only a development rehearsal: no producer binary digest/focused delta receipt, no independent Windows QA amended-C1 runtime matrix, no formal ZIP/final composition manifest/artifact transfer/final acceptance and no publication authorization exist yet.",
+      "impact": "Combined candidates 7d8cb2f9, 0419f27b and 0b602fac remain rejected and their declared ZIPs must not be transferred. The sole admitted C1 development-rehearsal target is detached exact 251cba2fcef174b59c52d2cba01e2ea59245409e / tree 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44: hardened RE source admission passes 38/38, one locked Linux Studio compile passed, and guard-aware overlay checker 69f2387435b2b0c764256d812196d655132ec087 passes exact 251cba2f with zero mismatches. Windows QA exact 251cba2f focused evidence passed 7/7 live Space/transport checks; Linux reconciliation closes the live Space blocker, and QA control accepts the C1 development-rehearsal product scope within cloud-hardware limits. This is not final-candidate acceptance. RE runtime schema-v3 reconciliation of the published narrative evidence is 5/8: exact candidate/binary identity shape, geometry coverage and focused Space isolation pass, but amended matrix coverage fails because published P1/P2 cloud rows are 1584x1120 rather than primary-desktop 1920x1080-or-larger and P1 full interaction is incomplete; matrix-wide interaction coverage fails for lack of pointer activation of recovery controls; Recover click/restore proof fails because published P1 restoration is Enter-based, not a pointer click. The Windows Integrator exact producer 251cba2f binary bytes/hash and P1 pointer Recover click-through are still missing, machine-readable producer/QA schema-v3 evidence has not been supplied, and inherited d016680d rows must remain attributed to that distinct parent binary even though welcome.rs is unchanged. Branch descendants 9f932476 and fadfa7ee remain excluded because they descend from the broad all-Welcome transport exemption; their tests/geometry are supplementary only. No final combined source freeze, composition manifest, formal ZIP, private transfer, final artifact matrix, physical hardware coverage or publication authorization exists yet.",
       "owner": "Windows integrator",
-      "recommended_resolution": "Windows integrator uses a detached exact 251cba2f checkout (not branch-tip 9f932476) and declares the exact development binary digest, build commands and focused producer delta. Windows Verification independently runs owner-amended C1 P1/P2 plus C/K/E smoke on the exact build, including actual Space dispatch on focused Recover/dismiss, no transport leakage, P1 actual Recover/restoration and E reasonable navigation/scrolling. Linux consolidates all reports using the published 69f23874 checker/pins; if no correction is needed, Windows integrator freezes the exact reviewed source (or declares any necessary successor) and produces the final composition manifest plus one deterministic POSIX ZIP through RE. Do not package before reconciliation.",
-      "required_verification": "Use owner-amended C1 at 9db46c4e8ff8f114d5ae59c777f6bf029ffa3360 as scoped by exact-target arbitration 52a31040bae3c909a899f473ddcfee905b2fef3a / PR #2 comment 7857631093, superseding the former exact 20-row matrix. Structured evidence must pass docs/handoff/check_welcome_recovery_successor.py schema v3 with external exact candidate arguments 251cba2fcef174b59c52d2cba01e2ea59245409e/1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44: exactly one P1/P2/C/K/E row with unique IDs; separate physical pixels/OS DPI/pre-zoom logical size/app zoom/actual layout; geometry coverage across 0/1/2/4/8 offers, both notice states, scaled dimensions and existing zooms using the actual recovery_modal_fits_every_viewport_at_any_zoom test or accepted equivalent; matrix-wide keyboard/pointer/focus/scrolling/session-only dismissal/no-background-activation coverage rather than every interaction on every smoke row; documented window-chrome-adjusted C/K/E representative client sizes where applicable without relaxing P1/P2 primary-desktop coverage; explicit live focused Space activation of Recover and dismiss with no transport leakage inside the modal and normal transport outside it; P1 actual Recover restoring newest autosave in the correct project with original unchanged and guarded Save/explicit Save As preserved; E Recover/dismiss reachable by recorded reasonable navigation or scrolling even if initially offscreen; Tier-4/cosmetic-only observations do not block by themselves. Final verifier invocation uses --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a, --expected-template-location-input 8cd1af7040e671a802582be50a733aaf2be85d4e/tree 8cd9f861c55ae9e2667fac20f4e3eba49dfaa607, --expected-device-memory-input 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3/tree b2fc5196e8254eb93bf22278658a84febe1ee598, --expected-menu-hint-input 4c64746d148d4c53938509aa19226f5394ba756c/tree e442fe27362400b12a24d6fe49dea1a48f9453a9, overlay checker 69f2387435b2b0c764256d812196d655132ec087 and independent Linux-reviewed Welcome pins 251cba2fcef174b59c52d2cba01e2ea59245409e/1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44/a0ab6b3b1ecb77cdc818f4c6d2e0a299f0ef58ef unless owner accepts later successors. Exact final commit/tree plus ZIP SHA-256, composition manifest, successor-aware overlay witness, fresh consolidated verification and evidence reuse/invalidation closure remain mandatory.",
+      "recommended_resolution": "Windows Integrator uses a fresh detached exact 251cba2f checkout, confirms tree 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44, declares the exact producer development binary bytes/SHA-256/build commands/delta, and executes/publishes P1 pointer Recover click-through with original-integrity and guarded-save evidence. Windows producer/QA then supply machine-readable schema-v3 evidence pinned by --expected-candidate-revision 251cba2fcef174b59c52d2cba01e2ea59245409e and --expected-candidate-tree 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44, preserving separate binary attribution for exact and inherited rows. Linux consolidates the four reports before assembly. Treat true P1/P2 primary-desktop, OS-DPI, real-GPU and physical-endpoint rows as mandatory final hardware coverage; do not respin solely for the already-closed live Space defect or for test-only descendants. Only after reconciliation, freeze the exact reviewed source or a separately admitted successor, produce the composition manifest and one deterministic POSIX ZIP through RE. Do not package fadfa7ee, 9f932476, branch HEAD or any unreviewed successor.",
+      "required_evidence": "",
+      "required_verification": "Structured schema-v3 evidence must pass docs/handoff/check_welcome_recovery_successor.py with external exact candidate arguments 251cba2fcef174b59c52d2cba01e2ea59245409e/1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44. Current diagnostic narrative-derived evidence passes 5/8 and fails exactly: amended-c1-runtime-matrix (P1/P2 primary-desktop and full interaction), interaction-coverage (pointer activation), and recover-click-restore-proof. Required closure is exact producer binary identity plus P1 pointer Recover restoration, correct project/newest autosave/original unchanged/guarded Save/explicit Save As, matrix-wide pointer/keyboard/focus/scrolling/session-only/background-inertness evidence, P1/P2 primary-desktop coverage where physically available, C/K/E representative-client evidence, explicit focused Space activation/transport isolation, geometry coverage across 0/1/2/4/8 offers and both notice states/scales, and clear binary attribution for inherited rows. Exact final commit/tree plus ZIP SHA-256, composition manifest, successor-aware overlay witness, fresh consolidated verification, physical hardware rows and evidence reuse/invalidation closure remain mandatory before final acceptance.",
       "status": "in_progress",
-      "title": "Final combined RC4 revision/tree/ZIP is held pending formal assembly",
-      "current_evidence": "",
-      "required_evidence": ""
+      "title": "Final combined RC4 revision/tree/ZIP is held pending formal assembly"
     },
     {
       "evidence": [
@@ -3891,18 +3926,18 @@
         },
         {
           "label": "RE independent 36107ba3 scoped acceptance evidence",
-          "type": "local",
-          "path": "docs/evidence/091-device-memory-36107ba3-re-acceptance.json"
+          "path": "docs/evidence/091-device-memory-36107ba3-re-acceptance.json",
+          "type": "local"
         },
         {
           "label": "RE 36107ba3 composition-source scoped report",
-          "type": "local",
-          "path": "docs/evidence/091-device-memory-36107ba3-composition-source.json"
+          "path": "docs/evidence/091-device-memory-36107ba3-composition-source.json",
+          "type": "local"
         },
         {
           "label": "RE 36107ba3 merge-union compile/test probe",
-          "type": "local",
-          "path": "docs/evidence/091-device-memory-36107ba3-merge-union-probe.json"
+          "path": "docs/evidence/091-device-memory-36107ba3-merge-union-probe.json",
+          "type": "local"
         }
       ],
       "id": "post-r2-audio-default-input",
