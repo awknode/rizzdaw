@@ -425,6 +425,7 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         && (super::adsr::envelope_number(group).is_some()
             || super::fresponse::filter_number(group).is_some()
             || super::osection::oscillator_number(group).is_some()
+            || super::macstrip::macro_section(group)
             || super::lfosection::lfo_number(group).is_some());
     let cohesive_section = sound_cohesive || e.page == Page::Matrix;
     if sound_cohesive {
@@ -434,6 +435,8 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
             super::fresponse::required_height(width - 16.)
         } else if super::osection::oscillator_number(group).is_some() {
             super::osection::required_height(width - 16.)
+        } else if super::macstrip::macro_section(group) {
+            super::macstrip::required_height(width - 16.)
         } else {
             super::lfosection::required_height(width - 16.)
         };
@@ -2804,6 +2807,225 @@ mod tests {
             plain(&rt, "env1.attack"),
             applied_attack,
             "printed patch carries the applied attack"
+        );
+        let _ = track;
+        Ok(())
+    }
+
+    /// WI-MACRO-23: the cohesive macro strip visualizes source, via and
+    /// unmapped lanes independently; edits preview into the draft, Cancel
+    /// restores and one Apply prints exactly once.
+    #[test]
+    fn macro_strip_source_via_unmapped_cancel_apply() -> anyhow::Result<()> {
+        let folder = Folder(
+            std::env::temp_dir().join(format!("rune-editor-macro-{}", rizz_core::ProjectId::new())),
+        );
+        fs::create_dir(&folder.0)?;
+        let path = Controller::create(&folder.0.join("Song.rizz"))?;
+        let mut s = Studio::new(Score::load(&path, true)?);
+        let track = s.song.doc().tracks()[0].id();
+        let midi = folder.0.join("note.mid");
+        fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
+        s.song.ctl.import_midi(track, &midi)?;
+        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        assert_eq!(wait(&mut s)?, track);
+        s.song.reindex();
+        let original_patch = s.song.doc().tracks()[0]
+            .native_instrument()
+            .unwrap()
+            .patch_json
+            .clone();
+        let revision = s.song.ctl.document_revision();
+        let mut rt = Runtime::new(
+            s,
+            |s, _: &mut Cx<Studio>| fx::view(s, 1100., 760.),
+            (1100., 760.),
+            Env::new(true, 1.),
+        );
+        rt.poll = Some(crate::poll);
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        rt.update(|s, _| s.forge.controls.group = 16);
+        rt.frame(0.016);
+        rt.frame(0.016);
+
+        // Canonical structure: the strip with eight independent lanes, each
+        // carrying a rotary hit target above its read-only detail region.
+        for key in [
+            "forge-macrostrip",
+            "forge-macro-title",
+            "forge-macro-status",
+        ] {
+            assert!(rt.find(key).is_some(), "missing strip chrome {key}");
+        }
+        for n in 1..=8 {
+            assert!(
+                rt.find(&format!("forge-macro-item-{n}")).is_some(),
+                "missing macro lane {n}"
+            );
+            assert!(
+                rt.find(&format!("forge-tile-macro{n}")).is_some(),
+                "missing rotary lane macro{n}"
+            );
+        }
+
+        // Seed matrix topology as harness setup: macro1 as a primary source
+        // on two destinations, macro2 through a via, macro2 itself scaling
+        // another source. Every other lane stays unmapped.
+        rt.update(|s, _| {
+            if let Some(e) = s.forge.editor.as_mut() {
+                let _ = e.draft.route(
+                    1,
+                    Some(serde_json::json!({"slot":1,"source":"macro1","dest":"filter1.cutoff","depth":0.4})),
+                );
+                let _ = e.draft.route(
+                    2,
+                    Some(serde_json::json!({"slot":2,"source":"macro1","dest":"osc1.pos","depth":-0.2})),
+                );
+                let _ = e.draft.route(
+                    3,
+                    Some(serde_json::json!({"slot":3,"source":"macro2","via":"env1","dest":"filter1.cutoff","depth":0.5})),
+                );
+                let _ = e.draft.route(
+                    4,
+                    Some(serde_json::json!({"slot":4,"source":"lfo1","via":"macro2","dest":"osc1.pos","depth":0.5})),
+                );
+            }
+        });
+        rt.frame(0.016);
+        rt.frame(0.016);
+
+        // Source lanes visualize independently: macro1 reports two direct
+        // routes, macro2 reports its direct route plus its via use, and the
+        // rows name destinations with signed depths.
+        let state = |rt: &Runtime<Studio>, n: usize| {
+            let key = format!("forge-macro-state-{n}");
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key.as_str()))
+                .and_then(|e| e.text)
+                .unwrap_or_default()
+        };
+        assert_eq!(state(&rt, 1), "2 direct routes");
+        assert_eq!(state(&rt, 2), "1 direct route · 1 via use");
+        // Unmapped lanes say so honestly and stay operable.
+        for n in 3..=8 {
+            assert_eq!(state(&rt, n), "Unmapped", "lane {n} must be unmapped");
+        }
+        let route_row = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("forge-macro-1-route-0"))
+            .and_then(|e| e.text)
+            .unwrap_or_default();
+        assert!(
+            route_row.contains("filter1.cutoff") && route_row.contains("+0.40"),
+            "route row must name destination and signed depth: {route_row:?}"
+        );
+
+        // Compact strip: at narrow width the lanes flow two per row inside
+        // the same scrollable page, with every lane surviving compaction.
+        rt.set_viewport((700., 760.), 1.);
+        rt.frame(0.016);
+        rt.frame(0.5);
+        assert!(
+            rt.find("forge-macrostrip").is_some(),
+            "compact strip must still render"
+        );
+        assert!(
+            rt.find("forge-macro-item-8").is_some(),
+            "every lane survives compaction"
+        );
+        rt.set_viewport((1100., 760.), 1.);
+        rt.frame(0.5);
+
+        // Editing previews into the draft: click focuses the macro1 rotary,
+        // arrows step the canonical wire value.
+        rt.click("forge-deep-macro1");
+        rt.frame(0.016);
+        let plain = |rt: &Runtime<Studio>, key: &str| {
+            rt.state
+                .forge
+                .editor
+                .as_ref()
+                .and_then(|e| e.draft.plain(key))
+                .unwrap_or_default()
+        };
+        let macro1_0 = plain(&rt, "macro1");
+        let key = |rt: &mut Runtime<Studio>, k: rune::Key| {
+            let event = rune::KeyEvent::from(k);
+            rt.key(event.clone());
+            rt.key_up(event);
+            rt.frame(0.016);
+        };
+        key(&mut rt, rune::Key::Up);
+        let macro1_edited = plain(&rt, "macro1");
+        assert!(
+            macro1_edited > macro1_0,
+            "macro lane must step into the draft"
+        );
+        // Unmapped lanes edit identically: state preparation is meaningful
+        // even before a route exists.
+        rt.click("forge-deep-macro5");
+        rt.frame(0.016);
+        let macro5_0 = plain(&rt, "macro5");
+        key(&mut rt, rune::Key::Up);
+        assert!(
+            plain(&rt, "macro5") > macro5_0,
+            "unmapped lane must stay operable"
+        );
+
+        // Draft-only until Apply: the document never moved.
+        assert_eq!(rt.state.song.ctl.document_revision(), revision);
+
+        // Cancel is transactional across edits and seeded topology alike.
+        rt.click("forge-cancel");
+        rt.frame(0.016);
+        assert_eq!(rt.state.song.ctl.document_revision(), revision);
+        assert_eq!(
+            rt.state.song.doc().tracks()[0]
+                .native_instrument()
+                .unwrap()
+                .patch_json,
+            original_patch,
+            "cancel must restore the patch byte-for-byte"
+        );
+
+        // One Apply: redo one lane edit and print exactly once.
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        rt.update(|s, _| s.forge.controls.group = 16);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        rt.click("forge-deep-macro1");
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Up);
+        let applied = plain(&rt, "macro1");
+        rt.click("forge-apply");
+        assert_eq!(wait(&mut rt.state)?, track);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.ctl.document_revision(),
+            revision + 1,
+            "one Apply must be exactly one print"
+        );
+        assert_ne!(
+            rt.state.song.doc().tracks()[0]
+                .native_instrument()
+                .unwrap()
+                .patch_json,
+            original_patch
+        );
+        // Reopening drafts from the print: the lane reads the applied value.
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        rt.update(|s, _| s.forge.controls.group = 16);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert_eq!(
+            plain(&rt, "macro1"),
+            applied,
+            "print carries the applied macro"
         );
         let _ = track;
         Ok(())

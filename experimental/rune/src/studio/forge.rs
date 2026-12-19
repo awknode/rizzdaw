@@ -19,6 +19,8 @@ mod editor;
 mod fresponse;
 #[path = "forge/lfosection.rs"]
 mod lfosection;
+#[path = "forge/macstrip.rs"]
+mod macstrip;
 #[path = "forge/matrix.rs"]
 mod matrix;
 #[path = "forge/osection.rs"]
@@ -120,6 +122,32 @@ fn open_first_editor_group(s: &mut Studio, group: usize) {
 /// Capture/verification entry: cohesive ENV1 ADSR section.
 pub(super) fn open_first_editor_env1(s: &mut Studio) {
     open_first_editor_group(s, 5);
+}
+
+/// Capture/verification entry: cohesive performance macro strip with seeded
+/// matrix topology so source, via and unmapped lane states all render.
+pub(super) fn open_first_editor_macros(s: &mut Studio) {
+    open_first_editor_group(s, 16);
+    if let Some(e) = s.forge.editor.as_mut() {
+        let _ = e.draft.route(
+            1,
+            Some(
+                serde_json::json!({"slot":1,"source":"macro1","dest":"filter1.cutoff","depth":0.4}),
+            ),
+        );
+        let _ = e.draft.route(
+            2,
+            Some(serde_json::json!({"slot":2,"source":"macro1","dest":"osc1.pos","depth":-0.2})),
+        );
+        let _ = e.draft.route(
+            3,
+            Some(serde_json::json!({"slot":3,"source":"macro2","via":"env1","dest":"filter1.cutoff","depth":0.5})),
+        );
+        let _ = e.draft.route(
+            4,
+            Some(serde_json::json!({"slot":4,"source":"lfo1","via":"macro2","dest":"osc1.pos","depth":0.5})),
+        );
+    }
 }
 
 /// Capture/verification entry: cohesive ENV2 section with the independent

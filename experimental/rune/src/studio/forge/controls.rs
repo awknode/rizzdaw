@@ -561,6 +561,14 @@ pub(super) fn view(
         body = body.child(group_nav(s, t, w, enabled, dock));
         return body.child(super::osection::view(s, draft, n, t, w, enabled, dock));
     }
+    if super::macstrip::macro_section(section) {
+        let nav_height = 28. + 6.;
+        let mut body = col()
+            .size(w, nav_height + super::macstrip::required_height(w))
+            .gap(6.);
+        body = body.child(group_nav(s, t, w, enabled, dock));
+        return body.child(super::macstrip::view(s, draft, t, w, enabled, dock));
+    }
     if let Some(n) = super::lfosection::lfo_number(section) {
         let nav_height = 28. + 6.;
         let mut body = col()
