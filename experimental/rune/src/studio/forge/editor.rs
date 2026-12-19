@@ -2479,7 +2479,7 @@ mod tests {
         rt.click("forge-edit");
         rt.frame(0.016);
 
-        let mut value = |rt: &mut Runtime<Studio>, key: &str| {
+        let value = |rt: &mut Runtime<Studio>, key: &str| {
             let mut out = None;
             rt.update(|s, _| {
                 out = s

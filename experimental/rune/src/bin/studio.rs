@@ -1018,6 +1018,14 @@ pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) ->
         rune::Key::Command('s') if event.mods.shift => session::save_dialog(s, tx, false),
         rune::Key::Command('s') => s.save_current(tx),
         rune::Key::Command('k') => commands::open(s),
+        // Quit routes through the same transition machinery as the menu:
+        // clean projects proceed, dirty projects prompt first, and busy
+        // takes or passes interrupt nothing until they finish or discard.
+        // Alt/Shift pollution must not quit — compare Linux G, which guards
+        // the chord identically.
+        rune::Key::Command('q') if !event.mods.alt && !event.mods.shift => {
+            s.request(session::Transition::Quit, tx);
+        }
         rune::Key::Command('j') if matches!(s.page, Page::Arrange | Page::Edit | Page::Bounce) => {
             bounce::consolidate(s)
         }
@@ -1194,6 +1202,15 @@ fn main() -> anyhow::Result<()> {
             ("precision", |s: &mut Studio| s.set_style(Style::Precision)),
             ("instrument", |s| s.set_style(Style::Instrument)),
             ("minimal", |s| s.set_style(Style::Minimal)),
+            ("file-menu", |s| menus::open(s, menus::Menu::File)),
+            ("unsaved-quit", |s| {
+                // The dirty-quit decision Ctrl+Q arrives at: unsaved work
+                // plus the pending quit transition.
+                if let Some(track) = s.song.doc().tracks().first().map(|t| t.id()) {
+                    s.run(|c| c.rename_track(track, "Vocal takes").map(drop));
+                }
+                s.prompt = Some(Transition::Quit);
+            }),
             ("mixer", |s| s.switch(Page::Mixer)),
             ("mix-dock", |s| {
                 // The docked bottom-panel mixer: the context compact strip

@@ -549,7 +549,7 @@ fn entries(s: &Studio, menu: Menu) -> Vec<Entry> {
                 list.push(item("recover", "Recover autosave", "", true));
             }
             list.push(Sep);
-            list.push(item("menu-quit", "Quit RizzDAW", "", true));
+            list.push(item("menu-quit", "Quit RizzDAW", "Ctrl+Q", true));
             list
         }
         Menu::Edit => {

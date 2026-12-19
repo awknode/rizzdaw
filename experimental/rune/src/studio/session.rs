@@ -857,4 +857,128 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
         Ok(())
     }
+    /// Production key flow for a chord no control handles: the capture hook
+    /// runs first, the unconsumed key travels the focused tree, and whatever
+    /// nothing claims reaches AppSpec::on_key. Studio controls bail on
+    /// cmd/ctrl chords by contract, so the tree never claims Ctrl+Q and this
+    /// replication is faithful.
+    fn quit_chord(rt: &mut Runtime<Studio>) {
+        let ev = rune::KeyEvent::from(rune::Key::Command('q'));
+        rt.update(|s, tx| {
+            crate::studio_key_capture(s, &ev, tx);
+        });
+        rt.key(ev.clone());
+        rt.update(|s, tx| {
+            crate::studio_key(s, &ev, tx);
+        });
+        rt.key_up(ev);
+        rt.frame(0.016);
+    }
+
+    fn afterglow_rt() -> anyhow::Result<Runtime<Studio>> {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+        let mut rt = Runtime::new(
+            Studio::new(Score::load(&path, true)?),
+            crate::view,
+            (1280., 720.),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.);
+        Ok(rt)
+    }
+
+    #[test]
+    fn ctrl_q_clean_quits_dirty_prompts_and_cancel_preserves_work() -> anyhow::Result<()> {
+        // Clean project: Ctrl+Q proceeds straight to quit.
+        let mut rt = afterglow_rt()?;
+        assert!(
+            !rt.state.song.ctl.undo_stack().is_dirty(),
+            "a freshly loaded project is clean"
+        );
+        quit_chord(&mut rt);
+        assert!(
+            rt.state.allow_close,
+            "clean Ctrl+Q proceeds to quit — notice: {}",
+            rt.state.notice
+        );
+        assert!(rt.state.prompt.is_none(), "no prompt on a clean project");
+        drop(rt);
+
+        // Dirty project: Ctrl+Q opens the decision dialog instead of quitting,
+        // and Cancel preserves the unsaved work untouched.
+        let mut rt = afterglow_rt()?;
+        let track = rt.state.song.doc().tracks()[0].id();
+        rt.state.run(|c| c.rename_track(track, "Mine").map(drop));
+        rt.frame(0.016);
+        assert!(rt.state.song.ctl.undo_stack().is_dirty());
+        quit_chord(&mut rt);
+        assert!(
+            matches!(rt.state.prompt, Some(Transition::Quit)),
+            "dirty Ctrl+Q prompts rather than quitting"
+        );
+        assert!(
+            !rt.state.allow_close,
+            "the quit must not proceed while the decision is open"
+        );
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].name(),
+            "Mine",
+            "the unsaved edit survives the prompt"
+        );
+        rt.click("cancel-discard");
+        rt.frame(0.016);
+        assert!(rt.state.prompt.is_none(), "Cancel closes the dialog");
+        assert!(
+            rt.state.song.ctl.undo_stack().is_dirty(),
+            "Cancel preserves the dirty state — no work lost"
+        );
+        assert_eq!(rt.state.song.doc().tracks()[0].name(), "Mine");
+        assert!(!rt.state.allow_close);
+
+        // Asking again and choosing Don't save does proceed — the musician
+        // explicitly accepted the loss.
+        quit_chord(&mut rt);
+        assert!(matches!(rt.state.prompt, Some(Transition::Quit)));
+        rt.click("discard");
+        rt.frame(0.016);
+        assert!(rt.state.allow_close, "confirmed discard continues the quit");
+        Ok(())
+    }
+
+    #[test]
+    fn ctrl_q_reaches_quit_with_ordinary_focus_seated() -> anyhow::Result<()> {
+        let mut rt = afterglow_rt()?;
+        // The arrangement canvas is the most common ordinary focus in the
+        // app and it owns key handlers of its own — arrows move clips — so
+        // it is the meaningful proof that ordinary focus does not swallow
+        // the quit chord.
+        rt.update(|_, tx| tx.focus("arrangement", false));
+        rt.frame(0.016);
+        quit_chord(&mut rt);
+        assert!(
+            rt.state.allow_close,
+            "Ctrl+Q reaches the quit path with arrangement focus — notice: {}",
+            rt.state.notice
+        );
+
+        // Modifier pollution must not quit: Ctrl+Alt+Q is not the chord.
+        let mut rt = afterglow_rt()?;
+        let ev = rune::KeyEvent {
+            key: rune::Key::Command('q'),
+            mods: rune::Mods {
+                alt: true,
+                ..Default::default()
+            },
+        };
+        rt.update(|s, tx| {
+            crate::studio_key(s, &ev, tx);
+        });
+        rt.frame(0.016);
+        assert!(
+            !rt.state.allow_close && rt.state.prompt.is_none(),
+            "Ctrl+Alt+Q must not quit"
+        );
+        Ok(())
+    }
 }

@@ -900,6 +900,97 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_q_during_active_pass_defers_until_the_pass_ends() -> anyhow::Result<()> {
+        use crate::{Controller, Score};
+        use rune::{Env, Runtime};
+        let path = std::env::temp_dir().join(format!("pass-quit-{}.rizz", ProjectId::new()));
+        let file = Controller::create(&path)?;
+        let studio = Studio::new(Score::load(&file, true)?);
+        let mut rt = Runtime::new(studio, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.frame(0.);
+        let target = DeviceTarget::Master;
+        let id = rt
+            .state
+            .song
+            .ctl
+            .insert_builtin(target, 0, BuiltinKind::Filter)?;
+        rt.state.song.ctl.edit_automation(
+            target,
+            id,
+            "freq_hz",
+            None,
+            Some(Point {
+                tick: 0,
+                value: 500.,
+                shape: Shape::Linear,
+            }),
+        )?;
+        // An active write pass carrying recorded points.
+        let mut draft = armed(Mode::Write);
+        draft.control.device = id;
+        draft.written.device = id;
+        draft.written.points = vec![Point {
+            tick: 120,
+            value: 600.,
+            shape: Shape::Linear,
+        }];
+        rt.state.automation.pass = Some(draft);
+        rt.frame(0.016);
+        assert!(rt.state.automation.active());
+
+        // Ctrl+Q while the pass is live: no quit, no prompt, the recorded
+        // points are untouched and the notice says what to do first.
+        let ev = rune::KeyEvent::from(rune::Key::Command('q'));
+        rt.key(ev.clone());
+        rt.update(|s, tx| {
+            crate::studio_key(s, &ev, tx);
+        });
+        rt.key_up(ev);
+        rt.frame(0.016);
+        assert!(
+            rt.state.automation.active(),
+            "the pass survives the quit chord"
+        );
+        assert!(
+            rt.state.prompt.is_none(),
+            "no decision dialog while the pass is live"
+        );
+        assert!(!rt.state.allow_close, "the quit must not proceed");
+        assert!(
+            rt.state.notice.contains("automation pass"),
+            "the notice names the blocker: {}",
+            rt.state.notice
+        );
+        assert_eq!(
+            rt.state.automation.pass.as_ref().unwrap().written.at(120),
+            Some(600.),
+            "recorded pass data is preserved"
+        );
+
+        // Discarding the pass lifts the guard: the same chord now reaches the
+        // dirty-project decision dialog — the edit_automation history push
+        // above keeps the project dirty, so work is still protected.
+        cancel(&mut rt.state);
+        rt.frame(0.016);
+        assert!(!rt.state.automation.active());
+        let ev = rune::KeyEvent::from(rune::Key::Command('q'));
+        rt.key(ev.clone());
+        rt.update(|s, tx| {
+            crate::studio_key(s, &ev, tx);
+        });
+        rt.key_up(ev);
+        rt.frame(0.016);
+        assert!(
+            matches!(rt.state.prompt, Some(crate::session::Transition::Quit)),
+            "with the pass gone the chord reaches the quit prompt — notice: {}",
+            rt.state.notice
+        );
+        drop(rt);
+        std::fs::remove_file(file)?;
+        Ok(())
+    }
+
+    #[test]
     fn failed_commit_can_be_retried_or_explicitly_discarded() -> anyhow::Result<()> {
         use crate::{Controller, Score};
         use rizz_engine::automation::MAX_POINTS;
