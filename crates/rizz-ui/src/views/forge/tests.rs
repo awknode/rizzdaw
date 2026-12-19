@@ -2192,6 +2192,37 @@ fn playable_audition_batched_mouse_click_is_complete_tap_not_orphaned_hold() {
 }
 
 #[test]
+fn playable_audition_secondary_button_never_opens_repeated_holds() {
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    let pos = h.get_by_label("Audition hold C4").rect().center();
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(8);
+    assert!(
+        h.state_mut().0.take_audition_intents().is_empty(),
+        "a secondary press must not emit repeated momentary taps"
+    );
+    assert_eq!(h.state().0.audition_touch.held_count(), 0);
+
+    h.event(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Secondary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(2);
+    assert!(h.state_mut().0.take_audition_intents().is_empty());
+}
+
+#[test]
 fn playable_audition_keyboard_repeat_does_not_toggle_latch() {
     use crate::vm::forge::touch::AuditionIntent;
 

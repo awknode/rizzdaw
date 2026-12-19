@@ -1007,6 +1007,7 @@ impl Editor {
                         let primary_down = response.ctx.input(|input| input.pointer.primary_down());
                         let mut pointer_released = false;
                         if down
+                            && primary_down
                             && self.audition_latched_hold.is_none()
                             && !self.audition_pointer_holds.contains_key(&id)
                         {
