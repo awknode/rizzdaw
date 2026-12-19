@@ -142,6 +142,29 @@ sustain changed 0.16 → 0.02 at frame 512 on velocity 1 → 0.125, then back to
 Both 64 and 257 frame partitions matched. A step is a potential click source;
 the following isolated study measures a short ramp against faster articulations.
 
+### LX-CLOCK-03 · compatibility stop
+
+`python3 -B ../nl1/docs/next-level/build_slot.py --quick python3 -B crates/rizz-engine/examples/forge_clock_edges.py /home/mojo/forge-audio-afa7dc32/clock-edge-01`
+compared stock `6196e56e` to that exact source plus `deafaa25`. Eight paired
+26,000-frame live traces; square note-synced cutoff, note at the first rendered
+frame. Full stereo and cutoff hashes matched for steady, zero-origin tie and
+NaN PPQ inputs. The other five changed both hashes.
+
+- At 44.1 kHz, 120 BPM and note-on 367, declaring origin 0 or the equivalent
+  sample-95 PPQ produced **identical** stock audio (first cutoff change 368).
+  The candidate opened at 368 vs 367, changing PCM on a constant grid. This
+  confirms an audible-path difference, not a claim about perceptibility.
+- At 48 kHz, switching to 60 BPM at frame 24,000 moved onset 48,000 → 24,000.
+  Repositioning to beat 4 at frame 24,000 opened immediately with the candidate;
+  the stock trace never opened during the window.
+- Starting at 48,000 with explicit beat 2 versus tempo-only after a prior
+  24,000/beat 1 anchor produced different candidate PCM despite identical cutoff
+  traces. Missing PPQ cannot be treated as equivalent to an explicit position.
+  This is an API probe, not a host session restore test.
+
+Keep legacy recall. Require equivalent-grid invariance and explicit host
+validity-loss behavior before considering even an opt-in clock migration.
+
 ### Legato gain study · isolated, not for consumer import
 
 Applied only `2c23f901` to `6196e56ed10f8f8e0c94943e51b98c876b12ab3f` in a
