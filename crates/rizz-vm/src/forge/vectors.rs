@@ -64,7 +64,8 @@ use super::touch::{
     audition_touch_required_height, audition_touch_view,
 };
 use super::voice::{
-    VoiceSectionView, voice_section_frame, voice_section_required_height, voice_section_view,
+    VoiceLaneInput, VoiceSectionView, voice_section_frame, voice_section_required_height,
+    voice_section_view,
 };
 use super::{Draft, Preset, Target, json};
 use rizz_core::{DeviceId, NativeInstrumentSlot, Rgb, Track};
@@ -4797,6 +4798,23 @@ pub use topology::{
     validate_topology_vector,
 };
 
+/// Canonical mutation-path input evidence for one voice lane/state combination.
+/// Inactive lanes must reject every input in `rejected_inputs`; active lanes
+/// accept the same modalities in `permitted_inputs`. Inspection and focus
+/// movement are deliberately outside this mutation-input matrix.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct VoiceLaneInputVector {
+    pub case: &'static str,
+    pub key: String,
+    pub enabled: bool,
+    pub visible_in_frame: bool,
+    pub frame_bounds_exact: bool,
+    pub focus_order: usize,
+    pub permitted_inputs: Vec<VoiceLaneInput>,
+    pub rejected_inputs: Vec<VoiceLaneInput>,
+    pub rejection_reason: Option<String>,
+}
+
 /// Canonical evidence for the cohesive Forge voice/polyphony/glide section.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct VoiceSectionVectorReport {
@@ -4825,6 +4843,11 @@ pub struct VoiceSectionVectorReport {
     pub unrelated_sound_state_preserved: bool,
     pub compact_hit_geometry_valid: bool,
     pub expanded_hit_geometry_valid: bool,
+    pub compact_frame_lane_bounds_exact: bool,
+    pub expanded_frame_lane_bounds_exact: bool,
+    pub input_modalities: Vec<VoiceLaneInput>,
+    pub lane_input_vectors: Vec<VoiceLaneInputVector>,
+    pub inactive_input_contract: &'static str,
 }
 
 fn voice_hit_geometry_valid(view: &VoiceSectionView) -> bool {
@@ -4846,6 +4869,80 @@ fn voice_hit_geometry_valid(view: &VoiceSectionView) -> bool {
                         || other.bounds.bottom() <= item.bounds.y + 0.01
                 })
         })
+}
+
+fn voice_lane_frame_bounds(view: &VoiceSectionView, key: &str) -> Option<LogicalRect> {
+    view.frame
+        .items
+        .iter()
+        .find(|item| item.key == key)
+        .map(|item| item.bounds)
+}
+
+fn voice_frame_lane_bounds_exact(view: &VoiceSectionView) -> bool {
+    [
+        ("mode", view.mode.bounds),
+        ("polyphony", view.polyphony.bounds),
+        ("routing", view.routing.bounds),
+        ("glide.time", view.glide_time.bounds),
+        ("glide.trigger", view.glide_trigger.bounds),
+        ("glide.type", view.glide_type.bounds),
+    ]
+    .into_iter()
+    .all(|(key, bounds)| voice_lane_frame_bounds(view, key) == Some(bounds))
+}
+
+fn voice_lane_input_vector(
+    case: &'static str,
+    key: &str,
+    enabled: bool,
+    activity_text: &str,
+    bounds: LogicalRect,
+    focus_order: usize,
+    view: &VoiceSectionView,
+    input_permitted: impl Fn(VoiceLaneInput) -> bool,
+) -> VoiceLaneInputVector {
+    let mut permitted_inputs = Vec::new();
+    let mut rejected_inputs = Vec::new();
+    for input in VoiceLaneInput::ALL {
+        if input_permitted(input) {
+            permitted_inputs.push(input);
+        } else {
+            rejected_inputs.push(input);
+        }
+    }
+    let visible_in_frame = bounds.width > 0.
+        && bounds.height > 0.
+        && bounds.x >= 0.
+        && bounds.y >= 0.
+        && bounds.right() <= view.frame.width + 0.01
+        && bounds.bottom() <= view.frame.required_height + 0.01;
+    VoiceLaneInputVector {
+        case,
+        key: key.into(),
+        enabled,
+        visible_in_frame,
+        frame_bounds_exact: voice_lane_frame_bounds(view, key) == Some(bounds),
+        focus_order,
+        permitted_inputs,
+        rejected_inputs,
+        rejection_reason: (!enabled)
+            .then(|| activity_text.to_owned())
+            .filter(|reason| !reason.is_empty()),
+    }
+}
+
+fn voice_lane_input_matrix_valid(vector: &VoiceLaneInputVector) -> bool {
+    let all = VoiceLaneInput::ALL.len();
+    vector.visible_in_frame
+        && vector.frame_bounds_exact
+        && if vector.enabled {
+            vector.permitted_inputs.len() == all && vector.rejected_inputs.is_empty()
+        } else {
+            vector.rejected_inputs.len() == all
+                && vector.permitted_inputs.is_empty()
+                && vector.rejection_reason.is_some()
+        }
 }
 
 fn commit_choice(draft: &mut Draft, key: &str, value: &str) -> Result<(), String> {
@@ -5846,6 +5943,99 @@ pub fn validate_voice_section_vectors(target: Target) -> Result<VoiceSectionVect
     let negative_only_glide_modulation_stays_inactive =
         !negative.glide_trigger.enabled && !negative.glide_type.enabled;
 
+    let lane_input_vectors = vec![
+        voice_lane_input_vector(
+            "default-polyphony-active",
+            "polyphony",
+            compact.polyphony.enabled,
+            &compact.polyphony.activity_text,
+            compact.polyphony.bounds,
+            compact.polyphony.focus_order,
+            &compact,
+            |input| compact.polyphony.input_permitted(input),
+        ),
+        voice_lane_input_vector(
+            "zero-glide-trigger-inactive",
+            "glide.trigger",
+            compact.glide_trigger.enabled,
+            &compact.glide_trigger.activity_text,
+            compact.glide_trigger.bounds,
+            compact.glide_trigger.focus_order,
+            &compact,
+            |input| compact.glide_trigger.input_permitted(input),
+        ),
+        voice_lane_input_vector(
+            "zero-glide-type-inactive",
+            "glide.type",
+            compact.glide_type.enabled,
+            &compact.glide_type.activity_text,
+            compact.glide_type.bounds,
+            compact.glide_type.focus_order,
+            &compact,
+            |input| compact.glide_type.input_permitted(input),
+        ),
+        voice_lane_input_vector(
+            "mono-polyphony-inactive",
+            "polyphony",
+            mono.polyphony.enabled,
+            &mono.polyphony.activity_text,
+            mono.polyphony.bounds,
+            mono.polyphony.focus_order,
+            &mono,
+            |input| mono.polyphony.input_permitted(input),
+        ),
+        voice_lane_input_vector(
+            "legato-polyphony-inactive",
+            "polyphony",
+            legato.polyphony.enabled,
+            &legato.polyphony.activity_text,
+            legato.polyphony.bounds,
+            legato.polyphony.focus_order,
+            &legato,
+            |input| legato.polyphony.input_permitted(input),
+        ),
+        voice_lane_input_vector(
+            "positive-zero-glide-trigger-active",
+            "glide.trigger",
+            modulated.glide_trigger.enabled,
+            &modulated.glide_trigger.activity_text,
+            modulated.glide_trigger.bounds,
+            modulated.glide_trigger.focus_order,
+            &modulated,
+            |input| modulated.glide_trigger.input_permitted(input),
+        ),
+        voice_lane_input_vector(
+            "positive-zero-glide-type-active",
+            "glide.type",
+            modulated.glide_type.enabled,
+            &modulated.glide_type.activity_text,
+            modulated.glide_type.bounds,
+            modulated.glide_type.focus_order,
+            &modulated,
+            |input| modulated.glide_type.input_permitted(input),
+        ),
+        voice_lane_input_vector(
+            "negative-zero-glide-trigger-inactive",
+            "glide.trigger",
+            negative.glide_trigger.enabled,
+            &negative.glide_trigger.activity_text,
+            negative.glide_trigger.bounds,
+            negative.glide_trigger.focus_order,
+            &negative,
+            |input| negative.glide_trigger.input_permitted(input),
+        ),
+        voice_lane_input_vector(
+            "negative-zero-glide-type-inactive",
+            "glide.type",
+            negative.glide_type.enabled,
+            &negative.glide_type.activity_text,
+            negative.glide_type.bounds,
+            negative.glide_type.focus_order,
+            &negative,
+            |input| negative.glide_type.input_permitted(input),
+        ),
+    ];
+
     commit_choice(&mut draft, "mode", "poly")?;
     let reset_glide_normalized = commit_scalar_reset(&mut draft, "glide.time")?;
 
@@ -5909,11 +6099,23 @@ pub fn validate_voice_section_vectors(target: Target) -> Result<VoiceSectionVect
         bass_to_lead_changed_keys,
         unrelated_routes_preserved,
         unrelated_sound_state_preserved,
+        compact_frame_lane_bounds_exact: voice_frame_lane_bounds_exact(&compact),
+        expanded_frame_lane_bounds_exact: voice_frame_lane_bounds_exact(&expanded),
+        input_modalities: VoiceLaneInput::ALL.to_vec(),
+        lane_input_vectors,
+        inactive_input_contract: "inactive voice lanes remain visible and inspectable in canonical focus order, but every mutation-path input modality is closed: pointer press/drag, wheel, arrow/page stepping, exact entry open/commit, reset/double-click reset, accessibility value writes and host gesture routing",
         compact,
         expanded,
     };
     if !report.compact_hit_geometry_valid
         || !report.expanded_hit_geometry_valid
+        || !report.compact_frame_lane_bounds_exact
+        || !report.expanded_frame_lane_bounds_exact
+        || report.lane_input_vectors.len() != 9
+        || !report
+            .lane_input_vectors
+            .iter()
+            .all(voice_lane_input_matrix_valid)
         || !report.narrow_width_rejected
         || !report.short_height_rejected
         || !report.default_polyphony_enabled

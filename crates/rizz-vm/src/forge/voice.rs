@@ -3,7 +3,10 @@
 //! Coordinates are y-down logical points relative to the section before host
 //! scale. Hosts own pixels, input routing, focus chrome, undo and publication;
 //! this module owns canonical descriptors, enabled state, accessible text and
-//! deterministic hit geometry. It does not duplicate voice-stealing DSP.
+//! deterministic hit geometry. Mutation-producing input must use each lane's
+//! `input_permitted` gate: inactive lanes remain visible and inspectable but
+//! reject pointer, wheel, keyboard, exact-entry, reset, accessibility-value
+//! and host-gesture mutation paths. It does not duplicate voice-stealing DSP.
 
 use super::Draft;
 use super::control::{
@@ -208,9 +211,50 @@ pub enum VoiceControlActivity {
     Inactive,
 }
 
+/// Mutation-path input modalities hosts must gate through the lane's
+/// enabled state. Focus movement, value reading and accessibility inspection
+/// are not in this enum: inactive lanes remain visible and inspectable in
+/// canonical order, but every mutation-path route here is closed while
+/// the lane is inactive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum VoiceLaneInput {
+    PointerPress,
+    PointerDrag,
+    Wheel,
+    ArrowStep,
+    PageStep,
+    ExactEntryOpen,
+    ExactEntryCommit,
+    Reset,
+    DoubleClickReset,
+    AccessibilityValueWrite,
+    HostGesture,
+}
+
+impl VoiceLaneInput {
+    pub const ALL: [Self; 11] = [
+        Self::PointerPress,
+        Self::PointerDrag,
+        Self::Wheel,
+        Self::ArrowStep,
+        Self::PageStep,
+        Self::ExactEntryOpen,
+        Self::ExactEntryCommit,
+        Self::Reset,
+        Self::DoubleClickReset,
+        Self::AccessibilityValueWrite,
+        Self::HostGesture,
+    ];
+}
+
+fn mutation_input_permitted(enabled: bool, input: VoiceLaneInput) -> bool {
+    let _ = input;
+    enabled
+}
+
 /// Editable scalar lane in the cohesive voice section. Disabled lanes remain
 /// visible so latent patch state is inspectable, but hosts must not route
-/// input to them or imply immediate audible effect.
+/// mutation-path input to them or imply immediate audible effect.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct VoiceScalarView {
     pub key: String,
@@ -230,6 +274,22 @@ pub struct VoiceScalarView {
     pub accessibility_help: String,
     pub bounds: LogicalRect,
     pub focus_order: usize,
+}
+
+impl VoiceScalarView {
+    /// Whether a host may route one mutation-path input modality to
+    /// this lane. Inspection and focus movement are not covered here and
+    /// remain available for inactive lanes.
+    pub fn input_permitted(&self, input: VoiceLaneInput) -> bool {
+        mutation_input_permitted(self.enabled, input)
+    }
+
+    /// Canonical inactive reason to expose when rejecting input.
+    pub fn input_rejection_reason(&self, input: VoiceLaneInput) -> Option<&str> {
+        (!self.input_permitted(input))
+            .then_some(self.activity_text.as_str())
+            .filter(|reason| !reason.is_empty())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -257,6 +317,22 @@ pub struct VoiceChoiceView {
     pub accessibility_help: String,
     pub bounds: LogicalRect,
     pub focus_order: usize,
+}
+
+impl VoiceChoiceView {
+    /// Whether a host may route one mutation-path input modality to
+    /// this lane. Inspection and focus movement are not covered here and
+    /// remain available for inactive lanes.
+    pub fn input_permitted(&self, input: VoiceLaneInput) -> bool {
+        mutation_input_permitted(self.enabled, input)
+    }
+
+    /// Canonical inactive reason to expose when rejecting input.
+    pub fn input_rejection_reason(&self, input: VoiceLaneInput) -> Option<&str> {
+        (!self.input_permitted(input))
+            .then_some(self.activity_text.as_str())
+            .filter(|reason| !reason.is_empty())
+    }
 }
 
 /// Complete host-neutral voice/glide section state. Preview is deliberately
