@@ -6350,6 +6350,9 @@ pub fn validate_macro_strip_vectors(target: Target) -> Result<MacroStripVectorRe
 pub struct MacroBaseVectorCaseReport {
     pub id: &'static str,
     pub value_text: String,
+    pub manual: f64,
+    pub automated: Option<f64>,
+    pub input_value: f64,
     pub input_source: MacroBaseInputSource,
     pub drive_state: MacroBaseDriveState,
     pub active: bool,
@@ -6382,6 +6385,9 @@ fn macro_base_case(
     Ok(MacroBaseVectorCaseReport {
         id,
         value_text: view.value_text,
+        manual: view.manual,
+        automated: view.automated,
+        input_value: view.input_value,
         input_source: view.input_source,
         drive_state: view.drive_state,
         active: view.active,
@@ -6521,6 +6527,9 @@ pub fn validate_macro_base_vectors() -> Result<MacroBaseVectorReport, String> {
             .accessibility_description
             .contains("Macro values are percentages")
         || playing.value_text != "62.5%"
+        || playing.manual != 0.45
+        || playing.automated != Some(0.625)
+        || playing.input_value != 0.625
         || playing.input_source != MacroBaseInputSource::AutomationCursor
         || !playing
             .summary
