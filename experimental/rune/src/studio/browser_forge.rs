@@ -242,13 +242,15 @@ fn prompt_for_notes(s: &mut Studio, lane: usize, preset: &str) {
     }
 }
 
-/// Apply a factory preset to an existing Forge instrument, or convert the
-/// target track's synth-pattern clips when it does not have one yet.
+/// A preset on MIDI changes the instrument only. Existing compatibility
+/// prints still use the verified asynchronous reprint path.
 pub fn apply(s: &mut Studio, preset: &'static str, lane: usize) {
     let Some(track) = s.song.doc().tracks().get(lane) else {
         s.notice = "Drop the preset on an existing track".into();
         return;
     };
+    let live =
+        track.native_instrument().is_none() || rizzdaw_rune::controller::forge::live_midi(track);
     let track = track.id();
     if super::forge::select_for_editor(s, track, preset) {
         return;
@@ -259,6 +261,17 @@ pub fn apply(s: &mut Studio, preset: &'static str, lane: usize) {
     }
     if needs_notes(s, lane) && presets::find(preset).is_some() {
         prompt_for_notes(s, lane, preset);
+        return;
+    }
+    if live {
+        s.run(|ctl| ctl.assign_live_preset(track, preset));
+        if s.notice.is_empty() {
+            super::browser::stop_preview(s);
+            s.select_track(lane);
+            s.forge.open = true;
+            s.notice =
+                format!("{preset} · MIDI retained · open Notes to play A W S E D F T G Y H U J K");
+        }
         return;
     }
     s.run(|ctl| {

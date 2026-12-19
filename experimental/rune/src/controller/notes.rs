@@ -159,10 +159,13 @@ impl DocumentController {
     // An over-budget synth silently falls back to its original WAV. Preflight
     // before submitting so an accepted edit always plays the new notes.
     fn publish_midi(&mut self, next: Arc<Document>, label: &str) -> Result<()> {
+        let codec = project::Builtins;
+        let processors = DspProcessorFactory::new();
+        let forge = rizzdaw_cli::forge::ProjectForge::new(self.source(), &codec, &processors);
         let plan = compile(
             &next,
             &MediaCacheProvider::new(self.audio.cache.clone()),
-            &DspProcessorFactory::new(),
+            &forge,
             &NoPlugins,
             EngineConfig::new(self.audio.map.sample_rate(), 4096),
         )
@@ -176,6 +179,7 @@ impl DocumentController {
             "Synth voice limit reached · reduce overlapping notes"
         );
         drop(plan);
+        drop(forge);
         self.audio.rebuild(&next)?;
         self.history.push(label, next);
         Ok(())
@@ -550,9 +554,58 @@ impl DocumentController {
     ) -> Result<ClipId> {
         self.ensure_midi_batch_ready()?;
         ensure!(!self.track_locked(id)?, "Unlock the track first");
+        self.stage_phrase(
+            self.project().clone(),
+            id,
+            path,
+            empty_bars,
+            false,
+            |doc, _| Ok(doc),
+        )
+    }
+
+    /// Build the new track, starter clip and native instrument in a single
+    /// snapshot. A rejected patch must not leave a new track or media behind.
+    pub(super) fn create_instrument_phrase(
+        &mut self,
+        name: &str,
+        bind: impl FnOnce(Document, TrackId) -> Result<Document>,
+    ) -> Result<TrackId> {
+        self.ensure_midi_batch_ready()?;
+        ensure!(
+            !self.forge_edit_active(),
+            "Wait for the Forge print to finish"
+        );
+        let id = TrackId::new();
+        let staged = super::apply(
+            self.project(),
+            &super::EditCommand::AddTrack {
+                id,
+                name: name.to_owned(),
+                color: rizz_core::Rgb::new(84, 196, 180),
+                index: None,
+            },
+        )?;
+        self.stage_phrase(staged, id, None, 4, true, bind)?;
+        Ok(id)
+    }
+
+    fn stage_phrase(
+        &mut self,
+        staged: Arc<Document>,
+        id: TrackId,
+        path: Option<&std::path::Path>,
+        empty_bars: i64,
+        new_instrument: bool,
+        bind: impl FnOnce(Document, TrackId) -> Result<Document>,
+    ) -> Result<ClipId> {
         self.audio.ensure_ready()?;
-        let track = self.project().track(id).context("Select a track")?;
+        let track = staged.track(id).context("Select a track")?;
         editable(track)?;
+        ensure!(
+            track.native_instrument().is_none() || super::forge::live_midi(track),
+            "Choose a MIDI track instead of a Forge print"
+        );
         let (bars, notes, label) = if let Some(path) = path {
             let (bars, notes) = smf::load(path)?;
             (bars, notes, "Import MIDI")
@@ -614,25 +667,33 @@ impl DocumentController {
             let clip = Clip::new(cid, mid, Ticks(start), Ticks(length))?
                 .with_name("MIDI pattern")
                 .with_passthrough(Passthrough::from_json(data.to_string()));
-            let mut tracks = self.project().tracks().to_vec();
+            let mut tracks = staged.tracks().to_vec();
             let track = tracks
                 .iter_mut()
                 .find(|t| t.id() == id)
                 .context("Track removed")?;
             *track = Arc::new((**track).clone().with_clip(Arc::new(clip)));
-            let next = Arc::new(
-                (**self.project())
+            let next = Arc::new(bind(
+                (*staged)
                     .clone()
                     .with_tracks(tracks)
                     .with_media(Arc::new(media.clone())),
-            );
+                id,
+            )?);
             let limit = project::admission(&next, rate, self.source())?;
             VerifiedSnapshot::capture(&path, &media, limit)?.import(ImportOptions {
                 engine_rate: Some(rate),
                 cache: Some(self.audio.cache.clone()),
                 ..options
             })?;
-            self.publish_midi(next, label)?;
+            self.publish_midi(
+                next,
+                if new_instrument {
+                    "Add Forge instrument"
+                } else {
+                    label
+                },
+            )?;
             self.import_remaining -= cost;
             Ok(cid)
         })();

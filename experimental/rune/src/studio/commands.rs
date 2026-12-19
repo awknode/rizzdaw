@@ -190,6 +190,7 @@ const COMMANDS: &[(&str, &str, Action)] = &[
     ("Comp takes / crossfade", "", Show(Page::Comp)),
     ("Relink missing media", "", Show(Page::Relink)),
     ("Add audio track", "", Edit("track-add")),
+    ("Add instrument track · Forge", "", Edit("track-forge")),
     ("Move track up", "", Edit("track-up")),
     ("Move track down", "", Edit("track-down")),
     ("Freeze track", "", Run(|s, _| s.freeze_track())),

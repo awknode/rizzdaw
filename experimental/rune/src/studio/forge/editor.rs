@@ -197,6 +197,7 @@ pub(super) fn apply(s: &mut Studio, target: Target) {
     };
     let original = e.original.clone();
     let path = e.path.clone();
+    let revision = s.song.ctl.document_revision();
     s.run(move |ctl| {
         // run() may have cancelled another local gesture before this command.
         anyhow::ensure!(
@@ -214,7 +215,12 @@ pub(super) fn apply(s: &mut Studio, target: Target) {
         }
     } else {
         s.forge.editor = None;
-        s.notice = "Forge patch already current".into();
+        s.notice = if revision != s.song.ctl.document_revision() {
+            "Forge patch applied · MIDI retained"
+        } else {
+            "Forge patch already current"
+        }
+        .into();
     }
 }
 

@@ -1,8 +1,14 @@
-//! Forge conversion, verified reprint jobs and track macro state.
+//! Live MIDI instruments, verified print jobs and track macro state.
 //!
-//! Rendering is always prepared off the controller thread. The worker returns a
+//! Marked live tracks keep ordinary MIDI clips and publish edits synchronously.
+//! For a compatibility print the worker returns a
 //! complete document plus decoded replacement media; only the poll completion
 //! publishes cache entries, rebuilds the engine and pushes one undo entry.
+//! The CR-014 wrapper owns the editable MIDI source, exposed by `forge_midi_sources`.
+
+mod live;
+mod retained;
+pub use rizz_engine::forge_score::live_midi;
 
 use super::*;
 use rizz_core::{ClipId, DeviceId, NativeInstrumentSlot, Passthrough, Track};
@@ -377,11 +383,18 @@ struct Work {
     original: Document,
     edited: Document,
     owner: TrackId,
-    old_slot: Option<NativeInstrumentSlot>,
     new_slot: NativeInstrumentSlot,
-    conversion: bool,
-    patch: Option<(Value, bool)>,
+    input: PrintInput,
     rate: u32,
+}
+
+enum PrintInput {
+    Assignment,
+    Midi,
+    Reprint {
+        old: NativeInstrumentSlot,
+        patch: Option<(Value, bool)>,
+    },
 }
 
 fn check_budget(frames: i64) -> Result<(), String> {
@@ -402,37 +415,47 @@ fn render_forge(work: Work) -> Result<PreparedForge, String> {
     let dsp = DspProcessorFactory::new();
     let codec = Codec;
     let host = rizzdaw_cli::forge::ProjectForge::new(&work.source, &codec, &dsp);
-    let (next, receipt) = if work.conversion {
-        let plan = host
-            .plan_conversion(&work.edited, work.owner, &work.new_slot, work.rate)
-            .map_err(|e| e.to_string())?;
-        check_budget(plan.span().frames)?;
-        host.stage_conversion(&work.edited, work.owner, work.new_slot, work.rate)
-            .map_err(|e| e.to_string())?
-    } else {
-        let old = work.old_slot.ok_or("Missing Forge instrument")?;
-        if !old.enabled {
-            return Err("Enable Forge before editing its print".into());
-        }
-        let original = opaque_document(&work.original, work.owner, &old)?;
-        let edited = opaque_document(&work.edited, work.owner, &old)?;
-        let score = rizzdaw_cli::forge::RecipeScore::read(&host, &original, work.owner, &old)
-            .map_err(|e| e.to_string())?;
-        let plan = score
-            .plan(&host, &edited, &work.new_slot)
-            .map_err(|e| e.to_string())?;
-        check_budget(plan.span().frames)?;
-        if let Some((body, replace)) = work.patch {
-            // Use the typed track, including any staged post-instrument Grit
-            // change. stage_patch verifies the old backing and pins both WAVs.
-            host.stage_patch(&work.edited, work.owner, old.id, &body, replace)
-                .map_err(|e| format!("Verify Forge source and stage patch: {e}"))?
-        } else {
-            // The edited rack changes the render key. Only RecipeScore can
-            // validate the old rack while rendering the new one.
-            score
-                .stage(&host, &edited, &work.new_slot)
+    let (next, receipt) = match work.input {
+        PrintInput::Midi => retained::stage(
+            &host,
+            &work.original,
+            &work.edited,
+            work.owner,
+            work.new_slot,
+        )
+        .map_err(|e| format!("Edit Forge MIDI: {e:#}"))?,
+        PrintInput::Assignment => {
+            let plan = host
+                .plan_conversion(&work.edited, work.owner, &work.new_slot, work.rate)
+                .map_err(|e| e.to_string())?;
+            check_budget(plan.span().frames)?;
+            host.stage_conversion(&work.edited, work.owner, work.new_slot, work.rate)
                 .map_err(|e| e.to_string())?
+        }
+        PrintInput::Reprint { old, patch } => {
+            if !old.enabled {
+                return Err("Enable Forge before editing its print".into());
+            }
+            let original = opaque_document(&work.original, work.owner, &old)?;
+            let edited = opaque_document(&work.edited, work.owner, &old)?;
+            let score = rizzdaw_cli::forge::RecipeScore::read(&host, &original, work.owner, &old)
+                .map_err(|e| e.to_string())?;
+            let plan = score
+                .plan(&host, &edited, &work.new_slot)
+                .map_err(|e| e.to_string())?;
+            check_budget(plan.span().frames)?;
+            if let Some((body, replace)) = patch {
+                // Use the typed track, including any staged post-instrument Grit
+                // change. stage_patch verifies the old backing and pins both WAVs.
+                host.stage_patch(&work.edited, work.owner, old.id, &body, replace)
+                    .map_err(|e| format!("Verify Forge source and stage patch: {e}"))?
+            } else {
+                // The edited rack changes the render key. Only RecipeScore can
+                // validate the old rack while rendering the new one.
+                score
+                    .stage(&host, &edited, &work.new_slot)
+                    .map_err(|e| e.to_string())?
+            }
         }
     };
     let (media_id, clip) = {
@@ -474,25 +497,47 @@ fn render_forge(work: Work) -> Result<PreparedForge, String> {
 }
 
 impl DocumentController {
-    /// Start a conversion or verified reprint. The document is intentionally
-    /// left untouched until completion; concurrent edits make the result stale
-    /// and cause the generated print to be discarded instead.
-    /// An unchanged draft returns Ok with `forge_edit_active()` false.
-    pub fn start_forge_edit(&mut self, track: TrackId, edit: ForgeEdit) -> Result<()> {
+    fn ensure_forge_editable(&mut self, track: TrackId) -> Result<()> {
         ensure!(
             self.forge_job.is_none(),
             "Another Forge print is still rendering"
         );
         ensure!(!self.history.in_gesture(), "Finish the current edit first");
+        ensure!(
+            self.extensions.newer_schema.is_none(),
+            "Newer project is read-only"
+        );
+        ensure!(
+            !self.plugin_changes_pending(),
+            "Finish pending plugin edits first"
+        );
+        ensure!(!self.track_locked(track)?, "Unlock the track first");
         self.audio.ensure_ready()?;
+        let source = self
+            .project()
+            .track(track)
+            .context("Select a Forge track first")?;
+        rizz_engine::freeze::ensure_editable(source).map_err(anyhow::Error::msg)
+    }
+
+    /// Live MIDI edits commit immediately, without a print job. Use the
+    /// document revision to distinguish a committed edit from a no-op.
+    /// Legacy conversion and verified reprint jobs commit only on completion.
+    pub fn start_forge_edit(&mut self, track: TrackId, edit: ForgeEdit) -> Result<()> {
+        self.ensure_forge_editable(track)?;
         let source_track = self
             .project()
             .track(track)
             .context("Select a Forge track first")?;
-        rizz_engine::freeze::ensure_editable(source_track).map_err(anyhow::Error::msg)?;
+        let live = live::checked_marker(source_track)?;
+        if live {
+            ensure!(
+                source_track.native_instrument().is_some(),
+                "Unverified live Forge instrument · original preserved"
+            );
+        }
         let current = read_forge_slot(source_track).map_err(anyhow::Error::msg)?;
         let mut edited = (**self.project()).clone();
-        let mut conversion = false;
         let mut patch = None;
         let (old_slot, new_slot, label) = match edit {
             ForgeEdit::ApplyDraft(request) => {
@@ -548,7 +593,7 @@ impl DocumentController {
                         format!("Apply Forge preset {preset}"),
                     )
                 } else {
-                    conversion = true;
+                    retained::check_assignment(source_track)?;
                     let patch_json =
                         rizzdaw_cli::forge_edit::patch(None, &json!({"preset":preset}))
                             .map_err(anyhow::Error::msg)?;
@@ -598,15 +643,31 @@ impl DocumentController {
             }
         };
 
+        if live {
+            return self.commit_live_edit(edited, track, new_slot, label);
+        }
+        let input = match old_slot {
+            None => PrintInput::Assignment,
+            Some(old) => PrintInput::Reprint { old, patch },
+        };
+        self.queue_forge_edit(track, edited, new_slot, input, label)
+    }
+
+    fn queue_forge_edit(
+        &mut self,
+        track: TrackId,
+        edited: Document,
+        new_slot: NativeInstrumentSlot,
+        input: PrintInput,
+        label: String,
+    ) -> Result<()> {
         let work = Work {
             source: self.source.clone(),
             original: (**self.project()).clone(),
             edited,
             owner: track,
-            old_slot,
             new_slot,
-            conversion,
-            patch,
+            input,
             rate: self.audio.map.sample_rate(),
         };
         let (tx, rx) = mpsc::channel();
@@ -736,8 +797,7 @@ impl DocumentController {
         result.map_err(|e| format!("{e:#}"))
     }
 
-    /// Toggle the verified source selector. This does not mute the track: a
-    /// disabled Forge source intentionally falls back to its compatibility print.
+    /// Toggle the source selector. Only legacy prints have a backing WAV.
     pub fn set_forge_enabled(&mut self, track: TrackId, enabled: bool) -> Result<()> {
         let current = self
             .project()
@@ -748,6 +808,18 @@ impl DocumentController {
             .context("Track has no Forge instrument")?;
         if view.enabled == enabled {
             return self.audio.ensure_ready();
+        }
+        if live::checked_marker(current)? {
+            ensure!(!view.opaque, "Cannot toggle an unverified live instrument");
+            let mut slot = view.slot();
+            slot.enabled = enabled;
+            self.ensure_forge_editable(track)?;
+            let label = if enabled {
+                "Enable Forge"
+            } else {
+                "Disable Forge"
+            };
+            return self.commit_live_edit((**self.project()).clone(), track, slot, label.into());
         }
         if !view.opaque {
             let mut slot = view.slot();
@@ -984,6 +1056,7 @@ mod tests {
         let (mut ctl, original, mut request) = draft_fixture(&dir.0)?;
         let owner = original.track;
         let before = ctl.project().clone();
+        let sources = ctl.forge_midi_sources(owner)?;
         let old = before.track(owner).unwrap();
         let rack = forge_rack(old).map_err(anyhow::Error::msg)?.unwrap();
         let insert = old.devices()[0].id();
@@ -997,6 +1070,7 @@ mod tests {
         assert!(result.path.is_file() && original.path.is_file());
         assert!(ctl.native_audio(result.media).is_some());
         let after = ctl.project().clone();
+        assert_eq!(ctl.forge_midi_sources(owner)?, sources);
         let track = after.track(owner).unwrap();
         let slot = track.native_instrument().unwrap();
         assert_eq!(slot.id, request.target.slot);
@@ -1026,6 +1100,314 @@ mod tests {
                 .is_err()
         );
         assert!(!ctl.forge_edit_active());
+        Ok(())
+    }
+
+    #[test]
+    fn live_midi_edits_keep_the_roll_and_round_trip_without_prints() -> Result<()> {
+        use rizz_vm::forge::{Draft, Target};
+        let dir = folder("live-midi")?;
+        let path = DocumentController::create(&dir.0.join("Song.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let owner = ctl.project().tracks()[0].id();
+        let id = ctl.import_midi(owner, &midi_file(&dir.0)?)?;
+        let before = ctl.project().clone();
+        let original = before.track(owner).unwrap().clip(id).unwrap();
+        let remaining = ctl.import_remaining;
+        let first = rizz_dsp::forge::presets::ALL[0].name;
+        let second = rizz_dsp::forge::presets::ALL[1].name;
+        ctl.assign_live_preset(owner, first)?;
+        let assigned = ctl.project().clone();
+        let track = assigned.track(owner).unwrap();
+        assert!(live_midi(track));
+        assert!(Arc::ptr_eq(original, track.clip(id).unwrap()));
+        assert!(matches!(ctl.poll_forge_edit(), ForgeEditPoll::None));
+        let slot = track.native_instrument().unwrap();
+        assert_eq!(ctl.audio.plan.device_available(slot.id), Some(true));
+        let opaque = opaque_track(track, slot).map_err(anyhow::Error::msg)?;
+        assert!(live_midi(&opaque));
+        assert!(
+            read_forge_slot(&opaque)
+                .map_err(anyhow::Error::msg)?
+                .unwrap()
+                .opaque
+        );
+        for unsupported in [json!(true), json!("1"), json!(1.0), json!(2)] {
+            let mut data = fields(track).map_err(anyhow::Error::msg)?;
+            data.insert("org.rizzdaw.live-midi".into(), unsupported);
+            let future = pack(track, data);
+            assert!(!live_midi(&future));
+            assert!(live::checked_marker(&future).is_err());
+        }
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        assert!(ctl.redo()?);
+        assert!(Arc::ptr_eq(&assigned, ctl.project()));
+
+        ctl.assign_live_preset(owner, second)?;
+        let track = ctl.project().track(owner).unwrap();
+        let view = read_forge_slot(track).map_err(anyhow::Error::msg)?.unwrap();
+        assert!(!view.opaque && view.enabled);
+        assert_eq!(view.id, slot.id);
+        assert_eq!(patch_preset(&view.patch_json).as_deref(), Some(second));
+        let mut draft = Draft::new(
+            Target {
+                track: owner,
+                slot: view.id,
+                revision: ctl.document_revision(),
+            },
+            serde_json::from_str(&view.patch_json)?,
+        )
+        .map_err(anyhow::Error::msg)?;
+        draft
+            .set("filter1.resonance", json!(0.375))
+            .map_err(anyhow::Error::msg)?;
+        let request = draft.request().context("Missing live draft")?;
+        let depth = ctl.history.undo_len();
+        ctl.start_forge_edit(owner, ForgeEdit::ApplyDraft(request.clone()))?;
+        assert!(!ctl.forge_edit_active());
+        assert_eq!(ctl.history.undo_len(), depth + 1);
+        assert!(
+            ctl.start_forge_edit(owner, ForgeEdit::ApplyDraft(request))
+                .is_err()
+        );
+        ctl.start_forge_edit(
+            owner,
+            ForgeEdit::SetMacro {
+                index: 0,
+                value: 0.25,
+            },
+        )?;
+        ctl.start_forge_edit(
+            owner,
+            ForgeEdit::SetPatchValue {
+                key: "filter1.drive".into(),
+                value: 0.625,
+            },
+        )?;
+        assert!(!ctl.forge_edit_active());
+        // Use the original Arc with the ordinary MIDI API: no score projection.
+        ctl.transpose_midi(original, 1)?;
+        assert_eq!(ctl.import_remaining, remaining);
+        assert_eq!(ctl.project().media(), before.media());
+        let path = dir.0.join("Live.rizz");
+        ctl.save_as(&path)?;
+        let mut reopened = DocumentController::open(path, true)?;
+        let track = reopened.project().track(owner).unwrap();
+        assert!(live_midi(track));
+        let view = read_forge_slot(track).map_err(anyhow::Error::msg)?.unwrap();
+        assert!(!view.opaque && view.enabled);
+        assert_eq!(view.id, slot.id);
+        assert_eq!(reopened.audio.plan.device_available(view.id), Some(true));
+        assert_eq!(
+            patch_control(&view.patch_json, "filter1.resonance"),
+            Some(0.375)
+        );
+        assert_eq!(
+            patch_control(&view.patch_json, "filter1.drive"),
+            Some(0.625)
+        );
+        assert_eq!(
+            forge_rack(track)
+                .map_err(anyhow::Error::msg)?
+                .unwrap()
+                .macros[0],
+            0.25
+        );
+        let clip = track.clip(id).unwrap().clone();
+        assert_eq!(clip.media(), original.media());
+        assert_eq!(DocumentController::midi_grid(&clip)?.notes[0].key, 65);
+        reopened.transpose_midi(&clip, -1)?;
+        assert!(
+            !fs::read_dir(&dir.0)?
+                .flatten()
+                .any(|entry| entry.file_name().to_string_lossy().starts_with("forge-"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn live_track_creation_is_one_edit_with_a_four_bar_pattern() -> Result<()> {
+        let dir = folder("live-new")?;
+        let path = DocumentController::create(&dir.0.join("Song.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let before = ctl.project().clone();
+        assert!(ctl.add_forge_track("not a real preset").is_err());
+        assert!(Arc::ptr_eq(ctl.project(), &before));
+        let id = ctl.add_forge_track(rizz_dsp::forge::presets::ALL[0].name)?;
+        let track = ctl.project().track(id).unwrap();
+        assert!(live_midi(track));
+        assert!(track.native_instrument().is_some());
+        assert_eq!(track.clips().len(), 1);
+        assert_eq!(DocumentController::midi_grid(&track.clips()[0])?.bars, 4);
+        assert!(!ctl.forge_edit_active());
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(ctl.project(), &before));
+        Ok(())
+    }
+
+    #[test]
+    fn retained_assignment_and_note_edit_survive_undo_reopen_and_reprint() -> Result<()> {
+        let dir = folder("retained")?;
+        let path = DocumentController::create(&dir.0.join("Song.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let id = ctl.project().tracks()[0].id();
+        let pattern = ctl.import_midi(id, &midi_file(&dir.0)?)?;
+        ctl.append_midi(id)?;
+        let midi = ctl.project().clone();
+        let originals = midi.track(id).unwrap().clips();
+        let preset = rizz_dsp::forge::presets::ALL[0].name;
+        ctl.start_forge_assignment(id, preset)?;
+        assert!(Arc::ptr_eq(ctl.project(), &midi));
+        ready(&mut ctl)?;
+        let first = finish(&mut ctl)?;
+        let assigned = ctl.project().clone();
+        let track = assigned.track(id).unwrap();
+        let slot = track.native_instrument().unwrap();
+        assert_eq!(ctl.audio.plan.device_available(slot.id), Some(true));
+        assert_eq!(track.clips().len(), 1);
+        assert!(!live_midi(track));
+        assert!(ctl.assign_live_preset(id, preset).is_err());
+        assert!(Arc::ptr_eq(ctl.project(), &assigned));
+        assert!(DocumentController::midi_grid(&track.clips()[0]).is_err());
+        assert_eq!(ctl.forge_midi_sources(id)?, originals);
+        assert!(ctl.start_forge_assignment(id, preset).is_err());
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(ctl.project(), &midi));
+        assert!(ctl.redo()?);
+        assert!(Arc::ptr_eq(ctl.project(), &assigned));
+
+        let revision = ctl.document_revision();
+        let depth = ctl.history.undo_len();
+        ctl.start_forge_midi_edit(id, revision, pattern, "Change pitch", |grid| {
+            grid.notes[0].key = 76;
+            grid.step = 120;
+            Ok(true)
+        })?;
+        ready(&mut ctl)?;
+        let second = finish(&mut ctl)?;
+        assert_eq!(second.clip, first.clip);
+        assert_eq!(ctl.history.undo_len(), depth + 1);
+        assert_eq!(ctl.history.undo_label(), Some("Change pitch"));
+        let edited = ctl.project().clone();
+        let track = edited.track(id).unwrap();
+        assert_eq!(track.native_instrument(), Some(slot));
+        assert_eq!(track.clips().len(), 1);
+        let sources = ctl.forge_midi_sources(id)?;
+        assert_eq!(sources[0].id(), pattern);
+        assert_eq!(sources[0].media(), originals[0].media());
+        assert_eq!(sources[1], originals[1]);
+        let grid = DocumentController::midi_grid(&sources[0])?;
+        assert_eq!((grid.notes[0].key, grid.step), (76, 120));
+        let a = ctl.native_audio(first.media).context("old print")?;
+        let b = ctl.native_audio(second.media).context("edited print")?;
+        assert!(
+            a.channel(0)
+                .iter()
+                .zip(b.channel(0))
+                .any(|(a, b)| (a - b).abs() > 1e-5)
+        );
+        assert!(ctl.undo()?);
+        assert_eq!(ctl.forge_midi_sources(id)?, originals);
+        assert!(
+            ctl.start_forge_midi_edit(id, revision, pattern, "Stale", |_| Ok(true))
+                .is_err()
+        );
+        assert!(ctl.redo()?);
+        assert!(Arc::ptr_eq(ctl.project(), &edited));
+
+        let saved = dir.0.join("Saved.rizz");
+        ctl.save_as(&saved)?;
+        let mut reopened = DocumentController::open(saved, true)?;
+        assert_eq!(reopened.forge_midi_sources(id)?, sources);
+        assert_eq!(reopened.audio.plan.device_available(slot.id), Some(true));
+        reopened.start_forge_edit(
+            id,
+            ForgeEdit::ApplyPreset {
+                preset: rizz_dsp::forge::presets::ALL[1].name.into(),
+            },
+        )?;
+        ready(&mut reopened)?;
+        let third = finish(&mut reopened)?;
+        assert_eq!(third.clip, second.clip);
+        assert_eq!(reopened.forge_midi_sources(id)?, sources);
+        let c = reopened.native_audio(third.media).context("preset print")?;
+        assert!(
+            b.channel(0)
+                .iter()
+                .zip(c.channel(0))
+                .any(|(b, c)| (b - c).abs() > 1e-5)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn retained_assignment_requires_a_dedicated_editable_midi_track() -> Result<()> {
+        let dir = folder("retained-assignment-guard")?;
+        let path = DocumentController::create(&dir.0.join("Song.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let id = ctl.project().tracks()[0].id();
+        let preset = rizz_dsp::forge::presets::ALL[0].name;
+        assert!(ctl.start_forge_assignment(id, preset).is_err());
+        ctl.append_midi(id)?;
+        ctl.set_track_locked(id, true)?;
+        let locked = ctl.project().clone();
+        assert!(ctl.start_forge_assignment(id, preset).is_err());
+        assert!(!ctl.forge_edit_active());
+        assert!(Arc::ptr_eq(ctl.project(), &locked));
+        assert!(ctl.undo()?);
+        let owner = ctl.project().track(id).unwrap();
+        let audio = rizz_core::Clip::new(
+            ClipId::new(),
+            owner.clips()[0].media(),
+            Ticks(3840),
+            Ticks(960),
+        )?;
+        let mixed = (**owner).clone().with_clip(Arc::new(audio));
+        assert!(retained::check_assignment(&mixed).is_err());
+        let mut data = fields(owner).map_err(anyhow::Error::msg)?;
+        data.insert(FORGE_KEY.into(), json!({"version": 999}));
+        let opaque = Arc::new(replace_track(ctl.project(), id, pack(owner, data))?);
+        ctl.history.push("Opaque fixture", opaque.clone());
+        assert!(ctl.start_forge_assignment(id, preset).is_err());
+        assert!(ctl.forge_midi_sources(id).is_err());
+        assert!(!ctl.forge_edit_active());
+        assert!(Arc::ptr_eq(ctl.project(), &opaque));
+        Ok(())
+    }
+
+    #[test]
+    fn retained_edit_rejects_invalid_disabled_and_missing_sources() -> Result<()> {
+        let dir = folder("retained-guard")?;
+        let (mut ctl, print, _) = draft_fixture(&dir.0)?;
+        let id = print.track;
+        let original = ctl.project().clone();
+        let revision = ctl.document_revision();
+        let clip = ctl.forge_midi_sources(id)?[0].id();
+        ctl.start_forge_midi_edit(id, revision, clip, "No change", |_| Ok(true))?;
+        assert!(!ctl.forge_edit_active());
+        assert!(
+            ctl.start_forge_midi_edit(id, revision, print.clip, "Wrapper", |_| Ok(true))
+                .is_err()
+        );
+        assert!(
+            ctl.start_forge_midi_edit(id, revision, clip, "Bad note", |grid| {
+                grid.notes[0].velocity = 0;
+                Ok(true)
+            })
+            .is_err()
+        );
+        assert!(!ctl.forge_edit_active());
+        ctl.set_forge_enabled(id, false)?;
+        assert!(ctl.forge_midi_sources(id).is_err());
+        assert!(ctl.undo()?);
+        fs::remove_file(print.path)?;
+        ctl.start_forge_midi_edit(id, ctl.document_revision(), clip, "Missing print", |grid| {
+            grid.notes.clear();
+            Ok(true)
+        })?;
+        assert!(finish(&mut ctl).is_err());
+        assert!(Arc::ptr_eq(ctl.project(), &original));
         Ok(())
     }
 

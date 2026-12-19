@@ -65,6 +65,101 @@ pub struct BoundSource<'a> {
 }
 
 impl<'a> BoundSource<'a> {
+    /// The project binder shared by print verification, live MIDI and detached
+    /// preflight. Only local, fully resolved inputs are supported here.
+    pub fn for_project(
+        track: &Track,
+        slot: &'a rizz_core::NativeInstrumentSlot,
+        banks: &mut crate::forge_patch::RecipeBanks,
+    ) -> Result<Self> {
+        if slot.patch_json.len() > rizz_core::NativeInstrumentSlot::MAX_PATCH_BYTES {
+            return Err(invalid("Oversized Forge patch"));
+        }
+        let fields: Value = serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))?;
+        let fields = fields
+            .as_object()
+            .ok_or_else(|| invalid("Invalid track extensions"))?;
+        if fields.keys().any(|k| {
+            k.starts_with("org.rizzdaw.forge-")
+                && k != crate::forge_node::lanes::KEY
+                && k != crate::forge_node::lanes::RACK_KEY
+        }) || track
+            .devices()
+            .iter()
+            .any(|d| matches!(d.kind(), rizz_core::DeviceKind::Clap { .. }))
+        {
+            return Err(invalid("Unresolved Forge inputs"));
+        }
+        let lanes = crate::automation::Lanes::read(track)
+            .map_err(|_| invalid("Unsupported effect automation"))?;
+        if lanes.lanes.iter().any(|l| l.device == slot.id) {
+            return Err(invalid("Unresolved Forge automation"));
+        }
+        let patch: Value = serde_json::from_str(&slot.patch_json)?;
+        // Persistence compares the round-tripped slot byte for byte.
+        if serde_json::to_vec(&patch)? != slot.patch_json.as_bytes() {
+            return Err(invalid("Use canonical saved patch JSON"));
+        }
+        let inputs = Inputs {
+            patch,
+            automation: json!([]),
+            macros: json!({}),
+            modulators: json!([]),
+            upstream: json!([]),
+        };
+        let source = Self::from_catalog(slot, inputs, banks)?.with_automation(track)?;
+        if fields.contains_key(crate::modulators::KEY) {
+            source.with_local_modulation(track)
+        } else {
+            Ok(source)
+        }
+    }
+
+    /// Validate the exact slot (including opaque pre-lift state) and compile
+    /// editable MIDI. A wrapper can never enter this path, even if marked.
+    pub fn live_midi(
+        doc: &Document,
+        track: &Track,
+        slot: &'a rizz_core::NativeInstrumentSlot,
+        map: &ConstantTempoMap,
+        banks: &mut crate::forge_patch::RecipeBanks,
+    ) -> Result<(Patch, Vec<CompiledNote>)> {
+        if doc.track(track.id()).map(Arc::as_ref) != Some(track) || map.tempo() != doc.tempo() {
+            return Err(invalid("Stale Forge MIDI track or clock"));
+        }
+        // The Studio Forge macro bank uses one neutral chain. Do not
+        // silently ignore an actual split, effect chain or layered synth.
+        if let Some(rack) = crate::music_rack::MusicRack::read(track).map_err(io::Error::other)?
+            && !rack.bypass
+        {
+            let [chain] = rack.chains.as_slice() else {
+                return Err(invalid("Layered racks cannot drive Forge MIDI"));
+            };
+            if !rack.instrument
+                || chain.mute
+                || chain.gain_db != 0.
+                || chain.pan != 0.
+                || chain.keys != [0, 127]
+                || chain.velocities != [1, 127]
+                || chain.transpose != 0
+                || chain.swing != 0.
+                || !chain.stages.is_empty()
+                || crate::forge_node::lanes::RackInputs::read(track)
+                    .map_err(io::Error::other)?
+                    .is_none()
+            {
+                return Err(invalid("Expected a neutral Forge macro rack"));
+            }
+        }
+        let notes = forge_score::compile_live_midi(doc, track, map).map_err(invalid)?;
+        let source = Self::for_project(track, slot, banks)?;
+        PrintPlan::verify_slot(doc, track, slot, &source.inputs)?;
+        if let Some(local) = source.local {
+            local::Motion::compile(local, map.sample_rate(), doc.tempo().get())?;
+        }
+        Ok((source.patch, notes))
+    }
+
     /// Use the project's worker cache for both original and reopened prints.
     pub fn from_catalog(
         slot: &'a rizz_core::NativeInstrumentSlot,
@@ -265,6 +360,39 @@ impl PrintPlan {
         let track = doc
             .track(owner)
             .ok_or_else(|| invalid("Missing Forge track"))?;
+        Self::verify_slot(doc, track, slot, inputs)?;
+        let map =
+            ConstantTempoMap::new(doc.tempo(), rate).map_err(|_| invalid("Invalid print rate"))?;
+        Span::preflight(&map, 0)?;
+        let saved =
+            forge_score::read(doc, track, slot.id, &map, &mut BTreeSet::new()).map_err(invalid)?;
+        let expected = Self::prepare(doc, slot.id, &saved.clips, rate, inputs, &BTreeSet::new())?;
+        let [wrapper] = track.clips() else {
+            return Err(invalid("Expected one Forge backing"));
+        };
+        let reference = doc
+            .media()
+            .get(&media)
+            .ok_or_else(|| invalid("Missing Forge media"))?;
+        if wrapper.media() != media
+            || reference.id() != media
+            || reference.native_rate() != rate
+            || wrapper.length() != expected.span.ticks
+            || reference.length_frames() != expected.span.frames as u64
+        {
+            return Err(invalid("Mismatched Forge media or span"));
+        }
+        expected.verify(path, &saved.render_key, reference.content_hash())?;
+        Ok(expected)
+    }
+
+    fn verify_slot(
+        doc: &Document,
+        track: &Track,
+        slot: &rizz_core::NativeInstrumentSlot,
+        inputs: &Inputs,
+    ) -> Result<()> {
+        let owner = track.id();
         if slot.patch_json.len() > rizz_core::NativeInstrumentSlot::MAX_PATCH_BYTES
             || inputs.patch["version"] != 1
             || !inputs.patch["set"].is_object()
@@ -297,29 +425,7 @@ impl PrintPlan {
         if !matches {
             return Err(invalid("Mismatched Forge slot"));
         }
-        let map =
-            ConstantTempoMap::new(doc.tempo(), rate).map_err(|_| invalid("Invalid print rate"))?;
-        Span::preflight(&map, 0)?;
-        let saved =
-            forge_score::read(doc, track, slot.id, &map, &mut BTreeSet::new()).map_err(invalid)?;
-        let expected = Self::prepare(doc, slot.id, &saved.clips, rate, inputs, &BTreeSet::new())?;
-        let [wrapper] = track.clips() else {
-            return Err(invalid("Expected one Forge backing"));
-        };
-        let reference = doc
-            .media()
-            .get(&media)
-            .ok_or_else(|| invalid("Missing Forge media"))?;
-        if wrapper.media() != media
-            || reference.id() != media
-            || reference.native_rate() != rate
-            || wrapper.length() != expected.span.ticks
-            || reference.length_frames() != expected.span.frames as u64
-        {
-            return Err(invalid("Mismatched Forge media or span"));
-        }
-        expected.verify(path, &saved.render_key, reference.content_hash())?;
-        Ok(expected)
+        Ok(())
     }
 
     /// `occupied` reserves all other ordinary and embedded clip IDs, excluding

@@ -1,6 +1,6 @@
 //! Worker-side Forge score preparation. This checks score structure and
-//! compiles note edges; a host must also verify the patch, render key and
-//! backing media contents before activating a native slot (CR-014).
+//! compiles note edges. CR-014 wrappers additionally require render-key and
+//! backing media verification. Only explicitly marked MIDI tracks omit a print.
 
 use crate::{instrument::Score, plan::rescale, synth::SynthBudget};
 use rizz_core::{
@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 
 /// Clip extension carrying the editable sources of a single compatibility print.
 pub use rizz_score_wire::KEY;
+pub const LIVE_MIDI_KEY: &str = "org.rizzdaw.live-midi";
 const PATTERN: &str = "org.rizzdaw.pattern";
 const MAX_NOTES: usize = 4096;
 
@@ -70,6 +71,39 @@ pub struct Prepared {
 const INVALID: &str = "Invalid Forge source clip";
 const BACKING: &str = "Edited or unavailable Forge compatibility print";
 const LIMIT: &str = "Forge score exceeds its size or note budget";
+
+/// Opt in only for the exact, unique v1 integer token. A boolean, string,
+/// floating point value or unknown version must never bypass print checks.
+pub fn live_midi(track: &Track) -> bool {
+    track
+        .passthrough()
+        .as_json()
+        .is_some_and(|raw| field(raw, LIVE_MIDI_KEY) == Ok(Some("1")))
+}
+
+/// Ordinary editable clips keep their own identities and may be empty. No
+/// synthetic wrapper, temporary backing media or invented print key is needed.
+pub(crate) fn compile_live_midi(
+    doc: &Document,
+    track: &Track,
+    map: &ConstantTempoMap,
+) -> Result<Vec<CompiledNote>, &'static str> {
+    if !live_midi(track) || track.clips().len() > MAX_CLIPS {
+        return Err(INVALID);
+    }
+    let mut score = Schedule::default();
+    for clip in track.clips() {
+        let raw = clip.passthrough().as_json().ok_or(INVALID)?;
+        if raw.len() > MAX_BYTES
+            || field(raw, KEY) != Ok(None)
+            || field(raw, PATTERN).map_err(|_| INVALID)?.is_none()
+        {
+            return Err(INVALID);
+        }
+        score.add(doc, clip, map)?;
+    }
+    score.finish()
+}
 
 fn object(clip: &Clip, limit: usize) -> Result<Map<String, Value>, &'static str> {
     let text = clip.passthrough().as_json().ok_or(INVALID)?;
@@ -153,9 +187,8 @@ impl Wire {
             return Err(INVALID);
         }
         let mut ids = BTreeSet::new();
-        let mut remaining = MAX_NOTES;
         let mut clips = Vec::with_capacity(self.clips.len());
-        let mut notes = Vec::new();
+        let mut score = Schedule::default();
         for entry in &self.clips {
             if serde_json::to_vec(entry).map_err(|_| INVALID)?.len() > MAX_ENTRY {
                 return Err(LIMIT);
@@ -168,28 +201,64 @@ impl Wire {
                 return Err(INVALID);
             }
             let clip = entry.source()?;
-            let src = rescale(
-                clip.source_offset().get(),
-                map.sample_rate(),
-                entry.native_rate,
-            );
-            if map.ticks_to_samples(clip.end()).get() > i64::from(map.sample_rate()) * 3600
-                || clip.source_offset().get() as u64 > media.length_frames()
-            {
-                return Err(INVALID);
-            }
-            let (_, mut pattern, _) = SynthBudget::parse(&clip, map, src).ok_or(INVALID)?;
-            // Count encoded notes, even if a later trim hides them all.
-            remaining = remaining.checked_sub(pattern.len()).ok_or(LIMIT)?;
-            Score::place(&mut pattern, &clip, map, src);
-            notes.extend(pattern);
+            score.add(doc, &clip, map)?;
             clips.push(clip);
         }
+        Ok(Prepared {
+            clips,
+            notes: score.finish()?,
+            render_key: self.render_key.clone(),
+        })
+    }
+}
+
+#[derive(Default)]
+struct Schedule {
+    encoded: usize,
+    notes: Vec<crate::synth::Note>,
+}
+
+impl Schedule {
+    fn add(
+        &mut self,
+        doc: &Document,
+        clip: &Clip,
+        map: &ConstantTempoMap,
+    ) -> Result<(), &'static str> {
+        let media = doc.media().get(&clip.media()).ok_or(INVALID)?;
+        if media.native_rate() == 0
+            || clip
+                .start()
+                .get()
+                .checked_add(clip.length().get())
+                .is_none()
+            || map.ticks_to_samples(clip.end()).get() > i64::from(map.sample_rate()) * 3600
+            || clip.source_offset().get() as u64 > media.length_frames()
+        {
+            return Err(INVALID);
+        }
+        let src = rescale(
+            clip.source_offset().get(),
+            map.sample_rate(),
+            media.native_rate(),
+        );
+        let (_, mut pattern, _) = SynthBudget::parse(clip, map, src).ok_or(INVALID)?;
+        // Count encoded notes, even if a later trim hides them all.
+        self.encoded += pattern.len();
+        if self.encoded > MAX_NOTES {
+            return Err(LIMIT);
+        }
+        Score::place(&mut pattern, clip, map, src);
+        self.notes.extend(pattern);
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<Vec<CompiledNote>, &'static str> {
         // An earlier clip can contain a note later than the next clip's
         // first note. Allocate lanes only after the global stable sort.
-        notes.sort_by_key(|n| n.start);
+        self.notes.sort_by_key(|n| n.start);
         let mut score = Score::default();
-        score.allocate(notes)?;
+        score.allocate(self.notes)?;
         score.finish();
         let notes = score
             .onsets()
@@ -202,11 +271,7 @@ impl Wire {
                 velocity: n.velocity,
             })
             .collect();
-        Ok(Prepared {
-            clips,
-            notes,
-            render_key: self.render_key.clone(),
-        })
+        Ok(notes)
     }
 }
 

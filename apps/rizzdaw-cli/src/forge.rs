@@ -2,14 +2,14 @@
 //! the project path, descriptor codec and processor factory. Do not use this
 //! filesystem resolver for sandboxed recipe inspection or on the audio thread.
 use rizz_core::{
-    BuiltinKind, Clip, ClipId, DeviceKind, DeviceSlot, Document, MediaId, MediaRef,
-    NativeInstrumentSlot, Passthrough, Ticks, Track, TrackId, processor::Processor,
+    BuiltinKind, Clip, ClipId, DeviceSlot, Document, MediaId, MediaRef, NativeInstrumentSlot,
+    Passthrough, Ticks, Track, TrackId, processor::Processor,
 };
 use rizz_engine::{
     ProcessorFactory,
     forge_node::{Patch, lanes},
     forge_patch::RecipeBanks,
-    forge_print::{BoundSource, Inputs},
+    forge_print::BoundSource,
     forge_score::Prepared,
 };
 use rizz_persist::{ParamCodec, paths::MediaLocation};
@@ -57,51 +57,11 @@ impl<'a> ProjectForge<'a> {
         track: &Track,
         slot: &'s NativeInstrumentSlot,
     ) -> io::Result<BoundSource<'s>> {
-        if slot.patch_json.len() > NativeInstrumentSlot::MAX_PATCH_BYTES {
-            return Err(invalid("Oversized Forge patch"));
-        }
-        let fields: Value = serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))?;
-        let fields = fields
-            .as_object()
-            .ok_or_else(|| invalid("Invalid track extensions"))?;
-        if fields
-            .keys()
-            .any(|k| k.starts_with("org.rizzdaw.forge-") && k != lanes::KEY && k != lanes::RACK_KEY)
-            || track
-                .devices()
-                .iter()
-                .any(|d| matches!(d.kind(), DeviceKind::Clap { .. }))
-        {
-            return Err(invalid("Unresolved Forge inputs"));
-        }
-        let lanes = rizz_engine::automation::Lanes::read(track)
-            .map_err(|_| invalid("Unsupported effect automation"))?;
-        if lanes.lanes.iter().any(|l| l.device == slot.id) {
-            return Err(invalid("Unresolved Forge automation"));
-        }
-        let patch: Value = serde_json::from_str(&slot.patch_json)?;
-        // The native writer compares the round-tripped slot byte for byte.
-        // Refuse an unsaveable draft before publishing or admitting it live.
-        if serde_json::to_vec(&patch)? != slot.patch_json.as_bytes() {
-            return Err(invalid("Use canonical saved patch JSON"));
-        }
-        let inputs = Inputs {
-            patch,
-            automation: json!([]),
-            macros: json!({}),
-            modulators: json!([]),
-            upstream: json!([]),
-        };
         let mut banks = self
             .banks
             .try_borrow_mut()
             .map_err(|_| invalid("Recursive Forge binding"))?;
-        let source = BoundSource::from_catalog(slot, inputs, &mut banks)?.with_automation(track)?;
-        if fields.contains_key(rizz_engine::modulators::KEY) {
-            source.with_local_modulation(track)
-        } else {
-            Ok(source)
-        }
+        BoundSource::for_project(track, slot, &mut banks)
     }
 
     fn conversion_track(doc: &Document, owner: TrackId) -> io::Result<&Track> {
@@ -369,8 +329,8 @@ impl<'a> ProjectForge<'a> {
         Ok((candidate, pending))
     }
 
-    /// Resolve relocated media by content, then check the exact wrapper and
-    /// WAV. A disabled but verified source can be saved and plays the WAV.
+    /// Verify explicitly marked MIDI from its editable clips. For every other
+    /// slot, resolve relocated media by content and check the wrapper and WAV.
     pub fn verify(
         &self,
         doc: &Document,
@@ -382,6 +342,18 @@ impl<'a> ProjectForge<'a> {
             .ok_or_else(|| invalid("Missing Forge owner"))?;
         if owner.as_ref() != track {
             return Err(invalid("Stale Forge track"));
+        }
+        if rizz_engine::forge_score::live_midi(track) {
+            // Persistence has no device clock. Use the reference rate for
+            // validation; the plan compiles anew at its actual playback rate.
+            let map = rizz_core::ConstantTempoMap::new(doc.tempo(), 48_000)
+                .map_err(|_| invalid("Invalid Forge clock"))?;
+            let mut banks = self
+                .banks
+                .try_borrow_mut()
+                .map_err(|_| invalid("Recursive Forge binding"))?;
+            let (patch, _) = BoundSource::live_midi(doc, track, slot, &map, &mut banks)?;
+            return Ok(slot.enabled.then_some(patch));
         }
         let [clip] = track.clips() else {
             return Err(invalid("Expected one Forge print"));
@@ -450,5 +422,77 @@ impl ProcessorFactory for ProjectForge<'_> {
         self.verify(doc, track, slot)
             .map_err(|_| "Could not verify Forge print")?
             .ok_or("Disabled Forge slot")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rizz_core::{DeviceId, ProjectId, ProjectMeta, Rgb, document::Blake3Hex};
+
+    #[test]
+    fn editable_midi_round_trips_only_with_an_exact_marker_and_canonical_slot() {
+        let host = ProjectForge::new(
+            Path::new("missing.rizz"),
+            &rizz_persist::NoCodec,
+            &rizz_engine::DspProcessorFactory,
+        );
+        let slot = NativeInstrumentSlot {
+            id: DeviceId::new(),
+            enabled: true,
+            patch_json: json!({"version":1,"set":{}}).to_string(),
+        };
+        let media = MediaId::new();
+        let reference = MediaRef::new(
+            media,
+            "C:/missing/Pattern.wav",
+            Blake3Hex::new("ab".repeat(32)).unwrap(),
+            1,
+            48000,
+            96000,
+        )
+        .unwrap();
+        let fields = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
+            "version":1,"tone":"Silk","bars":1,"step":240,"root":0,"scale":"Chromatic","notes":[]
+        }}});
+        let clip = Clip::new(ClipId::new(), media, Ticks::ZERO, Ticks(3840))
+            .unwrap()
+            .with_passthrough(Passthrough::from_json(fields.to_string()));
+        let track = Track::new(TrackId::new(), "Editable", Rgb::new(1, 2, 3))
+            .with_native_instrument(Some(slot.clone()))
+            .with_clip(Arc::new(clip));
+        let doc = Document::new(ProjectMeta::new(
+            ProjectId::new(),
+            "MIDI",
+            "2026-12-19T00:00:00Z",
+            "0.1.0",
+        ))
+        .with_media(Arc::new(reference));
+        let save = |fields: Value| {
+            let track = track
+                .clone()
+                .with_passthrough(Passthrough::from_json(fields.to_string()));
+            rizz_persist::to_json_bytes(
+                &doc.clone().with_tracks(vec![Arc::new(track)]),
+                &Default::default(),
+                &host,
+                true,
+            )
+        };
+        for invalid in [
+            json!({}),
+            json!({"org.rizzdaw.live-midi":true}),
+            json!({"org.rizzdaw.live-midi":1.0}),
+            json!({"org.rizzdaw.live-midi":2}),
+        ] {
+            assert!(save(invalid).is_err());
+        }
+        let bytes = save(json!({"org.rizzdaw.live-midi":1})).unwrap();
+        let loaded = rizz_persist::decode_json(&bytes, &host).unwrap();
+        let reopened = loaded.document.track(track.id()).unwrap();
+        assert!(rizz_engine::forge_score::live_midi(reopened));
+        assert_eq!(reopened.native_instrument(), Some(&slot));
+        assert_eq!(reopened.clips()[0].id(), track.clips()[0].id());
+        assert_eq!(loaded.document.media().len(), 1);
     }
 }

@@ -95,6 +95,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         p.label(format!("Tracks    /    {count}"), 21., 700., p.accent)
             .absolute(22. * u, 16. * u),
     );
+    panel = panel.child(
+        p.control("track-forge", "+ Forge instrument", 176., false, |s| {
+            s.apply_action("track-forge")
+        })
+        .absolute(270. * u, 16. * u),
+    );
     for (i, (title, role)) in [
         ("+ Audio", Role::Track),
         ("+ Group", Role::Group),

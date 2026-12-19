@@ -2832,10 +2832,9 @@ mod tests {
     }
 
     #[test]
-    fn forge_empty_track_opens_notes_then_converts_in_one_undo_step() -> anyhow::Result<()> {
-        use rizzdaw_rune::controller::forge::{ForgeEditPoll, patch_preset};
+    fn forge_empty_track_opens_notes_then_assigns_in_one_undo_step() -> anyhow::Result<()> {
+        use rizzdaw_rune::controller::forge::{live_midi, patch_preset};
         use std::sync::Arc;
-        use std::time::{Duration, Instant};
 
         struct Folder(PathBuf);
         impl Drop for Folder {
@@ -2878,19 +2877,14 @@ mod tests {
         rt.invalidate();
         rt.frame(0.016);
         rt.click("browser-apply-preset");
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            match rt.state.song.ctl.poll_forge_edit() {
-                ForgeEditPoll::Running if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                ForgeEditPoll::Finished(result) => {
-                    result.map_err(anyhow::Error::msg)?;
-                    break;
-                }
-                _ => anyhow::bail!("Missing or timed out Forge job: {}", rt.state.notice),
-            }
-        }
+        assert!(!rt.state.song.ctl.forge_edit_active());
+        let owner = &rt.state.song.doc().tracks()[0];
+        assert!(live_midi(owner), "{}", rt.state.notice);
+        assert!(Arc::ptr_eq(
+            &owner.clips()[0],
+            &pattern.tracks()[0].clips()[0]
+        ));
+        assert_eq!(rt.state.song.doc().media(), pattern.media());
         let slot = rt.state.song.doc().tracks()[0].native_instrument().unwrap();
         assert_eq!(patch_preset(&slot.patch_json).as_deref(), Some("Ballast"));
         assert!(rt.state.song.ctl.undo()?);
