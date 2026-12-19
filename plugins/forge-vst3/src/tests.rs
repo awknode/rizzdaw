@@ -365,7 +365,10 @@ fn scalar_gesture_events(
         .collect()
 }
 
-fn assert_one_balanced_osc1_gesture(recorder: &ComWrapper<RecordingComponentHandler>) {
+fn assert_one_balanced_osc1_gesture(
+    recorder: &ComWrapper<RecordingComponentHandler>,
+    expected_perform: f64,
+) {
     let events = scalar_gesture_events(recorder);
     assert_eq!(events.first().map(|(kind, _, _)| *kind), Some(0));
     assert_eq!(events.last().map(|(kind, _, _)| *kind), Some(2));
@@ -390,7 +393,7 @@ fn assert_one_balanced_osc1_gesture(recorder: &ComWrapper<RecordingComponentHand
             .filter(|(kind, _, _)| *kind == 1)
             .map(|(_, _, value)| *value)
             .collect::<Vec<_>>(),
-        [0.62],
+        [expected_perform],
         "no stale post-race writeback may be emitted: {events:?}"
     );
 }
@@ -4883,7 +4886,9 @@ fn stale_gesture_host_race_matrix_keeps_one_balanced_gesture_and_authoritative_s
         let adapter = rig.plugin.editor_scalar_adapter();
         let mut scalar = adapter.lock().unwrap();
         assert_eq!(scalar.begin("osc1.pos"), kResultOk);
-        assert_eq!(scalar.change_position(0.62), kResultOk);
+        assert_eq!(scalar.drag_osc1_position(0., -21.6, false), kResultOk);
+        let drag_value = rig.plugin.value(index);
+        assert!((drag_value - 0.62).abs() < 1e-6);
         assert_eq!(
             rig.plugin.host_select_factory_preset("Rain Chain"),
             kResultOk
@@ -4892,10 +4897,10 @@ fn stale_gesture_host_race_matrix_keeps_one_balanced_gesture_and_authoritative_s
             reference.plugin.host_select_factory_preset("Rain Chain"),
             kResultOk
         );
-        assert_eq!(scalar.change_position(0.80), kResultFalse);
+        assert_eq!(scalar.drag_osc1_position(0., -21.6, false), kResultFalse);
         assert_eq!(scalar.commit(), kResultFalse);
         drop(scalar);
-        assert_one_balanced_osc1_gesture(&rig.recorder);
+        assert_one_balanced_osc1_gesture(&rig.recorder, drag_value);
         let rain = presets::ALL
             .iter()
             .find(|preset| preset.name == "Rain Chain")
@@ -4918,7 +4923,8 @@ fn stale_gesture_host_race_matrix_keeps_one_balanced_gesture_and_authoritative_s
         let adapter = rig.plugin.editor_scalar_adapter();
         let mut scalar = adapter.lock().unwrap();
         assert_eq!(scalar.begin("osc1.pos"), kResultOk);
-        assert_eq!(scalar.change_position(0.62), kResultOk);
+        assert_eq!(scalar.drag_osc1_position(0., -21.6, false), kResultOk);
+        let drag_value = rig.plugin.value(index);
         let automation = changes(ID_OSC1_POS, &SAME_BLOCK_UPDATE);
         let reference_automation = changes(ID_OSC1_POS, &SAME_BLOCK_UPDATE);
         let _ = process_with(&rig.processor, null_mut(), automation.as_ptr(), 64);
@@ -4929,10 +4935,10 @@ fn stale_gesture_host_race_matrix_keeps_one_balanced_gesture_and_authoritative_s
             64,
         );
         assert_eq!(rig.plugin.value(index), 0.70);
-        assert_eq!(scalar.change_position(0.80), kResultFalse);
+        assert_eq!(scalar.drag_osc1_position(0., -21.6, false), kResultFalse);
         assert_eq!(scalar.commit(), kResultFalse);
         drop(scalar);
-        assert_one_balanced_osc1_gesture(&rig.recorder);
+        assert_one_balanced_osc1_gesture(&rig.recorder, drag_value);
         assert_eq!(
             rig.render_note_bits(),
             reference.render_note_bits(),
@@ -4948,7 +4954,8 @@ fn stale_gesture_host_race_matrix_keeps_one_balanced_gesture_and_authoritative_s
         let adapter = rig.plugin.editor_scalar_adapter();
         let mut scalar = adapter.lock().unwrap();
         assert_eq!(scalar.begin("osc1.pos"), kResultOk);
-        assert_eq!(scalar.change_position(0.62), kResultOk);
+        assert_eq!(scalar.drag_osc1_position(0., -21.6, false), kResultOk);
+        let drag_value = rig.plugin.value(index);
         assert_eq!(rig.processor.setProcessing(1), kResultOk);
         assert_eq!(reference.processor.setProcessing(1), kResultOk);
         let automation = changes(ID_OSC1_POS, &RESTART_BASELINE);
@@ -4961,10 +4968,10 @@ fn stale_gesture_host_race_matrix_keeps_one_balanced_gesture_and_authoritative_s
             64,
         );
         assert_eq!(rig.plugin.value(index), 0.50);
-        assert_eq!(scalar.change_position(0.80), kResultFalse);
+        assert_eq!(scalar.drag_osc1_position(0., -21.6, false), kResultFalse);
         assert_eq!(scalar.commit(), kResultFalse);
         drop(scalar);
-        assert_one_balanced_osc1_gesture(&rig.recorder);
+        assert_one_balanced_osc1_gesture(&rig.recorder, drag_value);
         assert_eq!(
             rig.render_note_bits(),
             reference.render_note_bits(),
