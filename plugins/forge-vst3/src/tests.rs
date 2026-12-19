@@ -2511,11 +2511,19 @@ fn env1_local_scalar_edits_publish_patch_without_host_automation_events() {
         let patch: serde_json::Value =
             serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
         assert_eq!(patch["set"]["env1.retrigger"], serde_json::json!("legato"));
-        assert!(
-            recorder.0.borrow().is_empty(),
-            "ENV1 local lanes must not emit host automation gestures: {:?}",
-            recorder.0.borrow()
+        let events = recorder.0.borrow();
+        assert_eq!(
+            events.len(),
+            3,
+            "one dirty restart per commit: {:?}",
+            events
         );
+        assert!(
+            events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0),
+            "ENV1 local lanes must emit only dirty restarts, never host automation gestures: {:?}",
+            events
+        );
+        drop(events);
         assert_eq!(plugin.terminate(), kResultOk);
     }
 }

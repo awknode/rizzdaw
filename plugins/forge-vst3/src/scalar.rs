@@ -556,6 +556,13 @@ impl HeadlessScalarAdapter {
                 Ok(ScalarGestureEnd::Commit { changed: true }) if gesture.local => {
                     if !self.channel.replace_local_patch(gesture.draft.patch()) {
                         result = kResultFalse;
+                    } else {
+                        // Structural lanes have no host parameter IDs, so the
+                        // one available dirty notification is the same
+                        // restartComponent(kParamValuesChanged) batch signal
+                        // used for factory selection. It is not an automation
+                        // gesture and does not expose or alias a parameter.
+                        let _ = self.channel.notify_param_values_changed();
                     }
                 }
                 Ok(ScalarGestureEnd::Cancel { .. }) | Ok(ScalarGestureEnd::Commit { .. }) => {}
