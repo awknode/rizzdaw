@@ -55,8 +55,12 @@ layout size separately. Use representative client sizes, not exact window border
   normal Studio transport, modified keys inert. Keep the capture-route, single
   offer, padding and ordering test improvements on the excluded descendants
   as [supplementary work](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7857802852).
-- [ ] **Windows Verification — coverage**: independently run P1/P2 and smoke C/K/E once on
-  that build. Verify keyboard, pointer, focus, scrolling and session-only dismissal;
+- [x] **Windows Verification — cloud scope**: [QA control](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7857841269)
+  accepted the combined parent and focused evidence within the 1600×1200,
+  96 DPI, WARP, no-physical-endpoint limit. Retain compact and interaction
+  results with their actual dimensions. Primary desktop and hardware remain open.
+- [ ] **Windows Verification — coverage**: reconcile P1/P2 and C/K/E against
+  the actual build records. Verify keyboard, pointer, focus, scrolling and session-only dismissal;
   no background activation. Click Recover: newest unsaved edits restored, correct
   project selected, original unchanged. Preserve guarded Save and explicit Save As.
   In E, controls may start offscreen. Record how to reach them; no cosmetic-only
