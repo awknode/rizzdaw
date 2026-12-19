@@ -63,7 +63,7 @@ Independent native evidence and disposable fixtures only. Prefer released succes
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| QA-RUNE-30 | ACTIVE | L | Use Studio browser to find a sound, step past a filter boundary and cancel; exercise focus and history on two real tracks. | Integrator |
+| QA-ALIAS-33 | ACTIVE | L | Open via a real Windows 8.3 parent, edit, Ctrl+S, Cancel and Save As to a new expanded destination. Check dirty retention, reopen and intact original. | Integrator |
 | QA-PRESS-32 | READY | H+Q | Native test host: load Breath, send channel pressure on held chord and after release. Confirm controls reach the intended slot and compare reset/recall with an unpressed control. | Plugin + Linux |
 | QA-MOVE-26 | READY | N | Drag clips between tracks with overlapping automation, inspect destination FX, undo and reopen; check original lane offsets. | Linux |
 | QA-MIDI-27 | READY | N | MIDI file with running status and mixed velocity-zero note-offs: import, transpose selection, export, compare timestamps and orphan keys. | Linux |
@@ -123,15 +123,19 @@ Own isolated engine, CLI guard and Lab work. Preserve legacy playback. Serialize
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| LX-STEMS-44 | ACTIVE | Q+L+H | Replay Low Tide on both archived engine pins. Exact 127/511 samples, gates, tail state, and input substitution controls. | Both hosts |
-| LX-PRESSURE-45 | READY | Q+H | Compare a per-sample pressure curve with sparse timestamped host events. Locate audible or measurable deviation and the true adapter semantics. | Plugin |
-| LX-CHOKE-46 | READY | Q | Stress Breath at the voice limit with sustained chords and a new attack. Quantify steals and time to quiet with a fast-release control. | Both hosts |
-| LX-LOOP-47 | READY | Q | Seek into an active chord and render a second loop. Distinguish phase reset, note chase and stale key state from expected fade. | QA |
-| LX-PRINT-48 | READY | R+X | Verify macro edit render-key behavior against a fresh mapped print. Separate harmless invalidation from a reactivated stale print. | RE |
+| LX-RESONANCE-51 | ACTIVE | Q | Measure the resonance/drive interaction on moving bass notes, isolate decay after the note and compare single vs cascaded responses. Include LX-SAFE-56 fixed headroom and clipping control. | Both hosts |
+| LX-OFFSETS-52 | READY | Q+H | Verify timestamped pressure point ordering at the last and first sample of adjacent blocks, including repeated offsets. Separate adapter queue behavior from score behavior. | Plugin |
+| LX-DROP-53 | READY | Q+H | Check missing channel-pressure events on retrigger and stop/start. Distinguish held performance intent from stale state across independent instances. | QA |
+| LX-BOW-54 | READY | Q | Design a playable expression swell with velocity-only articulations for score engines. Demonstrate attacks and tail separation in two registers with neutral pressure. | Studio |
+| LX-DUET-55 | READY | Q | Alternating bass and treble responses over the trio, compare bass-in-mono against the three solo parts and a muted control. | Both hosts |
+| LX-STACK-57 | READY | Q | Hold Breath's envelope fixed while varying upper-voice density; measure stereo losses, peak and transient at chord boundaries. | Interface |
 | LX-GRID-13 | BLOCKED | W+A | Local control and candidate match but historical Plugin identity disagrees in both, awaiting passing-platform samples from PL-GRID-25. | Plugin |
 | LX-ROLL-09 | FALLBACK | M | Isolate piano-roll collision and drag cancellation via the source fixture, including single undo and focus return. | QA |
 
 ### Reconciliation · retained results
+
+- [QA-RUNE-30](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7868107913) passed two-track picker edits on expanded Windows paths. Retain three native short-path failures. Guard rejects noncanonical targets; investigate explicit Save As on QA-ALIAS-33 before considering any change.
+- LX-STEMS-44 through LX-LOOP-47 on `46297bbe`: 6/6 stock Studio flat, 10/10 Studio input trial, 10/10 Plugin engine, three guarded controls. LX-PRINT-48 `0e64de3e`: moving a bypassed macro gives identical fresh audio and rejects the old key. Reactivation also rejects the stale key.
 
 - [QA-UNITS-31](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7867806725) closed PL-UNITS-15 and PL-ENTRY-14 at H (64/64, 7/7, 166 native tests). GDI 0→11 remains an observation. LX-DAMP-35 rejected automatic resonance edits. LX-DUAL-36 through LX-TIDE-43 delivered at Q: two optional pressure instruments, five repeatable stems and a mono listening switch.
 
