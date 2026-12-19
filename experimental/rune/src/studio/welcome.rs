@@ -2018,6 +2018,24 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(root2);
 
+        // Single-offer surfaces activate from the keyboard too — the single
+        // presentation wires its own handler, distinct from the row buttons.
+        let (root_single, _ps, mut rt) =
+            offers_runtime("modal-keyboard-single", &["Solo"], (682.6667, 426.6667))?;
+        assert_eq!(
+            rt.presented_focus_key(),
+            Some("welcome-recover-open"),
+            "the single-offer Recover is autofocused"
+        );
+        key(&mut rt, rune::Key::Text(" ".into()));
+        rt.frame(0.2);
+        assert_eq!(
+            rt.state.song.doc().tempo().get(),
+            150.,
+            "Space activates the single-offer Recover"
+        );
+        let _ = std::fs::remove_dir_all(root_single);
+
         // Keyboard dismissal: focus the dismiss control and press Enter —
         // session-only, checkpoints preserved.
         let (root3, _p3, mut rt) = offers_runtime(
