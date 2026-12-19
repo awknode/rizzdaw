@@ -168,8 +168,16 @@ explicit delta review and corresponding witness update before use.
   A second pass via `git archive` matched all 511 source-derived sizes and
   digests. RE `d917d486:docs/handoff/check_package_readme.py` passed 10/10 on
   the local reconstruction. Add three executables, both notice files and
-  `SHA256SUMS.txt` for 517 expected paths. Compare with the measured ZIP
-  inventory at closeout.
+  `SHA256SUMS.txt` for 517 expected paths.
+- [x] **Linux — final composition and inventory replay**: [RE `35b3b56c`](https://github.com/mojomast/rizzdaw/tree/35b3b56c4c11d1cee38c55f4299797aea4982b32/docs/evidence).
+  Only `artifact` changed in the preliminary manifest. Ran `python3 -B
+  docs/handoff/check_composition_manifest.py` with the [§3 arguments](https://github.com/mojomast/rizzdaw/blob/35b3b56c4c11d1cee38c55f4299797aea4982b32/docs/handoff/091-final-verifier-invocation.md#3-source-composition-and-overlay-witness),
+  exact final manifest and external source/tree/ZIP digest/length above.
+  All 39 results matched both producer and RE. Verified CRLF and Git LF hashes
+  for manifest, producer report and inventory. All 517 names matched the source
+  reconstruction; 511/511 source-derived byte counts and CRC32 values matched
+  `091-final-rc4-zip-inventory.json`. Linux used the inventory; RE and QA
+  independently measured the actual archive.
 - [x] **Windows QA — receiver hash and preflight**: [QA control receipt](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859338216)
   reports matching bytes and SHA-256 before and after transfer to QA control
   storage. All 517 names unique, raw POSIX paths in producer traversal order,
@@ -177,10 +185,14 @@ explicit delta review and corresponding witness update before use.
   QA matched 508 copied docs/examples/scripts and both licenses against the
   detached source. Linux compared these totals (88 docs, 419 examples, one
   script), the three executable sizes, revision, tree and date with source and
-  producer records. The Linux control repack differed; byte-identical Windows
-  repack and independent native results remain open.
-- [ ] **RE** [owns the single delivery](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859254016)
-  from Windows Integrator to Windows Verification. Preserve frozen sender log and independent
+  producer records. The Linux control repack differed. QA's native report is pending.
+- [x] **RE — private delivery and package checks**: [RE receipt](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859392786)
+  records matching hashes at origin and staging, 10/10 archive integrity,
+  516/516 payload checksums, 517/517 inventory and independent byte-identical
+  repack on Windows. Sender log frozen at `TRANSFER_INITIATED`; ZIP and log
+  delivered to the designated Windows Verification session. No second transfer.
+- [ ] **RE — receipt reconciliation**: bind QA's local rehash to the exact
+  private delivery and scope using the frozen sender log and independent
   receiver log: BUILD_COMPLETE → ARTIFACT_HASHED → TRANSFER_INITIATED →
   AVAILABLE_TO_RECEIVER → RECEIVER_HASH_VERIFIED → VERIFICATION_CLAIMED →
   VERIFICATION_COMPLETE → ACCEPTED/REJECTED. Receiver hashes actual local bytes.
