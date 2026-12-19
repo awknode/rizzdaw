@@ -1391,13 +1391,19 @@
           "label": "package script bundled asset notices",
           "path": "scripts/package.ps1",
           "type": "repository"
+        },
+        {
+          "label": "Final license notice review 8/9 with sole MPL source-statement gap closed in draft notes",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-license-notice-review.json"
         }
       ],
       "gate_type": "existing_gate",
       "id": "dep-bundled-assets",
       "owner": "Windows integrator",
-      "status": "pending",
-      "title": "Inter, JetBrains Mono and Lucide notices remain bundled and complete"
+      "status": "passed",
+      "title": "Inter, JetBrains Mono and Lucide notices remain bundled and complete",
+      "notes": "Exact final artifact THIRD_PARTY_LICENSES.md contains complete bundled asset notices and required license texts for Inter 4.1, JetBrains Mono 2.304 and Lucide 0.468.0."
     },
     {
       "evidence": [
@@ -1405,13 +1411,24 @@
           "label": "packaging documentation MPL review instruction",
           "path": "docs/packaging.md",
           "type": "repository"
+        },
+        {
+          "label": "Final license notice review 8/9 with sole MPL source-statement gap closed in draft notes",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-license-notice-review.json"
+        },
+        {
+          "label": "Evidence-gated draft release notes with MPL source availability statement",
+          "type": "repository",
+          "path": "docs/handoff/091-release-notes-draft.md"
         }
       ],
       "gate_type": "recommendation",
       "id": "dep-mpl-source",
       "owner": "Release Engineering Agent",
-      "status": "pending",
-      "title": "MPL-2.0 source-availability and unmodified-dependency obligations are reviewed before distribution"
+      "status": "passed",
+      "title": "MPL-2.0 source-availability and unmodified-dependency obligations are reviewed before distribution",
+      "notes": "MPL review complete: all 14 MPL-2.0 runtime packages are unmodified crates.io registry dependencies with locked checksums and are listed with license texts in the artifact. The artifact lacks an explicit source-availability statement, so the evidence-gated draft release notes now carry the required crates.io source-availability statement and final distribution must preserve it."
     },
     {
       "evidence": [
@@ -2281,7 +2298,7 @@
     "candidate_source_revision": "251cba2fcef174b59c52d2cba01e2ea59245409e",
     "candidate_stage": "publication-hold-final-combined-rc4-qa-accepted-package-cloud-scope-pending-hardware-source-and-owner-gates",
     "candidate_tree": "1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44",
-    "generated_utc": "2026-12-19T03:05:00Z",
+    "generated_utc": "2026-12-19T03:24:00Z",
     "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
     "publication_hold": "active \u2014 exact final ZIP is privately delivered and QA-accepted within artifact/package/cloud-VM scope, but no publication, tag or release until physical hardware rows, final source gate, remaining owner/dependency decisions and explicit owner authorization are complete",
     "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
@@ -4937,13 +4954,29 @@
           "label": "evidence-gated release notes builder",
           "path": "docs/handoff/build_release_notes.py",
           "type": "repository"
+        },
+        {
+          "label": "Evidence-gated draft release notes with MPL source availability statement",
+          "type": "repository",
+          "path": "docs/handoff/091-release-notes-draft.md"
+        },
+        {
+          "label": "Structured release notes input",
+          "type": "repository",
+          "path": "docs/handoff/091-release-notes.input.json"
+        },
+        {
+          "label": "Draft release notes validation",
+          "type": "repository",
+          "path": "docs/evidence/091-release-notes-draft-validation.json"
         }
       ],
       "gate_type": "recommendation",
       "id": "verify-release-notes",
       "owner": "Release Engineering Agent",
       "status": "in_progress",
-      "title": "Release notes and known limitations are generated only from evidence-cited structured input; final output is refused while blockers remain open"
+      "title": "Release notes and known limitations are generated only from evidence-cited structured input; final output is refused while blockers remain open",
+      "notes": "Evidence-gated draft notes now exist and validate 5 items plus 3 known limitations. Final notes remain refused while tracked blockers are open."
     },
     {
       "evidence": [
