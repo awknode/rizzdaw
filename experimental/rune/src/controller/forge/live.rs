@@ -138,9 +138,19 @@ impl DocumentController {
         );
         let slot = factory_slot(preset)?;
         let source = self.source.clone();
-        self.create_instrument_phrase(preset, move |doc, track| {
-            install(&doc, track, slot, &source)
-        })
+        let mut name = preset.to_owned();
+        for suffix in 2.. {
+            if !self
+                .project()
+                .tracks()
+                .iter()
+                .any(|t| t.name().eq_ignore_ascii_case(&name))
+            {
+                break;
+            }
+            name = format!("{preset} {suffix}");
+        }
+        self.create_instrument_phrase(&name, move |doc, track| install(&doc, track, slot, &source))
     }
 
     /// First assignment or preset replacement on a live MIDI track. Never

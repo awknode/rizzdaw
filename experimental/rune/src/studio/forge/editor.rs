@@ -753,6 +753,19 @@ mod tests {
         anyhow::bail!("Forge print timed out")
     }
 
+    // These compatibility fixtures exercise asynchronous print completion,
+    // stale jobs and print failures. Browser Apply now binds MIDI directly.
+    fn start_compat_print(s: &mut Studio, track: TrackId) -> anyhow::Result<()> {
+        s.song.ctl.start_forge_edit(
+            track,
+            ForgeEdit::ApplyPreset {
+                preset: presets::ALL[0].name.into(),
+            },
+        )?;
+        s.forge.open = true;
+        Ok(())
+    }
+
     fn instrument() -> anyhow::Result<(Folder, Studio, TrackId)> {
         let folder = Folder(
             std::env::temp_dir().join(format!("rune-editor-{}", rizz_core::ProjectId::new())),
@@ -764,7 +777,7 @@ mod tests {
         let midi = folder.0.join("note.mid");
         fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
         s.song.ctl.import_midi(track, &midi)?;
-        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        start_compat_print(&mut s, track)?;
         assert_eq!(wait(&mut s)?, track);
         s.song.reindex();
         Ok((folder, s, track))
@@ -1579,7 +1592,7 @@ mod tests {
         let midi = folder.0.join("note.mid");
         fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
         s.song.ctl.import_midi(track, &midi)?;
-        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        start_compat_print(&mut s, track)?;
         assert_eq!(wait(&mut s)?, track);
         s.song.reindex();
         let mut rt = Runtime::new(
@@ -1709,7 +1722,7 @@ mod tests {
         let midi = folder.0.join("note.mid");
         fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
         s.song.ctl.import_midi(track, &midi)?;
-        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        start_compat_print(&mut s, track)?;
         assert_eq!(wait(&mut s)?, track);
         s.song.reindex();
         let mut rt = Runtime::new(
@@ -1775,7 +1788,7 @@ mod tests {
         let midi = folder.0.join("note.mid");
         fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
         s.song.ctl.import_midi(track, &midi)?;
-        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        start_compat_print(&mut s, track)?;
         assert_eq!(wait(&mut s)?, track);
         s.song.reindex();
         let mut rt = Runtime::new(
@@ -1867,7 +1880,7 @@ mod tests {
         let midi = folder.0.join("note.mid");
         fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
         s.song.ctl.import_midi(track, &midi)?;
-        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        start_compat_print(&mut s, track)?;
         assert_eq!(wait(&mut s)?, track);
         s.song.reindex();
         let original_patch = s.song.doc().tracks()[0]
@@ -2100,7 +2113,7 @@ mod tests {
         let midi = folder.0.join("note.mid");
         fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
         s.song.ctl.import_midi(track, &midi)?;
-        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        start_compat_print(&mut s, track)?;
         assert_eq!(wait(&mut s)?, track);
         s.song.reindex();
         let original_patch = s.song.doc().tracks()[0]
@@ -2984,7 +2997,7 @@ mod tests {
         let midi = folder.0.join("note.mid");
         fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
         s.song.ctl.import_midi(track, &midi)?;
-        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        start_compat_print(&mut s, track)?;
         assert_eq!(wait(&mut s)?, track);
         s.song.reindex();
         let original_patch = s.song.doc().tracks()[0]
@@ -3243,7 +3256,7 @@ mod tests {
         let midi = folder.0.join("note.mid");
         fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
         s.song.ctl.import_midi(track, &midi)?;
-        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        start_compat_print(&mut s, track)?;
         assert_eq!(wait(&mut s)?, track);
         s.song.reindex();
         let original_patch = s.song.doc().tracks()[0]
@@ -3459,7 +3472,7 @@ mod tests {
         let midi = folder.0.join("note.mid");
         fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
         s.song.ctl.import_midi(track, &midi)?;
-        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        start_compat_print(&mut s, track)?;
         assert_eq!(wait(&mut s)?, track);
         s.song.reindex();
         let original_patch = s.song.doc().tracks()[0]
@@ -3665,7 +3678,7 @@ mod tests {
         let midi = folder.0.join("note.mid");
         fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
         s.song.ctl.import_midi(track, &midi)?;
-        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        start_compat_print(&mut s, track)?;
         assert_eq!(wait(&mut s)?, track);
         s.song.reindex();
         let original_patch = s.song.doc().tracks()[0]
@@ -3899,7 +3912,7 @@ mod tests {
         let midi = folder.0.join("note.mid");
         fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
         s.song.ctl.import_midi(track, &midi)?;
-        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        start_compat_print(&mut s, track)?;
         assert_eq!(wait(&mut s)?, track);
         s.song.reindex();
         let original_patch = s.song.doc().tracks()[0]
@@ -4181,7 +4194,7 @@ mod tests {
         let midi = folder.0.join("note.mid");
         fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
         s.song.ctl.import_midi(track, &midi)?;
-        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        start_compat_print(&mut s, track)?;
         assert_eq!(wait(&mut s)?, track);
         s.song.reindex();
         let mut rt = Runtime::new(
@@ -4248,7 +4261,7 @@ mod tests {
         let midi = folder.0.join("note.mid");
         fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
         s.song.ctl.import_midi(track, &midi)?;
-        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        start_compat_print(&mut s, track)?;
         assert_eq!(wait(&mut s)?, track);
         s.song.reindex();
         let mut rt = Runtime::new(
@@ -4330,7 +4343,7 @@ mod tests {
         let midi = folder.0.join("note.mid");
         fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
         s.song.ctl.import_midi(track, &midi)?;
-        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        start_compat_print(&mut s, track)?;
         assert_eq!(wait(&mut s)?, track);
         s.song.reindex();
         let rev_before_edit = s.song.ctl.document_revision();
@@ -4407,7 +4420,7 @@ mod tests {
         let midi = folder.0.join("note.mid");
         fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
         s.song.ctl.import_midi(track, &midi)?;
-        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        start_compat_print(&mut s, track)?;
         assert_eq!(wait(&mut s)?, track);
         s.song.reindex();
         // Save so document dirtiness does not confound the draft guard: the
@@ -4482,7 +4495,7 @@ mod tests {
         let midi = folder.join("note.mid");
         fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
         s.song.ctl.import_midi(track, &midi)?;
-        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        start_compat_print(&mut s, track)?;
         assert_eq!(wait(&mut s)?, track);
         let fixture = folder.join("Fixture.rizz");
         s.song.ctl.save_as(&fixture)?;

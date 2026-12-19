@@ -2809,6 +2809,10 @@ mod tests {
     use rune::{Env, Runtime};
 
     fn isolated_runtime() -> anyhow::Result<(Runtime<Studio>, PathBuf)> {
+        isolated_at((1280., 720.))
+    }
+
+    fn isolated_at(size: (f32, f32)) -> anyhow::Result<(Runtime<Studio>, PathBuf)> {
         let song_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples/afterglow/Afterglow.rizz.json");
         let mut studio = Studio::new(crate::Score::load(&song_path, true)?);
@@ -2824,7 +2828,7 @@ mod tests {
         studio.browser = State::new(&config);
         studio.browser.mode = Mode::Project;
         Ok((
-            Runtime::new(studio, crate::view, (1280., 720.), Env::new(true, 1.)),
+            Runtime::new(studio, crate::view, size, Env::new(true, 1.)),
             config,
         ))
     }
@@ -2873,7 +2877,18 @@ mod tests {
 
     #[test]
     fn dock_forge_actions_are_above_the_editor_and_hit_the_selected_track() -> anyhow::Result<()> {
-        let (mut rt, _config) = isolated_runtime()?;
+        let (mut rt, _config) = isolated_at((1920., 1080.))?;
+        let track = rt.state.song.ctl.add_forge_track("Gold Finch")?;
+        rt.state.song.reindex();
+        let lane = rt
+            .state
+            .song
+            .doc()
+            .tracks()
+            .iter()
+            .position(|t| t.id() == track)
+            .unwrap();
+        rt.state.select_clip(lane, 0);
         rt.state.layout.browser_open = true;
         rt.state.layout.float_browser = false;
         rt.state.layout.bottom_open = true;
@@ -2887,16 +2902,31 @@ mod tests {
         let (_, y) = rt.find("browser-preview-panel").expect("compact preview");
         let (_, play) = rt.find("browser-play").expect("transport");
         let (x, apply) = rt.find("browser-apply-preset").expect("apply");
-        assert!(play < apply && y < apply && apply < 720.);
-        let before = rt.state.song.doc().clone();
+        let [px, py, pw, ph] = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("browser-preview-panel"))
+            .unwrap()
+            .rect;
+        assert!(
+            play < apply && y < apply && py <= play && apply < py + ph && x >= px && x < px + pw
+        );
+        let before = rt.state.song.doc().track(track).unwrap().clips()[0].id();
         rt.pointer_down(x, apply);
         rt.pointer_up(x, apply);
         rt.frame(0.016);
+        let after = rt.state.song.doc().track(track).unwrap();
         assert!(
-            !rt.state.notice.is_empty(),
-            "action on an audio lane must explain the refusal"
+            after
+                .native_instrument()
+                .unwrap()
+                .patch_json
+                .contains("Ballast"),
+            "{}",
+            rt.state.notice
         );
-        assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert_eq!(before, after.clips()[0].id());
+        assert!(!rt.state.song.ctl.forge_edit_active());
         Ok(())
     }
 
