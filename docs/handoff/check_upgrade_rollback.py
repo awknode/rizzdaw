@@ -10,8 +10,11 @@ project with both CLIs, then uses the old CLI to write a rollback sibling and
 validates/compares it with both CLIs. The default recipe is a same-value master
 volume rewrite, proving cross-version save/load/format compatibility without
 changing user audio; --upgrade-recipe can supply a release-specific recipe when
-a stronger write path is required. The checker executes packaged binaries and
-is therefore opt-in release evidence, normally run on Windows with exact
+a stronger write path is required. It also proves corrupt-input rejection,
+newer-schema read-only/write rejection, and original hash preservation.
+--require-older-schema requires a readable pre-v1 JSON input such as
+tests/fixtures/projects/v0-synthetic.json. The checker executes packaged binaries
+and is therefore opt-in release evidence, normally run on Windows with exact
 artifact CLIs. Python 3.10+ is sufficient.
 """
 
@@ -56,7 +59,7 @@ class StepFailure(Exception):
         self.check = check
 
 
-def run_step(name, command, output_dir, timeout):
+def execute_step(name, command, output_dir, timeout):
     step_dir = output_dir / "steps" / name
     step_dir.mkdir(parents=True, exist_ok=False)
     rendered = [str(part) for part in command]
@@ -76,7 +79,6 @@ def run_step(name, command, output_dir, timeout):
     (step_dir / "stderr.log").write_bytes(stderr)
     check = {
         "name": name,
-        "status": "passed" if exit_code == 0 and error is None else "failed",
         "exit_code": exit_code,
         "stdout_sha256": hashlib.sha256(stdout).hexdigest(),
         "stderr_sha256": hashlib.sha256(stderr).hexdigest(),
@@ -84,11 +86,45 @@ def run_step(name, command, output_dir, timeout):
     }
     if error is not None:
         check["error"] = error
-    elif exit_code != 0:
-        check["error"] = f"exit {exit_code}"
-    if check["status"] == "failed":
+    return check, stdout, stderr
+
+
+def finish_step(check, passed, error=None):
+    check["status"] = "passed" if passed else "failed"
+    if not passed and error:
+        check["error"] = error
+    if not passed:
         raise StepFailure(check)
-    return check, stdout
+    return check
+
+
+def run_step(name, command, output_dir, timeout):
+    check, stdout, _ = execute_step(name, command, output_dir, timeout)
+    return finish_step(check, check["exit_code"] == 0 and "error" not in check, check.get("error") or f"exit {check['exit_code']}"), stdout
+
+
+def expect_failure_step(name, command, output_dir, timeout, expected_exit=None, error_code=None, message_part=None):
+    check, stdout, stderr = execute_step(name, command, output_dir, timeout)
+    problems = []
+    if check["exit_code"] == 0 or "error" in check:
+        problems.append("command unexpectedly succeeded or could not execute")
+    if expected_exit is not None and check["exit_code"] != expected_exit:
+        problems.append(f"exit {check['exit_code']}, expected {expected_exit}")
+    if stdout:
+        problems.append("stdout was not empty")
+    payload = None
+    if error_code is not None or message_part is not None:
+        try:
+            payload = json.loads(stderr.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            problems.append("stderr was not JSON")
+    if payload is not None:
+        error = payload.get("error", {})
+        if error_code is not None and error.get("code") != error_code:
+            problems.append(f"error code {error.get('code')!r}, expected {error_code!r}")
+        if message_part is not None and message_part not in error.get("message", ""):
+            problems.append(f"error message did not contain {message_part!r}")
+    return finish_step(check, not problems, "; ".join(problems)), stderr
 
 
 def record_step(name, status, output_dir, detail=None):
@@ -131,6 +167,22 @@ def compare_info(name, old_info, new_info, output_dir):
     return record_step(name, "passed", output_dir)
 
 
+def json_project_schema_version(path):
+    if not (path.name.endswith(".rizz.json") or path.suffix == ".json"):
+        return None
+    try:
+        root = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(root, dict):
+        return None
+    if root.get("format") == "rizzdaw-project" and isinstance(root.get("version"), int):
+        return root["version"]
+    if isinstance(root.get("schema_version"), int):
+        return root["schema_version"]
+    return None
+
+
 def validate_inputs(args):
     old_cli = args.old_cli.resolve()
     new_cli = args.new_cli.resolve()
@@ -142,10 +194,16 @@ def validate_inputs(args):
         raise ValueError(f"new CLI is not a file: {new_cli}")
     if not project.is_file():
         raise ValueError(f"project is not a file: {project}")
-    if not (project.name.endswith(".rizz") or project.name.endswith(".rizz.json")):
-        raise ValueError("project must be a .rizz or .rizz.json file")
+    if not (project.name.endswith(".rizz") or project.name.endswith(".rizz.json") or project.suffix == ".json"):
+        raise ValueError("project must be a .rizz, .rizz.json or sniffable JSON project file")
     if args.upgrade_recipe and not args.upgrade_recipe.is_file():
         raise ValueError(f"--upgrade-recipe is not a file: {args.upgrade_recipe}")
+    if args.require_older_schema:
+        schema_version = json_project_schema_version(project)
+        if schema_version is None:
+            raise ValueError("--require-older-schema requires a readable JSON project with a schema/version field")
+        if schema_version >= 1:
+            raise ValueError("--require-older-schema requires a schema older than current v1")
     if inside(workdir, project.parent):
         raise ValueError("WORKDIR must be outside the source project directory")
     workdir.mkdir(parents=True, exist_ok=True)
@@ -174,6 +232,11 @@ def verify(args):
         rollback = "rollback-old-write.rizz"
 
         source_hash_before = sha256_file(source)
+        source_schema_version = json_project_schema_version(source)
+        if args.require_older_schema:
+            if source_schema_version is None or source_schema_version >= 1:
+                raise StepFailure(record_step("older-input-schema-confirmed", "failed", workdir, "input is not a readable pre-v1 JSON project"))
+            checks.append(record_step("older-input-schema-confirmed", "passed", workdir))
         check, _ = run_step("old-validate-source", [old_cli, "validate", source], workdir, args.timeout)
         checks.append(check)
         check, _ = run_step("new-validate-source", [new_cli, "validate", source], workdir, args.timeout)
@@ -229,6 +292,102 @@ def verify(args):
         checks.append(check)
         new_rollback_info = parse_info("new-info-rollback", stdout, workdir)
         checks.append(compare_info("rollback-info-consistency", old_rollback_info, new_rollback_info, workdir))
+        checks.append(compare_info("upgrade-rollback-roundtrip-consistency", old_upgraded_info, old_rollback_info, workdir))
+
+        upgraded_hash_before_json = sha256_file(upgraded_path)
+        json_copy = "upgrade-new-write-copy.rizz.json"
+        json_copy_path = upgraded_path.parent / json_copy
+        check, _ = run_step("new-apply-json-copy", [new_cli, "apply", upgraded_path, recipe, json_copy_path], workdir, args.timeout)
+        checks.append(check)
+        if not json_copy_path.is_file():
+            raise StepFailure(record_step("new-json-copy-output", "failed", workdir, "new CLI did not create upgrade-new-write-copy.rizz.json"))
+        checks.append(record_step("new-json-copy-output", "passed", workdir))
+        if sha256_file(upgraded_path) != upgraded_hash_before_json:
+            raise StepFailure(record_step("upgraded-input-not-mutated", "failed", workdir, "upgraded project hash changed during JSON-copy apply"))
+        checks.append(record_step("upgraded-input-not-mutated", "passed", workdir))
+        check, _ = run_step("new-validate-json-copy", [new_cli, "validate", json_copy_path], workdir, args.timeout)
+        checks.append(check)
+        try:
+            upgraded_json = json.loads(json_copy_path.read_text(encoding="utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise StepFailure(record_step("upgraded-json-schema-current", "failed", workdir, f"upgraded JSON copy is not readable JSON: {exc}"))
+        if upgraded_json.get("rizz") != "project" or upgraded_json.get("schema_version") != 1:
+            raise StepFailure(record_step("upgraded-json-schema-current", "failed", workdir, "upgraded JSON copy is not current schema v1"))
+        checks.append(record_step("upgraded-json-schema-current", "passed", workdir))
+
+        corrupt_path = source.parent / "corrupt-upgrade-input.rizz"
+        corrupt_bytes = bytearray(upgraded_path.read_bytes())
+        if len(corrupt_bytes) < 56:
+            raise StepFailure(record_step("corrupt-fixture-created", "failed", workdir, "upgraded container is shorter than the fixed header"))
+        corrupt_bytes[16] ^= 1
+        corrupt_path.write_bytes(corrupt_bytes)
+        if not corrupt_path.is_file():
+            raise StepFailure(record_step("corrupt-fixture-created", "failed", workdir, "corrupt fixture was not created"))
+        checks.append(record_step("corrupt-fixture-created", "passed", workdir))
+        corrupt_hash_before = sha256_file(corrupt_path)
+        check, _ = expect_failure_step(
+            "corrupt-inspect-rejected",
+            [new_cli, "inspect", corrupt_path],
+            workdir,
+            args.timeout,
+            expected_exit=2,
+            error_code="invalid_project",
+        )
+        checks.append(check)
+        corrupt_output = source.parent / "corrupt-output.rizz"
+        check, _ = expect_failure_step(
+            "corrupt-apply-rejected",
+            [new_cli, "apply", corrupt_path, recipe, corrupt_output],
+            workdir,
+            args.timeout,
+            expected_exit=2,
+            error_code="invalid_project",
+        )
+        checks.append(check)
+        if corrupt_output.exists():
+            raise StepFailure(record_step("corrupt-output-absent", "failed", workdir, "corrupt apply created an output project"))
+        checks.append(record_step("corrupt-output-absent", "passed", workdir))
+        if sha256_file(corrupt_path) != corrupt_hash_before:
+            raise StepFailure(record_step("corrupt-hash-restored", "failed", workdir, "corrupt input hash changed during rejection"))
+        checks.append(record_step("corrupt-hash-restored", "passed", workdir))
+
+        future_path = source.parent / "future-schema-input.rizz.json"
+        future_json = dict(upgraded_json)
+        future_json["schema_version"] = int(upgraded_json["schema_version"]) + 1
+        future_project = dict(future_json.get("project", {}))
+        future_project["future_rollback_probe"] = {"purpose": "read-only write rejection"}
+        future_json["project"] = future_project
+        future_path.write_text(json.dumps(future_json, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        if not future_path.is_file():
+            raise StepFailure(record_step("future-fixture-created", "failed", workdir, "future-schema fixture was not created"))
+        checks.append(record_step("future-fixture-created", "passed", workdir))
+        future_hash_before = sha256_file(future_path)
+        check, stdout = run_step("future-inspect-read-only", [new_cli, "inspect", future_path], workdir, args.timeout)
+        checks.append(check)
+        future_info = parse_info("future-inspect-read-only", stdout, workdir)
+        if future_info.get("read_only") is not True:
+            raise StepFailure(record_step("future-read-only-flag", "failed", workdir, "future schema did not open with read_only=true"))
+        checks.append(record_step("future-read-only-flag", "passed", workdir))
+        future_output = source.parent / "future-output.rizz.json"
+        check, _ = expect_failure_step(
+            "future-apply-write-rejected",
+            [new_cli, "apply", future_path, recipe, future_output],
+            workdir,
+            args.timeout,
+            expected_exit=2,
+            error_code="invalid_project",
+            message_part="Created with a newer RizzDAW; saving is disabled.",
+        )
+        checks.append(check)
+        if future_output.exists():
+            raise StepFailure(record_step("future-output-absent", "failed", workdir, "future-schema apply created an output project"))
+        checks.append(record_step("future-output-absent", "passed", workdir))
+        if sha256_file(future_path) != future_hash_before:
+            raise StepFailure(record_step("future-hash-restored", "failed", workdir, "future input hash changed during write rejection"))
+        checks.append(record_step("future-hash-restored", "passed", workdir))
+        if sha256_file(source) != source_hash_before:
+            raise StepFailure(record_step("source-hash-restored-final", "failed", workdir, "original source project hash changed after upgrade/rollback/rejection probes"))
+        checks.append(record_step("source-hash-restored-final", "passed", workdir))
     except StepFailure as exc:
         checks.append(exc.check)
     except (OSError, ValueError, shutil.Error) as exc:
@@ -236,20 +395,25 @@ def verify(args):
 
     failed = [check for check in checks if check["status"] == "failed"]
     passed = [check for check in checks if check["status"] == "passed"]
+    expected_passed_count = 38 + (1 if args.require_older_schema else 0)
     report = {
         "schema_version": 1,
         "tool": "check_upgrade_rollback",
         "generated_utc": utcnow(),
-        "ok": not failed and len(passed) == 20,
+        "ok": not failed and len(passed) == expected_passed_count,
         "old_cli": str(old_cli),
+        "old_cli_sha256": sha256_file(old_cli),
         "new_cli": str(new_cli),
+        "new_cli_sha256": sha256_file(new_cli),
         "project": str(project),
+        "project_sha256": sha256_file(project),
         "workdir": str(workdir),
         "passed_count": len(passed),
         "failed_count": len(failed),
-        "expected_passed_count": 20,
+        "expected_passed_count": expected_passed_count,
         "checks": checks,
-        "boundary": "project-format upgrade/rollback evidence only; installer, shell integration, GUI recovery dialogs, hardware and user-data migration are outside this checker",
+        "require_older_schema": args.require_older_schema,
+        "boundary": "headless CLI project-format upgrade/rollback and rejection evidence only; installer, shell integration, GUI recovery dialogs/autosave UX, hardware and user-data migration are outside this checker",
     }
     if args.json:
         write_json(args.json, report)
@@ -266,6 +430,7 @@ def main():
     parser.add_argument("workdir", type=Path)
     parser.add_argument("--json", type=Path)
     parser.add_argument("--upgrade-recipe", type=Path)
+    parser.add_argument("--require-older-schema", action="store_true")
     parser.add_argument("--timeout", type=float, default=120.0)
     args = parser.parse_args()
     try:
