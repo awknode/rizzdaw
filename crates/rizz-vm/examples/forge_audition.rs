@@ -20,7 +20,7 @@ mod audition {
         forge_patch::RecipeBanks,
     };
     use rizz_vm::forge::editor::SlotEditor;
-    use serde_json::Value;
+    use serde_json::{Value, json};
     use std::{
         fs,
         path::{Path, PathBuf},
@@ -82,6 +82,7 @@ mod audition {
             FilterDrag,
             RatePattern,
             Performance,
+            MacroPerformance,
             MatrixTopology,
             VoiceBassToLead,
             Preset,
@@ -178,6 +179,14 @@ mod audition {
                 route_change: false,
             },
             Scenario {
+                name: "macro-performance",
+                key: "macro1",
+                input: "route slot 1 to macro1, then perform macro1 0.85",
+                kind: EditKind::MacroPerformance,
+                expected_keys: &["macro1"],
+                route_change: true,
+            },
+            Scenario {
                 name: "voice-bass-to-lead",
                 key: "glide.time",
                 input: "mono legato constant-rate 180 ms glide, 4 kHz lead cutoff",
@@ -224,6 +233,7 @@ mod audition {
                 EditKind::FilterDrag => apply_filter_drag(&mut session)?,
                 EditKind::RatePattern => apply_rate_pattern(&mut session)?,
                 EditKind::Performance => apply_performance_grit(&mut session)?,
+                EditKind::MacroPerformance => apply_macro_performance(&mut session)?,
                 EditKind::MatrixTopology => apply_matrix_topology(&mut session)?,
                 EditKind::VoiceBassToLead => apply_voice_bass_to_lead(&mut session)?,
                 EditKind::Preset => apply_preset(&mut session)?,
@@ -301,12 +311,19 @@ mod audition {
                 return Err("Apply request does not carry the explicit Grit insert intent".into());
             }
 
+            let audio_before_owned;
+            let audio_before = if matches!(kind, EditKind::MacroPerformance) {
+                audio_before_owned = render(&macro_opening_json(&before_patch)?)?;
+                &audio_before_owned
+            } else {
+                &before
+            };
             let after = render(&after_json)?;
             validate_stereo(name, &after.0, &after.1)?;
             let after_path = out.join(format!("forge-{name}-after.wav"));
             write_wav(&after_path, &after.0, &after.1)?;
             let after_stats = stats(&after.0, &after.1);
-            let difference = mean_abs_difference(&before.0, &after.0);
+            let difference = mean_abs_difference(&audio_before.0, &after.0);
             println!(
                 "scenario={name} key={key} input={input:?} target={:?}",
                 request.target
@@ -339,6 +356,10 @@ mod audition {
                 }
                 EditKind::Performance => {
                     rollback_exact_performance_grit(&track)?;
+                    println!("{name}.draft_rollback=exact");
+                }
+                EditKind::MacroPerformance => {
+                    rollback_exact_macro_performance(&track)?;
                     println!("{name}.draft_rollback=exact");
                 }
                 EditKind::MatrixTopology => {
@@ -543,6 +564,48 @@ mod audition {
         }
         if session.apply_request(track, 1)?.is_some() {
             return Err("Cancel left a spurious performance Apply request".into());
+        }
+        Ok(())
+    }
+
+    fn apply_macro_performance(session: &mut SlotEditor) -> Result<(), String> {
+        use rizz_vm::forge::modulation::RouteField;
+        session
+            .draft_mut()
+            .set_route_field(1, RouteField::Source, Some("macro1"))
+            .map_err(|e| format!("Route matrix slot 1 to macro1: {e}"))?;
+        apply_type(session, "macro1", "0.85")
+    }
+
+    fn macro_opening_json(before_patch: &Value) -> Result<String, String> {
+        let mut opening = before_patch.clone();
+        opening["set"]["macro1"] = json!(0.);
+        let route = opening["route"]
+            .as_array_mut()
+            .and_then(|routes| routes.iter_mut().find(|route| route["slot"] == 1))
+            .and_then(Value::as_object_mut)
+            .ok_or("Deep Diction lost matrix slot 1")?;
+        route.insert("source".into(), json!("macro1"));
+        route.remove("via");
+        serde_json::to_string(&opening).map_err(|e| format!("Encode macro opening patch: {e}"))
+    }
+
+    fn rollback_exact_macro_performance(track: &Track) -> Result<(), String> {
+        let original = track
+            .native_instrument()
+            .ok_or("Missing native instrument")?
+            .patch_json
+            .clone();
+        let mut session = SlotEditor::open(track, 1)?;
+        apply_macro_performance(&mut session)?;
+        session.cancel()?;
+        let original: Value = serde_json::from_str(&original)
+            .map_err(|e| format!("Decode macro rollback opening patch: {e}"))?;
+        if session.draft().patch() != &original {
+            return Err("Cancel did not restore the opening macro patch".into());
+        }
+        if session.apply_request(track, 1)?.is_some() {
+            return Err("Cancel left a spurious macro Apply request".into());
         }
         Ok(())
     }

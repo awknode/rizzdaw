@@ -299,6 +299,37 @@ generation-swap semantics and does not add voice-tail continuity. Safe scalar
 edit cancellation restores the opening transaction value, and session recall
 restores the complete structural patch plus existing host-backed scalar state.
 
+## Patch macros and factory performance shortcuts
+
+The adapter-owned Perform page keeps the two host-neutral concepts visibly and
+operationally separate. `macro1` through `macro8` are patch-owned matrix
+sources exposed through `macro_strip_view`; they are not preset performance
+controls and do not have host parameter IDs. Each macro lane uses the shared
+rotary geometry, exact-entry parser, canonical focus order and isolated
+route-contribution summaries. An unmapped macro remains visible and editable,
+with explicit unmapped feedback rather than a fabricated destination.
+
+Factory `inputs.mappings` are shortcut lanes over existing canonical
+destinations, consumed through `performance_mapping_view` and the shared
+performance edit helpers. They are not additional host parameters. A shortcut
+whose full normalized span is already host-backed reuses that target's stable
+host parameter ID and balanced automation gesture; the current factory
+`Vowel/Table` lane is therefore continuous host-backed `osc1.pos` input rather
+than structural patch replacement. Non-host-backed or narrowed shortcut targets
+use local canonical transactions and publish one complete replacement patch at
+commit, emitting only the
+standard dirty/refresh restart. Wobble Rate accepts only its canonical four
+divisions and editing it clears rate patterns through shared draft semantics.
+Unsupported mappings remain visible but disabled. Escape, pointer-capture loss,
+focus loss or click-away cancellation restores the opening gesture state
+exactly; no performance gesture creates or aliases a host ID.
+
+Macro lanes precede factory shortcut lanes in keyboard traversal. Compact or
+short host surfaces clip a host-owned viewport, wheel input scrolls the full
+logical content without shrinking hit targets, and keyboard focus movement
+scrolls the focused lane into view. Session recall restores the complete
+macro-containing patch plus existing host-backed scalar state.
+
 ## Measured output peak indicator
 
 The measured-output peak surface is read-only instrument feedback, not a patch
@@ -553,8 +584,9 @@ plugin harness validates the pinned eighteen scalar, nine direct and six
 structural/topology interaction vectors, the factory-browser vectors, the
 factory session workflow, the stale-Apply fixture, the ENV1 ADSR vector report
 the oscillator-section vector report, the measured-output peak vector report,
-the LFO-section vector report, the voice-section vector report and the
-canonical accessibility-vector report, including five editable-value vectors and the seven-control
+the LFO-section vector report, the voice-section vector report, the
+macro-strip vector report, the factory performance-mapping vector report and
+the canonical accessibility-vector report, including five editable-value vectors and the seven-control
 rotary-surface report, against a plugin conformance target.
 Production behavior still uses the underlying
 `ScalarControl`, transaction, embedding and direct-drag primitives rather than

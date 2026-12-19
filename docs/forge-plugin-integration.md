@@ -164,6 +164,16 @@ deterministic host-automation promise. The matching `IUnitInfo` program list
 exposes all canonical factory presets as immutable programs; modified patches
 remain self-contained component/session state.
 
+Patch-owned `macro1` through `macro8` matrix sources and factory
+`inputs.mappings` performance shortcuts do not add host parameter IDs. Macro
+edits are local canonical patch transactions. Factory shortcuts are interpreted
+through the shared performance contract: when the mapping spans the full
+normalized range of a destination that already has a stable host ID (currently
+`osc1.pos` for `Vowel/Table`), the adapter reuses that existing host-backed
+automation path; non-host-backed or narrowed destinations commit as complete
+local patch replacements with only the standard dirty/refresh restart. This preserves the append-only host contract while keeping macro
+sources distinct from preset-authored shortcuts.
+
 ## Real-time contract
 
 The audio callback is bounded and allocation-free. It must not perform heap

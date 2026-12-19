@@ -3219,6 +3219,40 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
     assert_eq!(matrix.compact_focus_orders, [1, 2, 3, 4, 5]);
     assert_eq!(matrix.unordered_file_slot_order, [1, 2]);
     assert!(matrix.unordered_file_focus_order_valid);
+    let voice = rizz_vm::forge::vectors::validate_voice_section_vectors(target)
+        .unwrap_or_else(|error| panic!("voice section vectors: {error}"));
+    assert_eq!(voice.focus_order, vec![1, 2, 3, 4, 5, 6]);
+    assert!(voice.modulated_zero_glide_controls_enabled);
+    assert!(voice.negative_only_glide_modulation_stays_inactive);
+    assert!(voice.glide_cancel_restored_opening_patch);
+    assert!(voice.unrelated_routes_preserved);
+    assert!(voice.compact_hit_geometry_valid);
+    assert!(voice.expanded_hit_geometry_valid);
+    let macro_strip = rizz_vm::forge::vectors::validate_macro_strip_vectors(target)
+        .unwrap_or_else(|error| panic!("macro strip vectors: {error}"));
+    assert_eq!(macro_strip.focus_keys.len(), 8);
+    assert_eq!(macro_strip.focus_keys[0], "macro1");
+    assert_eq!(macro_strip.focus_keys[7], "macro8");
+    assert_eq!(macro_strip.empty_unmapped_count, 8);
+    assert!(macro_strip.macro3_unmapped);
+    assert!(macro_strip.malformed_macro_entry_nonmutating);
+    assert!(macro_strip.macro_cancel_restored_opening_patch);
+    assert!(macro_strip.committed_macro_edit_reverted_by_draft_cancel);
+    assert!(macro_strip.compact_hit_geometry_valid);
+    assert!(macro_strip.expanded_hit_geometry_valid);
+    let performance = rizz_vm::forge::vectors::validate_performance_mapping_vectors(target)
+        .unwrap_or_else(|error| panic!("performance mapping vectors: {error}"));
+    assert_eq!(performance.lane_count, 4);
+    assert_eq!(
+        performance.labels,
+        ["Wobble Rate", "Wobble Depth", "Grit", "Vowel/Table"]
+    );
+    assert!(performance.endpoints_increasing);
+    assert!(performance.malformed_entry_nonmutating);
+    assert!(performance.continuous_transaction_cancel_restored);
+    assert!(performance.rate_pattern_cleared_by_rate_edit);
+    assert!(performance.unsupported_mapping_disabled);
+    assert!(performance.draft_cancel_restored_opening_patch);
     let peak = rizz_vm::forge::vectors::validate_peak_indicator_vectors()
         .unwrap_or_else(|error| panic!("peak indicator vectors: {error}"));
     assert!(peak.over_latch_survives_lower_current);
@@ -5120,6 +5154,319 @@ fn editor_matrix_section_binds_exact_choices_depth_topology_and_row_major_focus(
             93,
             "keyboard removal must not leave focus on an invisible row or on another destructive button"
         );
+    }
+}
+
+#[test]
+fn editor_perform_section_separates_macros_shortcuts_gestures_scroll_and_recall() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+
+        let patch_value = |key: &str| {
+            let patch: serde_json::Value =
+                serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+            patch["set"]
+                .get(key)
+                .cloned()
+                .unwrap_or(serde_json::Value::Null)
+        };
+        let click = |point: rizz_vm::forge::control::LogicalPoint, modifiers: u32| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: modifiers,
+            });
+        };
+        let replace_exact_text = |text: &str| {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_HOME as int16, 0),
+                kResultOk
+            );
+            for _ in 0..32 {
+                assert_eq!(
+                    view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_DELETE as int16, 0),
+                    kResultOk
+                );
+            }
+            for character in text.chars() {
+                assert_eq!(
+                    view_ptr.onKeyDown(character as u32 as char16, 0, 0),
+                    kResultOk
+                );
+            }
+        };
+
+        click(view.test_perform_geometry().page_button, 0);
+        assert!(view.test_paint_has_text("PERFORM / MACROS + FACTORY SHORTCUTS"));
+        assert!(view.test_paint_has_text("Macro 1"));
+        assert!(view.test_paint_has_text("Wobble Rate"));
+        assert!(view.test_paint_has_text("Wobble Depth"));
+        assert!(view.test_paint_has_text("Unmapped"));
+        let geometry = view.test_perform_geometry();
+        assert_eq!(geometry.macro_hit_centers.len(), 8);
+        assert!(geometry.macro_hit_centers.iter().all(Option::is_some));
+        assert_eq!(geometry.performance_row_centers.len(), 4);
+        assert_eq!(geometry.performance_slider_centers.len(), 4);
+        assert_eq!(geometry.performance_exact_centers.len(), 4);
+        assert_eq!(view.test_focused_control(), editor::macro_control_index(0));
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+            kResultOk
+        );
+        assert_eq!(view.test_focused_control(), editor::macro_control_index(1));
+        assert_eq!(
+            view_ptr.onKeyDown(
+                0,
+                VirtualKeyCodes_::KEY_TAB as int16,
+                KeyModifier_::kShiftKey as int16,
+            ),
+            kResultOk
+        );
+        assert_eq!(view.test_focused_control(), editor::macro_control_index(0));
+        for _ in 0..8 {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+                kResultOk
+            );
+        }
+        assert_eq!(
+            view.test_focused_control(),
+            editor::performance_control_index(0),
+            "macro lanes must precede factory shortcut lanes in the canonical focus order"
+        );
+
+        recorder.0.borrow_mut().clear();
+        click(geometry.macro_readout_centers[0].unwrap(), 4);
+        assert_eq!(
+            view.test_exact_entry_state().map(|(control, _, _)| control),
+            Some(editor::macro_control_index(0))
+        );
+        replace_exact_text("0.625");
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert_eq!(patch_value("macro1"), serde_json::json!(0.625));
+        assert!(
+            recorder
+                .0
+                .borrow()
+                .iter()
+                .all(|(kind, id, _)| *kind == 3 && *id == 0),
+            "macro exact entry must emit only patch-dirty restart notification, never host automation"
+        );
+
+        assert_eq!(
+            view.test_set_matrix_route_field(
+                1,
+                rizz_vm::forge::modulation::RouteField::Source,
+                &serde_json::json!("macro1"),
+            ),
+            kResultOk
+        );
+        assert_eq!(
+            view.test_set_matrix_route_field(
+                1,
+                rizz_vm::forge::modulation::RouteField::Destination,
+                &serde_json::json!("filter1.cutoff"),
+            ),
+            kResultOk
+        );
+        assert_eq!(view.begin_scalar("matrix.1.depth"), kResultOk);
+        assert_eq!(view.type_scalar("0.25"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        view.handle_native_event(native_view::NativeInputEvent::Expose);
+        assert!(view.test_paint_has_text("1 direct route"));
+
+        let geometry = view.test_perform_geometry();
+        let depth_before = patch_value("matrix.1.depth");
+        let macro_before = patch_value("macro1");
+        let depth_slider = geometry.performance_slider_centers[1];
+        recorder.0.borrow_mut().clear();
+        click(depth_slider, 0);
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: depth_slider.x.round() as i32 + 40,
+            y: depth_slider.y.round() as i32,
+            state: 1,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: depth_slider.x.round() as i32 + 40,
+            y: depth_slider.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let depth_after = patch_value("matrix.1.depth");
+        assert_ne!(
+            depth_before, depth_after,
+            "dragging the Wobble Depth shortcut must edit its canonical matrix depth destination"
+        );
+        assert_eq!(
+            patch_value("macro1"),
+            macro_before,
+            "factory shortcut edits must not write patch-owned macro source values"
+        );
+        assert!(
+            recorder
+                .0
+                .borrow()
+                .iter()
+                .all(|(kind, id, _)| *kind == 3 && *id == 0),
+            "factory shortcut gestures must not create host automation IDs/events"
+        );
+
+        let geometry = view.test_perform_geometry();
+        let committed_depth = patch_value("matrix.1.depth");
+        click(geometry.performance_slider_centers[1], 0);
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: geometry.performance_slider_centers[1].x.round() as i32 - 48,
+            y: geometry.performance_slider_centers[1].y.round() as i32,
+            state: 1,
+        });
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            patch_value("matrix.1.depth"),
+            committed_depth,
+            "Escape during a factory-shortcut drag must cancel the local transaction exactly"
+        );
+        assert!(!view.test_pointer_capture_active());
+
+        let geometry = view.test_perform_geometry();
+        let osc_index = param_index(ID_OSC1_POS).unwrap();
+        let osc_before = plugin.value(osc_index);
+        let vowel_slider = geometry.performance_slider_centers[3];
+        recorder.0.borrow_mut().clear();
+        click(vowel_slider, 0);
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: vowel_slider.x.round() as i32 + 40,
+            y: vowel_slider.y.round() as i32,
+            state: 1,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: vowel_slider.x.round() as i32 + 40,
+            y: vowel_slider.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert_ne!(
+            plugin.value(osc_index),
+            osc_before,
+            "Vowel/Table targets existing host-backed osc1.pos and must remain continuous"
+        );
+        let vowel_events = recorder.0.borrow().clone();
+        assert!(
+            vowel_events
+                .iter()
+                .any(|(kind, id, _)| *kind == 1 && *id == ID_OSC1_POS),
+            "Vowel/Table must reuse the existing osc1.pos host automation ID: {:?}",
+            vowel_events
+        );
+        assert!(
+            vowel_events
+                .iter()
+                .all(|(_, id, _)| *id == 0 || *id == ID_OSC1_POS),
+            "Vowel/Table must not create any new host parameter ID: {:?}",
+            vowel_events
+        );
+        assert!(
+            vowel_events.iter().all(|(kind, _, _)| *kind != 3),
+            "host-backed performance targets must not use structural patch replacement: {:?}",
+            vowel_events
+        );
+        drop(vowel_events);
+
+        let geometry = view.test_perform_geometry();
+        click(geometry.performance_exact_centers[0], 4);
+        assert_eq!(
+            view.test_exact_entry_state().map(|(control, _, _)| control),
+            Some(editor::performance_control_index(0))
+        );
+        replace_exact_text("1/16");
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert_eq!(patch_value("lfo1.sync"), serde_json::json!("1/16"));
+
+        let saved_macro = patch_value("macro1");
+        let saved_depth = patch_value("matrix.1.depth");
+        let saved_rate = patch_value("lfo1.sync");
+        let saved_osc = plugin.value(osc_index);
+        let saved = save_state_bytes(&component);
+        assert_eq!(view.begin_scalar("macro1"), kResultOk);
+        assert_eq!(view.type_scalar("0"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        assert_ne!(patch_value("macro1"), saved_macro);
+        assert_eq!(restore_state_bytes(&component, &saved), kResultOk);
+        assert_eq!(patch_value("macro1"), saved_macro);
+        assert_eq!(patch_value("matrix.1.depth"), saved_depth);
+        assert_eq!(patch_value("lfo1.sync"), saved_rate);
+        assert_eq!(plugin.value(osc_index), saved_osc);
+
+        let mut short = ViewRect {
+            left: 0,
+            top: 0,
+            right: 640,
+            bottom: 300,
+        };
+        assert_eq!(view_ptr.onSize(&mut short), kResultOk);
+        let geometry = view.test_perform_geometry();
+        assert!(
+            geometry.content_height > geometry.viewport_bounds.height,
+            "short hosts must require perform-page scrolling"
+        );
+        assert_eq!(geometry.scroll, 0.);
+        view.handle_native_event(native_view::NativeInputEvent::Wheel {
+            x: geometry.viewport_bounds.center().x.round() as i32,
+            y: geometry.viewport_bounds.center().y.round() as i32,
+            delta: -1.,
+            state: 0,
+        });
+        assert!(
+            view.test_perform_geometry().scroll > 0.,
+            "wheel input inside the clipped perform viewport must scroll macro/shortcut content"
+        );
+        view.handle_native_event(native_view::NativeInputEvent::Wheel {
+            x: geometry.viewport_bounds.center().x.round() as i32,
+            y: geometry.viewport_bounds.center().y.round() as i32,
+            delta: 1.,
+            state: 0,
+        });
+        assert_eq!(view.test_perform_geometry().scroll, 0.);
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+            kResultOk
+        );
+        assert!(
+            view.test_perform_geometry().scroll > 0.,
+            "cyclic keyboard focus must scroll the focused factory shortcut lane into view"
+        );
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
     }
 }
 

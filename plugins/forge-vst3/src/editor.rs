@@ -29,6 +29,10 @@ use rizz_vm::forge::{
         LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceOptionView, LfoPreviewKind,
         LfoSectionView, lfo_section_required_height, lfo_section_view,
     },
+    macro_strip::{
+        MACRO_KEYS, MACRO_STRIP_MINIMUM_WIDTH, MacroStripView, macro_strip_hit_geometry_valid,
+        macro_strip_required_height, macro_strip_view,
+    },
     matrix::{
         MATRIX_SECTION_COMPACT_WIDTH, MATRIX_SECTION_MAX_ROWS, MATRIX_SECTION_MINIMUM_WIDTH,
         MATRIX_SECTION_SPACING as VM_MATRIX_SECTION_SPACING, MatrixChoiceOptionView,
@@ -43,6 +47,7 @@ use rizz_vm::forge::{
         OutputPeakMeter, PEAK_INDICATOR_COMPACT_WIDTH, PEAK_INDICATOR_MINIMUM_WIDTH,
         PeakIndicatorStatus, peak_indicator_required_height, peak_indicator_view,
     },
+    performance::PerformanceMappingView,
     voice::{
         VOICE_SECTION_MINIMUM_WIDTH, VoiceChoiceOptionView, VoiceSectionView,
         voice_section_required_height, voice_section_view,
@@ -97,6 +102,12 @@ const VOICE_CHOICE_LANES: usize = 4;
 const VOICE_FOCUS_SURFACE_COUNT: usize = 6;
 const VOICE_SECTION_TITLE_HEIGHT: f32 = 20.;
 const VOICE_SECTION_SPACING: f32 = 8.;
+const PERFORM_CONTROL_OFFSET: usize = VOICE_CONTROL_OFFSET + VOICE_LOCAL_SURFACE_COUNT;
+const MACRO_SURFACE_COUNT: usize = 8;
+const PERFORMANCE_SURFACE_COUNT: usize = 4;
+const PERFORM_FOCUS_SURFACE_COUNT: usize = MACRO_SURFACE_COUNT + PERFORMANCE_SURFACE_COUNT;
+const PERFORMANCE_ROW_HEIGHT: f32 = 58.;
+const PERFORM_SECTION_SPACING: f32 = 8.;
 const MOD_SECTION_SELECTOR_HEIGHT: f32 = 22.;
 const PEAK_SECTION_SPACING: f32 = 8.;
 const ENV_SECTION_SPACING: f32 = 4.;
@@ -108,6 +119,7 @@ enum EditorPage {
     Oscillators,
     Modulation,
     Voice,
+    Perform,
     Output,
 }
 
@@ -216,6 +228,37 @@ fn voice_choice_item_index(choice_index: usize) -> Option<usize> {
         3 => Some(5),
         _ => None,
     }
+}
+
+pub(crate) fn macro_control_index(index: usize) -> usize {
+    PERFORM_CONTROL_OFFSET + index
+}
+
+pub(crate) fn performance_control_index(index: usize) -> usize {
+    PERFORM_CONTROL_OFFSET + MACRO_SURFACE_COUNT + index
+}
+
+fn macro_control_parts(control: usize) -> Option<usize> {
+    (PERFORM_CONTROL_OFFSET..PERFORM_CONTROL_OFFSET + MACRO_SURFACE_COUNT)
+        .contains(&control)
+        .then(|| control - PERFORM_CONTROL_OFFSET)
+}
+
+fn performance_control_parts(control: usize) -> Option<usize> {
+    (PERFORM_CONTROL_OFFSET + MACRO_SURFACE_COUNT
+        ..PERFORM_CONTROL_OFFSET + PERFORM_FOCUS_SURFACE_COUNT)
+        .contains(&control)
+        .then(|| control - PERFORM_CONTROL_OFFSET - MACRO_SURFACE_COUNT)
+}
+
+fn full_span_host_performance_key(view: &PerformanceMappingView) -> Option<&'static str> {
+    if (view.start_normalized - 0.).abs() > 1e-12 || (view.end_normalized - 1.).abs() > 1e-12 {
+        return None;
+    }
+    DESCRIPTORS[..7]
+        .iter()
+        .find(|descriptor| descriptor.key == view.key)
+        .map(|descriptor| descriptor.key)
 }
 
 fn matrix_control_index(slot: u64, lane: usize) -> usize {
@@ -348,6 +391,13 @@ enum PointerDrag {
         width: f32,
         baseline: f64,
     },
+    Performance {
+        start: LogicalPoint,
+        mapping: usize,
+        width: f32,
+        baseline: f64,
+        host_backed: bool,
+    },
 }
 
 impl PointerDrag {
@@ -356,6 +406,7 @@ impl PointerDrag {
             Self::Scalar { control, .. } => *control,
             Self::Filter { filter, .. } => filter - 1,
             Self::Oscillator { oscillator, .. } => oscillator + 1,
+            Self::Performance { mapping, .. } => performance_control_index(*mapping),
         }
     }
 }
@@ -463,6 +514,17 @@ struct EditorViewState {
     voice_viewport_bounds: LogicalRect,
     voice_content_height: f32,
     voice_scroll: f32,
+    perform_page_bounds: LogicalRect,
+    macro_hit_regions: [Option<RotaryControlLayout>; MACRO_SURFACE_COUNT],
+    performance_bounds: [LogicalRect; PERFORMANCE_SURFACE_COUNT],
+    performance_slider_bounds: [LogicalRect; PERFORMANCE_SURFACE_COUNT],
+    performance_exact_bounds: [LogicalRect; PERFORMANCE_SURFACE_COUNT],
+    performance_enabled: [bool; PERFORMANCE_SURFACE_COUNT],
+    performance_mapping_count: usize,
+    perform_viewport_bounds: LogicalRect,
+    perform_content_height: f32,
+    perform_scroll: f32,
+    perform_focus_sequence: [usize; PERFORM_FOCUS_SURFACE_COUNT],
     pointer_drag: Option<PointerDrag>,
     pointer_grabbed: bool,
     exact_entry: Option<ExactEntryState>,
@@ -554,6 +616,17 @@ struct PaintedVisualScene {
     voice_viewport_bounds: LogicalRect,
     voice_content_height: f32,
     voice_scroll: f32,
+    perform_page_bounds: LogicalRect,
+    macro_hit_regions: [Option<RotaryControlLayout>; MACRO_SURFACE_COUNT],
+    performance_bounds: [LogicalRect; PERFORMANCE_SURFACE_COUNT],
+    performance_slider_bounds: [LogicalRect; PERFORMANCE_SURFACE_COUNT],
+    performance_exact_bounds: [LogicalRect; PERFORMANCE_SURFACE_COUNT],
+    performance_enabled: [bool; PERFORMANCE_SURFACE_COUNT],
+    performance_mapping_count: usize,
+    perform_viewport_bounds: LogicalRect,
+    perform_content_height: f32,
+    perform_scroll: f32,
+    perform_focus_sequence: [usize; PERFORM_FOCUS_SURFACE_COUNT],
     structural_sequence: u64,
     browser_button_bounds: LogicalRect,
     browser_search_bounds: LogicalRect,
@@ -980,6 +1053,53 @@ fn modulation_sections_geometry(
 }
 
 #[derive(Clone, Copy, Debug)]
+struct PerformSectionGeometry {
+    panel: LogicalRect,
+    content_origin: LogicalPoint,
+    content_width: f32,
+    macro_height: f32,
+    content_height: f32,
+    visible_content_height: f32,
+}
+
+fn perform_section_geometry(
+    logical_width: f32,
+    surface_height: f32,
+    performance_rows: usize,
+) -> Option<PerformSectionGeometry> {
+    let panel_width = logical_width - 16.;
+    let content_width = panel_width - 16.;
+    if content_width < MACRO_STRIP_MINIMUM_WIDTH {
+        return None;
+    }
+    let macro_height = macro_strip_required_height(content_width).ok()?;
+    let performance_height = if performance_rows == 0 {
+        28.
+    } else {
+        performance_rows as f32 * PERFORMANCE_ROW_HEIGHT
+            + performance_rows.saturating_sub(1) as f32 * 4.
+            + 22.
+    };
+    let content_height = macro_height + PERFORM_SECTION_SPACING + performance_height + 8.;
+    let panel = LogicalRect::new(
+        8.,
+        FACTORY_CHROME_HEIGHT + PERFORM_SECTION_SPACING,
+        panel_width,
+        (surface_height - PERFORM_SECTION_SPACING).max(1.),
+    );
+    let content_origin = LogicalPoint::new(panel.x + 8., panel.y + 28.);
+    let visible_content_height = (panel.bottom() - content_origin.y - 6.).max(1.);
+    Some(PerformSectionGeometry {
+        panel,
+        content_origin,
+        content_width,
+        macro_height,
+        content_height,
+        visible_content_height,
+    })
+}
+
+#[derive(Clone, Copy, Debug)]
 struct VoiceSectionGeometry {
     origin: LogicalPoint,
     width: f32,
@@ -1126,6 +1246,19 @@ pub(crate) struct MatrixTestGeometry {
 }
 
 #[cfg(test)]
+pub(crate) struct PerformTestGeometry {
+    pub(crate) page_button: LogicalPoint,
+    pub(crate) macro_hit_centers: Vec<Option<LogicalPoint>>,
+    pub(crate) macro_readout_centers: Vec<Option<LogicalPoint>>,
+    pub(crate) performance_row_centers: Vec<LogicalPoint>,
+    pub(crate) performance_slider_centers: Vec<LogicalPoint>,
+    pub(crate) performance_exact_centers: Vec<LogicalPoint>,
+    pub(crate) viewport_bounds: LogicalRect,
+    pub(crate) scroll: f32,
+    pub(crate) content_height: f32,
+}
+
+#[cfg(test)]
 pub(crate) struct VoiceTestGeometry {
     pub(crate) page_button: LogicalPoint,
     pub(crate) choice_centers: Vec<LogicalPoint>,
@@ -1245,6 +1378,19 @@ impl EditorView {
                 voice_viewport_bounds: LogicalRect::new(0., 0., 0., 0.),
                 voice_content_height: 0.,
                 voice_scroll: 0.,
+                perform_page_bounds: LogicalRect::new(0., 0., 0., 0.),
+                macro_hit_regions: std::array::from_fn(|_| None),
+                performance_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                performance_slider_bounds: std::array::from_fn(|_| {
+                    LogicalRect::new(0., 0., 0., 0.)
+                }),
+                performance_exact_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                performance_enabled: [false; PERFORMANCE_SURFACE_COUNT],
+                performance_mapping_count: 0,
+                perform_viewport_bounds: LogicalRect::new(0., 0., 0., 0.),
+                perform_content_height: 0.,
+                perform_scroll: 0.,
+                perform_focus_sequence: [usize::MAX; PERFORM_FOCUS_SURFACE_COUNT],
                 pointer_drag: None,
                 pointer_grabbed: false,
                 exact_entry: None,
@@ -1305,11 +1451,35 @@ impl EditorView {
         } else if let Some((_, local_index)) = voice_control_parts(index) {
             Some(VOICE_LOCAL_KEYS[local_index].into())
         } else {
-            None
+            macro_control_parts(index).map(|macro_index| MACRO_KEYS[macro_index].into())
         }
     }
 
+    fn performance_target_host_backed(&self, mapping: usize) -> bool {
+        let mut scalar = self.scalar.lock().unwrap();
+        scalar
+            .performance_mapping_views()
+            .and_then(|views| views.get(mapping).cloned())
+            .and_then(|view| full_span_host_performance_key(&view))
+            .is_some()
+    }
+
     fn begin_scalar_index(&self, index: usize) -> tresult {
+        if let Some(mapping) = performance_control_parts(index) {
+            if self.ui_thread_error() {
+                return kResultFalse;
+            }
+            let mut scalar = self.scalar.lock().unwrap();
+            let host_key = scalar
+                .performance_mapping_views()
+                .and_then(|views| views.get(mapping).cloned())
+                .and_then(|view| full_span_host_performance_key(&view));
+            return if let Some(key) = host_key {
+                scalar.begin(key)
+            } else {
+                scalar.begin_performance_mapping(mapping)
+            };
+        }
         let Some(key) = Self::scalar_control_key(index) else {
             return kInvalidArgument;
         };
@@ -1430,10 +1600,18 @@ impl EditorView {
             .is_some_and(|bounds| bounds.contains(point))
     }
 
-    fn exact_control_visible(control_index: usize, page: EditorPage) -> bool {
+    fn exact_control_visible(
+        control_index: usize,
+        page: EditorPage,
+        performance_enabled: [bool; PERFORMANCE_SURFACE_COUNT],
+    ) -> bool {
         if page == EditorPage::Voice {
             control_index == voice_item_control_index(1)
                 || control_index == voice_item_control_index(3)
+        } else if page == EditorPage::Perform {
+            macro_control_parts(control_index).is_some()
+                || performance_control_parts(control_index)
+                    .is_some_and(|index| performance_enabled.get(index).copied().unwrap_or(false))
         } else {
             control_index < SCALAR_SURFACE_COUNT
         }
@@ -1447,6 +1625,19 @@ impl EditorView {
                 .get(control_index)
                 .and_then(Option::as_ref)
                 .map(|layout| layout.readout_rect);
+        }
+        if let Some(index) = macro_control_parts(control_index)
+            && state.page == EditorPage::Perform
+        {
+            return state.macro_hit_regions[index]
+                .as_ref()
+                .map(|layout| layout.readout_rect);
+        }
+        if let Some(index) = performance_control_parts(control_index)
+            && state.page == EditorPage::Perform
+            && state.performance_exact_bounds[index].width > 0.
+        {
+            return Some(state.performance_exact_bounds[index]);
         }
         if voice_control_parts(control_index).is_some_and(|(item, _)| item == 1)
             && state.page == EditorPage::Voice
@@ -1473,7 +1664,29 @@ impl EditorView {
                 })
             })
         {
-            return Self::exact_control_visible(control, state.page).then_some(control);
+            return Self::exact_control_visible(control, state.page, state.performance_enabled)
+                .then_some(control);
+        }
+        if state.page == EditorPage::Perform && state.perform_viewport_bounds.contains(point) {
+            if let Some(index) = state.macro_hit_regions.iter().position(|layout| {
+                layout.as_ref().is_some_and(|layout| {
+                    rotary_control_hit(layout, point) && layout.readout_rect.contains(point)
+                })
+            }) {
+                return Some(macro_control_index(index));
+            }
+            if let Some(index) = state
+                .performance_exact_bounds
+                .iter()
+                .enumerate()
+                .take(state.performance_mapping_count)
+                .find(|(index, bounds)| {
+                    state.performance_enabled[*index] && bounds.width > 0. && bounds.contains(point)
+                })
+                .map(|(index, _)| index)
+            {
+                return Some(performance_control_index(index));
+            }
         }
         if state.page == EditorPage::Voice
             && state.voice_integer_bounds.width > 0.
@@ -1509,14 +1722,21 @@ impl EditorView {
         if self.exact_entry_active() {
             self.cancel_exact_entry();
         }
-        let Some(key) = Self::scalar_control_key(control_index) else {
+        let key = Self::scalar_control_key(control_index);
+        if key.is_none() && performance_control_parts(control_index).is_none() {
             return false;
-        };
+        }
         let opening = {
-            let scalar = self.scalar.lock().unwrap();
-            scalar
-                .key_scalar_snapshot(&key)
-                .map(|(snapshot, _)| Self::exact_opening_text(&snapshot))
+            let mut scalar = self.scalar.lock().unwrap();
+            if let Some(mapping) = performance_control_parts(control_index) {
+                scalar
+                    .performance_mapping_views()
+                    .and_then(|views| views.get(mapping).map(|view| view.value_text.clone()))
+            } else {
+                scalar
+                    .key_scalar_snapshot(key.as_deref().unwrap_or(""))
+                    .map(|(snapshot, _)| Self::exact_opening_text(&snapshot))
+            }
         };
         let Some(opening) = opening else {
             return false;
@@ -1554,7 +1774,16 @@ impl EditorView {
         true
     }
 
-    fn exact_parse_error(control_index: usize, text: &str) -> Option<String> {
+    fn exact_parse_error(&self, control_index: usize, text: &str) -> Option<String> {
+        if let Some(mapping) = performance_control_parts(control_index)
+            && !self.performance_target_host_backed(mapping)
+        {
+            return self
+                .scalar
+                .lock()
+                .unwrap()
+                .performance_mapping_parse_error(mapping, text);
+        }
         let key = Self::scalar_control_key(control_index)?;
         let descriptor = V1::get(&key)?;
         parse(descriptor, text).err()
@@ -1571,11 +1800,20 @@ impl EditorView {
             self.cancel_exact_entry();
             return true;
         }
-        if let Some(error) = Self::exact_parse_error(entry.control_index, &entry.text) {
+        let performance_non_host = performance_control_parts(entry.control_index)
+            .is_some_and(|mapping| !self.performance_target_host_backed(mapping));
+        if let Some(error) = self.exact_parse_error(entry.control_index, &entry.text) {
             // Feed the malformed input through the open transaction as well:
             // the shared reducer rejects it before mutation while keeping the
             // same transaction retryable for the correction.
-            let _ = self.scalar.lock().unwrap().type_text(&entry.text);
+            let _ = {
+                let mut scalar = self.scalar.lock().unwrap();
+                if performance_non_host {
+                    scalar.type_performance_mapping(&entry.text)
+                } else {
+                    scalar.type_text(&entry.text)
+                }
+            };
             {
                 let mut state = self.state.lock().unwrap();
                 if state
@@ -1589,7 +1827,14 @@ impl EditorView {
             self.refresh_visual();
             return false;
         }
-        let typed = self.scalar.lock().unwrap().type_text(&entry.text);
+        let typed = {
+            let mut scalar = self.scalar.lock().unwrap();
+            if performance_non_host {
+                scalar.type_performance_mapping(&entry.text)
+            } else {
+                scalar.type_text(&entry.text)
+            }
+        };
         if typed == kResultOk {
             let _ = self.commit_scalar();
         } else {
@@ -1641,16 +1886,17 @@ impl EditorView {
                 || key_code == VirtualKeyCodes_::KEY_RETURN as int16)
                 && modifiers == 0
             {
-                let (page, focused_control, browser_search_focused) = {
+                let (page, focused_control, browser_search_focused, performance_enabled) = {
                     let state = self.state.lock().unwrap();
                     (
                         state.page,
                         state.focused_control,
                         state.browser_search_focused,
+                        state.performance_enabled,
                     )
                 };
                 return !browser_search_focused
-                    && Self::exact_control_visible(focused_control, page)
+                    && Self::exact_control_visible(focused_control, page, performance_enabled)
                     && self.open_exact_entry(focused_control);
             }
             return false;
@@ -1913,6 +2159,66 @@ impl EditorView {
         true
     }
 
+    fn scroll_perform_focus_locked(state: &mut EditorViewState) -> bool {
+        if state.page != EditorPage::Perform || state.perform_viewport_bounds.height <= 0. {
+            return false;
+        }
+        let bounds = if let Some(index) = macro_control_parts(state.focused_control) {
+            state.macro_hit_regions[index]
+                .as_ref()
+                .map(|layout| layout.bounds)
+        } else if let Some(index) = performance_control_parts(state.focused_control) {
+            (index < state.performance_mapping_count).then(|| state.performance_bounds[index])
+        } else {
+            None
+        };
+        let Some(bounds) = bounds.filter(|bounds| bounds.width > 0.) else {
+            return false;
+        };
+        let viewport = state.perform_viewport_bounds;
+        let maximum = (state.perform_content_height - viewport.height).max(0.);
+        let opening = state.perform_scroll;
+        if bounds.y < viewport.y {
+            state.perform_scroll =
+                (state.perform_scroll - (viewport.y - bounds.y)).clamp(0., maximum);
+        } else if bounds.bottom() > viewport.bottom() {
+            state.perform_scroll =
+                (state.perform_scroll + (bounds.bottom() - viewport.bottom())).clamp(0., maximum);
+        }
+        state.perform_scroll.to_bits() != opening.to_bits()
+    }
+
+    fn step_perform_focus(&self, reverse: bool) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.page != EditorPage::Perform {
+            return false;
+        }
+        let visible = state
+            .perform_focus_sequence
+            .iter()
+            .copied()
+            .filter(|control| *control != usize::MAX)
+            .collect::<Vec<_>>();
+        if visible.is_empty() {
+            return false;
+        }
+        let current = state.focused_control;
+        let next = if let Some(position) = visible.iter().position(|control| *control == current) {
+            if reverse {
+                visible[position.checked_sub(1).unwrap_or(visible.len() - 1)]
+            } else {
+                visible[(position + 1) % visible.len()]
+            }
+        } else if reverse {
+            visible[visible.len() - 1]
+        } else {
+            visible[0]
+        };
+        state.focused_control = next;
+        let _ = Self::scroll_perform_focus_locked(&mut state);
+        true
+    }
+
     fn scroll_matrix_focus_locked(state: &mut EditorViewState) -> bool {
         let next = state.focused_control;
         let opening = state.matrix_scroll;
@@ -2102,6 +2408,27 @@ impl EditorView {
             .is_some_and(|(item, _)| voice_choice_state_index(item).is_some())
         {
             return self.step_voice_choice(control, units);
+        }
+        if performance_control_parts(control)
+            .is_some_and(|mapping| !self.performance_target_host_backed(mapping))
+        {
+            if self.begin_scalar_index(control) != kResultOk {
+                return kResultFalse;
+            }
+            let performed = if self.ui_thread_error() {
+                kResultFalse
+            } else {
+                self.scalar
+                    .lock()
+                    .unwrap()
+                    .step_performance_mapping(units, fine)
+            };
+            let committed = self.commit_scalar();
+            return if performed == kResultOk {
+                committed
+            } else {
+                performed
+            };
         }
         if self.begin_scalar_index(control) != kResultOk {
             return kResultFalse;
@@ -4002,6 +4329,294 @@ impl EditorView {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn push_perform_section_commands(
+        commands: &mut Vec<PaintCommand>,
+        draft: &Draft,
+        geometry: PerformSectionGeometry,
+        macro_view: &MacroStripView,
+        performance_views: &[PerformanceMappingView],
+        focused: bool,
+        focused_control: usize,
+        gesture_control: Option<usize>,
+        exact_entry: Option<&ExactEntryState>,
+        scale: f32,
+        macro_hit_regions: &mut [Option<RotaryControlLayout>; MACRO_SURFACE_COUNT],
+        performance_bounds: &mut [LogicalRect; PERFORMANCE_SURFACE_COUNT],
+        performance_slider_bounds: &mut [LogicalRect; PERFORMANCE_SURFACE_COUNT],
+        performance_exact_bounds: &mut [LogicalRect; PERFORMANCE_SURFACE_COUNT],
+        focus_sequence: &mut [usize; PERFORM_FOCUS_SURFACE_COUNT],
+        scroll: f32,
+    ) -> Option<(LogicalRect, f32)> {
+        if !macro_strip_hit_geometry_valid(macro_view) {
+            return None;
+        }
+        push_logical_fill_rect(commands, geometry.panel, 0x0012_171d, scale);
+        Self::push_rect_outline(commands, geometry.panel, 0x0039_434e, scale);
+        push_left_text(
+            commands,
+            "PERFORM / MACROS + FACTORY SHORTCUTS",
+            LogicalPoint::new(geometry.panel.x + 8., geometry.panel.y + 5.),
+            9.5,
+            0x00f2_f6f4,
+            scale,
+        );
+        push_left_text(
+            commands,
+            "Macros are patch sources; shortcut lanes are factory performance mappings",
+            LogicalPoint::new(
+                geometry.panel.x + geometry.panel.width * 0.48,
+                geometry.panel.y + 7.,
+            ),
+            7.,
+            0x0072_7f89,
+            scale,
+        );
+        let viewport = LogicalRect::new(
+            geometry.content_origin.x - 2.,
+            geometry.content_origin.y - 2.,
+            geometry.content_width + 4.,
+            geometry.visible_content_height + 4.,
+        );
+        let scroll = scroll.clamp(0., (geometry.content_height - viewport.height).max(0.));
+        let content_x = geometry.content_origin.x;
+        let content_y = geometry.content_origin.y - scroll;
+        push_logical_clip(commands, viewport, scale);
+        push_left_text(
+            commands,
+            "PATCH MACRO SOURCES",
+            LogicalPoint::new(content_x, content_y - 17.),
+            7.5,
+            0x0089_d7c4,
+            scale,
+        );
+        for item in &macro_view.items {
+            let control = macro_control_index(item.index);
+            if item.index < PERFORM_FOCUS_SURFACE_COUNT {
+                focus_sequence[item.index] = control;
+            }
+            let bounds = LogicalRect::new(
+                content_x + item.bounds.x,
+                content_y + item.bounds.y,
+                item.bounds.width,
+                item.bounds.height,
+            );
+            let Some(snapshot) = ScalarSnapshot::bind(draft, &item.key) else {
+                commands.push(PaintCommand::PopClip);
+                return None;
+            };
+            let active = gesture_control == Some(control);
+            let gesture = if active {
+                ScalarGestureVisualState::Active
+            } else {
+                ScalarGestureVisualState::Idle
+            };
+            let rotary = rotary_control_view(
+                bounds,
+                &snapshot,
+                focused && focused_control == control,
+                gesture,
+            )
+            .ok()?;
+            Self::push_rotary_control_commands(
+                commands,
+                &rotary.paint,
+                &rotary.text,
+                gesture,
+                scale,
+            );
+            let readout_rect = rotary.layout.readout_rect;
+            macro_hit_regions[item.index] = Some(rotary.layout);
+            if exact_entry.is_some_and(|entry| entry.control_index == control)
+                && let Some(entry) = exact_entry
+            {
+                Self::push_exact_entry_commands(commands, readout_rect, entry, scale);
+            }
+            let detail = LogicalRect::new(
+                content_x + item.detail_bounds.x,
+                content_y + item.detail_bounds.y,
+                item.detail_bounds.width,
+                item.detail_bounds.height,
+            );
+            let detail_text = if item.unmapped {
+                item.state_text.clone()
+            } else {
+                let mut text = item.state_text.clone();
+                if let Some(first) = item.summary_lines.first() {
+                    text.push_str(" · ");
+                    text.push_str(first);
+                }
+                text
+            };
+            push_left_text(
+                commands,
+                &clipped_text(&detail_text, detail.width - 4., 6.5),
+                LogicalPoint::new(detail.x + 2., detail.y + 2.),
+                6.5,
+                if item.unmapped {
+                    0x00d7_a24a
+                } else {
+                    0x0072_7f89
+                },
+                scale,
+            );
+            if item.summary_lines.len() > 1 {
+                push_left_text(
+                    commands,
+                    &clipped_text(&item.summary_lines[1], detail.width - 4., 6.2),
+                    LogicalPoint::new(detail.x + 2., detail.y + 18.),
+                    6.2,
+                    0x005d_6973,
+                    scale,
+                );
+            }
+        }
+
+        let performance_y = content_y + geometry.macro_height + PERFORM_SECTION_SPACING;
+        push_left_text(
+            commands,
+            "FACTORY PERFORMANCE SHORTCUTS",
+            LogicalPoint::new(content_x, performance_y - 1.),
+            7.5,
+            0x0089_d7c4,
+            scale,
+        );
+        if performance_views.is_empty() {
+            push_left_text(
+                commands,
+                "No factory performance shortcuts for this patch",
+                LogicalPoint::new(content_x, performance_y + 18.),
+                8.,
+                0x0072_7f89,
+                scale,
+            );
+        }
+        for (index, mapping) in performance_views
+            .iter()
+            .enumerate()
+            .take(PERFORMANCE_SURFACE_COUNT)
+        {
+            let control = performance_control_index(index);
+            focus_sequence[MACRO_SURFACE_COUNT + index] =
+                if mapping.enabled { control } else { usize::MAX };
+            let row_y = performance_y + 16. + index as f32 * (PERFORMANCE_ROW_HEIGHT + 4.);
+            let row = LogicalRect::new(
+                content_x,
+                row_y,
+                geometry.content_width,
+                PERFORMANCE_ROW_HEIGHT,
+            );
+            performance_bounds[index] = row;
+            let enabled = mapping.enabled;
+            push_logical_fill_rect(
+                commands,
+                row,
+                if enabled { 0x0017_2027 } else { 0x0014_191e },
+                scale,
+            );
+            Self::push_rect_outline(
+                commands,
+                row,
+                if focused && focused_control == control {
+                    0x0075_c7aa
+                } else {
+                    0x0039_434e
+                },
+                scale,
+            );
+            push_left_text(
+                commands,
+                &clipped_text(&mapping.label, 108., 8.5),
+                LogicalPoint::new(row.x + 8., row.y + 6.),
+                8.5,
+                if enabled { 0x00e5_f0ea } else { 0x005d_6973 },
+                scale,
+            );
+            push_left_text(
+                commands,
+                &clipped_text(&mapping.key, 108., 6.5),
+                LogicalPoint::new(row.x + 8., row.y + 27.),
+                6.5,
+                0x0072_7f89,
+                scale,
+            );
+            let slider =
+                LogicalRect::new(row.x + 122., row.y + 17., (row.width - 242.).max(40.), 18.);
+            performance_slider_bounds[index] = slider;
+            push_logical_fill_rect(commands, slider, 0x0010_1418, scale);
+            Self::push_rect_outline(commands, slider, 0x0039_434e, scale);
+            if enabled {
+                let fill_width = slider.width * mapping.position.clamp(0., 1.) as f32;
+                if fill_width > 0.5 {
+                    push_logical_fill_rect(
+                        commands,
+                        LogicalRect::new(
+                            slider.x + 1.,
+                            slider.y + 1.,
+                            fill_width.max(1.) - 1.,
+                            slider.height - 2.,
+                        ),
+                        if gesture_control == Some(control) {
+                            0x0075_c7aa
+                        } else {
+                            0x003f_8f7d
+                        },
+                        scale,
+                    );
+                }
+                let handle_x = slider.x + slider.width * mapping.position.clamp(0., 1.) as f32;
+                push_logical_line(
+                    commands,
+                    LogicalPoint::new(handle_x, slider.y + 2.),
+                    LogicalPoint::new(handle_x, slider.bottom() - 2.),
+                    2.,
+                    0x00f2_f6f4,
+                    scale,
+                );
+            }
+            let exact = LogicalRect::new(row.right() - 106., row.y + 10., 96., 28.);
+            performance_exact_bounds[index] = exact;
+            push_logical_fill_rect(commands, exact, 0x000b_1015, scale);
+            Self::push_rect_outline(
+                commands,
+                exact,
+                if focused && focused_control == control {
+                    0x0075_c7aa
+                } else {
+                    0x0039_434e
+                },
+                scale,
+            );
+            Self::push_centered_text(
+                commands,
+                &clipped_text(&mapping.value_text, exact.width - 8., 8.5),
+                exact.center(),
+                8.5,
+                if enabled { 0x00f2_f6f4 } else { 0x005d_6973 },
+                scale,
+            );
+            push_left_text(
+                commands,
+                &clipped_text(&mapping.state_text, row.width - 16., 6.5),
+                LogicalPoint::new(row.x + 8., row.bottom() - 14.),
+                6.5,
+                if mapping.outside_range || !mapping.supported {
+                    0x00d7_a24a
+                } else {
+                    0x0072_7f89
+                },
+                scale,
+            );
+            if exact_entry.is_some_and(|entry| entry.control_index == control)
+                && let Some(entry) = exact_entry
+            {
+                Self::push_exact_entry_commands(commands, exact, entry, scale);
+            }
+        }
+        commands.push(PaintCommand::PopClip);
+        Some((viewport, scroll))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn push_voice_section_commands(
         commands: &mut Vec<PaintCommand>,
         draft: &Draft,
@@ -4325,6 +4940,7 @@ impl EditorView {
             modulation_section,
             matrix_scroll,
             stored_voice_scroll,
+            stored_perform_scroll,
         ) = {
             let state = self.state.lock().unwrap();
             (
@@ -4335,6 +4951,7 @@ impl EditorView {
                 state.modulation_section,
                 state.matrix_scroll,
                 state.voice_scroll,
+                state.perform_scroll,
             )
         };
         let filter_geometries = if page == EditorPage::Filters {
@@ -4387,6 +5004,9 @@ impl EditorView {
             lfo_view,
             matrix_view,
             voice_view,
+            perform_geometry,
+            macro_view,
+            performance_views,
         ) = {
             let mut scalar = self.scalar.lock().unwrap();
             let snapshots = (0..SCALAR_SURFACE_COUNT)
@@ -4449,6 +5069,21 @@ impl EditorView {
                 let geometry = voice_geometry?;
                 voice_section_view(draft, geometry.width, geometry.content_height).ok()
             })();
+            let performance_views = if page == EditorPage::Perform {
+                scalar.performance_mapping_views().unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            let perform_geometry = if page == EditorPage::Perform {
+                perform_section_geometry(logical_width, surface_height, performance_views.len())
+            } else {
+                None
+            };
+            let macro_view = (|| {
+                let (draft, _) = session.as_ref()?;
+                let geometry = perform_geometry?;
+                macro_strip_view(draft, geometry.content_width, geometry.macro_height).ok()
+            })();
             (
                 snapshots,
                 session,
@@ -4458,6 +5093,9 @@ impl EditorView {
                 lfo_view,
                 matrix_view,
                 voice_view,
+                perform_geometry,
+                macro_view,
+                performance_views,
             )
         };
         let snapshots = snapshots?;
@@ -4465,6 +5103,9 @@ impl EditorView {
         let filter_views = filter_views?;
         let oscillator_views = oscillator_views?;
         if page == EditorPage::Voice && voice_view.is_none() {
+            return None;
+        }
+        if page == EditorPage::Perform && (perform_geometry.is_none() || macro_view.is_none()) {
             return None;
         }
         let (
@@ -4560,6 +5201,21 @@ impl EditorView {
         let mut voice_scroll = 0.;
         let mut mod_section_selector_bounds =
             std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut macro_hit_regions: [Option<RotaryControlLayout>; MACRO_SURFACE_COUNT] =
+            std::array::from_fn(|_| None);
+        let mut performance_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut performance_slider_bounds =
+            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut performance_exact_bounds =
+            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let performance_enabled: [bool; PERFORMANCE_SURFACE_COUNT] = std::array::from_fn(|index| {
+            performance_views
+                .get(index)
+                .is_some_and(|view| view.enabled)
+        });
+        let mut perform_viewport_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut perform_scroll = 0.;
+        let mut perform_focus_sequence = [usize::MAX; PERFORM_FOCUS_SURFACE_COUNT];
         let mut output_peak_reset_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut revisions = [0; SCALAR_SURFACE_COUNT];
         let mut values = [0.; SCALAR_SURFACE_COUNT];
@@ -4621,8 +5277,14 @@ impl EditorView {
             page_width,
             22.,
         );
-        let lfo_page_bounds = LogicalRect::new(
+        let perform_page_bounds = LogicalRect::new(
             (voice_page_bounds.x - page_width - header_gap).max(8.),
+            4.,
+            page_width,
+            22.,
+        );
+        let lfo_page_bounds = LogicalRect::new(
+            (perform_page_bounds.x - page_width - header_gap).max(8.),
             4.,
             page_width,
             22.,
@@ -4770,6 +5432,34 @@ impl EditorView {
             &mut commands,
             if compact_header { "Vce" } else { "Voice" },
             voice_page_bounds.center(),
+            8.5,
+            0x00e5_f0ea,
+            scale,
+        );
+        push_logical_fill_rect(
+            &mut commands,
+            perform_page_bounds,
+            if page == EditorPage::Perform {
+                0x0027_4a42
+            } else {
+                0x0027_313a
+            },
+            scale,
+        );
+        Self::push_rect_outline(
+            &mut commands,
+            perform_page_bounds,
+            if page == EditorPage::Perform {
+                0x0075_c7aa
+            } else {
+                0x0039_434e
+            },
+            scale,
+        );
+        Self::push_centered_text(
+            &mut commands,
+            if compact_header { "Prf" } else { "Perform" },
+            perform_page_bounds.center(),
             8.5,
             0x00e5_f0ea,
             scale,
@@ -5278,6 +5968,30 @@ impl EditorView {
                 voice_content_height = geometry.content_height;
                 voice_scroll = applied_scroll;
             }
+        } else if page == EditorPage::Perform
+            && let (Some(geometry), Some(macro_view)) = (perform_geometry, macro_view)
+        {
+            if let Some((viewport, applied_scroll)) = Self::push_perform_section_commands(
+                &mut commands,
+                &session_draft,
+                geometry,
+                &macro_view,
+                &performance_views,
+                focused,
+                focused_control,
+                gesture_control,
+                exact_entry.as_ref(),
+                scale,
+                &mut macro_hit_regions,
+                &mut performance_bounds,
+                &mut performance_slider_bounds,
+                &mut performance_exact_bounds,
+                &mut perform_focus_sequence,
+                stored_perform_scroll,
+            ) {
+                perform_viewport_bounds = viewport;
+                perform_scroll = applied_scroll;
+            }
         } else if page == EditorPage::Output
             && let Some((origin, peak_width, peak_height)) = output_peak_geometry
         {
@@ -5346,6 +6060,19 @@ impl EditorView {
             voice_viewport_bounds,
             voice_content_height,
             voice_scroll,
+            perform_page_bounds,
+            macro_hit_regions,
+            performance_bounds,
+            performance_slider_bounds,
+            performance_exact_bounds,
+            performance_enabled,
+            performance_mapping_count: performance_views.len(),
+            perform_viewport_bounds,
+            perform_content_height: perform_geometry
+                .map(|geometry| geometry.content_height)
+                .unwrap_or(0.),
+            perform_scroll,
+            perform_focus_sequence,
             structural_sequence,
             browser_button_bounds,
             browser_search_bounds,
@@ -5450,6 +6177,17 @@ impl EditorView {
         state.voice_viewport_bounds = scene.voice_viewport_bounds;
         state.voice_content_height = scene.voice_content_height;
         state.voice_scroll = scene.voice_scroll;
+        state.perform_page_bounds = scene.perform_page_bounds;
+        state.macro_hit_regions = scene.macro_hit_regions;
+        state.performance_bounds = scene.performance_bounds;
+        state.performance_slider_bounds = scene.performance_slider_bounds;
+        state.performance_exact_bounds = scene.performance_exact_bounds;
+        state.performance_enabled = scene.performance_enabled;
+        state.performance_mapping_count = scene.performance_mapping_count;
+        state.perform_viewport_bounds = scene.perform_viewport_bounds;
+        state.perform_content_height = scene.perform_content_height;
+        state.perform_scroll = scene.perform_scroll;
+        state.perform_focus_sequence = scene.perform_focus_sequence;
         state.browser_button_bounds = scene.browser_button_bounds;
         state.browser_search_bounds = scene.browser_search_bounds;
         state.browser_clear_bounds = scene.browser_clear_bounds;
@@ -5917,6 +6655,32 @@ impl EditorView {
         }
     }
 
+    fn scroll_perform_at(&self, point: LogicalPoint, delta: f32) -> bool {
+        let changed = {
+            let mut state = self.state.lock().unwrap();
+            if state.page != EditorPage::Perform
+                || state.perform_viewport_bounds.width <= 0.
+                || !state.perform_viewport_bounds.contains(point)
+            {
+                false
+            } else {
+                let maximum =
+                    (state.perform_content_height - state.perform_viewport_bounds.height).max(0.);
+                let next = (state.perform_scroll - delta * 24.).clamp(0., maximum);
+                if next.to_bits() == state.perform_scroll.to_bits() {
+                    true
+                } else {
+                    state.perform_scroll = next;
+                    true
+                }
+            }
+        };
+        if changed {
+            self.refresh_visual();
+        }
+        changed
+    }
+
     fn scroll_voice_at(&self, point: LogicalPoint, delta: f32) -> bool {
         let changed = {
             let mut state = self.state.lock().unwrap();
@@ -6067,6 +6831,16 @@ impl EditorView {
                 } else {
                     state.focused_control = PEAK_RESET_CONTROL;
                     EditorPage::Output
+                };
+                PagePress::Change
+            } else if state.perform_page_bounds.contains(point) {
+                state.page = if state.page == EditorPage::Perform {
+                    state.focused_control = Self::osc1_index();
+                    EditorPage::Play
+                } else {
+                    state.focused_control = macro_control_index(0);
+                    state.perform_scroll = 0.;
+                    EditorPage::Perform
                 };
                 PagePress::Change
             } else if state.voice_page_bounds.contains(point) {
@@ -6257,6 +7031,7 @@ impl EditorView {
                 }
                 let units = if button == WHEEL_UP { 1. } else { -1. };
                 if self.scroll_browser_at(self.logical_point(x, y), units)
+                    || self.scroll_perform_at(self.logical_point(x, y), units)
                     || self.scroll_voice_at(self.logical_point(x, y), units)
                     || self.scroll_matrix_at(self.logical_point(x, y), units)
                 {
@@ -6278,6 +7053,7 @@ impl EditorView {
                     return;
                 }
                 if self.scroll_browser_at(self.logical_point(x, y), delta)
+                    || self.scroll_perform_at(self.logical_point(x, y), delta)
                     || self.scroll_voice_at(self.logical_point(x, y), delta)
                     || self.scroll_matrix_at(self.logical_point(x, y), delta)
                 {
@@ -6801,6 +7577,71 @@ impl EditorView {
                     }
                     return;
                 }
+                let performance_press = {
+                    let mut state = self.state.lock().unwrap();
+                    if state.page != EditorPage::Perform
+                        || !state.perform_viewport_bounds.contains(point)
+                    {
+                        None
+                    } else {
+                        let found = state
+                            .performance_bounds
+                            .iter()
+                            .enumerate()
+                            .take(state.performance_mapping_count)
+                            .find(|(_, bounds)| bounds.width > 0. && bounds.contains(point))
+                            .map(|(index, row)| {
+                                (
+                                    index,
+                                    *row,
+                                    state.performance_slider_bounds[index],
+                                    state.performance_enabled[index],
+                                )
+                            });
+                        found.map(|(index, row, slider, enabled)| {
+                            if enabled {
+                                state.focused_control = performance_control_index(index);
+                            }
+                            (index, row, slider, enabled)
+                        })
+                    }
+                };
+                if let Some((mapping, _row, slider, enabled)) = performance_press {
+                    if enabled && slider.width > 0. && slider.contains(point) {
+                        let host_backed = self.performance_target_host_backed(mapping);
+                        let (baseline, began) = {
+                            let mut scalar = self.scalar.lock().unwrap();
+                            let baseline = scalar
+                                .performance_mapping_views()
+                                .and_then(|views| views.get(mapping).map(|view| view.position));
+                            (baseline, baseline.is_some())
+                        };
+                        let began = began
+                            && self.begin_scalar_index(performance_control_index(mapping))
+                                == kResultOk;
+                        if baseline.is_some() && began {
+                            let native = self.state.lock().unwrap().native.clone();
+                            if native.as_ref().is_some_and(|native| native.grab_pointer()) {
+                                let mut state = self.state.lock().unwrap();
+                                state.pointer_drag = Some(PointerDrag::Performance {
+                                    start: point,
+                                    mapping,
+                                    width: slider.width.max(1.),
+                                    baseline: baseline.unwrap_or(0.),
+                                    host_backed,
+                                });
+                                state.pointer_grabbed = true;
+                                drop(state);
+                                self.refresh_visual();
+                            } else {
+                                let _ = self.finish_gesture(true, false);
+                            }
+                        }
+                    } else {
+                        self.refresh_visual();
+                    }
+                    return;
+                }
                 let hit_control = {
                     let state = self.state.lock().unwrap();
                     state
@@ -6865,6 +7706,22 @@ impl EditorView {
                                 .map(|(lane, _)| {
                                     lfo_scalar_control_index(state.lfo_selection - 1, lane)
                                 })
+                        })
+                        .or_else(|| {
+                            if state.page != EditorPage::Perform
+                                || !state.perform_viewport_bounds.contains(point)
+                            {
+                                return None;
+                            }
+                            state
+                                .macro_hit_regions
+                                .iter()
+                                .position(|layout| {
+                                    layout
+                                        .as_ref()
+                                        .is_some_and(|layout| rotary_control_hit(layout, point))
+                                })
+                                .map(macro_control_index)
                         })
                         .or_else(|| {
                             if state.page != EditorPage::Modulation
@@ -6943,6 +7800,24 @@ impl EditorView {
                     } => self.scalar.lock().unwrap().change_position(
                         (baseline + f64::from((point.x - start.x) / width)).clamp(0., 1.),
                     ),
+                    PointerDrag::Performance {
+                        start,
+                        width,
+                        baseline,
+                        host_backed,
+                        ..
+                    } => {
+                        let position =
+                            (baseline + f64::from((point.x - start.x) / width)).clamp(0., 1.);
+                        if host_backed {
+                            self.scalar.lock().unwrap().change_position(position)
+                        } else {
+                            self.scalar
+                                .lock()
+                                .unwrap()
+                                .set_performance_position(position)
+                        }
+                    }
                 };
                 if result == kResultOk {
                     self.refresh_visual();
@@ -7239,6 +8114,48 @@ impl EditorView {
                 .then(|| state.matrix_add_bounds.center()),
             viewport_bounds: state.matrix_viewport_bounds,
             scroll: state.matrix_scroll,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_perform_geometry(&self) -> PerformTestGeometry {
+        let state = self.state.lock().unwrap();
+        PerformTestGeometry {
+            page_button: state.perform_page_bounds.center(),
+            macro_hit_centers: state
+                .macro_hit_regions
+                .iter()
+                .map(|layout| layout.as_ref().map(|layout| layout.hit_region.center()))
+                .collect(),
+            macro_readout_centers: state
+                .macro_hit_regions
+                .iter()
+                .map(|layout| layout.as_ref().map(|layout| layout.readout_rect.center()))
+                .collect(),
+            performance_row_centers: state
+                .performance_bounds
+                .iter()
+                .take(state.performance_mapping_count)
+                .filter(|bounds| bounds.width > 0.)
+                .map(|bounds| bounds.center())
+                .collect(),
+            performance_slider_centers: state
+                .performance_slider_bounds
+                .iter()
+                .take(state.performance_mapping_count)
+                .filter(|bounds| bounds.width > 0.)
+                .map(|bounds| bounds.center())
+                .collect(),
+            performance_exact_centers: state
+                .performance_exact_bounds
+                .iter()
+                .take(state.performance_mapping_count)
+                .filter(|bounds| bounds.width > 0.)
+                .map(|bounds| bounds.center())
+                .collect(),
+            viewport_bounds: state.perform_viewport_bounds,
+            scroll: state.perform_scroll,
+            content_height: state.perform_content_height,
         }
     }
 
@@ -7602,6 +8519,7 @@ impl IPlugViewTrait for EditorView {
                         .step_oscillator_focus(modifiers & KeyModifier_::kShiftKey as int16 != 0)
                     || self.step_lfo_focus(modifiers & KeyModifier_::kShiftKey as int16 != 0)
                     || self.step_voice_focus(modifiers & KeyModifier_::kShiftKey as int16 != 0)
+                    || self.step_perform_focus(modifiers & KeyModifier_::kShiftKey as int16 != 0)
                     || self.step_output_peak_focus())
             {
                 self.refresh_visual();

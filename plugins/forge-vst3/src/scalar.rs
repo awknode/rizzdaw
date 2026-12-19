@@ -14,11 +14,17 @@ use rizz_vm::forge::{
         ScalarSnapshot, ScalarTransaction, rotary_control_drag_begin, rotary_control_drag_input,
     },
     filter::{FilterDrag, FilterResponseSectionView, filter_response_view},
+    macro_strip::MACRO_KEYS,
     matrix::MATRIX_SECTION_MAX_ROWS,
     modulation::RouteField,
     oscillator::{
         OSCILLATOR_SECTION_VALUE_SUFFIXES, OscillatorSectionView, oscillator_key,
         oscillator_section_view_with_frames,
+    },
+    performance::{
+        self, performance_mapping_set_position, performance_mapping_step,
+        performance_mapping_transaction_begin, performance_mapping_transaction_set_position,
+        performance_mapping_type, performance_mapping_view,
     },
 };
 
@@ -63,6 +69,7 @@ pub(crate) const OSCILLATOR_LOCAL_KEYS: [&str; 18] = [
     "osc2.blend",
     "osc2.random",
 ];
+pub(crate) const PERFORMANCE_MAPPING_LIMIT: usize = 4;
 pub(crate) const VOICE_LOCAL_KEYS: [&str; 5] = [
     "mode",
     "polyphony",
@@ -136,6 +143,7 @@ fn local_scalar_key(key: &str) -> bool {
         || OSCILLATOR_LOCAL_KEYS.contains(&key)
         || LFO_LOCAL_KEYS.contains(&key)
         || VOICE_LOCAL_KEYS.contains(&key)
+        || MACRO_KEYS.contains(&key)
         || matrix_depth_key(key)
 }
 
@@ -146,6 +154,15 @@ struct SharedScalarGesture {
     draft: Draft,
     transaction: ScalarTransaction,
     drag: Option<RotaryControlDrag>,
+}
+
+struct SharedPerformanceGesture {
+    mapping_index: usize,
+    mapping: rizz_vm::forge::Mapping,
+    structural_revision: u64,
+    draft: Draft,
+    opening_patch: serde_json::Value,
+    transaction: Option<ScalarTransaction>,
 }
 
 struct SharedFilterGesture {
@@ -190,6 +207,7 @@ pub(crate) struct HeadlessScalarAdapter {
     channel: HostGestureChannel,
     gesture: Option<SharedScalarGesture>,
     filter_gesture: Option<SharedFilterGesture>,
+    performance_gesture: Option<SharedPerformanceGesture>,
     filter_section_cache: [Option<FilterSectionCacheEntry>; 2],
     oscillator_frames: [Option<Frames>; 2],
     oscillator_section_cache: [Option<OscillatorSectionCacheEntry>; 2],
@@ -203,6 +221,7 @@ impl HeadlessScalarAdapter {
             channel,
             gesture: None,
             filter_gesture: None,
+            performance_gesture: None,
             filter_section_cache: std::array::from_fn(|_| None),
             oscillator_frames: std::array::from_fn(|_| None),
             oscillator_section_cache: std::array::from_fn(|_| None),
@@ -302,6 +321,8 @@ impl HeadlessScalarAdapter {
             Draft::new(gesture.draft.target(), gesture.draft.patch().clone()).ok()?
         } else if let Some(gesture) = self.filter_gesture.as_ref() {
             Draft::new(gesture.draft.target(), gesture.draft.patch().clone()).ok()?
+        } else if let Some(gesture) = self.performance_gesture.as_ref() {
+            Draft::new(gesture.draft.target(), gesture.draft.patch().clone()).ok()?
         } else {
             self.mirrored_draft_with_probe(0, &mut |_| {})?.1
         };
@@ -365,7 +386,10 @@ impl HeadlessScalarAdapter {
         &mut self,
         mutate: impl FnOnce(&mut Draft) -> Result<(), String>,
     ) -> tresult {
-        if self.gesture.is_some() || self.filter_gesture.is_some() {
+        if self.gesture.is_some()
+            || self.filter_gesture.is_some()
+            || self.performance_gesture.is_some()
+        {
             return kResultFalse;
         }
         let mut mirrored = None;
@@ -428,6 +452,185 @@ impl HeadlessScalarAdapter {
             _ => return kInvalidArgument,
         };
         self.mutate_local_patch(|draft| draft.set_route_field(slot, field, value))
+    }
+
+    fn performance_mappings_for_draft(draft: &Draft) -> Vec<rizz_vm::forge::Mapping> {
+        let Some(factory) = presets::find(draft.name()) else {
+            return Vec::new();
+        };
+        ForgePreset::from_factory(factory)
+            .map(|preset| preset.mappings)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn performance_mapping_views(
+        &mut self,
+    ) -> Option<Vec<rizz_vm::forge::performance::PerformanceMappingView>> {
+        let (draft, _) = self.mirrored_session_draft()?;
+        let mappings = Self::performance_mappings_for_draft(&draft);
+        let views = mappings
+            .iter()
+            .take(PERFORMANCE_MAPPING_LIMIT)
+            .map(|mapping| performance_mapping_view(&draft, mapping))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
+        (views.len() == mappings.len().min(PERFORMANCE_MAPPING_LIMIT)).then_some(views)
+    }
+
+    fn begin_performance_impl(&mut self, mapping_index: usize) -> tresult {
+        if mapping_index >= PERFORMANCE_MAPPING_LIMIT
+            || self.gesture.is_some()
+            || self.filter_gesture.is_some()
+            || self.performance_gesture.is_some()
+        {
+            return kResultFalse;
+        }
+        let mut mirrored = None;
+        for _ in 0..4 {
+            let structural_revision = self.channel.structural_sequence();
+            let Some((_, draft)) = self.mirrored_draft_with_probe(0, &mut |_| {}) else {
+                return kResultFalse;
+            };
+            if structural_revision == self.channel.structural_sequence() {
+                mirrored = Some((structural_revision, draft));
+                break;
+            }
+        }
+        let Some((structural_revision, draft)) = mirrored else {
+            return kResultFalse;
+        };
+        let mappings = Self::performance_mappings_for_draft(&draft);
+        let Some(mapping) = mappings.get(mapping_index).cloned() else {
+            return kInvalidArgument;
+        };
+        let view = performance_mapping_view(&draft, &mapping);
+        if view.is_err() || view.is_ok_and(|view| !view.enabled) {
+            return kResultFalse;
+        }
+        let transaction = if performance::is_wobble_rate_mapping(&mapping) {
+            None
+        } else {
+            performance_mapping_transaction_begin(&draft, &mapping).ok()
+        };
+        if transaction.is_none() && !performance::is_wobble_rate_mapping(&mapping) {
+            return kResultFalse;
+        }
+        if self.session_baseline.is_none() {
+            self.session_baseline = Some((structural_revision, draft.patch().clone()));
+        }
+        self.performance_gesture = Some(SharedPerformanceGesture {
+            mapping_index,
+            mapping,
+            structural_revision,
+            opening_patch: draft.patch().clone(),
+            draft,
+            transaction,
+        });
+        kResultOk
+    }
+
+    pub(crate) fn begin_performance_mapping(&mut self, mapping_index: usize) -> tresult {
+        self.begin_performance_impl(mapping_index)
+    }
+
+    fn performance_fresh(gesture: &SharedPerformanceGesture, channel: &HostGestureChannel) -> bool {
+        channel.structural_sequence() == gesture.structural_revision
+    }
+
+    fn mutate_performance(
+        &mut self,
+        mutate: impl FnOnce(&mut SharedPerformanceGesture) -> Result<bool, String>,
+    ) -> tresult {
+        let Some(gesture) = self.performance_gesture.as_mut() else {
+            return kResultFalse;
+        };
+        if !Self::performance_fresh(gesture, &self.channel) {
+            return kResultFalse;
+        }
+        match mutate(gesture) {
+            Ok(_) => kResultOk,
+            Err(_) => kResultFalse,
+        }
+    }
+
+    pub(crate) fn set_performance_position(&mut self, position: f64) -> tresult {
+        if !position.is_finite() || !(0. ..=1.).contains(&position) {
+            return kResultFalse;
+        }
+        self.mutate_performance(|gesture| {
+            if let Some(transaction) = gesture.transaction.as_mut() {
+                performance_mapping_transaction_set_position(
+                    transaction,
+                    &mut gesture.draft,
+                    &gesture.mapping,
+                    position,
+                )
+            } else {
+                performance_mapping_set_position(&mut gesture.draft, &gesture.mapping, position)
+            }
+        })
+    }
+
+    pub(crate) fn step_performance_mapping(&mut self, steps: f64, fine: bool) -> tresult {
+        if !steps.is_finite() {
+            return kResultFalse;
+        }
+        self.mutate_performance(|gesture| {
+            performance_mapping_step(&mut gesture.draft, &gesture.mapping, steps, fine)
+        })
+    }
+
+    pub(crate) fn type_performance_mapping(&mut self, text: &str) -> tresult {
+        self.mutate_performance(|gesture| {
+            performance_mapping_type(&mut gesture.draft, &gesture.mapping, text)
+        })
+    }
+
+    pub(crate) fn performance_mapping_parse_error(
+        &self,
+        mapping_index: usize,
+        text: &str,
+    ) -> Option<String> {
+        let (_, draft) = self.mirrored_draft_with_probe(0, &mut |_| {})?;
+        let mappings = Self::performance_mappings_for_draft(&draft);
+        let mapping = mappings.get(mapping_index)?.clone();
+        let mut probe = Draft::new(draft.target(), draft.patch().clone()).ok()?;
+        performance_mapping_type(&mut probe, &mapping, text).err()
+    }
+
+    fn finish_performance(&mut self, cancel: bool, close: bool) -> tresult {
+        let Some(mut gesture) = self.performance_gesture.take() else {
+            return kResultFalse;
+        };
+        if close || cancel {
+            // The adapter mirrors performance edits locally until commit, so
+            // abandoning the draft restores the opening representation exactly
+            // without touching unrelated host state.
+            return kResultOk;
+        }
+        if !Self::performance_fresh(&gesture, &self.channel) {
+            return kResultFalse;
+        }
+        let mut changed = gesture.draft.patch() != &gesture.opening_patch;
+        if let Some(transaction) = gesture.transaction.take() {
+            match transaction.commit(&mut gesture.draft) {
+                Ok(ScalarGestureEnd::Commit {
+                    changed: scalar_changed,
+                }) => {
+                    changed |= scalar_changed;
+                }
+                Ok(ScalarGestureEnd::Cancel { .. }) => return kResultFalse,
+                Err(_) => return kResultFalse,
+            }
+        }
+        if changed {
+            if !self.channel.replace_local_patch(gesture.draft.patch()) {
+                return kResultFalse;
+            }
+            let _ = self.channel.notify_param_values_changed();
+        }
+        let _ = gesture.mapping_index;
+        kResultOk
     }
 
     pub(crate) fn cached_filter_response_view(
@@ -507,7 +710,11 @@ impl HeadlessScalarAdapter {
     }
 
     pub(crate) fn begin_filter_drag(&mut self, filter: usize) -> tresult {
-        if !(1..=2).contains(&filter) || self.gesture.is_some() || self.filter_gesture.is_some() {
+        if !(1..=2).contains(&filter)
+            || self.gesture.is_some()
+            || self.filter_gesture.is_some()
+            || self.performance_gesture.is_some()
+        {
             return kResultFalse;
         }
         let host_index = filter - 1;
@@ -663,7 +870,10 @@ impl HeadlessScalarAdapter {
         if host_index.is_none() && !local {
             return kInvalidArgument;
         }
-        if self.gesture.is_some() || self.filter_gesture.is_some() {
+        if self.gesture.is_some()
+            || self.filter_gesture.is_some()
+            || self.performance_gesture.is_some()
+        {
             return kResultFalse;
         }
         let mirror_index = host_index.unwrap_or(0);
@@ -934,6 +1144,9 @@ impl HeadlessScalarAdapter {
         close: bool,
         probe: &mut dyn FnMut(&'static str),
     ) -> tresult {
+        if self.performance_gesture.is_some() {
+            return self.finish_performance(cancel, close);
+        }
         let Some(mut gesture) = self.gesture.take() else {
             return kResultFalse;
         };
@@ -1030,6 +1243,7 @@ impl HeadlessScalarAdapter {
             kResultOk
         };
         self.filter_gesture.take();
+        self.performance_gesture.take();
         result
     }
 }

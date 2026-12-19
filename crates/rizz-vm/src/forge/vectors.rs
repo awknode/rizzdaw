@@ -34,11 +34,21 @@ use super::lfo::{
     LfoControlActivity, LfoPreviewKind, LfoScalarTaper, LfoSectionView, lfo_section_frame,
     lfo_section_required_height, lfo_section_view, lfo1_section_view,
 };
+use super::macro_strip::{
+    MACRO_KEYS, MacroStripView, macro_strip_focus_order_valid, macro_strip_hit_geometry_valid,
+    macro_strip_layout, macro_strip_required_height, macro_strip_view,
+};
 use super::oscillator::{
     OscillatorScalarTaper, OscillatorSectionView, osc1_section_view, oscillator_section_frame,
     oscillator_section_required_height, oscillator_section_view,
 };
 use super::peak::{PeakIndicatorStatus, PeakIndicatorView};
+use super::performance::{
+    PerformanceMappingKind, PerformanceMappingView, performance_mapping_position,
+    performance_mapping_set_position, performance_mapping_step,
+    performance_mapping_transaction_begin, performance_mapping_transaction_set_position,
+    performance_mapping_type, performance_mapping_view,
+};
 use super::voice::{
     VoiceSectionView, voice_section_frame, voice_section_required_height, voice_section_view,
 };
@@ -4828,4 +4838,414 @@ pub fn validate_voice_section_vectors(target: Target) -> Result<VoiceSectionVect
 
 fn draft_set_integer(draft: &mut Draft, key: &str, value: u64) -> Result<(), String> {
     draft.set(key, json!(value))
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct MacroStripVectorReport {
+    pub compact_hit_geometry_valid: bool,
+    pub expanded_hit_geometry_valid: bool,
+    pub narrow_width_rejected: bool,
+    pub short_height_rejected: bool,
+    pub focus_order_valid: bool,
+    pub focus_keys: Vec<String>,
+    pub empty_unmapped_count: usize,
+    pub compact_required_height: f32,
+    pub expanded_required_height: f32,
+    pub macro1_normalized: f64,
+    pub macro1_route_count: usize,
+    pub macro1_first_destination: String,
+    pub macro1_first_start_normalized: f64,
+    pub macro1_first_end_normalized: f64,
+    pub macro1_second_reversed: bool,
+    pub macro1_second_end_normalized: f64,
+    pub macro2_via_scaled_endpoint_min: f64,
+    pub macro2_via_scaled_endpoint_max: f64,
+    pub macro2_via_use_count: usize,
+    pub macro3_unmapped: bool,
+    pub macro3_unmapped_help_visible: bool,
+    pub typed_macro_normalized: f64,
+    pub keyboard_macro_step_normalized: f64,
+    pub malformed_macro_entry_nonmutating: bool,
+    pub macro_cancel_restored_opening_patch: bool,
+    pub committed_macro_edit_reverted_by_draft_cancel: bool,
+    pub reset_macro_normalized: f64,
+    pub compact: MacroStripView,
+    pub expanded: MacroStripView,
+}
+
+/// Validate macro-strip geometry, canonical focus order, route destinations,
+/// normalized isolated endpoints, via-scaled ranges, explicit unmapped lanes,
+/// exact entry, keyboard stepping, malformed-input rejection, cancellation,
+/// reset and reversible committed edits. The strip covers patch-owned
+/// `macro1..macro8` matrix sources; host/preset performance shortcuts remain
+/// separate mappings.
+pub fn validate_macro_strip_vectors(target: Target) -> Result<MacroStripVectorReport, String> {
+    let empty = json!({"version":1,"set":{}});
+    let empty_draft = Draft::new(target, empty)?;
+    let compact_height = macro_strip_required_height(300.)?;
+    let expanded_height = macro_strip_required_height(640.)?;
+    let compact_empty = macro_strip_view(&empty_draft, 300., compact_height)?;
+    let _expanded_empty = macro_strip_view(&empty_draft, 640., expanded_height)?;
+    let empty_unmapped_count = compact_empty
+        .items
+        .iter()
+        .filter(|item| item.unmapped)
+        .count();
+
+    let opening_patch = json!({
+        "version":1,
+        "set":{
+            "macro1":0.625,
+            "filter1.cutoff":0.5,
+            "osc1.pos":0.25
+        },
+        "route":[
+            {"slot":1,"source":"macro1","dest":"filter1.cutoff","depth":0.4},
+            {"slot":2,"source":"macro1","dest":"osc1.pos","depth":-0.2},
+            {"slot":3,"source":"macro2","via":"env1","dest":"filter1.cutoff","depth":0.5},
+            {"slot":4,"source":"lfo1","via":"macro2","dest":"osc1.pos","depth":0.5}
+        ]
+    });
+    let mut draft = Draft::new(target, opening_patch.clone())?;
+    let compact = macro_strip_view(&draft, 300., compact_height)?;
+    let expanded = macro_strip_view(&draft, 640., expanded_height)?;
+    if compact.items.len() != MACRO_KEYS.len() || expanded.items.len() != MACRO_KEYS.len() {
+        return Err("macro strip vector missing canonical lanes".into());
+    }
+    let focus_keys = compact
+        .items
+        .iter()
+        .map(|item| item.key.clone())
+        .collect::<Vec<_>>();
+    let macro1 = compact
+        .items
+        .first()
+        .ok_or("macro strip vector missing macro1")?;
+    let first = macro1
+        .routes
+        .first()
+        .ok_or("macro strip vector missing first macro1 route")?;
+    let second = macro1
+        .routes
+        .get(1)
+        .ok_or("macro strip vector missing second macro1 route")?;
+    let macro2 = compact
+        .items
+        .get(1)
+        .ok_or("macro strip vector missing macro2")?;
+    let via_scaled = macro2
+        .routes
+        .first()
+        .ok_or("macro strip vector missing via-scaled macro2 route")?;
+    let macro3 = compact
+        .items
+        .get(2)
+        .ok_or("macro strip vector missing macro3")?;
+
+    let typed_macro_normalized = commit_rotary_type(&mut draft, "macro1", "0.75")?;
+    let mut keyboard = rotary_control_begin(&draft, "macro1")
+        .ok_or("macro strip vector missing macro1 keyboard transaction")?;
+    rotary_control_step(&mut keyboard, &mut draft, 1., false)?;
+    keyboard.commit(&mut draft)?;
+    let keyboard_macro_step_normalized = ScalarControl::bind(&draft, "macro1")
+        .map(|control| control.normalized())
+        .ok_or("macro strip vector missing stepped macro1")?;
+
+    let malformed_before = draft.patch().clone();
+    let mut malformed = rotary_control_begin(&draft, "macro1")
+        .ok_or("macro strip vector missing macro1 malformed transaction")?;
+    let malformed_rejected =
+        rotary_control_type(&mut malformed, &mut draft, "not a number").is_err();
+    let malformed_macro_entry_nonmutating =
+        malformed_rejected && draft.patch() == &malformed_before;
+    malformed.cancel(&mut draft)?;
+
+    let cancel_before = draft.patch().clone();
+    let mut cancelling = rotary_control_begin(&draft, "macro1")
+        .ok_or("macro strip vector missing macro1 cancellation transaction")?;
+    rotary_control_step(&mut cancelling, &mut draft, 1., false)?;
+    let cancel_end = cancelling.cancel(&mut draft)?;
+    let macro_cancel_restored_opening_patch = cancel_end
+        == (ScalarGestureEnd::Cancel { restored: true })
+        && draft.patch() == &cancel_before;
+
+    let mut committed = rotary_control_begin(&draft, "macro1")
+        .ok_or("macro strip vector missing macro1 committed transaction")?;
+    rotary_control_step(&mut committed, &mut draft, 1., false)?;
+    committed.commit(&mut draft)?;
+    if draft.patch() == &opening_patch {
+        return Err("macro strip vector committed edit did not change the draft".into());
+    }
+    draft.cancel();
+    let committed_macro_edit_reverted_by_draft_cancel = draft.patch() == &opening_patch;
+
+    let reset_macro_normalized = commit_rotary_reset(&mut draft, "macro1")?;
+
+    let report = MacroStripVectorReport {
+        compact_hit_geometry_valid: macro_strip_hit_geometry_valid(&compact),
+        expanded_hit_geometry_valid: macro_strip_hit_geometry_valid(&expanded),
+        narrow_width_rejected: macro_strip_layout(279., compact_height).is_err(),
+        short_height_rejected: macro_strip_layout(300., compact_height - 1.).is_err(),
+        focus_order_valid: macro_strip_focus_order_valid(&compact)
+            && macro_strip_focus_order_valid(&expanded),
+        focus_keys,
+        empty_unmapped_count,
+        compact_required_height: compact_height,
+        expanded_required_height: expanded_height,
+        macro1_normalized: macro1.normalized,
+        macro1_route_count: macro1.routes.len(),
+        macro1_first_destination: first.destination.clone(),
+        macro1_first_start_normalized: first.start_normalized,
+        macro1_first_end_normalized: first.end_min_normalized,
+        macro1_second_reversed: second.reversed,
+        macro1_second_end_normalized: second.end_min_normalized,
+        macro2_via_scaled_endpoint_min: via_scaled.end_min_normalized,
+        macro2_via_scaled_endpoint_max: via_scaled.end_max_normalized,
+        macro2_via_use_count: macro2.via_uses.len(),
+        macro3_unmapped: macro3.unmapped,
+        macro3_unmapped_help_visible: macro3.accessibility_help.contains("no audible destination"),
+        typed_macro_normalized,
+        keyboard_macro_step_normalized,
+        malformed_macro_entry_nonmutating,
+        macro_cancel_restored_opening_patch,
+        committed_macro_edit_reverted_by_draft_cancel,
+        reset_macro_normalized,
+        compact,
+        expanded,
+    };
+    if !report.compact_hit_geometry_valid
+        || !report.expanded_hit_geometry_valid
+        || !report.narrow_width_rejected
+        || !report.short_height_rejected
+        || !report.focus_order_valid
+        || report.focus_keys
+            != MACRO_KEYS
+                .iter()
+                .map(|key| key.to_string())
+                .collect::<Vec<_>>()
+        || report.empty_unmapped_count != MACRO_KEYS.len()
+        || (report.macro1_normalized - 0.625).abs() > VECTOR_EPSILON
+        || report.macro1_route_count != 2
+        || report.macro1_first_destination != "filter1.cutoff"
+        || (report.macro1_first_start_normalized - 0.5).abs() > VECTOR_EPSILON
+        || (report.macro1_first_end_normalized - 0.9).abs() > VECTOR_EPSILON
+        || !report.macro1_second_reversed
+        || (report.macro1_second_end_normalized - 0.05).abs() > VECTOR_EPSILON
+        || (report.macro2_via_scaled_endpoint_min - 0.5).abs() > VECTOR_EPSILON
+        || (report.macro2_via_scaled_endpoint_max - 1.).abs() > VECTOR_EPSILON
+        || report.macro2_via_use_count != 1
+        || !report.macro3_unmapped
+        || !report.macro3_unmapped_help_visible
+        || (report.typed_macro_normalized - 0.75).abs() > VECTOR_EPSILON
+        || (report.keyboard_macro_step_normalized - 0.76).abs() > VECTOR_EPSILON
+        || !report.malformed_macro_entry_nonmutating
+        || !report.macro_cancel_restored_opening_patch
+        || !report.committed_macro_edit_reverted_by_draft_cancel
+        || report.reset_macro_normalized != 0.
+    {
+        return Err("macro strip vector semantic mismatch".into());
+    }
+    Ok(report)
+}
+
+/// Serializable machine evidence for factory performance mappings. These are
+/// preset-authored shortcuts over existing destinations, distinct from the
+/// patch-owned macro source lanes above.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PerformanceMappingVectorReport {
+    pub lane_count: usize,
+    pub labels: Vec<String>,
+    pub kinds: Vec<PerformanceMappingKind>,
+    pub wobble_rate_position: f64,
+    pub wobble_rate_start_normalized: f64,
+    pub wobble_rate_end_normalized: f64,
+    pub wobble_depth_start_normalized: f64,
+    pub wobble_depth_end_normalized: f64,
+    pub grit_start_normalized: f64,
+    pub grit_end_normalized: f64,
+    pub vowel_start_normalized: f64,
+    pub vowel_end_normalized: f64,
+    pub endpoints_increasing: bool,
+    pub exact_depth_edit_changed: bool,
+    pub exact_grit_entry_changed: bool,
+    pub grit_position_after_typed_entry: f64,
+    pub malformed_entry_nonmutating: bool,
+    pub continuous_transaction_cancel_restored: bool,
+    pub wobble_rate_outside_range_detected: bool,
+    pub rate_position_edit_value: String,
+    pub rate_pattern_cleared_by_rate_edit: bool,
+    pub vowel_keyboard_step_position: f64,
+    pub unsupported_mapping_disabled: bool,
+    pub draft_cancel_restored_opening_patch: bool,
+    pub views: Vec<PerformanceMappingView>,
+}
+
+/// Validate normalized endpoints, rate bucketing, exact text input, keyboard
+/// stepping, malformed nonmutation, unsupported state and whole-draft reversal
+/// for the canonical factory performance mappings.
+pub fn validate_performance_mapping_vectors(
+    target: Target,
+) -> Result<PerformanceMappingVectorReport, String> {
+    let factory = rizz_dsp::forge::presets::find("Wobble 1/8T")
+        .ok_or("performance mapping vector missing Wobble 1/8T")?;
+    let preset = Preset::from_factory(factory)?;
+    if preset.mappings.len() != 4 {
+        return Err("performance mapping vector expected four factory mappings".into());
+    }
+    let opening_patch: Value = serde_json::from_str(&factory.patch_json())
+        .map_err(|e| format!("Decode Wobble performance opening patch: {e}"))?;
+    let opening = opening_patch.clone();
+    let mut draft = Draft::new(target, opening_patch)?;
+    let views = preset
+        .mappings
+        .iter()
+        .map(|mapping| performance_mapping_view(&draft, mapping))
+        .collect::<Result<Vec<_>, _>>()?;
+    let view = |label: &str| {
+        views
+            .iter()
+            .find(|view| view.label == label)
+            .ok_or_else(|| format!("performance mapping vector missing {label}"))
+    };
+    let rate = view("Wobble Rate")?;
+    let depth = view("Wobble Depth")?;
+    let grit = view("Grit")?;
+    let vowel = view("Vowel/Table")?;
+    if views.iter().any(|view| !view.supported || !view.enabled) {
+        return Err(
+            "performance mapping vector found an unexpectedly unsupported factory lane".into(),
+        );
+    }
+
+    let depth_mapping = preset
+        .mappings
+        .iter()
+        .find(|mapping| mapping.label == "Wobble Depth")
+        .ok_or("performance mapping vector missing Wobble Depth mapping")?;
+    let grit_mapping = preset
+        .mappings
+        .iter()
+        .find(|mapping| mapping.label == "Grit")
+        .ok_or("performance mapping vector missing Grit mapping")?;
+    let rate_mapping = preset
+        .mappings
+        .iter()
+        .find(|mapping| mapping.label == "Wobble Rate")
+        .ok_or("performance mapping vector missing Wobble Rate mapping")?;
+    let vowel_mapping = preset
+        .mappings
+        .iter()
+        .find(|mapping| mapping.label == "Vowel/Table")
+        .ok_or("performance mapping vector missing Vowel/Table mapping")?;
+
+    let exact_depth_edit_changed = performance_mapping_set_position(&mut draft, depth_mapping, 1.)?;
+    let exact_grit_entry_changed = performance_mapping_type(&mut draft, grit_mapping, "9 dB")?;
+    let grit_position_after_typed_entry =
+        performance_mapping_position(&draft, grit_mapping).unwrap_or(f64::NAN);
+
+    let malformed_before = draft.patch().clone();
+    let malformed_entry_nonmutating = performance_mapping_type(&mut draft, grit_mapping, "99 dB")
+        .is_err()
+        && draft.patch() == &malformed_before;
+
+    let transaction_before = draft.patch().clone();
+    let mut depth_transaction = performance_mapping_transaction_begin(&draft, depth_mapping)?;
+    performance_mapping_transaction_set_position(
+        &mut depth_transaction,
+        &mut draft,
+        depth_mapping,
+        0.,
+    )?;
+    let continuous_transaction_cancel_restored = depth_transaction.cancel(&mut draft)?
+        == ScalarGestureEnd::Cancel { restored: true }
+        && draft.patch() == &transaction_before;
+
+    draft.pattern(
+        "lfo1.pattern",
+        Some(json!({"mode":"reset","steps":[{"length":"1/4","rate":"1/8"}]})),
+    )?;
+    performance_mapping_set_position(&mut draft, rate_mapping, 0.875)?;
+    let rate_position_edit_value = draft
+        .value("lfo1.sync")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let rate_pattern_cleared_by_rate_edit = draft.value("lfo1.pattern").is_none();
+
+    performance_mapping_step(&mut draft, vowel_mapping, 1., false)?;
+    let vowel_keyboard_step_position =
+        performance_mapping_position(&draft, vowel_mapping).unwrap_or(f64::NAN);
+
+    let unsupported = super::Mapping {
+        label: "Unsupported".into(),
+        key: "lfo1.sync".into(),
+    };
+    let unsupported_view = performance_mapping_view(&draft, &unsupported)?;
+    let unsupported_mapping_disabled = !unsupported_view.supported
+        && !unsupported_view.enabled
+        && unsupported_view.state_text.contains("Unmapped")
+        && performance_mapping_set_position(&mut draft, &unsupported, 0.5).is_err();
+
+    draft.set("lfo1.sync", json!("1/32"))?;
+    let wobble_rate_outside_range_detected =
+        performance_mapping_view(&draft, rate_mapping)?.outside_range;
+
+    draft.cancel();
+    let draft_cancel_restored_opening_patch = draft.patch() == &opening;
+
+    let endpoints_increasing = rate.end_normalized > rate.start_normalized
+        && depth.end_normalized > depth.start_normalized
+        && grit.end_normalized > grit.start_normalized
+        && vowel.end_normalized > vowel.start_normalized;
+    let report = PerformanceMappingVectorReport {
+        lane_count: views.len(),
+        labels: views.iter().map(|view| view.label.clone()).collect(),
+        kinds: views.iter().map(|view| view.kind).collect(),
+        wobble_rate_position: rate.position,
+        wobble_rate_start_normalized: rate.start_normalized,
+        wobble_rate_end_normalized: rate.end_normalized,
+        wobble_depth_start_normalized: depth.start_normalized,
+        wobble_depth_end_normalized: depth.end_normalized,
+        grit_start_normalized: grit.start_normalized,
+        grit_end_normalized: grit.end_normalized,
+        vowel_start_normalized: vowel.start_normalized,
+        vowel_end_normalized: vowel.end_normalized,
+        endpoints_increasing,
+        exact_depth_edit_changed,
+        exact_grit_entry_changed,
+        grit_position_after_typed_entry,
+        malformed_entry_nonmutating,
+        continuous_transaction_cancel_restored,
+        wobble_rate_outside_range_detected,
+        rate_position_edit_value,
+        rate_pattern_cleared_by_rate_edit,
+        vowel_keyboard_step_position,
+        unsupported_mapping_disabled,
+        draft_cancel_restored_opening_patch,
+        views,
+    };
+    if report.lane_count != 4
+        || !report.endpoints_increasing
+        || (report.wobble_depth_start_normalized - 0.5).abs() > VECTOR_EPSILON
+        || (report.wobble_depth_end_normalized - 0.75).abs() > VECTOR_EPSILON
+        || report.grit_start_normalized != 0.
+        || (report.grit_end_normalized - 0.5).abs() > VECTOR_EPSILON
+        || report.vowel_start_normalized != 0.
+        || report.vowel_end_normalized != 1.
+        || !report.exact_depth_edit_changed
+        || !report.exact_grit_entry_changed
+        || (report.grit_position_after_typed_entry - 0.5).abs() > VECTOR_EPSILON
+        || !report.malformed_entry_nonmutating
+        || !report.continuous_transaction_cancel_restored
+        || !report.wobble_rate_outside_range_detected
+        || report.rate_position_edit_value != "1/16"
+        || !report.rate_pattern_cleared_by_rate_edit
+        || !report.unsupported_mapping_disabled
+        || !report.draft_cancel_restored_opening_patch
+    {
+        return Err(format!(
+            "performance mapping vector semantic mismatch: {}",
+            serde_json::to_string(&report).unwrap_or_else(|_| "<serialize>".into())
+        ));
+    }
+    Ok(report)
 }
