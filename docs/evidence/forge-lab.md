@@ -93,3 +93,21 @@ Start at low volume. Choose a passage, compare A/B or identify X, and export
 the review JSON before moving the file. Browser local storage may be restricted
 for local files. The source WAVs remain separate. Run `python3 -B "$slot" --quick
 python3 -B "$lab" clock "$D/clock"` for the isolated three-way timing study.
+
+## Clock study · initial correction
+
+At tick 16 and 44.1 kHz the edge is at 367.5 frames. Subtracting the sample-95
+PPQ anchor in `deafaa25` gave 272.49999999999994 relative frames and opened
+one frame early. The new `lab/segment_grid.rs` overlay recovers integer frame
+origins only on exact host PPQ round trips. It updates a cached modulation grid
+when the tempo or anchor changes. The host's note seed and PPQ fields stay intact.
+
+The paired test at `84a4d662` restored identical PCM and cutoff fingerprints,
+onset 368 at both origins. Seven other trial traces stayed exact. Signed,
+shifted and fractional grid test passed. Slow-tempo onset remains at 24,000
+instead of 48,000. In the musical control the steady 120 BPM render was identical;
+the 120→60→120 riff differed from stock in 207,031 frames from 96,000. Corrected
+and previous experimental riff audio matched exactly. Fixed-gain A/B: −19.99 and
+−20.00 LUFS. **Keep isolated**: verify additional PPQ conversion conventions,
+position loss/reacquisition, host recall and paired callback cost. A corrected
+edge does not establish a listening preference or authorize changing saved sound.
