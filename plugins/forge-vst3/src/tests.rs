@@ -4168,6 +4168,19 @@ fn editor_matrix_section_binds_exact_choices_depth_topology_and_row_major_focus(
         };
 
         let geometry = view.test_matrix_geometry();
+        let depth_baseline = view
+            .last_paint_commands()
+            .iter()
+            .find_map(|command| match command {
+                native_view::PaintCommand::Text { y, text, .. } if text == "Depth" => Some(*y),
+                _ => None,
+            })
+            .expect("matrix depth caption paint");
+        let viewport_top = geometry.viewport_bounds.y.round() as i32;
+        assert!(
+            depth_baseline - viewport_top >= 9,
+            "the first expanded matrix depth caption must use its canonical top edge instead of clipping above the viewport"
+        );
         assert_eq!(geometry.choice_centers.len(), 3);
         assert_eq!(geometry.scalar_centers.len(), 1);
         assert_eq!(geometry.remove_centers.len(), 1);

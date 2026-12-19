@@ -1607,6 +1607,33 @@ impl EditorView {
         });
     }
 
+    fn push_top_centered_text(
+        commands: &mut Vec<PaintCommand>,
+        text: &str,
+        top_center: LogicalPoint,
+        font_size: f32,
+        color: u32,
+        scale: f32,
+    ) {
+        // The shared rotary contract anchors captions by their top edge. Both
+        // native backends consume the command position as a text baseline, so
+        // move by the approximate ascent rather than vertically centering the
+        // caption on that edge.
+        let estimated_width = text.len() as f32 * font_size * 0.55;
+        let point = LogicalPoint::new(
+            top_center.x - estimated_width * 0.5,
+            top_center.y + font_size * 0.85,
+        );
+        let (x, y) = Self::scale_point(point, scale);
+        commands.push(PaintCommand::Text {
+            x,
+            y,
+            text: text.to_owned(),
+            font_size: (font_size * scale).round().max(1.) as u32,
+            color,
+        });
+    }
+
     fn push_rotary_control_commands(
         commands: &mut Vec<PaintCommand>,
         paint: &RotaryControlPaint,
@@ -1668,7 +1695,7 @@ impl EditorView {
             text.caption_font_size,
         );
         let value = clipped_text(&text.value, text_width, text.value_font_size);
-        Self::push_centered_text(
+        Self::push_top_centered_text(
             commands,
             &caption,
             text.caption_position,
