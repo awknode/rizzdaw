@@ -6392,6 +6392,10 @@ pub struct PortableBankVectorReport {
     pub favorite_label: String,
     pub favorite_search_matches: bool,
     pub favorite_accessibility_mentions: bool,
+    pub activation_view_identity_matches: bool,
+    pub activation_patch_digest_matches: bool,
+    pub factory_activation_mapping_count: usize,
+    pub stale_activation_missing: bool,
     pub missing_favorite_keys: Vec<String>,
     pub modified_factory_kind: PortableEntryKind,
     pub custom_kind: PortableEntryKind,
@@ -6589,6 +6593,20 @@ pub fn validate_portable_bank_vectors() -> Result<PortableBankVectorReport, Stri
         })
         .ok_or("portable bank vector missing factory Rain Chain")?;
 
+    let gamma_activation = set
+        .activation(&favorite_key)
+        .ok_or("portable bank vector missing gamma activation")?;
+    let activation_view_identity_matches = gamma_activation.view.identity_key == favorite_key;
+    let activation_patch_digest_matches =
+        gamma_activation.patch.sound_digest() == gamma_patch.sound_digest();
+    let wobble_key = portable_entry_identity_key(&factory_bank.key, "Wobble 1/8T");
+    let factory_activation_mapping_count = set
+        .activation(&wobble_key)
+        .ok_or("portable bank vector missing Wobble activation")?
+        .mappings
+        .len();
+    let stale_activation_missing = set.activation(&missing_favorite).is_none();
+
     let embedded = set.classify_embedded_patch(&beta_patch);
     let bank_exact = set.classify_embedded_patch(&retoken(&gamma_patch, "Favourite Bass")?);
     let stripped_gamma = strip_one_default_key(&gamma_patch)?;
@@ -6664,6 +6682,10 @@ pub fn validate_portable_bank_vectors() -> Result<PortableBankVectorReport, Stri
         favorite_search_matches: portable_entry_matches_text(gamma, "favourite bass")
             && portable_entry_matches_text(gamma, "favorite roadcase"),
         favorite_accessibility_mentions: gamma.accessibility_label.contains("favourite"),
+        activation_view_identity_matches,
+        activation_patch_digest_matches,
+        factory_activation_mapping_count,
+        stale_activation_missing,
         missing_favorite_keys: set.missing_favorite_keys.clone(),
         modified_factory_kind: alpha.kind,
         custom_kind: beta_row.kind,
@@ -6725,6 +6747,10 @@ pub fn validate_portable_bank_vectors() -> Result<PortableBankVectorReport, Stri
         || report.favorite_label != "Favourite · Favourite Bass · Roadcase"
         || !report.favorite_search_matches
         || !report.favorite_accessibility_mentions
+        || !report.activation_view_identity_matches
+        || !report.activation_patch_digest_matches
+        || report.factory_activation_mapping_count != 4
+        || !report.stale_activation_missing
         || report.missing_favorite_keys
             != ["rizz://forge-preset/portable%2Froadcase/missing".to_owned()]
         || report.modified_factory_kind

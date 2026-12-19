@@ -709,6 +709,15 @@ impl PortablePatchProvenance {
     }
 }
 
+/// Borrowed activation payload for one portable entry. Hosts use the patch to
+/// bind the actual self-contained sound and the mappings for preset-authored
+/// performance shortcuts; neither is duplicated into presentation row models.
+pub struct PortableEntryActivation<'a> {
+    pub view: &'a PortableEntryView,
+    pub patch: &'a PortablePatch,
+    pub mappings: &'a [Mapping],
+}
+
 /// Flattened portable bank set with deterministic labels and favourite state.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PortableBankSet {
@@ -716,7 +725,7 @@ pub struct PortableBankSet {
     pub entries: Vec<PortableEntryView>,
     pub missing_favorite_keys: Vec<String>,
     #[serde(skip)]
-    entry_patches: Vec<PortablePatch>,
+    entry_patches: Vec<(PortablePatch, Vec<Mapping>)>,
 }
 
 fn normalized_name(text: &str) -> String {
@@ -840,7 +849,7 @@ impl PortableBankSet {
                     .flat_map(char::to_lowercase)
                     .collect();
 
-                entry_patches.push(entry.patch.clone());
+                entry_patches.push((entry.patch.clone(), entry.mappings.clone()));
                 entries.push(PortableEntryView {
                     bank_key: bank.key.clone(),
                     bank_label: bank.label.clone(),
@@ -874,6 +883,21 @@ impl PortableBankSet {
             entries,
             missing_favorite_keys,
             entry_patches,
+        })
+    }
+
+    /// Borrow the activation payload for a canonical identity key. Unknown or
+    /// stale keys return `None`; hosts must not fall back to display-name lookup.
+    pub fn activation(&self, identity_key: &str) -> Option<PortableEntryActivation<'_>> {
+        let index = self
+            .entries
+            .iter()
+            .position(|entry| entry.identity_key == identity_key)?;
+        let (patch, mappings) = &self.entry_patches[index];
+        Some(PortableEntryActivation {
+            view: &self.entries[index],
+            patch,
+            mappings,
         })
     }
 
@@ -934,8 +958,11 @@ impl PortableBankSet {
                     semantically_equals_factory(patch.patch(), index)
                 } else {
                     candidate.entry_index.is_some_and(|index| {
-                        self.entry_patches[index].sound_digest() == patch.sound_digest()
-                            || portable_sound_semantically_equal(&self.entry_patches[index], patch)
+                        self.entry_patches[index].0.sound_digest() == patch.sound_digest()
+                            || portable_sound_semantically_equal(
+                                &self.entry_patches[index].0,
+                                patch,
+                            )
                     })
                 }
             })
