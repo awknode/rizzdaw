@@ -1,7 +1,7 @@
 use super::{Controller, Palette, Score, Studio, Style};
 use rizzdaw_rune::design::{Accent, Direction, tooltip, tooltip_keys};
 use rune::{CloseResponse, El, FileDialogOptions, QuitResponse, Tx, el};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -26,6 +26,7 @@ pub enum Page {
     Settings,
     Ideas,
 }
+#[derive(Clone, PartialEq, Eq)]
 pub enum Transition {
     Open(PathBuf),
     New(PathBuf),
@@ -324,134 +325,131 @@ pub fn import_dialog(s: &mut Studio, tx: &mut Tx) {
         Err(e) => s.notice = format!("Import: {e}"),
     });
 }
-pub fn save_dialog(s: &mut Studio, tx: &mut Tx, new: bool) {
-    super::link::before_chooser(s);
-    let options = FileDialogOptions {
-        title: if new {
-            "New project"
-        } else {
-            "Save project as"
-        }
-        .into(),
-        directory: s.song.ctl.source().parent().map(PathBuf::from),
-        file_name: Some(if new {
-            "Untitled.rizz".into()
-        } else {
-            // Save As suggests the current name, not an unrelated stock name —
-            // the musician renames from their own starting point.
-            let stem = s
-                .song
-                .ctl
-                .source()
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .trim_end_matches(".rizz")
-                .to_string();
-            if stem.is_empty() {
-                "Untitled.rizz".into()
-            } else {
-                format!("{stem}.rizz")
-            }
-        }),
-        ..Default::default()
-    }
-    .filter("RizzDAW project", &["rizz"]);
-    let session_id = s.session_id;
-    tx.save_file(options, move |s: &mut Studio, answer, tx| {
-        if session_id != s.session_id || s.prompt.is_some() {
-            return;
-        }
-        match answer {
-            Ok(Some(mut path)) => {
-                if path.extension().is_none() {
-                    path.set_extension("rizz");
-                }
-                if new {
-                    s.request(Transition::New(path), tx);
-                    return;
-                }
-                s.notice = match s.song.ctl.save_as_verified(&path) {
-                    Ok(target) => {
-                        s.target = target;
-                        // A Save As makes the new path the musician's project:
-                        // it belongs in recent-project memory like any open.
-                        s.layout.recents.record(&path);
-                        s.layout.mark();
-                        format!("Saved {}", path.display())
-                    }
-                    Err(e) => format!("Save: {e:#}"),
-                };
-            }
-            Ok(None) => {}
-            Err(e) => s.notice = format!("Save: {e}"),
-        }
-    });
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SaveIntent {
+    New,
+    SaveAs,
+    SaveAndContinue,
 }
 
-/// Save As in service of a pending close/open/quit transition. The musician
-/// clicked Save in the dirty-close dialog: completing the dialog must save,
-/// clear the dirty state and continue the pending transition — or, if they
-/// cancel, return them to the still-open decision dialog. This is the one
-/// flow where a file dialog legitimately lives alongside `s.prompt`.
-fn save_as_for_transition(s: &mut Studio, tx: &mut Tx) {
-    super::link::before_chooser(s);
-    let stem = s
-        .song
-        .ctl
-        .source()
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .trim_end_matches(".rizz")
-        .to_string();
-    let options = FileDialogOptions {
-        title: "Save project as".into(),
-        directory: s.song.ctl.source().parent().map(PathBuf::from),
-        file_name: Some(if stem.is_empty() {
-            "Untitled.rizz".into()
-        } else {
-            format!("{stem}.rizz")
-        }),
+fn missing_name(name: &str) -> bool {
+    let name = name.trim();
+    name.is_empty() || name.eq_ignore_ascii_case(".rizz")
+}
+
+/// Only the suggestion converts interchange names. A native name can itself
+/// end in several `.rizz` suffixes; each one belongs to the musician.
+fn suggested_name(source: &Path) -> Option<String> {
+    let json = source
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"));
+    let name = if json {
+        source.file_stem()?
+    } else {
+        source.file_name()?
+    }
+    .to_str()?;
+    if missing_name(name) {
+        return None;
+    }
+    match Path::new(name).extension() {
+        Some(ext) if !json || ext.eq_ignore_ascii_case("rizz") => Some(name.into()),
+        _ => Some(format!("{name}.rizz")),
+    }
+}
+
+fn save_options(source: &Path, intent: SaveIntent) -> FileDialogOptions {
+    let (title, name) = match intent {
+        SaveIntent::New => ("New project", None),
+        SaveIntent::SaveAs | SaveIntent::SaveAndContinue => {
+            ("Save project as", suggested_name(source))
+        }
+    };
+    FileDialogOptions {
+        title: title.into(),
+        directory: source.parent().map(PathBuf::from),
+        file_name: Some(name.unwrap_or_else(|| "Untitled.rizz".into())),
         ..Default::default()
     }
-    .filter("RizzDAW project", &["rizz"]);
+    .filter("RizzDAW project", &["rizz"])
+}
+
+/// Never rebuild a chooser answer from display text. Only supply an absent
+/// extension; the verified publisher decides whether an explicit one is valid.
+fn chosen_project_path(mut path: PathBuf) -> Option<PathBuf> {
+    let name = path.file_name()?;
+    // file_name() skips a trailing separator or `/.`; don't name a sibling
+    // after the selected directory when the filename is actually empty.
+    if !path
+        .as_os_str()
+        .as_encoded_bytes()
+        .ends_with(name.as_encoded_bytes())
+        || name.to_str().is_some_and(missing_name)
+    {
+        return None;
+    }
+    if path.extension().is_none() {
+        path.set_extension("rizz");
+    }
+    Some(path)
+}
+
+pub fn save_dialog(s: &mut Studio, tx: &mut Tx, new: bool) {
+    let intent = if new {
+        SaveIntent::New
+    } else {
+        SaveIntent::SaveAs
+    };
+    choose_project(s, tx, intent);
+}
+
+fn choose_project(s: &mut Studio, tx: &mut Tx, intent: SaveIntent) {
+    super::link::before_chooser(s);
+    let options = save_options(s.song.ctl.source(), intent);
     let session_id = s.session_id;
+    let continuing = intent == SaveIntent::SaveAndContinue;
+    let pending = s.prompt.clone();
     tx.save_file(options, move |s: &mut Studio, answer, tx| {
-        if session_id != s.session_id {
+        // A newer Close/Open/Quit request can replace the decision even when
+        // the document hasn't changed. Never consume the newer request.
+        if session_id != s.session_id || pending.is_some() != continuing || s.prompt != pending {
             return;
         }
-        match answer {
-            Ok(Some(mut path)) => {
-                if path.extension().is_none() {
-                    path.set_extension("rizz");
-                }
-                match s.song.ctl.save_as_verified(&path) {
-                    Ok(target) => {
-                        s.target = target;
-                        s.layout.recents.record(&path);
-                        s.layout.mark();
-                        s.notice = format!("Saved {}", path.display());
-                        // The save completed: continue the close/open/quit the
-                        // musician already confirmed. If anything is still
-                        // dirty the prompt stays and they decide again.
-                        if !s.dirty()
-                            && let Some(action) = s.prompt.take()
-                        {
-                            s.proceed(action, tx);
-                        }
-                    }
-                    Err(e) => {
-                        // Saving failed — the decision dialog is still up and
-                        // explains itself through the notice.
-                        s.notice = format!("Save failed: {e:#} — your work is still here");
-                    }
+        let path = match answer {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(e) => {
+                s.notice = format!("Save: {e}");
+                return;
+            }
+        };
+        let Some(path) = chosen_project_path(path) else {
+            s.notice = "Enter a project name before .rizz".into();
+            return;
+        };
+        if intent == SaveIntent::New {
+            s.request(Transition::New(path), tx);
+            return;
+        }
+        match s.song.ctl.save_as_verified(&path) {
+            Ok(target) => {
+                s.target = target;
+                s.layout.recents.record(&path);
+                s.layout.mark();
+                s.notice = format!("Saved {}", path.display());
+                // Cancel, failure or outstanding changes leave the decision open.
+                if continuing
+                    && !s.dirty()
+                    && let Some(action) = s.prompt.take()
+                {
+                    s.proceed(action, tx);
                 }
             }
-            // Cancelling the dialog is not discarding: the dirty-close
-            // decision is still open and the project is untouched.
-            Ok(None) => {}
-            Err(e) => s.notice = format!("Save: {e}"),
+            Err(e) if continuing => {
+                s.notice = format!("Save failed: {e:#} — your work is still here");
+            }
+            Err(e) => s.notice = format!("Save: {e:#}"),
         }
     });
 }
@@ -493,7 +491,7 @@ pub(crate) fn save_and_continue(s: &mut Studio, tx: &mut Tx) {
             s.proceed(action, tx);
         }
     } else {
-        save_as_for_transition(s, tx);
+        choose_project(s, tx, SaveIntent::SaveAndContinue);
     }
 }
 
@@ -561,6 +559,73 @@ pub fn confirmation(p: &Palette, w: f32, h: f32) -> El {
 mod tests {
     use super::*;
     use rune::{Cx, Env, Runtime};
+
+    #[test]
+    fn save_choosers_suggest_the_same_project_name() {
+        let dir = Path::new("sessions.rizz");
+        for (input, expected) in [
+            ("Mix", "Mix.rizz"),
+            ("Mix.v2.json", "Mix.v2.rizz"),
+            ("Mix.rizz.json", "Mix.rizz"),
+            ("Mix.RIZZ.JSON", "Mix.RIZZ"),
+            ("Mix.rizz.rizz.json", "Mix.rizz.rizz"),
+            ("Mix.rizz.rizz", "Mix.rizz.rizz"),
+            (".rizz", "Untitled.rizz"),
+            ("   ", "Untitled.rizz"),
+        ] {
+            for intent in [SaveIntent::SaveAs, SaveIntent::SaveAndContinue] {
+                let options = save_options(&dir.join(input), intent);
+                assert_eq!(options.directory.as_deref(), Some(dir));
+                assert_eq!(options.file_name.as_deref(), Some(expected));
+            }
+        }
+        let new = save_options(&dir.join("Mix.rizz"), SaveIntent::New);
+        assert_eq!(new.file_name.as_deref(), Some("Untitled.rizz"));
+    }
+
+    #[test]
+    fn chooser_only_supplies_a_missing_extension() {
+        for (choice, expected) in [
+            ("dir/  曲  ", "dir/  曲  .rizz"),
+            ("dir/.hidden", "dir/.hidden.rizz"),
+            ("dir/Mix.RiZz", "dir/Mix.RiZz"),
+            ("dir/Mix.rizz.rizz", "dir/Mix.rizz.rizz"),
+            ("dir/.rizz.rizz", "dir/.rizz.rizz"),
+            ("dir/Mix.rizz.json", "dir/Mix.rizz.json"),
+            ("dir/Mix.wav", "dir/Mix.wav"),
+        ] {
+            let path = chosen_project_path(choice.into()).unwrap();
+            assert_eq!(path.as_os_str(), expected);
+        }
+    }
+
+    #[test]
+    fn chooser_rejects_missing_names_before_adding_an_extension() {
+        for choice in [
+            "",
+            ".",
+            "..",
+            "dir/",
+            "dir/.",
+            "dir/\t \u{2003}",
+            "dir/.rizz",
+            "dir/  .RIZZ",
+        ] {
+            assert!(chosen_project_path(choice.into()).is_none());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn chooser_preserves_non_utf8_paths() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        for choice in [b"\xfe/\xff".as_slice(), b"\xfe/\xff.rizz"] {
+            let path = chosen_project_path(OsStr::from_bytes(choice).into()).unwrap();
+            assert_eq!(path.as_os_str().as_bytes(), b"\xfe/\xff.rizz");
+        }
+    }
 
     fn root() -> PathBuf {
         std::env::temp_dir().join(format!("rune-appearance-transition-{}", std::process::id()))
@@ -772,14 +837,40 @@ mod tests {
         rt.state.prompt = Some(Transition::Close);
         rt.frame(0.016);
 
-        // The musician clicks Save: the save-as-for-transition dialog opens, and
-        // the native dialog resolves with a real target.
+        rt.update(save_and_continue);
+        rt.frame(0.016);
+        rt.state.prompt = Some(Transition::Quit);
+        rt.resolve_file_dialog(Some(target.clone())).unwrap();
+        rt.frame(0.016);
+        assert!(rt.state.dirty());
+        assert!(matches!(rt.state.prompt, Some(Transition::Quit)));
+        assert!(!target.exists());
+        rt.state.prompt = Some(Transition::Close);
+
+        // Neither cancellation nor an empty name may save or consume Close.
+        for answer in [None, Some(root.join(".rizz")), Some(root.join("   "))] {
+            rt.update(save_and_continue);
+            rt.frame(0.016);
+            rt.resolve_file_dialog(answer).unwrap();
+            rt.frame(0.016);
+            assert!(rt.state.dirty());
+            assert!(matches!(rt.state.prompt, Some(Transition::Close)));
+            assert!(!rt.state.allow_close);
+            assert!(rt.state.target.is_none());
+            assert!(!root.join(".rizz.rizz").exists());
+            assert!(!root.join("   .rizz").exists());
+        }
+
+        // A retry with an extensionless name still saves and continues.
         rt.click("test-save-continue");
         rt.frame(0.016);
-        rt.resolve_file_dialog(Some(target.clone())).unwrap();
+        rt.resolve_file_dialog(Some(root.join("Afterglow Mine")))
+            .unwrap();
         rt.frame(0.016);
         rt.frame(0.1);
 
+        assert!(rt.state.target.is_some());
+        assert!(!rt.state.dirty());
         assert!(
             target.is_file(),
             "the save actually wrote the project file — notice: {}",
