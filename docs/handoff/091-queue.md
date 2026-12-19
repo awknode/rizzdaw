@@ -13,7 +13,7 @@ First alias is receipt source; other aliases are available inputs. Each READY ca
 | Alias | Exact SHA / dependency |
 |---|---|
 | U | `1422144e4304af85f890e97ca8edafc51b34de18` playable Studio, track switch and stale audition |
-| O | `87df5f011250b21c16c36fa1ddc6188a118bc382` direct editable track + four-bar clip on task/rune-live-integration |
+| O | `4f9ccfa92ca69f6f0e7c0910af5c95319457a985` [QA and Baba checkpoint](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7872377720), task/rune-live-integration. Verify by SHA, not moving tip. |
 | F | `6fabb945c3eec84633e748f14f521bc725bd1d6c` Plugin through sustained recall |
 | P | `a821d25b4477eb9d3c7c0d5e210ea71c16e5539b` two-instance overflow isolation and suspend/resume |
 | H | `21e6bbcc2468f09e5c55914d6c53e2a0c56e676f` [accepted unit matrix and seven typed edits](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7867842235), I VM |
@@ -46,7 +46,7 @@ Own `task/forge-studio-playable`, Rune Studio mount and journeys, **-j4 max**. A
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
 | WI-MIDI-26 | ACTIVE | D+N | [Native MIDI](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7871832450): port choice, bounded events, sustain, disconnect, reselect. | Linux |
-| WI-KEYBED-25 | BLOCKED | D+W | [Two dependencies](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7871496096): final IF-KEYBED and live voice integration. Then wire pointer/QWERTY cancellation and held notes. | QA |
+| WI-KEYBED-25 | BLOCKED | O | [Voice engine now supplied](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7872377758). Await final IF-KEYBED contract, then wire pointer/QWERTY cancellation and holds. | QA |
 | WI-DOCK-36 | READY | D | BABA2-06 two matrix rows, dock overflow, keep tabs and Apply visible at 1080p. | QA |
 | WI-CHOICES-37 | READY | D | BABA2-07 verify choice order, correct Up/Down across popup and inline values. | QA |
 | WI-LABELS-38 | READY | D | BABA2-08 remove oscillator and envelope label overlaps, minimum and preferred widths. | QA |
@@ -71,6 +71,7 @@ Independent native evidence and disposable fixtures only. Prefer released succes
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
 | QA-PHRASE-53 | ACTIVE | R | [Actual source e1c17284](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7871744686) `e1c172843cf9f1de3d60c276acb5e88dcb917cf3`: selected timing, undo and loop commands. | Linux |
+| QA-LIVE-58 | READY | O | Native first note, held typing, chord, blur, Stop, multi-bar gestures and offscreen selection, four instruments, retained MIDI and render. | Linux |
 | QA-PAIR-54 | READY | V | Verify rate, scrolled compare panel, explicit restore with dirty draft and unchanged document. | Interface |
 | QA-VOICE-55 | READY | D | Independently verify glide with zero base plus modulation, routing, voice limit and saved state. | Integrator |
 | QA-ROLL-56 | READY | D | Scroll bars and octaves; inspect indicators, velocity and bar 16. | Integrator |
@@ -92,10 +93,9 @@ Own `task/forge-plugin`, VST3 host adapters, native editor and host fixtures. Pr
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| PL-TAB-18 | ACTIVE | F | [Restore the last reachable section](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7871088262) and scroll position on view recreation per instance; clamp after resize, never serialize UI into the patch. | QA |
-| PL-AUDITION-32 | READY | B+F | Corrected audition VM. Use token-owned holds, release on loss and atomic 48/104 pairs or reject whole. Check peer isolation and stable host IDs. | QA |
+| PL-PARITY-37 | ACTIVE | F | [Matched host IDs, pressure, sustain and release fingerprints](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7872343714). Current Plugin successor `ab18bdca771c3de3b9e12ffc489d519c16d6d336` delivered PL-AUDITION-32. | Linux |
+| PL-TAB-18 | BLOCKED | F | [Claim retained](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7871088262); reconcile section and scroll restoration delivery at boundary with plugin owner. | QA |
 | PL-COMPARE-33 | READY | F+V | Mount corrected compare VM. No implicit publication or host gestures. | QA |
-| PL-PARITY-37 | READY | F | Provide matched live schedule IDs, pressure, sustain and release fingerprints. | Linux |
 | PL-REUSE-38 | READY | F | Audit shared generation publication, reclaim and loss paths. Prove no callback allocations with dense schedule. | Linux |
 | PL-ID-39 | READY | F | Compare identical pitches across channels against sustain, steals, explicit ID and untagged releases. | QA |
 | PL-PANIC-40 | READY | F | Overflow plus panic and generation replacement at same block boundary; verify recovery and peer isolation. | Linux |
@@ -127,12 +127,12 @@ Own offline tooling and adversarial consumer fixtures on the RE branch. Use exis
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-DIRECT-123 | ACTIVE | O | [Studio 13+1](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7872250528), root direct MIDI verification in progress. | Linux |
-| RE-TIMING-124 | READY | O | Run release forge_capacity 256 in admitted heavy slot: serial 4/8/16 voicesets, P99, misses and signal. | Linux |
-| RE-CTRL-119 | READY | O | Preserve the existing claim. Match host-neutral release and sustain against the reference fixture, report first difference. | Plugin |
-| RE-BYTES-120 | READY | O | Measure resident pattern budget for 4/8/16 direct MIDI instruments plus original media. | Linux |
-| RE-HISTORY-121 | READY | O | Exercise Stop after dirty multi-bar Save As, undo and retry, protect original. | Linux |
-| RE-QUARTET-125 | READY | O | Add four independent Forge instruments, edit each, automate one, save/reopen and render through controller, report any rejection verbatim. | Linux |
+| RE-QUARTET-125 | ACTIVE | O | [After RE-KEYS-129](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7872362261) add four independent Forge instruments, edit each, automate one, save/reopen and render through controller. | Linux |
+| RE-SPACE-130 | READY | O | Test-only successor `6d9c56ab78835a54027ae431a96db30e671e26b8` text_focus_keeps_window_shortcuts_out_of_browser_and_palette + quartet_reopens. | Linux |
+| RE-SPIKE-131 | READY | O | Same test successor `6d9c56ab78835a54027ae431a96db30e671e26b8`: classify over-deadline blocks by attack/release/between, release capacity 256. | Linux |
+| RE-BACKUP-132 | READY | O | Check recovery opens direct pattern and slot, retains dirty edit and does not replace original or recent pointer. | Linux |
+| RE-LOCK-133 | READY | O | Direct assignment and preset replacement with locked clip, locked lane, pending gesture, read-only and disabled slots. | Linux |
+| RE-COPY-134 | READY | O | Collect project to new folder, move originals away, reopen and edit direct MIDI; no lost media, stale prints or wrong bank. | Linux |
 | RE-LIFT-126 | READY | O | Cross-loader migration fixture: old unknown marker passthrough, current effective slot and unsupported future versions. | Linux |
 | RE-DEVICE-127 | READY | O | Null backend rate change and retry preserve direct MIDI slot identity, notes and source media. | Integrator |
 | RE-INVERSE-128 | READY | O | BABA2-01 remaining literal CLI invocation and matched rendered PCM on sparse depth override project. | Linux |
