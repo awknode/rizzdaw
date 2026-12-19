@@ -391,7 +391,7 @@ def main():
                 break
         if not contention_triggered:
             raise RuntimeError("contention automation was not triggered during an observed drag")
-        hostoverwrite, _ = a11.wait_for_log(proc, log_path, r"^hostoverwrite frame=", 4)
+        hostoverwrite, _ = a11.wait_for_log(proc, log_path, r"^hostoverwrite frame=[^\n]+", 4)
         hostoverwrite_value_match = re.search(r"value=([0-9.eE+-]+)", hostoverwrite.group(0))
         pre_release_hostoverwrite_value = (
             float(hostoverwrite_value_match.group(1)) if hostoverwrite_value_match else None
