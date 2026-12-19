@@ -1119,12 +1119,16 @@ fn compact_voice_section_uses_deterministic_wrapped_rows_without_overlap() {
         "routing did not wrap: {mode:?} {routing:?}"
     );
     assert!(
-        (glide.top() - trigger.top()).abs() < 40.,
-        "compact glide row mismatch: {glide:?} {trigger:?}"
+        (routing.top() - glide.top()).abs() < 40.,
+        "compact routing/glide row mismatch: {routing:?} {glide:?}"
     );
     assert!(
-        glide_type.top() > glide.top() + 40.,
-        "glide type did not wrap: {glide:?} {glide_type:?}"
+        (trigger.top() - glide_type.top()).abs() < 1.,
+        "compact glide-choice row mismatch: {trigger:?} {glide_type:?}"
+    );
+    assert!(
+        trigger.top() > glide.top() + 40.,
+        "glide choices did not wrap: {glide:?} {trigger:?}"
     );
     for (name, a, b) in [
         ("mode/polyphony", mode, polyphony),

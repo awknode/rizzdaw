@@ -392,39 +392,25 @@ impl Editor {
             ),
             egui::Sense::hover(),
         );
-        for (bounds, text, label, help, strong) in [
-            (
-                view.frame.title_bounds,
-                view.title.to_ascii_uppercase(),
-                view.title.clone(),
-                view.accessibility_status.clone(),
-                true,
-            ),
-            (
-                view.frame.status_bounds,
-                view.status_text.clone(),
-                format!("{} status", view.title),
-                view.accessibility_status.clone(),
-                false,
-            ),
-        ] {
-            let rect = egui::Rect::from_min_size(
-                outer.min + egui::vec2(bounds.x, bounds.y),
-                egui::vec2(bounds.width, bounds.height),
-            );
-            let mut text_ui = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(rect)
-                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
-            );
-            let mut rich = egui::RichText::new(text).size(if compact { 10. } else { 11. });
-            if strong {
-                rich = rich.strong();
-            }
-            let response =
-                text_ui.colored_label(if strong { theme::TEXT_DIM } else { theme::TEXT }, rich);
-            describe(response, &label, &help);
-        }
+        let bounds = view.frame.status_bounds;
+        let rect = egui::Rect::from_min_size(
+            outer.min + egui::vec2(bounds.x, bounds.y),
+            egui::vec2(bounds.width, bounds.height),
+        );
+        let mut text_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        let response = text_ui.colored_label(
+            theme::TEXT_DIM,
+            egui::RichText::new(&view.status_text).size(if compact { 10. } else { 11. }),
+        );
+        describe(
+            response,
+            &format!("{} status", view.title),
+            &view.accessibility_status,
+        );
         for item in &view.frame.items {
             let rect = egui::Rect::from_min_size(
                 outer.min + egui::vec2(item.bounds.x, item.bounds.y),

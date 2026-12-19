@@ -15,7 +15,6 @@ use serde_json::Value;
 
 pub const VOICE_SECTION_MINIMUM_WIDTH: f32 = 280.;
 pub const VOICE_SECTION_COMPACT_WIDTH: f32 = 560.;
-pub const VOICE_SECTION_TITLE_HEIGHT: f32 = 18.;
 pub const VOICE_SECTION_STATUS_HEIGHT: f32 = 18.;
 pub const VOICE_SECTION_CHOICE_HEIGHT: f32 = 52.;
 pub const VOICE_SECTION_SPACING: f32 = 6.;
@@ -56,15 +55,15 @@ pub struct VoiceItemFrame {
 
 /// Deterministic logical geometry for the cohesive voice/glide section.
 /// Items use canonical focus order: voice mode, polyphony, filter routing,
-/// glide time, glide trigger, then glide type. Compact geometry wraps within
-/// the voice and glide groups rather than shrinking hit targets.
+/// glide time, glide trigger, then glide type. Geometry is one deterministic
+/// width-dependent flow: wide surfaces keep the full row together, while
+/// compact surfaces wrap rather than shrinking hit targets.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct VoiceSectionFrame {
     pub width: f32,
     pub height: f32,
     pub required_height: f32,
     pub compact: bool,
-    pub title_bounds: LogicalRect,
     pub status_bounds: LogicalRect,
     pub items: Vec<VoiceItemFrame>,
 }
@@ -135,27 +134,22 @@ fn frame_layout(width: f32, compact: bool) -> (f32, Vec<VoiceItemFrame>) {
             focus_order: index + 1,
         })
         .collect();
-    let content_y = VOICE_SECTION_TITLE_HEIGHT
-        + VOICE_SECTION_SPACING
-        + VOICE_SECTION_STATUS_HEIGHT
-        + VOICE_SECTION_SPACING;
-    let (voice_end, next_row) = layout_group(
+    let (controls_end, _) = layout_group(
         &mut items,
-        &[MODE, POLYPHONY, ROUTING],
+        &[
+            MODE,
+            POLYPHONY,
+            ROUTING,
+            GLIDE_TIME,
+            GLIDE_TRIGGER,
+            GLIDE_TYPE,
+        ],
         width,
         compact,
-        content_y,
+        0.,
         0,
     );
-    let (glide_end, _) = layout_group(
-        &mut items,
-        &[GLIDE_TIME, GLIDE_TRIGGER, GLIDE_TYPE],
-        width,
-        compact,
-        voice_end,
-        next_row,
-    );
-    (glide_end - VOICE_SECTION_SPACING, items)
+    (controls_end + VOICE_SECTION_STATUS_HEIGHT, items)
 }
 
 /// Minimum logical height needed by the current compact/expanded wrapping.
@@ -192,10 +186,9 @@ pub fn voice_section_frame(width: f32, height: f32) -> Result<VoiceSectionFrame,
         height,
         required_height,
         compact,
-        title_bounds: LogicalRect::new(0., 0., width, VOICE_SECTION_TITLE_HEIGHT),
         status_bounds: LogicalRect::new(
             0.,
-            VOICE_SECTION_TITLE_HEIGHT + VOICE_SECTION_SPACING,
+            required_height - VOICE_SECTION_STATUS_HEIGHT,
             width,
             VOICE_SECTION_STATUS_HEIGHT,
         ),
