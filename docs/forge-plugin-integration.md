@@ -383,6 +383,11 @@ Implemented and covered by the embedded host harness:
   preset replacement and fresh embedded recall render bit-identically to the
   shared runtime, and the actual Linux native VST3 loader accepts, restores,
   renders and captures the recalled state byte-exactly;
+- sustained-playback edited-route recall: loading the sparse slot-5
+  `env3 -> osc2.pos` via-`macro8` patch while a note remains sustained keeps
+  pre-recall `osc2.pos` writeback out of the replacement bank, does not
+  transfer or strand the old voice through transport stop, and restarts the
+  same two-note history bit-identically to a clean freshly recalled instance;
 - native editor resize/reflow input continuity: a captured glide-time drag
   crossing the expanded-to-compact row threshold remains on `glide.time`,
   writes no other host-backed destination, completes as one balanced host

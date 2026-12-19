@@ -11721,9 +11721,10 @@ fn distinct_note_ids_overlap_and_instances_are_independent() {
     }
 }
 
-fn process_with_context(
+fn process_with_context_and_changes(
     p: &ComPtr<IAudioProcessor>,
     events: *mut IEventList,
+    input_changes: *mut IParameterChanges,
     frames: i32,
     context: &mut ProcessContext,
 ) -> (Vec<f32>, Vec<f32>) {
@@ -11737,6 +11738,7 @@ fn process_with_context(
             numOutputs: 1,
             outputs: &mut output,
             inputEvents: events,
+            inputParameterChanges: input_changes,
             processContext: context,
             symbolicSampleSize: FLOAT,
             ..zeroed()
@@ -11744,6 +11746,15 @@ fn process_with_context(
         assert_eq!(p.process(&mut data), kResultOk);
         (left, right)
     }
+}
+
+fn process_with_context(
+    p: &ComPtr<IAudioProcessor>,
+    events: *mut IEventList,
+    frames: i32,
+    context: &mut ProcessContext,
+) -> (Vec<f32>, Vec<f32>) {
+    process_with_context_and_changes(p, events, null_mut(), frames, context)
 }
 
 fn render_process_mode_batch() -> Vec<bool> {
@@ -12025,6 +12036,158 @@ fn processing_teardown_retires_held_notes_before_restart() {
         assert_eq!(p.setProcessing(0), kResultOk);
         assert_eq!(c.setActive(0), kResultOk);
         assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn sustained_route_recall_replacement_restart_matches_clean_instance() {
+    unsafe {
+        let patch = sparse_adjacent_mapping_patch("Wobble 1/8T");
+        let bound = RecipeBanks::default().bind(&patch).unwrap();
+        let route = bound.routes[4].expect("edited route-bearing patch slot 5");
+        assert!(matches!(route.source, Source::Env(3)));
+        assert!(matches!(route.via, Some(Source::Macro(8))));
+        assert_eq!(route.dest, control_id("osc2.pos").unwrap());
+        assert_eq!(route.depth, 0.5);
+        let state_bytes = interchange_state_bytes(&patch);
+        let expected_osc2 = patch_parameters(&patch)[param_index(ID_OSC2_POS).unwrap()];
+
+        let history_events = || {
+            ComWrapper::new(Events(vec![
+                note_on_id(1, 60, 10, 0.8),
+                note_off_id(128, 60, 10),
+                note_on_id(160, 64, 11, 0.9),
+                note_off_id(224, 64, 11),
+            ]))
+        };
+        let render_restart = |p: &ComPtr<IAudioProcessor>| {
+            let events = history_events();
+            let events = events.to_com_ptr::<IEventList>().unwrap();
+            let mut first_context = continuous_transport_context(0, 0., 120.);
+            let first = process_with_context(p, events.as_ptr(), 256, &mut first_context);
+            let mut second_context =
+                continuous_transport_context(256, transport_music_at(256, 120.), 120.);
+            let second = process_with_context(p, null_mut(), 256, &mut second_context);
+            ([first.0, second.0].concat(), [first.1, second.1].concat())
+        };
+
+        let recalled = instance();
+        let recalled_processor = recalled.cast::<IAudioProcessor>().unwrap();
+        let recalled_controller = recalled.cast::<IEditController>().unwrap();
+        prepare(&recalled, &recalled_processor, 256);
+        let sustained_note = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let osc2_automation = changes(ID_OSC2_POS, &[(0, 0.9), (192, 0.2)]);
+        let mut first_context = continuous_transport_context(0, 0., 120.);
+        let first = process_with_context_and_changes(
+            &recalled_processor,
+            sustained_note.as_ptr(),
+            osc2_automation.as_ptr(),
+            256,
+            &mut first_context,
+        );
+        assert!(
+            first.0.iter().chain(&first.1).any(|x| x.abs() > 0.001),
+            "test setup must produce sustained audio before recall"
+        );
+        let mut sustained_context =
+            continuous_transport_context(256, transport_music_at(256, 120.), 120.);
+        let sustained = process_with_context(
+            &recalled_processor,
+            null_mut(),
+            256,
+            &mut sustained_context,
+        );
+        assert!(
+            sustained.0[32..]
+                .iter()
+                .chain(&sustained.1[32..])
+                .any(|x| x.abs() > 0.0001),
+            "test setup must keep the note sustained into the recall block"
+        );
+
+        assert_eq!(restore_state_bytes(&recalled, &state_bytes), kResultOk);
+        assert_eq!(
+            recalled_controller.getParamNormalized(ID_OSC2_POS).to_bits(),
+            expected_osc2.to_bits(),
+            "recall did not publish the edited patch osc2.pos baseline"
+        );
+        let mut replaced_context =
+            continuous_transport_context(512, transport_music_at(512, 120.), 120.);
+        let replaced = process_with_context(
+            &recalled_processor,
+            null_mut(),
+            256,
+            &mut replaced_context,
+        );
+        assert!(
+            replaced.0.iter().chain(&replaced.1).all(|x| *x == 0.),
+            "structural recall must not transfer or continue the pre-recall sustained voice"
+        );
+        assert_eq!(
+            recalled_controller.getParamNormalized(ID_OSC2_POS).to_bits(),
+            expected_osc2.to_bits(),
+            "stale pre-recall osc2.pos write reached the active replacement bank"
+        );
+
+        let release = ComWrapper::new(Events(vec![note_off(0, 60)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let mut stopped_context =
+            stopped_transport_context(768, transport_music_at(768, 120.), 120.);
+        let stopped = process_with_context(
+            &recalled_processor,
+            release.as_ptr(),
+            256,
+            &mut stopped_context,
+        );
+        assert!(
+            stopped.0.iter().chain(&stopped.1).all(|x| *x == 0.),
+            "stranded audio survived transport stop after recall"
+        );
+        let mut stopped_tail_context =
+            stopped_transport_context(1024, transport_music_at(1024, 120.), 120.);
+        let stopped_tail = process_with_context(
+            &recalled_processor,
+            null_mut(),
+            256,
+            &mut stopped_tail_context,
+        );
+        assert!(
+            stopped_tail
+                .0
+                .iter()
+                .chain(&stopped_tail.1)
+                .all(|x| *x == 0.),
+            "stranded note tail survived transport stop after recall"
+        );
+
+        let restarted = render_restart(&recalled_processor);
+        assert!(
+            restarted
+                .0
+                .iter()
+                .chain(&restarted.1)
+                .any(|x| x.abs() > 0.001),
+            "restart history did not produce audible output on the recalled instance"
+        );
+        assert_eq!(recalled_processor.setProcessing(0), kResultOk);
+        terminate_instance(&recalled);
+
+        let clean = instance();
+        assert_eq!(restore_state_bytes(&clean, &state_bytes), kResultOk);
+        let clean_processor = clean.cast::<IAudioProcessor>().unwrap();
+        prepare(&clean, &clean_processor, 256);
+        let clean_restart = render_restart(&clean_processor);
+        assert_eq!(clean_processor.setProcessing(0), kResultOk);
+        terminate_instance(&clean);
+
+        assert_eq!(
+            stereo_bits(&restarted),
+            stereo_bits(&clean_restart),
+            "post-recall restart retained stale route, lane or generation state"
+        );
     }
 }
 
@@ -13022,6 +13185,19 @@ fn continuous_transport_context(sample: i64, music: f64, tempo: f64) -> ProcessC
     context.projectTimeMusic = music;
     context.tempo = tempo;
     context
+}
+
+fn stopped_transport_context(sample: i64, music: f64, tempo: f64) -> ProcessContext {
+    let mut context = continuous_transport_context(sample, music, tempo);
+    context.state = states_and_flags_to_ffi(
+        ProcessContext_::StatesAndFlags_::kTempoValid
+            | ProcessContext_::StatesAndFlags_::kProjectTimeMusicValid,
+    );
+    context
+}
+
+fn transport_music_at(sample: i64, tempo: f64) -> f64 {
+    sample as f64 * tempo / (60. * 48000.)
 }
 
 fn transport_loop_cases() -> [(&'static str, u8, f32); 3] {
