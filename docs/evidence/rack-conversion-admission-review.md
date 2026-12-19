@@ -1,5 +1,7 @@
 # RE-RACK-12 — Forge conversion admission boundary review
 
+> **CORRECTION (2026-12-19, QA-RACK-16):** the "approved" verdict below is partially superseded. Windows QA confirmed by native execution (`forge_host` 2 passed / 1 failed at exact K) — and RE confirmed statically afterward — that the bypassed-rack conversion path never executes: `conversion_track` admits a bypassed rack, but `bind` → `BoundSource::with_automation` → `RackInputs::read` (`crates/rizz-engine/src/forge_node/lanes/rack.rs:94–100`) returns `Err("Expected an explicit Forge rack mapping")` for *any* unmapped `MusicRack` regardless of `bypass`. The statement in §4 that the K regression test "proves … bypassed-rack conversion success" is therefore wrong: that test itself fails natively, and this review did not execute it. The admission-boundary findings (guard placement in the single shared helper, fail-closed malformed handling, no alternate entry bypass, historical reopen, reprint) are unaffected and stand. The bypassed-rack behavioral approval is **revoked**; Linux owns the respin per QA-RACK-16's fix direction, and RE re-review of the successor must trace the post-admission binding path, not just admission.
+
 Queue item: RE-RACK-12 (`N+K`, static scope independent of Windows, recipient Linux).
 
 Inputs:
@@ -35,7 +37,7 @@ Reprint (`forge/reprint.rs`) never re-admits conversion: `RecipeScore::read` req
 - `null` or wrong-typed rack value → same refusal;
 - unicode-escaped key smuggling is not a bypass because both the presence check and the read go through the same `serde_json` parse (keys normalize identically).
 
-The K regression test proves active-rack refusal on both `plan_conversion` and `convert`, malformed-rack refusal, byte-identical source preservation (no `forge-*` staging residue), bypassed-rack conversion success, and passthrough preservation of the rack plus unrelated vendor keys.
+The K regression test covers active-rack refusal on both `plan_conversion` and `convert`, malformed-rack refusal, byte-identical source preservation (no `forge-*` staging residue), bypassed-rack conversion success, and passthrough preservation of the rack plus unrelated vendor keys. **(Superseded per the correction above: the bypassed-success assertion does not hold — the test fails natively at exact K because `RackInputs::read` rejects unmapped racks regardless of bypass before any print. The refusal paths for active/malformed racks do fire in the guard itself, but the active-case test assertion `contains("rack")` is a weak discriminator that cannot distinguish the guard from the downstream `RackInputs` error, as QA-RACK-16 also found.)**
 
 ## 5. Alternate entry review — no bypass found
 
