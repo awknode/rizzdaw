@@ -8,8 +8,12 @@
 //! undo and publication remain host responsibilities.
 
 use super::control::{
-    ControlSection, DiscreteStepAccumulator, Gesture, Role, ScalarControl, ScalarGestureEnd,
-    ScalarTransaction, control_section, knob_position_delta,
+    ControlSection, DiscreteStepAccumulator, Gesture, LogicalRect, ROTARY_CONTROL_COMPACT_SIZE,
+    ROTARY_CONTROL_EXPANDED_SIZE, ROTARY_CONTROL_MINIMUM_SIZE, ROTARY_HOST_BACKED_KEYS, Role,
+    RotaryControlFlowLayout, RotaryControlLayout, ScalarControl, ScalarGestureEnd, ScalarSnapshot,
+    ScalarTransaction, control_section, knob_position_delta, rotary_control_begin,
+    rotary_control_caption, rotary_control_drag, rotary_control_flow_layout, rotary_control_step,
+    rotary_control_type, rotary_control_view,
 };
 use super::embedding::physical_to_logical_points;
 use super::{Draft, Target, json};
@@ -726,6 +730,400 @@ pub fn validate_scalar_vector(
         _ => {}
     }
     Ok(report)
+}
+
+// ---------- Production rotary-control reference vectors ----------
+
+fn rotary_typed_entry(key: &str) -> Option<&'static str> {
+    match key {
+        "filter1.cutoff" | "filter2.cutoff" => Some("1.25 kHz"),
+        "osc1.pos" | "osc2.pos" => Some("0.625"),
+        "osc1.level" => Some("0.75"),
+        "osc2.level" => Some("0.5"),
+        "glide.time" => Some("250 ms"),
+        _ => None,
+    }
+}
+
+/// Deterministic logical layout evidence for one size variant.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryControlGeometryVector {
+    pub size_name: &'static str,
+    pub bounds: LogicalRect,
+    pub layout: RotaryControlLayout,
+}
+
+/// Canonical metadata and terminal readouts for one production rotary control.
+/// The interaction scenarios are intentionally terminal-value evidence rather
+/// than platform event replays: native routing remains consumer-owned.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryControlVector {
+    pub key: &'static str,
+    pub caption: &'static str,
+    pub default_readout: String,
+    pub accessibility_label: String,
+    pub accessibility_help: String,
+    pub numeric_step: f64,
+    pub typed_input: &'static str,
+    pub compact: RotaryControlGeometryVector,
+    pub minimum: RotaryControlGeometryVector,
+    pub expanded: RotaryControlGeometryVector,
+    pub keyboard_direction: f64,
+    pub keyboard_changed: bool,
+    pub keyboard_readout: String,
+    pub drag_direction_logical_points: f32,
+    pub drag_changed: bool,
+    pub drag_readout: String,
+    pub typed_changed: bool,
+    pub typed_readout: String,
+    pub cancel_restored: bool,
+    pub cancel_readout: String,
+    pub supersede_rejected: bool,
+    pub superseded_readout: String,
+}
+
+/// Seven independent overlapping transactions over the same canonical draft.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotarySimultaneousGestureVector {
+    pub keys: Vec<&'static str>,
+    pub committed_changed: Vec<bool>,
+    pub final_readouts: Vec<String>,
+}
+
+/// Same-key transactions in two independent editor instances.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryIndependentGestureVector {
+    pub key: &'static str,
+    pub first_normalized: f64,
+    pub second_normalized: f64,
+    pub both_committed_changed: bool,
+}
+
+/// Responsive row-major compact/expanded flow evidence at representative
+/// logical widths. `compact_too_narrow` intentionally exceeds its 50pt input
+/// width; hosts scroll instead of shrinking below the hit-target minimum.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryFlowVector {
+    pub compact_wide: RotaryControlFlowLayout,
+    pub compact_narrow: RotaryControlFlowLayout,
+    pub compact_too_narrow: RotaryControlFlowLayout,
+    pub expanded_wide: RotaryControlFlowLayout,
+}
+
+/// Machine-readable production rotary-control evidence shared by consumers.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryVectorReport {
+    pub host_backed_keys: Vec<&'static str>,
+    pub controls: Vec<RotaryControlVector>,
+    pub simultaneous: RotarySimultaneousGestureVector,
+    pub independent_instances: RotaryIndependentGestureVector,
+    pub flow: RotaryFlowVector,
+}
+
+fn fresh_vector_draft(target: Target) -> Result<Draft, String> {
+    Draft::new(target, json!({"version":1,"set":{}}))
+}
+
+fn rotary_readout(draft: &Draft, key: &str) -> Result<String, String> {
+    ScalarControl::bind(draft, key)
+        .ok_or_else(|| format!("missing rotary vector control {key}"))
+        .map(|control| control.readout())
+}
+
+fn rotary_commit_readout(
+    target: Target,
+    key: &'static str,
+    mutate: impl FnOnce(&mut ScalarTransaction, &mut Draft) -> Result<bool, String>,
+) -> Result<(bool, String), String> {
+    let mut draft = fresh_vector_draft(target)?;
+    let mut transaction = rotary_control_begin(&draft, key)
+        .ok_or_else(|| format!("missing rotary transaction {key}"))?;
+    mutate(&mut transaction, &mut draft)?;
+    let changed = matches!(
+        transaction.commit(&mut draft)?,
+        ScalarGestureEnd::Commit { changed: true }
+    );
+    Ok((changed, rotary_readout(&draft, key)?))
+}
+
+fn rotary_geometry_vector(
+    size_name: &'static str,
+    size: super::embedding::LogicalSize,
+    snapshot: &ScalarSnapshot,
+) -> Result<RotaryControlGeometryVector, String> {
+    let bounds = LogicalRect::new(0., 0., size.width, size.height);
+    let view = rotary_control_view(
+        bounds,
+        snapshot,
+        false,
+        super::control::ScalarGestureVisualState::Idle,
+    )?;
+    Ok(RotaryControlGeometryVector {
+        size_name,
+        bounds,
+        layout: view.layout,
+    })
+}
+
+fn validate_one_rotary_control(
+    target: Target,
+    key: &'static str,
+) -> Result<RotaryControlVector, String> {
+    let draft = fresh_vector_draft(target)?;
+    let snapshot = ScalarSnapshot::bind(&draft, key)
+        .ok_or_else(|| format!("missing rotary snapshot {key}"))?;
+    let caption = rotary_control_caption(key)
+        .ok_or_else(|| format!("missing canonical rotary caption {key}"))?;
+    let compact = rotary_geometry_vector("compact", ROTARY_CONTROL_COMPACT_SIZE, &snapshot)?;
+    let minimum = rotary_geometry_vector("minimum", ROTARY_CONTROL_MINIMUM_SIZE, &snapshot)?;
+    let expanded = rotary_geometry_vector("expanded", ROTARY_CONTROL_EXPANDED_SIZE, &snapshot)?;
+    let view = rotary_control_view(
+        compact.bounds,
+        &snapshot,
+        true,
+        super::control::ScalarGestureVisualState::Idle,
+    )?;
+    if view.text.caption != caption
+        || !view.accessibility.label.starts_with(caption)
+        || !view.accessibility.numeric_step.is_finite()
+        || view.accessibility.numeric_step <= 0.
+        || view.paint.focus_rect.is_none()
+    {
+        return Err(format!("invalid canonical rotary metadata for {key}"));
+    }
+    if !super::control::rotary_control_hit(&compact.layout, compact.layout.center) {
+        return Err(format!("rotary center misses its hit region for {key}"));
+    }
+
+    let initial = ScalarControl::bind(&draft, key)
+        .ok_or_else(|| format!("missing rotary control {key}"))?
+        .normalized();
+    let step_direction = if initial > 0.5 { -1. } else { 1. };
+    let drag_direction = if initial > 0.5 { -36. } else { 36. };
+    let (keyboard_changed, keyboard_readout) =
+        rotary_commit_readout(target, key, |transaction, draft| {
+            rotary_control_step(transaction, draft, step_direction, false)
+        })?;
+    let (drag_changed, drag_readout) = rotary_commit_readout(target, key, |transaction, draft| {
+        rotary_control_drag(transaction, draft, drag_direction, 0., false)
+    })?;
+    let typed_input = rotary_typed_entry(key)
+        .ok_or_else(|| format!("missing canonical rotary typed entry {key}"))?;
+    let (typed_changed, typed_readout) =
+        rotary_commit_readout(target, key, |transaction, draft| {
+            rotary_control_type(transaction, draft, typed_input)
+        })?;
+    if !keyboard_changed || !drag_changed || !typed_changed {
+        return Err(format!("rotary interaction did not mutate {key}"));
+    }
+
+    let mut cancel_draft = fresh_vector_draft(target)?;
+    let cancel_before = rotary_readout(&cancel_draft, key)?;
+    let mut cancel_transaction = rotary_control_begin(&cancel_draft, key)
+        .ok_or_else(|| format!("missing rotary transaction {key}"))?;
+    rotary_control_drag(
+        &mut cancel_transaction,
+        &mut cancel_draft,
+        drag_direction,
+        0.,
+        false,
+    )?;
+    let cancel_end = cancel_transaction.cancel(&mut cancel_draft)?;
+    let cancel_readout = rotary_readout(&cancel_draft, key)?;
+    let cancel_restored = matches!(cancel_end, ScalarGestureEnd::Cancel { restored: true })
+        && cancel_readout == cancel_before
+        && cancel_draft.patch()["set"].get(key).is_none();
+    if !cancel_restored {
+        return Err(format!("rotary cancellation did not restore {key}"));
+    }
+
+    let mut superseded_draft = fresh_vector_draft(target)?;
+    let mut superseded_transaction = rotary_control_begin(&superseded_draft, key)
+        .ok_or_else(|| format!("missing rotary transaction {key}"))?;
+    rotary_control_step(
+        &mut superseded_transaction,
+        &mut superseded_draft,
+        step_direction,
+        false,
+    )?;
+    let external_position = if initial < 0.65 { 0.7 } else { 0.3 };
+    ScalarControl::bind(&superseded_draft, key)
+        .ok_or_else(|| format!("missing rotary control {key}"))?
+        .apply(
+            &mut superseded_draft,
+            Gesture::SetPosition(external_position),
+        )?;
+    let stale_input = rotary_control_step(
+        &mut superseded_transaction,
+        &mut superseded_draft,
+        step_direction,
+        false,
+    )
+    .is_err();
+    let stale_commit = superseded_transaction
+        .commit(&mut superseded_draft)
+        .is_err();
+    let superseded_readout = rotary_readout(&superseded_draft, key)?;
+    let supersede_rejected = stale_input && stale_commit;
+    if !supersede_rejected {
+        return Err(format!(
+            "superseded rotary transaction was not rejected for {key}"
+        ));
+    }
+
+    Ok(RotaryControlVector {
+        key,
+        caption,
+        default_readout: rotary_readout(&draft, key)?,
+        accessibility_label: view.accessibility.label,
+        accessibility_help: view.accessibility.help,
+        numeric_step: view.accessibility.numeric_step,
+        typed_input,
+        compact,
+        minimum,
+        expanded,
+        keyboard_direction: step_direction,
+        keyboard_changed,
+        keyboard_readout,
+        drag_direction_logical_points: drag_direction,
+        drag_changed,
+        drag_readout,
+        typed_changed,
+        typed_readout,
+        cancel_restored,
+        cancel_readout,
+        supersede_rejected,
+        superseded_readout,
+    })
+}
+
+fn validate_simultaneous_rotary_gestures(
+    target: Target,
+) -> Result<RotarySimultaneousGestureVector, String> {
+    let mut draft = fresh_vector_draft(target)?;
+    let mut transactions = ROTARY_HOST_BACKED_KEYS
+        .iter()
+        .map(|key| {
+            rotary_control_begin(&draft, key)
+                .ok_or_else(|| format!("missing simultaneous rotary transaction {key}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    for (index, transaction) in transactions.iter_mut().enumerate() {
+        let key = transaction.control().key();
+        let initial = transaction.control().normalized();
+        let direction = if initial > 0.5 { -1. } else { 1. };
+        rotary_control_drag(
+            transaction,
+            &mut draft,
+            direction * (18. + index as f32),
+            0.,
+            false,
+        )
+        .map_err(|error| format!("simultaneous rotary drag {key}: {error}"))?;
+    }
+    let mut committed_changed = Vec::new();
+    let mut final_readouts = Vec::new();
+    for transaction in transactions.into_iter().rev() {
+        let key = transaction.control().key();
+        let end = transaction
+            .commit(&mut draft)
+            .map_err(|error| format!("simultaneous rotary commit {key}: {error}"))?;
+        committed_changed.push(matches!(end, ScalarGestureEnd::Commit { changed: true }));
+        final_readouts.push(rotary_readout(&draft, key)?);
+    }
+    committed_changed.reverse();
+    final_readouts.reverse();
+    if committed_changed.iter().any(|changed| !changed) {
+        return Err("simultaneous rotary vector contained a no-op commit".into());
+    }
+    Ok(RotarySimultaneousGestureVector {
+        keys: ROTARY_HOST_BACKED_KEYS.to_vec(),
+        committed_changed,
+        final_readouts,
+    })
+}
+
+fn validate_independent_rotary_instances(
+    target: Target,
+) -> Result<RotaryIndependentGestureVector, String> {
+    let key = "osc1.pos";
+    let mut first_draft = fresh_vector_draft(target)?;
+    let mut second_draft = fresh_vector_draft(target)?;
+    let mut first = rotary_control_begin(&first_draft, key)
+        .ok_or("missing first independent rotary transaction")?;
+    let mut second = rotary_control_begin(&second_draft, key)
+        .ok_or("missing second independent rotary transaction")?;
+    rotary_control_drag(&mut first, &mut first_draft, 36., 0., false)?;
+    rotary_control_drag(&mut second, &mut second_draft, 54., 0., false)?;
+    let first_changed = matches!(
+        first.commit(&mut first_draft)?,
+        ScalarGestureEnd::Commit { changed: true }
+    );
+    let second_changed = matches!(
+        second.commit(&mut second_draft)?,
+        ScalarGestureEnd::Commit { changed: true }
+    );
+    let first_normalized = ScalarControl::bind(&first_draft, key)
+        .ok_or("missing first independent rotary control")?
+        .normalized();
+    let second_normalized = ScalarControl::bind(&second_draft, key)
+        .ok_or("missing second independent rotary control")?
+        .normalized();
+    if !first_changed
+        || !second_changed
+        || (first_normalized - second_normalized).abs() <= VECTOR_EPSILON
+    {
+        return Err(format!(
+            "independent rotary instances interfered: first_changed={first_changed}, second_changed={second_changed}, first={first_normalized}, second={second_normalized}"
+        ));
+    }
+    Ok(RotaryIndependentGestureVector {
+        key,
+        first_normalized,
+        second_normalized,
+        both_committed_changed: first_changed && second_changed,
+    })
+}
+
+fn validate_rotary_flow() -> Result<RotaryFlowVector, String> {
+    let flow = RotaryFlowVector {
+        compact_wide: rotary_control_flow_layout(1280., 7, true)?,
+        compact_narrow: rotary_control_flow_layout(300., 7, true)?,
+        compact_too_narrow: rotary_control_flow_layout(50., 7, true)?,
+        expanded_wide: rotary_control_flow_layout(1280., 7, false)?,
+    };
+    if flow.compact_wide.columns != 7
+        || flow.compact_wide.rows != 1
+        || flow.compact_wide.required_width != 468.
+        || flow.compact_narrow.columns != 4
+        || flow.compact_narrow.rows != 2
+        || flow.compact_too_narrow.columns != 1
+        || flow.compact_too_narrow.required_width <= 50.
+        || flow.expanded_wide.columns != 7
+        || flow.expanded_wide.required_width != 580.
+    {
+        return Err("rotary flow layout mismatch".into());
+    }
+    Ok(flow)
+}
+
+/// Validate production rotary-control geometry, metadata, keyboard/pointer/
+/// typed input, cancellation, external supersession, simultaneous independent
+/// transactions and responsive compact/expanded flow. Native focus/event
+/// routing remains consumer-owned, but these are the exact shared semantics
+/// consumers compare rather than duplicating expectations.
+pub fn validate_rotary_control_vectors(target: Target) -> Result<RotaryVectorReport, String> {
+    let controls = ROTARY_HOST_BACKED_KEYS
+        .iter()
+        .map(|key| validate_one_rotary_control(target, key))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(RotaryVectorReport {
+        host_backed_keys: ROTARY_HOST_BACKED_KEYS.to_vec(),
+        simultaneous: validate_simultaneous_rotary_gestures(target)?,
+        independent_instances: validate_independent_rotary_instances(target)?,
+        flow: validate_rotary_flow()?,
+        controls,
+    })
 }
 
 // ---------- Accessibility reference vectors ----------

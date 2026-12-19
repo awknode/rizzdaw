@@ -16,10 +16,11 @@ use crate::{
     vm::forge::{Action, Draft, Inputs},
     widgets::Knob,
 };
-use egui::{Color32, RichText, Stroke, Ui, pos2, vec2};
+use egui::{Align2, Color32, RichText, Stroke, Ui, pos2, vec2};
 use rizz_core::params::ParamUnit;
 use rizz_dsp::forge::params::{Taper, V1};
 use serde_json::json;
+use std::collections::HashMap;
 mod modulation;
 mod scalar;
 mod sound;
@@ -31,6 +32,7 @@ mod tests;
 pub enum Page {
     #[default]
     Instrument,
+    Playable,
     Oscillators,
     Filter,
     Mod,
@@ -82,9 +84,17 @@ pub struct Editor {
     browser: PresetBrowser,
     sound: sound::Cache,
     direct_drag: Option<DirectDrag>,
-    osc1_position_transaction: Option<forge_control::ScalarTransaction>,
+    rotary_transactions: HashMap<String, forge_control::ScalarTransaction>,
     lfo: usize,
     env: usize,
+}
+
+fn production_rotary_control(key: &str) -> bool {
+    key.starts_with("osc1.")
+        || key.starts_with("osc2.")
+        || key.starts_with("filter1.")
+        || key.starts_with("filter2.")
+        || key == "glide.time"
 }
 
 impl Editor {
@@ -97,6 +107,7 @@ impl Editor {
                 ui.label(RichText::new("FORGE").size(24.).strong().color(AQUA));
                 for (page, label) in [
                     (Page::Instrument, "Instrument"),
+                    (Page::Playable, "Playable"),
                     (Page::Oscillators, "Oscillators"),
                     (Page::Filter, "Filter"),
                     (Page::Mod, "Mod"),
@@ -157,6 +168,7 @@ impl Editor {
                 .auto_shrink([false, false])
                 .show(ui, |ui| match self.page {
                     Page::Instrument => self.instrument_page(ui, draft, inputs),
+                    Page::Playable => self.playable_page(ui, draft),
                     Page::Oscillators | Page::Filter => self.sound_page(ui, draft),
                     Page::Mod => self.modulation(ui, draft),
                 });
@@ -486,6 +498,77 @@ impl Editor {
         }
     }
 
+    fn playable_page(&mut self, ui: &mut Ui, draft: &mut Draft) {
+        card(ui, "PLAYABLE CONTROLS", |ui| {
+            let compact = ui.available_width() < 640.;
+            let flow = forge_control::rotary_control_flow_layout(
+                ui.available_width(),
+                forge_control::ROTARY_HOST_BACKED_KEYS.len(),
+                compact,
+            );
+            let Ok(flow) = flow else {
+                ui.colored_label(theme::WARNING, "Unavailable playable-control layout");
+                return;
+            };
+            let tag_strip_height = 12.;
+            let (outer, _) = ui.allocate_exact_size(
+                vec2(
+                    flow.required_width,
+                    flow.required_height + flow.rows as f32 * tag_strip_height,
+                ),
+                egui::Sense::hover(),
+            );
+            for (key, logical) in forge_control::ROTARY_HOST_BACKED_KEYS
+                .iter()
+                .copied()
+                .zip(&flow.bounds)
+            {
+                let row = (logical.y / (logical.height + flow.spacing)).round() as usize;
+                let rect = egui::Rect::from_min_size(
+                    outer.min + vec2(logical.x, logical.y + row as f32 * tag_strip_height),
+                    vec2(logical.width, logical.height),
+                );
+                let caption = forge_control::rotary_control_caption(key).unwrap_or(key);
+                let mut control_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(rect)
+                        .id_salt(("playable-control", key)),
+                );
+                self.mapped_control_sized(
+                    &mut control_ui,
+                    draft,
+                    key,
+                    caption,
+                    None,
+                    Some(logical.width),
+                );
+                let group = if key.starts_with("filter1.") {
+                    "FILTER 1"
+                } else if key.starts_with("filter2.") {
+                    "FILTER 2"
+                } else if key.starts_with("osc1.") {
+                    "OSC 1"
+                } else if key.starts_with("osc2.") {
+                    "OSC 2"
+                } else {
+                    "VOICE"
+                };
+                ui.painter().text(
+                    pos2(rect.center().x, rect.bottom() + 1.),
+                    Align2::CENTER_TOP,
+                    group,
+                    theme::medium(9.),
+                    theme::TEXT_DIM,
+                );
+            }
+            ui.horizontal_wrapped(|ui| {
+                for key in forge_control::ROTARY_HOST_BACKED_KEYS {
+                    destination_feedback(ui, draft, key);
+                }
+            });
+        });
+    }
+
     fn performance_card(&mut self, ui: &mut Ui, draft: &mut Draft, macros: &[Mapping]) {
         card(ui, "PERFORMANCE", |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -565,7 +648,9 @@ impl Editor {
         // the width of its contents. Break before opening the control scope.
         let diameter = diameter_override.unwrap_or(if mapping.is_some() { 64. } else { 68. });
         let needed = match d.taper {
-            Taper::Linear | Taper::Log => diameter,
+            Taper::Linear | Taper::Log => {
+                diameter.max(forge_control::ROTARY_CONTROL_MINIMUM_SIZE.width)
+            }
             Taper::Choice(_) if !d.is_boolean() => 134.,
             _ => 0.,
         };
@@ -576,12 +661,15 @@ impl Editor {
             let current = draft.value(key).unwrap_or_default();
             match d.taper {
                 Taper::Linear | Taper::Log => {
-                    if key == forge_control::OSC1_POSITION_KEY && mapping.is_none() {
-                        if let Some(outcome) = scalar::osc1_position_control(
-                            ui,
-                            draft,
-                            &mut self.osc1_position_transaction,
-                        ) && outcome.error.is_some()
+                    if mapping.is_none() && production_rotary_control(key) {
+                        let mut active = self.rotary_transactions.remove(key);
+                        let outcome =
+                            scalar::rotary_control(ui, draft, key, diameter, &mut active);
+                        if let Some(transaction) = active {
+                            self.rotary_transactions.insert(key.to_owned(), transaction);
+                        }
+                        if let Some(outcome) = outcome
+                            && outcome.error.is_some()
                         {
                             self.error = outcome.error;
                         }

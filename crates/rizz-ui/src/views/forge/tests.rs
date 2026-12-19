@@ -51,6 +51,7 @@ fn forge_editor_pages_1280x720() {
         );
     for (page, file) in [
         (Page::Instrument, "instrument"),
+        (Page::Playable, "playable"),
         (Page::Oscillators, "oscillators"),
         (Page::Filter, "filter"),
         (Page::Mod, "mod"),
@@ -923,6 +924,113 @@ fn osc1_position_control_exposes_modulation_travel_in_accessible_help() {
 }
 
 #[test]
+fn production_rotary_controls_cover_oscillator_and_voice_scalars() {
+    let mut h = oscillator_detail_harness();
+    h.run_steps(4);
+
+    let warp = "Warp · osc1.warp.amount";
+    h.get_by_label(warp).focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch()["set"]["osc1.warp.amount"], json!(0.01));
+
+    let glide = "Glide time · glide.time";
+    let node = h.get_by_label(glide).accesskit_node();
+    assert_eq!(node.min_numeric_value(), Some(0.));
+    assert_eq!(node.max_numeric_value(), Some(1.));
+    h.get_by_label(glide)
+        .click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("0.25".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    let expected = params::V1::get("glide.time")
+        .unwrap()
+        .normalize(0.25)
+        .unwrap();
+    assert_eq!(h.state().1.patch()["set"]["glide.time"], json!(expected));
+    assert_eq!(h.state().1.plain("glide.time"), Some(0.25));
+}
+
+fn playable_harness(size: egui::Vec2) -> Harness<'static, (Editor, Draft)> {
+    Harness::builder()
+        .with_size(size)
+        .with_step_dt(1. / 60.)
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Playable,
+                    ..Editor::default()
+                },
+                fixture(),
+            ),
+        )
+}
+
+#[test]
+fn playable_surface_exposes_seven_controls_focus_exact_entry_and_feedback() {
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    for label in [
+        "Cutoff · filter1.cutoff",
+        "Cutoff · filter2.cutoff",
+        "Position · osc1.pos",
+        "Position · osc2.pos",
+        "Level · osc1.level",
+        "Level · osc2.level",
+        "Glide time · glide.time",
+    ] {
+        assert_eq!(h.query_all_by_label(label).count(), 1, "{label}");
+    }
+    let cutoff = h.get_by_label("Cutoff · filter1.cutoff");
+    assert!(
+        (cutoff.rect().width() - 76.).abs() < 1.,
+        "{:?}",
+        cutoff.rect()
+    );
+    cutoff.click();
+    h.run_steps(2);
+    assert!(h.get_by_label("Cutoff · filter1.cutoff").is_focused());
+    h.get_by_label("Cutoff · filter2.cutoff")
+        .click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("1.25 kHz".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!((h.state().1.plain("filter2.cutoff").unwrap() - 1250.).abs() < 1e-6);
+    assert!(
+        h.query_all_by_label_contains("filter1.cutoff ← lfo1")
+            .count()
+            > 0
+    );
+}
+
+#[test]
+fn playable_surface_flow_wraps_without_shrinking_at_narrow_width() {
+    let mut h = playable_harness(vec2(380., 720.));
+    h.run_steps(4);
+    let first = h.get_by_label("Cutoff · filter1.cutoff").rect();
+    let glide = h.get_by_label("Glide time · glide.time").rect();
+    assert!((first.width() - 60.).abs() < 1., "{first:?}");
+    assert!(glide.top() > first.top() + 60., "{first:?} {glide:?}");
+    assert!(
+        glide.top() - first.bottom() >= 15.,
+        "tag strip must not overlap wrapped captions: {first:?} {glide:?}"
+    );
+}
+
+#[test]
 fn detailed_filter_knob_uses_canonical_normalized_contract() {
     let mut h = Harness::builder()
         .with_size(vec2(1280., 900.))
@@ -946,8 +1054,9 @@ fn detailed_filter_knob_uses_canonical_normalized_contract() {
     assert_eq!(node.max_numeric_value(), Some(1.));
     assert!((node.numeric_value_step().unwrap() - 0.01).abs() < 1e-6);
 
-    h.get_by_label(label).focus();
+    h.get_by_label(label).click();
     h.run_steps(2);
+    assert!(h.get_by_label(label).is_focused());
     h.key_press(egui::Key::ArrowRight);
     h.run_steps(3);
     let wire = h.state().1.patch()["set"]["filter1.cutoff"]

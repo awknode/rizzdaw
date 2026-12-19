@@ -6,10 +6,10 @@ use crate::theme::{
 use crate::vm::forge::{
     Draft,
     control::{
-        self, Gesture, LogicalPoint, LogicalRect, OSC1_POSITION_PREFERRED_SIZE, Role,
-        ScalarControl, ScalarGestureVisualState, ScalarSnapshot, osc1_position_begin,
-        osc1_position_drag, osc1_position_reset, osc1_position_step, osc1_position_type,
-        osc1_position_view, rotary_control_layout,
+        self, Gesture, LogicalPoint, LogicalRect, ROTARY_CONTROL_MINIMUM_SIZE, Role, ScalarControl,
+        ScalarGestureVisualState, ScalarSnapshot, rotary_control_begin, rotary_control_drag,
+        rotary_control_layout, rotary_control_reset, rotary_control_step, rotary_control_type,
+        rotary_control_view,
     },
     modulation::ModulationTravel,
 };
@@ -328,11 +328,13 @@ fn logical_rect(rect: egui::Rect) -> LogicalRect {
     LogicalRect::new(rect.left(), rect.top(), rect.width(), rect.height())
 }
 
-fn osc1_one_shot(
+fn rotary_one_shot(
     draft: &mut Draft,
+    key: &str,
     mutate: impl FnOnce(&mut control::ScalarTransaction, &mut Draft) -> Result<bool, String>,
 ) -> Result<ScalarChange, String> {
-    let mut transaction = osc1_position_begin(draft).ok_or("Missing Forge osc1.pos transaction")?;
+    let mut transaction =
+        rotary_control_begin(draft, key).ok_or(format!("Missing Forge {key} transaction"))?;
     mutate(&mut transaction, draft)?;
     match transaction.commit(draft)? {
         control::ScalarGestureEnd::Commit { changed: true } => Ok(ScalarChange::Changed),
@@ -352,10 +354,10 @@ fn active_transaction_error(
     message
 }
 
-fn paint_osc1_position(
+fn paint_rotary_scalar(
     ui: &Ui,
     response: &Response,
-    view: &control::Osc1PositionView,
+    view: &control::RotaryControlView,
     exact_entry_active: bool,
 ) {
     if !ui.is_rect_visible(response.rect) {
@@ -421,21 +423,27 @@ fn paint_osc1_position(
     }
 }
 
-/// Render the production oscillator-one table-position control through the
-/// shared host-neutral view and canonical transaction reducers. Active drag
-/// state is owned by the embedding editor so cancellation and host
-/// invalidation survive across frames.
-pub fn osc1_position_control(
+/// Render one continuous production rotary scalar control through the shared
+/// host-neutral view and canonical transaction reducers. Active drag state is
+/// owned by the embedding editor so cancellation and host invalidation survive
+/// across frames. Discrete controls return `None` and must use another widget.
+pub fn rotary_control(
     ui: &mut Ui,
     draft: &mut Draft,
+    key: &str,
+    diameter: f32,
     active: &mut Option<control::ScalarTransaction>,
 ) -> Option<ScalarOutcome> {
-    let control = ScalarControl::bind(draft, control::OSC1_POSITION_KEY)?;
+    let control = ScalarControl::bind(draft, key)?;
     let descriptor = control.descriptor();
-    let size = vec2(
-        OSC1_POSITION_PREFERRED_SIZE.width,
-        OSC1_POSITION_PREFERRED_SIZE.height,
-    );
+    if !matches!(
+        descriptor.taper,
+        rizz_dsp::forge::params::Taper::Linear | rizz_dsp::forge::params::Taper::Log
+    ) {
+        return None;
+    }
+    let diameter = diameter.max(ROTARY_CONTROL_MINIMUM_SIZE.width);
+    let size = vec2(diameter, diameter + 34.);
     let (rect, mut response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
     let bounds = logical_rect(rect);
     let layout = rotary_control_layout(bounds).ok()?;
@@ -447,14 +455,18 @@ pub fn osc1_position_control(
         && let Err(message) = transaction.validate(draft)
     {
         *active = None;
-        error = Some(format!("Forge osc1.pos gesture invalidated: {message}"));
+        error = Some(format!("Forge {key} gesture invalidated: {message}"));
     }
 
     let exact_active = exact_entry_active(ui, id);
     if exact_active {
         let readout = egui_rect(layout.readout_rect);
+        let entry_rect = egui::Rect::from_center_size(
+            readout.center(),
+            vec2(readout.width().max(96.), readout.height()),
+        );
         let mut typed_text = String::new();
-        if entry_with(ui, id, readout, &(0.0..=1.0), |text| {
+        if entry_with(ui, id, entry_rect, &(0.0..=1.0), |text| {
             typed_text = text.to_owned();
             control::parse(descriptor, text)
                 .ok()
@@ -462,8 +474,8 @@ pub fn osc1_position_control(
         })
         .is_some()
         {
-            match osc1_one_shot(draft, |transaction, draft| {
-                osc1_position_type(transaction, draft, &typed_text)
+            match rotary_one_shot(draft, key, |transaction, draft| {
+                rotary_control_type(transaction, draft, &typed_text)
             }) {
                 Ok(next) => change = next,
                 Err(message) => error = Some(message),
@@ -481,17 +493,17 @@ pub fn osc1_position_control(
                 || input.modifiers.mac_cmd
         });
         if response.drag_started() && !drag_cancelled && !host_pointer_modified {
-            *active = osc1_position_begin(draft);
+            *active = rotary_control_begin(draft, key);
             ui.memory_mut(|memory| memory.request_focus(id));
         }
         if response.dragged() && !drag_cancelled && !host_pointer_modified {
             if active.is_none() {
-                *active = osc1_position_begin(draft);
+                *active = rotary_control_begin(draft, key);
             }
             if let (Some(transaction), Some(delta)) = (active.as_mut(), response.total_drag_delta())
             {
                 let fine = ui.input(|input| input.modifiers.shift);
-                match osc1_position_drag(transaction, draft, delta.x, delta.y, fine) {
+                match rotary_control_drag(transaction, draft, delta.x, delta.y, fine) {
                     Ok(true) => change = ScalarChange::Changed,
                     Ok(false) => change = ScalarChange::Unchanged,
                     Err(message) => {
@@ -512,6 +524,9 @@ pub fn osc1_position_control(
                 }
             }
             ui.data_mut(|data| data.insert_persisted(cancel_key, true));
+        }
+        if response.clicked() {
+            ui.memory_mut(|memory| memory.request_focus(id));
         }
         if response.drag_stopped() {
             ui.data_mut(|data| data.remove::<bool>(cancel_key));
@@ -582,15 +597,15 @@ pub fn osc1_position_control(
         let mut one_shot_error = None;
 
         if active.is_none() && (response.double_clicked() || (response.has_focus() && reset_key)) {
-            match osc1_one_shot(draft, |transaction, draft| {
-                osc1_position_reset(transaction, draft)
+            match rotary_one_shot(draft, key, |transaction, draft| {
+                rotary_control_reset(transaction, draft)
             }) {
                 Ok(next) => change = next,
                 Err(message) => one_shot_error = Some(message),
             }
         } else if active.is_none() && step_delta != 0. {
-            match osc1_one_shot(draft, |transaction, draft| {
-                osc1_position_step(transaction, draft, step_delta, fine)
+            match rotary_one_shot(draft, key, |transaction, draft| {
+                rotary_control_step(transaction, draft, step_delta, fine)
             }) {
                 Ok(next) => change = next,
                 Err(message) => one_shot_error = Some(message),
@@ -598,7 +613,7 @@ pub fn osc1_position_control(
         } else if active.is_none()
             && let Some(position) = accesskit_positions.last().copied()
         {
-            match osc1_one_shot(draft, |transaction, draft| {
+            match rotary_one_shot(draft, key, |transaction, draft| {
                 transaction.change(draft, Gesture::SetPosition(position))
             }) {
                 Ok(next) => change = next,
@@ -618,13 +633,13 @@ pub fn osc1_position_control(
         }
     }
 
-    let snapshot = ScalarSnapshot::bind(draft, control::OSC1_POSITION_KEY)?;
+    let snapshot = ScalarSnapshot::bind(draft, key)?;
     let gesture = if active.is_some() {
         ScalarGestureVisualState::Active
     } else {
         ScalarGestureVisualState::Idle
     };
-    let view = osc1_position_view(bounds, &snapshot, response.has_focus(), gesture).ok()?;
+    let view = rotary_control_view(bounds, &snapshot, response.has_focus(), gesture).ok()?;
     response.widget_info(|| {
         let mut info = egui::WidgetInfo::slider(
             true,
@@ -639,7 +654,7 @@ pub fn osc1_position_control(
         node.set_min_numeric_value(view.accessibility.numeric_minimum);
         node.set_max_numeric_value(view.accessibility.numeric_maximum);
     });
-    let travel = draft.modulation_travel(control::OSC1_POSITION_KEY);
+    let travel = draft.modulation_travel(key);
     let static_help = view.accessibility.help.as_str();
     let travel_help;
     let help = if let Some(travel) = travel {
@@ -655,7 +670,7 @@ pub fn osc1_position_control(
         static_help
     };
     response = describe(response, &view.accessibility.label, help);
-    paint_osc1_position(ui, &response, &view, exact_active);
+    paint_rotary_scalar(ui, &response, &view, exact_active);
     if let Some(travel) = travel {
         paint_range(
             ui,

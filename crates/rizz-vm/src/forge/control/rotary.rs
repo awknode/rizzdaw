@@ -8,19 +8,80 @@
 use super::{Gesture, Role, ScalarSnapshot, ScalarTransaction, knob_position_delta};
 use crate::forge::Draft;
 use crate::forge::embedding::LogicalSize;
+use rizz_dsp::forge::params::{Taper, V1};
 use serde::Serialize;
 
 pub const OSC1_POSITION_KEY: &str = "osc1.pos";
 pub const OSC1_POSITION_CAPTION: &str = "Position";
 
-/// Compact production oscillator-control size used by the shared editor at
-/// unit scale. Host scale multiplies physical pixels, not these logical values.
-pub const OSC1_POSITION_PREFERRED_SIZE: LogicalSize = LogicalSize::new(60., 94.);
-/// Minimum logical control size. Below this, hosts should scroll or allocate
-/// more room rather than shrinking hit targets further.
-pub const OSC1_POSITION_MINIMUM_SIZE: LogicalSize = LogicalSize::new(56., 90.);
+/// The seven continuous keys in the shared playable rotary surface. Host
+/// parameter IDs intentionally do not appear here; consumers own that mapping.
+pub const ROTARY_HOST_BACKED_KEYS: &[&str] = &[
+    "filter1.cutoff",
+    "filter2.cutoff",
+    "osc1.pos",
+    "osc2.pos",
+    "osc1.level",
+    "osc2.level",
+    "glide.time",
+];
 
-const _: () = assert!(OSC1_POSITION_MINIMUM_SIZE.width < OSC1_POSITION_PREFERRED_SIZE.width);
+/// Compact production rotary-control size used by the shared editor at unit
+/// scale. Host scale multiplies physical pixels, not these logical values.
+pub const ROTARY_CONTROL_COMPACT_SIZE: LogicalSize = LogicalSize::new(60., 94.);
+/// Minimum logical rotary-control size. Below this, hosts should scroll or
+/// allocate more room rather than shrinking hit targets further.
+pub const ROTARY_CONTROL_MINIMUM_SIZE: LogicalSize = LogicalSize::new(56., 90.);
+/// Expanded logical rotary-control size for hosts with additional room. The
+/// layout algorithm also accepts intermediate and larger finite bounds.
+pub const ROTARY_CONTROL_EXPANDED_SIZE: LogicalSize = LogicalSize::new(76., 110.);
+/// Preferred compact logical rotary-control size.
+pub const ROTARY_CONTROL_PREFERRED_SIZE: LogicalSize = ROTARY_CONTROL_COMPACT_SIZE;
+/// Backward-compatible oscillator-position aliases for the shared rotary size.
+pub const OSC1_POSITION_PREFERRED_SIZE: LogicalSize = ROTARY_CONTROL_COMPACT_SIZE;
+pub const OSC1_POSITION_MINIMUM_SIZE: LogicalSize = ROTARY_CONTROL_MINIMUM_SIZE;
+/// Logical spacing between independent rotary controls in the reusable flow.
+pub const ROTARY_CONTROL_FLOW_SPACING: f32 = 8.;
+
+const _: () = assert!(ROTARY_CONTROL_MINIMUM_SIZE.width < ROTARY_CONTROL_COMPACT_SIZE.width);
+
+/// Canonical concise caption for production rotary scalar controls. Keys are
+/// deliberately enumerated so hosts cannot invent inconsistent captions for
+/// the shared oscillator/filter/voice surface.
+pub fn rotary_control_caption(key: &str) -> Option<&'static str> {
+    if key == "glide.time" {
+        return Some("Glide time");
+    }
+    if let Some(suffix) = key
+        .strip_prefix("osc1.")
+        .or_else(|| key.strip_prefix("osc2."))
+    {
+        return match suffix {
+            "pos" => Some("Position"),
+            "warp.amount" => Some("Warp"),
+            "level" => Some("Level"),
+            "detune" => Some("Detune"),
+            "curve" => Some("Curve"),
+            "spread" => Some("Spread"),
+            "blend" => Some("Blend"),
+            "random" => Some("Random"),
+            _ => None,
+        };
+    }
+    if let Some(suffix) = key
+        .strip_prefix("filter1.")
+        .or_else(|| key.strip_prefix("filter2."))
+    {
+        return match suffix {
+            "cutoff" => Some("Cutoff"),
+            "resonance" => Some("Resonance"),
+            "drive" => Some("Drive"),
+            "vowel" => Some("Vowel"),
+            _ => None,
+        };
+    }
+    None
+}
 
 const CAPTION_OFFSET: f32 = 14.;
 const READOUT_HEIGHT: f32 = 16.;
@@ -171,8 +232,24 @@ pub enum ScalarGestureVisualState {
     Active,
 }
 
+/// Deterministic logical flow layout for a row-major group of rotary controls.
+/// Coordinates are relative to the host-allocated flow origin; the host owns
+/// scrolling, centering and physical scaling. If the available width is below
+/// one control, the layout still emits one minimum-width column and the host
+/// should scroll horizontally rather than shrinking the hit target.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Osc1PositionView {
+pub struct RotaryControlFlowLayout {
+    pub compact: bool,
+    pub columns: usize,
+    pub rows: usize,
+    pub spacing: f32,
+    pub required_width: f32,
+    pub required_height: f32,
+    pub bounds: Vec<LogicalRect>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryControlView {
     pub key: String,
     pub normalized: f64,
     pub layout: RotaryControlLayout,
@@ -181,6 +258,9 @@ pub struct Osc1PositionView {
     pub accessibility: RotaryControlAccessibility,
     pub gesture: ScalarGestureVisualState,
 }
+
+/// Backward-compatible name for the first exported rotary scalar view.
+pub type Osc1PositionView = RotaryControlView;
 
 fn angled(center: LogicalPoint, angle: f32, radius: f32) -> LogicalPoint {
     LogicalPoint::new(
@@ -247,30 +327,86 @@ pub fn rotary_control_layout(bounds: LogicalRect) -> Result<RotaryControlLayout,
     })
 }
 
-/// Construct the complete logical view for the production oscillator-one
-/// table-position control. `snapshot` must bind `osc1.pos`; hosts rebind it
-/// after canonical revision changes. `focused` only affects focus paint and
+/// Resolve a deterministic row-major logical flow for independent rotary
+/// controls. `available_width` is in logical points. The result is relative to
+/// `(0, 0)`; hosts may offset it, center it, or scroll it as a group.
+pub fn rotary_control_flow_layout(
+    available_width: f32,
+    control_count: usize,
+    compact: bool,
+) -> Result<RotaryControlFlowLayout, String> {
+    if !available_width.is_finite() || available_width <= 0. || control_count == 0 {
+        return Err(
+            "Forge rotary flow requires finite positive width and at least one control".into(),
+        );
+    }
+    let size = if compact {
+        ROTARY_CONTROL_COMPACT_SIZE
+    } else {
+        ROTARY_CONTROL_EXPANDED_SIZE
+    };
+    let spacing = ROTARY_CONTROL_FLOW_SPACING;
+    let columns = ((available_width + spacing) / (size.width + spacing))
+        .floor()
+        .max(1.) as usize;
+    let columns = columns.min(control_count);
+    let rows = control_count.div_ceil(columns);
+    let required_width = columns as f32 * size.width + columns.saturating_sub(1) as f32 * spacing;
+    let required_height = rows as f32 * size.height + rows.saturating_sub(1) as f32 * spacing;
+    let bounds = (0..control_count)
+        .map(|index| {
+            let column = index % columns;
+            let row = index / columns;
+            LogicalRect::new(
+                column as f32 * (size.width + spacing),
+                row as f32 * (size.height + spacing),
+                size.width,
+                size.height,
+            )
+        })
+        .collect();
+    Ok(RotaryControlFlowLayout {
+        compact,
+        columns,
+        rows,
+        spacing,
+        required_width,
+        required_height,
+        bounds,
+    })
+}
+
+/// Construct the complete logical view for one continuous production rotary
+/// scalar control. `snapshot` must bind a canonical linear/log control whose
+/// key has a shared production caption. Hosts rebind the snapshot after
+/// canonical revision changes. `focused` only affects focus paint and
 /// `gesture` only affects pressed/active paint state. Text is physical-unit
 /// canonical readout, while numeric accessibility remains normalized `0..=1`.
-pub fn osc1_position_view(
+pub fn rotary_control_view(
     bounds: LogicalRect,
     snapshot: &ScalarSnapshot,
     focused: bool,
     gesture: ScalarGestureVisualState,
-) -> Result<Osc1PositionView, String> {
+) -> Result<RotaryControlView, String> {
     let control = snapshot.control();
-    if control.key() != OSC1_POSITION_KEY {
+    if !matches!(control.descriptor().taper, Taper::Linear | Taper::Log) {
         return Err(format!(
-            "osc1_position_view requires {OSC1_POSITION_KEY}, got {}",
+            "rotary_control_view requires a continuous Forge scalar, got {}",
             control.key()
         ));
     }
-    if bounds.width < OSC1_POSITION_MINIMUM_SIZE.width
-        || bounds.height < OSC1_POSITION_MINIMUM_SIZE.height
+    let caption = rotary_control_caption(control.key()).ok_or_else(|| {
+        format!(
+            "rotary_control_view has no production caption for {}",
+            control.key()
+        )
+    })?;
+    if bounds.width < ROTARY_CONTROL_MINIMUM_SIZE.width
+        || bounds.height < ROTARY_CONTROL_MINIMUM_SIZE.height
     {
         return Err(format!(
-            "osc1_position_view requires at least {}x{} logical points",
-            OSC1_POSITION_MINIMUM_SIZE.width, OSC1_POSITION_MINIMUM_SIZE.height
+            "rotary_control_view requires at least {}x{} logical points",
+            ROTARY_CONTROL_MINIMUM_SIZE.width, ROTARY_CONTROL_MINIMUM_SIZE.height
         ));
     }
     let layout = rotary_control_layout(bounds)?;
@@ -282,7 +418,7 @@ pub fn osc1_position_view(
     let value_arc =
         ((end - start).abs() > 0.01).then(|| arc(layout.center, track_radius, start, end, 3.));
     let indicator_angle = end;
-    let view = Osc1PositionView {
+    let view = RotaryControlView {
         key: control.key().to_owned(),
         normalized,
         paint: RotaryControlPaint {
@@ -310,7 +446,7 @@ pub fn osc1_position_view(
             focus_rect: focused.then_some(layout.rotary_hit_region),
         },
         text: RotaryControlText {
-            caption: OSC1_POSITION_CAPTION.to_owned(),
+            caption: caption.to_owned(),
             caption_position: layout.caption_position,
             caption_font_size: 11.,
             value: control.readout(),
@@ -319,7 +455,7 @@ pub fn osc1_position_view(
         },
         accessibility: RotaryControlAccessibility {
             role: control.role(),
-            label: control.accessibility_label(OSC1_POSITION_CAPTION),
+            label: control.accessibility_label(caption),
             value: control.readout(),
             help: control.accessibility_help().to_owned(),
             numeric_value: normalized,
@@ -333,30 +469,71 @@ pub fn osc1_position_view(
     Ok(view)
 }
 
-/// Primary hit test for the oscillator-position control in logical points.
-pub fn osc1_position_hit(layout: &RotaryControlLayout, point: LogicalPoint) -> bool {
+/// Construct the complete logical view for the production oscillator-one
+/// table-position control. This is the stable A1.1 entry point over the
+/// generic rotary scalar implementation.
+pub fn osc1_position_view(
+    bounds: LogicalRect,
+    snapshot: &ScalarSnapshot,
+    focused: bool,
+    gesture: ScalarGestureVisualState,
+) -> Result<Osc1PositionView, String> {
+    let key = snapshot.control().key();
+    if key != OSC1_POSITION_KEY {
+        return Err(format!(
+            "osc1_position_view requires {OSC1_POSITION_KEY}, got {key}"
+        ));
+    }
+    rotary_control_view(bounds, snapshot, focused, gesture)
+}
+
+/// Primary hit test for a rotary scalar control in logical points.
+pub fn rotary_control_hit(layout: &RotaryControlLayout, point: LogicalPoint) -> bool {
     layout.hit_region.contains(point)
 }
 
-/// Begin a canonical oscillator-position transaction.
-pub fn osc1_position_begin(draft: &Draft) -> Option<ScalarTransaction> {
-    ScalarTransaction::begin(draft, OSC1_POSITION_KEY)
+/// Backward-compatible oscillator-position hit-test entry point.
+pub fn osc1_position_hit(layout: &RotaryControlLayout, point: LogicalPoint) -> bool {
+    rotary_control_hit(layout, point)
+}
+
+/// Begin a canonical transaction for a continuous production rotary scalar
+/// control. Discrete, unknown and non-production continuous keys return
+/// `None`; hosts should use their appropriate control path instead.
+pub fn rotary_control_begin(draft: &Draft, key: &str) -> Option<ScalarTransaction> {
+    let descriptor = V1::get(key)?;
+    (matches!(descriptor.taper, Taper::Linear | Taper::Log)
+        && rotary_control_caption(key).is_some())
+    .then(|| ScalarTransaction::begin(draft, key))
+    .flatten()
+}
+
+fn require_continuous(transaction: &ScalarTransaction, operation: &str) -> Result<(), String> {
+    if matches!(
+        transaction.control().descriptor().taper,
+        Taper::Linear | Taper::Log
+    ) && rotary_control_caption(transaction.control().key()).is_some()
+    {
+        Ok(())
+    } else {
+        Err(format!(
+            "{operation} requires a production continuous Forge rotary transaction"
+        ))
+    }
 }
 
 /// Apply cumulative logical-point drag travel since gesture start. Right or
 /// upward travel is positive, the dominant axis wins, and fine mode is one
 /// tenth sensitivity. The canonical baseline captured at transaction start is
 /// retained, so exact reversal restores the original wire representation.
-pub fn osc1_position_drag(
+pub fn rotary_control_drag(
     transaction: &mut ScalarTransaction,
     draft: &mut Draft,
     cumulative_dx: f32,
     cumulative_dy: f32,
     fine: bool,
 ) -> Result<bool, String> {
-    if transaction.control().key() != OSC1_POSITION_KEY {
-        return Err("osc1_position_drag requires an osc1.pos transaction".into());
-    }
+    require_continuous(transaction, "rotary_control_drag")?;
     let delta = knob_position_delta(cumulative_dx, cumulative_dy, fine)
         .ok_or("Unsupported Forge gesture")?;
     transaction.change(
@@ -366,41 +543,90 @@ pub fn osc1_position_drag(
 }
 
 /// Apply a canonical keyboard, wheel or accessibility step to an open
-/// oscillator-position transaction.
+/// continuous rotary scalar transaction.
+pub fn rotary_control_step(
+    transaction: &mut ScalarTransaction,
+    draft: &mut Draft,
+    steps: f64,
+    fine: bool,
+) -> Result<bool, String> {
+    require_continuous(transaction, "rotary_control_step")?;
+    transaction.change(draft, transaction.control().step_gesture(steps, fine))
+}
+
+/// Apply canonical reset input to an open continuous rotary scalar transaction.
+pub fn rotary_control_reset(
+    transaction: &mut ScalarTransaction,
+    draft: &mut Draft,
+) -> Result<bool, String> {
+    require_continuous(transaction, "rotary_control_reset")?;
+    transaction.change(draft, Gesture::Reset)
+}
+
+/// Apply canonical typed physical-unit input to an open continuous rotary
+/// scalar transaction.
+pub fn rotary_control_type(
+    transaction: &mut ScalarTransaction,
+    draft: &mut Draft,
+    text: &str,
+) -> Result<bool, String> {
+    require_continuous(transaction, "rotary_control_type")?;
+    transaction.change(draft, Gesture::Type(text.to_owned()))
+}
+
+fn require_osc1(transaction: &ScalarTransaction, operation: &str) -> Result<(), String> {
+    if transaction.control().key() == OSC1_POSITION_KEY {
+        Ok(())
+    } else {
+        Err(format!("{operation} requires an osc1.pos transaction"))
+    }
+}
+
+/// Begin a canonical oscillator-position transaction.
+pub fn osc1_position_begin(draft: &Draft) -> Option<ScalarTransaction> {
+    rotary_control_begin(draft, OSC1_POSITION_KEY)
+}
+
+/// Backward-compatible oscillator-position drag entry point.
+pub fn osc1_position_drag(
+    transaction: &mut ScalarTransaction,
+    draft: &mut Draft,
+    cumulative_dx: f32,
+    cumulative_dy: f32,
+    fine: bool,
+) -> Result<bool, String> {
+    require_osc1(transaction, "osc1_position_drag")?;
+    rotary_control_drag(transaction, draft, cumulative_dx, cumulative_dy, fine)
+}
+
+/// Backward-compatible oscillator-position step entry point.
 pub fn osc1_position_step(
     transaction: &mut ScalarTransaction,
     draft: &mut Draft,
     steps: f64,
     fine: bool,
 ) -> Result<bool, String> {
-    if transaction.control().key() != OSC1_POSITION_KEY {
-        return Err("osc1_position_step requires an osc1.pos transaction".into());
-    }
-    transaction.change(draft, transaction.control().step_gesture(steps, fine))
+    require_osc1(transaction, "osc1_position_step")?;
+    rotary_control_step(transaction, draft, steps, fine)
 }
 
-/// Apply canonical reset input to an open oscillator-position transaction.
+/// Backward-compatible oscillator-position reset entry point.
 pub fn osc1_position_reset(
     transaction: &mut ScalarTransaction,
     draft: &mut Draft,
 ) -> Result<bool, String> {
-    if transaction.control().key() != OSC1_POSITION_KEY {
-        return Err("osc1_position_reset requires an osc1.pos transaction".into());
-    }
-    transaction.change(draft, Gesture::Reset)
+    require_osc1(transaction, "osc1_position_reset")?;
+    rotary_control_reset(transaction, draft)
 }
 
-/// Apply canonical typed physical-unit input to an open oscillator-position
-/// transaction.
+/// Backward-compatible oscillator-position typed-input entry point.
 pub fn osc1_position_type(
     transaction: &mut ScalarTransaction,
     draft: &mut Draft,
     text: &str,
 ) -> Result<bool, String> {
-    if transaction.control().key() != OSC1_POSITION_KEY {
-        return Err("osc1_position_type requires an osc1.pos transaction".into());
-    }
-    transaction.change(draft, Gesture::Type(text.to_owned()))
+    require_osc1(transaction, "osc1_position_type")?;
+    rotary_control_type(transaction, draft, text)
 }
 
 #[cfg(test)]
@@ -460,6 +686,61 @@ mod tests {
         .unwrap();
         assert_eq!(minimum.diameter, 56.);
         assert_eq!(minimum.hit_region.width, OSC1_POSITION_MINIMUM_SIZE.width);
+    }
+
+    #[test]
+    fn production_rotary_captions_cover_oscillator_filter_and_voice_continuous_keys() {
+        for descriptor in rizz_dsp::forge::params::DESCRIPTORS.iter() {
+            let production_prefix = descriptor.key.starts_with("osc1.")
+                || descriptor.key.starts_with("osc2.")
+                || descriptor.key.starts_with("filter1.")
+                || descriptor.key.starts_with("filter2.")
+                || descriptor.key == "glide.time";
+            if production_prefix && matches!(descriptor.taper, Taper::Linear | Taper::Log) {
+                assert!(
+                    rotary_control_caption(descriptor.key).is_some(),
+                    "missing caption for {}",
+                    descriptor.key
+                );
+            }
+        }
+        for key in ROTARY_HOST_BACKED_KEYS {
+            assert!(rotary_control_caption(key).is_some(), "missing {key}");
+        }
+    }
+
+    #[test]
+    fn generic_rotary_scalar_supports_log_controls_and_rejects_discrete_keys() {
+        let mut d = draft();
+        d.set_plain("filter1.cutoff", 1000.).unwrap();
+        let snapshot = ScalarSnapshot::bind(&d, "filter1.cutoff").unwrap();
+        let bounds = LogicalRect::new(0., 0., 68., 102.);
+        let view =
+            rotary_control_view(bounds, &snapshot, true, ScalarGestureVisualState::Idle).unwrap();
+        assert_eq!(view.text.caption, "Cutoff");
+        assert_eq!(view.accessibility.label, "Cutoff · filter1.cutoff");
+        assert_eq!(view.layout.diameter, 68.);
+        assert_eq!(view.text.value, snapshot.control().readout());
+        assert!(rotary_control_hit(&view.layout, view.layout.center));
+
+        let mut transaction = rotary_control_begin(&d, "filter1.cutoff").unwrap();
+        assert!(rotary_control_type(&mut transaction, &mut d, "4000").unwrap());
+        assert_eq!(
+            transaction.commit(&mut d).unwrap(),
+            super::super::ScalarGestureEnd::Commit { changed: true }
+        );
+        assert!((d.plain("filter1.cutoff").unwrap() - 4000.).abs() < 1e-6);
+        assert!(rotary_control_begin(&d, "filter1.mode").is_none());
+        let envelope_snapshot = ScalarSnapshot::bind(&d, "env1.attack").unwrap();
+        assert!(
+            rotary_control_view(
+                bounds,
+                &envelope_snapshot,
+                false,
+                ScalarGestureVisualState::Idle,
+            )
+            .is_err()
+        );
     }
 
     #[test]
