@@ -90,7 +90,7 @@ fn toggle_monitor(s: &mut Studio) {
     s.midiin.monitor_track = Some(track);
     s.midiin.monitor_generation = s.midiin.input.generation();
     s.midiin.monitor = true;
-    s.notice = "Forge monitor · dry instrument · expression is live only".into();
+    s.notice = "Forge monitor · track FX and mix · expression is live only".into();
 }
 
 fn panic_input(s: &mut Studio) {
@@ -477,9 +477,17 @@ pub fn section(s: &Studio, p: &Palette, u: f32) -> El {
         } else {
             "Monitor on"
         };
-        sect = sect.child(p.control("midi-monitor", label, 118., s.midiin.monitor, toggle_monitor)
-            .label("Monitor selected Forge instrument · dry signal · notes recorded, expression live only")
-            .absolute(330. * u, 476. * u));
+        sect = sect.child(
+            p.control(
+                "midi-monitor",
+                label,
+                118.,
+                s.midiin.monitor,
+                toggle_monitor,
+            )
+            .label("Monitor through track effects and mixer · notes recorded, expression live only")
+            .absolute(330. * u, 476. * u),
+        );
     }
     if !connected && !recording && s.midiin.pending.is_none() {
         sect = sect.child(

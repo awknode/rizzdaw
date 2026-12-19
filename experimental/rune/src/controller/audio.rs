@@ -74,11 +74,7 @@ impl AudioRenderer for Renderer {
             // The engine owns seeks, loop wraps and stop fades. A callback
             // can span multiple source ranges even at a constant tempo.
             if let Some(positions) = self.positions.get_mut(..frames) {
-                engine.process_block_with_positions(out, frames, positions);
-                if !engine.is_faulted() {
-                    self.monitor
-                        .mix_following(out, positions, engine.position_samples());
-                }
+                self.monitor.process(engine, out, positions);
             } else {
                 // Defensive only: the bridge chunks to the prepared maximum.
                 engine.process_block(out, frames);
@@ -94,6 +90,9 @@ impl AudioRenderer for Renderer {
         }
     }
 }
+
+#[cfg(test)]
+mod wet_tests;
 
 // Cross the actual device renderer boundary, including same-rate driver
 // renegotiation. No clip in this plan can account for the audible signal.

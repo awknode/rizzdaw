@@ -455,6 +455,22 @@ struct Slot {
     released: bool,
 }
 
+// Mirror Fade's private remaining count, including fades *from silence*
+// that would still attenuate a new attack. All replacements have the same
+// duration, and sample_at mixes every used slot and the transition exactly
+// once, even after voice retirement. The newest fade therefore ends last.
+#[derive(Default)]
+struct FadeClock {
+    remaining: u32,
+}
+
+impl FadeClock {
+    fn replace(&mut self, fade: &mut Fade, from: Stereo, rate: u32) {
+        fade.replace(from, rate);
+        self.remaining = rate.div_ceil(1000);
+    }
+}
+
 struct State {
     cutoff_bases: [LogBase; 2],
     last_targets: [Option<f64>; CONTROLS],
@@ -467,6 +483,7 @@ struct State {
     cursor: usize,
     last: Stereo,
     transition: Fade,
+    fades: FadeClock,
     invalid: u64,
 }
 
@@ -703,6 +720,7 @@ impl ForgeNode {
             cursor: 0,
             last: [0.; 2],
             transition: Fade::default(),
+            fades: FadeClock::default(),
             invalid: 0,
         });
         Ok(Self {
@@ -860,11 +878,11 @@ pub struct VoiceFrame<'a> {
 }
 
 impl Slot {
-    fn gate(&mut self, event: Gate, patch: &Patch, rate: u32) {
+    fn gate(&mut self, event: Gate, patch: &Patch, rate: u32, fades: &mut FadeClock) {
         let (note, trigger) = match event {
             Gate::Start { id, note, stolen } => {
                 if stolen.is_some() {
-                    self.fade.replace(self.last, rate);
+                    fades.replace(&mut self.fade, self.last, rate);
                 }
                 self.id = Some(id);
                 self.released = false;
@@ -1061,8 +1079,9 @@ impl ForgeNode {
             Gate::None => return,
         };
         let index = usize::from(id.slot);
-        self.state.used = self.state.used.max(index + 1);
-        self.state.slots[index].gate(event, &self.patch, self.map.sample_rate());
+        let state = &mut *self.state;
+        state.used = state.used.max(index + 1);
+        state.slots[index].gate(event, &self.patch, self.map.sample_rate(), &mut state.fades);
         hooks.gate(event);
     }
 
@@ -1111,7 +1130,7 @@ impl ForgeNode {
     fn panic(&mut self) {
         let rate = self.map.sample_rate();
         let state = &mut *self.state;
-        state.transition.replace(state.last, rate);
+        state.fades.replace(&mut state.transition, state.last, rate);
         state.voices = Voices::prepare(rate, self.patch.voices);
         state.used = 0;
         for slot in &mut state.slots {
@@ -1331,6 +1350,7 @@ impl ForgeNode {
             &mut state.invalid,
         );
         state.last = clean(state.transition.mix(inserted), &mut state.invalid);
+        state.fades.remaining = state.fades.remaining.saturating_sub(1);
         state.last
     }
 
@@ -1352,6 +1372,16 @@ impl ForgeNode {
             .any(|slot| slot.id.is_some() || slot.last != [0.; 2])
     }
 
+    /// Only for Studio's empty score and pass-through insert hooks. Filters
+    /// (including comb delay memory) are inside the voice, before ENV1 gain,
+    /// and reset on Start. There is no post-voice oversampler or delay here.
+    pub(crate) fn studio_idle(&self) -> bool {
+        self.edges.is_empty()
+            && self.latency_frames() == 0
+            && self.state.fades.remaining == 0
+            && !self.has_pending_tail()
+    }
+
     /// Call on a prelinked same-device pair. Swap storage, never drop it.
     /// A different score or topology chases on the next frame instead.
     pub fn transfer_from(&mut self, old: &mut Self) -> bool {
@@ -1369,7 +1399,7 @@ impl ForgeNode {
     fn chase(&mut self, at: i64, hooks: &mut impl Hooks) {
         let rate = self.map.sample_rate();
         let state = &mut *self.state;
-        state.transition.replace(state.last, rate);
+        state.fades.replace(&mut state.transition, state.last, rate);
         state.voices = Voices::prepare(rate, self.patch.voices);
         state.used = 0;
         for slot in &mut state.slots {

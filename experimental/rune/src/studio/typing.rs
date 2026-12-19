@@ -164,7 +164,7 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
             match result.and_then(|voice| {
                 s.song
                     .ctl
-                    .install_monitor(voice, target.rate)
+                    .install_track_monitor(voice, target.rate, &target.track)
                     .map_err(|e| e.to_string())
             }) {
                 Ok(()) => {

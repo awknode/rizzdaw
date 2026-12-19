@@ -9,7 +9,7 @@
 //!               handle.submit_plan(Arc::new(plan))                  // EngineCommandSink
 //!               handle.transport(TransportCmd::Play)
 //!               plan.track_mix_params(id).set(MIX_VOLUME_SLOT, -6.0) // fast path
-//! Audio thread: engine.process_block(&mut out, frames)              // only RT entry
+//! Audio thread: engine.process_block(&mut out, frames)              // shared RT path
 //! Collector:    Collector::spawn(retired)                            // drops plans
 //! ```
 //!
@@ -62,7 +62,7 @@ pub use adapters_impl::{DspProcessorFactory, MediaCacheProvider};
 pub use clip_index::ClipLookup;
 pub use clock::{Clock, MonotonicClock};
 pub use config::EngineConfig;
-pub use engine::{Engine, EngineError, EngineParts, TRANSPORT_FADE_MS};
+pub use engine::{Engine, EngineError, EngineParts, TRANSPORT_FADE_MS, TrackMonitor};
 pub use handle::{Collector, EngineHandle, RetireQueue};
 pub use music_rack::{compile, recompile};
 pub use null_io::NullAudioIo;

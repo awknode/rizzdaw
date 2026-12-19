@@ -282,6 +282,21 @@ impl StudioInstrument {
         }
     }
 
+    /// Audio-side proof that event-free rendering will produce silence until
+    /// new input. Keep the instrument and its controls; process the next input
+    /// block normally. Skipping freezes the free-running frame, so supply the
+    /// current transport on restart if continuous musical time is required.
+    /// Downstream monitor effects must drain their own tails independently.
+    pub fn is_idle(&self) -> bool {
+        // All gates are consumed synchronously by segment or release_all.
+        // live_events is scratch from the last segment, not a future queue.
+        // Both held and pedal-owned keys retain their lane until release.
+        let render = &*self.render;
+        render.adapter_events.is_empty()
+            && render.lanes.lane_key.iter().all(|&key| key == u16::MAX)
+            && render.node.as_ref().is_some_and(ForgeNode::studio_idle)
+    }
+
     /// Release even pedal-held keys at the next sample, keeping envelope tails.
     pub fn release_all(&mut self) {
         let render = &mut *self.render;
@@ -505,6 +520,8 @@ impl StudioInstrument {
 
 #[cfg(test)]
 mod follow_tests;
+#[cfg(test)]
+mod idle_tests;
 #[cfg(test)]
 mod tests;
 

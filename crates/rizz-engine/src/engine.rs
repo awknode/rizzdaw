@@ -1,12 +1,12 @@
-//! The real-time engine: [`Engine::process_block`] and its position-reporting
-//! variant share one callback path (SPEC §3.5, R-RT-01..04, R-ENG-01..05).
+//! The real-time engine: [`Engine::process_block`] and its variants share
+//! one callback path (SPEC §3.5, R-RT-01..04, R-ENG-01..05).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use rizz_core::engine_api::{EngineStatus, MeterFrame, TransportCmd};
 use rizz_core::time::TimeMap;
-use rizz_core::{Samples, Ticks};
+use rizz_core::{DeviceId, Samples, Ticks, TrackId};
 use rtrb::{Consumer, Producer, PushError, RingBuffer};
 
 use crate::clock::{Clock, MonotonicClock};
@@ -14,12 +14,32 @@ use crate::config::EngineConfig;
 use crate::handle::{BlockReceipt, EngineHandle, RetireQueue, next_ticket};
 use crate::plan::RenderPlan;
 use crate::render::{
-    can_install, carry_devices, clear_sources, hand_over, process_graph, render_clips,
+    TrackIo, can_install, carry_devices, clear_sources, hand_over, process_graph, render_clips,
 };
 use crate::rt::LoadMeter;
 
 /// Length of the transport start/stop fade (R-ENG-04).
 pub const TRANSPORT_FADE_MS: f64 = 5.0;
+
+/// Live input borrowed by [`Engine::process_block_with_monitor`]. Both methods
+/// run on the audio thread: no allocation, blocking, I/O or panics.
+pub trait TrackMonitor {
+    /// Track and active Forge slot to address for this callback.
+    fn target(&self) -> (TrackId, DeviceId);
+
+    /// Add to the rendered score before track delay compensation and inserts.
+    /// Each slice spans one graph chunk. `positions` contains source samples
+    /// before latency, or -1 off the timeline. `stopped_at` is the transport
+    /// position after the chunk, including any return to the stop point.
+    /// Return true to keep stopped frames audible, including effect tails.
+    fn mix(
+        &mut self,
+        positions: &[i64],
+        stopped_at: i64,
+        left: &mut [f32],
+        right: &mut [f32],
+    ) -> bool;
+}
 
 /// Errors creating an engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -581,7 +601,19 @@ impl Engine {
     /// (R-RT-03). A host panic switches to silence-and-reset (§8); that last
     /// resort cannot make the panic machinery or its hook RT-safe.
     pub fn process_block(&mut self, out: &mut [&mut [f32]], frames: usize) {
-        self.process_callback(out, frames, None, &mut []);
+        self.process_callback(out, frames, None, &mut [], None);
+    }
+
+    /// Like [`Self::process_block`], borrowing a live source for this call only.
+    /// Returns true if the callback completed and invoked [`TrackMonitor::mix`]
+    /// on the matching active Forge slot, independent of mute or tail activity.
+    pub fn process_block_with_monitor(
+        &mut self,
+        out: &mut [&mut [f32]],
+        frames: usize,
+        source: &mut dyn TrackMonitor,
+    ) -> bool {
+        self.process_callback(out, frames, None, &mut [], Some(source))
     }
 
     /// Like [`Self::process_block`], also reporting each frame's source
@@ -595,7 +627,7 @@ impl Engine {
         frames: usize,
         positions: &mut [i64],
     ) {
-        self.process_callback(out, frames, None, positions);
+        self.process_callback(out, frames, None, positions, None);
     }
 
     /// The optional offline tap borrows its destination for this call only.
@@ -603,31 +635,36 @@ impl Engine {
         &mut self,
         out: &mut [&mut [f32]],
         frames: usize,
-        tap: Option<(rizz_core::TrackId, &mut [[f32; 2]])>,
+        tap: Option<(TrackId, &mut [[f32; 2]])>,
     ) {
-        self.process_callback(out, frames, tap, &mut []);
+        self.process_callback(out, frames, tap, &mut [], None);
     }
 
     fn process_callback(
         &mut self,
         out: &mut [&mut [f32]],
         frames: usize,
-        tap: Option<(rizz_core::TrackId, &mut [[f32; 2]])>,
+        tap: Option<(TrackId, &mut [[f32; 2]])>,
         positions: &mut [i64],
-    ) {
+        source: Option<&mut dyn TrackMonitor>,
+    ) -> bool {
         let t0 = self.clock.now();
         positions.fill(-1);
         let frames = frames.min(out.iter().map(|c| c.len()).min().unwrap_or(0));
         let result = catch_unwind(AssertUnwindSafe(|| {
-            self.process_inner(out, frames, tap, positions)
+            self.process_inner(out, frames, tap, positions, source)
         }));
-        if let Err(payload) = result {
-            // Do not deallocate the payload on the audio thread.
-            std::mem::forget(payload);
-            self.enter_fault();
-            silence(out, frames);
-            positions.fill(-1);
-        }
+        let routed = match result {
+            Ok(routed) => routed,
+            Err(payload) => {
+                // Do not deallocate the payload on the audio thread.
+                std::mem::forget(payload);
+                self.enter_fault();
+                silence(out, frames);
+                positions.fill(-1);
+                false
+            }
+        };
         self.status.set_playing(self.transport.playing);
         self.status.set_position_samples(self.transport.position);
         self.status.set_stream_format(
@@ -661,6 +698,7 @@ impl Engine {
             && self.transport.pending_seek.is_none();
         self.receipt
             .publish(generation, if rolling { self.command_ticket } else { 0 });
+        routed
     }
 
     fn enter_fault(&mut self) {
@@ -830,9 +868,10 @@ impl Engine {
         &mut self,
         out: &mut [&mut [f32]],
         frames: usize,
-        mut tap: Option<(rizz_core::TrackId, &mut [[f32; 2]])>,
+        mut tap: Option<(TrackId, &mut [[f32; 2]])>,
         positions: &mut [i64],
-    ) {
+        source: Option<&mut dyn TrackMonitor>,
+    ) -> bool {
         // 1. Bound both drains even under concurrent refills. Snapshot
         // commands first so plans submitted before them are visible too.
         let prepared = self.prepared.pending();
@@ -856,7 +895,7 @@ impl Engine {
         // 3. Never-stall fallback (R-RT-03).
         if self.faulted || self.active.is_none() {
             silence(out, frames);
-            return;
+            return false;
         }
         let Self {
             active,
@@ -868,8 +907,16 @@ impl Engine {
             ..
         } = self;
         let Some(plan) = active.as_deref() else {
-            return;
+            return false;
         };
+        // Resolve once against the actual winner, after both swap paths.
+        let mut monitor = source.filter(|_| frames != 0).and_then(|source| {
+            let (track, slot) = source.target();
+            let index = plan.find_track(track)?;
+            let forge = plan.tracks.get(index)?.forge.as_ref()?;
+            (forge.id == slot).then_some((index, source))
+        });
+        let mut routed = false;
         // SAFETY: the active plan was claimed in swap_plans or moved from
         // the consumed private replay engine. No other RT borrow survives.
         let rt = unsafe { plan.rt_mut() };
@@ -927,10 +974,21 @@ impl Engine {
             clear_sources(rt, n);
             let chunk_positions = positions.get_mut(off..).unwrap_or_default();
             transport.run(plan, rt, n, &mut tgain[..n], chunk_positions);
-            let capture = tap
-                .as_mut()
-                .and_then(|(id, dst)| Some((plan.find_track(*id)?, dst.get_mut(off..off + n)?)));
-            process_graph(plan, rt, n, &tgain[..n], meters, time, capture);
+            let io = if let Some((index, source)) = &mut monitor {
+                Some(TrackIo::Monitor {
+                    index: *index,
+                    source: *source,
+                    stopped_at: transport.position,
+                })
+            } else {
+                tap.as_mut().and_then(|(id, dst)| {
+                    Some(TrackIo::Capture(
+                        plan.find_track(*id)?,
+                        dst.get_mut(off..off + n)?,
+                    ))
+                })
+            };
+            routed |= process_graph(plan, rt, n, &tgain[..n], meters, time, io);
             let (ml, mr) = (&rt.master.l[..n], &rt.master.r[..n]);
             for i in 0..n {
                 let l = final_sample(ml[i], &mut clipped);
@@ -961,6 +1019,7 @@ impl Engine {
         if clipped > 0 {
             status.add_master_clips(clipped);
         }
+        routed
     }
 }
 
@@ -986,5 +1045,7 @@ fn silence(out: &mut [&mut [f32]], frames: usize) {
     }
 }
 
+#[cfg(test)]
+mod monitor_tests;
 #[cfg(test)]
 mod position_tests;
