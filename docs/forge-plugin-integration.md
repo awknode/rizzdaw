@@ -375,6 +375,14 @@ Implemented and covered by the embedded host harness:
   chains are excluded; a slotless depth override rejects without serialized or
   render-generation mutation, and the schema-valid silent-shrink loss remains
   detectable only through canonical route comparison;
+- sparse one-based matrix-route regression across adjacent `Wobble 1/8T` /
+  `Flood Lock` program identities: one-based slot 5 remains isolated at slot
+  5, `matrix.5.depth` wire `0.75` becomes canonical depth `0.5` exactly once,
+  `env3 -> osc2.pos` via `macro8` is the effective destination, serialized
+  replacement state preserves the sparse slot/override, both active adjacent-
+  preset replacement and fresh embedded recall render bit-identically to the
+  shared runtime, and the actual Linux native VST3 loader accepts, restores,
+  renders and captures the recalled state byte-exactly;
 - bitwise plugin-versus-shared-runtime parity for the initial factory case,
   every canonical factory preset across deterministic key/velocity/sample-rate
   matrix cases, the five historical control tuples in fresh instances, all

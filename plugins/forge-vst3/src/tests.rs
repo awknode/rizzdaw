@@ -15509,6 +15509,171 @@ fn interchange_via_depth_is_exact_and_damaged_routes_do_not_replace_edited_insta
     }
 }
 
+fn sparse_adjacent_mapping_patch(preset: &str) -> String {
+    let mut patch: serde_json::Value = serde_json::from_str(INTERCHANGE_EDITED_TWO_OSC).unwrap();
+    patch["preset"] = serde_json::json!(preset);
+    patch["set"]["macro8"] = serde_json::json!(0.65);
+    patch["set"]["matrix.5.depth"] = serde_json::json!(0.75);
+    patch["route"] = serde_json::json!([{
+        "slot": 5,
+        "source": "env3",
+        "via": "macro8",
+        "dest": "osc2.pos",
+        "depth": -0.5,
+    }]);
+    patch.to_string()
+}
+
+#[cfg(target_os = "linux")]
+fn native_loader_state_envelope(session: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(16 + session.len() * 2);
+    bytes.extend_from_slice(b"RZV3ST\0\x01");
+    bytes.extend_from_slice(&(session.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&(session.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(session);
+    bytes.extend_from_slice(session);
+    bytes
+}
+
+#[cfg(target_os = "linux")]
+fn native_loader_state_payloads(bytes: &[u8]) -> (&[u8], &[u8]) {
+    let data = bytes.strip_prefix(b"RZV3ST\0\x01").unwrap();
+    let component_len = u32::from_le_bytes(data[..4].try_into().unwrap()) as usize;
+    let editor_len = u32::from_le_bytes(data[4..8].try_into().unwrap()) as usize;
+    let chunks = &data[8..];
+    let (component, editor) = chunks.split_at(component_len);
+    assert_eq!(editor.len(), editor_len);
+    (component, editor)
+}
+
+fn assert_sparse_mapping_semantics(patch: &str) {
+    let bound = RecipeBanks::default().bind(patch).unwrap();
+    assert!(
+        bound
+            .routes
+            .iter()
+            .enumerate()
+            .all(|(index, route)| (index == 4) == route.is_some()),
+        "sparse route did not remain isolated at one-based slot 5"
+    );
+    let route = bound.routes[4].expect("one-based slot 5 route");
+    assert!(matches!(route.source, Source::Env(3)));
+    assert!(matches!(route.via, Some(Source::Macro(8))));
+    assert_eq!(route.dest, control_id("osc2.pos").unwrap());
+    assert_eq!(route.depth, 0.5);
+    assert!((bound.macros[7] - 0.65).abs() < 1e-7);
+}
+
+#[test]
+fn sparse_one_based_routes_depth_override_survive_adjacent_preset_replacement_and_recall() {
+    unsafe {
+        let first_program = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Wobble 1/8T")
+            .unwrap();
+        let second_program = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Flood Lock")
+            .unwrap();
+        assert_eq!(
+            second_program,
+            first_program + 1,
+            "test requires adjacent factory program slots"
+        );
+        let patches = [
+            sparse_adjacent_mapping_patch("Wobble 1/8T"),
+            sparse_adjacent_mapping_patch("Flood Lock"),
+        ];
+        let replaced = instance();
+        let edit = replaced.cast::<IEditController>().unwrap();
+        let replaced_processor = replaced.cast::<IAudioProcessor>().unwrap();
+        let mut saved = Vec::new();
+        for (index, (program, patch)) in [first_program, second_program]
+            .into_iter()
+            .zip(&patches)
+            .enumerate()
+        {
+            assert_sparse_mapping_semantics(patch);
+            assert_eq!(
+                restore_state_bytes(&replaced, &interchange_state_bytes(patch)),
+                kResultOk,
+                "sparse adjacent-preset replacement rejected program {}",
+                program + 1
+            );
+            assert_eq!(
+                edit.getParamNormalized(ID_PROGRAM_CHANGE),
+                normalized_program(program),
+                "adjacent program identity was not preserved"
+            );
+            saved = save_state_bytes(&replaced);
+            let decoded = decode_session_state(&saved).unwrap();
+            assert_eq!(decoded.patch_json, *patch);
+            let saved_patch: serde_json::Value = serde_json::from_str(&decoded.patch_json).unwrap();
+            assert_eq!(saved_patch["route"][0]["slot"], 5);
+            assert_eq!(saved_patch["set"]["matrix.5.depth"], 0.75);
+            assert!(saved_patch["route"][0]["depth"].as_f64().unwrap() < 0.);
+            if index == 0 {
+                prepare(&replaced, &replaced_processor, 256);
+            }
+        }
+
+        let replacement_events = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let replacement_audio = process(&replaced_processor, replacement_events.as_ptr(), 256);
+        assert_eq!(
+            stereo_bits(&replacement_audio),
+            stereo_bits(&direct_forge_patch_at(&patches[1], 256, 0)),
+            "active adjacent-preset replacement render diverged from the canonical shared runtime"
+        );
+        assert_eq!(replaced_processor.setProcessing(0), kResultOk);
+
+        let recalled = instance();
+        assert_eq!(restore_state_bytes(&recalled, &saved), kResultOk);
+        assert_eq!(save_state_bytes(&recalled), saved);
+        let processor = recalled.cast::<IAudioProcessor>().unwrap();
+        prepare(&recalled, &processor, 256);
+        let events = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let plugin_audio = process(&processor, events.as_ptr(), 256);
+        assert_eq!(
+            stereo_bits(&plugin_audio),
+            stereo_bits(&direct_forge_patch_at(&patches[1], 256, 0)),
+            "fresh-instance recall render diverged from the canonical shared runtime"
+        );
+
+        #[cfg(target_os = "linux")]
+        {
+            let native_state = native_loader_state_envelope(&saved);
+            let print = rizz_plugin_clap::render_instrument_with_state(
+                std::path::Path::new(&stage_linux_bundle()),
+                "vst3:52495a5a464f52474553594e00000001",
+                &[(0, 240, 60, 100)],
+                480,
+                120.,
+                48000,
+                Some(&native_state),
+            )
+            .expect("RizzDAW native VST3 loader rejected sparse-route state recall");
+            assert!(
+                print.frames.iter().flatten().any(|sample| sample.abs() > 0.001),
+                "native-loader sparse-route recall rendered silence"
+            );
+            assert_eq!(
+                print.state, native_state,
+                "native-loader sparse-route recall did not capture byte-exact state"
+            );
+            let (component, controller) = native_loader_state_payloads(&print.state);
+            assert_eq!(component, saved.as_slice());
+            assert_eq!(controller, saved.as_slice());
+        }
+        assert_eq!(processor.setProcessing(0), kResultOk);
+        terminate_instance(&replaced);
+        terminate_instance(&recalled);
+    }
+}
+
 #[test]
 fn studio_patch_json_round_trips_with_routes_patterns_and_stable_program() {
     let patch_value = existing_studio_patch_with_routes_and_pattern();
