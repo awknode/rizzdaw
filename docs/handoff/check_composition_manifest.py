@@ -179,8 +179,8 @@ def main():
     if any(value and HEX40.fullmatch(value) is None for value in welcome_values):
         print("ERROR: expected Welcome successor commit/tree/blob values must be full lowercase hexadecimal object IDs", file=sys.stderr)
         return 2
-    if args.expected_overlay_checker_revision == "a2ff112f7c7046b1724127734b4ec2ac06cb5518" and not all(welcome_values):
-        print("ERROR: successor-aware overlay a2ff112f requires all three independent --expected-welcome-successor pins", file=sys.stderr)
+    if args.expected_overlay_checker_revision in {"a2ff112f7c7046b1724127734b4ec2ac06cb5518", "69f2387435b2b0c764256d812196d655132ec087"} and not all(welcome_values):
+        print("ERROR: successor-aware overlay a2ff112f/69f23874 requires all three independent --expected-welcome-successor pins", file=sys.stderr)
         return 2
     if not args.manifest.is_file():
         print("ERROR: manifest must be a file", file=sys.stderr)

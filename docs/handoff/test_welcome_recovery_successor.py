@@ -115,6 +115,16 @@ def valid_evidence():
             "result": "pass",
             "evidence": "restore-reference",
         },
+        "space_activation_proof": {
+            "recover_row_id": "p1",
+            "dismiss_row_id": "p1",
+            "focused_recover_space_activation": True,
+            "focused_dismiss_space_activation": True,
+            "no_transport_inside_modal": True,
+            "normal_transport_outside_modal": True,
+            "result": "pass",
+            "evidence": "space-reference",
+        },
     }
 
 
@@ -224,7 +234,54 @@ def main():
     alternate_name["geometry_tests"][0]["name"] = "recovery_card_never_crosses_the_strip_at_any_zoom"
     expect("implementor-geometry-test-name-accepted", check(alternate_name))
 
-    print("welcome-recovery-successor fixtures: 23 passed")
+    actual_name = copy.deepcopy(valid)
+    actual_name["geometry_tests"][0]["name"] = "recovery_modal_fits_every_viewport_at_any_zoom"
+    expect("actual-251cba2f-geometry-test-name-accepted", check(actual_name))
+
+    unique_ids = copy.deepcopy(valid)
+    row(unique_ids, "K")["id"] = "p1"
+    expect("duplicate-runtime-row-id-fails", not check(unique_ids))
+
+    smoke_sparse = copy.deepcopy(valid)
+    for scenario in ("C", "K", "E"):
+        target = row(smoke_sparse, scenario)
+        for field in ("keyboard_tested", "pointer_tested", "focus_tested", "scrolling_tested",
+                      "session_only_dismissal", "no_background_activation"):
+            target[field] = False
+    expect("interactions-not-required-on-every-smoke-row", check(smoke_sparse))
+
+    missing_interaction = copy.deepcopy(smoke_sparse)
+    row(missing_interaction, "P1")["scrolling_tested"] = False
+    row(missing_interaction, "P2")["scrolling_tested"] = False
+    expect("missing-matrix-wide-scrolling-coverage-fails", not check(missing_interaction))
+
+    chrome_c = copy.deepcopy(valid)
+    row(chrome_c, "C")["physical_width"] = 1600
+    row(chrome_c, "C")["logical_client_width"] = 1584
+    row(chrome_c, "C")["window_chrome"] = "1600x900 target window; 16 logical horizontal pixels consumed by window chrome"
+    expect("documented-c-window-chrome-accepted", check(chrome_c))
+
+    undocumented_chrome = copy.deepcopy(valid)
+    row(undocumented_chrome, "C")["logical_client_width"] = 1584
+    expect("undocumented-c-window-chrome-fails", not check(undocumented_chrome))
+
+    missing_space = copy.deepcopy(valid)
+    del missing_space["space_activation_proof"]
+    expect("missing-focused-space-proof-fails", not check(missing_space))
+
+    transport_leak = copy.deepcopy(valid)
+    transport_leak["space_activation_proof"]["no_transport_inside_modal"] = False
+    expect("transport-leak-inside-modal-fails", not check(transport_leak))
+
+    outside_transport = copy.deepcopy(valid)
+    outside_transport["space_activation_proof"]["normal_transport_outside_modal"] = False
+    expect("missing-outside-transport-isolation-fails", not check(outside_transport))
+
+    cosmetic = copy.deepcopy(valid)
+    row(cosmetic, "K")["blocking_defects"] = [{"severity": "tier-4-cosmetic", "summary": "minor cosmetic artifact"}]
+    expect("tier4-cosmetic-alone-not-blocking", check(cosmetic))
+
+    print("welcome-recovery-successor fixtures: 33 passed")
     return 0
 
 

@@ -481,6 +481,20 @@ def main():
         failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
         expect("missing-welcome-successor-fields-rejected", result.returncode == 1 and "overlay-witness" in failed, result.stdout + result.stderr)
 
+        GUARD_OVERLAY = "69f2387435b2b0c764256d812196d655132ec087"
+        guard_manifest = welcome_bound_manifest()
+        guard_manifest["composition"]["overlay_witness"]["checker_revision"] = GUARD_OVERLAY
+        guard_args = [*welcome_args[0:4], "--expected-overlay-checker-revision", GUARD_OVERLAY, *welcome_args[6:]]
+        result, report = run(guard_manifest, tmp, "accepted-guard-overlay-binding", guard_args)
+        expect("accepted-69f23874-pin-and-command-allowed", result.returncode == 0 and report.get("ok"), result.stdout + result.stderr)
+
+        result, report = run(guard_manifest, tmp, "missing-guard-welcome-pins", [
+            "--expected-template-location-input", "3333333333333333333333333333333333333333",
+            "--expected-template-location-tree", "4444444444444444444444444444444444444444",
+            "--expected-overlay-checker-revision", GUARD_OVERLAY,
+        ])
+        expect("missing-69f23874-welcome-pins-rejected", result.returncode == 2, result.stdout + result.stderr)
+
         valid = valid_manifest()
         result, report = run(valid, tmp, "stale-usability-pin", ["--expected-usability-input", "3333333333333333333333333333333333333333"])
         failed = {row["code"] for row in report.get("checks", []) if row["status"] == "failed"}
@@ -492,7 +506,7 @@ def main():
         expect("substituted-artifact-sha-rejected", result.returncode == 1 and "artifact-sha256-match" in failed, result.stdout + result.stderr)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("composition-manifest fixtures: 42 passed")
+    print("composition-manifest fixtures: 44 passed")
     return 0
 
 

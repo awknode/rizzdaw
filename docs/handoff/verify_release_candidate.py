@@ -340,8 +340,8 @@ def verify(args):
         raise ValueError("expected Welcome successor commit/tree/blob values must be full 40-character hexadecimal object IDs")
     if all(welcome_values) and not args.composition_manifest:
         raise ValueError("expected Welcome successor pins require --composition-manifest")
-    if args.expected_overlay_checker_revision == "a2ff112f7c7046b1724127734b4ec2ac06cb5518" and not all(welcome_values):
-        raise ValueError("successor-aware overlay a2ff112f requires all three independent --expected-welcome-successor pins")
+    if args.expected_overlay_checker_revision in {"a2ff112f7c7046b1724127734b4ec2ac06cb5518", "69f2387435b2b0c764256d812196d655132ec087"} and not all(welcome_values):
+        raise ValueError("successor-aware overlay a2ff112f/69f23874 requires all three independent --expected-welcome-successor pins")
     if args.require_complete:
         missing = []
         if not args.zip:

@@ -43,7 +43,8 @@ Expected evidence schema (JSON object):
     "scrolling_tested": true,
     "session_only_dismissal": true,
     "no_background_activation": true,
-    "capture": "evidence reference/path/URL"
+    "capture": "evidence reference/path/URL",
+    "window_chrome": "optional documented target-window-to-client conversion"
   }],
   "restore_proof": {
     "row_id": "the P1 runtime row id",
@@ -53,6 +54,16 @@ Expected evidence schema (JSON object):
     "original_unchanged": true,
     "guarded_save_preserved": true,
     "explicit_save_as_preserved": true,
+    "result": "pass",
+    "evidence": "evidence reference/path/URL"
+  },
+  "space_activation_proof": {
+    "recover_row_id": "runtime row id containing focused Recover Space proof",
+    "dismiss_row_id": "runtime row id containing focused dismiss Space proof",
+    "focused_recover_space_activation": true,
+    "focused_dismiss_space_activation": true,
+    "no_transport_inside_modal": true,
+    "normal_transport_outside_modal": true,
     "result": "pass",
     "evidence": "evidence reference/path/URL"
   }
@@ -65,21 +76,30 @@ Scenario-specific fields:
 - P2: primary-desktop-sized logical client at least 1920x1080, zoom 100, one
   long-title offer (`long_title: true`), no notice, `readable_controls`,
   `clear_dismiss_target`, visible Recover/dismiss and `focus_return`.
-- C: logical client exactly 1600x900, zoom 100, one offer, notice present,
-  `essential_actions_visible`, `notice_visible`, visible Recover/dismiss.
-- K: logical client exactly 1280x720 or 1366x768, zoom 100, 4+ offers, no
-  notice, `readable_controls`, at least one visible Recover, visible dismiss,
+- C: logical client 1600x900, or a narrow documented window-chrome-adjusted
+  equivalent, zoom 100, one offer, notice present, `essential_actions_visible`,
+  `notice_visible`, visible Recover/dismiss.
+- K: logical client 1280x720 or 1366x768, or a narrow documented
+  window-chrome-adjusted equivalent, zoom 100, 4+ offers, no notice,
+  `readable_controls`, at least one visible Recover, visible dismiss,
   `navigation_to_last_offer` and all-row reachability.
-- E: logical client exactly 1024x640 before app zoom, zoom 150, 4+ offers,
-  notice present, actual layout approximately 683x427. Controls may start
+- E: logical client 1024x640 before app zoom, or a narrow documented
+  window-chrome-adjusted equivalent, zoom 150, 4+ offers, notice present,
+  actual layout approximately 683x427. Controls may start
   offscreen, but `recover_reachable`, `dismiss_reachable`,
   `reasonable_navigation_or_scrolling`, eventually visible/clickable
   Recover/dismiss, all-row reachability and a nonempty `navigation_method` are
   required. `recover_visible`/`dismiss_visible` in E mean fully visible and
   clickable after the recorded navigation/scroll, not necessarily initially.
 
-For every row, `result: "pass"` means no trap, crash, data loss or inaccessible
-essential action. An optional `blocking_defects` list must be absent or empty.
+Runtime row IDs must be unique. Keyboard, pointer, focus, scrolling,
+session-only dismissal and no-background-activation evidence are required
+somewhere across the matrix, not in every smoke row. For every row,
+`result: "pass"` means no trap, crash, data loss or inaccessible essential
+action. Entries explicitly classified as Tier-4/cosmetic-only do not block by
+themselves; any other `blocking_defects` entry fails. Geometry regression may
+use the actual `251cba2f` test `recovery_modal_fits_every_viewport_at_any_zoom`
+or either legacy/implementation name shown above.
 """
 
 import argparse
@@ -90,7 +110,7 @@ import re
 import sys
 
 TOOL = "check_welcome_recovery_successor"
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 REJECTED_7D8 = "7d8cb2f991aa178436334d2e64a0b902f4e5b7e7"
@@ -146,7 +166,7 @@ def geometry_coverage(evidence):
         scales = set(float(x) for x in (item.get("scales") or []))
         notices = set(item.get("notice_states") or [])
         heights = set(item.get("compact_heights") or [])
-        if (item.get("name") in {"recovery_card_never_crosses_bottom_strip", "recovery_card_never_crosses_the_strip_at_any_zoom"}
+        if (item.get("name") in {"recovery_card_never_crosses_bottom_strip", "recovery_card_never_crosses_the_strip_at_any_zoom", "recovery_modal_fits_every_viewport_at_any_zoom"}
                 and item.get("status") == "passed" and item.get("exit_code") == 0
                 and required_counts.issubset(counts) and required_scales.issubset(scales)
                 and {False, True}.issubset(notices) and 640 in heights
@@ -177,12 +197,18 @@ def base_row_problems(row):
         problems.append("result is not pass")
     if row.get("no_overlap") is not True:
         problems.append("no_overlap is not true")
-    for field in ("keyboard_tested", "pointer_tested", "focus_tested", "scrolling_tested",
-                  "session_only_dismissal", "no_background_activation"):
-        if row.get(field) is not True:
-            problems.append(f"{field} is not true")
-    if row.get("blocking_defects") not in (None, []):
-        problems.append("blocking_defects is not empty")
+    defects = row.get("blocking_defects")
+    if defects not in (None, []):
+        if not isinstance(defects, list):
+            problems.append("blocking_defects is not a list")
+        else:
+            def cosmetic_only(item):
+                if not isinstance(item, dict) or item.get("blocks_release") is True:
+                    return False
+                tier = str(item.get("severity") or item.get("tier") or item.get("classification") or "").lower().replace(" ", "-")
+                return tier in {"tier-4", "tier4", "cosmetic", "tier-4-cosmetic", "cosmetic-only"}
+            if any(not cosmetic_only(item) for item in defects):
+                problems.append("blocking_defects contains a non-cosmetic/release-blocking defect")
     if not row.get("capture"):
         problems.append("capture evidence missing")
     if not row.get("id"):
@@ -193,6 +219,25 @@ def base_row_problems(row):
 def expect(row, field, problems):
     if row.get(field) is not True:
         problems.append(f"{field} is not true")
+
+
+def chrome_documented(row):
+    return bool(row.get("window_chrome") or row.get("window_chrome_note"))
+
+
+def client_matches_target(row, width, height, target_width, target_height):
+    """Representative target client size, allowing documented window chrome.
+
+    The contract names target window sizes, while evidence records logical
+    client size. Accept exact dimensions or a narrow chrome reduction (up to
+    32 logical pixels on either axis) only when the row explicitly documents
+    the chrome conversion. This does not relax P1/P2 primary-desktop coverage.
+    """
+    if (width, height) == (target_width, target_height):
+        return True
+    return (chrome_documented(row) and isinstance(width, int) and isinstance(height, int)
+            and target_width - 32 <= width < target_width
+            and target_height - 32 <= height <= target_height)
 
 
 def scenario_problems(row):
@@ -220,23 +265,23 @@ def scenario_problems(row):
                       "recover_visible", "dismiss_visible"):
             expect(row, field, problems)
     elif scenario == "C":
-        if (width, height) != (1600, 900):
-            problems.append("C logical client is not exactly 1600x900")
+        if not client_matches_target(row, width, height, 1600, 900):
+            problems.append("C logical client is not 1600x900 or documented chrome-adjusted equivalent")
         if zoom != 100 or offers != 1 or notice is not True:
             problems.append("C must use zoom 100, one offer and notice")
         for field in ("essential_actions_visible", "notice_visible", "recover_visible", "dismiss_visible"):
             expect(row, field, problems)
     elif scenario == "K":
-        if (width, height) not in {(1280, 720), (1366, 768)}:
-            problems.append("K logical client is not 1280x720 or 1366x768")
+        if not (client_matches_target(row, width, height, 1280, 720) or client_matches_target(row, width, height, 1366, 768)):
+            problems.append("K logical client is not 1280x720/1366x768 or documented chrome-adjusted equivalent")
         if zoom != 100 or not isinstance(offers, int) or offers < 4 or notice is not False:
             problems.append("K must use zoom 100, 4+ offers and no notice")
         for field in ("readable_controls", "recover_visible", "dismiss_visible",
                       "navigation_to_last_offer", "all_rows_reachable"):
             expect(row, field, problems)
     elif scenario == "E":
-        if (width, height) != (1024, 640):
-            problems.append("E logical client is not exactly 1024x640 before app zoom")
+        if not client_matches_target(row, width, height, 1024, 640):
+            problems.append("E logical client is not 1024x640 before app zoom or documented chrome-adjusted equivalent")
         if zoom != 150 or not isinstance(offers, int) or offers < 4 or notice is not True:
             problems.append("E must use zoom 150, 4+ offers and notice")
         layout_width = row.get("layout_width")
@@ -257,6 +302,9 @@ def scenario_problems(row):
 def scenario_coverage(evidence):
     rows = [row for row in runtime_rows(evidence) if isinstance(row, dict)]
     problems = []
+    ids = [row.get("id") for row in rows if row.get("id")]
+    if len(ids) != len(set(ids)):
+        problems.append("runtime row ids are not unique")
     selected = {}
     for scenario in REQUIRED_SCENARIOS:
         matches = [row for row in rows if row.get("scenario") == scenario]
@@ -269,6 +317,28 @@ def scenario_coverage(evidence):
         if row_problems:
             problems.append(f"{scenario}: " + "; ".join(row_problems[:5]))
     return not problems, problems, selected
+
+
+INTERACTION_FIELDS = ("keyboard_tested", "pointer_tested", "focus_tested", "scrolling_tested",
+                      "session_only_dismissal", "no_background_activation")
+
+
+def interaction_coverage(evidence):
+    rows = [row for row in runtime_rows(evidence) if isinstance(row, dict)]
+    return all(any(row.get(field) is True for row in rows) for field in INTERACTION_FIELDS)
+
+
+def valid_space_activation(evidence):
+    proof = evidence.get("space_activation_proof")
+    rows = {row.get("id") for row in runtime_rows(evidence) if isinstance(row, dict) and row.get("id")}
+    if not isinstance(proof, dict):
+        return False
+    return (proof.get("recover_row_id") in rows and proof.get("dismiss_row_id") in rows
+            and proof.get("focused_recover_space_activation") is True
+            and proof.get("focused_dismiss_space_activation") is True
+            and proof.get("no_transport_inside_modal") is True
+            and proof.get("normal_transport_outside_modal") is True
+            and proof.get("result") == "pass" and bool(proof.get("evidence")))
 
 
 def valid_restore(evidence, selected):
@@ -299,6 +369,10 @@ def check(evidence):
     if matrix_problems:
         detail += "; gaps: " + "; ".join(matrix_problems[:4])
     ok &= add(checks, "amended-c1-runtime-matrix", matrix_ok, detail)
+    ok &= add(checks, "interaction-coverage", interaction_coverage(evidence),
+              "keyboard, pointer, focus, scrolling, session-only dismissal and background-inertness evidence are each present somewhere in the amended matrix, without requiring every interaction on every smoke row")
+    ok &= add(checks, "focused-space-activation-isolation", valid_space_activation(evidence),
+              "live focused Space activates Recover and dismiss, Space cannot leak to transport inside the modal, and normal transport still works outside recovery")
     ok &= add(checks, "recover-click-restore-proof", valid_restore(evidence, selected),
               "the P1 row clicks Recover and proves newest-autosave restoration, correct project selection, original unchanged, guarded Save and explicit Save As preserved")
     return checks, ok

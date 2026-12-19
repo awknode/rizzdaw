@@ -12,8 +12,8 @@ Publication remains on HOLD. This file is the Release Engineering invocation con
 - Windows integrator composition manifest: `<COMPOSITION_MANIFEST>`
 - frozen three-event sender log: `<PRIVATE_SENDER_LOG>`; receiver log: `<PRIVATE_RECEIPT_JSON>`; independently declared verification scope: `<DECLARED_VERIFICATION_SCOPE>`; approved private route: `<APPROVED_PRIVATE_ROUTE>`
 - accepted usability input: `f92979da49343cd9c739439d4b2fa7e89d178b4a` unless owner explicitly accepts a later successor
-- successor-aware overlay checker: exact revision `a2ff112f7c7046b1724127734b4ec2ac06cb5518` / tree `d82f2f405281bfd86d349be7a034ceb6bd344b83`
-- independently Linux-reviewed Welcome successor pins: `<REVIEWED_WELCOME_COMMIT>` / `<REVIEWED_WELCOME_TREE>` / `<REVIEWED_WELCOME_BLOB>`; never derive these from the proposed final candidate
+- successor-aware overlay checker: exact revision `69f2387435b2b0c764256d812196d655132ec087` / tree `32480559592ff84c92ef9e467b5648cffcf70f4d`
+- independently Linux-reviewed Welcome successor pins: `251cba2fcef174b59c52d2cba01e2ea59245409e` / `1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44` / Welcome blob `a0ab6b3b1ecb77cdc818f4c6d2e0a299f0ef58ef`; never derive these from the proposed final candidate
 - currently accepted template-location input/tree: `8cd1af7040e671a802582be50a733aaf2be85d4e` / `8cd9f861c55ae9e2667fac20f4e3eba49dfaa607` unless owner accepts a later successor; retained base `dbef78e2648715077db70e86d5e25525b2e9f67b` remains part of input accounting
 - revision-scoped inventories: `<ROOT_INVENTORY>`, `<RUNE_INVENTORY>`, `<GIT_SOURCE_REVIEW>`
 - released 0.9.0 CLI: `<OLD_CLI>` and upgrade fixture `<UPGRADE_PROJECT>`
@@ -43,7 +43,7 @@ python3 -B docs/handoff/check_welcome_recovery_successor.py \
   --json <OUT>/welcome-recovery-successor.json
 ```
 
-Required coverage is the owner-amended C1 development-rehearsal matrix from `task/091-team-handoff` `9db46c4e8ff8f114d5ae59c777f6bf029ffa3360`; it supersedes the former exact 20-row matrix from PR #2 comments `7853267005`/`7854530426`. Evidence must contain exactly one row for each scenario P1/P2/C/K/E and record physical pixels, OS DPI, pre-zoom logical client size, app zoom and actual layout size separately. P1 is 1920x1080 or larger before app zoom, 100%, 4+ offers and notice, with full interaction and the required actual Recover/restoration proof. P2 is primary-desktop-sized, 100%, one long-title offer and no notice, with readable controls, a clear dismiss target and focus return. C is 1600x900, 100%, one offer and notice, with essential actions and notice. K is 1280x720 or 1366x768, 100%, 4+ offers and no notice, with readable actions and navigation to the last offer. E is 1024x640 before app zoom at 150%, 4+ offers and notice, producing approximately 683x427 layout; controls may start offscreen, but Recover and dismiss must be reachable by recorded reasonable navigation or scrolling and become fully visible/clickable. Keyboard, pointer, focus, scrolling/session-only dismissal and no-background-activation evidence are required; a trap, crash, data loss or inaccessible essential action blocks. Geometry regression coverage must include a passing bottom-strip regression test (for example `recovery_card_never_crosses_bottom_strip` or the implementor-named `recovery_card_never_crosses_the_strip_at_any_zoom`) across 0/1/2/4/8 offers, both notice states, scaled dimensions, compact height 640 and existing zooms. The P1 row must click `Recover` and prove newest-autosave restoration, correct project selection, original unchanged, guarded Save preserved and explicit Save As preserved.
+Required coverage is the owner-amended C1 development-rehearsal matrix from `task/091-team-handoff` `9db46c4e8ff8f114d5ae59c777f6bf029ffa3360`; it supersedes the former exact 20-row matrix from PR #2 comments `7853267005`/`7854530426`. Evidence must contain exactly one row for each scenario P1/P2/C/K/E, unique runtime row IDs, physical pixels, OS DPI, pre-zoom logical client size, app zoom and actual layout size separately. P1 is 1920x1080 or larger before app zoom, 100%, 4+ offers and notice, with full interaction and the required actual Recover/restoration proof. P2 is primary-desktop-sized, 100%, one long-title offer and no notice, with readable controls, a clear dismiss target and focus return. C targets 1600x900, 100%, one offer and notice, with essential actions and notice. K targets 1280x720 or 1366x768, 100%, 4+ offers and no notice, with readable actions and navigation to the last offer. E targets 1024x640 before app zoom at 150%, 4+ offers and notice, producing approximately 683x427 layout; controls may start offscreen, but Recover and dismiss must be reachable by recorded reasonable navigation or scrolling and become fully visible/clickable. For C/K/E representative target rows, a narrow client-size reduction caused by documented window chrome (at most 32 logical pixels per axis) is acceptable when the row records the conversion; this does not relax real P1/P2 primary-desktop coverage. Keyboard, pointer, focus, scrolling/session-only dismissal and no-background-activation evidence are required somewhere across the matrix, not in every smoke row; a trap, crash, data loss or inaccessible essential action blocks, while Tier-4/cosmetic-only observations do not block by themselves. Geometry regression coverage must include a passing bottom-strip/modal viewport regression test (`recovery_card_never_crosses_bottom_strip`, implementor-named `recovery_card_never_crosses_the_strip_at_any_zoom`, or actual `251cba2f` test `recovery_modal_fits_every_viewport_at_any_zoom`) across 0/1/2/4/8 offers, both notice states, scaled dimensions, compact height 640 and existing zooms. The evidence must include `space_activation_proof` showing live focused Space activates Recover and dismiss, no Space/transport leakage occurs inside the modal, and normal transport still works outside recovery. The P1 row must click `Recover` and prove newest-autosave restoration, correct project selection, original unchanged, guarded Save preserved and explicit Save As preserved.
 
 ## 3. Source composition and overlay witness
 
@@ -62,10 +62,10 @@ python3 -B docs/handoff/check_composition_manifest.py \
   --expected-device-memory-tree b2fc5196e8254eb93bf22278658a84febe1ee598 \
   --expected-menu-hint-input 4c64746d148d4c53938509aa19226f5394ba756c \
   --expected-menu-hint-tree e442fe27362400b12a24d6fe49dea1a48f9453a9 \
-  --expected-overlay-checker-revision a2ff112f7c7046b1724127734b4ec2ac06cb5518 \
-  --expected-welcome-successor-revision <REVIEWED_WELCOME_COMMIT> \
-  --expected-welcome-successor-tree <REVIEWED_WELCOME_TREE> \
-  --expected-welcome-successor-blob <REVIEWED_WELCOME_BLOB> \
+  --expected-overlay-checker-revision 69f2387435b2b0c764256d812196d655132ec087 \
+  --expected-welcome-successor-revision 251cba2fcef174b59c52d2cba01e2ea59245409e \
+  --expected-welcome-successor-tree 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44 \
+  --expected-welcome-successor-blob a0ab6b3b1ecb77cdc818f4c6d2e0a299f0ef58ef \
   --json <OUT>/composition-manifest.json
 
 python3 -B docs/handoff/check_composition_source.py \
@@ -82,11 +82,11 @@ python3 -B <CHECK_091_OVERLAY_PY> \
   --location-successor 8cd1af7040e671a802582be50a733aaf2be85d4e 8cd9f861c55ae9e2667fac20f4e3eba49dfaa607 \
   --device-memory 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3 b2fc5196e8254eb93bf22278658a84febe1ee598 \
   --menu-hints 4c64746d148d4c53938509aa19226f5394ba756c e442fe27362400b12a24d6fe49dea1a48f9453a9 \
-  --welcome-successor <REVIEWED_WELCOME_COMMIT> <REVIEWED_WELCOME_TREE> <REVIEWED_WELCOME_BLOB> \
+  --welcome-successor 251cba2fcef174b59c52d2cba01e2ea59245409e 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44 a0ab6b3b1ecb77cdc818f4c6d2e0a299f0ef58ef \
   > <OUT>/overlay-witness.json
 ```
 
-`<CHECK_091_OVERLAY_PY>` was the successor-aware checker at exact revision `a2ff112f7c7046b1724127734b4ec2ac06cb5518` / tree `d82f2f405281bfd86d349be7a034ceb6bd344b83` from `task/091-team-handoff` for the superseded `d016680d` rehearsal. It supersedes stale `23ca8cd4`/`c7baa239`/`459c0d22`/`6e0dcf74` witnesses, but is not sufficient as the final witness for the `251cba2f` line. Pin the same full final checker revision and the same three independent Welcome commit/tree/blob values in both the composition-manifest verification and consolidated final verification once Linux publishes the binding successor. The overlay invocation must retain `--r4-inputs`, `--location-successor`, `--device-memory` and `--menu-hints` exactly as written and must append the independent Linux-reviewed `--welcome-successor` commit/tree/blob pins. Historical `0b602fac` is ancestry only. For the current `251cba2f` rehearsal line, unmodified `a2ff112f` is diagnostic-only: it reports all ancestors true and exactly one mismatch at `experimental/rune/src/bin/studio.rs` because that file intentionally carries approved blob `cea568419f8a4470cc833ae913b558ad2909cefb`. Do not use it as the final witness for this line; Linux must publish the successor checker revision/pin binding that sole approved blob, and this invocation must be updated to that exact pin before final use. The witness must report all required input ancestors true and zero mismatches for the exact final candidate; the final source must include the reviewed Welcome successor and match every resulting blob/mode. `check_composition_source.py` is a scoped source-effects gate: it rejects the exact `7d8cb2f9` unbounded shape and the `0419f27b`/`0b602fac` cap-only shape even if helper names change, does not reject a structurally different modal/reflowed/compact design merely because legacy `fn recovery_layout` or `pub fn view` helper names are absent, and now positively requires the active recovery modal exemption from the plain-Space transport capture (passing `251cba2f` 38/38 while rejecting `d016680d` 37/1 on exactly that missing guard). Physical viewport operability evidence remains authoritative.
+`<CHECK_091_OVERLAY_PY>` is the successor-aware checker at exact revision `69f2387435b2b0c764256d812196d655132ec087` / tree `32480559592ff84c92ef9e467b5648cffcf70f4d` from `task/091-team-handoff`. It supersedes stale `23ca8cd4`/`c7baa239`/`459c0d22`/`6e0dcf74` witnesses and diagnostic-only `a2ff112f`. Pin the same full checker revision and the same three independent Welcome commit/tree/blob values in both the composition-manifest verification and consolidated final verification. The overlay invocation must retain `--r4-inputs`, `--location-successor`, `--device-memory` and `--menu-hints` exactly as written and must append the independent Linux-reviewed `--welcome-successor` commit/tree/blob pins. Historical `0b602fac` is ancestry only. Exact checker `69f2387435b2b0c764256d812196d655132ec087` binds the sole approved `experimental/rune/src/bin/studio.rs` exception blob `cea568419f8a4470cc833ae913b558ad2909cefb`; when run byte-identically against current rehearsal `251cba2f` it reports all ancestors true and zero mismatches. Any other path or blob change requires explicit delta review and corresponding witness update before use. `check_composition_source.py` is a scoped source-effects gate: it rejects the exact `7d8cb2f9` unbounded shape and the `0419f27b`/`0b602fac` cap-only shape even if helper names change, does not reject a structurally different modal/reflowed/compact design merely because legacy `fn recovery_layout` or `pub fn view` helper names are absent, and now positively requires the active recovery modal exemption from the plain-Space transport capture (passing `251cba2f` 38/38 while rejecting `d016680d` 37/1 on exactly that missing guard). Physical viewport operability evidence remains authoritative.
 
 ## 4. Raw archive and deterministic repack
 
@@ -163,10 +163,10 @@ python3 -B docs/handoff/verify_release_candidate.py \
   --expected-device-memory-tree b2fc5196e8254eb93bf22278658a84febe1ee598 \
   --expected-menu-hint-input 4c64746d148d4c53938509aa19226f5394ba756c \
   --expected-menu-hint-tree e442fe27362400b12a24d6fe49dea1a48f9453a9 \
-  --expected-overlay-checker-revision a2ff112f7c7046b1724127734b4ec2ac06cb5518 \
-  --expected-welcome-successor-revision <REVIEWED_WELCOME_COMMIT> \
-  --expected-welcome-successor-tree <REVIEWED_WELCOME_TREE> \
-  --expected-welcome-successor-blob <REVIEWED_WELCOME_BLOB> \
+  --expected-overlay-checker-revision 69f2387435b2b0c764256d812196d655132ec087 \
+  --expected-welcome-successor-revision 251cba2fcef174b59c52d2cba01e2ea59245409e \
+  --expected-welcome-successor-tree 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44 \
+  --expected-welcome-successor-blob a0ab6b3b1ecb77cdc818f4c6d2e0a299f0ef58ef \
   --require-complete
 ```
 
