@@ -1141,6 +1141,12 @@ pub(crate) fn studio_key_capture(s: &mut Studio, event: &rune::KeyEvent, tx: &mu
         || s.dock.modal()
         || s.menus.is_open()
         || s.menus.access_keys_active()
+        // The Welcome recovery modal is an input-isolating surface like the
+        // prompt, palette and dock above: while it is up, Space belongs to
+        // its focused controls, not to transport.
+        || s.welcome
+            .as_ref()
+            .is_some_and(|w| !w.recovery.is_empty() && !w.recovery_dismissed)
     {
         return false;
     }
