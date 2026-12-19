@@ -314,18 +314,27 @@ impl Editor {
 
             if view.frame.compact {
                 ui.horizontal_wrapped(|ui| {
-                    for lane in &view.scalar_controls[..4] {
+                    for (index, lane) in view.scalar_controls[..4].iter().enumerate() {
+                        if index != 0 {
+                            ui.add_space(8.);
+                        }
                         self.lfo_scalar_control(ui, d, lane);
                     }
                 });
                 ui.horizontal_wrapped(|ui| {
-                    for lane in &view.scalar_controls[4..] {
+                    for (index, lane) in view.scalar_controls[4..].iter().enumerate() {
+                        if index != 0 {
+                            ui.add_space(8.);
+                        }
                         self.lfo_scalar_control(ui, d, lane);
                     }
                 });
             } else {
                 ui.horizontal_wrapped(|ui| {
-                    for lane in &view.scalar_controls {
+                    for (index, lane) in view.scalar_controls.iter().enumerate() {
+                        if index != 0 {
+                            ui.add_space(8.);
+                        }
                         self.lfo_scalar_control(ui, d, lane);
                     }
                 });
