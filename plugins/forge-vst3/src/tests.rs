@@ -1482,6 +1482,7 @@ fn editor_arrows_use_canonical_keyboard_step_input() {
             KeyModifier_::kControlKey as int16,
             KeyModifier_::kCommandKey as int16,
             KeyModifier_::kAlternateKey as int16,
+            KeyModifier_::kShiftKey as int16,
             KeyModifier_::kShiftKey as int16 | KeyModifier_::kControlKey as int16,
         ] {
             assert_eq!(

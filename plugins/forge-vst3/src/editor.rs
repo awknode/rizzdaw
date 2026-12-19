@@ -1870,10 +1870,7 @@ impl IPlugViewTrait for EditorView {
             return kResultOk;
         }
         if key_code == VirtualKeyCodes_::KEY_DELETE as int16 {
-            let host_reserved = KeyModifier_::kControlKey as int16
-                | KeyModifier_::kCommandKey as int16
-                | KeyModifier_::kAlternateKey as int16;
-            if modifiers & host_reserved != 0 {
+            if modifiers != 0 {
                 return kResultFalse;
             }
             let result = self.reset_focused_scalar();
